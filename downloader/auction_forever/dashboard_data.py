@@ -129,6 +129,23 @@ class DashboardData:
             conn.close()
         return [Snapshot(*r) for r in rows]
 
+    def name_status(self) -> tuple[int, int, int, int]:
+        """Item names: (items seen, with a name, unknown to Blizzard, still to load)."""
+        conn = self._connect()
+        if conn is None:
+            return 0, 0, 0, 0
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(i.name <> ''), 0), COALESCE(SUM(i.name = ''), 0),"
+                " COALESCE(SUM(i.item_id IS NULL), 0)"
+                " FROM (SELECT DISTINCT item_id FROM item_snapshots) a"
+                " LEFT JOIN items i USING (item_id)").fetchone()
+        except sqlite3.OperationalError:
+            return 0, 0, 0, 0
+        finally:
+            conn.close()
+        return tuple(row)
+
     def latest_totals(self) -> tuple[int | None, int, int | None]:
         """(data time, auctions, total value) of the latest scan of every house."""
         conn = self._connect()

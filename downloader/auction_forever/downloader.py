@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -16,8 +17,14 @@ from .history import HistoryDB
 
 log = logging.getLogger(__name__)
 
-# Item names looked up per download run (the first runs fill the cache).
-ITEM_NAMES_PER_RUN = 3000
+# Item names looked up per download run. The API budget (see ratelimit.py)
+# also pauses lookups when an hour gets busy; missing names are retried on
+# every following run until all are loaded.
+ITEM_NAMES_PER_RUN = 10_000
+
+
+class DownloadIncomplete(Exception):
+    """A download that must not be saved (failed or suspicious house data)."""
 
 # Known WoW: Forever ruleset ids, used when the name is not recognisable.
 KNOWN_RULESET_IDS = {1: "pvp", 2: "pve", 3: "rp", 15: "rp_pvp"}
@@ -82,11 +89,18 @@ class RunResult:
     houses_unchanged: int = 0
     auctions: int = 0
     requests: int = 0
+    houses_empty: int = 0
+    aborted: bool = False
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
+        if self.aborted:
+            text = self.errors[-1] if self.errors else "Download incomplete, nothing was saved"
+            return f"{text} ({self.requests:,} API requests). Will retry at the next download."
         text = (f"{self.houses_saved} house(s) with new data, "
                 f"{self.houses_unchanged} without new data yet, {self.auctions:,} auctions")
+        if self.houses_empty:
+            text += f", {self.houses_empty} empty house(s) skipped"
         if self.errors:
             text += f", {len(self.errors)} error(s)"
         text += f", {self.requests:,} API requests"
@@ -206,7 +220,7 @@ class Downloader:
         """Look up names of items that are not in the cache yet."""
         if not self.history:
             return 0
-        missing = self.history.items_without_name(ITEM_NAMES_PER_RUN)
+        missing = self.history.items_without_name(ITEM_NAMES_PER_RUN, now)
         if not missing:
             return 0
         self._name_error = None
@@ -232,49 +246,41 @@ class Downloader:
                 self.history.set_last_run_requests(self._run_requests, now)
 
     def _run(self, now: datetime, result: RunResult) -> RunResult:
+        """Download every selected house, then save them all together.
+
+        If any house fails or looks wrong, nothing from this download is
+        saved (no partial scans); the next scheduled download tries again.
+        """
         houses = self.find_houses()
         if not houses:
             result.errors.append("No auction houses matched your ruleset/faction settings.")
             return result
         exported = {}
-        for house in houses:
-            try:
-                data = self.fetch_house(house)
-            except ApiError as exc:
-                msg = f"House {house.id} ({house.name}): {exc}"
-                log.warning(msg)
-                result.errors.append(msg)
-                continue
-            if data is None:
-                result.houses_unchanged += 1
-                continue
-            auctions, commodities, last_modified = data
-            log.info("House %s (%s): %d auctions, Last-Modified: %s", house.id, house.name,
-                     len(auctions) + len(commodities), last_modified or "not sent")
-            taken_at = now
-            if last_modified:
-                try:
-                    taken_at = parsedate_to_datetime(last_modified)
-                except (TypeError, ValueError):
-                    pass
-            if self.history and not self.history.record(
-                    self.cfg.region, house, auctions + commodities, taken_at, last_modified):
-                # Same data as the previous download (Blizzard has not published
-                # a new data set yet), or already stored before a restart.
-                log.info("House %s: no new data since the last download", house.id)
-                result.houses_unchanged += 1
-                if last_modified:
-                    self._last_modified[house.id] = last_modified
-                continue
-            if last_modified:
-                self._last_modified[house.id] = last_modified
-            storage.save_snapshot(self.data_dir, self.cfg.region, house, auctions,
-                                  commodities, taken_at)
-            exported[house.id] = storage.summarize(house, auctions, commodities)
-            result.houses_saved += 1
-            result.auctions += len(auctions) + len(commodities)
-            self._lookup_names(now)  # names show up as soon as possible
-            self._save_request_counts()
+        raw_files = []          # (temporary path, final path)
+        new_last_modified = {}  # applied only once the download is saved
+        try:
+            with (self.history.run_transaction() if self.history else nullcontext()):
+                for house in houses:
+                    self._download_house(house, now, result, exported, raw_files,
+                                         new_last_modified)
+        except DownloadIncomplete as exc:
+            for tmp, _ in raw_files:
+                tmp.unlink(missing_ok=True)
+            result.aborted = True
+            result.houses_saved = 0
+            result.auctions = 0
+            result.errors.append(f"Download incomplete, nothing was saved: {exc}")
+            log.warning("Download incomplete, nothing was saved: %s", exc)
+            return result
+        except BaseException:
+            for tmp, _ in raw_files:
+                tmp.unlink(missing_ok=True)
+            raise
+
+        # Saved: now publish the files and update the in-memory state.
+        for tmp, final in raw_files:
+            tmp.replace(final)
+        self._last_modified.update(new_last_modified)
         if exported:
             storage.write_latest(self.data_dir, self.cfg.region, exported, now,
                                  self.cfg.addon_export_path)
@@ -283,7 +289,54 @@ class Downloader:
             if result.houses_saved:
                 self.history.refresh_latest_totals(self.cfg.region)
             self.history.prune_auctions(self.cfg.keep_auction_days, now)
+            self._lookup_names(now)
         return result
+
+    def _download_house(self, house: House, now: datetime, result: RunResult, exported: dict,
+                        raw_files: list, new_last_modified: dict) -> None:
+        try:
+            data = self.fetch_house(house)
+        except ApiError as exc:
+            raise DownloadIncomplete(f"house {house.id} ({house.name}): {exc}") from exc
+        if data is None:  # 304 Not Modified
+            result.houses_unchanged += 1
+            return
+        auctions, commodities, last_modified = data
+        everything = auctions + commodities
+        log.info("House %s (%s): %d auctions, Last-Modified: %s", house.id, house.name,
+                 len(everything), last_modified or "not sent")
+        if last_modified:
+            new_last_modified[house.id] = last_modified
+        if not everything:
+            before = self.history.last_auction_count(self.cfg.region, house.id) \
+                if self.history else None
+            if before:
+                raise DownloadIncomplete(
+                    f"house {house.id} ({house.name}) returned 0 auctions but had {before:,}"
+                    " last time")
+            result.houses_empty += 1  # a house without auctions: nothing to store
+            return
+        broken = sum(1 for a in everything if "id" not in a or not isinstance(a.get("item"), dict))
+        if broken > len(everything) * 0.01:
+            raise DownloadIncomplete(f"house {house.id}: {broken:,} malformed auctions")
+        taken_at = now
+        if last_modified:
+            try:
+                taken_at = parsedate_to_datetime(last_modified)
+            except (TypeError, ValueError):
+                pass
+        if self.history and not self.history.record(
+                self.cfg.region, house, everything, taken_at, last_modified):
+            # Same data as the previous download (Blizzard has not published
+            # a new data set yet), or already stored before a restart.
+            log.info("House %s: no new data since the last download", house.id)
+            result.houses_unchanged += 1
+            return
+        raw_files.append(storage.save_snapshot(self.data_dir, self.cfg.region, house,
+                                               auctions, commodities, taken_at, temporary=True))
+        exported[house.id] = storage.summarize(house, auctions, commodities)
+        result.houses_saved += 1
+        result.auctions += len(everything)
 
     def _lookup_names(self, now: datetime) -> None:
         try:

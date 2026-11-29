@@ -25,6 +25,12 @@ def _time(ts: int | None) -> str:
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else ""
 
 
+def _item_name(name: str | None) -> str:
+    if name is None:
+        return "(name not loaded yet)"
+    return name or "(unknown to Blizzard)"
+
+
 def _num(value) -> str:
     return "" if value is None else f"{value:,}"
 
@@ -150,7 +156,7 @@ class ItemsWindow:
         rows, total = self.data.items(snap, item_ids=parse_ids(self.id_filter.get()),
                                       name=self.name_filter.get(), sort=key, descending=desc)
         self.tree.set_rows([
-            (str(r[0]), (r[0], r[1] or "(name not loaded yet)", _num(r[2]), _num(r[3]),
+            (str(r[0]), (r[0], _item_name(r[1]), _num(r[2]), _num(r[3]),
                          format_money(r[4]), format_money(r[5])))
             for r in rows])
         money = sum(r[4] or 0 for r in rows)
@@ -199,6 +205,8 @@ class Dashboard:
         top.pack(fill="x", **pad)
         self.api_var = tk.StringVar(value="API requests: none yet")
         ttk.Label(top, textvariable=self.api_var).pack(anchor="w")
+        self.names_var = tk.StringVar()
+        ttk.Label(top, textvariable=self.names_var).pack(anchor="w")
         self.status_var = tk.StringVar(value="Starting...")
         self.last_var = tk.StringVar(value="Last data refresh: none yet")
         ttk.Label(top, textvariable=self.last_var, font=("Segoe UI", 11, "bold")).pack(anchor="w")
@@ -221,7 +229,8 @@ class Dashboard:
         scans = ttk.LabelFrame(panes, text="Scans (one row per auction house data refresh)")
         self.snap_tree = SortableTree(scans, [
             ("taken_at", "Data time", 130, "w"),
-            ("house", "Auction house", 190, "w"),
+            ("house_id", "House ID", 70, "e"),
+            ("house", "Auction house", 180, "w"),
             ("faction", "Faction", 80, "w"),
             ("auctions", "Auctions", 80, "e"),
             ("items", "Items", 70, "e"),
@@ -313,12 +322,25 @@ class Dashboard:
             f" of {BLIZZARD_PER_HOUR:,} allowed  ·  last 24 h: {usage.last_day:,}"
             f"  (Blizzard limit: {BLIZZARD_PER_SECOND}/second, {BLIZZARD_PER_HOUR:,}/hour)")
 
+    def refresh_name_status(self) -> None:
+        seen, named, unknown, missing = self.data.name_status()
+        if not seen:
+            self.names_var.set("")
+            return
+        text = f"Item names  ·  {named:,} of {seen:,} loaded"
+        text += (f"  ·  {missing:,} still to load (retried at every download)" if missing
+                 else "  ·  all loaded")
+        if unknown:
+            text += f"  ·  {unknown:,} unknown to Blizzard (retried weekly)"
+        self.names_var.set(text)
+
     def _tick(self) -> None:
         self.refresh_api_usage()  # the hour and 24 h windows move on their own
         self.root.after(60_000, self._tick)
 
     def refresh(self) -> None:
         self.refresh_api_usage()
+        self.refresh_name_status()
         self._snapshots = self.data.snapshots()
         data_time, auctions, value = self.data.latest_totals()
         if data_time:
@@ -342,7 +364,7 @@ class Dashboard:
 
         rows = sorted(self._snapshots, key=sort_value, reverse=desc)
         self.snap_tree.set_rows([
-            (str(s.id), (_time(s.taken_at), s.house, s.faction, _num(s.auctions),
+            (str(s.id), (_time(s.taken_at), s.house_id, s.house, s.faction, _num(s.auctions),
                          _num(s.items), format_money(s.total_value), _num(s.new_auctions),
                          _num(s.ended_auctions)))
             for s in rows])
@@ -393,7 +415,7 @@ class Dashboard:
             sort=key, descending=desc, limit=ROW_LIMIT)
         ts = self.selected.taken_at
         self.auction_tree.set_rows([
-            (str(r[0]), (r[0], r[1], r[2] or "(name not loaded yet)", _num(r[3]),
+            (str(r[0]), (r[0], r[1], _item_name(r[2]), _num(r[3]),
                          format_money(r[4]), format_money(r[5]), r[6] or "", _time(r[7]),
                          _time(r[8]), r[9] or ""),
              ("new",) if r[7] == ts else ())

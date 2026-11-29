@@ -169,6 +169,30 @@ only load `.lua` files inside their own addon folder when you log in or
 `/reload`. That is why the app writes this Lua file. Later the addon can ship
 an empty `Data.lua`, and `addon_export_path` will point at it.
 
+## Reliable downloads
+
+A download is saved **all or nothing**. All selected houses are downloaded
+and written in one database transaction; the raw files are written under a
+temporary name and only renamed at the end. If any house fails (network or
+API error) or looks wrong, nothing from that download is saved and the next
+scheduled download tries again. The status line then says "Download
+incomplete, nothing was saved" and why. A house counts as looking wrong when:
+
+- it returns 0 auctions although it had auctions in its last scan, or
+- more than 1% of its auctions are malformed (no id or item).
+
+Houses that simply have no auctions (Blizzard lists a few empty houses) are
+skipped and never stored as scans. Data older than the newest scan of a house
+is ignored. The scans table shows the **House ID**, because several houses
+share the same name (e.g. more than one "Alliance Auction House").
+
+Item names: every download first saves the auctions, then looks up the names
+that are still missing (up to 10,000 per download, within the API budget).
+Failed lookups are not saved, so they are retried at the next download until
+every name is loaded; items Blizzard does not know are retried weekly. The
+"Item names" line at the top of the window shows how many are loaded and how
+many are still missing.
+
 ## API limits
 
 Blizzard allows each client 100 requests per second and 36,000 per hour. The

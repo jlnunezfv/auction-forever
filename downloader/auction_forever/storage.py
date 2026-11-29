@@ -23,10 +23,14 @@ from .history import item_id_of as _item_id, unit_price as _price
 
 
 def save_snapshot(data_dir: Path, region: str, house, auctions: list, commodities: list,
-                  when: datetime) -> Path:
+                  when: datetime, temporary: bool = False):
+    """Write the raw data. With temporary=True it is written under a .tmp name
+    and (tmp_path, final_path) is returned; the caller renames it once the
+    whole download was saved."""
     folder = data_dir / "snapshots" / region / when.strftime("%Y-%m-%d")
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{when.strftime('%H%M')}_house_{house.id}.json.gz"
+    final = folder / f"{when.strftime('%H%M')}_house_{house.id}.json.gz"
+    path = final.with_name(final.name + ".tmp") if temporary else final
     payload = {
         "downloaded_at": when.isoformat(timespec="seconds"),
         "region": region,
@@ -37,7 +41,7 @@ def save_snapshot(data_dir: Path, region: str, house, auctions: list, commoditie
     }
     with gzip.open(path, "wt", encoding="utf-8") as fh:
         json.dump(payload, fh, separators=(",", ":"))
-    return path
+    return (path, final) if temporary else path
 
 
 def summarize(house, auctions: list, commodities: list) -> dict:

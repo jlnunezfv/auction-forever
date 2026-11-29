@@ -127,3 +127,15 @@ def test_clear_history_keeps_names_and_api_counts(tmp_path):
     count = lambda t: db.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
     assert [count(t) for t in ("snapshots", "item_snapshots", "auctions")] == [0, 0, 0]
     assert count("items") == 1 and count("api_requests") == 1
+
+
+def test_upgrade_removes_empty_snapshots(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", HOUSE, [a(1, 2589, 1, "LONG", buyout=500)], T0)
+    db.conn.execute("INSERT INTO snapshots (region, house_id, taken_at, auctions)"
+                    " VALUES ('eu', 112, ?, 0)", (int(T0.timestamp()),))
+    db.conn.execute("UPDATE meta SET value='4' WHERE key='schema_version'")
+    db.conn.commit()
+    db.close()
+    db = HistoryDB(tmp_path / "history.db")
+    assert db.conn.execute("SELECT house_id FROM snapshots").fetchall() == [(110,)]

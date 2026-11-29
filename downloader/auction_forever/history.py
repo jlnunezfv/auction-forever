@@ -20,10 +20,11 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -296,6 +297,8 @@ class HistoryDB:
         row = self.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
         if row and int(row[0]) < 3:
             self._remove_repeated_snapshots()
+        if row and int(row[0]) < 5:
+            self._remove_empty_snapshots()
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)",
                           (str(SCHEMA_VERSION),))
 
@@ -315,8 +318,40 @@ class HistoryDB:
             self.conn.execute("DELETE FROM snapshots WHERE id IN (SELECT id FROM repeated)")
             self.conn.execute("DROP TABLE repeated")
 
+    def _remove_empty_snapshots(self) -> None:
+        """Older versions stored scans of houses that have no auctions at all."""
+        with self.conn:
+            self.conn.execute("DELETE FROM item_snapshots WHERE snapshot_id IN"
+                              " (SELECT id FROM snapshots WHERE auctions = 0)")
+            self.conn.execute("DELETE FROM snapshots WHERE auctions = 0")
+            self.conn.execute("DELETE FROM latest_totals")  # rebuilt by backfill_totals
+
     def close(self) -> None:
         self.conn.close()
+
+    # -- one download = one transaction ---------------------------------------
+    @contextmanager
+    def run_transaction(self):
+        """Everything written inside is saved together at the end, or not at all."""
+        self._in_run = True
+        try:
+            yield
+            self.conn.commit()
+        except BaseException:
+            self.conn.rollback()
+            raise
+        finally:
+            self._in_run = False
+
+    def _tx(self):
+        # Inside run_transaction the outer block commits; otherwise commit now.
+        return nullcontext() if getattr(self, "_in_run", False) else self.conn
+
+    def last_auction_count(self, region: str, house_id: int) -> int | None:
+        row = self.conn.execute(
+            "SELECT auctions FROM snapshots WHERE region=? AND house_id=?"
+            " ORDER BY taken_at DESC LIMIT 1", (region, house_id)).fetchone()
+        return row[0] if row else None
 
     def last_modified(self, region: str, house_id: int) -> str | None:
         row = self.conn.execute(
@@ -339,8 +374,11 @@ class HistoryDB:
         15-minute downloads return the same auctions again.
         """
         ts = int(taken_at.timestamp())
-        if self.has_snapshot(region, house.id, ts):
-            return False
+        newest = self.conn.execute(
+            "SELECT MAX(taken_at) FROM snapshots WHERE region=? AND house_id=?",
+            (region, house.id)).fetchone()[0]
+        if newest is not None and ts <= newest:
+            return False  # already stored, or older than what we have
         content_hash = fingerprint_auctions(auctions)
         latest = self.conn.execute(
             "SELECT content_hash FROM snapshots WHERE region=? AND house_id=?"
@@ -358,7 +396,7 @@ class HistoryDB:
             "SELECT MAX(taken_at) FROM snapshots WHERE region=? AND house_id=?",
             (region, house.id)).fetchone()
         gap_hours = (ts - row[0]) / 3600 if row and row[0] else 0.0
-        with self.conn:  # one transaction
+        with self._tx():
             c = self.conn
             c.execute("INSERT INTO houses VALUES (?,?,?,?) ON CONFLICT(region, house_id) "
                       "DO UPDATE SET name=excluded.name, faction=excluded.faction",
@@ -453,12 +491,19 @@ class HistoryDB:
                 [(region, house.id, item_id, hour, *s) for item_id, s in sales.items()])
         return True
 
-    def items_without_name(self, limit: int) -> list[int]:
-        """Item ids seen on the AH whose name has not been looked up yet."""
+    def items_without_name(self, limit: int, now: datetime | None = None) -> list[int]:
+        """Item ids seen on the AH that still need a name lookup.
+
+        That is items never looked up (or whose lookup failed, since failures
+        are not saved), plus items Blizzard did not know (empty name) once
+        their last try is a week old.
+        """
+        retry_before = int((now or datetime.now()).timestamp()) - 7 * 86400
         rows = self.conn.execute(
-            "SELECT DISTINCT a.item_id FROM auctions a"
-            " LEFT JOIN items i ON i.item_id = a.item_id"
-            " WHERE i.item_id IS NULL LIMIT ?", (limit,)).fetchall()
+            "SELECT item_id FROM (SELECT DISTINCT item_id FROM item_snapshots) a"
+            " LEFT JOIN items i USING (item_id)"
+            " WHERE i.item_id IS NULL OR (i.name = '' AND i.fetched_at < ?)"
+            " LIMIT ?", (retry_before, limit)).fetchall()
         return [r[0] for r in rows]
 
     def save_items(self, items: list[tuple[int, str, str | None]], now: datetime) -> None:
@@ -480,7 +525,7 @@ class HistoryDB:
         latest_ids = ("SELECT id FROM snapshots s WHERE s.region = ? AND s.taken_at ="
                       " (SELECT MAX(taken_at) FROM snapshots l WHERE l.region = s.region"
                       " AND l.house_id = s.house_id)")
-        with self.conn:
+        with self._tx():
             for reg in regions:
                 self.conn.execute("DELETE FROM latest_item_totals WHERE region = ?", (reg,))
                 self.conn.execute(

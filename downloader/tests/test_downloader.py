@@ -15,8 +15,11 @@ HOUSES = [
 
 
 class FakeClient:
-    def __init__(self):
+    def __init__(self, fail_house=None, empty_houses=(), last_modified="Sun, 29 Nov 2026 10:00:00 GMT"):
         self.calls = []
+        self.fail_house = fail_house
+        self.empty_houses = set(empty_houses)
+        self.last_modified = last_modified
 
     def get(self, path, namespace=None, if_modified_since=None, optional=False):
         self.calls.append(path)
@@ -33,18 +36,24 @@ class FakeClient:
         if path.endswith("/auctions/"):
             return {"auctions": HOUSES}, {}
         if path.endswith("/commodities"):
+            if int(path.split("/")[-2]) in self.empty_houses:
+                return {"auctions": []}, {}
             if "/112/" in path:
                 raise ApiError("not found", 404)
             return {"auctions": [{"id": 9, "item": {"id": 2589}, "quantity": 20,
                                   "unit_price": 150, "time_left": "LONG"}]}, {}
         house_id = int(path.rsplit("/", 1)[1])
-        if if_modified_since:
+        if house_id == self.fail_house:
+            raise ApiError("HTTP 503", 503)
+        if if_modified_since == self.last_modified:
             return None, {}
+        if house_id in self.empty_houses:
+            return {"id": house_id, "name": "x"}, {"Last-Modified": self.last_modified}
         return {"id": house_id, "name": "x", "auctions": [
             {"id": 1, "item": {"id": 2589}, "buyout": 1000, "quantity": 5},
             {"id": 2, "item": {"id": 2589}, "buyout": 300, "quantity": 1},
             {"id": 3, "item": {"id": 4306}, "bid": 50, "quantity": 1},
-        ]}, {"Last-Modified": "Sun, 29 Nov 2026 10:00:00 GMT"}
+        ]}, {"Last-Modified": self.last_modified}
 
 
 def test_classify():
@@ -139,3 +148,62 @@ def test_scheduler_clear_starts_fresh(tmp_path):
     scheduler.clear_history(tmp_path / "history.db")
     # After clearing, the same data is downloaded and stored again.
     assert scheduler.run_once().houses_saved == 3
+
+
+
+def _count(tmp_path, table):
+    import sqlite3
+    conn = sqlite3.connect(tmp_path / "history.db")
+    try:
+        return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_failed_house_saves_nothing(tmp_path):
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
+    result = Downloader(cfg, client=FakeClient(fail_house=111)).run_once()
+    assert result.aborted and result.houses_saved == 0
+    assert "nothing was saved" in result.summary()
+    assert _count(tmp_path, "snapshots") == 0 and _count(tmp_path, "auctions") == 0
+    assert not list(tmp_path.rglob("*.json.gz*"))  # no raw files, no leftovers
+    # The next download works and saves everything.
+    assert Downloader(cfg, client=FakeClient()).run_once().houses_saved == 3
+
+
+def test_empty_house_is_skipped(tmp_path):
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
+    result = Downloader(cfg, client=FakeClient(empty_houses={112})).run_once()
+    assert (result.houses_saved, result.houses_empty) == (2, 1)
+    assert _count(tmp_path, "snapshots") == 2
+
+
+def test_house_suddenly_empty_aborts(tmp_path):
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
+    Downloader(cfg, client=FakeClient()).run_once()
+    later = FakeClient(empty_houses={111}, last_modified="Sun, 29 Nov 2026 11:00:00 GMT")
+    result = Downloader(cfg, client=later).run_once()
+    assert result.aborted
+    assert _count(tmp_path, "snapshots") == 3  # only the first download
+
+
+def test_item_names_retried_until_loaded(tmp_path):
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
+
+    class Flaky(FakeClient):
+        fail_names = True
+
+        def get(self, path, namespace=None, if_modified_since=None, optional=False):
+            if path.startswith("/data/wow/item/") and self.fail_names:
+                raise ApiError("HTTP 500", 500)
+            return super().get(path, namespace, if_modified_since, optional)
+
+    client = Flaky()
+    downloader = Downloader(cfg, client=client)
+    downloader.run_once()
+    from auction_forever.dashboard_data import DashboardData
+    data = DashboardData(tmp_path / "history.db")
+    assert data.name_status() == (2, 0, 0, 2)  # seen, named, unknown, missing
+    client.fail_names = False
+    downloader.run_once()  # no new auction data, but missing names are retried
+    assert data.name_status() == (2, 1, 1, 0)
