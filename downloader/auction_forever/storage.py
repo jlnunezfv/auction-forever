@@ -121,32 +121,33 @@ def to_lua(region: str, houses: dict, when: datetime, stats: dict | None = None)
     return "\n".join(lines)
 
 
-# Order of the values per item in the "stats" section of the exports.
-STATS_FIELDS = ("max_price", "floor_price", "p_sold_8h", "p_sold_24h", "grade",
-                "sales_per_hour", "days_of_stock", "units_cheaper", "now_vs_usual")
-_STATS_DIGITS = (None, None, 2, 2, None, 2, 1, None, 2)
+# Rounding of the exported statistics (kpis.CORE_EXPORT short names).
+_STATS_DIGITS = {"p8": 2, "p24": 2, "vel": 1, "dos": 2, "vsn": 3}
 
 
-def _stat_values(values: tuple) -> list:
-    out = []
-    for v, digits in zip(values, _STATS_DIGITS):
-        if v is not None and digits is not None:
-            v = round(v, digits)
-        out.append(v)
+def _stat_entry(values: dict) -> dict:
+    out = {}
+    for k, v in values.items():
+        if v is not None and k in _STATS_DIGITS:
+            v = round(v, _STATS_DIGITS[k])
+        out[k] = v
     return out
 
 
 def split_stats(stats: dict | None) -> dict:
-    """{scope: {item: values}} -> {"houses": {id: ...}, "factions": {...}, "region": {...}}."""
-    out: dict = {"houses": {}, "factions": {}, "region": {}}
-    for scope, items in (stats or {}).items():
-        rows = {int(i): _stat_values(v) for i, v in items.items()}
-        if scope.startswith("house:"):
-            out["houses"][int(scope.split(":", 1)[1])] = rows
-        elif scope == "all":
-            out["region"] = rows
-        else:
-            out["factions"][scope] = rows
+    """{scope: {(item, suffix): values}} from kpis.load_core ->
+    {"factions": {faction: {item: entry}}, "region": {item: entry},
+     "variants": {scope: {item: {suffix: entry}}}}."""
+    out: dict = {"factions": {}, "region": {}, "variants": {}}
+    for scope, markets in (stats or {}).items():
+        for (item_id, suffix), values in markets.items():
+            entry = _stat_entry(values)
+            if suffix:
+                out["variants"].setdefault(scope, {}).setdefault(int(item_id), {})[suffix] = entry
+            elif scope == "all":
+                out["region"][int(item_id)] = entry
+            else:
+                out["factions"].setdefault(scope, {})[int(item_id)] = entry
     return out
 
 
@@ -158,34 +159,43 @@ def _lua_value(v) -> str:
     return repr(v)
 
 
+def _lua_entry(entry: dict) -> str:
+    return "{" + ", ".join(f"{k} = {_lua_value(v)}" for k, v in entry.items()
+                           if v is not None) + "}"
+
+
 def _lua_stats(stats: dict | None) -> list[str]:
     split = split_stats(stats)
     lines = [
-        "  -- Selling statistics of the last 14 days (see docs/price-analysis.md).",
-        "  -- [itemID] = { " + ", ".join(STATS_FIELDS) + " }",
-        "  -- Prices in copper, chances 0..1, grade A (reliable) / B (approx.) / C (little data).",
+        "  -- Selling statistics of the last 14 days (docs/price-analysis.md, section 11).",
+        "  -- max = recommended max price, floor = min price (copper); p8 / p24 = chance to",
+        "  -- sell in 8 / 24 h; grade A (reliable) / B (approx.) / C (little data); vel =",
+        "  -- genuine units sold per hour; dos = days of stock; below = units listed below",
+        "  -- max; min = lowest price now; vsn = min vs its usual level (-0.2 = 20 % below).",
         "  stats = {",
+        "    factions = {",
     ]
-
-    def block(indent: str, items: dict) -> None:
-        for item_id in sorted(items):
-            values = ", ".join(_lua_value(v) for v in items[item_id])
-            lines.append(f"{indent}[{item_id}] = {{{values}}},")
-
-    lines.append("    houses = {")
-    for house_id in sorted(split["houses"]):
-        lines.append(f"      [{house_id}] = {{")
-        block("        ", split["houses"][house_id])
-        lines.append("      },")
-    lines.append("    },")
-    lines.append("    factions = {")
     for faction in sorted(split["factions"]):
         lines.append(f"      [{_lua_string(faction)}] = {{")
-        block("        ", split["factions"][faction])
+        for item_id, entry in sorted(split["factions"][faction].items()):
+            lines.append(f"        [{item_id}] = {_lua_entry(entry)},")
         lines.append("      },")
     lines.append("    },")
+    lines.append("    -- all factions together")
     lines.append("    region = {")
-    block("      ", split["region"])
+    for item_id, entry in sorted(split["region"].items()):
+        lines.append(f"      [{item_id}] = {_lua_entry(entry)},")
+    lines.append("    },")
+    lines.append("    -- items with random suffixes: [faction or \"all\"][itemID][suffix]")
+    lines.append("    variants = {")
+    for scope in sorted(split["variants"]):
+        lines.append(f"      [{_lua_string(scope)}] = {{")
+        for item_id, suffixes in sorted(split["variants"][scope].items()):
+            lines.append(f"        [{item_id}] = {{")
+            for suffix, entry in sorted(suffixes.items()):
+                lines.append(f"          [{_lua_string(suffix)}] = {_lua_entry(entry)},")
+            lines.append("        },")
+        lines.append("      },")
     lines.append("    },")
     lines.append("  },")
     return lines
@@ -219,12 +229,11 @@ def write_latest(data_dir: Path, region: str, houses: dict, when: datetime,
                         for f, items in combine_factions(merged).items()}}
     split = split_stats(stats)
     doc["stats"] = {
-        "fields": list(STATS_FIELDS),
-        "houses": {str(h): {str(i): v for i, v in items.items()}
-                   for h, items in split["houses"].items()},
-        "factions": {f: {str(i): v for i, v in items.items()}
+        "factions": {f: {str(i): e for i, e in items.items()}
                      for f, items in split["factions"].items()},
-        "region": {str(i): v for i, v in split["region"].items()},
+        "region": {str(i): e for i, e in split["region"].items()},
+        "variants": {sc: {str(i): v for i, v in items.items()}
+                     for sc, items in split["variants"].items()},
     }
     _write_atomic(json_path, json.dumps(doc, indent=1))
     lua = to_lua(region, merged, when, stats)

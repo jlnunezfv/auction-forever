@@ -273,7 +273,7 @@ def test_items_with_selling_statistics_and_result_reasoning(tmp_path):
     sold = data.auction_detail("eu", HOUSE.id, 1)
     text = "\n".join(sold["reasoning"])
     assert "time left LONG" in text and "cannot have run out: it was bought" in text
-    assert "counted as a genuine sale" in text
+    assert "count it as a genuine sale" in text
     assert sold["auction"]["outcome_reason"].startswith("The last scan")
     assert sold["stats"]["p50"] == 500
     expired = data.auction_detail("eu", HOUSE.id, 2)

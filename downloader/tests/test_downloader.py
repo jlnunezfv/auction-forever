@@ -435,7 +435,8 @@ def test_unify_by_faction_button_backfills_history(tmp_path):
 
     scheduler = Scheduler(lambda: None, 15)
     assert scheduler.count_scans(db_path) == 3
-    deleted, written = scheduler.unify_factions(db_path, scheduler.find_duplicates(db_path))
+    deleted, written, _updated, _rows = scheduler.unify_factions(
+        db_path, scheduler.find_duplicates(db_path))
     assert (deleted, written) == (0, 3)
     conn = sqlite3.connect(db_path)
     rows = conn.execute("SELECT faction, houses FROM faction_hourly ORDER BY faction").fetchall()

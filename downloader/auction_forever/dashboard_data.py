@@ -16,6 +16,12 @@ SNAPSHOT_COLUMNS = ("taken_at", "house", "faction", "auctions", "items", "total_
                     "new_auctions", "ended_auctions", "download_seconds")
 
 # Columns of the auctions list. Keys are safe to put in ORDER BY.
+# The Result column: the stored outcome, with 'sold' split by the
+# cancellation checks (see HistoryDB.record and kpis.py).
+RESULT_SQL = ("CASE WHEN a.outcome = 'sold' AND a.cancel_signal = 'relist' THEN 'reposted'"
+              " WHEN a.outcome = 'sold' AND a.cancel_signal = 'undercut' THEN 'cancelled'"
+              " ELSE a.outcome END")
+
 AUCTION_COLUMNS = {
     "auction_id": "a.auction_id",
     "item_id": "a.item_id",
@@ -26,7 +32,7 @@ AUCTION_COLUMNS = {
     "time_left": "a.time_left",
     "first_seen": "a.first_seen",
     "last_seen": "a.last_seen",
-    "outcome": "a.outcome",
+    "outcome": RESULT_SQL,
     "suffix": "COALESCE(a.suffix, '')",
     "house_id": "a.house_id",
 }
@@ -47,10 +53,11 @@ ITEM_COLUMNS = {
     "suffix": "x.suffix",
 }
 # Selling statistics (kpis.py) added to every items() row, after the suffix.
-ITEM_KPI_COLUMNS = ("max_price", "floor_price", "p_sold_8h", "p_sold_24h", "grade",
-                    "velocity", "days_of_supply", "units_cheaper", "price_vs_usual",
-                    "p25", "p50", "p75", "p90", "cancel_pct", "trend_pct", "best_hour",
-                    "hours_to_sell", "ended_auctions")
+ITEM_KPI_COLUMNS = ("max_price", "floor_price", "sell_prob_8h", "sell_prob_24h", "grade",
+                    "velocity_per_hour", "days_of_supply", "units_below_max",
+                    "min_price_now", "price_vs_normal", "p25", "p50", "p75", "p90",
+                    "cancel_share", "trend_3d_vs_14d", "best_hours_utc",
+                    "median_hours_to_sell", "ended_auctions")
 ITEM_COLUMNS.update({k: f"k.{k}" for k in ITEM_KPI_COLUMNS})
 
 
@@ -411,7 +418,8 @@ class DashboardData:
             region_cond = " AND k.region = ?"
             join_args.append(snapshot.region)
         sql = (f"FROM ({source}) x LEFT JOIN items i ON i.item_id = x.item_id"
-               f" LEFT JOIN item_kpis k ON k.item_id = x.item_id AND k.scope = ?{region_cond}"
+               f" LEFT JOIN item_kpis k ON k.item_id = x.item_id AND k.suffix = x.suffix"
+               f" AND k.scope = ?{region_cond}"
                f" WHERE {' AND '.join(where)}")
         args = args + join_args + where_args
         conn = self._connect()
@@ -571,11 +579,16 @@ class DashboardData:
                 if s is not None:
                     sales = dict(s)
                     sales["hour"] = hour
-            reasoning = kpis.explain_auction(conn, auction)
+            auction["result"] = auction["outcome"]
+            if auction["outcome"] == "sold":
+                auction["result"] = {"relist": "reposted", "undercut": "cancelled"}.get(
+                    auction.get("cancel_signal") or "", "sold")
+            reasoning = kpis.explain_auction(auction)
             try:
                 stats = conn.execute(
-                    "SELECT * FROM item_kpis WHERE region=? AND scope=? AND item_id=?",
-                    (region, kpis.house_scope(house_id), auction["item_id"])).fetchone()
+                    "SELECT * FROM item_kpis WHERE region=? AND scope=? AND item_id=?"
+                    " AND suffix=?", (region, kpis.house_scope(house_id), auction["item_id"],
+                                      auction.get("suffix") or "")).fetchone()
                 stats = dict(stats) if stats else None
             except sqlite3.OperationalError:  # older database, not computed yet
                 stats = None

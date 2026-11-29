@@ -93,14 +93,21 @@ class Scheduler:
     def is_running(self) -> bool:
         return self._run_lock.locked()
 
-    def unify_factions(self, db_path, duplicate_ids: list[int]) -> tuple[int, int]:
-        """Remove the given duplicate scans (if still duplicates), then combine
-        all stored downloads by faction. Returns (scans deleted, rows written).
+    def unify_factions(self, db_path, duplicate_ids: list[int],
+                       status=None) -> tuple[int, int, int, int]:
+        """Remove the given duplicate scans (if still duplicates), combine all
+        stored downloads by faction, check every stored auction again for
+        cancellations (reposted / cancelled results and their reasoning) and
+        recompute the selling statistics.
 
-        Blocks while a download runs; call it from a worker thread.
+        Returns (scans deleted, faction-hours written, auctions updated,
+        statistics rows). status(text) reports progress. Blocks while a
+        download runs; call it from a worker thread.
         """
+        from . import kpis
         from .history import HistoryDB
 
+        status = status or (lambda _text: None)
         with self._run_lock:
             db = HistoryDB(db_path)
             try:
@@ -108,9 +115,17 @@ class Scheduler:
                 ids = [i for i in duplicate_ids if i in still]
                 if ids:
                     db.delete_scans(ids)
+                status("Unify by faction: combining the stored downloads...")
                 written = db.unify_factions()
                 db.refresh_latest_totals()
-                return len(ids), written
+                updated = kpis.reclassify_auctions(
+                    db.conn, everything=True, progress=lambda done, total: status(
+                        f"Unify by faction: checking results (reposted / cancelled) of"
+                        f" house {done + 1 if done < total else total} of {total}..."))
+                kpis.reset_rollups(db.conn, scans_too=True)  # add everything up again
+                status("Unify by faction: computing the selling statistics...")
+                rows = db.compute_kpis()
+                return len(ids), written, updated, rows
             finally:
                 db.close()
 

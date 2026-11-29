@@ -127,15 +127,20 @@ def run_tray(base: Path, cfg_file: Path) -> int:
                     found, scans = [], 0
             except Exception as exc:
                 log.exception("Preparing Unify by faction failed")
-                ui.post(lambda: ui.set_status(f"Unify by faction failed: {exc}"))
+                message = f"Unify by faction failed: {exc}"
+                ui.post(lambda: ui.set_status(message))
                 return
             ui.post(lambda: ui.confirm_unify(scans, found, run))
 
         def run(ids):
             def work():
                 try:
-                    deleted, written = scheduler.unify_factions(db_path, ids)
-                    text = (f"Unify by faction: done, {written:,} faction-hours combined"
+                    deleted, written, updated, rows = scheduler.unify_factions(
+                        db_path, ids,
+                        status=lambda text: ui.post(lambda: ui.set_status(text)))
+                    text = (f"Unify by faction: done, {written:,} faction-hours combined,"
+                            f" {updated:,} auction result(s) updated, statistics for"
+                            f" {rows:,} market(s)"
                             + (f", {deleted:,} duplicate scan(s) removed." if deleted else "."))
                 except Exception as exc:
                     log.exception("Unify by faction failed")

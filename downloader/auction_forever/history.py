@@ -74,7 +74,30 @@ def _hours_text(hours: float) -> str:
     return "1 hour" if text == "1" else f"{text} hours"
 
 
-def outcome_reason(outcome: str, time_left: str | None, gap_hours: float) -> str:
+CANCEL_UNDERCUT = 0.95  # "a listing at least 5 % cheaper stayed on the AH"
+
+
+def cancel_reason(signal: str | None, other: tuple | None = None) -> list[str]:
+    """The cancellation check of a 'sold' auction, explained (see record())."""
+    ref = f" (auction {other[1]})" if other else ""
+    if signal == "relist":
+        return ["Re-posted: in the same scan a new auction of the same item" + ref +
+                " appeared with exactly the quantity that was left, at the same or a lower"
+                " price. The seller most likely cancelled it and posted it again, so the"
+                " price statistics count it as CANCELLED, not sold."]
+    if signal == "undercut":
+        return ["Cheaper listing present: a listing of the same item at least 5 % cheaper"
+                + ref + " was there before and is still there after it disappeared. Buyers"
+                " take the cheapest first, so a purchase is unlikely: the price statistics"
+                " count it as CANCELLED, not sold."]
+    if signal == "":
+        return ["No sign of cancellation (not posted again, and no listing 5 % cheaper"
+                " stayed on the AH): the price statistics count it as a genuine sale."]
+    return []
+
+
+def outcome_reason(outcome: str, time_left: str | None, gap_hours: float,
+                   cancel_signal: str | None = None, other: tuple | None = None) -> str:
     """Why guess_outcome() decided `outcome`, one step per line."""
     low, high = TIME_LEFT_HOURS.get(time_left or "", (0, 48))
     shown = TIME_LEFT_RANGE_TEXT.get(time_left or "", "unknown (taken as 0 to 48 hours)")
@@ -86,8 +109,9 @@ def outcome_reason(outcome: str, time_left: str | None, gap_hours: float) -> str
     if outcome == "sold":
         lines.append(f"It still had at least {_hours_text(low)} left, more than the {gap}"
                      " between the scans, so it cannot have run out: it was bought.")
-        lines.append("The API cannot tell a purchase from a seller cancelling the auction;"
-                     " the price statistics check for signs of cancellation (see below).")
+        lines.append("The API cannot tell a purchase from a seller cancelling the auction,"
+                     " so two signs of a cancellation are checked.")
+        lines += cancel_reason(cancel_signal, other)
     elif outcome == "expired":
         lines.append(f"It had at most {_hours_text(high)} left, no more than the {gap}"
                      " between the scans, so it most likely ran out without being bought.")
@@ -178,6 +202,8 @@ CREATE TABLE IF NOT EXISTS auctions (
     bonus_lists    TEXT,                   -- item bonus IDs from the API, "12722,1485"
     modifiers      TEXT,                   -- other item fields from the API (JSON)
     outcome_reason TEXT,                   -- why the outcome was chosen (one step per line)
+    cancel_signal  TEXT,                   -- for 'sold': 'relist' / 'undercut' = really a
+                                           -- cancellation, '' = genuine sale, NULL = not checked
     PRIMARY KEY (region, house_id, auction_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_auctions_active ON auctions (region, house_id, ended_at);
@@ -291,39 +317,37 @@ CREATE TABLE IF NOT EXISTS faction_hourly (
     PRIMARY KEY (region, faction, hour)
 ) WITHOUT ROWID;
 
--- Selling statistics per item, refreshed after every download (see kpis.py
--- and docs/price-analysis.md). scope = 'house:<id>', a faction ('alliance',
--- 'horde', 'neutral': its houses pooled) or 'all' (the whole region).
+-- Selling statistics per market, refreshed after every download that saved
+-- new data (kpis.py; section 11 of docs/price-analysis.md). A market is
+-- (region, scope, item_id, suffix): scope = a faction ('alliance', 'horde',
+-- 'neutral': all its houses together), 'house:<id>' or 'all' (the region).
 -- Prices in copper, chances 0..1, velocity in units per hour.
 CREATE TABLE IF NOT EXISTS item_kpis (
-    region           TEXT    NOT NULL,
-    scope            TEXT    NOT NULL,
-    item_id          INTEGER NOT NULL,
-    max_price        INTEGER,  -- recommended maximum sell price
-    floor_price      INTEGER,  -- minimum price (P25 of genuine sales)
-    p_sold_8h        REAL,     -- chance a unit sells within 8 hours
-    p_sold_24h       REAL,
-    grade            TEXT,     -- confidence A / B / C
-    velocity         REAL,     -- genuine units sold per hour
-    days_of_supply   REAL,     -- units listed now / (velocity x 24)
-    units_cheaper    INTEGER,  -- units listed now below max_price
-    current_min      INTEGER,  -- lowest unit price listed now
-    price_vs_usual   REAL,     -- current_min / p50
-    p25              INTEGER,  -- genuine sale price percentiles
-    p50              INTEGER,
-    p75              INTEGER,
-    p90              INTEGER,
-    cancel_pct       REAL,     -- "sold" units that were cancellations, 0..1
-    trend_pct        REAL,     -- 3-day P50 / 14-day P50 - 1
-    best_hour        INTEGER,  -- UTC hour (0-23) with the most genuine sales
-    hours_to_sell    REAL,     -- median hours from listing to sale
-    ended_auctions   INTEGER,  -- sample size (auctions, after cleaning)
-    genuine_auctions INTEGER,  -- of which with a genuine sale
-    sold_units       REAL,     -- weighted genuine units sold in the window
-    listed_units     INTEGER,  -- units listed now
-    history_hours    REAL,     -- history available in the window
-    computed_at      INTEGER   NOT NULL,
-    PRIMARY KEY (region, scope, item_id)
+    region TEXT NOT NULL, scope TEXT NOT NULL,
+    item_id INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT '',
+    computed_at INTEGER NOT NULL, window_hours REAL NOT NULL,
+    -- core: exported to the addon
+    max_price INTEGER,          -- recommended maximum sell price
+    floor_price INTEGER,        -- minimum price (P25 of genuine sales)
+    sell_prob_8h REAL, sell_prob_24h REAL,  -- chance a unit sells in 8 / 24 h
+    grade TEXT NOT NULL,        -- confidence A / B / C
+    velocity_per_hour REAL,     -- genuine units sold per hour
+    days_of_supply REAL,        -- units listed now / (velocity x 24)
+    units_below_max INTEGER,    -- units listed now below max_price
+    min_price_now INTEGER,      -- lowest unit price listed now
+    price_vs_normal REAL,       -- min_price_now / normal_min_price - 1
+    -- analysis: shown in the app
+    p25 INTEGER, p50 INTEGER, p75 INTEGER, p90 INTEGER,  -- genuine sale prices
+    cancel_share REAL,          -- share of units stored as sold that were cancelled
+    trend_3d_vs_14d REAL, trend_alert INTEGER,           -- 3-day P50 / 14-day P50 - 1
+    best_hours_utc TEXT,        -- the 3 UTC hours with most sales ("18,19,20")
+    median_hours_to_sell REAL,
+    -- supporting
+    ended_auctions INTEGER, auctions_with_sale INTEGER,
+    sold_units REAL, expired_units REAL, cancelled_units INTEGER,
+    str_low REAL, str_high REAL, listed_units INTEGER, normal_min_price INTEGER,
+    curve_max INTEGER, queue_max INTEGER,
+    PRIMARY KEY (region, scope, item_id, suffix)
 ) WITHOUT ROWID;
 
 -- Battle.net API requests made by this app, per minute (UTC unix time).
@@ -510,6 +534,8 @@ class HistoryDB:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
+        from .kpis import ROLLUP_SCHEMA
+        self.conn.executescript(ROLLUP_SCHEMA)
         self._migrate()
         self.conn.commit()
 
@@ -542,8 +568,13 @@ class HistoryDB:
             self.conn.execute("DROP TABLE faction_hourly")
             self.conn.execute("DELETE FROM faction_item_hourly")
             self.conn.executescript(SCHEMA)
+        kpi_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_kpis)")}
+        if "suffix" not in kpi_columns:
+            # first version of the statistics: rebuilt after the next download
+            self.conn.execute("DROP TABLE item_kpis")
+            self.conn.executescript(SCHEMA)
         auction_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(auctions)")}
-        for name in ("suffix", "bonus_lists", "modifiers", "outcome_reason"):
+        for name in ("suffix", "bonus_lists", "modifiers", "outcome_reason", "cancel_signal"):
             if name not in auction_columns:
                 self.conn.execute(f"ALTER TABLE auctions ADD COLUMN {name} TEXT")
         item_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_snapshots)")}
@@ -711,8 +742,26 @@ class HistoryDB:
 
             # 2. Compare with the auctions that were listed last time.
             previous = {row[0]: row[1:] for row in c.execute(
-                "SELECT auction_id, item_id, unit_price, quantity, time_left FROM auctions "
+                "SELECT auction_id, item_id, unit_price, quantity, time_left,"
+                " COALESCE(suffix, '') FROM auctions "
                 "WHERE region=? AND house_id=? AND ended_at IS NULL", (region, house.id))}
+            # For the cancellation checks (docs/price-analysis.md 4.2): per item
+            # and suffix, the new auctions by quantity, and the cheapest auction
+            # that was listed before and is still listed now.
+            reposted: dict[tuple, tuple[int, int]] = {}   # (item, suffix, qty) -> (price, id)
+            stayed: dict[tuple, tuple[int, int]] = {}     # (item, suffix) -> (price, id)
+            for auction_id, (item_id, price, qty, _tl) in current.items():
+                if price is None:
+                    continue
+                suffix = details[auction_id][0] or ""
+                if auction_id in previous:
+                    key = (item_id, suffix)
+                    if key not in stayed or price < stayed[key][0]:
+                        stayed[key] = (price, auction_id)
+                else:
+                    key = (item_id, suffix, qty)
+                    if key not in reposted or price < reposted[key][0]:
+                        reposted[key] = (price, auction_id)
             sales: dict[int, list[int]] = {}  # item_id -> [sold, sold_value, unknown, expired]
 
             def add(item_id, kind, qty, price):
@@ -726,17 +775,27 @@ class HistoryDB:
                     s[3] += qty
 
             ended = []
-            for auction_id, (item_id, price, qty, time_left) in previous.items():
+            for auction_id, (item_id, price, qty, time_left, suffix) in previous.items():
                 if auction_id in current:
                     continue
                 outcome = guess_outcome(time_left, gap_hours)
                 add(item_id, outcome, qty, price)
+                signal = other = None
+                if outcome == "sold" and price is not None:
+                    signal = ""
+                    hit = reposted.get((item_id, suffix, qty))
+                    if hit and hit[0] <= price:
+                        signal, other = "relist", hit
+                    else:
+                        hit = stayed.get((item_id, suffix))
+                        if hit and hit[0] <= price * CANCEL_UNDERCUT:
+                            signal, other = "undercut", hit
                 ended.append((ts, outcome, qty if outcome == "sold" else 0,
-                              outcome_reason(outcome, time_left, gap_hours),
-                              region, house.id, auction_id))
+                              outcome_reason(outcome, time_left, gap_hours, signal, other),
+                              signal, region, house.id, auction_id))
             c.executemany(
                 "UPDATE auctions SET ended_at=?, outcome=?, sold_quantity=sold_quantity+?,"
-                " outcome_reason=? "
+                " outcome_reason=?, cancel_signal=? "
                 "WHERE region=? AND house_id=? AND auction_id=?", ended)
 
             upserts = []
@@ -875,12 +934,12 @@ class HistoryDB:
         """Refresh the per item selling statistics (see kpis.py)."""
         from . import kpis
         written = kpis.compute_kpis(self.conn, region)
-        self.set_meta("kpis_computed_at", str(int(datetime.now().timestamp())))
+        self.set_meta("kpis_v2_computed_at", str(int(datetime.now().timestamp())))
         return written
 
     def needs_kpis(self) -> bool:
         """True when there are scans but the statistics were never computed."""
-        return (self.get_meta("kpis_computed_at") is None
+        return (self.get_meta("kpis_v2_computed_at") is None
                 and self.conn.execute("SELECT 1 FROM snapshots LIMIT 1").fetchone() is not None)
 
     def needs_unify(self) -> bool:
@@ -1113,7 +1172,8 @@ class HistoryDB:
 CLEARED_TABLES = ("item_snapshots", "variant_snapshots", "snapshots", "auctions",
                   "sales_hourly", "latest_item_totals", "latest_variant_totals",
                   "latest_faction_totals", "latest_totals", "faction_item_hourly",
-                  "faction_hourly", "item_kpis")
+                  "faction_hourly", "item_kpis", "kpi_rollup_state", "kpi_daily", "kpi_hours",
+                  "kpi_to_sell", "kpi_listed")
 
 
 def clear_history_file(path: Path) -> None:
@@ -1122,9 +1182,11 @@ def clear_history_file(path: Path) -> None:
         return
     conn = sqlite3.connect(path, timeout=60)
     try:
+        existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
         with conn:
             for table in CLEARED_TABLES:
-                conn.execute(f"DELETE FROM {table}")
+                if table in existing:
+                    conn.execute(f"DELETE FROM {table}")
         conn.execute("VACUUM")  # give the disk space back
     finally:
         conn.close()

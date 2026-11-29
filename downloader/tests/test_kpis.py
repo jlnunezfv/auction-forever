@@ -1,4 +1,4 @@
-import math
+import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -8,20 +8,32 @@ from auction_forever.history import HistoryDB
 
 T0 = datetime(2026, 11, 1, 10, 5, tzinfo=timezone.utc)
 ALLIANCE = House(110, "Alliance Auction House", "alliance", 2)
-ALLIANCE2 = House(111, "Alliance Auction House 2", "alliance", 2)
 HORDE = House(113, "Horde Auction House", "horde", 2)
 ORE = 3858
+CLOAK = 15000
 
 
-def com(auction_id, qty, price, time_left="VERY_LONG", item=ORE):
-    return {"id": auction_id, "item": {"id": item}, "quantity": qty, "unit_price": price,
-            "time_left": time_left}
+def com(auction_id, qty, price, time_left="VERY_LONG", item=ORE, bonus=None):
+    d = {"id": auction_id, "item": {"id": item}, "quantity": qty, "unit_price": price,
+         "time_left": time_left}
+    if bonus:
+        d["item"]["bonus_lists"] = [bonus]
+    return d
 
 
-def kpi(conn, scope, item=ORE):
+def kpi(conn, scope, item=ORE, suffix=""):
     conn.row_factory = sqlite3.Row
-    return conn.execute("SELECT * FROM item_kpis WHERE scope=? AND item_id=?",
-                        (scope, item)).fetchone()
+    return conn.execute("SELECT * FROM item_kpis WHERE scope=? AND item_id=? AND suffix=?",
+                        (scope, item, suffix)).fetchone()
+
+
+def results(path):
+    conn = sqlite3.connect(path)
+    try:
+        return {r[0]: r[1:] for r in conn.execute(
+            "SELECT auction_id, outcome, cancel_signal, outcome_reason FROM auctions")}
+    finally:
+        conn.close()
 
 
 def test_helpers():
@@ -31,18 +43,16 @@ def test_helpers():
     assert kpis.isotonic_non_increasing([0.9, 0.5, 0.7, 0.2], [1, 1, 1, 1]) == \
         [0.9, 0.6, 0.6, 0.2]
     assert kpis.wilson_width(50, 100) < 0.2
-    assert math.isclose(kpis.weighted_hours(10_000), 168 / math.log(2), rel_tol=1e-3)
 
 
 def _market(db, house, hours=40):
-    """Every hour: one stack of 10 or 11 at 100c sells (different sizes, so it
-    does not look like a re-post), one at 150c sits there
-    unsold, one at 500c is cancelled and re-posted at the same price."""
-    relist_id = 900_000
+    """Every hour: a stack of 10 or 11 at 100c is bought (different sizes, so
+    it does not look like a re-post), a stack at 150c never sells, and a
+    stack of 3 at 500c is cancelled and posted again at the same price."""
     for h in range(hours):
-        listed = [com(10_000 + h, 10 + h % 2, 100),  # bought before the next scan
-                  com(1, 5, 150),                     # never sells
-                  com(relist_id + h, 3, 500)]         # cancelled and re-posted
+        listed = [com(10_000 + h, 10 + h % 2, 100),
+                  com(1, 5, 150),
+                  com(900_000 + h, 3, 500)]
         db.record("eu", house, listed, T0 + timedelta(hours=h))
 
 
@@ -50,6 +60,7 @@ def test_kpis_from_a_simple_market(tmp_path):
     db = HistoryDB(tmp_path / "history.db")
     _market(db, ALLIANCE)
     _market(db, HORDE)
+    db.unify_factions()
     assert db.needs_kpis()
     assert db.compute_kpis("eu") > 0
     assert not db.needs_kpis()
@@ -57,26 +68,36 @@ def test_kpis_from_a_simple_market(tmp_path):
     k = kpi(conn, "house:110")
     # Genuine sales were all at 100c; the 500c "sales" were re-posts.
     assert (k["p25"], k["p50"], k["p90"]) == (100, 100, 100)
-    assert k["cancel_pct"] > 0.2
+    assert k["cancel_share"] > 0.2 and k["cancelled_units"] == 3 * 39
     assert k["floor_price"] == 100
     assert k["max_price"] == 100   # capped by P90
-    assert k["current_min"] == 100 and k["price_vs_usual"] == 1.0
-    assert 9 < k["velocity"] < 11   # about 10 units per hour
-    assert k["units_cheaper"] == 0
-    assert 0 < k["p_sold_8h"] < k["p_sold_24h"] <= 1
+    assert k["min_price_now"] == 100
+    assert 9 < k["velocity_per_hour"] < 12   # about 10.5 units per hour
+    assert k["units_below_max"] == 0
+    assert 0 < k["sell_prob_8h"] < k["sell_prob_24h"] <= 1
     assert k["grade"] == "B"        # 39 hours, 78 ended auctions
-    assert k["best_hour"] is not None
-    assert k["hours_to_sell"] == 1
+    assert k["best_hours_utc"] is None  # needs 7 days
+    assert k["median_hours_to_sell"] == 1
     assert k["days_of_supply"] is not None and k["days_of_supply"] < 1
-    # Factions pool their houses; "all" is the region.
-    assert kpi(conn, "alliance")["p50"] == 100
+    assert k["trend_3d_vs_14d"] == 0
+    # Factions pool their houses; "all" is the region; usual lowest price
+    # comes from the faction history.
+    f = kpi(conn, "alliance")
+    assert f["p50"] == 100 and f["normal_min_price"] == 100 and f["price_vs_normal"] == 0
     assert kpi(conn, "horde")["ended_auctions"] == k["ended_auctions"]
     assert kpi(conn, "all")["ended_auctions"] == 2 * k["ended_auctions"]
     conn.close()
     stats = kpis.load_core(db.conn, "eu")
-    assert set(stats) == {"house:110", "house:113", "alliance", "horde", "all"}
-    assert stats["alliance"][ORE][0] == 100
+    assert set(stats) == {"alliance", "horde", "all"}  # houses are not exported
+    assert stats["alliance"][(ORE, "")]["max"] == 100
+    assert stats["alliance"][(ORE, "")]["grade"] == "B"
     db.close()
+    # The re-posts show as such, with the reasoning.
+    r = results(tmp_path / "history.db")
+    assert r[900_000][:2] == ("sold", "relist")
+    assert "Re-posted" in r[900_000][2]
+    assert r[10_000][:2] == ("sold", "")
+    assert "genuine sale" in r[10_000][2]
 
 
 def test_undercut_listing_marks_cancellation(tmp_path):
@@ -87,11 +108,29 @@ def test_undercut_listing_marks_cancellation(tmp_path):
     db.compute_kpis("eu")
     conn = sqlite3.connect(tmp_path / "history.db")
     k = kpi(conn, "house:110")
-    assert k["cancel_pct"] == 1.0
+    assert k["cancel_share"] == 1.0
     assert k["p50"] is None and k["max_price"] is None
     assert k["grade"] == "C"
     conn.close()
     db.close()
+    assert results(tmp_path / "history.db")[2][:2] == ("sold", "undercut")
+
+
+def test_suffix_is_part_of_the_market(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", ALLIANCE, [com(1, 1, 5000, item=CLOAK, bonus=12722),
+                               com(2, 1, 900, item=CLOAK)], T0)
+    db.record("eu", ALLIANCE, [], T0 + timedelta(hours=1))
+    db.compute_kpis("eu")
+    conn = sqlite3.connect(tmp_path / "history.db")
+    suffixed = conn.execute("SELECT suffix, p50 FROM item_kpis WHERE scope='house:110'"
+                            " AND item_id=? ORDER BY suffix", (CLOAK,)).fetchall()
+    assert suffixed[0] == ("", 900)
+    assert suffixed[1][0] != "" and suffixed[1][1] == 5000
+    conn.close()
+    db.close()
+    # The cheaper plain cloak does not make the suffixed one a cancellation.
+    assert results(tmp_path / "history.db")[1][:2] == ("sold", "")
 
 
 def test_long_gap_is_left_out(tmp_path):
@@ -104,6 +143,7 @@ def test_long_gap_is_left_out(tmp_path):
     assert k["ended_auctions"] == 0 and k["sold_units"] == 0
     conn.close()
     db.close()
+    assert "longer than 2 hours" in results(tmp_path / "history.db")[1][2]
 
 
 def test_queue_limits_max_price(tmp_path):
@@ -119,24 +159,63 @@ def test_queue_limits_max_price(tmp_path):
     conn = sqlite3.connect(tmp_path / "history.db")
     k = kpi(conn, "house:110")
     assert k["p90"] >= 180
-    assert k["max_price"] == 109   # demand (~12 units in 8 h) cannot clear 1000 units
-    assert k["units_cheaper"] == 0
+    assert k["queue_max"] == 109   # demand (~12 units in 8 h) cannot clear 1000 units
+    assert k["max_price"] == 109
+    assert k["units_below_max"] == 0
     conn.close()
     db.close()
 
 
+def test_old_auctions_are_checked_later(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", ALLIANCE, [com(1, 3, 500), com(2, 5, 100)], T0)
+    db.record("eu", ALLIANCE, [com(3, 3, 450), com(2, 5, 100)], T0 + timedelta(hours=1))
+    # As saved by the previous version: no check, no reasoning.
+    db.conn.execute("UPDATE auctions SET cancel_signal=NULL, outcome_reason=NULL")
+    db.conn.commit()
+    assert kpis.reclassify_auctions(db.conn) == 1
+    r = results(tmp_path / "history.db")
+    assert r[1][:2] == ("sold", "relist") and "Re-posted" in r[1][2]
+    # The Unify by faction button checks everything again (nothing changes here).
+    assert kpis.reclassify_auctions(db.conn, everything=True) == 0
+    db.close()
+
+
 def test_stats_in_exports(tmp_path):
-    stats = {"house:110": {ORE: (100, 90, 0.8312, 0.99, "B", 10.456, 0.123, 0, 1.0)},
-             "alliance": {ORE: (100, 90, 0.8, 0.99, "B", 10.0, 0.1, 0, 1.0)},
-             "all": {ORE: (100, 90, 0.8, 0.99, "A", 20.0, None, 0, None)}}
+    entry = {"max": 100, "floor": 90, "p8": 0.8312, "p24": 0.99, "grade": "B", "vel": 10.456,
+             "dos": 0.1234, "below": 0, "min": 95, "vsn": -0.05}
+    stats = {"alliance": {(ORE, ""): entry, (CLOAK, "of the Bear"): dict(entry, max=5000)},
+             "all": {(ORE, ""): dict(entry, grade="A", vsn=None)}}
     houses = {110: storage.summarize(ALLIANCE, [com(1, 5, 100)], [])}
     storage.write_latest(tmp_path, "eu", houses, T0, stats=stats)
     lua = (tmp_path / "latest" / "AuctionForeverData.lua").read_text()
     assert "stats = {" in lua
-    assert f"[{ORE}] = {{100, 90, 0.83, 0.99, \"B\", 10.46, 0.1, 0, 1.0}}," in lua
-    assert f"[{ORE}] = {{100, 90, 0.8, 0.99, \"A\", 20.0, nil, 0, nil}}," in lua
-    import json
+    assert (f'[{ORE}] = {{max = 100, floor = 90, p8 = 0.83, p24 = 0.99, grade = "B",'
+            f' vel = 10.5, dos = 0.12, below = 0, min = 95, vsn = -0.05}},') in lua
+    assert 'grade = "A"' in lua and "vsn = nil" not in lua
+    assert '["of the Bear"] = {max = 5000,' in lua
     doc = json.loads((tmp_path / "latest" / "eu_prices.json").read_text())
-    assert doc["stats"]["fields"][0] == "max_price"
-    assert doc["stats"]["houses"]["110"][str(ORE)][4] == "B"
-    assert doc["stats"]["factions"]["alliance"][str(ORE)][0] == 100
+    assert doc["stats"]["factions"]["alliance"][str(ORE)]["grade"] == "B"
+    assert doc["stats"]["region"][str(ORE)]["vsn"] is None
+    assert doc["stats"]["variants"]["alliance"][str(CLOAK)]["of the Bear"]["max"] == 5000
+
+
+def test_incremental_summaries_match_a_full_rebuild(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    _market(db, ALLIANCE, hours=20)
+    db.compute_kpis("eu")
+    for h in range(20, 45):  # more downloads after the first calculation
+        db.record("eu", ALLIANCE, [com(10_000 + h, 10 + h % 2, 100 + h), com(1, 5, 150),
+                                   com(900_000 + h, 3, 500)], T0 + timedelta(hours=h))
+        if h % 7 == 0:
+            db.compute_kpis("eu")
+    db.compute_kpis("eu")
+
+    def table():
+        return sorted(r[:4] + r[6:] for r in db.conn.execute("SELECT * FROM item_kpis"))
+
+    incremental = table()
+    kpis.reset_rollups(db.conn, scans_too=True)
+    db.compute_kpis("eu")
+    assert table() == incremental
+    db.close()

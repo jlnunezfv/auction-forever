@@ -1,33 +1,22 @@
-"""Per item selling statistics (KPIs), as defined in docs/price-analysis.md.
+"""Per item selling statistics (KPIs): section 11 of docs/price-analysis.md.
 
-Computed after every download from the `auctions` table and stored in the
-`item_kpis` table, for every auction house, every faction (its houses
-pooled) and the whole region ("all").
+A market is (region, scope, item_id, suffix). scope is a faction
+('alliance', 'horde', 'neutral': all its houses together, as in "Unify by
+faction", the official key of the document), one house ('house:<id>', for
+the Items window when a single house scan is selected) or 'all' (the whole
+region). suffix is '' for items without a random suffix.
 
-The 8 core KPIs (also exported to the addon):
-  max_price        recommended maximum sell price (lowest of three ceilings)
-  floor_price      minimum price: below it you sell cheaper than 3/4 of buyers
-  p_sold_8h/24h    chance that a unit sells within 8 / 24 hours
-  grade            confidence A / B / C
-  velocity         genuine units sold per hour (cancellations left out)
-  days_of_supply   how long the units listed now last at that pace
-  units_cheaper    units listed now below max_price (they sell before yours)
-  price_vs_usual   lowest price now / usual price (P50)
+Computed after every download that saved new data and stored in item_kpis.
+The work is split so that it stays fast with weeks of real data:
 
-Analysis KPIs (Items window only):
-  p25..p90         genuine sale price percentiles
-  cancel_pct       share of "sold" units that were really cancellations
-  trend_pct        3-day P50 against the 14-day P50
-  best_hour        UTC hour of the day with the most genuine sales
-  hours_to_sell    median time from listing to sale
-
-Cleaning (section 4 of the document): auctions whose disappearance was
-noticed more than 2 hours after they were last seen are left out;
-"sold" auctions that were re-posted (same quantity, same or lower price) or
-that vanished while a listing 5 % cheaper stayed on the AH count as
-cancelled; unknown outcomes are split between sold and expired by the
-chance they could not have expired yet. Units are weighted by age
-(half-life 7 days) inside a 14-day window.
+* the cancellation checks (4.2: re-posted, or vanished while a listing 5 %
+  cheaper stayed) are done once per auction, when it disappears
+  (HistoryDB.record, column auctions.cancel_signal);
+* here, SQL adds up the ended auctions of the window per house, item, suffix
+  and price, and Python pools houses into factions and the region and
+  derives the KPIs (percentiles, queue, price curve, grade...);
+* exposure (unit-hours on sale) comes from the per scan listing summaries
+  (item_snapshots / variant_snapshots) instead of every auction.
 """
 
 from __future__ import annotations
@@ -39,59 +28,57 @@ import time
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
-from .history import TIME_LEFT_HOURS
-
 log = logging.getLogger(__name__)
 
+# 11.1 Parameters.
 WINDOW_DAYS = 14
-HALF_LIFE_HOURS = 7 * 24
-SHORT_WINDOW_DAYS = 3
-LISTING_HOURS = 8          # listing duration used for the queue
-QUEUE_SHARE = 0.6          # share of the demand that reaches your listing
-TARGET_STR = 0.5           # wanted chance of selling, for the price curve
-PRIOR_K = 5                # Beta prior strength (units) for the price curve
-MAX_GAP_HOURS = 2          # longer gaps: outcome too uncertain, left out
-UNDERCUT = 0.95            # "vanished while a listing this much cheaper stayed"
-OUTLIER_FACTOR = 3         # order book: listings above 3 x P50 never compete
-TREND_THRESHOLD = 0.15
+SHORT_DAYS = 3
+LISTING_HOURS = 8
+TARGET_STR = 0.50
+K_QUEUE = 0.6
+MAX_GAP_H = 2
+PRIOR_K = 5          # Beta prior strength (units) for the price curve (6.2)
+OUTLIER_FACTOR = 3   # order book: listings above 3 x P50 never compete (4.4)
+TREND_ALERT = 0.15
+UNDERCUT = 0.95
 BUCKETS = [0, .85, .90, .95, 1.00, 1.05, 1.10, 1.20, 1.35, 1.50, 2.00]
 
-# Columns of item_kpis after (region, scope, item_id).
-KPI_COLUMNS = ("max_price", "floor_price", "p_sold_8h", "p_sold_24h", "grade", "velocity",
-               "days_of_supply", "units_cheaper", "current_min", "price_vs_usual",
-               "p25", "p50", "p75", "p90", "cancel_pct", "trend_pct", "best_hour",
-               "hours_to_sell", "ended_auctions", "genuine_auctions", "sold_units",
-               "listed_units", "history_hours", "computed_at")
+# Columns of item_kpis after (region, scope, item_id, suffix), in order.
+KPI_COLUMNS = (
+    "computed_at", "window_hours",
+    # core (11.2)
+    "max_price", "floor_price", "sell_prob_8h", "sell_prob_24h", "grade",
+    "velocity_per_hour", "days_of_supply", "units_below_max", "min_price_now",
+    "price_vs_normal",
+    # analysis (11.3)
+    "p25", "p50", "p75", "p90", "cancel_share", "trend_3d_vs_14d", "trend_alert",
+    "best_hours_utc", "median_hours_to_sell",
+    # supporting
+    "ended_auctions", "auctions_with_sale", "sold_units", "expired_units", "cancelled_units",
+    "str_low", "str_high", "listed_units", "normal_min_price", "curve_max", "queue_max",
+)
 
-CORE_KPIS = ("max_price", "floor_price", "p_sold_8h", "p_sold_24h", "grade", "velocity",
-             "days_of_supply", "units_cheaper", "price_vs_usual")
-
+# Exported to the addon, with their short Lua names (11.4).
+CORE_EXPORT = (("max", "max_price"), ("floor", "floor_price"), ("p8", "sell_prob_8h"),
+               ("p24", "sell_prob_24h"), ("grade", "grade"), ("vel", "velocity_per_hour"),
+               ("dos", "days_of_supply"), ("below", "units_below_max"),
+               ("min", "min_price_now"), ("vsn", "price_vs_normal"))
 
 
 def house_scope(house_id: int) -> str:
     return f"house:{house_id}"
 
 
-def weight_of(age_hours: float) -> float:
-    return 0.5 ** (max(age_hours, 0.0) / HALF_LIFE_HOURS)
-
-
-def weighted_hours(history_hours: float) -> float:
-    """Integral of the age weight over the history: the 'effective' hours."""
-    if history_hours <= 0:
-        return 0.0
-    return HALF_LIFE_HOURS / math.log(2) * (1 - 0.5 ** (history_hours / HALF_LIFE_HOURS))
-
-
-def weighted_percentiles(prices: dict[int, float], qs: list[float]) -> list[int | None]:
-    """Quantity-weighted percentiles of {price: units}."""
-    total = sum(prices.values())
+# ---------------------------------------------------------------- helpers
+def weighted_percentiles(prices: dict, qs: list[float]) -> list[int | None]:
+    """Quantity-weighted percentiles of {price: units}: the first price whose
+    cumulative share reaches q, as in the SQL of section 9.4."""
+    items = sorted((p, u) for p, u in prices.items() if u > 0)
+    total = sum(u for _, u in items)
     if total <= 0:
         return [None] * len(qs)
     out: list[int | None] = [None] * len(qs)
-    cum = 0.0
-    items = sorted(prices.items())
-    i = 0
+    cum, i = 0.0, 0
     for price, units in items:
         cum += units
         while i < len(qs) and cum >= qs[i] * total - 1e-9:
@@ -108,8 +95,7 @@ def wilson_width(k: int, n: int, z: float = 1.96) -> float:
         return 1.0
     p = k / n
     denom = 1 + z * z / n
-    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
-    return 2 * half
+    return 2 * z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
 
 
 def isotonic_non_increasing(values: list[float], weights: list[float]) -> list[float]:
@@ -128,6 +114,499 @@ def isotonic_non_increasing(values: list[float], weights: list[float]) -> list[f
     return out
 
 
+def _add(d: dict, k, v) -> None:
+    d[k] = d.get(k, 0) + v
+
+
+# ---------------------------------------------------------------- per market sums
+@dataclass
+class Acc:
+    """Sums for one market; houses are added together for factions/region."""
+    ended: int = 0
+    with_sale: int = 0
+    genuine: float = 0.0      # genuine units sold, without the unknown part
+    unk_sold: float = 0.0     # unknown units allocated to sold
+    expired: float = 0.0
+    unk_expired: float = 0.0
+    cancelled: int = 0
+    stored_sold: int = 0      # units stored as 'sold' before cleaning
+    exposure: float = 0.0     # unit-hours on sale
+    prices: dict = field(default_factory=dict)        # price -> genuine units (incl. unknown)
+    prices_short: dict = field(default_factory=dict)  # same, last SHORT_DAYS
+    expired_at: dict = field(default_factory=dict)    # price -> expired units (incl. unknown)
+    hours: dict = field(default_factory=dict)         # UTC hour -> genuine units
+    to_sell: dict = field(default_factory=dict)       # seconds -> genuine auctions
+    book: dict = field(default_factory=dict)          # price -> units listed now
+    listed_units: int = 0
+
+    def merge(self, o: "Acc") -> None:
+        for name in ("ended", "with_sale", "genuine", "unk_sold", "expired", "unk_expired",
+                     "cancelled", "stored_sold", "exposure", "listed_units"):
+            setattr(self, name, getattr(self, name) + getattr(o, name))
+        for name in ("prices", "prices_short", "expired_at", "hours", "to_sell", "book"):
+            mine = getattr(self, name)
+            for k, v in getattr(o, name).items():
+                _add(mine, k, v)
+
+
+@dataclass
+class Market:
+    window_hours: float = 0.0
+    items: dict = field(default_factory=dict)       # (item_id, suffix) -> Acc
+    normal: dict = field(default_factory=dict)      # (item_id, suffix) -> usual lowest price
+
+    def acc(self, key) -> Acc:
+        a = self.items.get(key)
+        if a is None:
+            self.items[key] = a = Acc()
+        return a
+
+    def merge(self, o: "Market") -> None:
+        self.window_hours = max(self.window_hours, o.window_hours)
+        for key, acc in o.items.items():
+            self.acc(key).merge(acc)
+
+
+# Unknown outcomes (4.3): share allocated to sold, by the time left bucket.
+_LO = "(CASE time_left WHEN 'SHORT' THEN 0 WHEN 'MEDIUM' THEN 0.5 WHEN 'LONG' THEN 2 ELSE 12 END)"
+_HI = "(CASE time_left WHEN 'SHORT' THEN 0.5 WHEN 'MEDIUM' THEN 2 WHEN 'LONG' THEN 12 ELSE 48 END)"
+_W = f"MAX(0.0, MIN(1.0, ({_HI} - (ended_at - last_seen) / 3600.0) / ({_HI} - {_LO})))"
+_CANCELLED = "(outcome = 'sold' AND cancel_signal IN ('relist', 'undercut'))"
+
+# 9.1 cleaning, per auction, as columns (ended auctions after `ended_at > ?`).
+_UNITS = f"""
+SELECT item_id, COALESCE(suffix, '') AS suffix, unit_price, first_seen, ended_at, outcome,
+       cancel_signal,
+       CASE WHEN {_CANCELLED} THEN sold_quantity - quantity ELSE sold_quantity END AS genuine,
+       CASE WHEN {_CANCELLED} THEN quantity ELSE 0 END AS cancelled,
+       CASE WHEN outcome = 'expired' THEN quantity ELSE 0 END AS expired,
+       CASE WHEN outcome = 'unknown' THEN quantity * {_W} ELSE 0 END AS unk_sold,
+       CASE WHEN outcome = 'unknown' THEN quantity * (1 - {_W}) ELSE 0 END AS unk_expired,
+       CASE WHEN outcome = 'sold' THEN sold_quantity ELSE 0 END AS stored_sold
+FROM auctions
+WHERE region = ? AND house_id = ? AND ended_at > ? AND ended_at IS NOT NULL
+  AND unit_price IS NOT NULL AND ended_at - last_seen <= {MAX_GAP_H * 3600}
+"""
+
+# ---------------------------------------------------------------- daily summaries
+# Reading every auction of 14 days at every download would get slow (a busy
+# house ends hundreds of thousands of auctions a day), so ended auctions and
+# scans are added to small per day summaries once, incrementally, and the
+# KPIs are computed from those. Prices are grouped in 1 % steps; each step
+# keeps the exact average price of its sales.
+PRICE_STEP = math.log(1.01)
+
+
+def price_bucket(price: int) -> int:
+    return int(round(math.log(max(price, 1)) / PRICE_STEP))
+
+
+def bucket_price(bucket: int) -> float:
+    return math.exp(bucket * PRICE_STEP)
+
+
+ROLLUP_SCHEMA = """
+CREATE TABLE IF NOT EXISTS kpi_rollup_state (
+    region TEXT NOT NULL, house_id INTEGER NOT NULL,
+    ended_to INTEGER NOT NULL DEFAULT 0,   -- ended auctions added up to this time
+    scans_to INTEGER NOT NULL DEFAULT 0,   -- scans added up to this time
+    PRIMARY KEY (region, house_id)
+);
+-- Ended auctions per day and price step (cleaned as in docs/price-analysis.md 9.1).
+CREATE TABLE IF NOT EXISTS kpi_daily (
+    region TEXT NOT NULL, house_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+    suffix TEXT NOT NULL, day INTEGER NOT NULL, bucket INTEGER NOT NULL,
+    ended INTEGER NOT NULL, with_sale INTEGER NOT NULL,
+    genuine REAL NOT NULL, unk_sold REAL NOT NULL, expired REAL NOT NULL,
+    unk_expired REAL NOT NULL, cancelled INTEGER NOT NULL, stored_sold INTEGER NOT NULL,
+    sold_value REAL NOT NULL,  -- unit price x genuine units, for the average price
+    PRIMARY KEY (region, house_id, item_id, suffix, day, bucket)
+) WITHOUT ROWID;
+-- Genuine units sold per day and hour of the day (UTC), for the best hours.
+CREATE TABLE IF NOT EXISTS kpi_hours (
+    region TEXT NOT NULL, house_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+    suffix TEXT NOT NULL, day INTEGER NOT NULL, hour INTEGER NOT NULL, units REAL NOT NULL,
+    PRIMARY KEY (region, house_id, item_id, suffix, day, hour)
+) WITHOUT ROWID;
+-- Genuine sales per day by time to sell (tenths of an hour).
+CREATE TABLE IF NOT EXISTS kpi_to_sell (
+    region TEXT NOT NULL, house_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+    suffix TEXT NOT NULL, day INTEGER NOT NULL, tenths INTEGER NOT NULL, n INTEGER NOT NULL,
+    PRIMARY KEY (region, house_id, item_id, suffix, day, tenths)
+) WITHOUT ROWID;
+-- Listings per day: unit-hours on sale (exposure) and the lowest prices.
+CREATE TABLE IF NOT EXISTS kpi_listed (
+    region TEXT NOT NULL, house_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+    suffix TEXT NOT NULL, day INTEGER NOT NULL,
+    unit_hours REAL NOT NULL, min_sum REAL NOT NULL, min_n INTEGER NOT NULL,
+    PRIMARY KEY (region, house_id, item_id, suffix, day)
+) WITHOUT ROWID;
+"""
+ROLLUP_TABLES = ("kpi_rollup_state", "kpi_daily", "kpi_hours", "kpi_to_sell", "kpi_listed")
+
+
+def reset_rollups(conn: sqlite3.Connection, scans_too: bool = False) -> None:
+    """Forget the ended-auction summaries (after results were re-checked)."""
+    with conn:
+        for table in ("kpi_daily", "kpi_hours", "kpi_to_sell"):
+            conn.execute(f"DELETE FROM {table}")
+        if scans_too:
+            conn.execute("DELETE FROM kpi_listed")
+            conn.execute("DELETE FROM kpi_rollup_state")
+        else:
+            conn.execute("UPDATE kpi_rollup_state SET ended_to = 0")
+
+
+def update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> None:
+    """Add the auctions ended and the scans saved since the last time."""
+    conn.create_function("kpi_bucket", 1, price_bucket, deterministic=True)
+    row = conn.execute("SELECT ended_to, scans_to FROM kpi_rollup_state WHERE region=?"
+                       " AND house_id=?", (region, house_id)).fetchone()
+    ended_to, scans_to = row if row else (0, 0)
+    new_ended = conn.execute("SELECT MAX(ended_at) FROM auctions WHERE region=? AND house_id=?"
+                             " AND ended_at > ?", (region, house_id, ended_to)).fetchone()[0]
+    args = (region, house_id, ended_to)
+    key = "region, house_id, item_id, suffix, day"
+    with conn:
+        if new_ended is not None:
+            sums = ("ended", "with_sale", "genuine", "unk_sold", "expired", "unk_expired",
+                    "cancelled", "stored_sold", "sold_value")
+            conn.execute(
+                f"INSERT INTO kpi_daily SELECT ?, ?, item_id, suffix, ended_at / 86400,"
+                f" kpi_bucket(unit_price), COUNT(*), SUM(genuine + unk_sold > 0),"
+                f" SUM(genuine), SUM(unk_sold), SUM(expired), SUM(unk_expired), SUM(cancelled),"
+                f" SUM(stored_sold), SUM(unit_price * (genuine + unk_sold)) FROM ({_UNITS})"
+                f" WHERE true GROUP BY 3, 4, 5, 6 ON CONFLICT ({key}, bucket) DO UPDATE SET "
+                + ", ".join(f"{c} = {c} + excluded.{c}" for c in sums),
+                (region, house_id, *args))
+            conn.execute(
+                f"INSERT INTO kpi_hours SELECT ?, ?, item_id, suffix, ended_at / 86400,"
+                f" CAST(ended_at / 3600 AS INTEGER) % 24, SUM(genuine + unk_sold)"
+                f" FROM ({_UNITS}) WHERE genuine + unk_sold > 0 GROUP BY 3, 4, 5, 6"
+                f" ON CONFLICT ({key}, hour) DO UPDATE SET units = units + excluded.units",
+                (region, house_id, *args))
+            first_scan = conn.execute("SELECT MIN(taken_at) FROM snapshots WHERE region=?"
+                                      " AND house_id=?", (region, house_id)).fetchone()[0]
+            conn.execute(
+                f"INSERT INTO kpi_to_sell SELECT ?, ?, item_id, suffix, ended_at / 86400,"
+                f" CAST(ROUND((ended_at - first_seen) / 360.0) AS INTEGER), COUNT(*)"
+                f" FROM ({_UNITS}) WHERE outcome = 'sold' AND COALESCE(cancel_signal, '') = ''"
+                f" AND first_seen > ? GROUP BY 3, 4, 5, 6"
+                f" ON CONFLICT ({key}, tenths) DO UPDATE SET n = n + excluded.n",
+                (region, house_id, *args, first_scan or 0))
+            ended_to = new_ended
+        # Scans: each one counts until the next scan of the house (gaps over
+        # MAX_GAP_H count nothing), so a scan is added once the next one exists.
+        scans = conn.execute("SELECT id, taken_at FROM snapshots WHERE region=? AND house_id=?"
+                             " AND taken_at >= ? ORDER BY taken_at",
+                             (region, house_id, scans_to)).fetchall()
+        pairs = [(sid, t, nxt - t) for (sid, t), (_n, nxt) in zip(scans, scans[1:])
+                 if t > scans_to or scans_to == 0]
+        if pairs:
+            conn.execute("DROP TABLE IF EXISTS temp.kpi_new_scans")
+            conn.execute("CREATE TEMP TABLE kpi_new_scans (id INTEGER PRIMARY KEY,"
+                         " day INTEGER, dur REAL)")
+            conn.executemany("INSERT INTO temp.kpi_new_scans VALUES (?, ?, ?)",
+                             [(sid, t // 86400, d / 3600 if d <= MAX_GAP_H * 3600 else 0.0)
+                              for sid, t, d in pairs])
+            upsert = (f" ON CONFLICT ({key}) DO UPDATE SET unit_hours = unit_hours +"
+                      " excluded.unit_hours, min_sum = min_sum + excluded.min_sum,"
+                      " min_n = min_n + excluded.min_n")
+            conn.execute(
+                "INSERT INTO kpi_listed SELECT ?, ?, v.item_id, v.suffix, s.day,"
+                " SUM(v.quantity * s.dur), 0, 0 FROM variant_snapshots v"
+                " JOIN temp.kpi_new_scans s ON s.id = v.snapshot_id WHERE v.suffix != ''"
+                " GROUP BY 3, 4, 5" + upsert, (region, house_id))
+            conn.execute(
+                "INSERT INTO kpi_listed SELECT ?, ?, i.item_id, '', s.day,"
+                " SUM((i.quantity - COALESCE(v.q, 0)) * s.dur),"
+                " SUM(COALESCE(i.min_price, 0)), SUM(i.min_price IS NOT NULL)"
+                " FROM item_snapshots i JOIN temp.kpi_new_scans s ON s.id = i.snapshot_id"
+                " LEFT JOIN (SELECT snapshot_id, item_id, SUM(quantity) AS q"
+                "  FROM variant_snapshots WHERE suffix != '' AND snapshot_id IN"
+                "  (SELECT id FROM temp.kpi_new_scans) GROUP BY 1, 2) v"
+                "  ON v.snapshot_id = i.snapshot_id AND v.item_id = i.item_id"
+                " WHERE true GROUP BY 3, 5" + upsert, (region, house_id))
+            conn.execute("DROP TABLE temp.kpi_new_scans")
+            scans_to = pairs[-1][1]
+        conn.execute("INSERT OR REPLACE INTO kpi_rollup_state VALUES (?, ?, ?, ?)",
+                     (region, house_id, ended_to, scans_to))
+
+
+def prune_rollups(conn: sqlite3.Connection, before_day: int) -> None:
+    with conn:
+        for table in ("kpi_daily", "kpi_hours", "kpi_to_sell", "kpi_listed"):
+            conn.execute(f"DELETE FROM {table} WHERE day < ?", (before_day,))
+
+
+def house_market(conn: sqlite3.Connection, region: str, house_id: int) -> Market | None:
+    span = conn.execute("SELECT MIN(taken_at), MAX(taken_at) FROM snapshots"
+                        " WHERE region=? AND house_id=?", (region, house_id)).fetchone()
+    if not span or span[1] is None:
+        return None
+    update_rollups(conn, region, house_id)
+    t_first, t_end = span
+    t_start = t_end - WINDOW_DAYS * 86400
+    first_day = t_start // 86400 + 1          # whole days: the window is 14 days
+    short_day = (t_end - SHORT_DAYS * 86400) // 86400 + 1
+    m = Market(window_hours=(t_end - max(t_first, first_day * 86400)) / 3600)
+    args = (region, house_id, first_day)
+    where = "region=? AND house_id=? AND day >= ?"
+
+    # Sales, expiries and cancellations per price step (KPIs 1-5, 9-11).
+    for item, sfx, bucket, recent, n, sales, gen, us, ex, ue, ca, st, value in conn.execute(
+            f"SELECT item_id, suffix, bucket, day >= ?, SUM(ended), SUM(with_sale),"
+            f" SUM(genuine), SUM(unk_sold), SUM(expired), SUM(unk_expired), SUM(cancelled),"
+            f" SUM(stored_sold), SUM(sold_value) FROM kpi_daily WHERE {where}"
+            f" GROUP BY 1, 2, 3, 4", (short_day, *args)):
+        a = m.acc((item, sfx))
+        a.ended += n
+        a.with_sale += sales
+        a.genuine += gen
+        a.unk_sold += us
+        a.expired += ex
+        a.unk_expired += ue
+        a.cancelled += ca
+        a.stored_sold += st
+        if gen + us > 0:
+            price = int(round(value / (gen + us)))
+            _add(a.prices, price, gen + us)
+            if recent:
+                _add(a.prices_short, price, gen + us)
+        if ex + ue > 0:
+            _add(a.expired_at, int(round(bucket_price(bucket))), ex + ue)
+    for item, sfx, hour, units in conn.execute(
+            f"SELECT item_id, suffix, hour, SUM(units) FROM kpi_hours WHERE {where}"
+            f" GROUP BY 1, 2, 3", args):
+        _add(m.acc((item, sfx)).hours, hour, units)
+    for item, sfx, tenths, n in conn.execute(
+            f"SELECT item_id, suffix, tenths, SUM(n) FROM kpi_to_sell WHERE {where}"
+            f" GROUP BY 1, 2, 3", args):
+        _add(m.acc((item, sfx)).to_sell, tenths * 360, n)
+    for item, sfx, unit_hours, min_sum, min_n in conn.execute(
+            f"SELECT item_id, suffix, SUM(unit_hours), SUM(min_sum), SUM(min_n)"
+            f" FROM kpi_listed WHERE {where} GROUP BY 1, 2", args):
+        if unit_hours > 0:
+            m.acc((item, sfx)).exposure = unit_hours
+        if min_n:
+            m.normal[(item, sfx)] = min_sum / min_n
+
+    # Order book now (KPIs 6-8).
+    for item, sfx, price, units in conn.execute(
+            "SELECT item_id, COALESCE(suffix, ''), unit_price, SUM(quantity) FROM auctions"
+            " WHERE region=? AND house_id=? AND ended_at IS NULL AND unit_price IS NOT NULL"
+            " GROUP BY 1, 2, 3", (region, house_id)):
+        a = m.acc((item, sfx))
+        _add(a.book, price, units)
+        a.listed_units += units
+    return m
+
+
+# ---------------------------------------------------------------- the KPIs
+def _grade(n: int, k: int, str_low, str_high, window_hours: float) -> str:
+    """Section 8 / 11.5."""
+    narrow = str_low is not None and str_high - str_low <= 0.20
+    if (n >= 100 and k >= 30 and window_hours >= 168 and narrow
+            and wilson_width(k, n) <= 0.15):
+        return "A"
+    if n >= 30 and k >= 10 and window_hours >= 24 and narrow:
+        return "B"
+    return "C"
+
+
+def _curve_max(acc: Acc, p50: int) -> int | None:
+    """Ceiling 2 (6.2): price-response curve with a Beta prior and isotonic fit."""
+    sold = acc.genuine + acc.unk_sold
+    total = sold + acc.expired + acc.unk_expired
+    if total <= 0:
+        return None
+    str_all = sold / total
+    buckets = []
+    for lo, hi in zip(BUCKETS, BUCKETS[1:]):
+        s = sum(u for p, u in acc.prices.items() if lo <= p / p50 < hi)
+        x = sum(u for p, u in acc.expired_at.items() if lo <= p / p50 < hi)
+        buckets.append((s, x, hi))
+    rates = [(s + PRIOR_K * str_all) / (s + x + PRIOR_K) for s, x, _ in buckets]
+    rates = isotonic_non_increasing(rates, [s + x + PRIOR_K for s, x, _ in buckets])
+    ok = [hi for (s, _, hi), rate in zip(buckets, rates) if rate >= TARGET_STR and s > 0]
+    return int(p50 * max(ok)) if ok else None
+
+
+def _queue_max(acc: Acc, p50: int, demand: float) -> int | None:
+    """Ceiling 3 (6.3): highest price whose cheaper units fit in the demand."""
+    best, cum = None, 0
+    for price in sorted(acc.book):
+        if price > OUTLIER_FACTOR * p50:
+            break
+        if cum <= demand:
+            best = price - 1
+        cum += acc.book[price]
+    if cum <= demand:
+        return None  # the whole book sells: no limit
+    return best
+
+
+def finalize(acc: Acc, window_hours: float, normal: float | None, now: int) -> dict:
+    sold = acc.genuine + acc.unk_sold
+    denom = acc.genuine + acc.expired + acc.unk_sold + acc.unk_expired
+    str_low = acc.genuine / denom if denom else None
+    str_high = (acc.genuine + acc.unk_sold + acc.unk_expired) / denom if denom else None
+    p25, p50, p75, p90 = weighted_percentiles(acc.prices, [.25, .5, .75, .9])
+    velocity = sold / window_hours if window_hours > 0 else None
+    h = sold / acc.exposure if acc.exposure > 0 else None
+    min_now = min(acc.book) if acc.book else None
+
+    curve_max = queue_max = max_price = trend = None
+    if p50:
+        curve_max = _curve_max(acc, p50)
+        queue_max = _queue_max(acc, p50, (velocity or 0) * LISTING_HOURS * K_QUEUE)
+        max_price = min(c for c in (curve_max, queue_max, p90) if c is not None)
+        p50_short = weighted_percentiles(acc.prices_short, [.5])[0]
+        trend = p50_short / p50 - 1 if p50_short else None
+    best_hours = None
+    if window_hours >= 168 and acc.hours:
+        top = sorted(acc.hours, key=lambda hr: (-acc.hours[hr], hr))[:3]
+        best_hours = ",".join(str(hr) for hr in sorted(top))
+    tts = None
+    if acc.to_sell:
+        n = sum(acc.to_sell.values())
+        cum = 0
+        for secs in sorted(acc.to_sell):
+            cum += acc.to_sell[secs]
+            if cum >= n / 2:
+                tts = round(secs / 3600, 1)
+                break
+    return {
+        "computed_at": now,
+        "window_hours": window_hours,
+        "max_price": max_price,
+        "floor_price": p25,
+        "sell_prob_8h": 1 - math.exp(-h * 8) if h is not None else None,
+        "sell_prob_24h": 1 - math.exp(-h * 24) if h is not None else None,
+        "grade": _grade(acc.ended, acc.with_sale, str_low, str_high, window_hours),
+        "velocity_per_hour": velocity,
+        "days_of_supply": (acc.listed_units / (velocity * 24)) if velocity else None,
+        "units_below_max": (sum(u for p, u in acc.book.items() if p < max_price)
+                            if max_price is not None else None),
+        "min_price_now": min_now,
+        "price_vs_normal": min_now / normal - 1 if min_now and normal else None,
+        "p25": p25, "p50": p50, "p75": p75, "p90": p90,
+        "cancel_share": acc.cancelled / acc.stored_sold if acc.stored_sold else None,
+        "trend_3d_vs_14d": trend,
+        "trend_alert": int(abs(trend) > TREND_ALERT) if trend is not None else None,
+        "best_hours_utc": best_hours,
+        "median_hours_to_sell": tts,
+        "ended_auctions": acc.ended,
+        "auctions_with_sale": acc.with_sale,
+        "sold_units": sold,
+        "expired_units": acc.expired + acc.unk_expired,
+        "cancelled_units": acc.cancelled,
+        "str_low": str_low,
+        "str_high": str_high,
+        "listed_units": acc.listed_units,
+        "normal_min_price": int(normal) if normal else None,
+        "curve_max": curve_max,
+        "queue_max": queue_max,
+    }
+
+
+def _rows(region: str, scope: str, market: Market, now: int) -> list[tuple]:
+    rows = []
+    for (item_id, suffix), acc in market.items.items():
+        if not acc.ended and not acc.book:
+            continue
+        k = finalize(acc, market.window_hours, market.normal.get((item_id, suffix)), now)
+        rows.append((region, scope, item_id, suffix, *(k[c] for c in KPI_COLUMNS)))
+    return rows
+
+
+def _faction_normals(conn: sqlite3.Connection, region: str, t_start: int) -> dict:
+    """Usual lowest price per faction (faction_item_hourly) and for the region."""
+    out: dict = {}
+    for faction, item, normal in conn.execute(
+            "SELECT faction, item_id, AVG(min_price) FROM faction_item_hourly"
+            " WHERE region=? AND hour >= ? AND min_price IS NOT NULL GROUP BY 1, 2",
+            (region, t_start)):
+        out.setdefault(faction, {})[(item, "")] = normal
+    for item, normal in conn.execute(
+            "SELECT item_id, AVG(m) FROM (SELECT item_id, hour, MIN(min_price) AS m"
+            " FROM faction_item_hourly WHERE region=? AND hour >= ? AND min_price IS NOT NULL"
+            " GROUP BY 1, 2) GROUP BY 1", (region, t_start)):
+        out.setdefault("all", {})[(item, "")] = normal
+    return out
+
+
+def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
+                 now: int | None = None) -> int:
+    """Recompute item_kpis for every house, faction and the region.
+
+    Reading takes a while on a big database; the table is only locked for
+    writing at the end, for a moment. Returns the rows written.
+    """
+    now = int(now or time.time())
+    started = time.monotonic()
+    if reclassify_auctions(conn):
+        reset_rollups(conn)  # results changed: add the ended auctions up again
+    regions = [region] if region else [r[0] for r in conn.execute(
+        "SELECT DISTINCT region FROM snapshots")]
+    results: dict[str, list[tuple]] = {}
+    for reg in regions:
+        houses = conn.execute(
+            "SELECT DISTINCT s.house_id, COALESCE(h.faction, 'neutral') FROM snapshots s"
+            " LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id"
+            " WHERE s.region = ? ORDER BY s.house_id", (reg,)).fetchall()
+        t_end = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region=?",
+                             (reg,)).fetchone()[0] or 0
+        normals = _faction_normals(conn, reg, t_end - WINDOW_DAYS * 86400)
+        by_faction: dict[str, list[int]] = {}
+        for house_id, faction in houses:
+            by_faction.setdefault(faction, []).append(house_id)
+        rows: list[tuple] = []
+        region_market = Market(normal=normals.get("all", {}))
+        for faction, ids in sorted(by_faction.items()):
+            faction_market = Market(normal=normals.get(faction, {}))
+            for house_id in ids:
+                market = house_market(conn, reg, house_id)
+                if market is None:
+                    continue
+                rows += _rows(reg, house_scope(house_id), market, now)
+                faction_market.merge(market)
+            rows += _rows(reg, faction, faction_market, now)
+            region_market.merge(faction_market)
+        rows += _rows(reg, "all", region_market, now)
+        results[reg] = rows
+    marks = ",".join("?" * (4 + len(KPI_COLUMNS)))
+    newest = conn.execute("SELECT MAX(taken_at) FROM snapshots").fetchone()[0] or 0
+    prune_rollups(conn, newest // 86400 - WINDOW_DAYS - 2)
+    written = 0
+    with conn:
+        for reg, rows in results.items():
+            conn.execute("DELETE FROM item_kpis WHERE region=?", (reg,))
+            conn.executemany(f"INSERT INTO item_kpis (region, scope, item_id, suffix,"
+                             f" {', '.join(KPI_COLUMNS)}) VALUES ({marks})", rows)
+            written += len(rows)
+    log.info("Item statistics: %d rows in %.1f s", written, time.monotonic() - started)
+    return written
+
+
+def load_core(conn: sqlite3.Connection, region: str) -> dict[str, dict]:
+    """{scope: {(item_id, suffix): {short name: value}}} of the factions and the
+    region, for the addon export; markets with genuine sales only."""
+    out: dict[str, dict] = {}
+    cols = ", ".join(c for _, c in CORE_EXPORT)
+    try:
+        cur = conn.execute(f"SELECT scope, item_id, suffix, {cols} FROM item_kpis"
+                           " WHERE region=? AND p50 IS NOT NULL AND scope NOT LIKE 'house:%'"
+                           " ORDER BY scope, item_id, suffix", (region,))
+        for scope, item_id, suffix, *values in cur:
+            out.setdefault(scope, {})[(item_id, suffix)] = {
+                short: v for (short, _), v in zip(CORE_EXPORT, values)}
+    except sqlite3.OperationalError:
+        pass
+    return out
+
+
+# ---------------------------------------------------------------- cancellations
 class _MinTree:
     """Fenwick tree: insert (position, value), query min value over a prefix."""
 
@@ -152,388 +631,130 @@ class _MinTree:
         return best
 
 
-@dataclass
-class Acc:
-    """Per item sums for one market; houses of a faction are merged."""
-    sold: float = 0.0            # weighted genuine units (incl. allocated unknown)
-    expired: float = 0.0         # weighted expired units (incl. allocated unknown)
-    genuine_known: float = 0.0   # weighted genuine units without the unknown part
-    unknown: float = 0.0         # weighted unknown units
-    genuine_raw: int = 0         # units, unweighted, for the cancellation share
-    cancelled_raw: int = 0
-    exposure: float = 0.0        # weighted unit-hours on sale
-    ended: int = 0               # ended auctions after cleaning
-    genuine_auctions: int = 0
-    prices: dict = field(default_factory=dict)      # price -> weighted genuine units
-    prices_3d: dict = field(default_factory=dict)   # price -> units, last 3 days
-    sales_3d: int = 0
-    outcomes: dict = field(default_factory=dict)    # price -> [sold, expired] weighted
-    hour_units: list = field(default_factory=lambda: [0.0] * 24)
-    sell_hours: list = field(default_factory=list)
-    listings: dict = field(default_factory=dict)    # price -> units listed now
-    listed_units: int = 0
+def _signals(rows: list[tuple]) -> dict[int, str]:
+    """Cancellation checks (4.2) of the 'sold' auctions of one item and suffix.
 
-    def merge(self, o: "Acc") -> None:
-        for name in ("sold", "expired", "genuine_known", "unknown", "genuine_raw",
-                     "cancelled_raw", "exposure", "ended", "genuine_auctions", "sales_3d",
-                     "listed_units"):
-            setattr(self, name, getattr(self, name) + getattr(o, name))
-        for name in ("prices", "prices_3d", "listings"):
-            mine = getattr(self, name)
-            for k, v in getattr(o, name).items():
-                mine[k] = mine.get(k, 0) + v
-        for k, (s, x) in o.outcomes.items():
-            e = self.outcomes.setdefault(k, [0.0, 0.0])
-            e[0] += s
-            e[1] += x
-        for h in range(24):
-            self.hour_units[h] += o.hour_units[h]
-        self.sell_hours += o.sell_hours
-
-
-@dataclass
-class Market:
-    """One scope: its items plus how much history it has."""
-    history_hours: float = 0.0
-    items: dict = field(default_factory=dict)  # item_id -> Acc
-
-    def merge(self, o: "Market") -> None:
-        self.history_hours = max(self.history_hours, o.history_hours)
-        for item_id, acc in o.items.items():
-            mine = self.items.get(item_id)
-            if mine is None:
-                self.items[item_id] = mine = Acc()
-            mine.merge(acc)
-
-
-# Row layout of the query in house_market().
-(I_ITEM, I_SUFFIX, I_PRICE, I_START, I_QTY, I_SOLD, I_TL, I_FIRST, I_LAST, I_END,
- I_OUT) = range(11)
-
-
-def _unknown_weight(time_left: str | None, gap_h: float) -> float:
-    lo, hi = TIME_LEFT_HOURS.get(time_left or "", (0, 48))
-    if hi <= lo:
-        return 0.0
-    return max(0.0, min(1.0, (hi - gap_h) / (hi - lo)))
-
-
-def _cancelled_flags(rows: list[tuple]) -> set[int]:
-    """Indexes of 'sold' rows that were really cancelled (rules 4.2 a and b)."""
-    flagged: set[int] = set()
-    by_suffix: dict[str, list[int]] = {}
-    for i, r in enumerate(rows):
-        if r[I_PRICE] is not None:
-            by_suffix.setdefault(r[I_SUFFIX] or "", []).append(i)
-    for idxs in by_suffix.values():
-        # a) re-posted: new auction first seen when this one vanished, with the
-        #    quantity that was left, at the same or a lower price.
-        posted: dict[tuple[int, int], int] = {}
-        for i in idxs:
-            r = rows[i]
-            key = (r[I_FIRST], r[I_START])
-            if key not in posted or r[I_PRICE] < posted[key]:
-                posted[key] = r[I_PRICE]
-        queries = []
-        for i in idxs:
-            r = rows[i]
-            if r[I_OUT] != "sold" or r[I_END] is None:
-                continue
-            p = posted.get((r[I_END], r[I_QTY]))
-            if p is not None and p <= r[I_PRICE]:
-                flagged.add(i)
-            else:
-                queries.append(i)
-        if not queries:
-            continue
-        # b) vanished while a listing >= 5 % cheaper was there before and after:
-        #    some b with first_seen <= d.last_seen and end > d.ended_at.
-        ends = sorted({rows[i][I_END] for i in idxs if rows[i][I_END] is not None})
-        m = len(ends) + 1  # +1: still listed (end = infinity)
-
-        def rev_pos(end):  # position counted from the latest end
-            k = len(ends) if end is None else bisect_right(ends, end) - 1
-            return m - 1 - k
-
-        tree = _MinTree(m)
-        bs = sorted(idxs, key=lambda i: rows[i][I_FIRST])
-        j = 0
-        for i in sorted(queries, key=lambda i: rows[i][I_LAST]):
-            d = rows[i]
-            while j < len(bs) and rows[bs[j]][I_FIRST] <= d[I_LAST]:
-                b = rows[bs[j]]
-                tree.insert(rev_pos(b[I_END]), b[I_PRICE])
-                j += 1
-            # ends strictly greater than d.ended_at: reversed positions < count
-            count = m - 1 - (bisect_right(ends, d[I_END]) - 1)
-            if tree.prefix_min(count) <= d[I_PRICE] * UNDERCUT:
-                flagged.add(i)
-    return flagged
-
-
-def _add_item(acc: Acc, rows: list[tuple], t_start: int, t_end: int, first_scan: int) -> None:
-    cancelled = _cancelled_flags(rows)
-    for i, r in enumerate(rows):
-        price, end, last = r[I_PRICE], r[I_END], r[I_LAST]
-        if end is None:  # still listed
-            if price is not None:
-                acc.listings[price] = acc.listings.get(price, 0) + r[I_QTY]
-            acc.listed_units += r[I_QTY]
-            stop = min(last, t_end)
-            mid_age = (t_end - (max(r[I_FIRST], t_start) + stop) / 2) / 3600
-            hours = (stop - max(r[I_FIRST], t_start)) / 3600
-            if hours > 0:
-                acc.exposure += r[I_QTY] * hours * weight_of(mid_age)
-            continue
-        gap_h = (end - last) / 3600
-        excluded = gap_h > MAX_GAP_HOURS
-        stop = min(last if excluded else end, t_end)
-        start = max(r[I_FIRST], t_start)
-        w_age = weight_of((t_end - (start + stop) / 2) / 3600)
-        if stop > start:
-            acc.exposure += r[I_QTY] * (stop - start) / 3600 * w_age
-        if excluded or price is None or end <= t_start:
-            continue
-        w_end = weight_of((t_end - end) / 3600)
-        left, outcome = r[I_QTY], r[I_OUT]
-        if outcome == "sold" and i in cancelled:
-            genuine, cancel, expired, unk = r[I_SOLD] - left, left, 0, 0
-        elif outcome == "sold":
-            genuine, cancel, expired, unk = r[I_SOLD], 0, 0, 0
-        elif outcome == "expired":
-            genuine, cancel, expired, unk = r[I_SOLD], 0, left, 0
-        else:
-            genuine, cancel, expired, unk = r[I_SOLD], 0, 0, left
-        genuine = max(genuine, 0)
-        wu = _unknown_weight(r[I_TL], gap_h) if unk else 0.0
-        sold_w = (genuine + unk * wu) * w_end
-        exp_w = (expired + unk * (1 - wu)) * w_end
-        acc.ended += 1
-        acc.sold += sold_w
-        acc.expired += exp_w
-        acc.genuine_known += genuine * w_end
-        acc.unknown += unk * w_end
-        acc.genuine_raw += genuine
-        acc.cancelled_raw += cancel
-        o = acc.outcomes.setdefault(price, [0.0, 0.0])
-        o[0] += sold_w
-        o[1] += exp_w
-        if sold_w > 0:
-            acc.genuine_auctions += 1
-            acc.prices[price] = acc.prices.get(price, 0) + sold_w
-            hour = int(((last + end) / 2) // 3600 % 24)
-            acc.hour_units[hour] += sold_w
-            if end > t_end - SHORT_WINDOW_DAYS * 86400:
-                acc.prices_3d[price] = acc.prices_3d.get(price, 0) + genuine + unk * wu
-                acc.sales_3d += 1
-            if outcome == "sold" and i not in cancelled and r[I_FIRST] > first_scan:
-                acc.sell_hours.append((end - r[I_FIRST]) / 3600)
-
-
-def house_market(conn: sqlite3.Connection, region: str, house_id: int) -> Market | None:
-    span = conn.execute("SELECT MIN(taken_at), MAX(taken_at) FROM snapshots"
-                        " WHERE region=? AND house_id=?", (region, house_id)).fetchone()
-    if not span or span[1] is None:
-        return None
-    first_scan, t_end = span
-    t_start = t_end - WINDOW_DAYS * 86400
-    market = Market(history_hours=(t_end - max(first_scan, t_start)) / 3600)
-    cur = conn.execute(
-        "SELECT item_id, suffix, unit_price, start_quantity, quantity, sold_quantity,"
-        " time_left, first_seen, last_seen, ended_at, outcome FROM auctions"
-        " WHERE region=? AND house_id=? AND (ended_at IS NULL OR ended_at > ?)"
-        " ORDER BY item_id", (region, house_id, t_start))
-    item_id, rows = None, []
-    for r in cur:
-        if r[I_ITEM] != item_id:
-            if rows:
-                _add_item(market.items.setdefault(item_id, Acc()), rows, t_start, t_end,
-                          first_scan)
-            item_id, rows = r[I_ITEM], []
-        rows.append(r)
-    if rows:
-        _add_item(market.items.setdefault(item_id, Acc()), rows, t_start, t_end, first_scan)
-    return market
-
-
-def _grade(acc: Acc, history_hours: float) -> str:
-    total = acc.sold + acc.expired
-    # Unknown units decide between "all expired" and "all sold": if those two
-    # bounds are more than 20 points apart the estimate is too uncertain.
-    if total > 0 and acc.unknown / total > 0.20:
-        return "C"
-    n, k = acc.ended, acc.genuine_auctions
-    if n >= 100 and k >= 30 and wilson_width(k, n) <= 0.15 and history_hours >= 7 * 24:
-        return "A"
-    if n >= 30 and k >= 10 and history_hours >= 24:
-        return "B"
-    return "C"
-
-
-def _curve_max(acc: Acc, p50: int) -> int | None:
-    total = acc.sold + acc.expired
-    if total <= 0:
-        return None
-    str_all = acc.sold / total
-    buckets = []
-    for lo, hi in zip(BUCKETS, BUCKETS[1:]):
-        s = x = 0.0
-        for price, (ps, px) in acc.outcomes.items():
-            if lo <= price / p50 < hi:
-                s += ps
-                x += px
-        buckets.append((s, x, hi))
-    rates = [(s + PRIOR_K * str_all) / (s + x + PRIOR_K) for s, x, _ in buckets]
-    rates = isotonic_non_increasing(rates, [s + x + PRIOR_K for s, x, _ in buckets])
-    ok = [hi for (s, _, hi), rate in zip(buckets, rates) if rate >= TARGET_STR and s > 0]
-    return int(p50 * max(ok)) if ok else None
-
-
-def finalize(acc: Acc, history_hours: float, now: int) -> dict:
-    """The KPIs of one item in one market."""
-    p25, p50, p75, p90 = weighted_percentiles(acc.prices, [.25, .5, .75, .9])
-    hours = weighted_hours(history_hours)
-    velocity = acc.sold / hours if hours > 0 else 0.0
-    h = acc.sold / acc.exposure if acc.exposure > 0 else None
-    grade = _grade(acc, history_hours)
-    current_min = min(acc.listings) if acc.listings else None
-
-    max_price = None
-    if p50:
-        ceilings = [p90]
-        if grade in ("A", "B"):
-            ceilings.append(_curve_max(acc, p50))
-        demand = velocity * LISTING_HOURS * QUEUE_SHARE
-        queue_max, cum = None, 0
-        for price in sorted(acc.listings):
-            if price > OUTLIER_FACTOR * p50:
-                break
-            if cum <= demand:
-                queue_max = price - 1
-            cum += acc.listings[price]
-        if cum > demand and queue_max is not None:
-            ceilings.append(max(queue_max, 1))
-        max_price = min(c for c in ceilings if c is not None)
-
-    trend = None
-    if p50 and acc.sales_3d >= 5 and history_hours >= 4 * 24:
-        p50_3d = weighted_percentiles(acc.prices_3d, [.5])[0]
-        if p50_3d:
-            trend = p50_3d / p50 - 1
-    best_hour = None
-    if sum(acc.hour_units) > 0:
-        best_hour = max(range(24), key=lambda i: acc.hour_units[i])
-    to_sell = None
-    if acc.sell_hours:
-        s = sorted(acc.sell_hours)
-        mid = len(s) // 2
-        to_sell = s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2
-    stored = acc.genuine_raw + acc.cancelled_raw
-    return {
-        "max_price": max_price,
-        "floor_price": p25,
-        "p_sold_8h": 1 - math.exp(-h * 8) if h is not None else None,
-        "p_sold_24h": 1 - math.exp(-h * 24) if h is not None else None,
-        "grade": grade,
-        "velocity": velocity,
-        "days_of_supply": (acc.listed_units / (velocity * 24)) if velocity > 0 else None,
-        "units_cheaper": (sum(q for p, q in acc.listings.items() if p < max_price)
-                          if max_price is not None else None),
-        "current_min": current_min,
-        "price_vs_usual": current_min / p50 if current_min and p50 else None,
-        "p25": p25, "p50": p50, "p75": p75, "p90": p90,
-        "cancel_pct": acc.cancelled_raw / stored if stored else None,
-        "trend_pct": trend,
-        "best_hour": best_hour,
-        "hours_to_sell": to_sell,
-        "ended_auctions": acc.ended,
-        "genuine_auctions": acc.genuine_auctions,
-        "sold_units": acc.sold,
-        "listed_units": acc.listed_units,
-        "history_hours": history_hours,
-        "computed_at": now,
-    }
-
-
-def _rows(region: str, scope: str, market: Market, now: int) -> list[tuple]:
-    rows = []
-    for item_id, acc in market.items.items():
-        k = finalize(acc, market.history_hours, now)
-        rows.append((region, scope, item_id, *(k[c] for c in KPI_COLUMNS)))
-    return rows
-
-
-def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
-                 now: int | None = None) -> int:
-    """Recompute item_kpis for every house, faction and region. Returns rows written.
-
-    The reading takes a while on a big database; the table is only locked
-    for writing at the end, for a moment.
+    rows: (auction_id, price, start_quantity, quantity, first_seen, last_seen,
+    ended_at, outcome). Returns {auction_id: 'relist' / 'undercut' / ''}.
+    Used for auctions that ended before the checks were done at download time.
     """
-    now = int(now or time.time())
-    started = time.monotonic()
-    regions = [region] if region else [r[0] for r in conn.execute(
-        "SELECT DISTINCT region FROM snapshots")]
-    results: dict[str, list[tuple]] = {}
-    for reg in regions:
-        houses = conn.execute(
-            "SELECT DISTINCT s.house_id, COALESCE(h.faction, 'neutral') FROM snapshots s"
-            " LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id"
-            " WHERE s.region = ? ORDER BY s.house_id", (reg,)).fetchall()
-        by_faction: dict[str, list[int]] = {}
-        for house_id, faction in houses:
-            by_faction.setdefault(faction, []).append(house_id)
-        rows: list[tuple] = []
-        region_market = Market()
-        for faction, ids in sorted(by_faction.items()):
-            faction_market = Market()
-            for house_id in ids:
-                market = house_market(conn, reg, house_id)
-                if market is None:
-                    continue
-                rows += _rows(reg, house_scope(house_id), market, now)
-                faction_market.merge(market)
-            rows += _rows(reg, faction, faction_market, now)
-            region_market.merge(faction_market)
-        rows += _rows(reg, "all", region_market, now)
-        results[reg] = rows
-    marks = ",".join("?" * (3 + len(KPI_COLUMNS)))
-    written = 0
-    with conn:
-        for reg, rows in results.items():
-            conn.execute("DELETE FROM item_kpis WHERE region=?", (reg,))
-            conn.executemany(f"INSERT INTO item_kpis (region, scope, item_id,"
-                             f" {', '.join(KPI_COLUMNS)}) VALUES ({marks})", rows)
-            written += len(rows)
-    log.info("Item statistics: %d rows in %.1f s", written, time.monotonic() - started)
-    return written
+    out: dict[int, str] = {}
+    posted: dict[tuple, int] = {}
+    for r in rows:
+        key = (r[4], r[2])
+        if key not in posted or r[1] < posted[key]:
+            posted[key] = r[1]
+    queries = []
+    for r in rows:
+        if r[7] != "sold" or r[6] is None:
+            continue
+        p = posted.get((r[6], r[3]))
+        if p is not None and p <= r[1]:
+            out[r[0]] = "relist"
+        else:
+            queries.append(r)
+    if not queries:
+        return out
+    ends = sorted({r[6] for r in rows if r[6] is not None})
+    m = len(ends) + 1
 
+    def rev_pos(end):  # position counted from the latest end (still listed = 0)
+        k = len(ends) if end is None else bisect_right(ends, end) - 1
+        return m - 1 - k
 
-def load_core(conn: sqlite3.Connection, region: str) -> dict[str, dict[int, tuple]]:
-    """{scope: {item_id: core KPIs}} for the addon export; items with sales only."""
-    out: dict[str, dict[int, tuple]] = {}
-    try:
-        cur = conn.execute(f"SELECT scope, item_id, {', '.join(CORE_KPIS)} FROM item_kpis"
-                           " WHERE region=? AND p50 IS NOT NULL ORDER BY scope, item_id",
-                           (region,))
-        for scope, item_id, *values in cur:
-            out.setdefault(scope, {})[item_id] = tuple(values)
-    except sqlite3.OperationalError:
-        pass
+    tree = _MinTree(m)
+    bs = sorted(rows, key=lambda r: r[4])
+    j = 0
+    for d in sorted(queries, key=lambda r: r[5]):
+        # listings first seen by d's last scan, still there after d ended
+        while j < len(bs) and bs[j][4] <= d[5]:
+            tree.insert(rev_pos(bs[j][6]), bs[j][1])
+            j += 1
+        count = m - 1 - (bisect_right(ends, d[6]) - 1)
+        out[d[0]] = "undercut" if tree.prefix_min(count) <= d[1] * UNDERCUT else ""
     return out
 
 
-def explain_auction(conn: sqlite3.Connection, a: dict) -> list[str]:
-    """How the price statistics treat one ended auction, for the detail window.
+_TODO = ("ended_at IS NOT NULL AND (outcome_reason IS NULL OR (outcome = 'sold'"
+         " AND cancel_signal IS NULL AND unit_price IS NOT NULL))")
 
-    `a` is the auctions row as a dict. Applies the same rules as _add_item().
+
+def reclassify_auctions(conn: sqlite3.Connection, everything: bool = False,
+                        progress=None) -> int:
+    """Cancellation checks and reasoning for stored auctions.
+
+    By default only auctions saved before the checks were done at download
+    time (cancel_signal or outcome_reason still empty). everything=True
+    (the "Unify by faction" button) checks every stored auction again.
+    Reads one house at a time, a few hundred items at a time. Returns the
+    auctions updated. progress(done, total) is called per house.
     """
     from .history import outcome_reason
+    where = "ended_at IS NOT NULL" if everything else _TODO
+    houses = conn.execute(f"SELECT DISTINCT region, house_id FROM auctions WHERE {where}"
+                          ).fetchall()
+    updated = 0
+    for n, (region, house_id) in enumerate(houses, 1):
+        if progress:
+            progress(n - 1, len(houses))
+        items = [r[0] for r in conn.execute(
+            f"SELECT DISTINCT item_id FROM auctions WHERE region=? AND house_id=? AND {where}",
+            (region, house_id))]
+        for i in range(0, len(items), 300):
+            batch = items[i:i + 300]
+            groups: dict[tuple, list] = {}
+            for item, sfx, *r in conn.execute(
+                    "SELECT item_id, COALESCE(suffix, ''), auction_id, unit_price,"
+                    " start_quantity, quantity, first_seen, last_seen, ended_at, outcome,"
+                    " time_left, cancel_signal, outcome_reason FROM auctions"
+                    f" WHERE region=? AND house_id=? AND item_id IN ({','.join('?' * len(batch))})",
+                    (region, house_id, *batch)).fetchall():
+                groups.setdefault((item, sfx), []).append(r)
+            updates = []
+            for rows in groups.values():
+                signals = _signals([tuple(r[:8]) for r in rows if r[1] is not None])
+                for (aid, price, _sq, _q, _fs, last, end, outcome, time_left, old_sig,
+                     reason) in rows:
+                    if end is None:
+                        continue
+                    checkable = outcome == "sold" and price is not None
+                    if everything:
+                        sig = signals.get(aid) if checkable else None
+                    elif old_sig is not None or not checkable:
+                        sig = old_sig
+                    else:
+                        sig = signals.get(aid)
+                    if not everything and reason is not None and sig == old_sig:
+                        continue
+                    text = outcome_reason(outcome, time_left, (end - last) / 3600, sig)
+                    if sig != old_sig or text != reason:
+                        updates.append((sig, text, region, house_id, aid))
+            with conn:
+                conn.executemany("UPDATE auctions SET cancel_signal=?, outcome_reason=?"
+                                 " WHERE region=? AND house_id=? AND auction_id=?", updates)
+            updated += len(updates)
+    if progress and houses:
+        progress(len(houses), len(houses))
+    if updated:
+        log.info("Checked %d stored auction(s) for cancellations and reasons", updated)
+    return updated
+
+
+def explain_auction(a: dict) -> list[str]:
+    """Why an auction got its result, one step per line (detail window)."""
+    from .history import cancel_reason, outcome_reason
     if not a.get("ended_at"):
         return ["Still listed: no result yet."]
     gap_h = (a["ended_at"] - a["last_seen"]) / 3600
-    stored = a.get("outcome_reason") or outcome_reason(a["outcome"], a["time_left"], gap_h)
-    lines = stored.split("\n")
+    signal = a.get("cancel_signal")
+    stored = a.get("outcome_reason")
+    lines = (stored or outcome_reason(a["outcome"], a["time_left"], gap_h, signal)).split("\n")
+    if stored and a["outcome"] == "sold" and signal is not None and not any(
+            line.startswith(("Re-posted", "Cheaper listing", "No sign")) for line in lines):
+        lines += cancel_reason(signal)  # checked later by the backfill
+    if a["outcome"] == "sold" and signal is None and a["unit_price"] is not None:
+        lines.append("Not checked for cancellation yet (it ended before this version);"
+                     " the next statistics calculation checks it.")
     left = a["quantity"]
     if a["outcome"] == "sold" and a["sold_quantity"] > left:
         lines.append(f"Before it disappeared, {a['sold_quantity'] - left:,} unit(s) were bought"
@@ -541,32 +762,4 @@ def explain_auction(conn: sqlite3.Connection, a: dict) -> list[str]:
     elif a["outcome"] != "sold" and a["sold_quantity"]:
         lines.append(f"Before that, {a['sold_quantity']:,} unit(s) were bought (its quantity"
                      " went down between scans); those count as sold.")
-    if a["outcome"] != "sold" or gap_h > MAX_GAP_HOURS or a["unit_price"] is None:
-        return lines
-    key = (a["region"], a["house_id"], a["item_id"], a.get("suffix") or "")
-    relist = conn.execute(
-        "SELECT auction_id, unit_price FROM auctions WHERE region=? AND house_id=?"
-        " AND item_id=? AND COALESCE(suffix, '')=? AND first_seen=? AND start_quantity=?"
-        " AND unit_price <= ? ORDER BY unit_price LIMIT 1",
-        (*key, a["ended_at"], left, a["unit_price"])).fetchone()
-    if relist:
-        lines.append(f"Price statistics: counted as CANCELLED, not sold. In the same scan a new"
-                     f" auction ({relist[0]}) of the same item appeared with exactly the"
-                     f" {left:,} unit(s) that were left, at the same or a lower price: the"
-                     " seller most likely cancelled and posted it again.")
-        return lines
-    cheaper = conn.execute(
-        "SELECT auction_id, unit_price FROM auctions WHERE region=? AND house_id=?"
-        " AND item_id=? AND COALESCE(suffix, '')=? AND first_seen <= ?"
-        " AND (ended_at IS NULL OR ended_at > ?) AND unit_price <= ?"
-        " ORDER BY unit_price LIMIT 1",
-        (*key, a["last_seen"], a["ended_at"], a["unit_price"] * UNDERCUT)).fetchone()
-    if cheaper:
-        lines.append(f"Price statistics: counted as CANCELLED, not sold. A listing of the same"
-                     f" item at least 5 % cheaper (auction {cheaper[0]}) was there before and"
-                     " still there after it disappeared; buyers take the cheapest first, so"
-                     " a purchase is unlikely.")
-    else:
-        lines.append("Price statistics: counted as a genuine sale (it was not posted again,"
-                     " and no listing 5 % cheaper stayed on the auction house).")
     return lines

@@ -81,37 +81,43 @@ the .exe there.
 
   ![Items window](docs/items-window.png)
 - **Selling statistics** (columns after "Lowest unit price" in the Items
-  window). After every download that saved new data, Auction Forever
-  analyses the last 14 days of auctions of every item, per house, per faction
-  (its houses pooled) and for the whole region, following
-  [docs/price-analysis.md](../docs/price-analysis.md). Downloads skipped
-  because the data had not changed do not recompute them. Cancellations are
-  left out: a "sold" auction re-posted at once with the same quantity, or one
-  that vanished while a listing 5 % cheaper stayed on the AH, counts as
-  cancelled. The Items window shows the statistics of what it lists (the
-  selected house or faction scan, one faction, or all houses):
+  window), as defined in section 11 of
+  [docs/price-analysis.md](../docs/price-analysis.md). After every download
+  that saved new data (never after a download skipped because nothing had
+  changed), Auction Forever analyses the last 14 days of every **market**:
+  an item and its suffix ("of the Bear" gear is its own market), per faction
+  (all its houses together, the official key), per house and for the whole
+  region. Cancellations are left out (see **Result** below). The Items window
+  shows the statistics of what it lists (the selected faction or house scan,
+  one faction, or all houses); tick **Split by suffix** to see each suffix:
 
-  | Column | Meaning |
-  | --- | --- |
-  | Max price | the most to ask so it sells within 8 h: lowest of the P90 sale price, the queue of cheaper listings, and the price curve (A/B only) |
-  | Min price | P25 of genuine sales: below it you sell cheaper than 3 of 4 buyers paid |
-  | Sells in 8 h / 24 h | chance a listed unit sells in that time |
-  | Confidence | A reliable, B approximate, C little data (sample size, history and unknown results) |
-  | Sales / hour | genuine units sold per hour (cancellations left out) |
-  | Days of stock | units listed now / sales per day |
-  | Units cheaper | units listed now below the max price (they sell before yours) |
-  | Now vs usual | lowest price now against the usual sale price (P50) |
-  | Sale P25-P90 | percentiles of the prices really paid |
-  | Cancelled | share of "sold" units that were really cancellations |
-  | Trend 3d/14d | 3-day P50 against the 14-day P50 (▲ ▼ beyond 15 %) |
-  | Best hour | hour of the day (your local time) with the most sales |
-  | Time to sell | median time from listing to sale |
-  | Sample | ended auctions analysed |
+  | Column | Field in `item_kpis` | Meaning |
+  | --- | --- | --- |
+  | Max price | `max_price` | the most to ask and still sell within 8 h: lowest of the P90 sale price, the queue of cheaper listings and the price curve |
+  | Min price | `floor_price` | P25 of genuine sales: below it you sell cheaper than 3 of 4 buyers paid |
+  | Sells in 8 h / 24 h | `sell_prob_8h` / `sell_prob_24h` | chance a listed unit sells in that time |
+  | Confidence | `grade` | A reliable, B approximate, C little data (sample size, history, unknown results) |
+  | Sales / hour | `velocity_per_hour` | genuine units sold per hour |
+  | Days of stock | `days_of_supply` | units listed now / sales per day |
+  | Units below max | `units_below_max` | units listed now below the max price (they sell before yours) |
+  | Lowest now, Now vs usual | `min_price_now`, `price_vs_normal` | lowest price now, and against its usual lowest price (-20 % = cheaper than usual) |
+  | Sale P25-P90 | `p25`..`p90` | prices really paid |
+  | Cancelled | `cancel_share` | share of the units stored as sold that were really cancellations |
+  | Trend 3d/14d | `trend_3d_vs_14d` | 3-day P50 against the 14-day P50 (▲ ▼ beyond 15 %) |
+  | Best hours | `best_hours_utc` | the 3 hours of the day with most sales, in your local time (needs 7 days) |
+  | Time to sell | `median_hours_to_sell` | median time from listing to sale |
+  | Sample | `ended_auctions` | ended auctions analysed |
 
-  They are stored in the `item_kpis` table (`scope` = `house:<id>`, a
-  faction or `all`). With about a million auctions per house the calculation
-  takes some 8 seconds per house; the first start of this version computes
-  them once in the background.
+  The table also keeps the supporting values of the document (`str_low`,
+  `str_high`, `curve_max`, `queue_max`, ...). Speed: the cancellation checks
+  are done once per auction when it disappears, and ended auctions and scans
+  are added once, incrementally, to small per day summaries (`kpi_daily`,
+  `kpi_hours`, `kpi_to_sell`, `kpi_listed`; prices in 1 % steps keeping the
+  exact average price of each step). The statistics are computed from those,
+  so the time does not grow with the number of auctions. The first start of
+  this version checks the auctions stored before it and builds the
+  summaries once, in the background (a few minutes with millions of
+  auctions).
 
   ![Selling statistics](docs/items-statistics.png)
 - **By faction:** a line at the top adds up all houses of the same faction
@@ -134,6 +140,12 @@ the .exe there.
   are yellow, finished ones green, failed ones red.
 
   ![Download status window](docs/download-status.png)
+- **All downloads...** opens a window with every stored download (by faction
+  or by house, with the same columns as the main list). Double-click one to
+  open its auctions in a new window, with the same filters and details as
+  the main window. The main window only lists the **3 latest downloads**.
+
+  ![All downloads](docs/all-downloads.png)
 - **Unify by faction...** combines all downloads already stored by faction:
   for every hour, the latest scan of each house is taken and all houses of
   the same faction are added up (all Alliance houses together, all Horde,
@@ -142,13 +154,16 @@ the .exe there.
   faction: houses, auctions, items, money). It asks for confirmation first.
   It also removes duplicate scans (newer copies identical to the previous
   scan of the same house; the older one is kept), which older versions could
-  store. New downloads are unified automatically after each download, so the
-  button is only needed once for the history saved before this version.
+  store. It also checks every stored auction again for cancellations (the
+  **reposted** and **cancelled** results, with their reasoning) and
+  recalculates the selling statistics. New downloads get all of this
+  automatically, so the button is only needed for history saved by older
+  versions.
 - **Clear database...** deletes all price, auction and sales history after
   asking twice. Item names and API request counts are kept (looking names up
   again would cost thousands of requests, and the counts protect the hourly
   limit). If a download is running, it waits for it to finish.
-- **Scans, by faction (the default view):** one row per faction per hour:
+- **Latest 3 downloads, by faction (the default view):** one row per faction per hour:
   all houses of the faction combined (Alliance, Horde, neutral), each at its
   latest scan of that hour. Shows the number of houses, auctions, items,
   total value, new and disappeared auctions (each house compared with its
@@ -165,8 +180,23 @@ the .exe there.
   commas), or part of an item name (e.g. `silk` or `cloth linen`), and press
   **Filter** or Enter. New auctions are highlighted in green. A line above
   the list says which earlier scan New and Disappeared are compared with.
-  **Result** shows how a disappeared
-  auction most likely ended (sold, expired or unknown).
+  **Result** shows how a disappeared auction most likely ended:
+
+  | Result | Meaning |
+  | --- | --- |
+  | sold | it vanished while it still had more time left than the time between the scans: bought |
+  | reposted | it vanished as "sold", but in the same scan a new auction of the same item (and suffix) appeared with exactly the quantity left, at the same or a lower price: cancelled and posted again |
+  | cancelled | it vanished as "sold" while a listing of the same item at least 5 % cheaper was there before and after: buyers take the cheapest first, so it was most likely cancelled |
+  | expired | its time had run out |
+  | unknown | it could have been bought or have run out |
+
+  Reposted and cancelled auctions are shown in orange and are not counted as
+  sales in the selling statistics. The reasoning behind every result is
+  saved with the auction (`outcome_reason`, and `cancel_signal` =
+  `relist` / `undercut` / empty); the stored `outcome` stays `sold`, and
+  `sales_hourly` is not cleaned for cancellations.
+
+  ![Auctions of one download](docs/download-auctions.png)
 - **Double-click an auction** to open a window with everything known about
   it: the API fields as last seen (item, quantity, unit price, time left),
   the item name and quality, the house, what Auction Forever tracked (first
@@ -283,19 +313,27 @@ AUCTION_FOREVER_DATA = {
     },
   },
   factions = { ... },  -- the same, all houses of a faction together
-  -- Selling statistics (see above), for houses, factions and the region:
-  -- [itemID] = { max_price, floor_price, p_sold_8h, p_sold_24h, grade,
-  --              sales_per_hour, days_of_stock, units_cheaper, now_vs_usual }
+  -- Selling statistics (see above), per faction, for the region, and per
+  -- suffix for gear with random suffixes:
   stats = {
-    houses = { [110] = { [2589] = {49, 32, 0.76, 0.99, "B", 7200.5, 0.2, 0, 0.73} } },
-    factions = { ["alliance"] = { ... } },
+    factions = {
+      ["alliance"] = {
+        [3858] = {max = 1363, floor = 1170, p8 = 0.79, p24 = 0.99, grade = "C",
+                  vel = 3393.4, dos = 0.3, below = 16186, min = 1000, vsn = -0.07},
+      },
+    },
     region = { ... },
+    variants = { ["alliance"] = { [15000] = { ["of the Bear"] = {...} } } },
   },
 }
 ```
 
-The JSON file has the same `stats` section, with the order of the values in
-`stats.fields`. Only items with at least one genuine sale are exported.
+max = recommended max price, floor = min price (copper), p8 / p24 = chance
+to sell in 8 / 24 h, grade = A/B/C, vel = genuine units sold per hour, dos =
+days of stock, below = units listed below max, min = lowest price now, vsn
+= lowest price now against its usual level (-0.07 = 7 % below). The JSON
+file has the same `stats` section. Only markets with at least one genuine
+sale are exported; empty values are left out.
 
 WoW addons cannot read files from your disk while the game runs; they can
 only load `.lua` files inside their own addon folder when you log in or
