@@ -83,6 +83,16 @@ class Scheduler:
             finally:
                 db.close()
 
+    def progress_snapshot(self):
+        """(RunProgress, requests in this run) of the current or last download,
+        or None before the first download started."""
+        with self._lock:
+            downloader = self._downloader
+        return downloader.progress.snapshot() if downloader is not None else None
+
+    def is_running(self) -> bool:
+        return self._run_lock.locked()
+
     def _status(self, text: str) -> None:
         self.last_status = text
         log.info(text)

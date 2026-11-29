@@ -145,6 +145,7 @@ def run_tray(base: Path, cfg_file: Path) -> int:
         "data_folder": open_data_folder,
         "settings": lambda: open_path(cfg_file),
         "reload": reload_settings,
+        "progress": scheduler.progress_snapshot,
     })
 
     def on_status(text: str) -> None:  # called from the download thread

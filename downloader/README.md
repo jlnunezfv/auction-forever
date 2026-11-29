@@ -80,6 +80,16 @@ the .exe there.
   house. Filter by item ID or name; click a header to sort.
 
   ![Items window](docs/items-window.png)
+- **Download status...** opens a live view of the running download (or the
+  last one when none is running), refreshed twice a second: elapsed time,
+  phase, houses done, parallel downloads, megabytes downloaded and speed,
+  auctions read and API requests used. One row per house shows its stage
+  (waiting, downloading auctions, downloading commodities, saving, saved, no
+  new data, empty, failed), when it started, elapsed time, download time,
+  megabytes and auctions, and the error if it failed. Houses being downloaded
+  are yellow, finished ones green, failed ones red.
+
+  ![Download status window](docs/download-status.png)
 - **Database Cleanup...** looks, per house ID, for scans identical to the
   previous scan of the same house and shows how many it found. Only after you
   confirm does it delete those newer copies, keeping the older scan. Scans are
@@ -95,7 +105,7 @@ the .exe there.
 - **Scans:** one row per auction house per data refresh: time, house,
   faction, number of auctions, number of different items, total value (gold,
   silver, copper), new auctions and disappeared auctions compared with the
-  previous scan.
+  previous scan, and how long downloading that house took.
 - **Auctions of the selected scan:** choose **All listed**, **New** or
   **Disappeared**. Type one or more auction IDs or item IDs (separated by
   commas), or part of an item name (e.g. `silk` or `cloth linen`), and press
@@ -103,6 +113,18 @@ the .exe there.
   the list says which earlier scan New and Disappeared are compared with.
   **Result** shows how a disappeared
   auction most likely ended (sold, expired or unknown).
+- **Double-click an auction** to open a window with everything known about
+  it: the API fields as last seen (item, quantity, unit price, time left),
+  the item name and quality, the house, what Auction Forever tracked (first
+  and last seen, scans it was listed in, time listed, starting quantity,
+  partial sales, whether it disappeared and the estimated result), the item's
+  market in that scan (auctions, units, lowest and median price, and this
+  price compared with them), the item's estimated sales in the hour the
+  auction disappeared, and the raw auction exactly as Blizzard sent it (bid,
+  buyout, bonus lists, modifiers...), read from the raw scan file while it is
+  kept on disk (`keep_snapshots_days`). **Copy all** copies it as text.
+
+  ![Auction details window](docs/auction-details.png)
 - Click any column header to sort by it; click again to reverse. Lists show
   at most 2,000 rows; the counter says how many matched.
 

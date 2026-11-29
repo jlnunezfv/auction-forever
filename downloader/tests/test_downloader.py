@@ -228,3 +228,57 @@ def test_parallel_downloads_are_faster_and_identical(tmp_path):
         counts[workers] = (result.houses_saved, result.auctions)
     assert counts[1] == counts[3] == (3, 11)
     assert timings[3] < timings[1] * 0.6
+
+
+def test_progress_and_download_time_are_recorded(tmp_path):
+    from auction_forever import progress as P
+    from auction_forever.dashboard_data import (DashboardData, raw_auction, raw_file_path)
+
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
+    downloader = Downloader(cfg, client=FakeClient())
+    downloader.run_once()
+
+    run, _requests = downloader.progress.snapshot()
+    assert run.finished is not None and run.phase == "finished"
+    assert run.houses and all(h.stage in P.FINAL for h in run.houses)
+    assert {h.stage for h in run.houses} == {P.SAVED}
+    assert all(h.download_seconds() is not None for h in run.houses)
+    assert sum(h.auctions or 0 for h in run.houses) > 0
+
+    data = DashboardData(tmp_path / "history.db")
+    snaps = data.snapshots()
+    assert snaps and all(s.download_seconds is not None for s in snaps)
+
+    # Auction details: database fields and the raw API data from the scan file.
+    snap = next(s for s in snaps if s.house_id == 110)
+    rows, _ = data.auctions(snap)
+    auction_id = rows[0][0]
+    info = data.auction_detail(snap.region, snap.house_id, auction_id, snap.id)
+    assert info["auction"]["auction_id"] == auction_id
+    assert info["scans"] == [snap.taken_at]
+    assert info["market"]["auctions"] >= 1
+    raw, kind = raw_auction(raw_file_path(tmp_path, snap.region, snap.house_id,
+                                          snap.taken_at), auction_id)
+    assert raw["id"] == auction_id and kind in ("auctions", "commodities")
+    assert data.auction_detail(snap.region, snap.house_id, 999999) is None
+
+
+def test_progress_marks_unfinished_houses_cancelled():
+    from auction_forever import progress as P
+    from auction_forever.downloader import House
+
+    progress = P.DownloadProgress(request_counter=lambda: 7)
+    progress.start_run(parallel=2)
+    progress.set_houses([House(1, "A", "alliance", 2, ["pve"]),
+                         House(2, "B", "horde", 2, ["pve"])])
+    progress.update(1, stage=P.DOWNLOADING, add_bytes=1000)
+    progress.update(1, stage=P.DOWNLOADED, auctions=5)
+    progress.update(1, stage=P.SAVED)
+    progress.update(2, stage=P.DOWNLOADING)
+    progress.update(2, stage=P.FAILED, error="boom")
+    progress.finish_run("done")
+    run, requests = progress.snapshot()
+    assert requests == 0
+    assert [h.stage for h in run.houses] == [P.SAVED, P.FAILED]
+    assert run.houses[0].bytes == 1000 and run.houses[0].auctions == 5
+    assert run.houses[1].error == "boom"

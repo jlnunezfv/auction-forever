@@ -24,7 +24,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
     new_auctions  INTEGER,  -- auctions not seen in the previous snapshot
     ended_auctions INTEGER, -- auctions of the previous snapshot that are gone
     content_hash  TEXT,     -- fingerprint of the data, to skip repeated downloads
+    download_seconds REAL,  -- how long downloading this house took
     UNIQUE (region, house_id, taken_at)
 );
 CREATE INDEX IF NOT EXISTS ix_snapshots_house ON snapshots (region, house_id, taken_at);
@@ -288,7 +289,7 @@ class HistoryDB:
         columns = {row[1] for row in self.conn.execute("PRAGMA table_info(snapshots)")}
         for name, kind in (("items", "INTEGER"), ("total_value", "INTEGER"),
                            ("new_auctions", "INTEGER"), ("ended_auctions", "INTEGER"),
-                           ("content_hash", "TEXT")):
+                           ("content_hash", "TEXT"), ("download_seconds", "REAL")):
             if name not in columns:
                 self.conn.execute(f"ALTER TABLE snapshots ADD COLUMN {name} {kind}")
         item_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_snapshots)")}
@@ -365,7 +366,8 @@ class HistoryDB:
             (region, house_id, taken_at)).fetchone() is not None
 
     def record(self, region: str, house, auctions: list, taken_at: datetime,
-               last_modified: str | None = None) -> bool:
+               last_modified: str | None = None,
+               download_seconds: float | None = None) -> bool:
         """Store one snapshot.
 
         Returns False (and stores nothing) when this snapshot was already
@@ -402,8 +404,9 @@ class HistoryDB:
                       "DO UPDATE SET name=excluded.name, faction=excluded.faction",
                       (region, house.id, house.name, house.faction))
             cur = c.execute("INSERT INTO snapshots (region, house_id, taken_at, last_modified,"
-                            " auctions, content_hash) VALUES (?,?,?,?,?,?)",
-                            (region, house.id, ts, last_modified, len(auctions), content_hash))
+                            " auctions, content_hash, download_seconds) VALUES (?,?,?,?,?,?,?)",
+                            (region, house.id, ts, last_modified, len(auctions), content_hash,
+                             download_seconds))
             snapshot_id = cur.lastrowid
 
             # 1. Per item listing summary.

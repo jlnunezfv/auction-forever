@@ -16,6 +16,7 @@ from .api import ApiError, BattleNetClient, BudgetError
 from .config import Config
 from . import storage
 from .history import HistoryDB
+from . import progress as P
 
 log = logging.getLogger(__name__)
 
@@ -124,6 +125,8 @@ class Downloader:
             # Requests made before a restart still count for the hourly limit.
             self.limiter.preload(self.history.api_request_times(time.time() - 3600))
         self._run_requests = 0
+        self.progress = P.DownloadProgress(
+            request_counter=lambda: self.limiter.total if self.limiter else 0)
 
     def _save_request_counts(self) -> None:
         if not self.limiter:
@@ -176,15 +179,25 @@ class Downloader:
             return _entries(doc or {}, *keys) if doc else []
         return []
 
+    def _get(self, path: str, on_bytes=None, **kwargs):
+        """client.get with a byte counter when the client supports it."""
+        if isinstance(self.client, BattleNetClient):
+            return self.client.get(path, on_bytes=on_bytes, **kwargs)
+        return self.client.get(path, **kwargs)
+
     def fetch_house(self, house: House, if_modified_since: str | None = None
                     ) -> tuple[list, list, str | None] | None:
         """Return (auctions, commodities, last_modified), or None when unchanged.
 
         Safe to call from several threads (no database access).
         """
-        doc, headers = self.client.get(
+        def counted(n: int) -> None:
+            self.progress.update(house.id, add_bytes=n)
+
+        self.progress.update(house.id, stage=P.DOWNLOADING)
+        doc, headers = self._get(
             f"/data/wow/ruleset/{house.ruleset_id}/auctions/{house.id}",
-            if_modified_since=if_modified_since,
+            if_modified_since=if_modified_since, on_bytes=counted,
         )
         if doc is None:
             return None
@@ -195,8 +208,10 @@ class Downloader:
             commodities = self._resolve_list(commodities_ref, "auctions", "commodities")
         else:
             try:
-                cdoc, _ = self.client.get(
-                    f"/data/wow/ruleset/{house.ruleset_id}/auctions/{house.id}/commodities")
+                self.progress.update(house.id, stage=P.COMMODITIES)
+                cdoc, _ = self._get(
+                    f"/data/wow/ruleset/{house.ruleset_id}/auctions/{house.id}/commodities",
+                    on_bytes=counted)
                 commodities = _entries(cdoc or {}, "auctions", "commodities")
             except ApiError as exc:
                 if exc.status != 404:
@@ -243,11 +258,13 @@ class Downloader:
         result = RunResult(started=now.isoformat(timespec="seconds"))
         self._save_request_counts()  # anything left from before belongs to no run
         self._run_requests = 0
+        self.progress.start_run(int(self.cfg.parallel_downloads or 1))
         try:
             return self._run(now, result)
         finally:
             self._save_request_counts()
             result.requests = self._run_requests
+            self.progress.finish_run(result.summary())
             if self.history:
                 self.history.set_last_run_requests(self._run_requests, now)
 
@@ -261,6 +278,7 @@ class Downloader:
         if not houses:
             result.errors.append("No auction houses matched your ruleset/faction settings.")
             return result
+        self.progress.set_houses(houses)
         exported = {}
         raw_files = []          # (temporary path, final path)
         new_last_modified = {}  # applied only once the download is saved
@@ -283,6 +301,7 @@ class Downloader:
             raise
 
         # Saved: now publish the files and update the in-memory state.
+        self.progress.set_phase("writing files and totals")
         for tmp, final in raw_files:
             tmp.replace(final)
         self._last_modified.update(new_last_modified)
@@ -294,6 +313,7 @@ class Downloader:
             if result.houses_saved:
                 self.history.refresh_latest_totals(self.cfg.region)
             self.history.prune_auctions(self.cfg.keep_auction_days, now)
+            self.progress.set_phase("looking up item names")
             self._lookup_names(now)
         return result
 
@@ -328,7 +348,13 @@ class Downloader:
                 if stop.is_set():
                     return
                 try:
-                    results.put((house, self.fetch_house(house, since[house.id]), None))
+                    data = self.fetch_house(house, since[house.id])
+                    if data is None:
+                        self.progress.update(house.id, stage=P.UNCHANGED)
+                    else:
+                        self.progress.update(house.id, stage=P.DOWNLOADED,
+                                             auctions=len(data[0]) + len(data[1]))
+                    results.put((house, data, None))
                 except ApiError as exc:
                     results.put((house, None, exc))
                 except Exception as exc:  # unexpected: still report it
@@ -343,10 +369,15 @@ class Downloader:
                 house, data, error = results.get()
                 try:
                     if error is not None:
+                        self.progress.update(house.id, stage=P.FAILED, error=str(error))
                         raise DownloadIncomplete(
                             f"house {house.id} ({house.name}): {error}") from error
-                    self._save_house(house, data, now, result, exported, raw_files,
-                                     new_last_modified)
+                    try:
+                        self._save_house(house, data, now, result, exported, raw_files,
+                                         new_last_modified)
+                    except DownloadIncomplete as exc:
+                        self.progress.update(house.id, stage=P.FAILED, error=str(exc))
+                        raise
                 finally:
                     data = None  # free the memory before the next house starts
                     slots.release()
@@ -362,6 +393,7 @@ class Downloader:
         if data is None:  # 304 Not Modified
             result.houses_unchanged += 1
             return
+        self.progress.update(house.id, stage=P.SAVING)
         auctions, commodities, last_modified = data
         everything = auctions + commodities
         log.info("House %s (%s): %d auctions, Last-Modified: %s", house.id, house.name,
@@ -376,6 +408,7 @@ class Downloader:
                     f"house {house.id} ({house.name}) returned 0 auctions but had {before:,}"
                     " last time")
             result.houses_empty += 1  # a house without auctions: nothing to store
+            self.progress.update(house.id, stage=P.EMPTY)
             return
         broken = sum(1 for a in everything if "id" not in a or not isinstance(a.get("item"), dict))
         if broken > len(everything) * 0.01:
@@ -387,17 +420,20 @@ class Downloader:
             except (TypeError, ValueError):
                 pass
         if self.history and not self.history.record(
-                self.cfg.region, house, everything, taken_at, last_modified):
+                self.cfg.region, house, everything, taken_at, last_modified,
+                self.progress.download_seconds(house.id)):
             # Same data as the previous download (Blizzard has not published
             # a new data set yet), or already stored before a restart.
             log.info("House %s: no new data since the last download", house.id)
             result.houses_unchanged += 1
+            self.progress.update(house.id, stage=P.UNCHANGED)
             return
         raw_files.append(storage.save_snapshot(self.data_dir, self.cfg.region, house,
                                                auctions, commodities, taken_at, temporary=True))
         exported[house.id] = storage.summarize(house, auctions, commodities)
         result.houses_saved += 1
         result.auctions += len(everything)
+        self.progress.update(house.id, stage=P.SAVED)
 
     def _lookup_names(self, now: datetime) -> None:
         try:

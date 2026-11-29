@@ -35,6 +35,7 @@ class RateLimiter:
         self._lock = threading.Lock()
         self._hour: deque[float] = deque()   # request times in the last hour
         self._unsaved: list[float] = []      # request times not yet written to disk
+        self.total = 0                       # requests since the app started
 
     def preload(self, timestamps: list[float]) -> None:
         """Requests made before a restart, so the hourly limit survives restarts."""
@@ -75,6 +76,7 @@ class RateLimiter:
                 if wait <= 0:
                     self._hour.append(now)
                     self._unsaved.append(now)
+                    self.total += 1
                     return
             self.sleep(min(wait, 60))
 

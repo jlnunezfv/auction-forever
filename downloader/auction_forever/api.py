@@ -85,7 +85,7 @@ class BattleNetClient:
     # -- requests -----------------------------------------------------------
     def get(self, path_or_url: str, namespace: str | None = None,
             if_modified_since: str | None = None,
-            optional: bool = False) -> tuple[dict | None, dict]:
+            optional: bool = False, on_bytes=None) -> tuple[dict | None, dict]:
         """GET a JSON document.
 
         Every attempt goes through the rate limiter and is counted. With
@@ -121,7 +121,18 @@ class BattleNetClient:
             req = urllib.request.Request(url, headers=headers)
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                    return json.loads(resp.read()), dict(resp.headers)
+                    if on_bytes is None:
+                        body = resp.read()
+                    else:  # read in pieces so the progress can be shown
+                        chunks = []
+                        while True:
+                            chunk = resp.read(1 << 20)
+                            if not chunk:
+                                break
+                            chunks.append(chunk)
+                            on_bytes(len(chunk))
+                        body = b"".join(chunks)
+                    return json.loads(body), dict(resp.headers)
             except urllib.error.HTTPError as exc:
                 if exc.code == 304:
                     return None, dict(exc.headers)

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 import sqlite3
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 SNAPSHOT_COLUMNS = ("taken_at", "house", "faction", "auctions", "items", "total_value",
-                    "new_auctions", "ended_auctions")
+                    "new_auctions", "ended_auctions", "download_seconds")
 
 # Columns of the auctions list. Keys are safe to put in ORDER BY.
 AUCTION_COLUMNS = {
@@ -70,6 +73,7 @@ class Snapshot:
     total_value: int | None
     new_auctions: int | None
     ended_auctions: int | None
+    download_seconds: float | None = None
 
 
 @dataclass
@@ -119,7 +123,7 @@ class DashboardData:
             rows = conn.execute(
                 "SELECT s.id, s.region, s.house_id, COALESCE(h.name, 'House ' || s.house_id),"
                 " COALESCE(h.faction, ''), s.taken_at, s.auctions, s.items, s.total_value,"
-                " s.new_auctions, s.ended_auctions"
+                " s.new_auctions, s.ended_auctions, s.download_seconds"
                 " FROM snapshots s LEFT JOIN houses h"
                 " ON h.region = s.region AND h.house_id = s.house_id"
                 " ORDER BY s.taken_at DESC, s.house_id LIMIT ?", (limit,)).fetchall()
@@ -277,3 +281,102 @@ class DashboardData:
         finally:
             conn.close()
         return rows, total
+
+    # -- one auction --------------------------------------------------------
+    def auction_detail(self, region: str, house_id: int, auction_id: int,
+                       snapshot_id: int | None = None) -> dict | None:
+        """Everything the database knows about one auction.
+
+        Returns a dict with the keys "auction" (the auctions row), "house",
+        "item" (name cache), "market" (the item in the given scan, or the
+        last scan the auction was seen in), "scans" (times the auction was
+        listed) and "sales" (estimated sales of the item in the hour it ended).
+        """
+        conn = self._connect()
+        if conn is None:
+            return None
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(
+                "SELECT * FROM auctions WHERE region=? AND house_id=? AND auction_id=?",
+                (region, house_id, auction_id)).fetchone()
+            if row is None:
+                return None
+            auction = dict(row)
+            house = conn.execute("SELECT name, faction FROM houses WHERE region=? AND house_id=?",
+                                 (region, house_id)).fetchone()
+            item = conn.execute("SELECT name, quality, fetched_at FROM items WHERE item_id=?",
+                                (auction["item_id"],)).fetchone()
+            scans = [r[0] for r in conn.execute(
+                "SELECT taken_at FROM snapshots WHERE region=? AND house_id=?"
+                " AND taken_at BETWEEN ? AND ? ORDER BY taken_at",
+                (region, house_id, auction["first_seen"], auction["last_seen"]))]
+            market_row = None
+            if snapshot_id is not None:
+                market_row = conn.execute(
+                    "SELECT s.id, s.taken_at FROM snapshots s WHERE s.id=?"
+                    " AND s.taken_at BETWEEN ? AND ?",
+                    (snapshot_id, auction["first_seen"], auction["last_seen"])).fetchone()
+            if market_row is None:
+                market_row = conn.execute(
+                    "SELECT id, taken_at FROM snapshots WHERE region=? AND house_id=?"
+                    " AND taken_at=?", (region, house_id, auction["last_seen"])).fetchone()
+            market = None
+            if market_row is not None:
+                m = conn.execute(
+                    "SELECT min_price, median_price, quantity, auctions, total_value"
+                    " FROM item_snapshots WHERE snapshot_id=? AND item_id=?",
+                    (market_row["id"], auction["item_id"])).fetchone()
+                if m is not None:
+                    market = dict(m)
+                    market["taken_at"] = market_row["taken_at"]
+            sales = None
+            if auction["ended_at"]:
+                hour = auction["ended_at"] - auction["ended_at"] % 3600
+                s = conn.execute(
+                    "SELECT sold, sold_value, unknown, expired FROM sales_hourly"
+                    " WHERE region=? AND house_id=? AND item_id=? AND hour=?",
+                    (region, house_id, auction["item_id"], hour)).fetchone()
+                if s is not None:
+                    sales = dict(s)
+                    sales["hour"] = hour
+        except sqlite3.OperationalError:
+            return None
+        finally:
+            conn.close()
+        return {
+            "auction": auction,
+            "house": dict(house) if house else None,
+            "item": dict(item) if item else None,
+            "market": market,
+            "scans": scans,
+            "sales": sales,
+        }
+
+
+def raw_file_path(data_dir: Path, region: str, house_id: int, taken_at: int) -> Path:
+    """Where the raw API data of a scan is saved (see storage.save_snapshot)."""
+    when = datetime.fromtimestamp(taken_at, timezone.utc)
+    return (data_dir / "snapshots" / region / when.strftime("%Y-%m-%d")
+            / f"{when.strftime('%H%M')}_house_{house_id}.json.gz")
+
+
+def raw_auction(path: Path, auction_id: int) -> tuple[dict | None, str]:
+    """The auction exactly as the API sent it, from a raw scan file.
+
+    Returns (auction or None, "auctions"/"commodities" or a reason it was not found).
+    Slow for big houses (the whole file is read): call it off the UI thread.
+    """
+    if not path.exists():
+        return None, "the raw file of this scan is not on disk (deleted after the days set" \
+                     " in keep_snapshots_days, or saved by an older version)"
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            payload = json.load(fh)
+    except (OSError, ValueError) as exc:
+        return None, f"the raw file could not be read: {exc}"
+    for kind in ("auctions", "commodities"):
+        for auction in payload.get(kind) or ():
+            if auction.get("id") == auction_id:
+                return auction, kind
+    return None, "the auction is not in the raw file of this scan"

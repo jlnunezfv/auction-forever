@@ -9,13 +9,17 @@ filterable by auction id and item id, sortable by clicking a column header.
 from __future__ import annotations
 
 import queue
+import threading
+import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Callable
 
-from .dashboard_data import DashboardData, Snapshot, format_money, parse_ids
+from . import progress as P
+from .dashboard_data import (DashboardData, Snapshot, format_money, parse_ids, raw_auction,
+                             raw_file_path)
 from .ratelimit import BLIZZARD_PER_HOUR, BLIZZARD_PER_SECOND
 
 ROW_LIMIT = 2000
@@ -33,6 +37,26 @@ def _item_name(name: str | None) -> str:
 
 def _num(value) -> str:
     return "" if value is None else f"{value:,}"
+
+
+def _duration(seconds: float | None) -> str:
+    """12.3 -> '12.3s', 83 -> '1m 23s', 3700 -> '1h 01m'."""
+    if seconds is None:
+        return ""
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    seconds = int(round(seconds))
+    if seconds < 3600:
+        return f"{seconds // 60}m {seconds % 60:02d}s"
+    return f"{seconds // 3600}h {seconds % 3600 // 60:02d}m"
+
+
+def _mb(n: int) -> str:
+    return f"{n / 1_000_000:,.1f} MB" if n else ""
+
+
+def _clock(ts: float | None) -> str:
+    return datetime.fromtimestamp(ts).strftime("%H:%M:%S") if ts else ""
 
 
 class SortableTree(ttk.Frame):
@@ -166,6 +190,322 @@ class ItemsWindow:
                              f"{format_money(money)} (shown items)")
 
 
+class DownloadStatusWindow:
+    """Live state of the running (or last) download, refreshed twice a second."""
+
+    REFRESH_MS = 500
+
+    def __init__(self, dashboard: "Dashboard"):
+        self.dashboard = dashboard
+        self.win = tk.Toplevel(dashboard.root)
+        self.win.title("Auction Forever - Download status")
+        self.win.geometry("1100x520")
+        self.summary_var = tk.StringVar()
+        self.detail_var = tk.StringVar()
+        ttk.Label(self.win, textvariable=self.summary_var,
+                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=8, pady=(8, 0))
+        ttk.Label(self.win, textvariable=self.detail_var, wraplength=1050,
+                  justify="left").pack(anchor="w", padx=8, pady=(2, 6))
+        self._sort = ("order", False)
+        self.tree = SortableTree(self.win, [
+            ("order", "#", 40, "e"),
+            ("house_id", "House ID", 70, "e"),
+            ("house", "Auction house", 170, "w"),
+            ("faction", "Faction", 80, "w"),
+            ("stage", "Stage", 190, "w"),
+            ("started", "Started", 75, "w"),
+            ("elapsed", "Elapsed", 75, "e"),
+            ("download", "Download time", 95, "e"),
+            ("bytes", "Downloaded", 95, "e"),
+            ("auctions", "Auctions", 90, "e"),
+            ("error", "Error", 260, "w"),
+        ], self._sorted, height=16)
+        self.tree.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        tree = self.tree.tree
+        tree.tag_configure("active", background="#fff2cc")
+        tree.tag_configure("done", foreground="#006100")
+        tree.tag_configure("failed", background="#ffc7ce", foreground="#9c0006")
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self._job = None
+        self.refresh()
+
+    def alive(self) -> bool:
+        return bool(self.win.winfo_exists())
+
+    def close(self) -> None:
+        if self._job:
+            self.win.after_cancel(self._job)
+        self.win.destroy()
+        self.dashboard.status_window = None
+
+    def _sorted(self, key: str, descending: bool) -> None:
+        self._sort = (key, descending)
+        self.refresh(reschedule=False)
+
+    def refresh(self, reschedule: bool = True) -> None:
+        get = self.dashboard.actions.get("progress")
+        state = get() if get else None
+        now = time.time()
+        if state is None:
+            self.summary_var.set("No download has started yet.")
+            self.detail_var.set("")
+            self.tree.set_rows([])
+        else:
+            self._show(*state, now)
+        if reschedule:
+            self._job = self.win.after(self.REFRESH_MS, self.refresh)
+
+    def _show(self, run: P.RunProgress, requests: int, now: float) -> None:
+        houses = run.houses
+        done = sum(1 for h in houses if h.stage in P.FINAL)
+        active = [h for h in houses if h.stage in (P.DOWNLOADING, P.COMMODITIES, P.SAVING)]
+        failed = [h for h in houses if h.stage == P.FAILED]
+        total_bytes = sum(h.bytes for h in houses)
+        elapsed = ((run.finished or now) - run.started) if run.started else None
+        if run.finished:
+            head = f"Last download finished at {_clock(run.finished)}"
+        else:
+            head = f"Downloading  ·  {run.phase}"
+        self.summary_var.set(f"{head}  ·  {done} of {len(houses)} houses done"
+                             f"  ·  elapsed {_duration(elapsed)}")
+        speed = ""
+        if elapsed and total_bytes:
+            speed = f" ({total_bytes / 1_000_000 / elapsed:,.1f} MB/s)"
+        parts = [
+            f"Started {_clock(run.started)}",
+            f"parallel downloads: {run.parallel}",
+            f"downloading now: {len(active)}",
+            f"downloaded {_mb(total_bytes) or '0 MB'}{speed}",
+            f"auctions: {sum(h.auctions or 0 for h in houses):,}",
+            f"API requests in this download: {requests:,}",
+        ]
+        if failed:
+            parts.append(f"failed houses: {len(failed)}")
+        text = "  ·  ".join(parts)
+        if run.message:
+            text += f"\nResult: {run.message}"
+        self.detail_var.set(text)
+
+        rows = []
+        for i, h in enumerate(houses, 1):
+            values = {
+                "order": i, "house_id": h.house_id, "house": h.name, "faction": h.faction,
+                "stage": h.stage, "started": h.started, "elapsed": h.elapsed(now),
+                "download": h.download_seconds(), "bytes": h.bytes,
+                "auctions": h.auctions, "error": h.error,
+            }
+            if h.stage == P.FAILED:
+                tag = "failed"
+            elif h.stage in P.FINAL:
+                tag = "done"
+            elif h.started is not None:
+                tag = "active"
+            else:
+                tag = ""
+            rows.append((values, tag))
+        key, desc = self._sort
+        rows.sort(key=lambda r: (r[0][key] is not None,
+                                 r[0][key] if r[0][key] is not None else 0), reverse=desc)
+        self.tree.set_rows([
+            (str(v["house_id"]), (v["order"], v["house_id"], v["house"], v["faction"],
+                                  v["stage"], _clock(v["started"]), _duration(v["elapsed"]),
+                                  _duration(v["download"]), _mb(v["bytes"]),
+                                  _num(v["auctions"]), v["error"]), (tag,) if tag else ())
+            for v, tag in rows])
+
+
+TIME_LEFT_TEXT = {
+    "SHORT": "SHORT (less than 30 minutes)",
+    "MEDIUM": "MEDIUM (30 minutes to 2 hours)",
+    "LONG": "LONG (2 to 12 hours)",
+    "VERY_LONG": "VERY_LONG (12 to 48 hours)",
+}
+
+OUTCOME_TEXT = {
+    "sold": "sold (it vanished well before it could have expired)",
+    "expired": "expired (it vanished when its time ran out)",
+    "unknown": "unknown (it vanished close to its expiry: sold or expired)",
+}
+
+
+class AuctionWindow:
+    """Everything known about one auction: our database and the raw API data."""
+
+    def __init__(self, dashboard: "Dashboard", snapshot: Snapshot, auction_id: int):
+        self.dashboard = dashboard
+        self.snapshot = snapshot
+        self.auction_id = auction_id
+        self.win = tk.Toplevel(dashboard.root)
+        self.win.title(f"Auction Forever - Auction {auction_id}")
+        self.win.geometry("840x680")
+        self.tree = ttk.Treeview(self.win, columns=("value",), show="tree headings")
+        self.tree.heading("#0", text="Field")
+        self.tree.heading("value", text="Value")
+        self.tree.column("#0", width=330, stretch=False)
+        self.tree.column("value", width=470, stretch=True)
+        ys = ttk.Scrollbar(self.win, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=ys.set)
+        bar = ttk.Frame(self.win)
+        bar.pack(side="bottom", fill="x", padx=8, pady=6)
+        ttk.Button(bar, text="Copy all", command=self._copy).pack(side="left")
+        ttk.Button(bar, text="Close", command=self.win.destroy).pack(side="right")
+        ys.pack(side="right", fill="y", pady=8)
+        self.tree.pack(fill="both", expand=True, padx=(8, 0), pady=8)
+        self.raw_node = None
+        self.fill()
+
+    def _section(self, title: str):
+        return self.tree.insert("", "end", text=title, open=True)
+
+    def _add(self, parent, field: str, value) -> None:
+        self.tree.insert(parent, "end", text=field, values=("" if value is None else str(value),))
+
+    def fill(self) -> None:
+        snap = self.snapshot
+        info = self.dashboard.data.auction_detail(snap.region, snap.house_id, self.auction_id,
+                                                  snap.id)
+        if info is None:
+            self._add("", "Auction", "not found in the database")
+            return
+        a = info["auction"]
+        item = info["item"] or {}
+        house = info["house"] or {}
+
+        sec = self._section("Auction (from the API, as last seen)")
+        self._add(sec, "Auction ID", a["auction_id"])
+        self._add(sec, "Item ID", a["item_id"])
+        self._add(sec, "Quantity left", _num(a["quantity"]))
+        self._add(sec, "Unit price", format_money(a["unit_price"]))
+        if a["unit_price"] is not None:
+            self._add(sec, "Total (unit price x quantity left)",
+                      format_money(a["unit_price"] * a["quantity"]))
+        self._add(sec, "Time left", TIME_LEFT_TEXT.get(a["time_left"], a["time_left"]))
+
+        sec = self._section("Item")
+        self._add(sec, "Name", _item_name(item.get("name")))
+        self._add(sec, "Quality", item.get("quality") or "")
+        self._add(sec, "Name looked up", _time(item.get("fetched_at")))
+
+        sec = self._section("Auction house")
+        self._add(sec, "Region", a["region"].upper())
+        self._add(sec, "House ID", a["house_id"])
+        self._add(sec, "Name", house.get("name") or "")
+        self._add(sec, "Faction", house.get("faction") or "")
+
+        sec = self._section("Tracked by Auction Forever")
+        self._add(sec, "First seen", _time(a["first_seen"]))
+        self._add(sec, "Last seen", _time(a["last_seen"]))
+        scans = info["scans"]
+        self._add(sec, "Scans it was listed in", _num(len(scans)))
+        self._add(sec, "Time listed (first to last seen)",
+                  _duration(a["last_seen"] - a["first_seen"]))
+        self._add(sec, "Starting quantity", _num(a["start_quantity"]))
+        self._add(sec, "Quantity sold (partial sales)", _num(a["sold_quantity"]))
+        if a["ended_at"]:
+            self._add(sec, "Status", "gone from the auction house")
+            self._add(sec, "Disappeared in the scan of", _time(a["ended_at"]))
+            self._add(sec, "Result (estimated)", OUTCOME_TEXT.get(a["outcome"], a["outcome"]))
+        else:
+            self._add(sec, "Status", "still listed (in the latest scan)")
+            self._add(sec, "Result", "not ended yet")
+
+        market = info["market"]
+        if market:
+            sec = self._section(f"Item market in the scan of {_time(market['taken_at'])}")
+            self._add(sec, "Auctions of this item", _num(market["auctions"]))
+            self._add(sec, "Units of this item", _num(market["quantity"]))
+            self._add(sec, "Lowest unit price", format_money(market["min_price"]))
+            self._add(sec, "Median unit price", format_money(market["median_price"]))
+            self._add(sec, "Total money", format_money(market["total_value"]))
+            price, low, median = a["unit_price"], market["min_price"], market["median_price"]
+            if price and low:
+                self._add(sec, "This price vs lowest", f"{price / low * 100:,.0f}%")
+            if price and median:
+                self._add(sec, "This price vs median", f"{price / median * 100:,.0f}%")
+
+        sales = info["sales"]
+        if sales:
+            sec = self._section(f"Item sales estimated in the hour it disappeared"
+                                f" ({_time(sales['hour'])})")
+            self._add(sec, "Units sold", _num(sales["sold"]))
+            self._add(sec, "Money of units sold", format_money(sales["sold_value"]))
+            self._add(sec, "Units sold or expired (unknown)", _num(sales["unknown"]))
+            self._add(sec, "Units expired", _num(sales["expired"]))
+
+        if len(scans) > 1:
+            sec = self._section("Scans it was listed in")
+            self.tree.item(sec, open=False)
+            for ts in scans:
+                self._add(sec, _time(ts), "")
+
+        # The raw API data is in the scan files; reading one takes a moment.
+        self.raw_node = self._section("Raw API data (all fields Blizzard sent)")
+        self._add(self.raw_node, "", "reading the raw scan file...")
+        candidates = []
+        taken = snap.taken_at if a["first_seen"] <= snap.taken_at <= a["last_seen"] else None
+        for ts in (taken, a["last_seen"]):
+            if ts and ts not in candidates:
+                candidates.append(ts)
+        data_dir = self.dashboard.data.db_path.parent
+        paths = [(ts, raw_file_path(data_dir, a["region"], a["house_id"], ts))
+                 for ts in candidates]
+        threading.Thread(target=self._load_raw, args=(paths,), name="raw-auction",
+                         daemon=True).start()
+
+    def _load_raw(self, paths) -> None:
+        reason = ""
+        for ts, path in paths:
+            raw, kind = raw_auction(path, self.auction_id)
+            if raw is not None:
+                self.dashboard.post(lambda: self._show_raw(raw, kind, ts, path))
+                return
+            reason = kind
+        self.dashboard.post(lambda: self._show_raw(None, reason, None, None))
+
+    def _show_raw(self, raw, kind, ts, path) -> None:
+        if not self.win.winfo_exists():
+            return
+        node = self.raw_node
+        self.tree.delete(*self.tree.get_children(node))
+        if raw is None:
+            self._add(node, "Not available", kind)
+            return
+        self._add(node, "Scan", f"{_time(ts)} ({kind} endpoint)")
+        self._add(node, "File", str(path))
+
+        def walk(parent, key, value):
+            if isinstance(value, dict):
+                child = self.tree.insert(parent, "end", text=str(key), open=True)
+                for k, v in value.items():
+                    walk(child, k, v)
+            elif isinstance(value, list):
+                child = self.tree.insert(parent, "end", text=f"{key} ({len(value)})", open=True)
+                for i, v in enumerate(value):
+                    walk(child, f"[{i}]", v)
+            else:
+                shown = value
+                if key in ("buyout", "bid", "unit_price") and isinstance(value, int):
+                    shown = f"{value}  ({format_money(value)})"
+                self._add(parent, str(key), shown)
+
+        for k, v in raw.items():
+            walk(node, k, v)
+
+    def _copy(self) -> None:
+        lines = []
+
+        def walk(node, depth):
+            for child in self.tree.get_children(node):
+                value = self.tree.item(child, "values")
+                text = self.tree.item(child, "text")
+                lines.append("  " * depth + text + (f": {value[0]}" if value and value[0] else ""))
+                walk(child, depth + 1)
+
+        walk("", 0)
+        self.win.clipboard_clear()
+        self.win.clipboard_append("\n".join(lines))
+
+
 class Dashboard:
     def __init__(self, root: tk.Tk, db_path: Path, actions: dict[str, Callable[[], None]]):
         self.root = root
@@ -177,6 +517,7 @@ class Dashboard:
         self._auction_sort: tuple[str, bool] = ("auction_id", False)
         self.selected: Snapshot | None = None
         self.items_window: ItemsWindow | None = None
+        self.status_window: DownloadStatusWindow | None = None
 
         root.title("Auction Forever")
         root.geometry("1250x760")
@@ -216,10 +557,11 @@ class Dashboard:
         for label, key in (("Download now", "download"), ("Refresh view", "refresh"),
                            ("Open data folder", "data_folder"), ("Edit settings", "settings"),
                            ("Reload settings", "reload"), ("Items...", "items"),
+                           ("Download status...", "status"),
                            ("Database Cleanup...", "cleanup"),
                            ("Clear database...", "clear_db")):
             cmd = {"refresh": self.refresh, "clear_db": self._confirm_clear,
-                   "items": self.open_items}.get(
+                   "items": self.open_items, "status": self.open_status}.get(
                 key, self.actions.get(key))
             if cmd:
                 ttk.Button(buttons, text=label, command=cmd).pack(side="left", padx=(0, 6))
@@ -238,6 +580,7 @@ class Dashboard:
             ("total_value", "Total value", 170, "e"),
             ("new_auctions", "New", 70, "e"),
             ("ended_auctions", "Disappeared", 90, "e"),
+            ("download_seconds", "Download time", 95, "e"),
         ], self._sort_snapshots, height=8)
         self.snap_tree.pack(fill="both", expand=True, padx=4, pady=4)
         self.snap_tree.tree.bind("<<TreeviewSelect>>", self._snapshot_selected)
@@ -283,6 +626,9 @@ class Dashboard:
         ], self._sort_auctions, height=14)
         self.auction_tree.pack(fill="both", expand=True, padx=4, pady=(0, 4))
         self.auction_tree.tree.tag_configure("new", background="#c6efce", foreground="#006100")
+        self.auction_tree.tree.bind("<Double-1>", self._auction_double_click)
+        ttk.Label(detail, text="Double-click an auction to see everything known about it.",
+                  foreground="#666").pack(anchor="w", padx=4, pady=(0, 4))
         panes.add(detail, weight=2)
 
     def open_items(self) -> None:
@@ -292,6 +638,26 @@ class Dashboard:
             self.items_window.refresh()
         else:
             self.items_window = ItemsWindow(self)
+
+    def open_status(self) -> None:
+        if self.status_window and self.status_window.alive():
+            self.status_window.win.deiconify()
+            self.status_window.win.lift()
+        else:
+            self.status_window = DownloadStatusWindow(self)
+
+    def _auction_double_click(self, event) -> None:
+        tree = self.auction_tree.tree
+        if tree.identify_region(event.x, event.y) == "heading":
+            return  # a double click on a header sorts, it does not open
+        iid = tree.identify_row(event.y)
+        if iid and self.selected is not None:
+            self.open_auction(int(iid))
+
+    def open_auction(self, auction_id: int) -> AuctionWindow | None:
+        if self.selected is None:
+            return None
+        return AuctionWindow(self, self.selected, auction_id)
 
     def confirm_cleanup(self, duplicate_ids: list[int], delete) -> None:
         """Called with the duplicates found; asks before deleting them."""
@@ -385,7 +751,7 @@ class Dashboard:
         self.snap_tree.set_rows([
             (str(s.id), (_time(s.taken_at), s.house_id, s.house, s.faction, _num(s.auctions),
                          _num(s.items), format_money(s.total_value), _num(s.new_auctions),
-                         _num(s.ended_auctions)))
+                         _num(s.ended_auctions), _duration(s.download_seconds)))
             for s in rows])
 
     def _sort_snapshots(self, key: str, descending: bool) -> None:
