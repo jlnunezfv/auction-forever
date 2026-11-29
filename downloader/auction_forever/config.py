@@ -33,6 +33,9 @@ class Config:
     locale: str = "en_US"
     # How often to download, in minutes.
     interval_minutes: int = 15
+    # How many auction houses to download at the same time (1-6). Each one
+    # being downloaded can use a few hundred MB of memory.
+    parallel_downloads: int = 3
     # Which kinds of servers (rulesets) to download.
     rulesets: dict = field(
         default_factory=lambda: {"pve": True, "pvp": True, "rp": False, "rp_pvp": False}
@@ -66,6 +69,8 @@ class Config:
             problems.append(f"region must be one of {', '.join(REGIONS)} (got {self.region!r}).")
         if not isinstance(self.interval_minutes, int) or self.interval_minutes < 1:
             problems.append("interval_minutes must be a whole number of at least 1.")
+        if not isinstance(self.parallel_downloads, int) or not 1 <= self.parallel_downloads <= 6:
+            problems.append("parallel_downloads must be a whole number from 1 to 6.")
         if not any(self.rulesets.get(k) for k in RULESET_TYPES):
             problems.append(f"Enable at least one ruleset ({', '.join(RULESET_TYPES)}).")
         if not any(self.factions.get(k) for k in FACTIONS):

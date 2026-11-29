@@ -207,3 +207,24 @@ def test_item_names_retried_until_loaded(tmp_path):
     client.fail_names = False
     downloader.run_once()  # no new auction data, but missing names are retried
     assert data.name_status() == (2, 1, 1, 0)
+
+
+def test_parallel_downloads_are_faster_and_identical(tmp_path):
+    import time
+
+    class Slow(FakeClient):
+        def get(self, path, namespace=None, if_modified_since=None, optional=False):
+            if path.split("/")[-1].isdigit() and "/auctions/" in path:
+                time.sleep(0.3)  # like downloading a big auction house
+            return super().get(path, namespace, if_modified_since, optional)
+
+    timings, counts = {}, {}
+    for workers in (1, 3):
+        cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path / str(workers)),
+                     parallel_downloads=workers)
+        start = time.perf_counter()
+        result = Downloader(cfg, client=Slow()).run_once()
+        timings[workers] = time.perf_counter() - start
+        counts[workers] = (result.houses_saved, result.auctions)
+    assert counts[1] == counts[3] == (3, 11)
+    assert timings[3] < timings[1] * 0.6

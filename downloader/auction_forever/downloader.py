@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import time
 from contextlib import nullcontext
+import queue
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -174,11 +176,15 @@ class Downloader:
             return _entries(doc or {}, *keys) if doc else []
         return []
 
-    def fetch_house(self, house: House) -> tuple[list, list, str | None] | None:
-        """Return (auctions, commodities, last_modified), or None when unchanged."""
+    def fetch_house(self, house: House, if_modified_since: str | None = None
+                    ) -> tuple[list, list, str | None] | None:
+        """Return (auctions, commodities, last_modified), or None when unchanged.
+
+        Safe to call from several threads (no database access).
+        """
         doc, headers = self.client.get(
             f"/data/wow/ruleset/{house.ruleset_id}/auctions/{house.id}",
-            if_modified_since=self._known_last_modified(house.id),
+            if_modified_since=if_modified_since,
         )
         if doc is None:
             return None
@@ -260,9 +266,8 @@ class Downloader:
         new_last_modified = {}  # applied only once the download is saved
         try:
             with (self.history.run_transaction() if self.history else nullcontext()):
-                for house in houses:
-                    self._download_house(house, now, result, exported, raw_files,
-                                         new_last_modified)
+                self._download_all(houses, now, result, exported, raw_files,
+                                   new_last_modified)
         except DownloadIncomplete as exc:
             for tmp, _ in raw_files:
                 tmp.unlink(missing_ok=True)
@@ -292,12 +297,68 @@ class Downloader:
             self._lookup_names(now)
         return result
 
-    def _download_house(self, house: House, now: datetime, result: RunResult, exported: dict,
-                        raw_files: list, new_last_modified: dict) -> None:
+    def _download_all(self, houses: list[House], now: datetime, result: RunResult,
+                      exported: dict, raw_files: list, new_last_modified: dict) -> None:
+        """Fetch up to `parallel_downloads` houses at the same time.
+
+        Downloading runs in worker threads; saving runs here, one house at a
+        time, in the same database transaction. A house only starts
+        downloading when there is a free slot, and a slot is freed once its
+        house was saved, so at most `parallel_downloads` houses are held in
+        memory (each can be hundreds of MB).
+        """
+        workers = max(1, min(int(self.cfg.parallel_downloads or 1), len(houses)))
+        # Read the database here, not in the worker threads.
+        since = {h.id: self._known_last_modified(h.id) for h in houses}
+        slots = threading.Semaphore(workers)
+        stop = threading.Event()
+
+        results: queue.Queue = queue.Queue()
+        todo: queue.Queue = queue.Queue()
+        for h in houses:
+            todo.put(h)
+
+        def worker():
+            while not stop.is_set():
+                try:
+                    house = todo.get_nowait()
+                except queue.Empty:
+                    return
+                slots.acquire()
+                if stop.is_set():
+                    return
+                try:
+                    results.put((house, self.fetch_house(house, since[house.id]), None))
+                except ApiError as exc:
+                    results.put((house, None, exc))
+                except Exception as exc:  # unexpected: still report it
+                    results.put((house, None, ApiError(str(exc))))
+
+        threads = [threading.Thread(target=worker, name=f"house-{i}", daemon=True)
+                   for i in range(workers)]
+        for t in threads:
+            t.start()
         try:
-            data = self.fetch_house(house)
-        except ApiError as exc:
-            raise DownloadIncomplete(f"house {house.id} ({house.name}): {exc}") from exc
+            for _ in houses:
+                house, data, error = results.get()
+                try:
+                    if error is not None:
+                        raise DownloadIncomplete(
+                            f"house {house.id} ({house.name}): {error}") from error
+                    self._save_house(house, data, now, result, exported, raw_files,
+                                     new_last_modified)
+                finally:
+                    data = None  # free the memory before the next house starts
+                    slots.release()
+        finally:
+            stop.set()
+            for _ in threads:  # wake workers still waiting for a slot
+                slots.release()
+            for t in threads:
+                t.join(timeout=1)  # a fetch still in flight finishes on its own
+
+    def _save_house(self, house: House, data, now: datetime, result: RunResult,
+                    exported: dict, raw_files: list, new_last_modified: dict) -> None:
         if data is None:  # 304 Not Modified
             result.houses_unchanged += 1
             return
