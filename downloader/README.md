@@ -80,6 +80,16 @@ the .exe there.
   house. Filter by item ID or name; click a header to sort.
 
   ![Items window](docs/items-window.png)
+- **By faction:** a line at the top adds up all houses of the same faction
+  (all Alliance houses together, all Horde, all neutral) using the latest
+  scan of each: houses, auctions, items and total value. The scans table has
+  a **Faction** filter, and the Items window can show **One faction**: every
+  item added up over all houses of that faction (lowest price = the lowest of
+  any of its houses). These totals are computed after every download
+  (`latest_faction_totals`, and `latest_item_totals` / `latest_variant_totals`
+  per faction). For history by faction use the `v_faction_*` views below. The
+  exported `<region>_prices.json` and `AuctionForeverData.lua` also contain a
+  `factions` section with the same combined prices for the addon.
 - **Download status...** opens a live view of the running download (or the
   last one when none is running), refreshed twice a second: elapsed time,
   phase, houses done, parallel downloads, megabytes downloaded and speed,
@@ -330,6 +340,9 @@ auctions were already pruned get approximate values).
 | `v_item_prices_daily` / `_weekly` / `_monthly` | lowest, average lowest and average median price, average quantity listed |
 | `v_sales_hourly` / `_daily` / `_weekly` / `_monthly` | estimated units sold, value, unknown, expired |
 | `v_sales_by_hour_of_day` | units sold per hour of the day (0-23 UTC), to see when items sell |
+| `v_faction_item_prices_hourly` | per faction (all its houses together) and item, each hour: lowest price, average median, quantity, auctions, total value |
+| `v_faction_item_prices_daily` / `_weekly` / `_monthly` | the same per day, week, month |
+| `v_faction_sales_hourly` / `_daily` / `_weekly` / `_monthly` | estimated sales per faction and item |
 
 Example queries (item 2589 is Linen Cloth):
 

@@ -190,6 +190,23 @@ class DashboardData:
             conn.close()
         return row
 
+    def faction_totals(self) -> list[tuple]:
+        """Per faction, the latest scan of each of its houses added up:
+        (faction, data time, houses, auctions, items, total value)."""
+        conn = self._connect()
+        if conn is None:
+            return []
+        try:
+            return conn.execute(
+                "SELECT faction, MAX(data_time), SUM(houses), SUM(auctions), SUM(items),"
+                " SUM(total_value) FROM latest_faction_totals GROUP BY faction"
+                " ORDER BY CASE faction WHEN 'alliance' THEN 0 WHEN 'horde' THEN 1 ELSE 2 END"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
+
     def previous_scan_time(self, snapshot: Snapshot) -> int | None:
         """Time of the scan of the same house that came before `snapshot`.
 
@@ -209,11 +226,13 @@ class DashboardData:
 
     def items(self, snapshot: Snapshot | None, item_ids: list[int] | None = None,
               name: str = "", sort: str = "total_value", descending: bool = True,
-              limit: int = 5000, by_suffix: bool = False) -> tuple[list[tuple], int]:
+              limit: int = 5000, by_suffix: bool = False,
+              faction: str | None = None) -> tuple[list[tuple], int]:
         """Per item totals: (item_id, name, auctions, quantity, total_value, min_price,
         suffix).
 
-        snapshot=None adds up the latest scan of every house. by_suffix=True
+        snapshot=None adds up the latest scan of every house, or of every
+        house of `faction` (alliance, horde, neutral) when given. by_suffix=True
         gives one row per item and suffix ("of the Bear"...) for items that
         have suffixes; suffix is "" otherwise.
         """
@@ -231,15 +250,18 @@ class DashboardData:
                 args = [snapshot.id, snapshot.id, snapshot.id]
             source = plain
         else:  # pre-computed after every download
+            only = "faction = ?" if faction else "1=1"
+            fargs = [faction] if faction else []
             source = (f"SELECT item_id, '' AS suffix, {totals}"
-                      " FROM latest_item_totals GROUP BY item_id")
-            args = []
+                      f" FROM latest_item_totals WHERE {only} GROUP BY item_id")
+            args = list(fargs)
             if by_suffix:
                 source = (f"SELECT item_id, suffix, {totals} FROM latest_variant_totals"
-                          f" GROUP BY item_id, suffix UNION ALL"
+                          f" WHERE {only} GROUP BY item_id, suffix UNION ALL"
                           f" SELECT item_id, '' AS suffix, {totals} FROM latest_item_totals"
-                          " WHERE item_id NOT IN (SELECT item_id FROM latest_variant_totals)"
-                          " GROUP BY item_id")
+                          f" WHERE {only} AND item_id NOT IN (SELECT item_id"
+                          f" FROM latest_variant_totals WHERE {only}) GROUP BY item_id")
+                args = fargs * 3
         where = ["1=1"]
         if item_ids:
             where.append(f"x.item_id IN ({','.join('?' * len(item_ids))})")

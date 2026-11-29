@@ -158,3 +158,43 @@ def test_suffixes_are_stored_and_split(tmp_path):
     rows, total = data.auctions(snap, name="cloak monkey")
     assert total == 1 and rows[0][0] == 3 and rows[0][10] == "of the Monkey"
     assert full_name("Bandit Cloak", "of the Monkey") == "Bandit Cloak of the Monkey"
+
+
+def test_houses_combined_by_faction(tmp_path):
+    from auction_forever.downloader import House
+    from auction_forever.history import HistoryDB
+    from auction_forever.storage import combine_factions
+    from test_history import T0, a
+
+    db = HistoryDB(tmp_path / "history.db")
+    a1 = House(110, "Alliance Auction House", "alliance", 2)
+    a2 = House(120, "Alliance Auction House", "alliance", 1)
+    h1 = House(111, "Horde Auction House", "horde", 2)
+    db.record("eu", a1, [a(1, 2589, 2, buyout=200), a(2, 4306, 1, buyout=50)], T0)
+    db.record("eu", a2, [a(3, 2589, 5, buyout=250)], T0)
+    db.record("eu", h1, [a(4, 2589, 1, buyout=70)], T0)
+    db.refresh_latest_totals()
+    db.close()
+
+    data = DashboardData(tmp_path / "history.db")
+    totals = {r[0]: r[2:] for r in data.faction_totals()}
+    assert totals == {"alliance": (2, 3, 2, 2 * 100 + 50 + 5 * 50), "horde": (1, 1, 1, 70)}
+    rows, _ = data.items(None, faction="alliance", sort="item_id", descending=False)
+    assert [(r[0], r[2], r[3], r[5]) for r in rows] == [(2589, 2, 7, 50), (4306, 1, 1, 50)]
+    rows, _ = data.items(None, faction="horde")
+    assert [(r[0], r[3]) for r in rows] == [(2589, 1)]
+    rows, _ = data.items(None, sort="item_id", descending=False)  # all factions
+    assert [(r[0], r[3]) for r in rows] == [(2589, 8), (4306, 1)]
+    assert data.latest_totals()[1] == 4
+
+    conn = __import__("sqlite3").connect(tmp_path / "history.db")
+    daily = conn.execute("SELECT faction, item_id, avg_quantity_listed FROM"
+                         " v_faction_item_prices_daily ORDER BY faction, item_id").fetchall()
+    assert daily == [("alliance", 2589, 7), ("alliance", 4306, 1), ("horde", 2589, 1)]
+
+    combined = combine_factions({
+        110: {"faction": "alliance", "items": {2589: {"min_price": 100, "quantity": 2,
+                                                      "auctions": 1}}},
+        120: {"faction": "alliance", "items": {2589: {"min_price": 50, "quantity": 5,
+                                                      "auctions": 1}}}})
+    assert combined == {"alliance": {2589: {"min_price": 50, "quantity": 7, "auctions": 2}}}

@@ -115,7 +115,7 @@ class ItemsWindow:
         self.data = dashboard.data
         self.win = tk.Toplevel(dashboard.root)
         self.win.title("Auction Forever - Items")
-        self.win.geometry("1000x650")
+        self.win.geometry("1250x650")
         self._sort = ("total_value", True)
 
         bar = ttk.Frame(self.win)
@@ -125,6 +125,14 @@ class ItemsWindow:
                         command=self.refresh).pack(side="left")
         ttk.Radiobutton(bar, text="All houses (latest scan of each)", value="all",
                         variable=self.scope_var, command=self.refresh).pack(side="left", padx=8)
+        ttk.Radiobutton(bar, text="One faction:", value="faction",
+                        variable=self.scope_var, command=self.refresh).pack(side="left")
+        self.faction_var = tk.StringVar(value="alliance")
+        faction_box = ttk.Combobox(bar, textvariable=self.faction_var, width=9,
+                                   values=("alliance", "horde", "neutral"), state="readonly")
+        faction_box.pack(side="left", padx=(2, 8))
+        faction_box.bind("<<ComboboxSelected>>",
+                         lambda _e: (self.scope_var.set("faction"), self.refresh()))
         ttk.Label(bar, text="  Item ID:").pack(side="left")
         self.id_filter = ttk.Entry(bar, width=12)
         self.id_filter.pack(side="left", padx=(2, 8))
@@ -177,13 +185,20 @@ class ItemsWindow:
                 self.tree.set_rows([])
                 return
             scope = f"{snap.house}, scan of {_time(snap.taken_at)}"
+        elif self.scope_var.get() == "faction":
+            snap = None
+            faction = self.faction_var.get()
+            scope = f"All {faction} houses together, latest scan of each"
         else:
             snap = None
+            faction = None
             scope = "All houses, latest scan of each"
+        if snap is not None:
+            faction = None
         key, desc = self._sort
         rows, total = self.data.items(snap, item_ids=parse_ids(self.id_filter.get()),
                                       name=self.name_filter.get(), sort=key, descending=desc,
-                                      by_suffix=self.split_var.get())
+                                      by_suffix=self.split_var.get(), faction=faction)
         self.tree.set_rows([
             (f"{r[0]}|{r[6]}", (r[0], full_name(_item_name(r[1]), r[6]), _num(r[2]),
                                 _num(r[3]), format_money(r[4]), format_money(r[5])))
@@ -574,6 +589,8 @@ class Dashboard:
         self.status_var = tk.StringVar(value="Starting...")
         self.last_var = tk.StringVar(value="Last data refresh: none yet")
         ttk.Label(top, textvariable=self.last_var, font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        self.faction_totals_var = tk.StringVar()
+        ttk.Label(top, textvariable=self.faction_totals_var, wraplength=1200).pack(anchor="w")
         ttk.Label(top, textvariable=self.status_var, wraplength=1000).pack(anchor="w")
         buttons = ttk.Frame(top)
         buttons.pack(anchor="w", pady=(4, 0))
@@ -593,6 +610,15 @@ class Dashboard:
         panes.pack(fill="both", expand=True, **pad)
 
         scans = ttk.LabelFrame(panes, text="Scans (one row per auction house data refresh)")
+        scan_bar = ttk.Frame(scans)
+        scan_bar.pack(fill="x", padx=4, pady=(4, 0))
+        ttk.Label(scan_bar, text="Faction:").pack(side="left")
+        self.scan_faction_var = tk.StringVar(value="all")
+        scan_faction = ttk.Combobox(scan_bar, textvariable=self.scan_faction_var, width=9,
+                                    values=("all", "alliance", "horde", "neutral"),
+                                    state="readonly")
+        scan_faction.pack(side="left", padx=(4, 0))
+        scan_faction.bind("<<ComboboxSelected>>", lambda _e: self._show_snapshots())
         self.snap_tree = SortableTree(scans, [
             ("taken_at", "Data time", 130, "w"),
             ("house_id", "House ID", 70, "e"),
@@ -774,6 +800,12 @@ class Dashboard:
             self.last_var.set(
                 f"Last data refresh: {_time(data_time)}   ·   {auctions:,} auctions"
                 f" (latest scan of each house)   ·   {format_money(value or 0)}")
+        parts = []
+        for faction, _t, houses, f_auctions, items, f_value in self.data.faction_totals():
+            parts.append(f"{faction.capitalize()}: {houses} house(s), {f_auctions:,} auctions,"
+                         f" {items:,} items, {format_money(f_value or 0)}")
+        self.faction_totals_var.set(("By faction (all houses of a faction together)   ·   "
+                                     + "   |   ".join(parts)) if parts else "")
         self._show_snapshots()
         if self.selected is None and self._snapshots:
             first = self.snap_tree.tree.get_children()
@@ -789,7 +821,9 @@ class Dashboard:
             value = getattr(snap, key)
             return (value is not None, value if value is not None else 0)
 
-        rows = sorted(self._snapshots, key=sort_value, reverse=desc)
+        faction = self.scan_faction_var.get()
+        shown = [s for s in self._snapshots if faction == "all" or s.faction == faction]
+        rows = sorted(shown, key=sort_value, reverse=desc)
         self.snap_tree.set_rows([
             (str(s.id), (_time(s.taken_at), s.house_id, s.house, s.faction, _num(s.auctions),
                          _num(s.items), format_money(s.total_value), _num(s.new_auctions),

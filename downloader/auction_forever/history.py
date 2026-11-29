@@ -29,7 +29,7 @@ from .suffixes import bonus_ids, modifiers_text, suffix_of
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -160,28 +160,44 @@ CREATE TABLE IF NOT EXISTS items (
 CREATE INDEX IF NOT EXISTS ix_items_name ON items (name COLLATE NOCASE);
 
 -- Pre-computed totals for the dashboard, refreshed after every download.
--- Per item, added up over the latest scan of every house of a region.
+-- Per faction and item, added up over the latest scan of every house of
+-- that faction (all Alliance houses together, all Horde, all neutral).
+-- The whole region is the sum of its factions.
 CREATE TABLE IF NOT EXISTS latest_item_totals (
     region      TEXT    NOT NULL,
+    faction     TEXT    NOT NULL,
     item_id     INTEGER NOT NULL,
     auctions    INTEGER NOT NULL,
     quantity    INTEGER NOT NULL,
     total_value INTEGER,
     min_price   INTEGER,
-    PRIMARY KEY (region, item_id)
+    PRIMARY KEY (region, faction, item_id)
 ) WITHOUT ROWID;
 
 -- Same per item and suffix (items with suffixes only).
 CREATE TABLE IF NOT EXISTS latest_variant_totals (
     region      TEXT    NOT NULL,
+    faction     TEXT    NOT NULL,
     item_id     INTEGER NOT NULL,
     suffix      TEXT    NOT NULL,
     auctions    INTEGER NOT NULL,
     quantity    INTEGER NOT NULL,
     total_value INTEGER,
     min_price   INTEGER,
-    PRIMARY KEY (region, item_id, suffix)
+    PRIMARY KEY (region, faction, item_id, suffix)
 ) WITHOUT ROWID;
+
+-- Per faction, the latest scan of each of its houses added up.
+CREATE TABLE IF NOT EXISTS latest_faction_totals (
+    region      TEXT    NOT NULL,
+    faction     TEXT    NOT NULL,
+    data_time   INTEGER,
+    houses      INTEGER NOT NULL,
+    auctions    INTEGER NOT NULL,
+    items       INTEGER NOT NULL,
+    total_value INTEGER,
+    PRIMARY KEY (region, faction)
+);
 
 -- Per region, the latest scan of every house added up.
 CREATE TABLE IF NOT EXISTS latest_totals (
@@ -255,6 +271,74 @@ SELECT region, house_id, item_id, strftime('%Y-%m', day) AS month,
        SUM(unknown) AS unknown, SUM(expired) AS expired
 FROM v_sales_daily GROUP BY region, house_id, item_id, month;
 
+-- ------------------------------------------------- per faction (all houses
+-- of the same faction together: Alliance, Horde, neutral)
+-- Each hour, the latest scan of every house of the faction added up.
+CREATE VIEW IF NOT EXISTS v_faction_item_prices_hourly AS
+SELECT s.region, h.faction, i.item_id,
+       datetime(s.taken_at - s.taken_at % 3600, 'unixepoch') AS hour_utc,
+       COUNT(DISTINCT s.house_id) AS houses,
+       MIN(i.min_price) AS min_price,
+       CAST(SUM(i.median_price * i.quantity) / SUM(i.quantity) AS INTEGER) AS avg_median_price,
+       SUM(i.quantity) AS quantity, SUM(i.auctions) AS auctions,
+       SUM(i.total_value) AS total_value
+FROM item_snapshots i
+JOIN snapshots s ON s.id = i.snapshot_id
+JOIN houses h ON h.region = s.region AND h.house_id = s.house_id
+WHERE s.taken_at = (SELECT MAX(t.taken_at) FROM snapshots t WHERE t.region = s.region
+                    AND t.house_id = s.house_id
+                    AND t.taken_at - t.taken_at % 3600 = s.taken_at - s.taken_at % 3600)
+GROUP BY s.region, h.faction, i.item_id, hour_utc;
+
+CREATE VIEW IF NOT EXISTS v_faction_item_prices_daily AS
+SELECT region, faction, item_id, date(hour_utc) AS day,
+       MIN(min_price) AS lowest_price, MAX(min_price) AS highest_min_price,
+       CAST(AVG(min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(avg_median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(quantity) AS INTEGER) AS avg_quantity_listed,
+       MAX(quantity) AS max_quantity_listed, COUNT(*) AS hours
+FROM v_faction_item_prices_hourly GROUP BY region, faction, item_id, day;
+
+CREATE VIEW IF NOT EXISTS v_faction_item_prices_weekly AS
+SELECT region, faction, item_id, strftime('%Y-W%W', day) AS week,
+       MIN(lowest_price) AS lowest_price, CAST(AVG(avg_min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(avg_median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(avg_quantity_listed) AS INTEGER) AS avg_quantity_listed
+FROM v_faction_item_prices_daily GROUP BY region, faction, item_id, week;
+
+CREATE VIEW IF NOT EXISTS v_faction_item_prices_monthly AS
+SELECT region, faction, item_id, strftime('%Y-%m', day) AS month,
+       MIN(lowest_price) AS lowest_price, CAST(AVG(avg_min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(avg_median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(avg_quantity_listed) AS INTEGER) AS avg_quantity_listed
+FROM v_faction_item_prices_daily GROUP BY region, faction, item_id, month;
+
+CREATE VIEW IF NOT EXISTS v_faction_sales_hourly AS
+SELECT x.region, h.faction, x.item_id, datetime(x.hour, 'unixepoch') AS hour_utc,
+       SUM(x.sold) AS sold, SUM(x.sold_value) AS sold_value,
+       SUM(x.unknown) AS unknown, SUM(x.expired) AS expired
+FROM sales_hourly x JOIN houses h ON h.region = x.region AND h.house_id = x.house_id
+GROUP BY x.region, h.faction, x.item_id, x.hour;
+
+CREATE VIEW IF NOT EXISTS v_faction_sales_daily AS
+SELECT x.region, h.faction, x.item_id, date(x.hour, 'unixepoch') AS day,
+       SUM(x.sold) AS sold, SUM(x.sold_value) AS sold_value,
+       SUM(x.unknown) AS unknown, SUM(x.expired) AS expired
+FROM sales_hourly x JOIN houses h ON h.region = x.region AND h.house_id = x.house_id
+GROUP BY x.region, h.faction, x.item_id, day;
+
+CREATE VIEW IF NOT EXISTS v_faction_sales_weekly AS
+SELECT region, faction, item_id, strftime('%Y-W%W', day) AS week,
+       SUM(sold) AS sold, SUM(sold_value) AS sold_value,
+       SUM(unknown) AS unknown, SUM(expired) AS expired
+FROM v_faction_sales_daily GROUP BY region, faction, item_id, week;
+
+CREATE VIEW IF NOT EXISTS v_faction_sales_monthly AS
+SELECT region, faction, item_id, strftime('%Y-%m', day) AS month,
+       SUM(sold) AS sold, SUM(sold_value) AS sold_value,
+       SUM(unknown) AS unknown, SUM(expired) AS expired
+FROM v_faction_sales_daily GROUP BY region, faction, item_id, month;
+
 -- Sales by hour of the day (0-23 UTC), to see when things sell.
 CREATE VIEW IF NOT EXISTS v_sales_by_hour_of_day AS
 SELECT region, house_id, item_id, CAST(strftime('%H', hour, 'unixepoch') AS INTEGER) AS hour_of_day,
@@ -320,6 +404,15 @@ class HistoryDB:
 
     def _migrate(self) -> None:
         """Add columns introduced after version 1 to an existing database."""
+        latest_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(latest_item_totals)")}
+        variant_columns = {r[1] for r in
+                           self.conn.execute("PRAGMA table_info(latest_variant_totals)")}
+        if "faction" not in latest_columns or "faction" not in variant_columns:
+            # Pre-computed tables only: rebuilt per faction from the scans.
+            self.conn.execute("DROP TABLE IF EXISTS latest_item_totals")
+            self.conn.execute("DROP TABLE IF EXISTS latest_variant_totals")
+            self.conn.execute("DELETE FROM latest_totals")  # triggers a refresh
+            self.conn.executescript(SCHEMA)
         columns = {row[1] for row in self.conn.execute("PRAGMA table_info(snapshots)")}
         for name, kind in (("items", "INTEGER"), ("total_value", "INTEGER"),
                            ("new_auctions", "INTEGER"), ("ended_auctions", "INTEGER"),
@@ -585,29 +678,41 @@ class HistoryDB:
     # record(). The two latest_* tables hold the "all houses" totals.
 
     def refresh_latest_totals(self, region: str | None = None) -> None:
+        """Totals of the latest scan of every house, per faction and per region."""
         regions = [region] if region else [r[0] for r in self.conn.execute(
             "SELECT DISTINCT region FROM snapshots")]
-        latest_ids = ("SELECT id FROM snapshots s WHERE s.region = ? AND s.taken_at ="
-                      " (SELECT MAX(taken_at) FROM snapshots l WHERE l.region = s.region"
-                      " AND l.house_id = s.house_id)")
+        # The latest scan of every house of the region, with its faction.
+        latest = ("SELECT s.id, COALESCE(h.faction, 'neutral') AS faction, s.taken_at,"
+                  " s.auctions, s.total_value FROM snapshots s"
+                  " LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id"
+                  " WHERE s.region = ? AND s.taken_at = (SELECT MAX(taken_at) FROM snapshots l"
+                  " WHERE l.region = s.region AND l.house_id = s.house_id)")
         with self._tx():
             for reg in regions:
-                self.conn.execute("DELETE FROM latest_item_totals WHERE region = ?", (reg,))
+                for table in ("latest_item_totals", "latest_variant_totals",
+                              "latest_faction_totals", "latest_totals"):
+                    self.conn.execute(f"DELETE FROM {table} WHERE region = ?", (reg,))
                 self.conn.execute(
-                    "INSERT INTO latest_item_totals SELECT ?, item_id, SUM(auctions),"
-                    " SUM(quantity), SUM(total_value), MIN(min_price) FROM item_snapshots"
-                    f" WHERE snapshot_id IN ({latest_ids}) GROUP BY item_id", (reg, reg))
-                self.conn.execute("DELETE FROM latest_variant_totals WHERE region = ?", (reg,))
+                    "INSERT INTO latest_item_totals SELECT ?, l.faction, i.item_id,"
+                    " SUM(i.auctions), SUM(i.quantity), SUM(i.total_value), MIN(i.min_price)"
+                    f" FROM item_snapshots i JOIN ({latest}) l ON l.id = i.snapshot_id"
+                    " GROUP BY l.faction, i.item_id", (reg, reg))
                 self.conn.execute(
-                    "INSERT INTO latest_variant_totals SELECT ?, item_id, suffix, SUM(auctions),"
-                    " SUM(quantity), SUM(total_value), MIN(min_price) FROM variant_snapshots"
-                    f" WHERE snapshot_id IN ({latest_ids}) GROUP BY item_id, suffix", (reg, reg))
-                self.conn.execute("DELETE FROM latest_totals WHERE region = ?", (reg,))
+                    "INSERT INTO latest_variant_totals SELECT ?, l.faction, v.item_id, v.suffix,"
+                    " SUM(v.auctions), SUM(v.quantity), SUM(v.total_value), MIN(v.min_price)"
+                    f" FROM variant_snapshots v JOIN ({latest}) l ON l.id = v.snapshot_id"
+                    " GROUP BY l.faction, v.item_id, v.suffix", (reg, reg))
                 self.conn.execute(
-                    "INSERT INTO latest_totals SELECT ?, MAX(taken_at), COUNT(*),"
+                    "INSERT INTO latest_faction_totals SELECT ?, l.faction, MAX(l.taken_at),"
+                    " COUNT(*), COALESCE(SUM(l.auctions), 0),"
+                    " (SELECT COUNT(*) FROM latest_item_totals t WHERE t.region = ?"
+                    "  AND t.faction = l.faction), SUM(l.total_value)"
+                    f" FROM ({latest}) l GROUP BY l.faction", (reg, reg, reg))
+                self.conn.execute(
+                    "INSERT INTO latest_totals SELECT ?, MAX(data_time), COALESCE(SUM(houses), 0),"
                     " COALESCE(SUM(auctions), 0),"
-                    " (SELECT COUNT(*) FROM latest_item_totals WHERE region = ?),"
-                    f" SUM(total_value) FROM snapshots WHERE id IN ({latest_ids})",
+                    " (SELECT COUNT(DISTINCT item_id) FROM latest_item_totals WHERE region = ?),"
+                    " SUM(total_value) FROM latest_faction_totals WHERE region = ?",
                     (reg, reg, reg))
 
     def backfill_totals(self) -> int:
@@ -786,7 +891,8 @@ class HistoryDB:
 # kept: names would cost thousands of API requests to look up again, and the
 # request counts are needed to stay under Blizzard's hourly limit.
 CLEARED_TABLES = ("item_snapshots", "variant_snapshots", "snapshots", "auctions",
-                  "sales_hourly", "latest_item_totals", "latest_variant_totals", "latest_totals")
+                  "sales_hourly", "latest_item_totals", "latest_variant_totals",
+                  "latest_faction_totals", "latest_totals")
 
 
 def clear_history_file(path: Path) -> None:

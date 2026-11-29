@@ -61,6 +61,24 @@ def summarize(house, auctions: list, commodities: list) -> dict:
             "rulesets": house.rulesets, "items": items}
 
 
+def combine_factions(houses: dict) -> dict:
+    """All houses of the same faction added up: {faction: {item_id: entry}}.
+
+    entry = {"min_price": lowest of the houses, "quantity": sum, "auctions": sum}.
+    """
+    factions: dict[str, dict] = {}
+    for h in houses.values():
+        items = factions.setdefault(h.get("faction") or "neutral", {})
+        for item_id, e in h["items"].items():
+            t = items.setdefault(int(item_id), {"min_price": None, "quantity": 0, "auctions": 0})
+            t["quantity"] += e["quantity"]
+            t["auctions"] += e["auctions"]
+            if e["min_price"] is not None and (t["min_price"] is None
+                                               or e["min_price"] < t["min_price"]):
+                t["min_price"] = e["min_price"]
+    return factions
+
+
 def _lua_string(text: str) -> str:
     return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
 
@@ -85,6 +103,17 @@ def to_lua(region: str, houses: dict, when: datetime) -> str:
             price = e["min_price"] if e["min_price"] is not None else "nil"
             lines.append(f"        [{item_id}] = {{{price}, {e['quantity']}, {e['auctions']}}},")
         lines.append("      },")
+        lines.append("    },")
+    lines.append("  },")
+    lines.append("  -- All houses of the same faction together (alliance, horde, neutral).")
+    lines.append("  factions = {")
+    for faction, items in sorted(combine_factions(houses).items()):
+        lines.append(f"    [{_lua_string(faction)}] = {{")
+        lines.append("      -- [itemID] = { lowest unit price in copper, total quantity, auctions }")
+        for item_id in sorted(items):
+            e = items[item_id]
+            price = e["min_price"] if e["min_price"] is not None else "nil"
+            lines.append(f"      [{item_id}] = {{{price}, {e['quantity']}, {e['auctions']}}},")
         lines.append("    },")
     lines += ["  },", "}", ""]
     return "\n".join(lines)
@@ -113,7 +142,9 @@ def write_latest(data_dir: Path, region: str, houses: dict, when: datetime,
             merged = {}
     merged.update(houses)
     doc = {"updated": when.isoformat(timespec="seconds"), "region": region,
-           "houses": {str(k): v for k, v in merged.items()}}
+           "houses": {str(k): v for k, v in merged.items()},
+           "factions": {f: {str(i): e for i, e in items.items()}
+                        for f, items in combine_factions(merged).items()}}
     _write_atomic(json_path, json.dumps(doc, indent=1))
     lua = to_lua(region, merged, when)
     _write_atomic(latest / "AuctionForeverData.lua", lua)
