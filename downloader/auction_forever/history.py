@@ -18,11 +18,12 @@ Views (v_*) roll this up per day, week and month. Open the file with
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
     total_value   INTEGER,  -- copper, sum of unit price x quantity of priced auctions
     new_auctions  INTEGER,  -- auctions not seen in the previous snapshot
     ended_auctions INTEGER, -- auctions of the previous snapshot that are gone
+    content_hash  TEXT,     -- fingerprint of the data, to skip repeated downloads
     UNIQUE (region, house_id, taken_at)
 );
 CREATE INDEX IF NOT EXISTS ix_snapshots_house ON snapshots (region, house_id, taken_at);
@@ -212,6 +214,17 @@ def item_id_of(auction: dict) -> int | None:
     return None
 
 
+def fingerprint(auctions: list) -> str:
+    """A short hash that is the same when two downloads contain the same auctions."""
+    h = hashlib.sha1()
+    keys = sorted((int(a.get("id") or 0), int(a.get("quantity") or 0),
+                   int(a.get("unit_price") or a.get("buyout") or a.get("bid") or 0))
+                  for a in auctions)
+    for key in keys:
+        h.update(b"%d:%d:%d;" % key)
+    return h.hexdigest()
+
+
 def _weighted_median(prices: list[tuple[int, int]]) -> int | None:
     """prices: list of (price, quantity)."""
     if not prices:
@@ -240,11 +253,32 @@ class HistoryDB:
     def _migrate(self) -> None:
         """Add columns introduced after version 1 to an existing database."""
         columns = {row[1] for row in self.conn.execute("PRAGMA table_info(snapshots)")}
-        for name in ("items", "total_value", "new_auctions", "ended_auctions"):
+        for name, kind in (("items", "INTEGER"), ("total_value", "INTEGER"),
+                           ("new_auctions", "INTEGER"), ("ended_auctions", "INTEGER"),
+                           ("content_hash", "TEXT")):
             if name not in columns:
-                self.conn.execute(f"ALTER TABLE snapshots ADD COLUMN {name} INTEGER")
+                self.conn.execute(f"ALTER TABLE snapshots ADD COLUMN {name} {kind}")
+        row = self.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        if row and int(row[0]) < 3:
+            self._remove_repeated_snapshots()
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)",
                           (str(SCHEMA_VERSION),))
+
+    def _remove_repeated_snapshots(self) -> None:
+        """Version 2 stored the same Blizzard data again when it was downloaded
+        twice (every 15 minutes, while Blizzard publishes about once an hour).
+        Those copies show 0 new and 0 disappeared auctions. Remove them."""
+        with self.conn:
+            self.conn.execute("""
+                CREATE TEMP TABLE repeated AS
+                SELECT s.id FROM snapshots s
+                WHERE s.new_auctions = 0 AND s.ended_auctions = 0 AND s.auctions > 0
+                  AND EXISTS (SELECT 1 FROM snapshots p WHERE p.region = s.region
+                              AND p.house_id = s.house_id AND p.taken_at < s.taken_at)""")
+            self.conn.execute("DELETE FROM item_snapshots WHERE snapshot_id IN"
+                              " (SELECT id FROM repeated)")
+            self.conn.execute("DELETE FROM snapshots WHERE id IN (SELECT id FROM repeated)")
+            self.conn.execute("DROP TABLE repeated")
 
     def close(self) -> None:
         self.conn.close()
@@ -262,9 +296,21 @@ class HistoryDB:
 
     def record(self, region: str, house, auctions: list, taken_at: datetime,
                last_modified: str | None = None) -> bool:
-        """Store one snapshot. Returns False if this exact snapshot was already stored."""
+        """Store one snapshot.
+
+        Returns False (and stores nothing) when this snapshot was already
+        stored, or when the data is identical to the previous download of the
+        house: Blizzard publishes new data about once an hour, so most
+        15-minute downloads return the same auctions again.
+        """
         ts = int(taken_at.timestamp())
         if self.has_snapshot(region, house.id, ts):
+            return False
+        content_hash = fingerprint(auctions)
+        latest = self.conn.execute(
+            "SELECT content_hash FROM snapshots WHERE region=? AND house_id=?"
+            " ORDER BY taken_at DESC LIMIT 1", (region, house.id)).fetchone()
+        if latest and latest[0] == content_hash:
             return False
         hour = ts - ts % 3600
         row = self.conn.execute(
@@ -277,8 +323,8 @@ class HistoryDB:
                       "DO UPDATE SET name=excluded.name, faction=excluded.faction",
                       (region, house.id, house.name, house.faction))
             cur = c.execute("INSERT INTO snapshots (region, house_id, taken_at, last_modified,"
-                            " auctions) VALUES (?,?,?,?,?)",
-                            (region, house.id, ts, last_modified, len(auctions)))
+                            " auctions, content_hash) VALUES (?,?,?,?,?,?)",
+                            (region, house.id, ts, last_modified, len(auctions), content_hash))
             snapshot_id = cur.lastrowid
 
             # 1. Per item listing summary.

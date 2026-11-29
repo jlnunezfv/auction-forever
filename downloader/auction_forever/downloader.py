@@ -83,8 +83,8 @@ class RunResult:
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
-        text = (f"{self.houses_saved} house(s) saved, {self.houses_unchanged} unchanged, "
-                f"{self.auctions} auctions")
+        text = (f"{self.houses_saved} house(s) with new data, "
+                f"{self.houses_unchanged} without new data yet, {self.auctions:,} auctions")
         if self.errors:
             text += f", {len(self.errors)} error(s)"
         return text
@@ -175,7 +175,7 @@ class Downloader:
         except ApiError as exc:
             if exc.status == 404:
                 return item_id, "", None  # unknown item: do not ask again
-            log.debug("Item %s: %s", item_id, exc)
+            self._name_error = f"item {item_id}: {exc}"
             return None  # try again next run
         quality = doc.get("quality") if doc else None
         if isinstance(quality, dict):
@@ -189,8 +189,12 @@ class Downloader:
         missing = self.history.items_without_name(ITEM_NAMES_PER_RUN)
         if not missing:
             return 0
+        self._name_error = None
         with ThreadPoolExecutor(max_workers=8) as pool:
             found = [r for r in pool.map(self._item_name, missing) if r is not None]
+        if len(found) < len(missing):
+            log.warning("%d of %d item name lookups failed, e.g. %s",
+                        len(missing) - len(found), len(missing), self._name_error)
         self.history.save_items(found, now)
         return len(found)
 
@@ -214,6 +218,8 @@ class Downloader:
                 result.houses_unchanged += 1
                 continue
             auctions, commodities, last_modified = data
+            log.info("House %s (%s): %d auctions, Last-Modified: %s", house.id, house.name,
+                     len(auctions) + len(commodities), last_modified or "not sent")
             taken_at = now
             if last_modified:
                 try:
@@ -222,7 +228,10 @@ class Downloader:
                     pass
             if self.history and not self.history.record(
                     self.cfg.region, house, auctions + commodities, taken_at, last_modified):
-                result.houses_unchanged += 1  # already stored (e.g. after a restart)
+                # Same data as the previous download (Blizzard has not published
+                # a new data set yet), or already stored before a restart.
+                log.info("House %s: no new data since the last download", house.id)
+                result.houses_unchanged += 1
                 if last_modified:
                     self._last_modified[house.id] = last_modified
                 continue
@@ -233,16 +242,19 @@ class Downloader:
             exported[house.id] = storage.summarize(house, auctions, commodities)
             result.houses_saved += 1
             result.auctions += len(auctions) + len(commodities)
+            self._lookup_names(now)  # names show up as soon as possible
         if exported:
             storage.write_latest(self.data_dir, self.cfg.region, exported, now,
                                  self.cfg.addon_export_path)
         storage.prune_snapshots(self.data_dir, self.cfg.keep_snapshots_days, now)
         if self.history:
             self.history.prune_auctions(self.cfg.keep_auction_days, now)
-            try:
-                named = self.fetch_item_names(now)
-                if named:
-                    log.info("Looked up %d item names", named)
-            except Exception as exc:  # names are nice to have; never fail the run
-                log.warning("Item name lookup failed: %s", exc)
         return result
+
+    def _lookup_names(self, now: datetime) -> None:
+        try:
+            named = self.fetch_item_names(now)
+            if named:
+                log.info("Looked up %d item names", named)
+        except Exception as exc:  # names are nice to have; never fail the run
+            log.warning("Item name lookup failed: %s", exc)

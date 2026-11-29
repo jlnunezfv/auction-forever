@@ -88,7 +88,10 @@ the .exe there.
 the previous download of the same house: new = auction IDs that were not in
 the previous download; disappeared = auction IDs of the previous download that
 are missing now. The very first download of a house has nothing to compare
-with, so all its auctions show as new.
+with, so all its auctions show as new. Blizzard publishes new data about once
+an hour, so most 15-minute downloads bring exactly the same auctions; those
+are recognised and not stored again (the status line then says "without new
+data yet"), so a scan row always means real new data.
 
 Item names come from the Battle.net item API (`static-forever-<region>`
 namespace, in the language set by `locale`, e.g. `es_ES`). They are looked up

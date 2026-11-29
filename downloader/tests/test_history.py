@@ -73,3 +73,34 @@ def test_prune_keeps_summaries(tmp_path):
     n_auctions = db.conn.execute("SELECT COUNT(*) FROM auctions").fetchone()[0]
     n_sales = db.conn.execute("SELECT COUNT(*) FROM sales_hourly").fetchone()[0]
     assert (n_auctions, n_sales) == (0, 1)
+
+
+def test_repeated_download_is_not_stored_again(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    data = [a(1, 2589, 1, "LONG", buyout=500), a(2, 2589, 3, "LONG", buyout=900)]
+    assert db.record("eu", HOUSE, data, T0)
+    # Same auctions 15 minutes later (Blizzard has not refreshed): skipped.
+    assert not db.record("eu", HOUSE, list(reversed(data)), T0 + timedelta(minutes=15))
+    # One auction bought, one new: stored, compared with the first download.
+    changed = [a(2, 2589, 3, "LONG", buyout=900), a(3, 2589, 1, "LONG", buyout=700)]
+    assert db.record("eu", HOUSE, changed, T0 + timedelta(minutes=60))
+    rows = db.conn.execute("SELECT new_auctions, ended_auctions FROM snapshots"
+                           " ORDER BY taken_at").fetchall()
+    assert rows == [(2, 0), (1, 1)]
+
+
+def test_upgrade_removes_repeated_snapshots(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", HOUSE, [a(1, 2589, 1, "LONG", buyout=500)], T0)
+    db.record("eu", HOUSE, [a(1, 2589, 1, "LONG", buyout=500), a(2, 2589, 1, buyout=9)],
+              T0 + timedelta(hours=1))
+    # Simulate a version 2 database holding a repeated download.
+    db.conn.execute("INSERT INTO snapshots (region, house_id, taken_at, auctions,"
+                    " new_auctions, ended_auctions) VALUES ('eu', 110, ?, 2, 0, 0)",
+                    (int((T0 + timedelta(hours=1, minutes=15)).timestamp()),))
+    db.conn.execute("UPDATE meta SET value='2' WHERE key='schema_version'")
+    db.conn.commit()
+    db.close()
+    db = HistoryDB(tmp_path / "history.db")
+    assert db.conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 2
+    assert db.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "3"
