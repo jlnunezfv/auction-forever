@@ -569,11 +569,8 @@ class AuctionWindow:
         def work():
             try:
                 name = wowhead.fetch_name(item_id)
-                if name:
-                    wowhead.save_name(db_path, item_id, name)
-                    text = name
-                else:
-                    text = "not found on Wowhead"
+                wowhead.save_name(db_path, item_id, name or wowhead.NOT_FOUND)
+                text = name or "not found on Wowhead"
             except (OSError, sqlite3.Error) as exc:
                 text = f"could not ask Wowhead ({exc}); it will try again next time"
             result.append(text)
@@ -640,8 +637,8 @@ class AuctionWindow:
 
         sec = self._section("Item")
         self._add(sec, "Name", _item_name(item.get("name")))
-        if info.get("wowhead_name"):
-            self._add(sec, "Name on Wowhead", info["wowhead_name"])
+        if info.get("wowhead_name") is not None:
+            self._add(sec, "Name on Wowhead", info["wowhead_name"] or "not found on Wowhead")
         else:
             row = self._add(sec, "Name on Wowhead", "looking it up on Wowhead...")
             self._lookup_wowhead(a["item_id"], row)
@@ -864,6 +861,12 @@ class Dashboard:
         for text, value in (("Blizzard", "blizzard"), ("Wowhead", "wowhead")):
             ttk.Radiobutton(buttons, text=text, value=value, variable=self.names_var,
                             command=self._names_changed).pack(side="left", padx=(4, 0))
+        self.crawler: wowhead.NameCrawler | None = None
+        self.crawl_button = ttk.Button(buttons, text="Get all Wowhead names: Start",
+                                       command=self.toggle_wowhead_names)
+        self.crawl_button.pack(side="left", padx=(12, 0))
+        self.crawl_var = tk.StringVar()
+        ttk.Label(top, textvariable=self.crawl_var, foreground="#555").pack(anchor="w")
 
         panes = ttk.PanedWindow(self.root, orient="vertical")
         panes.pack(fill="both", expand=True, **pad)
@@ -1029,6 +1032,31 @@ class Dashboard:
         if self.downloads_window and self.downloads_window.alive():
             self.downloads_window.scans.reload()
         self.load_auctions()
+
+    def toggle_wowhead_names(self) -> None:
+        """Start or stop asking Wowhead for every item's name, one every 15 s."""
+        if self.crawler is None:
+            self.crawler = wowhead.NameCrawler(self.data.db_path)
+        if self.crawler.running:
+            self.crawler.stop()
+        else:
+            self.crawler.start()
+            self._watch_crawler()
+        self._show_crawler()
+
+    def _show_crawler(self) -> None:
+        running = self.crawler is not None and self.crawler.running
+        self.crawl_button.configure(
+            text=f"Get all Wowhead names: {'Stop' if running else 'Start'}")
+        if self.crawler is not None:
+            self.crawl_var.set(self.crawler.status)
+
+    def _watch_crawler(self) -> None:
+        self._show_crawler()
+        if self.crawler is not None and self.crawler.running:
+            self.root.after(1000, self._watch_crawler)
+        else:
+            self.load_auctions()  # show the names found
 
     def _names_changed(self) -> None:
         """Show Blizzard's or Wowhead's item names (Wowhead's where known)."""

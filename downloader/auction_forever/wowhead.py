@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import re
 import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -88,3 +89,106 @@ def save_name(db_path: Path, item_id: int, name: str) -> None:
                          (item_id, name, int(time.time())))
     finally:
         conn.close()
+
+
+# -- every item, one at a time -------------------------------------------------
+INTERVAL = 15            # seconds between two requests
+MAX_BACKOFF = 30 * 60    # longest pause after errors
+NOT_FOUND = ""           # saved for items Wowhead does not know (not asked again)
+
+
+def pending_items(db_path: Path) -> list[int]:
+    """Items without a Wowhead name yet: first the ones without a Blizzard
+    name (unknown to Blizzard or not looked up yet), then the rest."""
+    conn = sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True, timeout=10)
+    try:
+        rows = conn.execute(
+            "SELECT x.item_id FROM (SELECT item_id FROM items UNION"
+            " SELECT item_id FROM latest_item_totals) x"
+            " LEFT JOIN items i ON i.item_id = x.item_id"
+            " WHERE x.item_id NOT IN (SELECT item_id FROM wowhead_names)"
+            " ORDER BY COALESCE(i.name, '') <> '', x.item_id").fetchall()
+    finally:
+        conn.close()
+    return [r[0] for r in rows]
+
+
+class NameCrawler:
+    """Asks Wowhead for the name of every item, one every INTERVAL seconds,
+    in a background thread. start() / stop(); `status` says what it does."""
+
+    def __init__(self, db_path: Path, fetch=fetch_name, interval: float = INTERVAL,
+                 sleep=None):
+        self.db_path = Path(db_path)
+        self.fetch = fetch
+        self.interval = interval
+        self._stop = threading.Event()
+        self._sleep = sleep or self._stop.wait
+        self._thread: threading.Thread | None = None
+        self.status = "Wowhead names: stopped"
+        self.done = 0
+        self.found = 0
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        if self.running:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self.run, daemon=True, name="wowhead-names")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.status = f"Wowhead names: stopped ({self.found:,} names found this time)"
+
+    def run(self) -> None:
+        backoff = 0.0
+        try:
+            todo = pending_items(self.db_path)
+        except sqlite3.Error as exc:
+            self.status = f"Wowhead names: could not read the database ({exc})"
+            return
+        total = len(todo)
+        while todo and not self._stop.is_set():
+            item_id = todo[0]
+            left = len(todo)
+            self.status = (f"Wowhead names: asking for item {item_id}  ·  {total - left:,} of"
+                           f" {total:,} done, {self.found:,} found  ·  one every"
+                           f" {self.interval:g} s, about {left * self.interval / 3600:.1f} h left")
+            try:
+                name = self.fetch(item_id)
+                save_name(self.db_path, item_id, name or NOT_FOUND)
+                todo.pop(0)
+                self.done += 1
+                self.found += bool(name)
+                backoff = 0.0
+                wait = self.interval
+            except urllib.error.HTTPError as exc:
+                if exc.code == 403:
+                    self.status = ("Wowhead names: stopped, Wowhead refused the requests"
+                                   " (403). Try again later.")
+                    return
+                backoff = min(MAX_BACKOFF, max(60.0, backoff * 2))
+                wait = _retry_after(exc) or backoff
+                self.status = (f"Wowhead names: Wowhead answered {exc.code}, pausing"
+                               f" {wait / 60:.0f} min before item {item_id}")
+            except (OSError, sqlite3.Error) as exc:
+                backoff = min(MAX_BACKOFF, max(60.0, backoff * 2))
+                wait = backoff
+                self.status = (f"Wowhead names: error ({exc}), pausing {wait / 60:.0f} min"
+                               f" before item {item_id}")
+            if self._sleep(wait):
+                break
+        if not self._stop.is_set():
+            self.status = (f"Wowhead names: finished, {self.found:,} names found"
+                           f" ({total:,} items asked)")
+
+
+def _retry_after(exc: urllib.error.HTTPError) -> float | None:
+    try:
+        return float(exc.headers.get("Retry-After")) if exc.headers else None
+    except (TypeError, ValueError):
+        return None

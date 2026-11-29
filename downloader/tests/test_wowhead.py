@@ -87,3 +87,44 @@ def test_item_velocity(tmp_path):
     data = DashboardData(tmp_path / "history.db")
     assert data.item_velocity("eu", 110, 2589) > 0
     assert data.item_velocity("eu", 110, 999) is None
+
+
+def test_crawler_asks_unnamed_items_first(tmp_path):
+    data = make_db(tmp_path)
+    db = HistoryDB(tmp_path / "history.db")
+    db.save_items([(765, "", None)], T0)  # unknown to Blizzard
+    db.close()
+    wowhead.save_name(tmp_path / "history.db", 2589, "Linen Cloth")  # already known
+    assert wowhead.pending_items(tmp_path / "history.db") == [765, 4306]
+
+    asked, waits = [], []
+
+    def fetch(item_id):
+        asked.append(item_id)
+        if len(asked) == 1:
+            raise urllib.error.HTTPError("u", 429, "slow down", {"Retry-After": "120"}, None)
+        return None if item_id == 765 else "Silk Cloth"
+
+    crawler = wowhead.NameCrawler(tmp_path / "history.db", fetch=fetch,
+                                  sleep=lambda s: waits.append(s) and False)
+    crawler.run()
+    assert asked == [765, 765, 4306]
+    assert waits == [120.0, 15, 15]  # Retry-After honoured, then one every 15 s
+    assert crawler.found == 1 and "finished" in crawler.status
+    assert wowhead.pending_items(tmp_path / "history.db") == []
+    data.name_source = "wowhead"
+    rows, _ = data.items(None, sort="item_id", descending=False)
+    names = {r[0]: r[1] for r in rows}
+    assert names[4306] == "Silk Cloth"
+
+
+def test_crawler_stops_when_refused(tmp_path):
+    make_db(tmp_path)
+
+    def fetch(item_id):
+        raise urllib.error.HTTPError("u", 403, "forbidden", {}, None)
+
+    crawler = wowhead.NameCrawler(tmp_path / "history.db", fetch=fetch, sleep=lambda s: False)
+    crawler.run()
+    assert "refused" in crawler.status
+    assert len(wowhead.pending_items(tmp_path / "history.db")) == 2

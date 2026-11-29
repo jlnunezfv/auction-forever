@@ -181,7 +181,7 @@ class DashboardData:
     def _names(self, sql: str) -> str:
         """Use the chosen item names in `sql` and add the Wowhead name join."""
         if self.name_source == "wowhead":
-            sql = sql.replace("i.name", "COALESCE(w.name, i.name)")
+            sql = sql.replace("i.name", "COALESCE(NULLIF(w.name, ''), i.name)")
         return _ITEMS_JOIN.sub(r"\g<0> LEFT JOIN wowhead_names w ON w.item_id = \1", sql)
 
     def _connect(self) -> sqlite3.Connection | None:

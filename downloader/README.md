@@ -239,6 +239,18 @@ the .exe there.
   have it yet, and keeps it in `wowhead_names`. **Open on Wowhead** opens the
   item page in your browser.
 
+  **Get all Wowhead names: Start / Stop** (at the top of the window) asks
+  Wowhead for the names of all items in the background, one item every 15
+  seconds (about 240 per hour): first the items without a Blizzard name,
+  then the rest, skipping the ones already looked up. Items Wowhead does not
+  know are saved with an empty name and not asked again. The line under the
+  buttons shows the progress and the time left. If Wowhead answers with an
+  error or asks to slow down (429), it pauses (1 minute, doubling up to 30
+  minutes, or as long as Wowhead asks); if Wowhead refuses the requests
+  (403), it stops. It continues where it left off after Stop or a restart
+  (press Start again). Wowhead offers no official way to download its data,
+  so use it at a gentle pace and at your own discretion.
+
   ![Book of an item](docs/book.png)
 
   ![Why this result](docs/auction-reasoning.png)
