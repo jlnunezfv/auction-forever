@@ -114,7 +114,15 @@ the .exe there.
   asking twice. Item names and API request counts are kept (looking names up
   again would cost thousands of requests, and the counts protect the hourly
   limit). If a download is running, it waits for it to finish.
-- **Scans:** one row per auction house per data refresh: time, house,
+- **Scans, by faction (the default view):** one row per faction per hour:
+  all houses of the faction combined (Alliance, Horde, neutral), each at its
+  latest scan of that hour. Shows the number of houses, auctions, items,
+  total value, new and disappeared auctions (each house compared with its
+  previous hour, added up) and the longest download time. Selecting a row
+  lists the auctions of all its houses together (with a House ID column);
+  New / Disappeared and the green highlight work the same way. Switch to
+  **By house** to see one row per house scan as before.
+- **Scans, by house:** one row per auction house per data refresh: time, house,
   faction, number of auctions, number of different items, total value (gold,
   silver, copper), new auctions and disappeared auctions compared with the
   previous scan, and how long downloading that house took.

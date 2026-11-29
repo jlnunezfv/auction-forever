@@ -210,3 +210,44 @@ def test_houses_combined_by_faction(tmp_path):
         120: {"faction": "alliance", "items": {2589: {"min_price": 50, "quantity": 5,
                                                       "auctions": 1}}}})
     assert combined == {"alliance": {2589: {"min_price": 50, "quantity": 7, "auctions": 2}}}
+
+
+def test_faction_scans_merge_houses(tmp_path):
+    from auction_forever.downloader import House
+    from auction_forever.history import HistoryDB
+    from test_history import T0, a
+
+    db = HistoryDB(tmp_path / "history.db")
+    a1 = House(110, "Alliance Auction House", "alliance", 2)
+    a2 = House(111, "Alliance Auction House", "alliance", 1)
+    h1 = House(113, "Horde Auction House", "horde", 2)
+    t1 = T0 + timedelta(hours=1)
+    db.record("eu", a1, [a(1, 2589, 2, buyout=200), a(2, 4306, 1, buyout=50)], T0)
+    db.record("eu", a2, [a(10, 2589, 5, buyout=250)], T0)
+    db.record("eu", h1, [a(20, 2589, 1, buyout=70)], T0)
+    db.record("eu", a1, [a(2, 4306, 1, buyout=50), a(3, 2589, 1, buyout=90)], t1)
+    db.record("eu", a2, [a(10, 2589, 5, buyout=250), a(11, 765, 1, buyout=10),
+                         a(12, 765, 1, buyout=10)], t1)
+    db.unify_factions()
+    db.save_items([(2589, "Linen Cloth", "COMMON")], T0)
+    db.close()
+
+    data = DashboardData(tmp_path / "history.db")
+    scans = data.faction_scans()
+    assert [(s.faction, s.houses, s.auctions) for s in scans] == [
+        ("alliance", 2, 5), ("alliance", 2, 3), ("horde", 1, 1)]
+    latest = scans[0]
+    assert (latest.new_auctions, latest.ended_auctions) == (3, 1)
+    rows, total = data.auctions(latest, "listed")
+    assert total == 5 and sorted(r[11] for r in rows) == [110, 110, 111, 111, 111]
+    rows, _ = data.auctions(latest, "new")
+    assert sorted(r[0] for r in rows) == [3, 11, 12]
+    rows, _ = data.auctions(latest, "ended")
+    assert [r[0] for r in rows] == [1]
+    rows, _ = data.auctions(latest, "listed", name="linen")
+    assert sorted(r[0] for r in rows) == [3, 10]
+    items, _ = data.items(latest, sort="item_id", descending=False)
+    assert [(r[0], r[2], r[3]) for r in items] == [(765, 2, 2), (2589, 2, 6), (4306, 1, 1)]
+    assert data.previous_scan_time(latest) == int(T0.timestamp())
+    snap = data.house_snapshot(latest, 111)
+    assert snap.house_id == 111 and snap.taken_at == int(t1.timestamp())

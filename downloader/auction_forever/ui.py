@@ -18,8 +18,8 @@ from tkinter import messagebox, ttk
 from typing import Callable
 
 from . import progress as P
-from .dashboard_data import (DashboardData, Snapshot, format_money, parse_ids, raw_auction,
-                             raw_file_path)
+from .dashboard_data import (DashboardData, FactionScan, Snapshot, format_money, parse_ids,
+                             raw_auction, raw_file_path)
 from .ratelimit import BLIZZARD_PER_HOUR, BLIZZARD_PER_SECOND
 from .suffixes import full_name
 
@@ -609,9 +609,15 @@ class Dashboard:
         panes = ttk.PanedWindow(self.root, orient="vertical")
         panes.pack(fill="both", expand=True, **pad)
 
-        scans = ttk.LabelFrame(panes, text="Scans (one row per auction house data refresh)")
+        scans = ttk.LabelFrame(panes, text="Scans")
         scan_bar = ttk.Frame(scans)
         scan_bar.pack(fill="x", padx=4, pady=(4, 0))
+        self.view_var = tk.StringVar(value="faction")
+        ttk.Radiobutton(scan_bar, text="By faction (all houses of a faction together, per hour)",
+                        value="faction", variable=self.view_var,
+                        command=self._view_changed).pack(side="left")
+        ttk.Radiobutton(scan_bar, text="By house", value="house", variable=self.view_var,
+                        command=self._view_changed).pack(side="left", padx=(8, 16))
         ttk.Label(scan_bar, text="Faction:").pack(side="left")
         self.scan_faction_var = tk.StringVar(value="all")
         scan_faction = ttk.Combobox(scan_bar, textvariable=self.scan_faction_var, width=9,
@@ -631,8 +637,21 @@ class Dashboard:
             ("ended_auctions", "Disappeared", 90, "e"),
             ("download_seconds", "Download time", 95, "e"),
         ], self._sort_snapshots, height=8)
-        self.snap_tree.pack(fill="both", expand=True, padx=4, pady=4)
         self.snap_tree.tree.bind("<<TreeviewSelect>>", self._snapshot_selected)
+        self.faction_tree = SortableTree(scans, [
+            ("taken_at", "Data time", 130, "w"),
+            ("faction", "Faction", 90, "w"),
+            ("houses", "Houses", 60, "e"),
+            ("auctions", "Auctions", 90, "e"),
+            ("items", "Items", 70, "e"),
+            ("total_value", "Total value", 180, "e"),
+            ("new_auctions", "New", 80, "e"),
+            ("ended_auctions", "Disappeared", 90, "e"),
+            ("download_seconds", "Download time", 95, "e"),
+        ], self._sort_snapshots, height=8)
+        self.faction_tree.tree.bind("<<TreeviewSelect>>", self._snapshot_selected)
+        self.faction_tree.pack(fill="both", expand=True, padx=4, pady=4)
+        self._faction_scans: list[FactionScan] = []
         panes.add(scans, weight=1)
 
         detail = ttk.LabelFrame(panes, text="Auctions of the selected scan")
@@ -672,6 +691,7 @@ class Dashboard:
             ("first_seen", "First seen", 130, "w"),
             ("last_seen", "Last seen", 130, "w"),
             ("outcome", "Result", 80, "w"),
+            ("house_id", "House ID", 70, "e"),
         ], self._sort_auctions, height=14)
         self.auction_tree.pack(fill="both", expand=True, padx=4, pady=(0, 4))
         self.auction_tree.tree.tag_configure("new", background="#c6efce", foreground="#006100")
@@ -701,12 +721,17 @@ class Dashboard:
             return  # a double click on a header sorts, it does not open
         iid = tree.identify_row(event.y)
         if iid and self.selected is not None:
-            self.open_auction(int(iid))
+            house_id, auction_id = (int(x) for x in iid.split("|"))
+            self.open_auction(auction_id, house_id)
 
-    def open_auction(self, auction_id: int) -> AuctionWindow | None:
-        if self.selected is None:
+    def open_auction(self, auction_id: int, house_id: int | None = None
+                     ) -> AuctionWindow | None:
+        snapshot = self.selected
+        if isinstance(snapshot, FactionScan):
+            snapshot = self.data.house_snapshot(snapshot, house_id) if house_id else None
+        if snapshot is None:
             return None
-        return AuctionWindow(self, self.selected, auction_id)
+        return AuctionWindow(self, snapshot, auction_id)
 
     def confirm_unify(self, scans: int, duplicate_ids: list[int], run) -> None:
         """Asks before combining all stored downloads by faction."""
@@ -801,6 +826,7 @@ class Dashboard:
         self.refresh_name_status()
         self.refresh_house_status()
         self._snapshots = self.data.snapshots()
+        self._faction_scans = self.data.faction_scans()
         data_time, auctions, value = self.data.latest_totals()
         if data_time:
             self.last_var.set(
@@ -812,11 +838,28 @@ class Dashboard:
                          f" {items:,} items, {format_money(f_value or 0)}")
         self.faction_totals_var.set(("By faction (all houses of a faction together)   ·   "
                                      + "   |   ".join(parts)) if parts else "")
+        if isinstance(self.selected, FactionScan):  # reload: its houses may have changed
+            self.selected = next((f for f in self._faction_scans
+                                  if f.id == self.selected.id), None)
         self._show_snapshots()
-        if self.selected is None and self._snapshots:
-            first = self.snap_tree.tree.get_children()
-            if first:
-                self.snap_tree.tree.selection_set(first[0])
+        tree = self._scan_tree().tree
+        if self.selected is None and tree.get_children():
+            tree.selection_set(tree.get_children()[0])
+        else:
+            self.load_auctions()
+
+    def _scan_tree(self) -> SortableTree:
+        return self.faction_tree if self.view_var.get() == "faction" else self.snap_tree
+
+    def _view_changed(self) -> None:
+        by_faction = self.view_var.get() == "faction"
+        (self.snap_tree if by_faction else self.faction_tree).pack_forget()
+        self._scan_tree().pack(fill="both", expand=True, padx=4, pady=4)
+        self.selected = None
+        self._show_snapshots()
+        tree = self._scan_tree().tree
+        if tree.get_children():
+            tree.selection_set(tree.get_children()[0])
         else:
             self.load_auctions()
 
@@ -824,10 +867,19 @@ class Dashboard:
         key, desc = self._snap_sort
 
         def sort_value(snap):
-            value = getattr(snap, key)
+            value = getattr(snap, key, None)
             return (value is not None, value if value is not None else 0)
 
         faction = self.scan_faction_var.get()
+        if self.view_var.get() == "faction":
+            shown = [s for s in self._faction_scans if faction == "all" or s.faction == faction]
+            rows = sorted(shown, key=sort_value, reverse=desc)
+            self.faction_tree.set_rows([
+                (s.id, (_time(s.taken_at), s.faction.capitalize(), s.houses, _num(s.auctions),
+                        _num(s.items), format_money(s.total_value), _num(s.new_auctions),
+                        _num(s.ended_auctions), _duration(s.download_seconds)))
+                for s in rows])
+            return
         shown = [s for s in self._snapshots if faction == "all" or s.faction == faction]
         rows = sorted(shown, key=sort_value, reverse=desc)
         self.snap_tree.set_rows([
@@ -841,10 +893,11 @@ class Dashboard:
         self._show_snapshots()
 
     def _snapshot_selected(self, _event=None) -> None:
-        sel = self.snap_tree.tree.selection()
+        sel = self._scan_tree().tree.selection()
         if not sel:
             return
-        self.selected = next((s for s in self._snapshots if str(s.id) == sel[0]), None)
+        scans = self._faction_scans if self.view_var.get() == "faction" else self._snapshots
+        self.selected = next((s for s in scans if str(s.id) == sel[0]), None)
         self.load_auctions()
 
     def _sort_auctions(self, key: str, descending: bool) -> None:
@@ -866,7 +919,14 @@ class Dashboard:
             self.compare_var.set("")
             return
         previous = self.data.previous_scan_time(self.selected)
-        if previous:
+        if isinstance(self.selected, FactionScan):
+            members = self.data.faction_members(self.selected)
+            self.compare_var.set(
+                f"{self.selected.faction.capitalize()}: {len(members)} house(s) combined, each at"
+                f" its latest scan of that hour. New (green) and Disappeared compare each house"
+                f" with its previous hour" + (f" (up to {_time(previous)})." if previous
+                                              else " (none yet: everything counts as new)."))
+        elif previous:
             self.compare_var.set(
                 f"New (green) and Disappeared compare this scan ({_time(self.selected.taken_at)})"
                 f" with the previous scan of {self.selected.house} ({_time(previous)}).")
@@ -880,12 +940,22 @@ class Dashboard:
             item_ids=parse_ids(self.item_filter.get()),
             name=self.name_filter.get(),
             sort=key, descending=desc, limit=ROW_LIMIT)
-        ts = self.selected.taken_at
+        if isinstance(self.selected, FactionScan):
+            prev = {h: (p if p is not None else -1)
+                    for _sid, h, _ts, p in self.data.faction_members(self.selected)}
+
+            def is_new(r):
+                return r[7] > prev.get(r[11], r[7])
+        else:
+            ts = self.selected.taken_at
+
+            def is_new(r):
+                return r[7] == ts
         self.auction_tree.set_rows([
-            (str(r[0]), (r[0], r[1], full_name(_item_name(r[2]), r[10]), _num(r[3]),
-                         format_money(r[4]), format_money(r[5]), r[6] or "", _time(r[7]),
-                         _time(r[8]), r[9] or ""),
-             ("new",) if r[7] == ts else ())
+            (f"{r[11]}|{r[0]}", (r[0], r[1], full_name(_item_name(r[2]), r[10]), _num(r[3]),
+                                 format_money(r[4]), format_money(r[5]), r[6] or "",
+                                 _time(r[7]), _time(r[8]), r[9] or "", r[11]),
+             ("new",) if is_new(r) else ())
             for r in rows])
         shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
         self.count_var.set(f"Showing {shown} auctions")

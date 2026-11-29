@@ -26,6 +26,7 @@ AUCTION_COLUMNS = {
     "last_seen": "a.last_seen",
     "outcome": "a.outcome",
     "suffix": "COALESCE(a.suffix, '')",
+    "house_id": "a.house_id",
 }
 
 # Sorting by item name also sorts by suffix ("Cloak of the Bear" < "Cloak of the Eagle").
@@ -79,6 +80,32 @@ class Snapshot:
     new_auctions: int | None
     ended_auctions: int | None
     download_seconds: float | None = None
+
+
+@dataclass
+class FactionScan:
+    """All houses of one faction combined for one hour (see unify_factions)."""
+    region: str
+    faction: str
+    hour: int
+    taken_at: int          # newest scan used
+    houses: int
+    auctions: int
+    items: int | None
+    total_value: int | None
+    new_auctions: int | None
+    ended_auctions: int | None
+    download_seconds: float | None = None
+    # (snapshot id, house id, scan time, previous scan time or None), loaded on demand
+    members: list | None = None
+
+    @property
+    def id(self) -> str:
+        return f"{self.region}|{self.faction}|{self.hour}"
+
+    @property
+    def house(self) -> str:
+        return f"all {self.faction} houses"
 
 
 @dataclass
@@ -140,6 +167,74 @@ class DashboardData:
         changes = [json.loads(v) for k, v in meta.items() if k.startswith("house_changes_")]
         latest = max(changes, key=lambda c: c.get("at", 0)) if changes else None
         return known, latest
+
+    def faction_scans(self, limit: int = 1000) -> list[FactionScan]:
+        conn = self._connect()
+        if conn is None:
+            return []
+        try:
+            rows = conn.execute(
+                "SELECT region, faction, hour, data_time, houses, auctions, items, total_value,"
+                " new_auctions, ended_auctions, download_seconds FROM faction_hourly"
+                " ORDER BY hour DESC, CASE faction WHEN 'alliance' THEN 0 WHEN 'horde' THEN 1"
+                " ELSE 2 END LIMIT ?", (limit,)).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
+        return [FactionScan(*r) for r in rows]
+
+    def faction_members(self, scan: FactionScan) -> list[tuple]:
+        """The house scans combined in `scan`:
+        (snapshot id, house id, scan time, previous scan time of the house or None)."""
+        if scan.members is not None:
+            return scan.members
+        conn = self._connect()
+        if conn is None:
+            return []
+        try:
+            rows = conn.execute(
+                "SELECT id, house_id, taken_at FROM (SELECT s.id, s.house_id, s.taken_at,"
+                " ROW_NUMBER() OVER (PARTITION BY s.house_id ORDER BY s.taken_at DESC) AS rn"
+                " FROM snapshots s JOIN houses h ON h.region = s.region"
+                " AND h.house_id = s.house_id WHERE s.region = ? AND h.faction = ?"
+                " AND s.taken_at >= ? AND s.taken_at < ?) WHERE rn = 1 ORDER BY house_id",
+                (scan.region, scan.faction, scan.hour, scan.hour + 3600)).fetchall()
+            members = []
+            for snapshot_id, house_id, ts in rows:
+                prev = conn.execute(
+                    "SELECT MAX(taken_at) FROM snapshots WHERE region=? AND house_id=?"
+                    " AND taken_at < ?", (scan.region, house_id, scan.hour)).fetchone()[0]
+                members.append((snapshot_id, house_id, ts, prev))
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
+        scan.members = members
+        return members
+
+    def house_snapshot(self, scan: FactionScan, house_id: int) -> Snapshot | None:
+        """The scan of one house that is part of a faction scan."""
+        for snapshot_id, h, _ts, _prev in self.faction_members(scan):
+            if h == house_id:
+                return next((x for x in self.snapshots_by_id([snapshot_id])), None)
+        return None
+
+    def snapshots_by_id(self, ids: list[int]) -> list[Snapshot]:
+        conn = self._connect()
+        if conn is None or not ids:
+            return []
+        try:
+            rows = conn.execute(
+                "SELECT s.id, s.region, s.house_id, COALESCE(h.name, 'House ' || s.house_id),"
+                " COALESCE(h.faction, ''), s.taken_at, s.auctions, s.items, s.total_value,"
+                " s.new_auctions, s.ended_auctions, s.download_seconds"
+                " FROM snapshots s LEFT JOIN houses h"
+                " ON h.region = s.region AND h.house_id = s.house_id"
+                f" WHERE s.id IN ({','.join('?' * len(ids))})", ids).fetchall()
+        finally:
+            conn.close()
+        return [Snapshot(*r) for r in rows]
 
     def snapshots(self, limit: int = 1000) -> list[Snapshot]:
         conn = self._connect()
@@ -207,11 +302,15 @@ class DashboardData:
         finally:
             conn.close()
 
-    def previous_scan_time(self, snapshot: Snapshot) -> int | None:
-        """Time of the scan of the same house that came before `snapshot`.
+    def previous_scan_time(self, snapshot) -> int | None:
+        """Time of the scan of the same house that came before `snapshot`
+        (for a faction scan: the newest previous scan of its houses).
 
         New and disappeared auctions of `snapshot` are relative to that scan.
         """
+        if isinstance(snapshot, FactionScan):
+            prevs = [p for *_x, p in self.faction_members(snapshot) if p]
+            return max(prevs) if prevs else None
         conn = self._connect()
         if conn is None:
             return None
@@ -238,7 +337,21 @@ class DashboardData:
         """
         totals = ("SUM(auctions) AS auctions, SUM(quantity) AS quantity,"
                   " SUM(total_value) AS total_value, MIN(min_price) AS min_price")
-        if snapshot is not None:
+        if isinstance(snapshot, FactionScan):
+            ids = [m[0] for m in self.faction_members(snapshot)] or [-1]
+            marks = ",".join("?" * len(ids))
+            source = (f"SELECT item_id, '' AS suffix, {totals} FROM item_snapshots"
+                      f" WHERE snapshot_id IN ({marks}) GROUP BY item_id")
+            args = list(ids)
+            if by_suffix:
+                source = (f"SELECT item_id, suffix, {totals} FROM variant_snapshots"
+                          f" WHERE snapshot_id IN ({marks}) GROUP BY item_id, suffix UNION ALL"
+                          f" SELECT item_id, '' AS suffix, {totals} FROM item_snapshots"
+                          f" WHERE snapshot_id IN ({marks}) AND item_id NOT IN (SELECT item_id"
+                          f" FROM variant_snapshots WHERE snapshot_id IN ({marks}))"
+                          " GROUP BY item_id")
+                args = ids * 3
+        elif snapshot is not None:
             plain = ("SELECT item_id, '' AS suffix, auctions, quantity, total_value, min_price"
                      " FROM item_snapshots WHERE snapshot_id = ?")
             args: list = [snapshot.id]
@@ -302,18 +415,36 @@ class DashboardData:
         """
         if mode not in MODES:
             raise ValueError(mode)
-        where = ["a.region = ?", "a.house_id = ?"]
-        args: list = [snapshot.region, snapshot.house_id]
-        ts = snapshot.taken_at
-        if mode == "listed":
-            where.append("a.first_seen <= ? AND a.last_seen >= ?")
-            args += [ts, ts]
-        elif mode == "new":
-            where.append("a.first_seen = ?")
-            args.append(ts)
+        if isinstance(snapshot, FactionScan):
+            # Every house of the faction at its scan of that hour; new and
+            # disappeared since the house's previous unified hour.
+            parts, args = [], [snapshot.region]
+            for _sid, house_id, ts, prev in self.faction_members(snapshot):
+                prev = prev if prev is not None else -1
+                if mode == "listed":
+                    parts.append("(a.house_id = ? AND a.first_seen <= ? AND a.last_seen >= ?)")
+                    args += [house_id, ts, ts]
+                elif mode == "new":
+                    parts.append("(a.house_id = ? AND a.first_seen > ? AND a.first_seen <= ?"
+                                 " AND a.last_seen >= ?)")
+                    args += [house_id, prev, ts, ts]
+                else:
+                    parts.append("(a.house_id = ? AND a.ended_at > ? AND a.ended_at <= ?)")
+                    args += [house_id, prev, ts]
+            where = ["a.region = ?", "(" + (" OR ".join(parts) or "0") + ")"]
         else:
-            where.append("a.ended_at = ?")
-            args.append(ts)
+            where = ["a.region = ?", "a.house_id = ?"]
+            args = [snapshot.region, snapshot.house_id]
+            ts = snapshot.taken_at
+            if mode == "listed":
+                where.append("a.first_seen <= ? AND a.last_seen >= ?")
+                args += [ts, ts]
+            elif mode == "new":
+                where.append("a.first_seen = ?")
+                args.append(ts)
+            else:
+                where.append("a.ended_at = ?")
+                args.append(ts)
         if auction_ids:
             where.append(f"a.auction_id IN ({','.join('?' * len(auction_ids))})")
             args += auction_ids

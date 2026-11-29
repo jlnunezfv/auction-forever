@@ -195,6 +195,11 @@ def run_tray(base: Path, cfg_file: Path) -> int:
                 db = HistoryDB(db_path)
                 try:
                     fixed = db.backfill_totals()
+                    if db.needs_unify():
+                        ui.post(lambda: ui.set_status(
+                            "Combining the stored downloads by faction (first start of"
+                            " this version)..."))
+                        fixed += db.unify_factions()
                 finally:
                     db.close()
             if fixed:

@@ -29,7 +29,7 @@ from .suffixes import bonus_ids, modifiers_text, suffix_of
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -233,10 +233,14 @@ CREATE TABLE IF NOT EXISTS faction_hourly (
     region      TEXT    NOT NULL,
     faction     TEXT    NOT NULL,
     hour        INTEGER NOT NULL,
+    data_time   INTEGER NOT NULL,  -- newest scan used
     houses      INTEGER NOT NULL,  -- houses of the faction scanned in that hour
     auctions    INTEGER NOT NULL,
-    items       INTEGER NOT NULL,
+    items       INTEGER NOT NULL,  -- distinct items over all those houses
     total_value INTEGER,
+    new_auctions   INTEGER,        -- vs. the previous unified hour of each house
+    ended_auctions INTEGER,
+    download_seconds REAL,         -- longest house download
     PRIMARY KEY (region, faction, hour)
 ) WITHOUT ROWID;
 
@@ -312,7 +316,7 @@ FROM faction_item_hourly;
 
 CREATE VIEW IF NOT EXISTS v_faction_hourly AS
 SELECT region, faction, datetime(hour, 'unixepoch') AS hour_utc, houses, auctions, items,
-       total_value
+       total_value, new_auctions, ended_auctions
 FROM faction_hourly;
 
 CREATE VIEW IF NOT EXISTS v_faction_item_prices_daily AS
@@ -448,6 +452,13 @@ class HistoryDB:
         if row and int(row[0]) < 10:
             # v9 computed this view from the scans; it now reads faction_item_hourly.
             self.conn.execute("DROP VIEW IF EXISTS v_faction_item_prices_hourly")
+            self.conn.executescript(SCHEMA)
+        fh_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(faction_hourly)")}
+        if "new_auctions" not in fh_columns:
+            # v10 table without new/disappeared: rebuilt by unify_factions().
+            self.conn.execute("DROP VIEW IF EXISTS v_faction_hourly")
+            self.conn.execute("DROP TABLE faction_hourly")
+            self.conn.execute("DELETE FROM faction_item_hourly")
             self.conn.executescript(SCHEMA)
         auction_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(auctions)")}
         for name in ("suffix", "bonus_lists", "modifiers"):
@@ -730,15 +741,28 @@ class HistoryDB:
         with self._tx():
             c.execute("DROP TABLE IF EXISTS temp.unify_scans")
             c.execute(
-                "CREATE TEMP TABLE unify_scans AS SELECT id, region, faction, hour, auctions,"
-                " total_value FROM (SELECT s.id, s.region,"
-                " COALESCE(h.faction, 'neutral') AS faction,"
-                " s.taken_at - s.taken_at % 3600 AS hour, s.auctions, s.total_value,"
+                "CREATE TEMP TABLE unify_scans AS SELECT id, region, house_id, faction, hour,"
+                " taken_at, auctions, total_value, download_seconds FROM (SELECT s.id, s.region,"
+                " s.house_id, COALESCE(h.faction, 'neutral') AS faction,"
+                " s.taken_at - s.taken_at % 3600 AS hour, s.taken_at, s.auctions,"
+                " s.total_value, s.download_seconds,"
                 " ROW_NUMBER() OVER (PARTITION BY s.region, s.house_id,"
                 "   s.taken_at - s.taken_at % 3600 ORDER BY s.taken_at DESC) AS rn"
                 " FROM snapshots s LEFT JOIN houses h"
                 " ON h.region = s.region AND h.house_id = s.house_id"
                 f" WHERE {' AND '.join(where)}) WHERE rn = 1", args)
+            # New / disappeared since the previous unified hour of each house:
+            # the scans of the house after its last scan of an earlier hour.
+            c.execute("ALTER TABLE temp.unify_scans ADD COLUMN new_auctions INTEGER")
+            c.execute("ALTER TABLE temp.unify_scans ADD COLUMN ended_auctions INTEGER")
+            c.execute(
+                "UPDATE temp.unify_scans SET (new_auctions, ended_auctions) = ("
+                " SELECT SUM(s.new_auctions), SUM(s.ended_auctions) FROM snapshots s"
+                " WHERE s.region = unify_scans.region AND s.house_id = unify_scans.house_id"
+                " AND s.taken_at <= unify_scans.taken_at AND s.taken_at > COALESCE("
+                "  (SELECT MAX(p.taken_at) FROM snapshots p WHERE p.region = unify_scans.region"
+                "   AND p.house_id = unify_scans.house_id AND p.taken_at < unify_scans.hour),"
+                "  -1))")
             keys = "SELECT DISTINCT region, faction, hour FROM temp.unify_scans"
             for table in ("faction_item_hourly", "faction_hourly"):
                 if hours is None and region is None:
@@ -754,13 +778,21 @@ class HistoryDB:
                 " FROM temp.unify_scans u JOIN item_snapshots i ON i.snapshot_id = u.id"
                 " GROUP BY u.region, u.faction, u.hour, i.item_id")
             written = c.execute(
-                "INSERT INTO faction_hourly SELECT u.region, u.faction, u.hour, COUNT(*),"
-                " SUM(u.auctions), (SELECT COUNT(*) FROM faction_item_hourly f"
+                "INSERT INTO faction_hourly SELECT u.region, u.faction, u.hour, MAX(u.taken_at),"
+                " COUNT(*), SUM(u.auctions), (SELECT COUNT(*) FROM faction_item_hourly f"
                 "   WHERE f.region = u.region AND f.faction = u.faction AND f.hour = u.hour),"
-                " SUM(u.total_value) FROM temp.unify_scans u"
+                " SUM(u.total_value), SUM(u.new_auctions), SUM(u.ended_auctions),"
+                " MAX(u.download_seconds) FROM temp.unify_scans u"
                 " GROUP BY u.region, u.faction, u.hour").rowcount
             c.execute("DROP TABLE temp.unify_scans")
         return written
+
+    def needs_unify(self) -> bool:
+        """True when stored scans are not combined by faction yet."""
+        return bool(self.conn.execute(
+            "SELECT 1 FROM snapshots s WHERE NOT EXISTS (SELECT 1 FROM faction_hourly f"
+            " WHERE f.region = s.region AND f.hour = s.taken_at - s.taken_at % 3600) LIMIT 1"
+        ).fetchone())
 
     def refresh_latest_totals(self, region: str | None = None) -> None:
         """Totals of the latest scan of every house, per faction and per region."""
