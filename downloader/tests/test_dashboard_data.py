@@ -13,6 +13,7 @@ def make_db(tmp_path):
     db.record("eu", HOUSE, [a(4, 4306, 30, "VERY_LONG", unit_price=20),
                             a(5, 2589, 2, "VERY_LONG", buyout=1200)],
               T0 + timedelta(hours=1), "lm2")
+    db.save_items([(2589, "Linen Cloth", "COMMON"), (4306, "Silk Cloth", "COMMON")], T0)
     db.close()
     return DashboardData(tmp_path / "history.db")
 
@@ -45,13 +46,25 @@ def test_auction_lists_filters_and_sorting(tmp_path):
     rows, _ = data.auctions(latest, "new")
     assert [r[0] for r in rows] == [5]
     rows, _ = data.auctions(latest, "ended", sort="outcome")
-    assert [(r[0], r[8]) for r in rows] == [(2, "expired"), (1, "sold")]
+    assert [(r[0], r[9]) for r in rows] == [(2, "expired"), (1, "sold")]
 
     rows, total = data.auctions(first, "listed", item_ids=[2589])
     assert total == 2
     rows, total = data.auctions(first, "listed", auction_ids=[4])
-    assert total == 1 and rows[0][4] == 30 * 20  # total value uses last seen quantity
+    assert total == 1 and rows[0][5] == 30 * 20  # total value uses last seen quantity
 
 
 def test_missing_database(tmp_path):
     assert DashboardData(tmp_path / "nope.db").snapshots() == []
+
+
+def test_filter_and_sort_by_name(tmp_path):
+    data = make_db(tmp_path)
+    _, first = data.snapshots()
+    rows, total = data.auctions(first, "listed", name="silk")
+    assert total == 1 and rows[0][2] == "Silk Cloth"
+    rows, total = data.auctions(first, "listed", name="cloth LINEN")
+    assert total == 2
+    rows, _ = data.auctions(first, "listed", sort="item_name", descending=True)
+    assert rows[0][2] == "Silk Cloth"
+    assert data.auctions(first, "listed", name="100%")[1] == 0

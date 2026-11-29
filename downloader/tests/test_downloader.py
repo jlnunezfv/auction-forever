@@ -24,6 +24,12 @@ class FakeClient:
             return {"rulesets": [{"id": 1, "name": "PvP"}, {"id": 2, "name": "Normal"},
                                  {"id": 3, "name": "Roleplay"},
                                  {"id": 15, "name": "Roleplay PvP"}]}, {}
+        if path.startswith("/data/wow/item/"):
+            assert namespace == "static-forever-eu"
+            item_id = int(path.rsplit("/", 1)[1])
+            if item_id == 4306:
+                raise ApiError("not found", 404)
+            return {"id": item_id, "name": "Linen Cloth", "quality": {"type": "COMMON"}}, {}
         if path.endswith("/auctions/"):
             return {"auctions": HOUSES}, {}
         if path.endswith("/commodities"):
@@ -106,3 +112,15 @@ def test_restart_remembers_last_download(tmp_path):
     # A new app start reads Last-Modified from history.db and skips old data.
     again = Downloader(cfg, client=FakeClient()).run_once()
     assert (again.houses_saved, again.houses_unchanged) == (0, 3)
+
+
+def test_item_names_are_cached(tmp_path):
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
+    client = FakeClient()
+    downloader = Downloader(cfg, client=client)
+    downloader.run_once()
+    names = dict(downloader.history.conn.execute("SELECT item_id, name FROM items"))
+    assert names == {2589: "Linen Cloth", 4306: ""}
+    calls = len([c for c in client.calls if c.startswith("/data/wow/item/")])
+    downloader.run_once()
+    assert len([c for c in client.calls if c.startswith("/data/wow/item/")]) == calls

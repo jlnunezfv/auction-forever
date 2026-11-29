@@ -84,7 +84,7 @@ class Dashboard:
         self.selected: Snapshot | None = None
 
         root.title("Auction Forever")
-        root.geometry("1100x720")
+        root.geometry("1250x760")
         root.minsize(800, 500)
         self._build()
         self._poll()
@@ -147,12 +147,15 @@ class Dashboard:
             ttk.Radiobutton(bar, text=text, value=value, variable=self.mode_var,
                             command=self.load_auctions).pack(side="left", padx=(0, 8))
         ttk.Label(bar, text="   Auction ID:").pack(side="left")
-        self.auction_filter = ttk.Entry(bar, width=16)
+        self.auction_filter = ttk.Entry(bar, width=12)
         self.auction_filter.pack(side="left", padx=(2, 8))
         ttk.Label(bar, text="Item ID:").pack(side="left")
-        self.item_filter = ttk.Entry(bar, width=16)
+        self.item_filter = ttk.Entry(bar, width=12)
         self.item_filter.pack(side="left", padx=(2, 8))
-        for entry in (self.auction_filter, self.item_filter):
+        ttk.Label(bar, text="Item name:").pack(side="left")
+        self.name_filter = ttk.Entry(bar, width=18)
+        self.name_filter.pack(side="left", padx=(2, 8))
+        for entry in (self.auction_filter, self.item_filter, self.name_filter):
             entry.bind("<Return>", lambda _e: self.load_auctions())
         ttk.Button(bar, text="Filter", command=self.load_auctions).pack(side="left")
         ttk.Button(bar, text="Clear", command=self._clear_filters).pack(side="left", padx=4)
@@ -160,8 +163,9 @@ class Dashboard:
         ttk.Label(bar, textvariable=self.count_var).pack(side="right")
 
         self.auction_tree = SortableTree(detail, [
-            ("auction_id", "Auction ID", 110, "e"),
-            ("item_id", "Item ID", 80, "e"),
+            ("auction_id", "Auction ID", 100, "e"),
+            ("item_id", "Item ID", 70, "e"),
+            ("item_name", "Item", 190, "w"),
             ("quantity", "Quantity", 70, "e"),
             ("unit_price", "Unit price", 150, "e"),
             ("total_value", "Total", 160, "e"),
@@ -226,6 +230,7 @@ class Dashboard:
     def _clear_filters(self) -> None:
         self.auction_filter.delete(0, "end")
         self.item_filter.delete(0, "end")
+        self.name_filter.delete(0, "end")
         self.load_auctions()
 
     def load_auctions(self) -> None:
@@ -238,10 +243,12 @@ class Dashboard:
             self.selected, self.mode_var.get(),
             auction_ids=parse_ids(self.auction_filter.get()),
             item_ids=parse_ids(self.item_filter.get()),
+            name=self.name_filter.get(),
             sort=key, descending=desc, limit=ROW_LIMIT)
         self.auction_tree.set_rows([
-            (str(r[0]), (r[0], r[1], _num(r[2]), format_money(r[3]), format_money(r[4]),
-                         r[5] or "", _time(r[6]), _time(r[7]), r[8] or ""))
+            (str(r[0]), (r[0], r[1], r[2] or "(name not loaded yet)", _num(r[3]),
+                         format_money(r[4]), format_money(r[5]), r[6] or "", _time(r[7]),
+                         _time(r[8]), r[9] or ""))
             for r in rows])
         shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
         self.count_var.set(f"Showing {shown} auctions")

@@ -123,6 +123,15 @@ CREATE TABLE IF NOT EXISTS sales_hourly (
     PRIMARY KEY (region, house_id, item_id, hour)
 ) WITHOUT ROWID;
 
+-- Item names from the Battle.net item API (cached; name is '' if unknown).
+CREATE TABLE IF NOT EXISTS items (
+    item_id    INTEGER PRIMARY KEY,
+    name       TEXT,
+    quality    TEXT,
+    fetched_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_items_name ON items (name COLLATE NOCASE);
+
 -- ---------------------------------------------------------------- views
 -- Prices and listings with readable times.
 CREATE VIEW IF NOT EXISTS v_item_prices AS
@@ -354,6 +363,22 @@ class HistoryDB:
                 " unknown=unknown+excluded.unknown, expired=expired+excluded.expired",
                 [(region, house.id, item_id, hour, *s) for item_id, s in sales.items()])
         return True
+
+    def items_without_name(self, limit: int) -> list[int]:
+        """Item ids seen on the AH whose name has not been looked up yet."""
+        rows = self.conn.execute(
+            "SELECT DISTINCT a.item_id FROM auctions a"
+            " LEFT JOIN items i ON i.item_id = a.item_id"
+            " WHERE i.item_id IS NULL LIMIT ?", (limit,)).fetchall()
+        return [r[0] for r in rows]
+
+    def save_items(self, items: list[tuple[int, str, str | None]], now: datetime) -> None:
+        """items: (item_id, name, quality)."""
+        ts = int(now.timestamp())
+        with self.conn:
+            self.conn.executemany(
+                "INSERT OR REPLACE INTO items VALUES (?,?,?,?)",
+                [(item_id, name, quality, ts) for item_id, name, quality in items])
 
     def prune_auctions(self, keep_days: int, now: datetime) -> None:
         """Delete individual ended auctions older than keep_days.

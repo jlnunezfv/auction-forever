@@ -78,10 +78,22 @@ the .exe there.
   previous scan.
 - **Auctions of the selected scan:** choose **All listed**, **New** or
   **Disappeared**. Type one or more auction IDs or item IDs (separated by
-  commas) and press **Filter** or Enter. **Result** shows how a disappeared
+  commas), or part of an item name (e.g. `silk` or `cloth linen`), and press
+  **Filter** or Enter. **Result** shows how a disappeared
   auction most likely ended (sold, expired or unknown).
 - Click any column header to sort by it; click again to reverse. Lists show
   at most 2,000 rows; the counter says how many matched.
+
+**New** and **Disappeared** come from comparing each download of a house with
+the previous download of the same house: new = auction IDs that were not in
+the previous download; disappeared = auction IDs of the previous download that
+are missing now. The very first download of a house has nothing to compare
+with, so all its auctions show as new.
+
+Item names come from the Battle.net item API (`static-forever-<region>`
+namespace, in the language set by `locale`, e.g. `es_ES`). They are looked up
+once and cached in `history.db` (table `items`), up to 3,000 new items per
+download, so on the first runs some rows say "name not loaded yet".
 
 Times in the window are in your PC's time zone. Quantity is the quantity the
 last time the auction was seen.

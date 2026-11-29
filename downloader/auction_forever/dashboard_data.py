@@ -13,6 +13,7 @@ SNAPSHOT_COLUMNS = ("taken_at", "house", "faction", "auctions", "items", "total_
 AUCTION_COLUMNS = {
     "auction_id": "a.auction_id",
     "item_id": "a.item_id",
+    "item_name": "i.name",
     "quantity": "a.quantity",
     "unit_price": "a.unit_price",
     "total_value": "(a.unit_price * a.quantity)",
@@ -90,6 +91,7 @@ class DashboardData:
 
     def auctions(self, snapshot: Snapshot, mode: str = "listed",
                  auction_ids: list[int] | None = None, item_ids: list[int] | None = None,
+                 name: str = "",
                  sort: str = "auction_id", descending: bool = False,
                  limit: int = 2000) -> tuple[list[tuple], int]:
         """Auctions of one snapshot. Returns (rows, total matching rows).
@@ -118,6 +120,12 @@ class DashboardData:
         if item_ids:
             where.append(f"a.item_id IN ({','.join('?' * len(item_ids))})")
             args += item_ids
+        if name.strip():
+            # Words in any order: "silk cloth" matches "Silk Cloth" and "Cloth of Silk".
+            for word in name.split():
+                where.append("i.name LIKE ? ESCAPE '\\'")
+                escaped = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                args.append(f"%{escaped}%")
         order = AUCTION_COLUMNS.get(sort, "a.auction_id")
         direction = "DESC" if descending else "ASC"
         sql_where = " AND ".join(where)
@@ -126,12 +134,15 @@ class DashboardData:
         if conn is None:
             return [], 0
         try:
-            total = conn.execute(f"SELECT COUNT(*) FROM auctions a WHERE {sql_where}",
+            join = "FROM auctions a LEFT JOIN items i ON i.item_id = a.item_id"
+            total = conn.execute(f"SELECT COUNT(*) {join} WHERE {sql_where}",
                                  args).fetchone()[0]
             rows = conn.execute(
-                f"SELECT {', '.join(AUCTION_COLUMNS.values())} FROM auctions a"
+                f"SELECT {', '.join(AUCTION_COLUMNS.values())} {join}"
                 f" WHERE {sql_where} ORDER BY {order} IS NULL, {order} {direction},"
                 f" a.auction_id LIMIT ?", args + [limit]).fetchall()
+        except sqlite3.OperationalError:
+            return [], 0  # database from an older version not upgraded yet
         finally:
             conn.close()
         return rows, total

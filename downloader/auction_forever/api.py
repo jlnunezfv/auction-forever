@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -32,6 +33,7 @@ class BattleNetClient:
         self.timeout = timeout
         self._token: str | None = None
         self._token_expires = 0.0
+        self._token_lock = threading.Lock()  # item names are fetched in parallel
 
     @property
     def base_url(self) -> str:
@@ -43,6 +45,10 @@ class BattleNetClient:
 
     # -- auth ---------------------------------------------------------------
     def _get_token(self) -> str:
+        with self._token_lock:
+            return self._get_token_locked()
+
+    def _get_token_locked(self) -> str:
         if self._token and time.time() < self._token_expires - 60:
             return self._token
         auth = base64.b64encode(f"{self.client_id}:{self.client_secret}".encode()).decode()

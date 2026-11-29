@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -13,6 +14,9 @@ from . import storage
 from .history import HistoryDB
 
 log = logging.getLogger(__name__)
+
+# Item names looked up per download run (the first runs fill the cache).
+ITEM_NAMES_PER_RUN = 3000
 
 # Known WoW: Forever ruleset ids, used when the name is not recognisable.
 KNOWN_RULESET_IDS = {1: "pvp", 2: "pve", 3: "rp", 15: "rp_pvp"}
@@ -164,6 +168,32 @@ class Downloader:
                 commodities = []
         return auctions, commodities, last_modified
 
+    def _item_name(self, item_id: int) -> tuple[int, str, str | None] | None:
+        try:
+            doc, _ = self.client.get(f"/data/wow/item/{item_id}",
+                                     namespace=f"static-forever-{self.cfg.region}")
+        except ApiError as exc:
+            if exc.status == 404:
+                return item_id, "", None  # unknown item: do not ask again
+            log.debug("Item %s: %s", item_id, exc)
+            return None  # try again next run
+        quality = doc.get("quality") if doc else None
+        if isinstance(quality, dict):
+            quality = quality.get("type")
+        return item_id, _name((doc or {}).get("name")), quality
+
+    def fetch_item_names(self, now: datetime) -> int:
+        """Look up names of items that are not in the cache yet."""
+        if not self.history:
+            return 0
+        missing = self.history.items_without_name(ITEM_NAMES_PER_RUN)
+        if not missing:
+            return 0
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            found = [r for r in pool.map(self._item_name, missing) if r is not None]
+        self.history.save_items(found, now)
+        return len(found)
+
     def run_once(self) -> RunResult:
         now = datetime.now(timezone.utc)
         result = RunResult(started=now.isoformat(timespec="seconds"))
@@ -209,4 +239,10 @@ class Downloader:
         storage.prune_snapshots(self.data_dir, self.cfg.keep_snapshots_days, now)
         if self.history:
             self.history.prune_auctions(self.cfg.keep_auction_days, now)
+            try:
+                named = self.fetch_item_names(now)
+                if named:
+                    log.info("Looked up %d item names", named)
+            except Exception as exc:  # names are nice to have; never fail the run
+                log.warning("Item name lookup failed: %s", exc)
         return result
