@@ -213,25 +213,40 @@ def test_item_names_retried_until_loaded(tmp_path):
     assert data.name_status() == (2, 1, 1, 0)
 
 
-def test_parallel_downloads_are_faster_and_identical(tmp_path):
+def test_parallel_downloads_overlap_and_are_identical(tmp_path):
+    import threading
     import time
 
     class Slow(FakeClient):
+        """Counts how many house downloads run at the same time."""
+        lock = threading.Lock()
+
+        def __init__(self):
+            super().__init__()
+            self.running = 0
+            self.most = 0
+
         def get(self, path, namespace=None, if_modified_since=None, optional=False):
             if path.split("/")[-1].isdigit() and "/auctions/" in path:
+                with self.lock:
+                    self.running += 1
+                    self.most = max(self.most, self.running)
                 time.sleep(0.3)  # like downloading a big auction house
+                with self.lock:
+                    self.running -= 1
             return super().get(path, namespace, if_modified_since, optional)
 
-    timings, counts = {}, {}
+    most, counts = {}, {}
     for workers in (1, 3):
         cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path / str(workers)),
                      parallel_downloads=workers)
-        start = time.perf_counter()
-        result = Downloader(cfg, client=Slow()).run_once()
-        timings[workers] = time.perf_counter() - start
+        client = Slow()
+        result = Downloader(cfg, client=client).run_once()
+        most[workers] = client.most
         counts[workers] = (result.houses_saved, result.auctions)
     assert counts[1] == counts[3] == (3, 11)
-    assert timings[3] < timings[1] * 0.6
+    # Timing depends on the machine; overlap does not.
+    assert most[1] == 1 and most[3] >= 2
 
 
 def test_progress_and_download_time_are_recorded(tmp_path):
