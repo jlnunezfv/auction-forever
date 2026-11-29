@@ -104,3 +104,11 @@ def test_upgrade_removes_repeated_snapshots(tmp_path):
     db = HistoryDB(tmp_path / "history.db")
     assert db.conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 2
     assert db.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "3"
+
+
+def test_repeated_download_detected_for_old_snapshots(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    data = [a(1, 2589, 1, "LONG", buyout=500), a(2, 2589, 3, "LONG", buyout=900)]
+    db.record("eu", HOUSE, data, T0)
+    db.conn.execute("UPDATE snapshots SET content_hash = NULL")  # like version 2
+    assert not db.record("eu", HOUSE, data, T0 + timedelta(minutes=15))

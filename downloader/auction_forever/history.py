@@ -214,15 +214,18 @@ def item_id_of(auction: dict) -> int | None:
     return None
 
 
-def fingerprint(auctions: list) -> str:
-    """A short hash that is the same when two downloads contain the same auctions."""
+def fingerprint(pairs) -> str:
+    """Hash of (auction id, quantity) pairs: the same when two downloads hold
+    the same auctions (an auction's price never changes)."""
     h = hashlib.sha1()
-    keys = sorted((int(a.get("id") or 0), int(a.get("quantity") or 0),
-                   int(a.get("unit_price") or a.get("buyout") or a.get("bid") or 0))
-                  for a in auctions)
-    for key in keys:
-        h.update(b"%d:%d:%d;" % key)
+    for key in sorted(pairs):
+        h.update(b"%d:%d;" % key)
     return h.hexdigest()
+
+
+def fingerprint_auctions(auctions: list) -> str:
+    return fingerprint((int(a.get("id") or 0), int(a.get("quantity") or 1))
+                       for a in auctions)
 
 
 def _weighted_median(prices: list[tuple[int, int]]) -> int | None:
@@ -306,12 +309,18 @@ class HistoryDB:
         ts = int(taken_at.timestamp())
         if self.has_snapshot(region, house.id, ts):
             return False
-        content_hash = fingerprint(auctions)
+        content_hash = fingerprint_auctions(auctions)
         latest = self.conn.execute(
             "SELECT content_hash FROM snapshots WHERE region=? AND house_id=?"
             " ORDER BY taken_at DESC LIMIT 1", (region, house.id)).fetchone()
-        if latest and latest[0] == content_hash:
-            return False
+        if latest:
+            previous_hash = latest[0]
+            if previous_hash is None:  # stored by an older version: rebuild it
+                previous_hash = fingerprint(self.conn.execute(
+                    "SELECT auction_id, quantity FROM auctions"
+                    " WHERE region=? AND house_id=? AND ended_at IS NULL", (region, house.id)))
+            if previous_hash == content_hash:
+                return False
         hour = ts - ts % 3600
         row = self.conn.execute(
             "SELECT MAX(taken_at) FROM snapshots WHERE region=? AND house_id=?",
