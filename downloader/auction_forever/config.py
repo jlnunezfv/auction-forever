@@ -113,26 +113,198 @@ def config_path(base: Path | None = None) -> Path:
     return (base or app_dir()) / "config.json"
 
 
+# One-line description written after every setting in config.json.
+HELP = {
+    "client_id": "Battle.net API client ID, from https://develop.battle.net/access/clients",
+    "client_secret": "Battle.net API client secret (keep it private)",
+    "region": "Battle.net region: us, eu, kr or tw",
+    "locale": "Language of item names, e.g. en_US, es_ES, de_DE, fr_FR",
+    "interval_minutes": "Minutes between downloads (Blizzard publishes new data about once an hour)",
+    "parallel_downloads": 'Houses downloaded at the same time: 1 = one after the other,'
+                          ' 0 or "all" = all at once (each can use a few hundred MB of memory)',
+    "rulesets": "Kinds of servers to download (true = download)",
+    "factions": "Auction houses to download (true = download)",
+    "data_dir": "Folder for the downloaded data; a relative path is inside the app folder",
+    "keep_snapshots_days": "Delete raw downloads (.json.gz) older than this many days; 0 = keep all",
+    "history_enabled": "Keep the price and sales history in data/history.db",
+    "keep_auction_days": "Delete single ended auctions from the history after this many days"
+                         " (price and sales summaries are kept); 0 = keep all",
+    "addon_export_path": "Optional full path of an extra .lua file with the prices, for the addon;"
+                         ' empty = none',
+}
+NESTED_HELP = {
+    "rulesets": {
+        "pve": "Normal (PvE) servers",
+        "pvp": "PvP servers",
+        "rp": "Roleplay servers",
+        "rp_pvp": "Roleplay PvP servers",
+        "other": "Any new kind of server Blizzard adds later",
+    },
+    "factions": {
+        "alliance": "Alliance auction houses",
+        "horde": "Horde auction houses",
+        "neutral": "Neutral (Blackwater) auction houses",
+    },
+}
+
+
+class ConfigError(ValueError):
+    """config.json could not be read."""
+
+
+def strip_comments(text: str) -> str:
+    """Remove // and /* */ comments and trailing commas (outside strings),
+    so a commented config file can be read as JSON."""
+    out = []
+    i, n = 0, len(text)
+    in_string = False
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+        elif text.startswith("//", i):
+            while i < n and text[i] not in "\r\n":
+                i += 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+        else:
+            out.append(ch)
+            i += 1
+    # Trailing commas: a comma followed only by whitespace and } or ].
+    cleaned = "".join(out)
+    result = []
+    in_string = False
+    i = 0
+    while i < len(cleaned):
+        ch = cleaned[i]
+        if in_string:
+            result.append(ch)
+            if ch == "\\" and i + 1 < len(cleaned):
+                result.append(cleaned[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+            result.append(ch)
+        elif ch == ",":
+            j = i + 1
+            while j < len(cleaned) and cleaned[j] in " \t\r\n":
+                j += 1
+            if j >= len(cleaned) or cleaned[j] not in "}]":
+                result.append(ch)
+        else:
+            result.append(ch)
+        i += 1
+    return "".join(result)
+
+
+def _empty(value) -> bool:
+    return value is None or value == "" or value == {} or value == []
+
+
+def _merge_duplicates(pairs):
+    """A key written twice keeps the value that is not empty (the later one if both are)."""
+    out: dict = {}
+    for key, value in pairs:
+        if key in out and _empty(value) and not _empty(out[key]):
+            continue
+        out[key] = value
+    return out
+
+
+def parse_config_text(text: str) -> dict:
+    try:
+        raw = json.loads(strip_comments(text), object_pairs_hook=_merge_duplicates)
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"config.json is not valid: {exc.msg} at line {exc.lineno},"
+                          f" column {exc.colno}.") from exc
+    if not isinstance(raw, dict):
+        raise ConfigError("config.json must contain { ... } with the settings.")
+    return raw
+
+
+def render_config(values: dict, extra: dict | None = None) -> str:
+    """config.json text: every setting followed by a comment saying what it is."""
+    lines = ["{",
+             "  // Auction Forever settings. Each setting is followed by a comment that",
+             "  // explains it. Missing settings are added with their default value when",
+             "  // the app starts. After editing, click 'Reload settings' in the window."]
+    items = list(values.items()) + list((extra or {}).items())
+    for index, (key, value) in enumerate(items):
+        last = index == len(items) - 1
+        comma = "" if last else ","
+        help_text = HELP.get(key, "Not used by this version of the app (kept as written)")
+        if isinstance(value, dict) and key in NESTED_HELP:
+            lines.append(f"  {json.dumps(key)}: {{  // {help_text}")
+            sub = list(value.items())
+            for j, (k, v) in enumerate(sub):
+                sub_comma = "" if j == len(sub) - 1 else ","
+                sub_help = NESTED_HELP[key].get(k, "Not used by this version of the app")
+                lines.append(f"    {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}"
+                             f"{sub_comma}  // {sub_help}")
+            lines.append(f"  }}{comma}")
+        else:
+            lines.append(f"  {json.dumps(key)}: {json.dumps(value, ensure_ascii=False)}"
+                         f"{comma}  // {help_text}")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def _config_values(raw: dict) -> tuple[dict, dict]:
+    """(settings with defaults for missing ones, unknown keys kept as written)."""
+    defaults = asdict(Config())
+    values = {}
+    for key, default in defaults.items():
+        value = raw.get(key, default)
+        if isinstance(default, dict):
+            value = {**default, **value} if isinstance(value, dict) else dict(default)
+        values[key] = value
+    extra = {k: v for k, v in raw.items() if k not in defaults}
+    return values, extra
+
+
 def load_config(path: Path) -> tuple[Config, bool]:
     """Load config from `path`. Creates it with defaults if missing.
 
+    Every time, the file is completed: missing settings are added with their
+    default value and each setting gets its explaining comment. The previous
+    file is kept as config.json.bak first. The user's values are never changed.
     Returns (config, created) where `created` is True when a new file was written.
+    Raises ConfigError when the file cannot be read (it is then left untouched).
     """
-    if not path.exists():
-        cfg = Config()
-        save_config(cfg, path)
-        return cfg, True
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    defaults = asdict(Config())
-    known = {k: raw[k] for k in defaults if k in raw}
-    cfg = Config(**{**defaults, **known})
-    # Fill in missing keys inside the nested dictionaries.
-    cfg.rulesets = {**defaults["rulesets"], **(cfg.rulesets or {})}
-    cfg.factions = {**defaults["factions"], **(cfg.factions or {})}
+    created = not path.exists()
+    text = "" if created else path.read_text(encoding="utf-8-sig")
+    raw = {} if created else parse_config_text(text)
+    values, extra = _config_values(raw)
+    wanted = render_config(values, extra)
+    if wanted != text:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not created:
+            backup = path.with_name(path.name + ".bak")
+            backup.write_text(text, encoding="utf-8")
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(wanted, encoding="utf-8")
+        tmp.replace(path)
+    cfg = Config(**values)
     cfg.region = str(cfg.region).lower()
-    return cfg, False
+    return cfg, created
 
 
 def save_config(cfg: Config, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(cfg), indent=2) + "\n", encoding="utf-8")
+    path.write_text(render_config(asdict(cfg)), encoding="utf-8")

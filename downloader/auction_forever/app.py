@@ -12,7 +12,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from . import __version__
-from .config import app_dir, config_path, load_config
+from .config import Config, ConfigError, app_dir, config_path, load_config
 from .downloader import Downloader
 from .scheduler import Scheduler
 
@@ -41,7 +41,11 @@ def open_path(path: Path) -> None:
 
 
 def load_valid_config(cfg_file: Path):
-    cfg, created = load_config(cfg_file)
+    try:
+        cfg, created = load_config(cfg_file)
+    except ConfigError as exc:
+        log.error("Config problem: %s", exc)
+        return Config(), [f"{exc} Fix the file (or delete it to start again)."]
     if created:
         log.info("Created %s with default settings.", cfg_file)
     problems = cfg.validate()

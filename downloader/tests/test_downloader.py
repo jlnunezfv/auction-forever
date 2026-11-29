@@ -1,3 +1,4 @@
+import pytest
 import gzip
 import json
 from datetime import datetime, timezone
@@ -347,3 +348,49 @@ def test_parallel_setting_values(tmp_path):
     assert downloader.run_once().houses_saved == 3
     run, _ = downloader.progress.snapshot()
     assert run.parallel == 3  # one thread per house
+
+
+def test_config_file_is_completed_and_commented(tmp_path):
+    from auction_forever.config import ConfigError, HELP
+
+    path = tmp_path / "config.json"
+    # An old file: no parallel_downloads, credentials written twice (empty at
+    # the top, filled in at the bottom), a path with // inside a string.
+    old = """{
+  "client_id": "",
+  "client_secret": "",
+  "region": "eu",
+  "rulesets": {"pve": true, "pvp": false, "rp": false, "rp_pvp": false},
+  "keep_auction_days": 365,
+  "addon_export_path": "C:\\\\WoW//AddOns\\\\x.lua",
+  "my_note": "hello",
+  "client_id": "abc",
+  "client_secret": "xyz"
+}
+"""
+    path.write_text(old, encoding="utf-8")
+    cfg, created = load_config(path)
+    assert not created
+    assert (cfg.client_id, cfg.client_secret) == ("abc", "xyz")
+    assert cfg.keep_auction_days == 365 and cfg.parallel_downloads == 3
+    assert cfg.rulesets == {"pve": True, "pvp": False, "rp": False, "rp_pvp": False,
+                            "other": True}
+    assert cfg.addon_export_path == "C:\\WoW//AddOns\\x.lua"
+    assert (tmp_path / "config.json.bak").read_text(encoding="utf-8") == old
+
+    text = path.read_text(encoding="utf-8")
+    for key in HELP:  # every setting is written, followed by its comment
+        line = next(ln for ln in text.splitlines() if ln.strip().startswith(f'"{key}"'))
+        assert f"// {HELP[key]}" in line
+    assert text.count('"client_id"') == 1 and '"my_note": "hello"' in text
+
+    # Reading it again gives the same values and does not rewrite the file.
+    mtime = path.stat().st_mtime_ns
+    again, _ = load_config(path)
+    assert again == cfg and path.stat().st_mtime_ns == mtime
+
+    # A broken file is reported and left untouched.
+    path.write_text('{"region": "eu",, }', encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(path)
+    assert path.read_text(encoding="utf-8") == '{"region": "eu",, }'

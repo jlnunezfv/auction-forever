@@ -149,6 +149,21 @@ last time the auction was seen.
 
 ## Settings (`config.json`)
 
+Every time the app starts (and on **Reload settings**), it checks
+`config.json` and writes it back complete: settings that are missing (for
+example ones added by a newer version) are added with their default value,
+and every setting is followed by a `// comment` that explains it. Your values
+are never changed. If a setting appears twice (e.g. an empty `client_id` at
+the top and a filled one at the bottom), the one that is not empty is kept.
+Before rewriting, the previous file is saved as `config.json.bak`. Settings
+this version does not know are kept as written. Your own comments are not
+kept (they stay in the `.bak` copy). If the file cannot be read (a typo), it
+is left untouched and the window says where the problem is.
+
+Because of the comments the file is "JSON with comments". VS Code may
+underline them; choose "JSON with Comments" in the language picker at the
+bottom right to stop that.
+
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `client_id`, `client_secret` | Battle.net API credentials | empty |
