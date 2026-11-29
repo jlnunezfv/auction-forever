@@ -89,7 +89,7 @@ the .exe there.
   (all its houses together, the official key), per house and for the whole
   region. Cancellations are left out (see **Result** below). The Items window
   shows the statistics of what it lists (the selected faction or house scan,
-  one faction, or all houses); tick **Split by suffix** to see each suffix:
+  one faction, or all houses); tick **Split by modifier** to see each suffix:
 
   | Column | Field in `item_kpis` | Meaning |
   | --- | --- | --- |
@@ -143,7 +143,7 @@ the .exe there.
 - **All downloads...** opens a window with every stored download (by faction
   or by house, with the same columns as the main list). Double-click one to
   open its auctions in a new window, with the same filters and details as
-  the main window. The main window only lists the **3 latest downloads**.
+  the main window. It also has the **Show** switch (see below), set to All.
 
   ![All downloads](docs/all-downloads.png)
 - **Unify by faction...** combines all downloads already stored by faction:
@@ -163,7 +163,14 @@ the .exe there.
   asking twice. Item names and API request counts are kept (looking names up
   again would cost thousands of requests, and the counts protect the hourly
   limit). If a download is running, it waits for it to finish.
-- **Latest 3 downloads, by faction (the default view):** one row per faction per hour:
+- **Show: Latest download / Last X downloads / All:** the switch above the
+  downloads list. By default only the latest download is shown, and only the
+  downloads shown are read from `history.db` and kept in memory (the rest
+  stay on disk and are only read to update data or recalculate statistics).
+  Pick **Last** and type X (Enter) to see the X latest downloads, or **All**.
+
+  ![Show switch](docs/show-switch.png)
+- **Downloads, by faction (the default view):** one row per faction per hour:
   all houses of the faction combined (Alliance, Horde, neutral), each at its
   latest scan of that hour. Shows the number of houses, auctions, items,
   total value, new and disappeared auctions (each house compared with its
@@ -236,10 +243,16 @@ The Battle.net API has no endpoint for bonus names, so the app has a built-in
 list of the known suffix bonus IDs (`auction_forever/suffixes.py`). Every
 auction stores its suffix, its bonus IDs and its other item fields
 (`modifiers`...) in `history.db`, so unknown bonus IDs are kept as numbers.
-Item names in the window include the suffix ("Bandit Cloak of the Monkey"),
+The auction lists and the Items window have three name columns: **Item +
+modifier** ("Bandit Cloak of the Monkey"), **Item** ("Bandit Cloak") and
+**Modifier** ("of the Monkey"); each one sorts on its own.
+
+![Item and modifier columns](docs/item-modifier.png)
+
+Item names include the suffix,
 the name filter also matches the suffix (`cloak monkey`), the auction details
 window shows the suffix, bonus IDs and modifiers plus the market of that
-exact variant, and the Items window has **Split by suffix** to get one row
+exact variant, and the Items window has **Split by modifier** to get one row
 per item and suffix. Variant totals are stored in `variant_snapshots` and
 `latest_variant_totals`. Auctions saved before this version get their suffix
 at the next download while they are still listed.

@@ -38,7 +38,10 @@ AUCTION_COLUMNS = {
 }
 
 # Sorting by item name also sorts by suffix ("Cloak of the Bear" < "Cloak of the Eagle").
-AUCTION_SORT = {**AUCTION_COLUMNS, "item_name": "(COALESCE(i.name, '') || ' ' || COALESCE(a.suffix, ''))"}
+# "base_name" is the item alone and "suffix" the modifier alone.
+AUCTION_SORT = {**AUCTION_COLUMNS,
+                "item_name": "(COALESCE(i.name, '') || ' ' || COALESCE(a.suffix, ''))",
+                "base_name": "i.name"}
 
 MODES = ("listed", "new", "ended")
 
@@ -59,6 +62,8 @@ ITEM_KPI_COLUMNS = ("max_price", "floor_price", "sell_prob_8h", "sell_prob_24h",
                     "cancel_share", "trend_3d_vs_14d", "best_hours_utc",
                     "median_hours_to_sell", "ended_auctions")
 ITEM_COLUMNS.update({k: f"k.{k}" for k in ITEM_KPI_COLUMNS})
+ITEM_SORT = {**ITEM_COLUMNS, "item_name": "(COALESCE(i.name, '') || ' ' || x.suffix)",
+             "base_name": "i.name"}
 
 
 def kpi_scope(snapshot, faction: str | None = None) -> str:
@@ -192,16 +197,24 @@ class DashboardData:
         latest = max(changes, key=lambda c: c.get("at", 0)) if changes else None
         return known, latest
 
-    def faction_scans(self, limit: int = 1000) -> list[FactionScan]:
+    def faction_scans(self, limit: int | None = None,
+                      hours: int | None = None) -> list[FactionScan]:
+        """Downloads combined by faction, newest first. hours=N reads only the N
+        latest downloads (data hours) from the database; None reads them all."""
         conn = self._connect()
         if conn is None:
             return []
+        where, args = "", []
+        if hours:
+            where = ("WHERE hour >= COALESCE((SELECT hour FROM (SELECT DISTINCT hour"
+                     " FROM faction_hourly ORDER BY hour DESC LIMIT 1 OFFSET ?)), 0)")
+            args.append(hours - 1)
         try:
             rows = conn.execute(
                 "SELECT region, faction, hour, data_time, houses, auctions, items, total_value,"
-                " new_auctions, ended_auctions, download_seconds FROM faction_hourly"
+                f" new_auctions, ended_auctions, download_seconds FROM faction_hourly {where}"
                 " ORDER BY hour DESC, CASE faction WHEN 'alliance' THEN 0 WHEN 'horde' THEN 1"
-                " ELSE 2 END LIMIT ?", (limit,)).fetchall()
+                " ELSE 2 END LIMIT ?", (*args, limit or -1)).fetchall()
         except sqlite3.OperationalError:
             return []
         finally:
@@ -260,18 +273,26 @@ class DashboardData:
             conn.close()
         return [Snapshot(*r) for r in rows]
 
-    def snapshots(self, limit: int = 1000) -> list[Snapshot]:
+    def snapshots(self, limit: int | None = None, hours: int | None = None) -> list[Snapshot]:
+        """House scans, newest first. hours=N reads only the scans of the N
+        latest downloads (data hours); None reads them all."""
         conn = self._connect()
         if conn is None:
             return []
+        where, args = "", []
+        if hours:
+            where = ("WHERE s.taken_at >= COALESCE((SELECT h FROM (SELECT DISTINCT"
+                     " taken_at - taken_at % 3600 AS h FROM snapshots ORDER BY h DESC"
+                     " LIMIT 1 OFFSET ?)), 0)")
+            args.append(hours - 1)
         try:
             rows = conn.execute(
                 "SELECT s.id, s.region, s.house_id, COALESCE(h.name, 'House ' || s.house_id),"
                 " COALESCE(h.faction, ''), s.taken_at, s.auctions, s.items, s.total_value,"
                 " s.new_auctions, s.ended_auctions, s.download_seconds"
                 " FROM snapshots s LEFT JOIN houses h"
-                " ON h.region = s.region AND h.house_id = s.house_id"
-                " ORDER BY s.taken_at DESC, s.house_id LIMIT ?", (limit,)).fetchall()
+                f" ON h.region = s.region AND h.house_id = s.house_id {where}"
+                " ORDER BY s.taken_at DESC, s.house_id LIMIT ?", (*args, limit or -1)).fetchall()
         except sqlite3.OperationalError:
             return []  # database is still being created
         finally:
@@ -410,7 +431,7 @@ class DashboardData:
             where.append("(COALESCE(i.name, '') || ' ' || x.suffix) LIKE ? ESCAPE '\\'")
             escaped = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             where_args.append(f"%{escaped}%")
-        order = ITEM_COLUMNS.get(sort, "x.total_value")
+        order = ITEM_SORT.get(sort, "x.total_value")
         direction = "DESC" if descending else "ASC"
         join_args = [kpi_scope(snapshot, faction)]
         region_cond = ""

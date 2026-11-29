@@ -26,7 +26,7 @@ from .ratelimit import BLIZZARD_PER_HOUR, BLIZZARD_PER_SECOND
 from .suffixes import full_name
 
 ROW_LIMIT = 2000
-LATEST_DOWNLOADS = 3  # downloads (data hours) shown in the main window
+LATEST_DOWNLOADS = 3  # default X of the "Last X downloads" switch
 
 
 def _time(ts: int | None) -> str:
@@ -216,7 +216,7 @@ class ItemsWindow:
         ttk.Button(bar, text="Filter", command=self.refresh).pack(side="left")
         ttk.Button(bar, text="Clear", command=self._clear).pack(side="left", padx=4)
         self.split_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(bar, text="Split by suffix (of the Bear...)", variable=self.split_var,
+        ttk.Checkbutton(bar, text="Split by modifier (of the Bear...)", variable=self.split_var,
                         command=self.refresh).pack(side="left", padx=8)
 
         self.scope_label = tk.StringVar()
@@ -227,11 +227,13 @@ class ItemsWindow:
             " Min price: below it you sell cheaper than 3 of 4 buyers paid. Confidence: A ="
             " reliable, B = approximate, C = little data. Units below max: listed now below"
             " the max price. Now vs usual: lowest price now against its usual lowest price."
-            " Best hours (with 7+ days of data) in your local time. With 'Split by suffix'"
-            " each suffix has its own statistics.")).pack(anchor="w", padx=8)
+            " Best hours (with 7+ days of data) in your local time. With 'Split by modifier'"
+            " each modifier has its own statistics.")).pack(anchor="w", padx=8)
         self.tree = SortableTree(self.win, [
             ("item_id", "Item ID", 80, "e"),
-            ("item_name", "Item", 230, "w"),
+            ("item_name", "Item + modifier", 230, "w"),
+            ("base_name", "Item", 170, "w"),
+            ("suffix", "Modifier", 110, "w"),
             ("auctions", "Auctions", 90, "e"),
             ("quantity", "Total quantity", 110, "e"),
             ("total_value", "Total money", 170, "e"),
@@ -280,7 +282,8 @@ class ItemsWindow:
                                       name=self.name_filter.get(), sort=key, descending=desc,
                                       by_suffix=self.split_var.get(), faction=faction)
         self.tree.set_rows([
-            (f"{r[0]}|{r[6]}", (r[0], full_name(_item_name(r[1]), r[6]), _num(r[2]),
+            (f"{r[0]}|{r[6]}", (r[0], full_name(_item_name(r[1]), r[6]), _item_name(r[1]),
+                                r[6] or "", _num(r[2]),
                                 _num(r[3]), format_money(r[4]), format_money(r[5]),
                                 *kpi_cells(dict(zip(ITEM_KPI_COLUMNS, r[7:])))))
             for r in rows])
@@ -708,9 +711,8 @@ class Dashboard:
 
         panes = ttk.PanedWindow(self.root, orient="vertical")
         panes.pack(fill="both", expand=True, **pad)
-        scans = ttk.LabelFrame(panes, text=f"Latest {LATEST_DOWNLOADS} downloads"
-                               "  (All downloads... shows the full list)")
-        self.scans = ScansPanel(scans, self, latest=LATEST_DOWNLOADS,
+        scans = ttk.LabelFrame(panes, text="Downloads")
+        self.scans = ScansPanel(scans, self, show="latest",
                                 on_select=lambda _scan: self.load_auctions(), height=8)
         self.scans.pack(fill="both", expand=True)
         panes.add(scans, weight=1)
@@ -856,8 +858,6 @@ class Dashboard:
         self.refresh_api_usage()
         self.refresh_name_status()
         self.refresh_house_status()
-        snapshots = self.data.snapshots()
-        faction_scans = self.data.faction_scans()
         data_time, auctions, value = self.data.latest_totals()
         if data_time:
             self.last_var.set(
@@ -869,9 +869,9 @@ class Dashboard:
                          f" {items:,} items, {format_money(f_value or 0)}")
         self.faction_totals_var.set(("By faction (all houses of a faction together)   ·   "
                                      + "   |   ".join(parts)) if parts else "")
-        self.scans.set_data(snapshots, faction_scans)
+        self.scans.reload()
         if self.downloads_window and self.downloads_window.alive():
-            self.downloads_window.scans.set_data(snapshots, faction_scans)
+            self.downloads_window.scans.reload()
         self.load_auctions()
 
     def load_auctions(self) -> None:
@@ -883,18 +883,19 @@ class Dashboard:
 class ScansPanel(ttk.Frame):
     """The list of downloads (scans), by faction or by house."""
 
-    def __init__(self, parent, dashboard: "Dashboard", latest: int | None,
+    def __init__(self, parent, dashboard: "Dashboard", show: str = "latest",
                  on_select: Callable | None = None, on_open: Callable | None = None,
                  height: int = 8):
         super().__init__(parent)
         self.dashboard = dashboard
-        self.latest = latest  # only the scans of the N latest data hours
+        self.data = dashboard.data
         self.on_select = on_select
         self.on_open = on_open
         self.selected = None
         self._sort: tuple[str, bool] = ("taken_at", True)
-        self._snapshots: list[Snapshot] = []
-        self._faction_scans: list[FactionScan] = []
+        # Only the downloads shown are kept in memory; the rest stay in the
+        # database and are read again when the switch asks for them.
+        self._scans: list = []
         bar = ttk.Frame(self)
         bar.pack(fill="x", padx=4, pady=(4, 0))
         self.view_var = tk.StringVar(value="faction")
@@ -909,6 +910,23 @@ class ScansPanel(ttk.Frame):
                            values=("all", "alliance", "horde", "neutral"), state="readonly")
         box.pack(side="left", padx=(4, 0))
         box.bind("<<ComboboxSelected>>", lambda _e: self.show())
+        show_bar = ttk.Frame(self)
+        show_bar.pack(fill="x", padx=4, pady=(4, 0))
+        ttk.Label(show_bar, text="Show:").pack(side="left")
+        self.show_var = tk.StringVar(value=show)
+        self.last_var = tk.IntVar(value=LATEST_DOWNLOADS)
+        ttk.Radiobutton(show_bar, text="Latest download", value="latest",
+                        variable=self.show_var, command=self.reload).pack(side="left", padx=4)
+        ttk.Radiobutton(show_bar, text="Last", value="last", variable=self.show_var,
+                        command=self.reload).pack(side="left", padx=(8, 2))
+        spin = ttk.Spinbox(show_bar, from_=2, to=9999, width=5, textvariable=self.last_var,
+                           command=self._last_changed)
+        spin.pack(side="left")
+        spin.bind("<Return>", lambda _e: self._last_changed())
+        spin.bind("<FocusOut>", lambda _e: self._last_changed())
+        ttk.Label(show_bar, text="downloads").pack(side="left", padx=(2, 8))
+        ttk.Radiobutton(show_bar, text="All", value="all", variable=self.show_var,
+                        command=self.reload).pack(side="left", padx=4)
         self.count_var = tk.StringVar()
         ttk.Label(bar, textvariable=self.count_var).pack(side="right")
         self.snap_tree = SortableTree(self, [
@@ -942,40 +960,52 @@ class ScansPanel(ttk.Frame):
     def tree(self) -> SortableTree:
         return self.faction_tree if self.view_var.get() == "faction" else self.snap_tree
 
-    def set_data(self, snapshots: list[Snapshot], faction_scans: list[FactionScan]) -> None:
-        self._snapshots, self._faction_scans = snapshots, faction_scans
-        if self.selected is not None:  # reload: keep the selection if it still exists
-            scans = faction_scans if isinstance(self.selected, FactionScan) else snapshots
-            self.selected = next((s for s in scans if s.id == self.selected.id), None)
+    def hours(self) -> int | None:
+        """How many downloads (data hours) to read; None means all."""
+        mode = self.show_var.get()
+        if mode == "all":
+            return None
+        if mode == "latest":
+            return 1
+        try:
+            return max(1, int(self.last_var.get()))
+        except (tk.TclError, ValueError):
+            return LATEST_DOWNLOADS
+
+    def _last_changed(self) -> None:
+        self.show_var.set("last")
+        self.reload()
+
+    def reload(self) -> None:
+        """Read from the database only the downloads the switch shows, for the
+        current view, and drop the rest from memory."""
+        hours = self.hours()
+        if self.view_var.get() == "faction":
+            self._scans = self.data.faction_scans(hours=hours)
+        else:
+            self._scans = self.data.snapshots(hours=hours)
+        if self.selected is not None:  # keep the selection if it is still shown
+            self.selected = next((s for s in self._scans if type(s) is type(self.selected)
+                                  and s.id == self.selected.id), None)
         self.show()
         tree = self.tree().tree
-        if self.selected is None and tree.get_children():
-            tree.selection_set(tree.get_children()[0])
+        if self.selected is None:
+            if tree.get_children():
+                tree.selection_set(tree.get_children()[0])
             self._selected()
+        elif str(self.selected.id) in tree.get_children():
+            tree.selection_set(str(self.selected.id))
 
     def _view_changed(self) -> None:
         by_faction = self.view_var.get() == "faction"
         (self.snap_tree if by_faction else self.faction_tree).pack_forget()
         self.tree().pack(fill="both", expand=True, padx=4, pady=4)
         self.selected = None
-        self.show()
-        tree = self.tree().tree
-        if tree.get_children():
-            tree.selection_set(tree.get_children()[0])
-        self._selected()
+        self.reload()
 
     def _shown(self) -> list:
         faction = self.faction_var.get()
-        if self.view_var.get() == "faction":
-            scans = self._faction_scans
-            hour = lambda s: s.hour  # noqa: E731
-        else:
-            scans = self._snapshots
-            hour = lambda s: s.taken_at - s.taken_at % 3600  # noqa: E731
-        if self.latest:
-            hours = sorted({hour(s) for s in scans}, reverse=True)[:self.latest]
-            scans = [s for s in scans if hour(s) in hours]
-        return [s for s in scans if faction == "all" or s.faction == faction]
+        return [s for s in self._scans if faction == "all" or s.faction == faction]
 
     def show(self) -> None:
         key, desc = self._sort
@@ -998,15 +1028,16 @@ class ScansPanel(ttk.Frame):
                              _num(s.new_auctions), _num(s.ended_auctions),
                              _duration(s.download_seconds)))
                 for s in rows])
-        self.count_var.set(f"{len(rows):,} row(s)")
+        what = {"latest": "latest download", "all": "all downloads"}.get(
+            self.show_var.get(), f"last {self.hours()} downloads")
+        self.count_var.set(f"{len(rows):,} row(s), {what}")
 
     def _sorted(self, key: str, descending: bool) -> None:
         self._sort = (key, descending)
         self.show()
 
     def _scan_of(self, iid: str):
-        scans = self._faction_scans if self.view_var.get() == "faction" else self._snapshots
-        return next((s for s in scans if str(s.id) == iid), None)
+        return next((s for s in self._scans if str(s.id) == iid), None)
 
     def _selected(self, _event=None) -> None:
         sel = self.tree().tree.selection()
@@ -1063,7 +1094,9 @@ class AuctionsPanel(ttk.Frame):
         self.tree = SortableTree(self, [
             ("auction_id", "Auction ID", 100, "e"),
             ("item_id", "Item ID", 70, "e"),
-            ("item_name", "Item", 190, "w"),
+            ("item_name", "Item + modifier", 210, "w"),
+            ("base_name", "Item", 160, "w"),
+            ("suffix", "Modifier", 100, "w"),
             ("quantity", "Quantity", 70, "e"),
             ("unit_price", "Unit price", 150, "e"),
             ("total_value", "Total", 160, "e"),
@@ -1149,7 +1182,8 @@ class AuctionsPanel(ttk.Frame):
             return ("cancel",) if r[9] in ("reposted", "cancelled") else ()
 
         self.tree.set_rows([
-            (f"{r[11]}|{r[0]}", (r[0], r[1], full_name(_item_name(r[2]), r[10]), _num(r[3]),
+            (f"{r[11]}|{r[0]}", (r[0], r[1], full_name(_item_name(r[2]), r[10]),
+                                 _item_name(r[2]), r[10] or "", _num(r[3]),
                                  format_money(r[4]), format_money(r[5]), r[6] or "",
                                  _time(r[7]), _time(r[8]), r[9] or "", r[11]), tags(r))
             for r in rows])
@@ -1167,7 +1201,7 @@ class AllDownloadsWindow:
         self.win.geometry("1150x650")
         ttk.Label(self.win, text="Every stored download. Double-click one to open its auctions"
                   " in a new window.", foreground="#555").pack(anchor="w", padx=8, pady=(8, 0))
-        self.scans = ScansPanel(self.win, dashboard, latest=None,
+        self.scans = ScansPanel(self.win, dashboard, show="all",
                                 on_open=self.open_scan, height=24)
         self.scans.pack(fill="both", expand=True, padx=4, pady=4)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
@@ -1181,8 +1215,7 @@ class AllDownloadsWindow:
         self.dashboard.downloads_window = None
 
     def refresh(self) -> None:
-        data = self.dashboard.data
-        self.scans.set_data(data.snapshots(limit=100_000), data.faction_scans(limit=100_000))
+        self.scans.reload()
 
     def open_scan(self, scan) -> "ScanAuctionsWindow":
         return ScanAuctionsWindow(self.dashboard, scan)

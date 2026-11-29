@@ -157,6 +157,11 @@ def test_suffixes_are_stored_and_split(tmp_path):
     assert [(r[0], r[6]) for r in rows] == [(15000, "of the Bear")]
     rows, total = data.auctions(snap, name="cloak monkey")
     assert total == 1 and rows[0][0] == 3 and rows[0][10] == "of the Monkey"
+    # The modifier column sorts on its own.
+    rows, _ = data.items(snap, by_suffix=True, sort="suffix", descending=True)
+    assert [r[6] for r in rows][:2] == ["of the Monkey", "of the Bear"]
+    rows, _ = data.auctions(snap, sort="base_name")
+    assert len(rows) == 5
     assert full_name("Bandit Cloak", "of the Monkey") == "Bandit Cloak of the Monkey"
 
 
@@ -236,6 +241,11 @@ def test_faction_scans_merge_houses(tmp_path):
     scans = data.faction_scans()
     assert [(s.faction, s.houses, s.auctions) for s in scans] == [
         ("alliance", 2, 5), ("alliance", 2, 3), ("horde", 1, 1)]
+    # Only the downloads asked for are read from the database.
+    assert [(s.faction, s.auctions) for s in data.faction_scans(hours=1)] == [("alliance", 5)]
+    assert len(data.faction_scans(hours=2)) == len(data.faction_scans(hours=50)) == 3
+    assert {s.house_id for s in data.snapshots(hours=1)} == {110, 111}
+    assert len(data.snapshots(hours=2)) == len(data.snapshots()) == 5
     latest = scans[0]
     assert (latest.new_auctions, latest.ended_auctions) == (3, 1)
     rows, total = data.auctions(latest, "listed")
