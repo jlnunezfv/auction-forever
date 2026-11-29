@@ -1,0 +1,182 @@
+"""One download run: find the selected auction houses and save their auctions."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from .api import ApiError, BattleNetClient
+from .config import Config
+from . import storage
+
+log = logging.getLogger(__name__)
+
+# Known WoW: Forever ruleset ids, used when the name is not recognisable.
+KNOWN_RULESET_IDS = {1: "pvp", 2: "pve", 3: "rp", 15: "rp_pvp"}
+
+
+def classify_ruleset(ruleset_id: int, name: str) -> str:
+    """Map a ruleset to one of: pve, pvp, rp, rp_pvp."""
+    text = (name or "").lower().replace("-", " ")
+    roleplay = "roleplay" in text or "role play" in text or text.split()[:1] == ["rp"]
+    pvp = "pvp" in text or "player versus player" in text
+    if roleplay and pvp:
+        return "rp_pvp"
+    if roleplay:
+        return "rp"
+    if pvp:
+        return "pvp"
+    if "normal" in text or "pve" in text:
+        return "pve"
+    return KNOWN_RULESET_IDS.get(ruleset_id, "pve")
+
+
+def classify_house(name: str) -> str:
+    """Map an auction house name to alliance, horde or neutral."""
+    text = (name or "").lower()
+    if "alliance" in text:
+        return "alliance"
+    if "horde" in text:
+        return "horde"
+    return "neutral"  # Blackwater / goblin houses
+
+
+def _name(value) -> str:
+    # Without a locale the API returns {"en_US": "..."}; handle both forms.
+    if isinstance(value, dict):
+        return str(value.get("en_US") or next(iter(value.values()), ""))
+    return str(value or "")
+
+
+def _entries(doc: dict, *keys: str) -> list[dict]:
+    """Return the first list of dicts with an `id` found under one of `keys`."""
+    for key in keys:
+        value = doc.get(key)
+        if isinstance(value, list):
+            return [v for v in value if isinstance(v, dict) and "id" in v]
+    return []
+
+
+@dataclass
+class House:
+    id: int
+    name: str
+    faction: str
+    # A ruleset id that lists this house, used to build its URL.
+    ruleset_id: int
+    rulesets: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RunResult:
+    started: str
+    houses_saved: int = 0
+    houses_unchanged: int = 0
+    auctions: int = 0
+    errors: list[str] = field(default_factory=list)
+
+    def summary(self) -> str:
+        text = (f"{self.houses_saved} house(s) saved, {self.houses_unchanged} unchanged, "
+                f"{self.auctions} auctions")
+        if self.errors:
+            text += f", {len(self.errors)} error(s)"
+        return text
+
+
+class Downloader:
+    def __init__(self, cfg: Config, client: BattleNetClient | None = None, base_dir=None):
+        self.cfg = cfg
+        self.client = client or BattleNetClient(cfg.client_id, cfg.client_secret,
+                                                cfg.region, cfg.locale)
+        self.data_dir = cfg.data_path(base_dir)
+        # Remembers the Last-Modified header per house so unchanged data is skipped.
+        self._last_modified: dict[int, str] = {}
+
+    # -- discovery ----------------------------------------------------------
+    def find_houses(self) -> list[House]:
+        index, _ = self.client.get("/data/wow/ruleset/index")
+        rulesets = _entries(index, "rulesets", "results", "items")
+        houses: dict[int, House] = {}
+        for rs in rulesets:
+            rs_type = classify_ruleset(int(rs["id"]), _name(rs.get("name")))
+            if not self.cfg.rulesets.get(rs_type):
+                continue
+            # The trailing slash is required by the API.
+            house_index, _ = self.client.get(f"/data/wow/ruleset/{rs['id']}/auctions/")
+            for h in _entries(house_index, "auctions", "houses", "auction_houses"):
+                name = _name(h.get("name"))
+                faction = classify_house(name)
+                if not self.cfg.factions.get(faction):
+                    continue
+                house = houses.setdefault(int(h["id"]), House(int(h["id"]), name, faction,
+                                                              int(rs["id"])))
+                if rs_type not in house.rulesets:
+                    house.rulesets.append(rs_type)
+        return sorted(houses.values(), key=lambda h: h.id)
+
+    # -- download -----------------------------------------------------------
+    def _resolve_list(self, value, *keys) -> list[dict]:
+        """`value` may be an inline list or a {"href": ...} link to follow."""
+        if isinstance(value, list):
+            return value
+        if isinstance(value, dict) and "href" in value:
+            doc, _ = self.client.get(value["href"])
+            return _entries(doc or {}, *keys) if doc else []
+        return []
+
+    def fetch_house(self, house: House) -> tuple[list, list] | None:
+        """Return (auctions, commodities), or None when unchanged since last run."""
+        doc, headers = self.client.get(
+            f"/data/wow/ruleset/{house.ruleset_id}/auctions/{house.id}",
+            if_modified_since=self._last_modified.get(house.id),
+        )
+        if doc is None:
+            return None
+        if headers.get("Last-Modified"):
+            self._last_modified[house.id] = headers["Last-Modified"]
+        auctions = self._resolve_list(doc.get("auctions"), "auctions")
+        commodities_ref = doc.get("commodities")
+        if isinstance(commodities_ref, (list, dict)):
+            commodities = self._resolve_list(commodities_ref, "auctions", "commodities")
+        else:
+            try:
+                cdoc, _ = self.client.get(
+                    f"/data/wow/ruleset/{house.ruleset_id}/auctions/{house.id}/commodities")
+                commodities = _entries(cdoc or {}, "auctions", "commodities")
+            except ApiError as exc:
+                if exc.status != 404:
+                    raise
+                commodities = []
+        return auctions, commodities
+
+    def run_once(self) -> RunResult:
+        now = datetime.now(timezone.utc)
+        result = RunResult(started=now.isoformat(timespec="seconds"))
+        houses = self.find_houses()
+        if not houses:
+            result.errors.append("No auction houses matched your ruleset/faction settings.")
+            return result
+        exported = {}
+        for house in houses:
+            try:
+                data = self.fetch_house(house)
+            except ApiError as exc:
+                msg = f"House {house.id} ({house.name}): {exc}"
+                log.warning(msg)
+                result.errors.append(msg)
+                continue
+            if data is None:
+                result.houses_unchanged += 1
+                continue
+            auctions, commodities = data
+            storage.save_snapshot(self.data_dir, self.cfg.region, house, auctions,
+                                  commodities, now)
+            exported[house.id] = storage.summarize(house, auctions, commodities)
+            result.houses_saved += 1
+            result.auctions += len(auctions) + len(commodities)
+        if exported:
+            storage.write_latest(self.data_dir, self.cfg.region, exported, now,
+                                 self.cfg.addon_export_path)
+        storage.prune_snapshots(self.data_dir, self.cfg.keep_snapshots_days, now)
+        return result

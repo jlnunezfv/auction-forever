@@ -1,0 +1,41 @@
+name: Build downloader
+
+on:
+  push:
+    paths: ["downloader/**", ".github/workflows/build-downloader.yml"]
+  pull_request:
+    paths: ["downloader/**", ".github/workflows/build-downloader.yml"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: downloader
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest==8.4.1
+      - run: python -m pytest -q tests
+
+  windows-exe:
+    needs: test
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: downloader
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - name: Build AuctionForever.exe
+        run: pyinstaller --onefile --windowed --name AuctionForever --hidden-import pystray._win32 run.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AuctionForever-windows
+          path: downloader/dist/AuctionForever.exe
