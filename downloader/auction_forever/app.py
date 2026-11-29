@@ -98,7 +98,20 @@ def run_tray(base: Path, cfg_file: Path) -> int:
         icon.stop()
         root.destroy()
 
+    def clear_database():
+        def work():
+            try:
+                scheduler.clear_history(data_dir / "history.db")
+                text = "Database cleared. The next download starts a new history."
+            except Exception as exc:
+                log.exception("Clearing the database failed")
+                text = f"Clearing the database failed: {exc}"
+            ui.post(lambda: (ui.set_status(text), ui.refresh()))
+
+        threading.Thread(target=work, name="clear-db", daemon=True).start()
+
     ui = Dashboard(root, data_dir / "history.db", {
+        "clear_db": clear_database,
         "download": scheduler.run_now,
         "data_folder": open_data_folder,
         "settings": lambda: open_path(cfg_file),

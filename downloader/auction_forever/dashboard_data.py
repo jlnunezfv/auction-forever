@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,6 +62,14 @@ class Snapshot:
     ended_auctions: int | None
 
 
+@dataclass
+class ApiUsage:
+    last_run: int | None
+    last_run_at: int | None
+    last_hour: int
+    last_day: int
+
+
 class DashboardData:
     def __init__(self, db_path: Path):
         self.db_path = db_path
@@ -70,6 +79,27 @@ class DashboardData:
             return None
         conn = sqlite3.connect(f"file:{self.db_path.as_posix()}?mode=ro", uri=True)
         return conn
+
+    def api_usage(self, now: float | None = None) -> ApiUsage:
+        """Requests in the last download, the last hour and the last 24 hours."""
+        now = time.time() if now is None else now
+        conn = self._connect()
+        if conn is None:
+            return ApiUsage(None, None, 0, 0)
+        try:
+            meta = dict(conn.execute(
+                "SELECT key, value FROM meta WHERE key IN ('last_run_requests', 'last_run_at')"))
+            hour, day = conn.execute(
+                "SELECT COALESCE(SUM(CASE WHEN minute > ? THEN count END), 0),"
+                " COALESCE(SUM(count), 0) FROM api_requests WHERE minute > ?",
+                (int(now) - 3600 - 60, int(now) - 86400 - 60)).fetchone()
+        except sqlite3.OperationalError:
+            return ApiUsage(None, None, 0, 0)
+        finally:
+            conn.close()
+        last = meta.get("last_run_requests")
+        at = meta.get("last_run_at")
+        return ApiUsage(int(last) if last else None, int(at) if at else None, hour, day)
 
     def snapshots(self, limit: int = 1000) -> list[Snapshot]:
         conn = self._connect()

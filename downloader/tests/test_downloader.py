@@ -18,7 +18,7 @@ class FakeClient:
     def __init__(self):
         self.calls = []
 
-    def get(self, path, namespace=None, if_modified_since=None):
+    def get(self, path, namespace=None, if_modified_since=None, optional=False):
         self.calls.append(path)
         if path == "/data/wow/ruleset/index":
             return {"rulesets": [{"id": 1, "name": "PvP"}, {"id": 2, "name": "Normal"},
@@ -124,3 +124,14 @@ def test_item_names_are_cached(tmp_path):
     calls = len([c for c in client.calls if c.startswith("/data/wow/item/")])
     downloader.run_once()
     assert len([c for c in client.calls if c.startswith("/data/wow/item/")]) == calls
+
+
+def test_scheduler_clear_starts_fresh(tmp_path):
+    from auction_forever.scheduler import Scheduler
+
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
+    scheduler = Scheduler(lambda: Downloader(cfg, client=FakeClient()), 15)
+    assert scheduler.run_once().houses_saved == 3
+    scheduler.clear_history(tmp_path / "history.db")
+    # After clearing, the same data is downloaded and stored again.
+    assert scheduler.run_once().houses_saved == 3

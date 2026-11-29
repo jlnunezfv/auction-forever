@@ -12,10 +12,11 @@ import queue
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 from typing import Callable
 
 from .dashboard_data import DashboardData, Snapshot, format_money, parse_ids
+from .ratelimit import BLIZZARD_PER_HOUR, BLIZZARD_PER_SECOND
 
 ROW_LIMIT = 2000
 
@@ -88,6 +89,7 @@ class Dashboard:
         root.minsize(800, 500)
         self._build()
         self._poll()
+        self.root.after(60_000, self._tick)
 
     # -- thread-safe entry point --------------------------------------------
     def post(self, fn: Callable[[], None]) -> None:
@@ -107,6 +109,8 @@ class Dashboard:
         pad = {"padx": 8, "pady": 4}
         top = ttk.Frame(self.root)
         top.pack(fill="x", **pad)
+        self.api_var = tk.StringVar(value="API requests: none yet")
+        ttk.Label(top, textvariable=self.api_var).pack(anchor="w")
         self.status_var = tk.StringVar(value="Starting...")
         self.last_var = tk.StringVar(value="Last data refresh: none yet")
         ttk.Label(top, textvariable=self.last_var, font=("Segoe UI", 11, "bold")).pack(anchor="w")
@@ -115,8 +119,9 @@ class Dashboard:
         buttons.pack(anchor="w", pady=(4, 0))
         for label, key in (("Download now", "download"), ("Refresh view", "refresh"),
                            ("Open data folder", "data_folder"), ("Edit settings", "settings"),
-                           ("Reload settings", "reload")):
-            cmd = self.refresh if key == "refresh" else self.actions.get(key)
+                           ("Reload settings", "reload"), ("Clear database...", "clear_db")):
+            cmd = {"refresh": self.refresh, "clear_db": self._confirm_clear}.get(
+                key, self.actions.get(key))
             if cmd:
                 ttk.Button(buttons, text=label, command=cmd).pack(side="left", padx=(0, 6))
 
@@ -177,11 +182,42 @@ class Dashboard:
         self.auction_tree.pack(fill="both", expand=True, padx=4, pady=(0, 4))
         panes.add(detail, weight=2)
 
+    def _confirm_clear(self) -> None:
+        """Ask twice before deleting the history."""
+        if not messagebox.askyesno(
+                "Clear database",
+                "Delete ALL price, auction and sales history from the database?\n\n"
+                "Item names and API request counts are kept.",
+                icon="warning", default="no", parent=self.root):
+            return
+        if not messagebox.askyesno(
+                "Clear database: are you sure?",
+                "This cannot be undone. The history will be lost for good.\n\n"
+                "Really delete it?",
+                icon="warning", default="no", parent=self.root):
+            return
+        self.set_status("Clearing the database (waits for a running download to finish)...")
+        self.selected = None
+        self.actions["clear_db"]()
+
     # -- data ---------------------------------------------------------------
     def set_status(self, text: str) -> None:
         self.status_var.set(text)
 
+    def refresh_api_usage(self) -> None:
+        usage = self.data.api_usage()
+        last = "–" if usage.last_run is None else f"{usage.last_run:,}"
+        self.api_var.set(
+            f"API requests  ·  last download: {last}  ·  last hour: {usage.last_hour:,}"
+            f" of {BLIZZARD_PER_HOUR:,} allowed  ·  last 24 h: {usage.last_day:,}"
+            f"  (Blizzard limit: {BLIZZARD_PER_SECOND}/second, {BLIZZARD_PER_HOUR:,}/hour)")
+
+    def _tick(self) -> None:
+        self.refresh_api_usage()  # the hour and 24 h windows move on their own
+        self.root.after(60_000, self._tick)
+
     def refresh(self) -> None:
+        self.refresh_api_usage()
         self._snapshots = self.data.snapshots()
         if self._snapshots:
             latest = max(s.taken_at for s in self._snapshots)

@@ -134,6 +134,12 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE INDEX IF NOT EXISTS ix_items_name ON items (name COLLATE NOCASE);
 
+-- Battle.net API requests made by this app, per minute (UTC unix time).
+CREATE TABLE IF NOT EXISTS api_requests (
+    minute INTEGER PRIMARY KEY,
+    count  INTEGER NOT NULL
+);
+
 -- ---------------------------------------------------------------- views
 -- Prices and listings with readable times.
 CREATE VIEW IF NOT EXISTS v_item_prices AS
@@ -435,6 +441,30 @@ class HistoryDB:
                 "INSERT OR REPLACE INTO items VALUES (?,?,?,?)",
                 [(item_id, name, quality, ts) for item_id, name, quality in items])
 
+    def add_api_requests(self, timestamps: list[float]) -> None:
+        per_minute: dict[int, int] = {}
+        for t in timestamps:
+            minute = int(t) - int(t) % 60
+            per_minute[minute] = per_minute.get(minute, 0) + 1
+        with self.conn:
+            self.conn.executemany(
+                "INSERT INTO api_requests VALUES (?, ?) ON CONFLICT(minute)"
+                " DO UPDATE SET count = count + excluded.count", per_minute.items())
+
+    def set_last_run_requests(self, count: int, when: datetime) -> None:
+        with self.conn:
+            self.conn.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", [
+                ("last_run_requests", str(count)),
+                ("last_run_at", str(int(when.timestamp())))])
+
+    def api_request_times(self, since: float) -> list[float]:
+        """Approximate request times since `since` (one per request, at its minute)."""
+        out: list[float] = []
+        for minute, count in self.conn.execute(
+                "SELECT minute, count FROM api_requests WHERE minute >= ?", (int(since) - 60,)):
+            out.extend([float(minute)] * count)
+        return out
+
     def prune_auctions(self, keep_days: int, now: datetime) -> None:
         """Delete individual ended auctions older than keep_days.
 
@@ -446,3 +476,25 @@ class HistoryDB:
         with self.conn:
             self.conn.execute("DELETE FROM auctions WHERE ended_at IS NOT NULL AND ended_at < ?",
                               (cutoff,))
+            self.conn.execute("DELETE FROM api_requests WHERE minute < ?",
+                              (int(now.timestamp()) - 90 * 86400,))
+
+
+# Tables emptied by "Clear database". Item names and API request counts are
+# kept: names would cost thousands of API requests to look up again, and the
+# request counts are needed to stay under Blizzard's hourly limit.
+CLEARED_TABLES = ("item_snapshots", "snapshots", "auctions", "sales_hourly")
+
+
+def clear_history_file(path: Path) -> None:
+    """Delete all price, auction and sales history from the database file."""
+    if not path.exists():
+        return
+    conn = sqlite3.connect(path, timeout=60)
+    try:
+        with conn:
+            for table in CLEARED_TABLES:
+                conn.execute(f"DELETE FROM {table}")
+        conn.execute("VACUUM")  # give the disk space back
+    finally:
+        conn.close()

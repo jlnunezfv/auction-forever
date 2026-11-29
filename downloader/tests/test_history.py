@@ -112,3 +112,18 @@ def test_repeated_download_detected_for_old_snapshots(tmp_path):
     db.record("eu", HOUSE, data, T0)
     db.conn.execute("UPDATE snapshots SET content_hash = NULL")  # like version 2
     assert not db.record("eu", HOUSE, data, T0 + timedelta(minutes=15))
+
+
+def test_clear_history_keeps_names_and_api_counts(tmp_path):
+    from auction_forever.history import clear_history_file
+
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", HOUSE, [a(1, 2589, 1, "LONG", buyout=500)], T0)
+    db.save_items([(2589, "Linen Cloth", "COMMON")], T0)
+    db.add_api_requests([T0.timestamp()] * 3)
+    db.close()
+    clear_history_file(tmp_path / "history.db")
+    db = HistoryDB(tmp_path / "history.db")
+    count = lambda t: db.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+    assert [count(t) for t in ("snapshots", "item_snapshots", "auctions")] == [0, 0, 0]
+    assert count("items") == 1 and count("api_requests") == 1

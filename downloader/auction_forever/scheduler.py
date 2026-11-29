@@ -22,6 +22,8 @@ class Scheduler:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        self._run_lock = threading.Lock()  # held while a download is running
+        self._stale = False  # settings changed: make a new downloader before the next run
         self._thread = threading.Thread(target=self._loop, name="downloader", daemon=True)
         self.last_status = "Starting..."
 
@@ -40,10 +42,22 @@ class Scheduler:
         with self._lock:
             self.make_downloader = make_downloader
             self.interval_minutes = interval_minutes
-            if self._downloader is not None:
-                self._downloader.close()
-            self._downloader = None
+            self._stale = True
         self._wake.set()
+
+    def clear_history(self, db_path) -> None:
+        """Wait for a running download to finish, then empty the history database.
+
+        Blocks; call it from a worker thread, not the UI thread.
+        """
+        from .history import clear_history_file
+
+        with self._run_lock:
+            with self._lock:
+                if self._downloader is not None:
+                    self._downloader.close()
+                self._downloader = None  # forget what was downloaded before
+            clear_history_file(db_path)
 
     def _status(self, text: str) -> None:
         self.last_status = text
@@ -51,12 +65,20 @@ class Scheduler:
         self.on_status(text)
 
     def run_once(self) -> RunResult | None:
-        with self._lock:
-            if self._downloader is None:
-                self._downloader = self.make_downloader()
-            downloader = self._downloader
-        self._status("Downloading...")
+        with self._run_lock:
+            return self._run_once_locked()
+
+    def _run_once_locked(self) -> RunResult | None:
         try:
+            with self._lock:
+                if self._stale and self._downloader is not None:
+                    self._downloader.close()
+                    self._downloader = None
+                self._stale = False
+                if self._downloader is None:
+                    self._downloader = self.make_downloader()
+                downloader = self._downloader
+            self._status("Downloading...")
             result = downloader.run_once()
         except Exception as exc:  # keep the app alive whatever happens
             log.exception("Download failed")

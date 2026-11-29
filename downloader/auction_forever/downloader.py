@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
-from .api import ApiError, BattleNetClient
+from .api import ApiError, BattleNetClient, BudgetError
 from .config import Config
 from . import storage
 from .history import HistoryDB
@@ -80,6 +81,7 @@ class RunResult:
     houses_saved: int = 0
     houses_unchanged: int = 0
     auctions: int = 0
+    requests: int = 0
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -87,6 +89,7 @@ class RunResult:
                 f"{self.houses_unchanged} without new data yet, {self.auctions:,} auctions")
         if self.errors:
             text += f", {len(self.errors)} error(s)"
+        text += f", {self.requests:,} API requests"
         return text
 
 
@@ -100,6 +103,19 @@ class Downloader:
         self._last_modified: dict[int, str] = {}
         self.history = (HistoryDB(self.data_dir / "history.db")
                         if cfg.history_enabled else None)
+        self.limiter = getattr(self.client, "limiter", None)
+        if self.limiter and self.history:
+            # Requests made before a restart still count for the hourly limit.
+            self.limiter.preload(self.history.api_request_times(time.time() - 3600))
+        self._run_requests = 0
+
+    def _save_request_counts(self) -> None:
+        if not self.limiter:
+            return
+        times = self.limiter.take_unsaved()
+        self._run_requests += len(times)
+        if self.history and times:
+            self.history.add_api_requests(times)
 
     def close(self) -> None:
         if self.history:
@@ -171,7 +187,11 @@ class Downloader:
     def _item_name(self, item_id: int) -> tuple[int, str, str | None] | None:
         try:
             doc, _ = self.client.get(f"/data/wow/item/{item_id}",
-                                     namespace=f"static-forever-{self.cfg.region}")
+                                     namespace=f"static-forever-{self.cfg.region}",
+                                     optional=True)
+        except BudgetError as exc:
+            self._name_error = str(exc)
+            return None  # too many requests this hour: try again later
         except ApiError as exc:
             if exc.status == 404:
                 return item_id, "", None  # unknown item: do not ask again
@@ -201,6 +221,17 @@ class Downloader:
     def run_once(self) -> RunResult:
         now = datetime.now(timezone.utc)
         result = RunResult(started=now.isoformat(timespec="seconds"))
+        self._save_request_counts()  # anything left from before belongs to no run
+        self._run_requests = 0
+        try:
+            return self._run(now, result)
+        finally:
+            self._save_request_counts()
+            result.requests = self._run_requests
+            if self.history:
+                self.history.set_last_run_requests(self._run_requests, now)
+
+    def _run(self, now: datetime, result: RunResult) -> RunResult:
         houses = self.find_houses()
         if not houses:
             result.errors.append("No auction houses matched your ruleset/faction settings.")
@@ -243,6 +274,7 @@ class Downloader:
             result.houses_saved += 1
             result.auctions += len(auctions) + len(commodities)
             self._lookup_names(now)  # names show up as soon as possible
+            self._save_request_counts()
         if exported:
             storage.write_latest(self.data_dir, self.cfg.region, exported, now,
                                  self.cfg.addon_export_path)

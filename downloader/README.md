@@ -69,9 +69,15 @@ the .exe there.
 
 ![Dashboard](docs/dashboard.png)
 
+- **Top left:** Battle.net API requests made in the last download, the last
+  hour and the last 24 hours (see "API limits" below).
 - **Top:** when the data was last refreshed, how many auctions and their total
   value, the result of the last download, and buttons (Download now, Refresh
-  view, Open data folder, Edit settings, Reload settings).
+  view, Open data folder, Edit settings, Reload settings, Clear database).
+- **Clear database...** deletes all price, auction and sales history after
+  asking twice. Item names and API request counts are kept (looking names up
+  again would cost thousands of requests, and the counts protect the hourly
+  limit). If a download is running, it waits for it to finish.
 - **Scans:** one row per auction house per data refresh: time, house,
   faction, number of auctions, number of different items, total value (gold,
   silver, copper), new auctions and disappeared auctions compared with the
@@ -152,6 +158,22 @@ WoW addons cannot read files from your disk while the game runs; they can
 only load `.lua` files inside their own addon folder when you log in or
 `/reload`. That is why the app writes this Lua file. Later the addon can ship
 an empty `Data.lua`, and `addon_export_path` will point at it.
+
+## API limits
+
+Blizzard allows each client 100 requests per second and 36,000 per hour. The
+app stays well below that:
+
+- at most 50 requests per second and 30,000 per hour (it waits if needed);
+- item name lookups are optional and pause once 20,000 requests were made in
+  the last hour, so auction downloads always have room;
+- requests made before a restart still count (they are saved in
+  `history.db`, table `api_requests`).
+
+A normal download takes about 2 requests per auction house plus a few for the
+house lists (around 25 for 9 houses). The first downloads also look up item
+names, up to 3,000 per download, until all names are cached. Logging in
+(`oauth.battle.net/token`, about once a day) is not counted.
 
 ## Price and sales history (`history.db`)
 

@@ -13,6 +13,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .ratelimit import BudgetExceeded, RateLimiter
+
 TOKEN_URL = "https://oauth.battle.net/token"
 USER_AGENT = "AuctionForeverDownloader/0.1"
 
@@ -23,9 +25,14 @@ class ApiError(Exception):
         self.status = status
 
 
+class BudgetError(ApiError):
+    """An optional request was skipped to stay under the hourly API limit."""
+
+
 class BattleNetClient:
     def __init__(self, client_id: str, client_secret: str, region: str,
-                 locale: str = "en_US", timeout: float = 60.0):
+                 locale: str = "en_US", timeout: float = 60.0,
+                 limiter: RateLimiter | None = None):
         self.client_id = client_id
         self.client_secret = client_secret
         self.region = region
@@ -34,6 +41,7 @@ class BattleNetClient:
         self._token: str | None = None
         self._token_expires = 0.0
         self._token_lock = threading.Lock()  # item names are fetched in parallel
+        self.limiter = limiter or RateLimiter()
 
     @property
     def base_url(self) -> str:
@@ -76,8 +84,13 @@ class BattleNetClient:
 
     # -- requests -----------------------------------------------------------
     def get(self, path_or_url: str, namespace: str | None = None,
-            if_modified_since: str | None = None) -> tuple[dict | None, dict]:
+            if_modified_since: str | None = None,
+            optional: bool = False) -> tuple[dict | None, dict]:
         """GET a JSON document.
+
+        Every attempt goes through the rate limiter and is counted. With
+        optional=True the request is skipped (BudgetError) when the hourly
+        budget for optional requests is used up.
 
         Returns (data, headers). `data` is None when the server answered
         304 Not Modified. Raises ApiError on other failures.
@@ -101,6 +114,10 @@ class BattleNetClient:
             headers["If-Modified-Since"] = if_modified_since
 
         for attempt in range(3):
+            try:
+                self.limiter.acquire(optional=optional)
+            except BudgetExceeded as exc:
+                raise BudgetError(str(exc)) from exc
             req = urllib.request.Request(url, headers=headers)
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
