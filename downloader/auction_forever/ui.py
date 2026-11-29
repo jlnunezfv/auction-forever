@@ -9,17 +9,21 @@ filterable by auction id and item id, sortable by clicking a column header.
 from __future__ import annotations
 
 import queue
+import sqlite3
 import textwrap
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Callable
 
 from . import progress as P
-from .dashboard_data import (ITEM_KPI_COLUMNS, DashboardData, FactionScan, Snapshot,
+from . import wowhead
+from .dashboard_data import (BOOK_HORIZONS, ITEM_KPI_COLUMNS, DashboardData, FactionScan,
+                             Snapshot, sells_within,
                              format_money, parse_ids,
                              raw_auction, raw_file_path)
 from .ratelimit import BLIZZARD_PER_HOUR, BLIZZARD_PER_SECOND
@@ -235,6 +239,7 @@ class ItemsWindow:
             ("item_id", "Item ID", 80, "e"),
             ("item_name", "Item + modifier", 230, "w"),
             ("base_name", "Item", 170, "w"),
+            ("wowhead_name", "Wowhead name", 170, "w"),
             ("suffix", "Modifier", 110, "w"),
             ("auctions", "Auctions", 90, "e"),
             ("quantity", "Total quantity", 110, "e"),
@@ -285,9 +290,9 @@ class ItemsWindow:
                                       by_suffix=self.split_var.get(), faction=faction)
         self.tree.set_rows([
             (f"{r[0]}|{r[6]}", (r[0], full_name(_item_name(r[1]), r[6]), _item_name(r[1]),
-                                r[6] or "", _num(r[2]),
+                                r[-1] or "", r[6] or "", _num(r[2]),
                                 _num(r[3]), format_money(r[4]), format_money(r[5]),
-                                *kpi_cells(dict(zip(ITEM_KPI_COLUMNS, r[7:])))))
+                                *kpi_cells(dict(zip(ITEM_KPI_COLUMNS, r[7:-1])))))
             for r in rows])
         money = sum(r[4] or 0 for r in rows)
         shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
@@ -442,38 +447,60 @@ class BookWindow:
     def __init__(self, dashboard: "Dashboard", region: str, house_id: int, item_id: int,
                  ts: int, auction_id: int, house: str):
         self.win = tk.Toplevel(dashboard.root)
-        rows = dashboard.data.book(region, house_id, item_id, ts)
+        data = dashboard.data
+        rows = data.book(region, house_id, item_id, ts)
+        velocity = data.item_velocity(region, house_id, item_id)
         name = _item_name(rows[0][1]) if rows else f"item {item_id}"
         self.win.title(f"Auction Forever - Book of {name}, {house}, {_time(ts)}")
-        self.win.geometry("1100x560")
+        self.win.geometry("1250x600")
         units = sum(r[3] for r in rows)
+        if velocity:
+            expected = "   ·   ".join(f"{label}: {velocity * hours:,.0f} units"
+                                      for hours, label, _c in BOOK_HORIZONS)
+            sales = (f"Expected sales ({velocity:,.1f} units per hour, from the selling"
+                     f" statistics of this house): {expected}. Rows are shaded green by when"
+                     " they are expected to be bought (darker = sooner).")
+        else:
+            sales = "No selling statistics for this item in this house yet."
         ttk.Label(self.win, text=(
             f"{name} (item {item_id}) in {house}, scan of {_time(ts)}: {len(rows):,} auctions,"
             f" {units:,} units, cheapest first. The auction you opened is in orange."
-            " Units up to here: how many units are as cheap or cheaper."), wraplength=1060,
+            " Cheaper units: units listed at a lower price (sold before this one)."
+            " Units up to here: cheaper units plus this row.\n" + sales), wraplength=1200,
             justify="left").pack(anchor="w", padx=8, pady=(8, 0))
         self.tree = SortableTree(self.win, [
             ("auction_id", "Auction ID", 100, "e"),
-            ("item_name", "Item + modifier", 220, "w"),
-            ("suffix", "Modifier", 110, "w"),
+            ("item_name", "Item + modifier", 210, "w"),
+            ("wowhead_name", "Wowhead name", 150, "w"),
+            ("suffix", "Modifier", 100, "w"),
             ("quantity", "Quantity", 70, "e"),
-            ("unit_price", "Unit price", 140, "e"),
-            ("total_value", "Total", 150, "e"),
+            ("unit_price", "Unit price", 130, "e"),
+            ("total_value", "Total", 140, "e"),
+            ("cheaper", "Cheaper units", 100, "e"),
             ("cumulative", "Units up to here", 110, "e"),
+            ("sells", "Sells within", 100, "w"),
             ("time_left", "Time left", 90, "w"),
             ("first_seen", "First seen", 130, "w"),
             ("result", "Result", 80, "w"),
         ], self._sorted, height=20)
         self.tree.pack(fill="both", expand=True, padx=8, pady=6)
+        for _hours, label, colour in BOOK_HORIZONS:
+            self.tree.tree.tag_configure(label, background=colour)
+        # Configured last, so it wins over the green bands.
         self.tree.tree.tag_configure("current", background="#ffb347", foreground="#000000")
         self.auction_id = auction_id
         self.rows = []
-        cumulative = 0
+        cheaper = cumulative = 0
+        price = None
         for r in rows:  # already cheapest first
+            if r[4] != price:  # same price = not cheaper
+                cheaper, price = cumulative, r[4]
             cumulative += r[3]
             self.rows.append({"auction_id": r[0], "item_name": full_name(_item_name(r[1]), r[2]),
-                              "suffix": r[2], "quantity": r[3], "unit_price": r[4],
-                              "total_value": r[5], "cumulative": cumulative,
+                              "wowhead_name": r[10] or "", "suffix": r[2],
+                              "quantity": r[3], "unit_price": r[4], "total_value": r[5],
+                              "cheaper": cheaper, "cumulative": cumulative,
+                              "sells": sells_within(cheaper, cumulative, velocity),
                               "time_left": r[6] or "", "first_seen": r[7], "result": r[9] or ""})
         self._show(self.rows)
         if self.tree.tree.exists(str(auction_id)):
@@ -481,17 +508,25 @@ class BookWindow:
         self.win.lift()
 
     def _sorted(self, key: str, descending: bool) -> None:
+        text = ("item_name", "wowhead_name", "suffix", "time_left", "result", "sells")
         self._show(sorted(self.rows, key=lambda r: (r[key] is None, r[key] or 0)
-                          if key not in ("item_name", "suffix", "time_left", "result")
-                          else r[key], reverse=descending))
+                          if key not in text else r[key], reverse=descending))
+
+    def _tags(self, r: dict) -> tuple:
+        if r["auction_id"] == self.auction_id:
+            return ("current",)
+        band = r["sells"].removeprefix("part in ")
+        return (band,) if band in {label for _h, label, _c in BOOK_HORIZONS} else ()
 
     def _show(self, rows: list[dict]) -> None:
         self.tree.set_rows([
-            (str(r["auction_id"]), (r["auction_id"], r["item_name"], r["suffix"],
-                                    _num(r["quantity"]), format_money(r["unit_price"]),
-                                    format_money(r["total_value"]), _num(r["cumulative"]),
-                                    r["time_left"], _time(r["first_seen"]), r["result"]),
-             ("current",) if r["auction_id"] == self.auction_id else ())
+            (str(r["auction_id"]), (r["auction_id"], r["item_name"], r["wowhead_name"],
+                                    r["suffix"], _num(r["quantity"]),
+                                    format_money(r["unit_price"]),
+                                    format_money(r["total_value"]), _num(r["cheaper"]),
+                                    _num(r["cumulative"]), r["sells"], r["time_left"],
+                                    _time(r["first_seen"]), r["result"]),
+             self._tags(r))
             for r in rows])
 
 
@@ -518,12 +553,45 @@ class AuctionWindow:
         self.book_button = ttk.Button(bar, text="Book (every auction of this item)",
                                       command=self.open_book, state="disabled")
         self.book_button.pack(side="left", padx=8)
+        ttk.Button(bar, text="Open on Wowhead", command=self.open_wowhead).pack(side="left")
         ttk.Button(bar, text="Close", command=self.win.destroy).pack(side="right")
         ys.pack(side="right", fill="y", pady=8)
         self.auction: dict | None = None
         self.tree.pack(fill="both", expand=True, padx=(8, 0), pady=8)
         self.raw_node = None
         self.fill()
+
+    def _lookup_wowhead(self, item_id: int, row: str) -> None:
+        """Ask Wowhead for this one item's name in the background and keep it."""
+        db_path = self.dashboard.data.db_path
+        result: list[str] = []
+
+        def work():
+            try:
+                name = wowhead.fetch_name(item_id)
+                if name:
+                    wowhead.save_name(db_path, item_id, name)
+                    text = name
+                else:
+                    text = "not found on Wowhead"
+            except (OSError, sqlite3.Error) as exc:
+                text = f"could not ask Wowhead ({exc}); it will try again next time"
+            result.append(text)
+
+        def poll():  # Tk is only touched from the main thread
+            if not self.win.winfo_exists():
+                return
+            if not result:
+                self.win.after(200, poll)
+            elif self.tree.exists(row):
+                self.tree.item(row, values=(result[0],))
+
+        threading.Thread(target=work, daemon=True).start()
+        self.win.after(200, poll)
+
+    def open_wowhead(self) -> None:
+        if self.auction is not None:
+            webbrowser.open(wowhead.item_url(self.auction["item_id"]))
 
     def open_book(self) -> "BookWindow | None":
         a = self.auction
@@ -538,8 +606,9 @@ class AuctionWindow:
     def _section(self, title: str):
         return self.tree.insert("", "end", text=title, open=True)
 
-    def _add(self, parent, field: str, value) -> None:
-        self.tree.insert(parent, "end", text=field, values=("" if value is None else str(value),))
+    def _add(self, parent, field: str, value) -> str:
+        return self.tree.insert(parent, "end", text=field,
+                                values=("" if value is None else str(value),))
 
     def fill(self) -> None:
         snap = self.snapshot
@@ -571,6 +640,11 @@ class AuctionWindow:
 
         sec = self._section("Item")
         self._add(sec, "Name", _item_name(item.get("name")))
+        if info.get("wowhead_name"):
+            self._add(sec, "Name on Wowhead", info["wowhead_name"])
+        else:
+            row = self._add(sec, "Name on Wowhead", "looking it up on Wowhead...")
+            self._lookup_wowhead(a["item_id"], row)
         self._add(sec, "Quality", item.get("quality") or "")
         self._add(sec, "Name looked up", _time(item.get("fetched_at")))
 
@@ -785,6 +859,11 @@ class Dashboard:
                 key, self.actions.get(key))
             if cmd:
                 ttk.Button(buttons, text=label, command=cmd).pack(side="left", padx=(0, 6))
+        ttk.Label(buttons, text="   Item names:").pack(side="left")
+        self.names_var = tk.StringVar(value=self.data.name_source)
+        for text, value in (("Blizzard", "blizzard"), ("Wowhead", "wowhead")):
+            ttk.Radiobutton(buttons, text=text, value=value, variable=self.names_var,
+                            command=self._names_changed).pack(side="left", padx=(4, 0))
 
         panes = ttk.PanedWindow(self.root, orient="vertical")
         panes.pack(fill="both", expand=True, **pad)
@@ -949,6 +1028,11 @@ class Dashboard:
         self.scans.reload()
         if self.downloads_window and self.downloads_window.alive():
             self.downloads_window.scans.reload()
+        self.load_auctions()
+
+    def _names_changed(self) -> None:
+        """Show Blizzard's or Wowhead's item names (Wowhead's where known)."""
+        self.data.name_source = self.names_var.get()
         self.load_auctions()
 
     def load_auctions(self) -> None:
@@ -1179,6 +1263,7 @@ class AuctionsPanel(ttk.Frame):
             ("item_id", "Item ID", 70, "e"),
             ("item_name", "Item + modifier", 210, "w"),
             ("base_name", "Item", 160, "w"),
+            ("wowhead_name", "Wowhead name", 160, "w"),
             ("suffix", "Modifier", 100, "w"),
             ("quantity", "Quantity", 70, "e"),
             ("unit_price", "Unit price", 150, "e"),
@@ -1268,7 +1353,7 @@ class AuctionsPanel(ttk.Frame):
 
         self.tree.set_rows([
             (f"{r[11]}|{r[0]}", (r[0], r[1], full_name(_item_name(r[2]), r[10]),
-                                 _item_name(r[2]), r[10] or "", _num(r[3]),
+                                 _item_name(r[2]), r[12] or "", r[10] or "", _num(r[3]),
                                  format_money(r[4]), format_money(r[5]), r[6] or "",
                                  _time(r[7]), _time(r[8]), r[9] or "", r[11]), tags(r))
             for r in rows])

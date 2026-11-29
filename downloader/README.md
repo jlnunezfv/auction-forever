@@ -223,8 +223,21 @@ the .exe there.
   (`outcome_reason`) when its result is set. **Copy all** copies it as text.
   **Book** opens the order book of the item: every auction of the same item
   (any modifier) in that house, in the scan the auction was last listed in
-  (up to the scan you opened it from), cheapest first, with how many units
-  are as cheap or cheaper. The auction you opened is in orange.
+  (up to the scan you opened it from), cheapest first. **Cheaper units** is
+  how many units are listed at a lower price (they sell before this one),
+  **Units up to here** adds this row. From the item's sales per hour in that
+  house (selling statistics), the window says how many units are expected
+  to be bought in the next 1, 2, 8 and 24 hours, and **Sells within** /
+  the green shading (darker = sooner) mark which rows those sales reach,
+  buyers taking the cheapest first ("part in 2 h": only part of the row).
+  The auction you opened is in orange.
+
+  **Name on Wowhead:** Wowhead has no API or item list to download (and
+  its `robots.txt` does not allow bulk downloads), so when you open an
+  auction the app asks Wowhead's WoW Forever section for the name of that
+  one item (`https://www.wowhead.com/forever/item=<id>`), only if it does not
+  have it yet, and keeps it in `wowhead_names`. **Open on Wowhead** opens the
+  item page in your browser.
 
   ![Book of an item](docs/book.png)
 
@@ -251,9 +264,12 @@ The Battle.net API has no endpoint for bonus names, so the app has a built-in
 list of the known suffix bonus IDs (`auction_forever/suffixes.py`). Every
 auction stores its suffix, its bonus IDs and its other item fields
 (`modifiers`...) in `history.db`, so unknown bonus IDs are kept as numbers.
-The auction lists and the Items window have three name columns: **Item +
-modifier** ("Bandit Cloak of the Monkey"), **Item** ("Bandit Cloak") and
-**Modifier** ("of the Monkey"); each one sorts on its own.
+The auction lists and the Items window have these name columns: **Item +
+modifier** ("Bandit Cloak of the Monkey"), **Item** ("Bandit Cloak"),
+**Wowhead name** (once looked up, see the auction details) and **Modifier**
+("of the Monkey"); each one sorts on its own. **Item names: Blizzard /
+Wowhead** at the top of the window chooses which names the Item columns,
+the name filter and the Book use (Wowhead's where known, else Blizzard's).
 
 ![Item and modifier columns](docs/item-modifier.png)
 
@@ -430,6 +446,7 @@ unit.
 | `item_snapshots` | item per snapshot | lowest price, median price, quantity listed, number of auctions |
 | `auctions` | single auction | item, unit price, quantity, first/last seen, how it ended |
 | `sales_hourly` | item per house per hour | estimated units sold, their value, and units that expired |
+| `wowhead_names` | item | its name on Wowhead (WoW Forever), looked up when you open one of its auctions |
 
 **How sales are estimated.** The API does not report sales, so the app
 compares each snapshot with the previous one:

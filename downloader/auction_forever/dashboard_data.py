@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -41,7 +42,7 @@ AUCTION_COLUMNS = {
 # "base_name" is the item alone and "suffix" the modifier alone.
 AUCTION_SORT = {**AUCTION_COLUMNS,
                 "item_name": "(COALESCE(i.name, '') || ' ' || COALESCE(a.suffix, ''))",
-                "base_name": "i.name"}
+                "base_name": "i.name", "wowhead_name": "w.name"}
 
 MODES = ("listed", "new", "ended")
 # Longest time an auction can stay listed (48 h in the game), with a margin.
@@ -65,7 +66,7 @@ ITEM_KPI_COLUMNS = ("max_price", "floor_price", "sell_prob_8h", "sell_prob_24h",
                     "median_hours_to_sell", "ended_auctions")
 ITEM_COLUMNS.update({k: f"k.{k}" for k in ITEM_KPI_COLUMNS})
 ITEM_SORT = {**ITEM_COLUMNS, "item_name": "(COALESCE(i.name, '') || ' ' || x.suffix)",
-             "base_name": "i.name"}
+             "base_name": "i.name", "wowhead_name": "w.name"}
 
 
 def kpi_scope(snapshot, faction: str | None = None) -> str:
@@ -147,9 +148,41 @@ class ApiUsage:
     last_day: int
 
 
+# Book: how far the expected sales reach, and the colour of each band.
+BOOK_HORIZONS = ((1, "1 h", "#8fd18f"), (2, "2 h", "#b5e3b5"), (8, "8 h", "#d6f0d6"),
+                 (24, "24 h", "#eef9ee"))
+
+
+def sells_within(cheaper: int, cumulative: int, velocity: float | None) -> str:
+    """When the units of a book row are expected to be bought, buyers taking
+    the cheapest first at `velocity` units per hour: "1 h" if the whole row
+    is bought within an hour, "2 h"... "later" after 24 hours."""
+    if not velocity:
+        return "no sales data"
+    for hours, label, _colour in BOOK_HORIZONS:
+        if cumulative <= velocity * hours:
+            return label
+        if cheaper < velocity * hours:
+            return f"part in {label}"
+    return "later"
+
+
+# Which item names the lists show: Blizzard's (items) or Wowhead's
+# (wowhead_names, imported from a file), falling back to Blizzard's.
+NAME_SOURCES = ("blizzard", "wowhead")
+_ITEMS_JOIN = re.compile(r"LEFT JOIN items i ON i\.item_id = (\w+\.item_id)")
+
+
 class DashboardData:
     def __init__(self, db_path: Path):
         self.db_path = db_path
+        self.name_source = "blizzard"
+
+    def _names(self, sql: str) -> str:
+        """Use the chosen item names in `sql` and add the Wowhead name join."""
+        if self.name_source == "wowhead":
+            sql = sql.replace("i.name", "COALESCE(w.name, i.name)")
+        return _ITEMS_JOIN.sub(r"\g<0> LEFT JOIN wowhead_names w ON w.item_id = \1", sql)
 
     def _connect(self) -> sqlite3.Connection | None:
         if not self.db_path.exists():
@@ -449,10 +482,10 @@ class DashboardData:
         if conn is None:
             return [], 0
         try:
-            total = conn.execute(f"SELECT COUNT(*) {sql}", args).fetchone()[0]
-            rows = conn.execute(
-                f"SELECT {', '.join(ITEM_COLUMNS.values())} {sql}"
-                f" ORDER BY {order} IS NULL, {order} {direction}, x.item_id, x.suffix LIMIT ?",
+            total = conn.execute(self._names(f"SELECT COUNT(*) {sql}"), args).fetchone()[0]
+            rows = conn.execute(self._names(
+                f"SELECT {', '.join(ITEM_COLUMNS.values())}, w.name {sql}"
+                f" ORDER BY {order} IS NULL, {order} {direction}, x.item_id, x.suffix LIMIT ?"),
                 args + [limit]).fetchall()
         except sqlite3.OperationalError:
             return [], 0
@@ -537,14 +570,14 @@ class DashboardData:
                     " AND a.house_id = k.house_id AND a.auction_id = k.auction_id"
                     " LEFT JOIN items i ON i.item_id = a.item_id")
             if where:
-                total = conn.execute(f"SELECT COUNT(*) {join} WHERE {sql_where}",
+                total = conn.execute(self._names(f"SELECT COUNT(*) {join} WHERE {sql_where}"),
                                      args).fetchone()[0]
             else:  # counted on the index alone
                 total = conn.execute(f"SELECT COUNT(*) FROM ({source})", args).fetchone()[0]
-            rows = conn.execute(
-                f"SELECT {', '.join(AUCTION_COLUMNS.values())} {join}"
+            rows = conn.execute(self._names(
+                f"SELECT {', '.join(AUCTION_COLUMNS.values())}, w.name {join}"
                 f" WHERE {sql_where} ORDER BY {order} IS NULL, {order} {direction},"
-                f" a.auction_id LIMIT ?", args + [limit]).fetchall()
+                f" a.auction_id LIMIT ?"), args + [limit]).fetchall()
         except sqlite3.OperationalError:
             return [], 0  # database from an older version not upgraded yet
         finally:
@@ -556,24 +589,40 @@ class DashboardData:
         listed in the house's scan of `ts`, cheapest first.
 
         Rows: (auction_id, item_name, suffix, quantity, unit_price, total,
-        time_left, first_seen, last_seen, result).
+        time_left, first_seen, last_seen, result, wowhead_name).
         """
         conn = self._connect()
         if conn is None:
             return []
         try:
-            return conn.execute(
+            return conn.execute(self._names(
                 "SELECT a.auction_id, i.name, COALESCE(a.suffix, ''), a.quantity, a.unit_price,"
                 f" a.unit_price * a.quantity, a.time_left, a.first_seen, a.last_seen,"
-                f" {RESULT_SQL} FROM auctions a LEFT JOIN items i ON i.item_id = a.item_id"
+                f" {RESULT_SQL}, w.name FROM auctions a LEFT JOIN items i ON i.item_id = a.item_id"
                 " WHERE a.region = ? AND a.house_id = ? AND a.item_id = ?"
                 " AND a.first_seen <= ? AND a.first_seen > ? AND a.last_seen >= ?"
-                " ORDER BY a.unit_price IS NULL, a.unit_price, a.auction_id",
+                " ORDER BY a.unit_price IS NULL, a.unit_price, a.auction_id"),
                 (region, house_id, item_id, ts, ts - MAX_LISTED_HOURS * 3600, ts)).fetchall()
         except sqlite3.OperationalError:
             return []
         finally:
             conn.close()
+
+    def item_velocity(self, region: str, house_id: int, item_id: int) -> float | None:
+        """Units of the item bought per hour in that house (all its modifiers
+        together), from the selling statistics; None if not computed yet."""
+        conn = self._connect()
+        if conn is None:
+            return None
+        try:
+            row = conn.execute(
+                "SELECT SUM(velocity_per_hour) FROM item_kpis WHERE region=? AND scope=?"
+                " AND item_id=?", (region, kpis.house_scope(house_id), item_id)).fetchone()
+        except sqlite3.OperationalError:
+            return None
+        finally:
+            conn.close()
+        return row[0] if row else None
 
     # -- one auction --------------------------------------------------------
     def auction_detail(self, region: str, house_id: int, auction_id: int,
@@ -653,6 +702,12 @@ class DashboardData:
                 stats = dict(stats) if stats else None
             except sqlite3.OperationalError:  # older database, not computed yet
                 stats = None
+            try:
+                row = conn.execute("SELECT name FROM wowhead_names WHERE item_id=?",
+                                   (auction["item_id"],)).fetchone()
+                wowhead_name = row[0] if row else None
+            except sqlite3.OperationalError:
+                wowhead_name = None
         except sqlite3.OperationalError:
             return None
         finally:
@@ -666,6 +721,7 @@ class DashboardData:
             "sales": sales,
             "reasoning": reasoning,
             "stats": stats,
+            "wowhead_name": wowhead_name,
         }
 
 

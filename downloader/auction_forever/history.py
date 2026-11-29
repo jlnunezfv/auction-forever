@@ -234,6 +234,13 @@ CREATE TABLE IF NOT EXISTS items (
     fetched_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_items_name ON items (name COLLATE NOCASE);
+-- Item names from Wowhead (WoW Forever section), imported from a file the
+-- user provides (see import_wowhead_names); shown next to Blizzard's names.
+CREATE TABLE IF NOT EXISTS wowhead_names (
+    item_id     INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    imported_at INTEGER NOT NULL
+);
 
 -- Pre-computed totals for the dashboard, refreshed after every download.
 -- Per faction and item, added up over the latest scan of every house of
