@@ -154,7 +154,7 @@ last time the auction was seen.
 | `client_id`, `client_secret` | Battle.net API credentials | empty |
 | `region` | `eu`, `us`, `kr` or `tw` | `eu` |
 | `interval_minutes` | Minutes between downloads | `15` |
-| `rulesets` | `pve`, `pvp`, `rp`, `rp_pvp`: `true` to download | PvE and PvP |
+| `rulesets` | `pve`, `pvp`, `rp`, `rp_pvp`, `other` (any new kind of ruleset Blizzard adds later): `true` to download | PvE, PvP and other |
 | `factions` | `alliance`, `horde`, `neutral`: `true` to download | all |
 | `data_dir` | Where data is saved | `data` (next to the .exe) |
 | `keep_snapshots_days` | Delete raw snapshots older than this (0 = never) | `3` |
@@ -210,6 +210,18 @@ incomplete, nothing was saved" and why. A house counts as looking wrong when:
 
 - it returns 0 auctions although it had auctions in its last scan, or
 - more than 1% of its auctions are malformed (no id or item).
+
+**New auction houses are picked up automatically.** Nothing is hard-coded:
+at every download the app asks the API for the list of rulesets and the
+houses of each, so a house Blizzard adds is downloaded at the next download
+if your `rulesets`/`factions` settings include it. The app remembers the list
+from the previous download and, when it changes, says so in the status line,
+in the log and on the "Auction houses" line at the top of the window (shown
+in orange for a week): which houses are new (and whether your settings leave
+them out) and which are no longer listed. A newly listed house whose auction
+data Blizzard has not published yet (HTTP 404) is skipped with a note instead
+of blocking the other houses; once it has had data, a failure aborts the
+download as usual.
 
 Houses that simply have no auctions (Blizzard lists a few empty houses) are
 skipped and never stored as scans. Data older than the newest scan of a house

@@ -548,6 +548,9 @@ class Dashboard:
         ttk.Label(top, textvariable=self.api_var).pack(anchor="w")
         self.names_var = tk.StringVar()
         ttk.Label(top, textvariable=self.names_var).pack(anchor="w")
+        self.houses_var = tk.StringVar()
+        self.houses_label = ttk.Label(top, textvariable=self.houses_var, wraplength=1200)
+        self.houses_label.pack(anchor="w")
         self.status_var = tk.StringVar(value="Starting...")
         self.last_var = tk.StringVar(value="Last data refresh: none yet")
         ttk.Label(top, textvariable=self.last_var, font=("Segoe UI", 11, "bold")).pack(anchor="w")
@@ -719,6 +722,24 @@ class Dashboard:
             text += f"  ·  {unknown:,} unknown to Blizzard (retried weekly)"
         self.names_var.set(text)
 
+    def refresh_house_status(self) -> None:
+        known, change = self.data.house_status()
+        if not known:
+            self.houses_var.set("")
+            return
+        text = (f"Auction houses  ·  {known} listed by the API at the last download"
+                " (the list is read again at every download)")
+        recent = change and change.get("at", 0) > time.time() - 7 * 86400
+        if recent:
+            parts = []
+            if change.get("new"):
+                parts.append("NEW: " + "; ".join(change["new"]))
+            if change.get("missing"):
+                parts.append("no longer listed: " + "; ".join(change["missing"]))
+            text += f"  ·  change on {_time(change['at'])}: " + "  ·  ".join(parts)
+        self.houses_var.set(text)
+        self.houses_label.configure(foreground="#9c5700" if recent else "")
+
     def _tick(self) -> None:
         self.refresh_api_usage()  # the hour and 24 h windows move on their own
         self.root.after(60_000, self._tick)
@@ -726,6 +747,7 @@ class Dashboard:
     def refresh(self) -> None:
         self.refresh_api_usage()
         self.refresh_name_status()
+        self.refresh_house_status()
         self._snapshots = self.data.snapshots()
         data_time, auctions, value = self.data.latest_totals()
         if data_time:

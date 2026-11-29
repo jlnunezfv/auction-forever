@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 REGIONS = ("us", "eu", "kr", "tw")
-RULESET_TYPES = ("pve", "pvp", "rp", "rp_pvp")
+RULESET_TYPES = ("pve", "pvp", "rp", "rp_pvp", "other")
 FACTIONS = ("alliance", "horde", "neutral")
 
 
@@ -36,9 +36,11 @@ class Config:
     # How many auction houses to download at the same time (1-6). Each one
     # being downloaded can use a few hundred MB of memory.
     parallel_downloads: int = 3
-    # Which kinds of servers (rulesets) to download.
+    # Which kinds of servers (rulesets) to download. "other" is any new kind
+    # of ruleset Blizzard adds later that is none of the four known ones.
     rulesets: dict = field(
-        default_factory=lambda: {"pve": True, "pvp": True, "rp": False, "rp_pvp": False}
+        default_factory=lambda: {"pve": True, "pvp": True, "rp": False, "rp_pvp": False,
+                                 "other": True}
     )
     # Which auction houses to download.
     factions: dict = field(

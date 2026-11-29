@@ -74,8 +74,11 @@ def test_run_once_filters_and_saves(tmp_path):
 
     assert result.errors == []
     assert result.houses_saved == 2  # alliance + neutral, deduplicated across rulesets
-    # Only pve and pvp are enabled by default, so rp rulesets are never queried.
-    assert "/data/wow/ruleset/3/auctions/" not in client.calls
+    # Every ruleset's house list is read (to notice new houses), but houses are
+    # only downloaded through the enabled rulesets (pve and pvp by default).
+    assert "/data/wow/ruleset/3/auctions/" in client.calls
+    assert not [c for c in client.calls if c.startswith(("/data/wow/ruleset/3/auctions/1",
+                                                         "/data/wow/ruleset/15/auctions/1"))]
 
     snaps = list((tmp_path / "snapshots" / "eu").rglob("*.json.gz"))
     assert len(snaps) == 2
@@ -282,3 +285,42 @@ def test_progress_marks_unfinished_houses_cancelled():
     assert [h.stage for h in run.houses] == [P.SAVED, P.FAILED]
     assert run.houses[0].bytes == 1000 and run.houses[0].auctions == 5
     assert run.houses[1].error == "boom"
+
+
+def test_new_and_removed_houses_are_noticed(tmp_path):
+    import test_downloader as T
+    from auction_forever.dashboard_data import DashboardData
+
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
+    downloader = Downloader(cfg, client=FakeClient())
+    first = downloader.run_once()
+    assert first.new_houses == [] and first.houses_listed == len(T.HOUSES)
+
+    # Blizzard adds a house (with no data published yet) and removes one.
+    old = list(T.HOUSES)
+    try:
+        T.HOUSES[:] = [h for h in old if h["id"] != 112] + [
+            {"id": 120, "name": "Horde Auction House"}]
+        client = FakeClient()
+        orig_get = client.get
+
+        def get(path, *args, **kwargs):
+            if path.endswith("/auctions/120"):
+                raise ApiError("not found", 404)
+            return orig_get(path, *args, **kwargs)
+
+        client.get = get
+        result = Downloader(cfg, client=client).run_once()
+    finally:
+        T.HOUSES[:] = old
+    assert not result.aborted
+    assert result.new_houses == ["120 Horde Auction House (pvp, pve, rp, rp_pvp)"]
+    assert result.missing_houses == ["112 Blackwater Auction House"]
+    assert result.houses_unavailable == ["120 Horde Auction House"]
+    assert "NEW auction house(s) found" in result.summary()
+    known, change = DashboardData(tmp_path / "history.db").house_status()
+    assert known == len(old) and change["new"] == result.new_houses
+
+
+def test_unknown_ruleset_counts_as_other():
+    assert classify_ruleset(99, "Hardcore") == "other"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from contextlib import nullcontext
@@ -46,7 +47,8 @@ def classify_ruleset(ruleset_id: int, name: str) -> str:
         return "pvp"
     if "normal" in text or "pve" in text:
         return "pve"
-    return KNOWN_RULESET_IDS.get(ruleset_id, "pve")
+    # A kind of ruleset added after this app was written: "other".
+    return KNOWN_RULESET_IDS.get(ruleset_id, "other")
 
 
 def classify_house(name: str) -> str:
@@ -95,15 +97,28 @@ class RunResult:
     houses_empty: int = 0
     aborted: bool = False
     errors: list[str] = field(default_factory=list)
+    houses_listed: int = 0      # houses the API lists, before the settings filter
+    houses_selected: int = 0    # houses downloaded because of the settings
+    new_houses: list[str] = field(default_factory=list)      # appeared since last run
+    missing_houses: list[str] = field(default_factory=list)  # no longer listed
+    houses_unavailable: list[str] = field(default_factory=list)  # listed, 404, never had data
 
     def summary(self) -> str:
         if self.aborted:
             text = self.errors[-1] if self.errors else "Download incomplete, nothing was saved"
             return f"{text} ({self.requests:,} API requests). Will retry at the next download."
-        text = (f"{self.houses_saved} house(s) with new data, "
+        text = ""
+        if self.new_houses:
+            text += f"NEW auction house(s) found: {'; '.join(self.new_houses)}. "
+        if self.missing_houses:
+            text += f"No longer listed by the API: {'; '.join(self.missing_houses)}. "
+        text += (f"{self.houses_saved} of {self.houses_selected} house(s) with new data, "
                 f"{self.houses_unchanged} without new data yet, {self.auctions:,} auctions")
         if self.houses_empty:
             text += f", {self.houses_empty} empty house(s) skipped"
+        if self.houses_unavailable:
+            text += (f", {len(self.houses_unavailable)} listed house(s) without data yet"
+                     f" ({'; '.join(self.houses_unavailable)})")
         if self.errors:
             text += f", {len(self.errors)} error(s)"
         text += f", {self.requests:,} API requests"
@@ -125,6 +140,7 @@ class Downloader:
             # Requests made before a restart still count for the hourly limit.
             self.limiter.preload(self.history.api_request_times(time.time() - 3600))
         self._run_requests = 0
+        self.catalog: dict[int, House] = {}
         self.progress = P.DownloadProgress(
             request_counter=lambda: self.limiter.total if self.limiter else 0)
 
@@ -149,25 +165,74 @@ class Downloader:
 
     # -- discovery ----------------------------------------------------------
     def find_houses(self) -> list[House]:
+        """The houses to download, asked to the API at every run.
+
+        Nothing is hard-coded: every ruleset in the index is listed and the
+        houses of each are read, so houses Blizzard adds are picked up at the
+        next download. `self.catalog` keeps every house the API listed (also
+        those the settings leave out), to spot new and removed houses.
+        """
         index, _ = self.client.get("/data/wow/ruleset/index")
         rulesets = _entries(index, "rulesets", "results", "items")
         houses: dict[int, House] = {}
+        catalog: dict[int, House] = {}
         for rs in rulesets:
             rs_type = classify_ruleset(int(rs["id"]), _name(rs.get("name")))
-            if not self.cfg.rulesets.get(rs_type):
-                continue
             # The trailing slash is required by the API.
             house_index, _ = self.client.get(f"/data/wow/ruleset/{rs['id']}/auctions/")
             for h in _entries(house_index, "auctions", "houses", "auction_houses"):
                 name = _name(h.get("name"))
                 faction = classify_house(name)
-                if not self.cfg.factions.get(faction):
-                    continue
-                house = houses.setdefault(int(h["id"]), House(int(h["id"]), name, faction,
-                                                              int(rs["id"])))
-                if rs_type not in house.rulesets:
-                    house.rulesets.append(rs_type)
+                for target, wanted in ((catalog, True),
+                                       (houses, bool(self.cfg.rulesets.get(rs_type))
+                                        and bool(self.cfg.factions.get(faction)))):
+                    if not wanted:
+                        continue
+                    house = target.setdefault(int(h["id"]), House(int(h["id"]), name, faction,
+                                                                  int(rs["id"])))
+                    if rs_type not in house.rulesets:
+                        house.rulesets.append(rs_type)
+        self.catalog = catalog
         return sorted(houses.values(), key=lambda h: h.id)
+
+    def _not_open_yet(self, house: House, error: Exception) -> bool:
+        """A 404 for a house that never had auctions stored."""
+        if getattr(error, "status", None) != 404:
+            return False
+        if self.history is None:
+            return True
+        return not self.history.last_auction_count(self.cfg.region, house.id)
+
+    def _check_house_list(self, houses: list[House], result: RunResult, now: datetime) -> None:
+        """Compare the houses the API lists now with the last run's list."""
+        catalog = getattr(self, "catalog", {}) or {h.id: h for h in houses}
+        result.houses_listed = len(catalog)
+        result.houses_selected = len(houses)
+        if not self.history:
+            return
+        known_text = self.history.get_meta(f"known_houses_{self.cfg.region}")
+        known = {int(k): v for k, v in json.loads(known_text).items()} if known_text else None
+
+        def label(h: House, selected: bool) -> str:
+            text = f"{h.id} {h.name} ({', '.join(h.rulesets)})"
+            return text if selected else text + " - not downloaded, see your settings"
+
+        selected = {h.id for h in houses}
+        if known is not None:
+            result.new_houses = [label(h, h.id in selected)
+                                 for i, h in sorted(catalog.items()) if i not in known]
+            result.missing_houses = [f"{i} {known[i]}" for i in sorted(known)
+                                     if i not in catalog]
+        for text in result.new_houses:
+            log.warning("New auction house listed by the API: %s", text)
+        for text in result.missing_houses:
+            log.warning("Auction house no longer listed by the API: %s", text)
+        self.history.set_meta(f"known_houses_{self.cfg.region}",
+                              json.dumps({str(i): h.name for i, h in sorted(catalog.items())}))
+        if result.new_houses or result.missing_houses:
+            changes = {"at": int(now.timestamp()), "new": result.new_houses,
+                       "missing": result.missing_houses}
+            self.history.set_meta(f"house_changes_{self.cfg.region}", json.dumps(changes))
 
     # -- download -----------------------------------------------------------
     def _resolve_list(self, value, *keys) -> list[dict]:
@@ -258,6 +323,7 @@ class Downloader:
         result = RunResult(started=now.isoformat(timespec="seconds"))
         self._save_request_counts()  # anything left from before belongs to no run
         self._run_requests = 0
+        self.catalog: dict[int, House] = {}
         self.progress.start_run(int(self.cfg.parallel_downloads or 1))
         try:
             return self._run(now, result)
@@ -275,6 +341,13 @@ class Downloader:
         saved (no partial scans); the next scheduled download tries again.
         """
         houses = self.find_houses()
+        if not getattr(self, "catalog", None) and not houses:
+            # Never true for the real API: treat it as an API problem.
+            result.aborted = True
+            result.errors.append("Download incomplete, nothing was saved: the API listed"
+                                 " no auction houses at all")
+            return result
+        self._check_house_list(houses, result, now)
         if not houses:
             result.errors.append("No auction houses matched your ruleset/faction settings.")
             return result
@@ -368,6 +441,15 @@ class Downloader:
             for _ in houses:
                 house, data, error = results.get()
                 try:
+                    if error is not None and self._not_open_yet(house, error):
+                        # Listed but its auctions are not published (yet): a
+                        # house that never had data does not block the others.
+                        log.warning("House %s (%s) is listed but has no auction data yet: %s",
+                                    house.id, house.name, error)
+                        result.houses_unavailable.append(f"{house.id} {house.name}")
+                        self.progress.update(house.id, stage=P.EMPTY,
+                                             error="listed, but no auction data yet (404)")
+                        continue
                     if error is not None:
                         self.progress.update(house.id, stage=P.FAILED, error=str(error))
                         raise DownloadIncomplete(

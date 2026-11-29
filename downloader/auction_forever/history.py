@@ -643,6 +643,14 @@ class HistoryDB:
                 "INSERT INTO api_requests VALUES (?, ?) ON CONFLICT(minute)"
                 " DO UPDATE SET count = count + excluded.count", per_minute.items())
 
+    def get_meta(self, key: str) -> str | None:
+        row = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
+
     def set_last_run_requests(self, count: int, when: datetime) -> None:
         with self.conn:
             self.conn.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", [

@@ -115,6 +115,27 @@ class DashboardData:
         at = meta.get("last_run_at")
         return ApiUsage(int(last) if last else None, int(at) if at else None, hour, day)
 
+    def house_status(self) -> tuple[int, dict | None]:
+        """(houses the API listed at the last download, the last change or None).
+
+        The change is {"at": unix time, "new": [...], "missing": [...]}.
+        """
+        conn = self._connect()
+        if conn is None:
+            return 0, None
+        try:
+            meta = dict(conn.execute(
+                "SELECT key, value FROM meta WHERE key LIKE 'known_houses_%'"
+                " OR key LIKE 'house_changes_%'"))
+        except sqlite3.OperationalError:
+            return 0, None
+        finally:
+            conn.close()
+        known = sum(len(json.loads(v)) for k, v in meta.items() if k.startswith("known_"))
+        changes = [json.loads(v) for k, v in meta.items() if k.startswith("house_changes_")]
+        latest = max(changes, key=lambda c: c.get("at", 0)) if changes else None
+        return known, latest
+
     def snapshots(self, limit: int = 1000) -> list[Snapshot]:
         conn = self._connect()
         if conn is None:
