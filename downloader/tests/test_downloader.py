@@ -96,3 +96,13 @@ def test_lua_escapes_names():
     when = datetime(2026, 11, 29, tzinfo=timezone.utc)
     lua = to_lua("eu", {1: {"name": 'A "q"', "faction": "neutral", "items": {}}}, when)
     assert 'name = "A \\"q\\"",' in lua
+
+
+def test_restart_remembers_last_download(tmp_path):
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
+    first = Downloader(cfg, client=FakeClient())
+    assert first.run_once().houses_saved == 3
+    first.close()
+    # A new app start reads Last-Modified from history.db and skips old data.
+    again = Downloader(cfg, client=FakeClient()).run_once()
+    assert (again.houses_saved, again.houses_unchanged) == (0, 3)

@@ -75,6 +75,8 @@ of the last download. Tip: to start it with Windows, press `Win + R`, type
 | `factions` | `alliance`, `horde`, `neutral`: `true` to download | all |
 | `data_dir` | Where data is saved | `data` (next to the .exe) |
 | `keep_snapshots_days` | Delete raw snapshots older than this (0 = never) | `3` |
+| `history_enabled` | Keep price and sales history in `data/history.db` | `true` |
+| `keep_auction_days` | Delete single ended auctions from the history after this many days (summaries are kept forever, 0 = never) | `30` |
 | `addon_export_path` | Optional extra path for the Lua file (for the future addon) | empty |
 
 Note: the community reports that all rulesets of a region share the same
@@ -88,6 +90,7 @@ data/
   snapshots/eu/2026-11-29/1145_house_110.json.gz   full raw data, one file per house per run
   latest/eu_prices.json                            per item: lowest price, total quantity, auction count
   latest/AuctionForeverData.lua                    the same summary as a Lua table for the addon
+  history.db                                       price and sales history (SQLite database)
 ```
 
 Prices are in copper (1 gold = 10000 copper). The Lua file looks like:
@@ -112,6 +115,66 @@ WoW addons cannot read files from your disk while the game runs; they can
 only load `.lua` files inside their own addon folder when you log in or
 `/reload`. That is why the app writes this Lua file. Later the addon can ship
 an empty `Data.lua`, and `addon_export_path` will point at it.
+
+## Price and sales history (`history.db`)
+
+Every time Blizzard publishes new data for a house (about once an hour), the
+app adds it to `data/history.db`, a SQLite database (a single file, no server
+to install). To look inside, install
+[DB Browser for SQLite](https://sqlitebrowser.org), open the file and use the
+"Browse Data" or "Execute SQL" tabs. Times are in UTC; prices are copper per
+unit.
+
+**Tables**
+
+| Table | One row per | Contains |
+| --- | --- | --- |
+| `snapshots` | house per data refresh | time of the data, number of auctions |
+| `item_snapshots` | item per snapshot | lowest price, median price, quantity listed, number of auctions |
+| `auctions` | single auction | item, unit price, quantity, first/last seen, how it ended |
+| `sales_hourly` | item per house per hour | estimated units sold, their value, and units that expired |
+
+**How sales are estimated.** The API does not report sales, so the app
+compares each snapshot with the previous one:
+
+- A commodity auction whose quantity went down: the difference was bought.
+- An auction that disappeared: the app looks at how much time it had left.
+  If it could not have expired yet (for example it said 2-12 h left an hour
+  ago), it counts as **sold**. If its time had run out, it counts as
+  **expired**. Otherwise it counts as **unknown**.
+- Cancelled auctions look exactly like sales, so `sold` is an upper estimate.
+- The very first snapshot of a house produces no sales (nothing to compare
+  with). If the PC was off for hours, most vanished auctions become `unknown`
+  instead of fake sales.
+
+**Ready-made views** (use them like tables):
+
+| View | What |
+| --- | --- |
+| `v_item_prices` | price and quantity per item per snapshot (intraday) |
+| `v_item_prices_daily` / `_weekly` / `_monthly` | lowest, average lowest and average median price, average quantity listed |
+| `v_sales_hourly` / `_daily` / `_weekly` / `_monthly` | estimated units sold, value, unknown, expired |
+| `v_sales_by_hour_of_day` | units sold per hour of the day (0-23 UTC), to see when items sell |
+
+Example queries (item 2589 is Linen Cloth):
+
+```sql
+-- Price during the last 7 days, every snapshot
+SELECT taken_at_utc, faction, min_price, median_price, quantity
+FROM v_item_prices
+WHERE item_id = 2589 AND taken_at_utc >= datetime('now', '-7 days')
+ORDER BY taken_at_utc;
+
+-- Best sellers yesterday
+SELECT item_id, SUM(sold) AS units, SUM(sold_value) / 10000 AS gold
+FROM v_sales_daily
+WHERE day = date('now', '-1 day')
+GROUP BY item_id ORDER BY units DESC LIMIT 20;
+```
+
+Expect the database to grow by very roughly 50-150 MB per week, depending on
+how many houses you download. The future addon will not read this database
+(addons cannot); it keeps using the Lua file.
 
 ## Console mode (for testing)
 

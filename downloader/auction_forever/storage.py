@@ -5,6 +5,7 @@ Layout inside the data folder:
   snapshots/<region>/<YYYY-MM-DD>/<HHMM>_house_<id>.json.gz   raw API data (gzip JSON)
   latest/<region>_prices.json                                 per-item summary, all houses
   latest/AuctionForeverData.lua                               same summary as a Lua table
+  history.db                                                  price/sales history (see history.py)
 
 The Lua file is what a WoW addon can load: WoW addons cannot read arbitrary
 files, but they can include a .lua file shipped inside their own folder.
@@ -18,21 +19,7 @@ import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 
-
-def _price(auction: dict) -> int | None:
-    """Price per single item in copper (buyout split by quantity)."""
-    if auction.get("unit_price"):
-        return int(auction["unit_price"])
-    if auction.get("buyout"):
-        return int(auction["buyout"]) // max(int(auction.get("quantity") or 1), 1)
-    return None
-
-
-def _item_id(auction: dict) -> int | None:
-    item = auction.get("item")
-    if isinstance(item, dict) and "id" in item:
-        return int(item["id"])
-    return None
+from .history import item_id_of as _item_id, unit_price as _price
 
 
 def save_snapshot(data_dir: Path, region: str, house, auctions: list, commodities: list,

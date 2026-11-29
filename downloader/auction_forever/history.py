@@ -1,0 +1,350 @@
+"""Price and sales history in a local SQLite database (data/history.db).
+
+Every time Blizzard publishes new data for an auction house (about once an
+hour) one "snapshot" is recorded:
+
+* item_snapshots: per item, what was listed at that moment (lowest price,
+  median price, quantity, number of auctions). This is the price history and
+  "how many are on the AH" history, at intraday resolution.
+* auctions: every individual auction, with when it was first and last seen.
+  When an auction disappears before its time ran out, it was most likely
+  bought (it can also have been cancelled; the API cannot tell them apart).
+  When a commodity auction shrinks in quantity, the difference was bought.
+* sales_hourly: estimated units sold per item per hour, filled from the above.
+
+Views (v_*) roll this up per day, week and month. Open the file with
+"DB Browser for SQLite" (https://sqlitebrowser.org) to explore it.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+
+# Remaining time (min, max) in hours for each time_left value of the API.
+TIME_LEFT_HOURS = {
+    "SHORT": (0, 0.5),
+    "MEDIUM": (0.5, 2),
+    "LONG": (2, 12),
+    "VERY_LONG": (12, 48),
+}
+
+
+def guess_outcome(time_left: str | None, gap_hours: float) -> str:
+    """What a disappeared auction most likely means.
+
+    `time_left` is what the API showed the last time we saw the auction and
+    `gap_hours` the time between that snapshot and this one.
+      - it had more time left than the gap  -> it could not have expired: sold
+      - it had less time left than the gap  -> it most likely expired
+      - otherwise                           -> unknown
+    With hourly snapshots: SHORT = expired, MEDIUM = unknown, LONG and
+    VERY_LONG = sold. After a long pause (PC off) most become unknown, so the
+    pause does not show up as a fake burst of sales.
+    """
+    low, high = TIME_LEFT_HOURS.get(time_left or "", (0, 48))
+    if gap_hours <= low:
+        return "sold"
+    if gap_hours >= high:
+        return "expired"
+    return "unknown"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+
+CREATE TABLE IF NOT EXISTS houses (
+    region   TEXT    NOT NULL,
+    house_id INTEGER NOT NULL,
+    name     TEXT,
+    faction  TEXT,
+    PRIMARY KEY (region, house_id)
+);
+
+-- One row per new data set published by Blizzard for a house.
+CREATE TABLE IF NOT EXISTS snapshots (
+    id            INTEGER PRIMARY KEY,
+    region        TEXT    NOT NULL,
+    house_id      INTEGER NOT NULL,
+    taken_at      INTEGER NOT NULL,  -- unix time (UTC) of the data
+    last_modified TEXT,              -- API Last-Modified header
+    auctions      INTEGER NOT NULL,
+    UNIQUE (region, house_id, taken_at)
+);
+CREATE INDEX IF NOT EXISTS ix_snapshots_house ON snapshots (region, house_id, taken_at);
+
+-- What was listed per item in each snapshot. Prices are copper per unit.
+CREATE TABLE IF NOT EXISTS item_snapshots (
+    snapshot_id  INTEGER NOT NULL REFERENCES snapshots(id),
+    item_id      INTEGER NOT NULL,
+    min_price    INTEGER,
+    median_price INTEGER,  -- quantity-weighted median of buyout prices
+    quantity     INTEGER NOT NULL,
+    auctions     INTEGER NOT NULL,
+    PRIMARY KEY (snapshot_id, item_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_item_snapshots_item ON item_snapshots (item_id, snapshot_id);
+
+-- Individual auctions, used to estimate sales.
+CREATE TABLE IF NOT EXISTS auctions (
+    region         TEXT    NOT NULL,
+    house_id       INTEGER NOT NULL,
+    auction_id     INTEGER NOT NULL,
+    item_id        INTEGER NOT NULL,
+    unit_price     INTEGER,
+    start_quantity INTEGER NOT NULL,
+    quantity       INTEGER NOT NULL,       -- quantity left the last time seen
+    sold_quantity  INTEGER NOT NULL DEFAULT 0,
+    time_left      TEXT,
+    first_seen     INTEGER NOT NULL,
+    last_seen      INTEGER NOT NULL,
+    ended_at       INTEGER,                -- NULL while still listed
+    outcome        TEXT,                   -- sold / expired / unknown
+    PRIMARY KEY (region, house_id, auction_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_auctions_active ON auctions (region, house_id, ended_at);
+
+-- Estimated sales per item per hour.
+CREATE TABLE IF NOT EXISTS sales_hourly (
+    region    TEXT    NOT NULL,
+    house_id  INTEGER NOT NULL,
+    item_id   INTEGER NOT NULL,
+    hour      INTEGER NOT NULL,  -- unix time of the start of the hour (UTC)
+    sold      INTEGER NOT NULL DEFAULT 0,  -- units, likely bought
+    sold_value INTEGER NOT NULL DEFAULT 0, -- copper, for units with a known price
+    unknown   INTEGER NOT NULL DEFAULT 0,  -- units that vanished near expiry
+    expired   INTEGER NOT NULL DEFAULT 0,  -- units that most likely expired
+    PRIMARY KEY (region, house_id, item_id, hour)
+) WITHOUT ROWID;
+
+-- ---------------------------------------------------------------- views
+-- Prices and listings with readable times.
+CREATE VIEW IF NOT EXISTS v_item_prices AS
+SELECT s.region, s.house_id, h.faction, i.item_id,
+       datetime(s.taken_at, 'unixepoch') AS taken_at_utc,
+       i.min_price, i.median_price, i.quantity, i.auctions
+FROM item_snapshots i
+JOIN snapshots s ON s.id = i.snapshot_id
+LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id;
+
+CREATE VIEW IF NOT EXISTS v_item_prices_daily AS
+SELECT region, house_id, faction, item_id, date(taken_at_utc) AS day,
+       MIN(min_price) AS lowest_price, MAX(min_price) AS highest_min_price,
+       CAST(AVG(min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(quantity) AS INTEGER) AS avg_quantity_listed,
+       MAX(quantity) AS max_quantity_listed, COUNT(*) AS snapshots
+FROM v_item_prices GROUP BY region, house_id, item_id, day;
+
+CREATE VIEW IF NOT EXISTS v_item_prices_weekly AS
+SELECT region, house_id, faction, item_id, strftime('%Y-W%W', day) AS week,
+       MIN(lowest_price) AS lowest_price, CAST(AVG(avg_min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(avg_median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(avg_quantity_listed) AS INTEGER) AS avg_quantity_listed
+FROM v_item_prices_daily GROUP BY region, house_id, item_id, week;
+
+CREATE VIEW IF NOT EXISTS v_item_prices_monthly AS
+SELECT region, house_id, faction, item_id, strftime('%Y-%m', day) AS month,
+       MIN(lowest_price) AS lowest_price, CAST(AVG(avg_min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(avg_median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(avg_quantity_listed) AS INTEGER) AS avg_quantity_listed
+FROM v_item_prices_daily GROUP BY region, house_id, item_id, month;
+
+CREATE VIEW IF NOT EXISTS v_sales_hourly AS
+SELECT region, house_id, item_id, datetime(hour, 'unixepoch') AS hour_utc,
+       sold, sold_value, unknown, expired
+FROM sales_hourly;
+
+CREATE VIEW IF NOT EXISTS v_sales_daily AS
+SELECT region, house_id, item_id, date(hour, 'unixepoch') AS day,
+       SUM(sold) AS sold, SUM(sold_value) AS sold_value,
+       SUM(unknown) AS unknown, SUM(expired) AS expired
+FROM sales_hourly GROUP BY region, house_id, item_id, day;
+
+CREATE VIEW IF NOT EXISTS v_sales_weekly AS
+SELECT region, house_id, item_id, strftime('%Y-W%W', day) AS week,
+       SUM(sold) AS sold, SUM(sold_value) AS sold_value,
+       SUM(unknown) AS unknown, SUM(expired) AS expired
+FROM v_sales_daily GROUP BY region, house_id, item_id, week;
+
+CREATE VIEW IF NOT EXISTS v_sales_monthly AS
+SELECT region, house_id, item_id, strftime('%Y-%m', day) AS month,
+       SUM(sold) AS sold, SUM(sold_value) AS sold_value,
+       SUM(unknown) AS unknown, SUM(expired) AS expired
+FROM v_sales_daily GROUP BY region, house_id, item_id, month;
+
+-- Sales by hour of the day (0-23 UTC), to see when things sell.
+CREATE VIEW IF NOT EXISTS v_sales_by_hour_of_day AS
+SELECT region, house_id, item_id, CAST(strftime('%H', hour, 'unixepoch') AS INTEGER) AS hour_of_day,
+       SUM(sold) AS sold, COUNT(DISTINCT date(hour, 'unixepoch')) AS days
+FROM sales_hourly GROUP BY region, house_id, item_id, hour_of_day;
+"""
+
+
+def unit_price(auction: dict) -> int | None:
+    """Price per single item in copper (buyout split by quantity)."""
+    if auction.get("unit_price"):
+        return int(auction["unit_price"])
+    if auction.get("buyout"):
+        return int(auction["buyout"]) // max(int(auction.get("quantity") or 1), 1)
+    return None
+
+
+def item_id_of(auction: dict) -> int | None:
+    item = auction.get("item")
+    if isinstance(item, dict) and "id" in item:
+        return int(item["id"])
+    return None
+
+
+def _weighted_median(prices: list[tuple[int, int]]) -> int | None:
+    """prices: list of (price, quantity)."""
+    if not prices:
+        return None
+    prices.sort()
+    half = sum(q for _, q in prices) / 2
+    running = 0
+    for price, qty in prices:
+        running += qty
+        if running >= half:
+            return price
+    return prices[-1][0]
+
+
+class HistoryDB:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=NORMAL")
+        self.conn.executescript(SCHEMA)
+        self.conn.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)",
+                          (str(SCHEMA_VERSION),))
+        self.conn.commit()
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def last_modified(self, region: str, house_id: int) -> str | None:
+        row = self.conn.execute(
+            "SELECT last_modified FROM snapshots WHERE region=? AND house_id=? "
+            "ORDER BY taken_at DESC LIMIT 1", (region, house_id)).fetchone()
+        return row[0] if row else None
+
+    def has_snapshot(self, region: str, house_id: int, taken_at: int) -> bool:
+        return self.conn.execute(
+            "SELECT 1 FROM snapshots WHERE region=? AND house_id=? AND taken_at=?",
+            (region, house_id, taken_at)).fetchone() is not None
+
+    def record(self, region: str, house, auctions: list, taken_at: datetime,
+               last_modified: str | None = None) -> bool:
+        """Store one snapshot. Returns False if this exact snapshot was already stored."""
+        ts = int(taken_at.timestamp())
+        if self.has_snapshot(region, house.id, ts):
+            return False
+        hour = ts - ts % 3600
+        row = self.conn.execute(
+            "SELECT MAX(taken_at) FROM snapshots WHERE region=? AND house_id=?",
+            (region, house.id)).fetchone()
+        gap_hours = (ts - row[0]) / 3600 if row and row[0] else 0.0
+        with self.conn:  # one transaction
+            c = self.conn
+            c.execute("INSERT INTO houses VALUES (?,?,?,?) ON CONFLICT(region, house_id) "
+                      "DO UPDATE SET name=excluded.name, faction=excluded.faction",
+                      (region, house.id, house.name, house.faction))
+            cur = c.execute("INSERT INTO snapshots (region, house_id, taken_at, last_modified,"
+                            " auctions) VALUES (?,?,?,?,?)",
+                            (region, house.id, ts, last_modified, len(auctions)))
+            snapshot_id = cur.lastrowid
+
+            # 1. Per item listing summary.
+            per_item: dict[int, dict] = {}
+            current: dict[int, tuple] = {}
+            for a in auctions:
+                item_id = item_id_of(a)
+                if item_id is None or "id" not in a:
+                    continue
+                qty = int(a.get("quantity") or 1)
+                price = unit_price(a)
+                e = per_item.setdefault(item_id, {"prices": [], "qty": 0, "n": 0})
+                e["qty"] += qty
+                e["n"] += 1
+                if price is not None:
+                    e["prices"].append((price, qty))
+                current[int(a["id"])] = (item_id, price, qty, a.get("time_left"))
+            c.executemany(
+                "INSERT INTO item_snapshots VALUES (?,?,?,?,?,?)",
+                [(snapshot_id, item_id,
+                  min((p for p, _ in e["prices"]), default=None),
+                  _weighted_median(e["prices"]), e["qty"], e["n"])
+                 for item_id, e in per_item.items()])
+
+            # 2. Compare with the auctions that were listed last time.
+            previous = {row[0]: row[1:] for row in c.execute(
+                "SELECT auction_id, item_id, unit_price, quantity, time_left FROM auctions "
+                "WHERE region=? AND house_id=? AND ended_at IS NULL", (region, house.id))}
+            sales: dict[int, list[int]] = {}  # item_id -> [sold, sold_value, unknown, expired]
+
+            def add(item_id, kind, qty, price):
+                s = sales.setdefault(item_id, [0, 0, 0, 0])
+                if kind == "sold":
+                    s[0] += qty
+                    s[1] += qty * (price or 0)
+                elif kind == "unknown":
+                    s[2] += qty
+                else:
+                    s[3] += qty
+
+            ended = []
+            for auction_id, (item_id, price, qty, time_left) in previous.items():
+                if auction_id in current:
+                    continue
+                outcome = guess_outcome(time_left, gap_hours)
+                add(item_id, outcome, qty, price)
+                ended.append((ts, outcome, qty if outcome == "sold" else 0,
+                              region, house.id, auction_id))
+            c.executemany(
+                "UPDATE auctions SET ended_at=?, outcome=?, sold_quantity=sold_quantity+? "
+                "WHERE region=? AND house_id=? AND auction_id=?", ended)
+
+            upserts = []
+            for auction_id, (item_id, price, qty, time_left) in current.items():
+                old = previous.get(auction_id)
+                if old is not None and qty < old[2]:
+                    add(item_id, "sold", old[2] - qty, price)  # partial purchase
+                upserts.append((region, house.id, auction_id, item_id, price, qty, qty,
+                                time_left, ts, ts))
+            c.executemany(
+                "INSERT INTO auctions (region, house_id, auction_id, item_id, unit_price,"
+                " start_quantity, quantity, time_left, first_seen, last_seen)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(region, house_id, auction_id) DO UPDATE SET"
+                " sold_quantity = sold_quantity + MAX(quantity - excluded.quantity, 0),"
+                " quantity = excluded.quantity, time_left = excluded.time_left,"
+                " last_seen = excluded.last_seen", upserts)
+
+            # 3. Hourly sales totals. Sales are counted in the hour of the
+            # snapshot that noticed them. The first snapshot of a house has no
+            # "previous" to compare with, so it never produces sales.
+            c.executemany(
+                "INSERT INTO sales_hourly VALUES (?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(region, house_id, item_id, hour) DO UPDATE SET"
+                " sold=sold+excluded.sold, sold_value=sold_value+excluded.sold_value,"
+                " unknown=unknown+excluded.unknown, expired=expired+excluded.expired",
+                [(region, house.id, item_id, hour, *s) for item_id, s in sales.items()])
+        return True
+
+    def prune_auctions(self, keep_days: int, now: datetime) -> None:
+        """Delete individual ended auctions older than keep_days.
+
+        The summaries (item_snapshots, sales_hourly) are kept forever.
+        """
+        if keep_days <= 0:
+            return
+        cutoff = int(now.timestamp()) - keep_days * 86400
+        with self.conn:
+            self.conn.execute("DELETE FROM auctions WHERE ended_at IS NOT NULL AND ended_at < ?",
+                              (cutoff,))

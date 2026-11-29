@@ -40,6 +40,8 @@ class Scheduler:
         with self._lock:
             self.make_downloader = make_downloader
             self.interval_minutes = interval_minutes
+            if self._downloader is not None:
+                self._downloader.close()
             self._downloader = None
         self._wake.set()
 

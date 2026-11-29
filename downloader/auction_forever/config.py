@@ -43,8 +43,13 @@ class Config:
     )
     # Where to save data. Relative paths are relative to the app folder.
     data_dir: str = "data"
-    # Raw snapshots older than this are deleted. 0 keeps everything.
+    # Raw snapshots (.json.gz) older than this are deleted. 0 keeps everything.
     keep_snapshots_days: int = 3
+    # Price/sales history in data/history.db (SQLite).
+    history_enabled: bool = True
+    # Individual ended auctions in the history database are deleted after this
+    # many days. Price and sales summaries are always kept. 0 keeps everything.
+    keep_auction_days: int = 30
     # Optional: full path of a .lua file to also write the price table to,
     # e.g. ...\World of Warcraft\_forever_\Interface\AddOns\AuctionForeverData\Data.lua
     addon_export_path: str = ""

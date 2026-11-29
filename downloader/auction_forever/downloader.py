@@ -5,10 +5,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 from .api import ApiError, BattleNetClient
 from .config import Config
 from . import storage
+from .history import HistoryDB
 
 log = logging.getLogger(__name__)
 
@@ -92,6 +94,19 @@ class Downloader:
         self.data_dir = cfg.data_path(base_dir)
         # Remembers the Last-Modified header per house so unchanged data is skipped.
         self._last_modified: dict[int, str] = {}
+        self.history = (HistoryDB(self.data_dir / "history.db")
+                        if cfg.history_enabled else None)
+
+    def close(self) -> None:
+        if self.history:
+            self.history.close()
+
+    def _known_last_modified(self, house_id: int) -> str | None:
+        if house_id not in self._last_modified and self.history:
+            value = self.history.last_modified(self.cfg.region, house_id)
+            if value:
+                self._last_modified[house_id] = value
+        return self._last_modified.get(house_id)
 
     # -- discovery ----------------------------------------------------------
     def find_houses(self) -> list[House]:
@@ -125,16 +140,15 @@ class Downloader:
             return _entries(doc or {}, *keys) if doc else []
         return []
 
-    def fetch_house(self, house: House) -> tuple[list, list] | None:
-        """Return (auctions, commodities), or None when unchanged since last run."""
+    def fetch_house(self, house: House) -> tuple[list, list, str | None] | None:
+        """Return (auctions, commodities, last_modified), or None when unchanged."""
         doc, headers = self.client.get(
             f"/data/wow/ruleset/{house.ruleset_id}/auctions/{house.id}",
-            if_modified_since=self._last_modified.get(house.id),
+            if_modified_since=self._known_last_modified(house.id),
         )
         if doc is None:
             return None
-        if headers.get("Last-Modified"):
-            self._last_modified[house.id] = headers["Last-Modified"]
+        last_modified = headers.get("Last-Modified")
         auctions = self._resolve_list(doc.get("auctions"), "auctions")
         commodities_ref = doc.get("commodities")
         if isinstance(commodities_ref, (list, dict)):
@@ -148,7 +162,7 @@ class Downloader:
                 if exc.status != 404:
                     raise
                 commodities = []
-        return auctions, commodities
+        return auctions, commodities, last_modified
 
     def run_once(self) -> RunResult:
         now = datetime.now(timezone.utc)
@@ -169,9 +183,23 @@ class Downloader:
             if data is None:
                 result.houses_unchanged += 1
                 continue
-            auctions, commodities = data
+            auctions, commodities, last_modified = data
+            taken_at = now
+            if last_modified:
+                try:
+                    taken_at = parsedate_to_datetime(last_modified)
+                except (TypeError, ValueError):
+                    pass
+            if self.history and not self.history.record(
+                    self.cfg.region, house, auctions + commodities, taken_at, last_modified):
+                result.houses_unchanged += 1  # already stored (e.g. after a restart)
+                if last_modified:
+                    self._last_modified[house.id] = last_modified
+                continue
+            if last_modified:
+                self._last_modified[house.id] = last_modified
             storage.save_snapshot(self.data_dir, self.cfg.region, house, auctions,
-                                  commodities, now)
+                                  commodities, taken_at)
             exported[house.id] = storage.summarize(house, auctions, commodities)
             result.houses_saved += 1
             result.auctions += len(auctions) + len(commodities)
@@ -179,4 +207,6 @@ class Downloader:
             storage.write_latest(self.data_dir, self.cfg.region, exported, now,
                                  self.cfg.addon_export_path)
         storage.prune_snapshots(self.data_dir, self.cfg.keep_snapshots_days, now)
+        if self.history:
+            self.history.prune_auctions(self.cfg.keep_auction_days, now)
         return result
