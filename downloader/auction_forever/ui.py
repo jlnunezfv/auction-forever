@@ -64,13 +64,100 @@ class SortableTree(ttk.Frame):
             self.tree.heading(k, text=self.titles[k] + arrow)
         self.on_sort(key, self.descending)
 
-    def set_rows(self, rows: list[tuple[str, tuple]]) -> None:
+    def set_rows(self, rows: list[tuple]) -> None:
+        """rows: (iid, values) or (iid, values, tags)."""
         selected = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
-        for iid, values in rows:
-            self.tree.insert("", "end", iid=iid, values=values)
+        for row in rows:
+            iid, values = row[0], row[1]
+            tags = row[2] if len(row) > 2 else ()
+            self.tree.insert("", "end", iid=iid, values=values, tags=tags)
         if selected and self.tree.exists(selected[0]):
             self.tree.selection_set(selected[0])
+
+
+class ItemsWindow:
+    """Separate window: one row per item with its totals."""
+
+    def __init__(self, dashboard: "Dashboard"):
+        self.dashboard = dashboard
+        self.data = dashboard.data
+        self.win = tk.Toplevel(dashboard.root)
+        self.win.title("Auction Forever - Items")
+        self.win.geometry("900x650")
+        self._sort = ("total_value", True)
+
+        bar = ttk.Frame(self.win)
+        bar.pack(fill="x", padx=8, pady=6)
+        self.scope_var = tk.StringVar(value="selected")
+        ttk.Radiobutton(bar, text="Selected scan", value="selected", variable=self.scope_var,
+                        command=self.refresh).pack(side="left")
+        ttk.Radiobutton(bar, text="All houses (latest scan of each)", value="all",
+                        variable=self.scope_var, command=self.refresh).pack(side="left", padx=8)
+        ttk.Label(bar, text="  Item ID:").pack(side="left")
+        self.id_filter = ttk.Entry(bar, width=12)
+        self.id_filter.pack(side="left", padx=(2, 8))
+        ttk.Label(bar, text="Item name:").pack(side="left")
+        self.name_filter = ttk.Entry(bar, width=18)
+        self.name_filter.pack(side="left", padx=(2, 8))
+        for entry in (self.id_filter, self.name_filter):
+            entry.bind("<Return>", lambda _e: self.refresh())
+        ttk.Button(bar, text="Filter", command=self.refresh).pack(side="left")
+        ttk.Button(bar, text="Clear", command=self._clear).pack(side="left", padx=4)
+
+        self.scope_label = tk.StringVar()
+        ttk.Label(self.win, textvariable=self.scope_label).pack(anchor="w", padx=8)
+        self.tree = SortableTree(self.win, [
+            ("item_id", "Item ID", 80, "e"),
+            ("item_name", "Item", 230, "w"),
+            ("auctions", "Auctions", 90, "e"),
+            ("quantity", "Total quantity", 110, "e"),
+            ("total_value", "Total money", 170, "e"),
+            ("min_price", "Lowest unit price", 150, "e"),
+        ], self._sorted, height=20)
+        self.tree.pack(fill="both", expand=True, padx=8, pady=6)
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self.refresh()
+
+    def alive(self) -> bool:
+        return bool(self.win.winfo_exists())
+
+    def close(self) -> None:
+        self.win.destroy()
+        self.dashboard.items_window = None
+
+    def _sorted(self, key: str, descending: bool) -> None:
+        self._sort = (key, descending)
+        self.refresh()
+
+    def _clear(self) -> None:
+        self.id_filter.delete(0, "end")
+        self.name_filter.delete(0, "end")
+        self.refresh()
+
+    def refresh(self) -> None:
+        snap = self.dashboard.selected
+        if self.scope_var.get() == "selected":
+            if snap is None:
+                self.scope_label.set("Select a scan in the main window.")
+                self.tree.set_rows([])
+                return
+            scope = f"{snap.house}, scan of {_time(snap.taken_at)}"
+        else:
+            snap = None
+            scope = "All houses, latest scan of each"
+        key, desc = self._sort
+        rows, total = self.data.items(snap, item_ids=parse_ids(self.id_filter.get()),
+                                      name=self.name_filter.get(), sort=key, descending=desc)
+        self.tree.set_rows([
+            (str(r[0]), (r[0], r[1] or "(name not loaded yet)", _num(r[2]), _num(r[3]),
+                         format_money(r[4]), format_money(r[5])))
+            for r in rows])
+        money = sum(r[4] or 0 for r in rows)
+        shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
+        self.scope_label.set(f"{scope}   ·   {shown} items   ·   "
+                             f"{sum(r[3] or 0 for r in rows):,} units   ·   "
+                             f"{format_money(money)} (shown items)")
 
 
 class Dashboard:
@@ -83,6 +170,7 @@ class Dashboard:
         self._snap_sort: tuple[str, bool] = ("taken_at", True)
         self._auction_sort: tuple[str, bool] = ("auction_id", False)
         self.selected: Snapshot | None = None
+        self.items_window: ItemsWindow | None = None
 
         root.title("Auction Forever")
         root.geometry("1250x760")
@@ -119,8 +207,10 @@ class Dashboard:
         buttons.pack(anchor="w", pady=(4, 0))
         for label, key in (("Download now", "download"), ("Refresh view", "refresh"),
                            ("Open data folder", "data_folder"), ("Edit settings", "settings"),
-                           ("Reload settings", "reload"), ("Clear database...", "clear_db")):
-            cmd = {"refresh": self.refresh, "clear_db": self._confirm_clear}.get(
+                           ("Reload settings", "reload"), ("Items...", "items"),
+                           ("Clear database...", "clear_db")):
+            cmd = {"refresh": self.refresh, "clear_db": self._confirm_clear,
+                   "items": self.open_items}.get(
                 key, self.actions.get(key))
             if cmd:
                 ttk.Button(buttons, text=label, command=cmd).pack(side="left", padx=(0, 6))
@@ -166,6 +256,8 @@ class Dashboard:
         ttk.Button(bar, text="Clear", command=self._clear_filters).pack(side="left", padx=4)
         self.count_var = tk.StringVar()
         ttk.Label(bar, textvariable=self.count_var).pack(side="right")
+        self.compare_var = tk.StringVar()
+        ttk.Label(detail, textvariable=self.compare_var).pack(anchor="w", padx=4)
 
         self.auction_tree = SortableTree(detail, [
             ("auction_id", "Auction ID", 100, "e"),
@@ -180,7 +272,16 @@ class Dashboard:
             ("outcome", "Result", 80, "w"),
         ], self._sort_auctions, height=14)
         self.auction_tree.pack(fill="both", expand=True, padx=4, pady=(0, 4))
+        self.auction_tree.tree.tag_configure("new", background="#c6efce", foreground="#006100")
         panes.add(detail, weight=2)
+
+    def open_items(self) -> None:
+        if self.items_window and self.items_window.alive():
+            self.items_window.win.deiconify()
+            self.items_window.win.lift()
+            self.items_window.refresh()
+        else:
+            self.items_window = ItemsWindow(self)
 
     def _confirm_clear(self) -> None:
         """Ask twice before deleting the history."""
@@ -270,10 +371,21 @@ class Dashboard:
         self.load_auctions()
 
     def load_auctions(self) -> None:
+        if self.items_window and self.items_window.alive():
+            self.items_window.refresh()
         if self.selected is None:
             self.auction_tree.set_rows([])
             self.count_var.set("Select a scan above")
+            self.compare_var.set("")
             return
+        previous = self.data.previous_scan_time(self.selected)
+        if previous:
+            self.compare_var.set(
+                f"New (green) and Disappeared compare this scan ({_time(self.selected.taken_at)})"
+                f" with the previous scan of {self.selected.house} ({_time(previous)}).")
+        else:
+            self.compare_var.set("First scan of this house: there is no earlier scan to compare"
+                                 " with, so every auction counts as new.")
         key, desc = self._auction_sort
         rows, total = self.data.auctions(
             self.selected, self.mode_var.get(),
@@ -281,10 +393,12 @@ class Dashboard:
             item_ids=parse_ids(self.item_filter.get()),
             name=self.name_filter.get(),
             sort=key, descending=desc, limit=ROW_LIMIT)
+        ts = self.selected.taken_at
         self.auction_tree.set_rows([
             (str(r[0]), (r[0], r[1], r[2] or "(name not loaded yet)", _num(r[3]),
                          format_money(r[4]), format_money(r[5]), r[6] or "", _time(r[7]),
-                         _time(r[8]), r[9] or ""))
+                         _time(r[8]), r[9] or ""),
+             ("new",) if r[7] == ts else ())
             for r in rows])
         shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
         self.count_var.set(f"Showing {shown} auctions")

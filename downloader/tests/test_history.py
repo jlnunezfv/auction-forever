@@ -2,7 +2,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from auction_forever.downloader import House
-from auction_forever.history import HistoryDB, guess_outcome
+from auction_forever.history import SCHEMA_VERSION, HistoryDB, guess_outcome
 
 T0 = datetime(2026, 11, 29, 10, 5, tzinfo=timezone.utc)
 HOUSE = House(110, "Alliance Auction House", "alliance", 2)
@@ -103,7 +103,7 @@ def test_upgrade_removes_repeated_snapshots(tmp_path):
     db.close()
     db = HistoryDB(tmp_path / "history.db")
     assert db.conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 2
-    assert db.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "3"
+    assert db.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == str(SCHEMA_VERSION)
 
 
 def test_repeated_download_detected_for_old_snapshots(tmp_path):

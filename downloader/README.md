@@ -74,6 +74,12 @@ the .exe there.
 - **Top:** when the data was last refreshed, how many auctions and their total
   value, the result of the last download, and buttons (Download now, Refresh
   view, Open data folder, Edit settings, Reload settings, Clear database).
+- **Items...** opens a second window with one row per item: item ID, name,
+  number of auctions, total quantity, total money and lowest unit price,
+  either for the selected scan or added up over the latest scan of every
+  house. Filter by item ID or name; click a header to sort.
+
+  ![Items window](docs/items-window.png)
 - **Clear database...** deletes all price, auction and sales history after
   asking twice. Item names and API request counts are kept (looking names up
   again would cost thousands of requests, and the counts protect the hourly
@@ -85,13 +91,17 @@ the .exe there.
 - **Auctions of the selected scan:** choose **All listed**, **New** or
   **Disappeared**. Type one or more auction IDs or item IDs (separated by
   commas), or part of an item name (e.g. `silk` or `cloth linen`), and press
-  **Filter** or Enter. **Result** shows how a disappeared
+  **Filter** or Enter. New auctions are highlighted in green. A line above
+  the list says which earlier scan New and Disappeared are compared with.
+  **Result** shows how a disappeared
   auction most likely ended (sold, expired or unknown).
 - Click any column header to sort by it; click again to reverse. Lists show
   at most 2,000 rows; the counter says how many matched.
 
-**New** and **Disappeared** come from comparing each download of a house with
-the previous download of the same house: new = auction IDs that were not in
+**New** and **Disappeared** come from comparing each scan of a house with the
+previous scan of the same house. Because Blizzard publishes new data about
+once an hour and repeated downloads are not stored, that is the scan of the
+previous hour (unless the PC was off in between): new = auction IDs that were not in
 the previous download; disappeared = auction IDs of the previous download that
 are missing now. The very first download of a house has nothing to compare
 with, so all its auctions show as new. Blizzard publishes new data about once

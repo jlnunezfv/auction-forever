@@ -68,3 +68,19 @@ def test_filter_and_sort_by_name(tmp_path):
     rows, _ = data.auctions(first, "listed", sort="item_name", descending=True)
     assert rows[0][2] == "Silk Cloth"
     assert data.auctions(first, "listed", name="100%")[1] == 0
+
+
+def test_items_list(tmp_path):
+    data = make_db(tmp_path)
+    latest, first = data.snapshots()
+    rows, total = data.items(first)
+    # 2589: 500 + 900 copper, 2 auctions, 2 units; 4306: 50 x 20 copper
+    assert total == 2
+    assert rows[0] == (2589, "Linen Cloth", 2, 2, 1400, 500)
+    assert rows[1] == (4306, "Silk Cloth", 1, 50, 1000, 20)
+    rows, _ = data.items(first, name="silk")
+    assert [r[0] for r in rows] == [4306]
+    rows, _ = data.items(None, sort="quantity", descending=False)  # latest scan of each house
+    assert [(r[0], r[3]) for r in rows] == [(2589, 2), (4306, 30)]
+    assert data.previous_scan_time(latest) == first.taken_at
+    assert data.previous_scan_time(first) is None

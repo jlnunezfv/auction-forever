@@ -23,7 +23,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS item_snapshots (
     median_price INTEGER,  -- quantity-weighted median of buyout prices
     quantity     INTEGER NOT NULL,
     auctions     INTEGER NOT NULL,
+    total_value  INTEGER,  -- copper, unit price x quantity of priced auctions
     PRIMARY KEY (snapshot_id, item_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_item_snapshots_item ON item_snapshots (item_id, snapshot_id);
@@ -267,6 +268,9 @@ class HistoryDB:
                            ("content_hash", "TEXT")):
             if name not in columns:
                 self.conn.execute(f"ALTER TABLE snapshots ADD COLUMN {name} {kind}")
+        item_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_snapshots)")}
+        if "total_value" not in item_columns:
+            self.conn.execute("ALTER TABLE item_snapshots ADD COLUMN total_value INTEGER")
         row = self.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
         if row and int(row[0]) < 3:
             self._remove_repeated_snapshots()
@@ -358,10 +362,12 @@ class HistoryDB:
                     e["prices"].append((price, qty))
                 current[int(a["id"])] = (item_id, price, qty, a.get("time_left"))
             c.executemany(
-                "INSERT INTO item_snapshots VALUES (?,?,?,?,?,?)",
+                "INSERT INTO item_snapshots (snapshot_id, item_id, min_price, median_price,"
+                " quantity, auctions, total_value) VALUES (?,?,?,?,?,?,?)",
                 [(snapshot_id, item_id,
                   min((p for p, _ in e["prices"]), default=None),
-                  _weighted_median(e["prices"]), e["qty"], e["n"])
+                  _weighted_median(e["prices"]), e["qty"], e["n"],
+                  sum(p * q for p, q in e["prices"]))
                  for item_id, e in per_item.items()])
 
             # 2. Compare with the auctions that were listed last time.
