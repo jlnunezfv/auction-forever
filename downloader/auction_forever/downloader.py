@@ -7,6 +7,7 @@ import logging
 import time
 from contextlib import nullcontext
 import queue
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -15,7 +16,7 @@ from email.utils import parsedate_to_datetime
 
 from .api import ApiError, BattleNetClient, BudgetError
 from .config import Config, parallel_workers
-from . import storage
+from . import kpis, storage
 from .history import HistoryDB
 from . import progress as P
 
@@ -379,15 +380,22 @@ class Downloader:
         for tmp, final in raw_files:
             tmp.replace(final)
         self._last_modified.update(new_last_modified)
+        stats = None
+        if self.history and result.houses_saved:
+            self.progress.set_phase("unifying by faction")
+            self.history.unify_factions(self.cfg.region, sorted(self._saved_hours))
+            self.history.refresh_latest_totals(self.cfg.region)
+            self.progress.set_phase("computing selling statistics")
+            try:
+                self.history.compute_kpis(self.cfg.region)
+            except sqlite3.Error as exc:  # statistics are optional: keep the download
+                log.warning("Could not compute the selling statistics: %s", exc)
+            stats = kpis.load_core(self.history.conn, self.cfg.region)
         if exported:
             storage.write_latest(self.data_dir, self.cfg.region, exported, now,
-                                 self.cfg.addon_export_path)
+                                 self.cfg.addon_export_path, stats)
         storage.prune_snapshots(self.data_dir, self.cfg.keep_snapshots_days, now)
         if self.history:
-            if result.houses_saved:
-                self.progress.set_phase("unifying by faction")
-                self.history.unify_factions(self.cfg.region, sorted(self._saved_hours))
-                self.history.refresh_latest_totals(self.cfg.region)
             self.history.prune_auctions(self.cfg.keep_auction_days, now)
             self.progress.set_phase("looking up item names")
             self._lookup_names(now)

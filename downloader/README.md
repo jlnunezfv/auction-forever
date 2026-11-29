@@ -80,6 +80,40 @@ the .exe there.
   house. Filter by item ID or name; click a header to sort.
 
   ![Items window](docs/items-window.png)
+- **Selling statistics** (columns after "Lowest unit price" in the Items
+  window). After every download that saved new data, Auction Forever
+  analyses the last 14 days of auctions of every item, per house, per faction
+  (its houses pooled) and for the whole region, following
+  [docs/price-analysis.md](../docs/price-analysis.md). Downloads skipped
+  because the data had not changed do not recompute them. Cancellations are
+  left out: a "sold" auction re-posted at once with the same quantity, or one
+  that vanished while a listing 5 % cheaper stayed on the AH, counts as
+  cancelled. The Items window shows the statistics of what it lists (the
+  selected house or faction scan, one faction, or all houses):
+
+  | Column | Meaning |
+  | --- | --- |
+  | Max price | the most to ask so it sells within 8 h: lowest of the P90 sale price, the queue of cheaper listings, and the price curve (A/B only) |
+  | Min price | P25 of genuine sales: below it you sell cheaper than 3 of 4 buyers paid |
+  | Sells in 8 h / 24 h | chance a listed unit sells in that time |
+  | Confidence | A reliable, B approximate, C little data (sample size, history and unknown results) |
+  | Sales / hour | genuine units sold per hour (cancellations left out) |
+  | Days of stock | units listed now / sales per day |
+  | Units cheaper | units listed now below the max price (they sell before yours) |
+  | Now vs usual | lowest price now against the usual sale price (P50) |
+  | Sale P25-P90 | percentiles of the prices really paid |
+  | Cancelled | share of "sold" units that were really cancellations |
+  | Trend 3d/14d | 3-day P50 against the 14-day P50 (▲ ▼ beyond 15 %) |
+  | Best hour | hour of the day (your local time) with the most sales |
+  | Time to sell | median time from listing to sale |
+  | Sample | ended auctions analysed |
+
+  They are stored in the `item_kpis` table (`scope` = `house:<id>`, a
+  faction or `all`). With about a million auctions per house the calculation
+  takes some 8 seconds per house; the first start of this version computes
+  them once in the background.
+
+  ![Selling statistics](docs/items-statistics.png)
 - **By faction:** a line at the top adds up all houses of the same faction
   (all Alliance houses together, all Horde, all neutral) using the latest
   scan of each: houses, auctions, items and total value. The scans table has
@@ -142,7 +176,14 @@ the .exe there.
   price compared with them), the item's estimated sales in the hour the
   auction disappeared, and the raw auction exactly as Blizzard sent it (bid,
   buyout, bonus lists, modifiers...), read from the raw scan file while it is
-  kept on disk (`keep_snapshots_days`). **Copy all** copies it as text.
+  kept on disk (`keep_snapshots_days`), the item's selling statistics in
+  that house, and at the end **Why this result**: step by step, how the
+  result was decided (time left when last seen, time until the next scan,
+  partial purchases, and whether the price statistics count it as a genuine
+  sale or a cancellation). The reasoning is saved with the auction
+  (`outcome_reason`) when its result is set. **Copy all** copies it as text.
+
+  ![Why this result](docs/auction-reasoning.png)
 
   ![Auction details window](docs/auction-details.png)
 - Click any column header to sort by it; click again to reverse. Lists show
@@ -241,8 +282,20 @@ AUCTION_FOREVER_DATA = {
       },
     },
   },
+  factions = { ... },  -- the same, all houses of a faction together
+  -- Selling statistics (see above), for houses, factions and the region:
+  -- [itemID] = { max_price, floor_price, p_sold_8h, p_sold_24h, grade,
+  --              sales_per_hour, days_of_stock, units_cheaper, now_vs_usual }
+  stats = {
+    houses = { [110] = { [2589] = {49, 32, 0.76, 0.99, "B", 7200.5, 0.2, 0, 0.73} } },
+    factions = { ["alliance"] = { ... } },
+    region = { ... },
+  },
 }
 ```
+
+The JSON file has the same `stats` section, with the order of the values in
+`stats.fields`. Only items with at least one genuine sale are exported.
 
 WoW addons cannot read files from your disk while the game runs; they can
 only load `.lua` files inside their own addon folder when you log in or
@@ -336,8 +389,9 @@ compares each snapshot with the previous one:
 once, when the scan is downloaded, and saved: per scan in `snapshots`
 (`items`, `total_value`, `new_auctions`, `ended_auctions`), per item per scan
 in `item_snapshots`, and the "latest scan of every house" totals in
-`latest_totals` and `latest_item_totals` (refreshed after every download).
-Opening the app does not recompute them. When the app starts, it checks for
+`latest_totals` and `latest_item_totals` (refreshed after every download),
+and the selling statistics per item in `item_kpis` (refreshed after every
+download that saved new data). Opening the app does not recompute them. When the app starts, it checks for
 scans saved by older versions without totals and fills them in, in the
 background (rebuilt from the `auctions` table, so very old scans whose ended
 auctions were already pruned get approximate values).

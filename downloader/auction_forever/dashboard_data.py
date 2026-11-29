@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import kpis
+
 SNAPSHOT_COLUMNS = ("taken_at", "house", "faction", "auctions", "items", "total_value",
                     "new_auctions", "ended_auctions", "download_seconds")
 
@@ -44,6 +46,21 @@ ITEM_COLUMNS = {
     "min_price": "x.min_price",
     "suffix": "x.suffix",
 }
+# Selling statistics (kpis.py) added to every items() row, after the suffix.
+ITEM_KPI_COLUMNS = ("max_price", "floor_price", "p_sold_8h", "p_sold_24h", "grade",
+                    "velocity", "days_of_supply", "units_cheaper", "price_vs_usual",
+                    "p25", "p50", "p75", "p90", "cancel_pct", "trend_pct", "best_hour",
+                    "hours_to_sell", "ended_auctions")
+ITEM_COLUMNS.update({k: f"k.{k}" for k in ITEM_KPI_COLUMNS})
+
+
+def kpi_scope(snapshot, faction: str | None = None) -> str:
+    """Which item_kpis scope matches what the Items window shows."""
+    if isinstance(snapshot, FactionScan):
+        return snapshot.faction
+    if snapshot is not None:
+        return kpis.house_scope(snapshot.house_id)
+    return faction or "all"
 
 
 def format_money(copper: int | None) -> str:
@@ -328,7 +345,10 @@ class DashboardData:
               limit: int = 5000, by_suffix: bool = False,
               faction: str | None = None) -> tuple[list[tuple], int]:
         """Per item totals: (item_id, name, auctions, quantity, total_value, min_price,
-        suffix).
+        suffix, *ITEM_KPI_COLUMNS).
+
+        The selling statistics are the latest ones (computed after the last
+        download) of the matching house, faction or the whole region.
 
         snapshot=None adds up the latest scan of every house, or of every
         house of `faction` (alliance, horde, neutral) when given. by_suffix=True
@@ -375,18 +395,25 @@ class DashboardData:
                           f" WHERE {only} AND item_id NOT IN (SELECT item_id"
                           f" FROM latest_variant_totals WHERE {only}) GROUP BY item_id")
                 args = fargs * 3
-        where = ["1=1"]
+        where, where_args = ["1=1"], []
         if item_ids:
             where.append(f"x.item_id IN ({','.join('?' * len(item_ids))})")
-            args += item_ids
+            where_args += item_ids
         for word in name.split():
             where.append("(COALESCE(i.name, '') || ' ' || x.suffix) LIKE ? ESCAPE '\\'")
             escaped = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            args.append(f"%{escaped}%")
+            where_args.append(f"%{escaped}%")
         order = ITEM_COLUMNS.get(sort, "x.total_value")
         direction = "DESC" if descending else "ASC"
+        join_args = [kpi_scope(snapshot, faction)]
+        region_cond = ""
+        if snapshot is not None:
+            region_cond = " AND k.region = ?"
+            join_args.append(snapshot.region)
         sql = (f"FROM ({source}) x LEFT JOIN items i ON i.item_id = x.item_id"
+               f" LEFT JOIN item_kpis k ON k.item_id = x.item_id AND k.scope = ?{region_cond}"
                f" WHERE {' AND '.join(where)}")
+        args = args + join_args + where_args
         conn = self._connect()
         if conn is None:
             return [], 0
@@ -544,6 +571,14 @@ class DashboardData:
                 if s is not None:
                     sales = dict(s)
                     sales["hour"] = hour
+            reasoning = kpis.explain_auction(conn, auction)
+            try:
+                stats = conn.execute(
+                    "SELECT * FROM item_kpis WHERE region=? AND scope=? AND item_id=?",
+                    (region, kpis.house_scope(house_id), auction["item_id"])).fetchone()
+                stats = dict(stats) if stats else None
+            except sqlite3.OperationalError:  # older database, not computed yet
+                stats = None
         except sqlite3.OperationalError:
             return None
         finally:
@@ -555,6 +590,8 @@ class DashboardData:
             "market": market,
             "scans": scans,
             "sales": sales,
+            "reasoning": reasoning,
+            "stats": stats,
         }
 
 

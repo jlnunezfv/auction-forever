@@ -200,6 +200,11 @@ def run_tray(base: Path, cfg_file: Path) -> int:
                             "Combining the stored downloads by faction (first start of"
                             " this version)..."))
                         fixed += db.unify_factions()
+                    if db.needs_kpis():
+                        ui.post(lambda: ui.set_status(
+                            "Computing the selling statistics of every item (first start"
+                            " of this version)..."))
+                        fixed += db.compute_kpis()
                 finally:
                     db.close()
             if fixed:

@@ -101,10 +101,17 @@ def test_run_once_filters_and_saves(tmp_path):
 def test_second_run_skips_unchanged(tmp_path):
     cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
     downloader = Downloader(cfg, client=FakeClient())
+    calls = []
+    compute = downloader.history.compute_kpis
+    downloader.history.compute_kpis = lambda *a: calls.append(a) or compute(*a)
     downloader.run_once()
+    assert len(calls) == 1  # selling statistics computed for the saved download
+    lua = (tmp_path / "latest" / "AuctionForeverData.lua").read_text()
+    assert "stats = {" in lua
     second = downloader.run_once()
     assert second.houses_saved == 0
     assert second.houses_unchanged == 3
+    assert len(calls) == 1  # nothing new saved: not computed again
 
 
 def test_config_created_with_defaults(tmp_path):

@@ -77,8 +77,8 @@ def test_items_list(tmp_path):
     rows, total = data.items(first)
     # 2589: 500 + 900 copper, 2 auctions, 2 units; 4306: 50 x 20 copper
     assert total == 2
-    assert rows[0] == (2589, "Linen Cloth", 2, 2, 1400, 500, "")
-    assert rows[1] == (4306, "Silk Cloth", 1, 50, 1000, 20, "")
+    assert rows[0][:7] == (2589, "Linen Cloth", 2, 2, 1400, 500, "")
+    assert rows[1][:7] == (4306, "Silk Cloth", 1, 50, 1000, 20, "")
     rows, _ = data.items(first, name="silk")
     assert [r[0] for r in rows] == [4306]
     rows, _ = data.items(None, sort="quantity", descending=False)  # latest scan of each house
@@ -251,3 +251,31 @@ def test_faction_scans_merge_houses(tmp_path):
     assert data.previous_scan_time(latest) == int(T0.timestamp())
     snap = data.house_snapshot(latest, 111)
     assert snap.house_id == 111 and snap.taken_at == int(t1.timestamp())
+
+
+def test_items_with_selling_statistics_and_result_reasoning(tmp_path):
+    from auction_forever.dashboard_data import ITEM_KPI_COLUMNS
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", HOUSE, [a(1, 2589, 1, "LONG", buyout=500),
+                            a(2, 2589, 1, "SHORT", buyout=900)], T0)
+    db.record("eu", HOUSE, [a(3, 2589, 2, "LONG", buyout=600)], T0 + timedelta(hours=1))
+    db.refresh_latest_totals()
+    db.compute_kpis("eu")
+    db.close()
+    data = DashboardData(tmp_path / "history.db")
+    latest, _ = data.snapshots()
+    rows, _ = data.items(latest)
+    k = dict(zip(ITEM_KPI_COLUMNS, rows[0][7:]))
+    assert k["p50"] == 500 and k["grade"] == "C" and k["ended_auctions"] == 2
+    rows, _ = data.items(None, faction="alliance", sort="max_price")
+    assert dict(zip(ITEM_KPI_COLUMNS, rows[0][7:]))["p50"] == 500
+
+    sold = data.auction_detail("eu", HOUSE.id, 1)
+    text = "\n".join(sold["reasoning"])
+    assert "time left LONG" in text and "cannot have run out: it was bought" in text
+    assert "counted as a genuine sale" in text
+    assert sold["auction"]["outcome_reason"].startswith("The last scan")
+    assert sold["stats"]["p50"] == 500
+    expired = data.auction_detail("eu", HOUSE.id, 2)
+    assert any("ran out without being bought" in line for line in expired["reasoning"])
+    assert data.auction_detail("eu", HOUSE.id, 3)["reasoning"] == ["Still listed: no result yet."]

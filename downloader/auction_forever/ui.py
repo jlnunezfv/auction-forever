@@ -9,6 +9,7 @@ filterable by auction id and item id, sortable by clicking a column header.
 from __future__ import annotations
 
 import queue
+import textwrap
 import threading
 import time
 import tkinter as tk
@@ -18,7 +19,8 @@ from tkinter import messagebox, ttk
 from typing import Callable
 
 from . import progress as P
-from .dashboard_data import (DashboardData, FactionScan, Snapshot, format_money, parse_ids,
+from .dashboard_data import (ITEM_KPI_COLUMNS, DashboardData, FactionScan, Snapshot,
+                             format_money, parse_ids,
                              raw_auction, raw_file_path)
 from .ratelimit import BLIZZARD_PER_HOUR, BLIZZARD_PER_SECOND
 from .suffixes import full_name
@@ -54,6 +56,71 @@ def _duration(seconds: float | None) -> str:
 
 def _mb(n: int) -> str:
     return f"{n / 1_000_000:,.1f} MB" if n else ""
+
+
+def _pct(value: float | None, signed: bool = False) -> str:
+    if value is None:
+        return ""
+    return f"{value * 100:+.0f}%" if signed else f"{value * 100:.0f}%"
+
+
+def _local_hour(utc_hour: int | None) -> str:
+    """UTC hour of the day -> local '20:00-21:00'."""
+    if utc_hour is None:
+        return ""
+    offset = datetime.now().astimezone().utcoffset()
+    hours = int(offset.total_seconds() // 3600) if offset else 0
+    h = (utc_hour + hours) % 24
+    return f"{h:02d}:00-{(h + 1) % 24:02d}:00"
+
+
+def _trend(value: float | None) -> str:
+    if value is None:
+        return ""
+    arrow = " ▲" if value > 0.15 else " ▼" if value < -0.15 else ""
+    return _pct(value, signed=True) + arrow
+
+
+def kpi_cells(k: dict) -> tuple:
+    """Selling statistics (kpis.py) formatted for the Items window."""
+    velocity = k.get("velocity")
+    days = k.get("days_of_supply")
+    to_sell = k.get("hours_to_sell")
+    return (
+        format_money(k.get("max_price")), format_money(k.get("floor_price")),
+        _pct(k.get("p_sold_8h")), _pct(k.get("p_sold_24h")), k.get("grade") or "",
+        f"{velocity:,.1f}" if velocity else ("0" if velocity == 0 else ""),
+        f"{days:,.1f}" if days is not None else ("no sales" if velocity == 0 else ""),
+        _num(k.get("units_cheaper")) if k.get("units_cheaper") is not None else "",
+        _pct(k.get("price_vs_usual")),
+        format_money(k.get("p25")), format_money(k.get("p50")), format_money(k.get("p75")),
+        format_money(k.get("p90")), _pct(k.get("cancel_pct")), _trend(k.get("trend_pct")),
+        _local_hour(k.get("best_hour")),
+        _duration(to_sell * 3600) if to_sell is not None else "",
+        _num(k.get("ended_auctions")) if k.get("ended_auctions") is not None else "",
+    )
+
+
+KPI_TREE_COLUMNS = [
+    ("max_price", "Max price", 120, "e"),
+    ("floor_price", "Min price", 120, "e"),
+    ("p_sold_8h", "Sells in 8 h", 85, "e"),
+    ("p_sold_24h", "Sells in 24 h", 90, "e"),
+    ("grade", "Confidence", 75, "center"),
+    ("velocity", "Sales / hour", 85, "e"),
+    ("days_of_supply", "Days of stock", 95, "e"),
+    ("units_cheaper", "Units cheaper", 95, "e"),
+    ("price_vs_usual", "Now vs usual", 90, "e"),
+    ("p25", "Sale P25", 110, "e"),
+    ("p50", "Sale P50", 110, "e"),
+    ("p75", "Sale P75", 110, "e"),
+    ("p90", "Sale P90", 110, "e"),
+    ("cancel_pct", "Cancelled", 75, "e"),
+    ("trend_pct", "Trend 3d/14d", 95, "e"),
+    ("best_hour", "Best hour", 95, "center"),
+    ("hours_to_sell", "Time to sell", 90, "e"),
+    ("ended_auctions", "Sample", 70, "e"),
+]
 
 
 def _clock(ts: float | None) -> str:
@@ -115,7 +182,7 @@ class ItemsWindow:
         self.data = dashboard.data
         self.win = tk.Toplevel(dashboard.root)
         self.win.title("Auction Forever - Items")
-        self.win.geometry("1250x650")
+        self.win.geometry("1400x700")
         self._sort = ("total_value", True)
 
         bar = ttk.Frame(self.win)
@@ -149,6 +216,13 @@ class ItemsWindow:
 
         self.scope_label = tk.StringVar()
         ttk.Label(self.win, textvariable=self.scope_label).pack(anchor="w", padx=8)
+        ttk.Label(self.win, foreground="#555555", wraplength=1350, justify="left", text=(
+            "Selling statistics of the last 14 days, recalculated after every saved download"
+            " (cancellations left out). Max price: the most to ask so it sells within 8 h."
+            " Min price: below it you sell cheaper than 3 of 4 buyers paid. Confidence: A ="
+            " reliable, B = approximate, C = little data. Units cheaper: listed now below the"
+            " max price. Now vs usual: lowest price now against the usual sale price (P50)."
+            " Best hour in your local time.")).pack(anchor="w", padx=8)
         self.tree = SortableTree(self.win, [
             ("item_id", "Item ID", 80, "e"),
             ("item_name", "Item", 230, "w"),
@@ -156,7 +230,7 @@ class ItemsWindow:
             ("quantity", "Total quantity", 110, "e"),
             ("total_value", "Total money", 170, "e"),
             ("min_price", "Lowest unit price", 150, "e"),
-        ], self._sorted, height=20)
+        ] + KPI_TREE_COLUMNS, self._sorted, height=20)
         self.tree.pack(fill="both", expand=True, padx=8, pady=6)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh()
@@ -201,7 +275,8 @@ class ItemsWindow:
                                       by_suffix=self.split_var.get(), faction=faction)
         self.tree.set_rows([
             (f"{r[0]}|{r[6]}", (r[0], full_name(_item_name(r[1]), r[6]), _num(r[2]),
-                                _num(r[3]), format_money(r[4]), format_money(r[5])))
+                                _num(r[3]), format_money(r[4]), format_money(r[5]),
+                                *kpi_cells(dict(zip(ITEM_KPI_COLUMNS, r[7:])))))
             for r in rows])
         money = sum(r[4] or 0 for r in rows)
         shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
@@ -467,6 +542,15 @@ class AuctionWindow:
             self._add(sec, "Units sold or expired (unknown)", _num(sales["unknown"]))
             self._add(sec, "Units expired", _num(sales["expired"]))
 
+        stats = info.get("stats")
+        if stats:
+            sec = self._section("Selling statistics of this item in this house (last 14 days)")
+            for (_key, title, _w, _a), value in zip(KPI_TREE_COLUMNS, kpi_cells(stats)):
+                self._add(sec, title, value)
+            if stats.get("max_price") and a["unit_price"]:
+                self._add(sec, "This price vs max price",
+                          f"{a['unit_price'] / stats['max_price'] * 100:,.0f}%")
+
         if len(scans) > 1:
             sec = self._section("Scans it was listed in")
             self.tree.item(sec, open=False)
@@ -476,6 +560,14 @@ class AuctionWindow:
         # The raw API data is in the scan files; reading one takes a moment.
         self.raw_node = self._section("Raw API data (all fields Blizzard sent)")
         self._add(self.raw_node, "", "reading the raw scan file...")
+
+        # Last: how the result was decided, step by step.
+        sec = self._section("Why this result (reasoning)")
+        for i, line in enumerate(info.get("reasoning") or (), 1):
+            # Long steps are wrapped over several rows (a row shows one line only).
+            for j, part in enumerate(textwrap.wrap(line, 75) or [""]):
+                self.tree.insert(sec, "end", text=f"Step {i}" if j == 0 else "",
+                                 values=(part,))
         candidates = []
         taken = snap.taken_at if a["first_seen"] <= snap.taken_at <= a["last_seen"] else None
         for ts in (taken, a["last_seen"]):

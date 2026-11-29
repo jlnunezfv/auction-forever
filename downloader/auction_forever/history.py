@@ -29,7 +29,7 @@ from .suffixes import bonus_ids, modifiers_text, suffix_of
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -58,6 +58,50 @@ def guess_outcome(time_left: str | None, gap_hours: float) -> str:
     if gap_hours >= high:
         return "expired"
     return "unknown"
+
+TIME_LEFT_RANGE_TEXT = {
+    "SHORT": "less than 30 minutes",
+    "MEDIUM": "30 minutes to 2 hours",
+    "LONG": "2 to 12 hours",
+    "VERY_LONG": "12 to 48 hours",
+}
+
+
+def _hours_text(hours: float) -> str:
+    if hours < 1:
+        return f"{hours * 60:.0f} minutes"
+    text = f"{hours:.1f}".removesuffix(".0")
+    return "1 hour" if text == "1" else f"{text} hours"
+
+
+def outcome_reason(outcome: str, time_left: str | None, gap_hours: float) -> str:
+    """Why guess_outcome() decided `outcome`, one step per line."""
+    low, high = TIME_LEFT_HOURS.get(time_left or "", (0, 48))
+    shown = TIME_LEFT_RANGE_TEXT.get(time_left or "", "unknown (taken as 0 to 48 hours)")
+    gap = _hours_text(gap_hours)
+    lines = [
+        f"The last scan that listed it showed time left {time_left or '?'}: {shown}.",
+        f"The next scan, {gap} later, no longer listed it.",
+    ]
+    if outcome == "sold":
+        lines.append(f"It still had at least {_hours_text(low)} left, more than the {gap}"
+                     " between the scans, so it cannot have run out: it was bought.")
+        lines.append("The API cannot tell a purchase from a seller cancelling the auction;"
+                     " the price statistics check for signs of cancellation (see below).")
+    elif outcome == "expired":
+        lines.append(f"It had at most {_hours_text(high)} left, no more than the {gap}"
+                     " between the scans, so it most likely ran out without being bought.")
+    else:
+        lines.append(f"It had between {_hours_text(low)} and {_hours_text(high)} left and"
+                     f" {gap} passed, so it could have been bought or have run out:"
+                     " the result is unknown.")
+        lines.append("The price statistics count it partly as sold and partly as expired,"
+                     " by the chance it had not run out yet.")
+    if gap_hours > 2:
+        lines.append(f"The gap of {gap} is longer than 2 hours (the PC was off or downloads"
+                     " were missed), so the price statistics leave this auction out.")
+    return "\n".join(lines)
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -133,9 +177,12 @@ CREATE TABLE IF NOT EXISTS auctions (
     suffix         TEXT,                   -- e.g. "of the Bear" ('' = none)
     bonus_lists    TEXT,                   -- item bonus IDs from the API, "12722,1485"
     modifiers      TEXT,                   -- other item fields from the API (JSON)
+    outcome_reason TEXT,                   -- why the outcome was chosen (one step per line)
     PRIMARY KEY (region, house_id, auction_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_auctions_active ON auctions (region, house_id, ended_at);
+-- Per item, for the selling statistics (kpis.py).
+CREATE INDEX IF NOT EXISTS ix_auctions_item ON auctions (region, house_id, item_id, first_seen);
 
 -- Estimated sales per item per hour.
 CREATE TABLE IF NOT EXISTS sales_hourly (
@@ -242,6 +289,41 @@ CREATE TABLE IF NOT EXISTS faction_hourly (
     ended_auctions INTEGER,
     download_seconds REAL,         -- longest house download
     PRIMARY KEY (region, faction, hour)
+) WITHOUT ROWID;
+
+-- Selling statistics per item, refreshed after every download (see kpis.py
+-- and docs/price-analysis.md). scope = 'house:<id>', a faction ('alliance',
+-- 'horde', 'neutral': its houses pooled) or 'all' (the whole region).
+-- Prices in copper, chances 0..1, velocity in units per hour.
+CREATE TABLE IF NOT EXISTS item_kpis (
+    region           TEXT    NOT NULL,
+    scope            TEXT    NOT NULL,
+    item_id          INTEGER NOT NULL,
+    max_price        INTEGER,  -- recommended maximum sell price
+    floor_price      INTEGER,  -- minimum price (P25 of genuine sales)
+    p_sold_8h        REAL,     -- chance a unit sells within 8 hours
+    p_sold_24h       REAL,
+    grade            TEXT,     -- confidence A / B / C
+    velocity         REAL,     -- genuine units sold per hour
+    days_of_supply   REAL,     -- units listed now / (velocity x 24)
+    units_cheaper    INTEGER,  -- units listed now below max_price
+    current_min      INTEGER,  -- lowest unit price listed now
+    price_vs_usual   REAL,     -- current_min / p50
+    p25              INTEGER,  -- genuine sale price percentiles
+    p50              INTEGER,
+    p75              INTEGER,
+    p90              INTEGER,
+    cancel_pct       REAL,     -- "sold" units that were cancellations, 0..1
+    trend_pct        REAL,     -- 3-day P50 / 14-day P50 - 1
+    best_hour        INTEGER,  -- UTC hour (0-23) with the most genuine sales
+    hours_to_sell    REAL,     -- median hours from listing to sale
+    ended_auctions   INTEGER,  -- sample size (auctions, after cleaning)
+    genuine_auctions INTEGER,  -- of which with a genuine sale
+    sold_units       REAL,     -- weighted genuine units sold in the window
+    listed_units     INTEGER,  -- units listed now
+    history_hours    REAL,     -- history available in the window
+    computed_at      INTEGER   NOT NULL,
+    PRIMARY KEY (region, scope, item_id)
 ) WITHOUT ROWID;
 
 -- Battle.net API requests made by this app, per minute (UTC unix time).
@@ -461,7 +543,7 @@ class HistoryDB:
             self.conn.execute("DELETE FROM faction_item_hourly")
             self.conn.executescript(SCHEMA)
         auction_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(auctions)")}
-        for name in ("suffix", "bonus_lists", "modifiers"):
+        for name in ("suffix", "bonus_lists", "modifiers", "outcome_reason"):
             if name not in auction_columns:
                 self.conn.execute(f"ALTER TABLE auctions ADD COLUMN {name} TEXT")
         item_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_snapshots)")}
@@ -650,9 +732,11 @@ class HistoryDB:
                 outcome = guess_outcome(time_left, gap_hours)
                 add(item_id, outcome, qty, price)
                 ended.append((ts, outcome, qty if outcome == "sold" else 0,
+                              outcome_reason(outcome, time_left, gap_hours),
                               region, house.id, auction_id))
             c.executemany(
-                "UPDATE auctions SET ended_at=?, outcome=?, sold_quantity=sold_quantity+? "
+                "UPDATE auctions SET ended_at=?, outcome=?, sold_quantity=sold_quantity+?,"
+                " outcome_reason=? "
                 "WHERE region=? AND house_id=? AND auction_id=?", ended)
 
             upserts = []
@@ -786,6 +870,18 @@ class HistoryDB:
                 " GROUP BY u.region, u.faction, u.hour").rowcount
             c.execute("DROP TABLE temp.unify_scans")
         return written
+
+    def compute_kpis(self, region: str | None = None) -> int:
+        """Refresh the per item selling statistics (see kpis.py)."""
+        from . import kpis
+        written = kpis.compute_kpis(self.conn, region)
+        self.set_meta("kpis_computed_at", str(int(datetime.now().timestamp())))
+        return written
+
+    def needs_kpis(self) -> bool:
+        """True when there are scans but the statistics were never computed."""
+        return (self.get_meta("kpis_computed_at") is None
+                and self.conn.execute("SELECT 1 FROM snapshots LIMIT 1").fetchone() is not None)
 
     def needs_unify(self) -> bool:
         """True when stored scans are not combined by faction yet."""
@@ -1017,7 +1113,7 @@ class HistoryDB:
 CLEARED_TABLES = ("item_snapshots", "variant_snapshots", "snapshots", "auctions",
                   "sales_hourly", "latest_item_totals", "latest_variant_totals",
                   "latest_faction_totals", "latest_totals", "faction_item_hourly",
-                  "faction_hourly")
+                  "faction_hourly", "item_kpis")
 
 
 def clear_history_file(path: Path) -> None:
