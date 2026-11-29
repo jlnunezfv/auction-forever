@@ -71,6 +71,10 @@ class DownloadProgress:
                                     parallel=parallel,
                                     requests_at_start=self._requests())
 
+    def set_parallel(self, parallel: int) -> None:
+        with self._lock:
+            self._run.parallel = parallel
+
     def set_phase(self, phase: str) -> None:
         with self._lock:
             self._run.phase = phase

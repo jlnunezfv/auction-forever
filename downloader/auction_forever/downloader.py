@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
 from .api import ApiError, BattleNetClient, BudgetError
-from .config import Config
+from .config import Config, parallel_workers
 from . import storage
 from .history import HistoryDB
 from . import progress as P
@@ -324,7 +324,7 @@ class Downloader:
         self._save_request_counts()  # anything left from before belongs to no run
         self._run_requests = 0
         self.catalog: dict[int, House] = {}
-        self.progress.start_run(int(self.cfg.parallel_downloads or 1))
+        self.progress.start_run(parallel_workers(self.cfg.parallel_downloads, 1) or 1)
         try:
             return self._run(now, result)
         finally:
@@ -400,7 +400,8 @@ class Downloader:
         house was saved, so at most `parallel_downloads` houses are held in
         memory (each can be hundreds of MB).
         """
-        workers = max(1, min(int(self.cfg.parallel_downloads or 1), len(houses)))
+        workers = parallel_workers(self.cfg.parallel_downloads, len(houses)) or 1
+        self.progress.set_parallel(workers)
         # Read the database here, not in the worker threads.
         since = {h.id: self._known_last_modified(h.id) for h in houses}
         slots = threading.Semaphore(workers)

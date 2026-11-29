@@ -154,6 +154,7 @@ last time the auction was seen.
 | `client_id`, `client_secret` | Battle.net API credentials | empty |
 | `region` | `eu`, `us`, `kr` or `tw` | `eu` |
 | `interval_minutes` | Minutes between downloads | `15` |
+| `parallel_downloads` | How many houses to download at the same time: `1` = one after the other, `0` or `"all"` = all at once. Lower it if downloads fail or the PC runs short of memory (each house in flight can take a few hundred MB). The API rate limit is respected whatever the value | `3` |
 | `rulesets` | `pve`, `pvp`, `rp`, `rp_pvp`, `other` (any new kind of ruleset Blizzard adds later): `true` to download | PvE, PvP and other |
 | `factions` | `alliance`, `horde`, `neutral`: `true` to download | all |
 | `data_dir` | Where data is saved | `data` (next to the .exe) |

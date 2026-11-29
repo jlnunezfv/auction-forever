@@ -324,3 +324,26 @@ def test_new_and_removed_houses_are_noticed(tmp_path):
 
 def test_unknown_ruleset_counts_as_other():
     assert classify_ruleset(99, "Hardcore") == "other"
+
+
+def test_parallel_setting_values(tmp_path):
+    from auction_forever.config import parallel_workers
+
+    assert parallel_workers(3, 15) == 3
+    assert parallel_workers(0, 15) == 15
+    assert parallel_workers("all", 15) == 15
+    assert parallel_workers("ALL", 0) == 1
+    assert parallel_workers(40, 15) == 15
+    assert parallel_workers("4", 15) == 4
+    assert parallel_workers(-1, 15) is None
+    assert parallel_workers("many", 15) is None
+    assert parallel_workers(True, 15) is None
+    assert Config(client_id="a", client_secret="b", parallel_downloads="all").validate() == []
+    assert Config(client_id="a", client_secret="b", parallel_downloads=-2).validate()
+
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path),
+                 parallel_downloads="all")
+    downloader = Downloader(cfg, client=FakeClient())
+    assert downloader.run_once().houses_saved == 3
+    run, _ = downloader.progress.snapshot()
+    assert run.parallel == 3  # one thread per house

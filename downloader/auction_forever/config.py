@@ -23,6 +23,26 @@ def app_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def parallel_workers(setting, houses: int) -> int | None:
+    """Threads to use for `houses` houses; None if the setting is invalid.
+
+    0 or "all" means one per house (all at the same time).
+    """
+    if isinstance(setting, str):
+        text = setting.strip().lower()
+        if text == "all":
+            setting = 0
+        elif text.isdigit():
+            setting = int(text)
+        else:
+            return None
+    if isinstance(setting, bool) or not isinstance(setting, int) or setting < 0:
+        return None
+    if setting == 0:
+        return max(1, houses)
+    return max(1, min(setting, houses))
+
+
 @dataclass
 class Config:
     # Battle.net API credentials from https://develop.battle.net/access/clients
@@ -33,9 +53,11 @@ class Config:
     locale: str = "en_US"
     # How often to download, in minutes.
     interval_minutes: int = 15
-    # How many auction houses to download at the same time (1-6). Each one
-    # being downloaded can use a few hundred MB of memory.
-    parallel_downloads: int = 3
+    # How many auction houses to download at the same time: a number (1 = one
+    # after the other) or 0 / "all" for all of them at once. Each house being
+    # downloaded can use a few hundred MB of memory. The API rate limiter
+    # applies whatever the number.
+    parallel_downloads: int | str = 3
     # Which kinds of servers (rulesets) to download. "other" is any new kind
     # of ruleset Blizzard adds later that is none of the four known ones.
     rulesets: dict = field(
@@ -71,8 +93,9 @@ class Config:
             problems.append(f"region must be one of {', '.join(REGIONS)} (got {self.region!r}).")
         if not isinstance(self.interval_minutes, int) or self.interval_minutes < 1:
             problems.append("interval_minutes must be a whole number of at least 1.")
-        if not isinstance(self.parallel_downloads, int) or not 1 <= self.parallel_downloads <= 6:
-            problems.append("parallel_downloads must be a whole number from 1 to 6.")
+        if parallel_workers(self.parallel_downloads, 1) is None:
+            problems.append('parallel_downloads must be a whole number (1 or more), or 0 or'
+                            ' "all" to download all houses at the same time.')
         if not any(self.rulesets.get(k) for k in RULESET_TYPES):
             problems.append(f"Enable at least one ruleset ({', '.join(RULESET_TYPES)}).")
         if not any(self.factions.get(k) for k in FACTIONS):
