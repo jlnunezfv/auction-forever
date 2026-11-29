@@ -114,36 +114,42 @@ def run_tray(base: Path, cfg_file: Path) -> int:
 
         threading.Thread(target=work, name="clear-db", daemon=True).start()
 
-    def cleanup_database():
+    def unify_database():
+        """'Unify by faction': combine all stored downloads by faction."""
         db_path = data_dir / "history.db"
 
         def find():
             try:
-                found = scheduler.find_duplicates(db_path) if db_path.exists() else []
+                if db_path.exists():
+                    found = scheduler.find_duplicates(db_path)
+                    scans = scheduler.count_scans(db_path)
+                else:
+                    found, scans = [], 0
             except Exception as exc:
-                log.exception("Looking for duplicate scans failed")
-                ui.post(lambda: ui.set_status(f"Database Cleanup failed: {exc}"))
+                log.exception("Preparing Unify by faction failed")
+                ui.post(lambda: ui.set_status(f"Unify by faction failed: {exc}"))
                 return
-            ui.post(lambda: ui.confirm_cleanup(found, delete))
+            ui.post(lambda: ui.confirm_unify(scans, found, run))
 
-        def delete(ids):
+        def run(ids):
             def work():
                 try:
-                    scheduler.delete_scans(db_path, ids)
-                    text = f"Database Cleanup: {len(ids):,} duplicate scan(s) deleted."
+                    deleted, written = scheduler.unify_factions(db_path, ids)
+                    text = (f"Unify by faction: done, {written:,} faction-hours combined"
+                            + (f", {deleted:,} duplicate scan(s) removed." if deleted else "."))
                 except Exception as exc:
-                    log.exception("Deleting duplicate scans failed")
-                    text = f"Database Cleanup failed: {exc}"
+                    log.exception("Unify by faction failed")
+                    text = f"Unify by faction failed: {exc}"
                 ui.post(lambda: (ui.set_status(text), ui.refresh()))
 
-            threading.Thread(target=work, name="cleanup-delete", daemon=True).start()
+            threading.Thread(target=work, name="unify", daemon=True).start()
 
-        ui.set_status("Database Cleanup: looking for duplicate scans "
+        ui.set_status("Unify by faction: checking the stored downloads "
                       "(waits for a running download to finish)...")
-        threading.Thread(target=find, name="cleanup-find", daemon=True).start()
+        threading.Thread(target=find, name="unify-find", daemon=True).start()
 
     ui = Dashboard(root, data_dir / "history.db", {
-        "cleanup": cleanup_database,
+        "unify": unify_database,
         "clear_db": clear_database,
         "download": scheduler.run_now,
         "data_folder": open_data_folder,

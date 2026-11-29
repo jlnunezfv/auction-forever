@@ -93,6 +93,37 @@ class Scheduler:
     def is_running(self) -> bool:
         return self._run_lock.locked()
 
+    def unify_factions(self, db_path, duplicate_ids: list[int]) -> tuple[int, int]:
+        """Remove the given duplicate scans (if still duplicates), then combine
+        all stored downloads by faction. Returns (scans deleted, rows written).
+
+        Blocks while a download runs; call it from a worker thread.
+        """
+        from .history import HistoryDB
+
+        with self._run_lock:
+            db = HistoryDB(db_path)
+            try:
+                still = set(db.find_duplicate_scans())
+                ids = [i for i in duplicate_ids if i in still]
+                if ids:
+                    db.delete_scans(ids)
+                written = db.unify_factions()
+                db.refresh_latest_totals()
+                return len(ids), written
+            finally:
+                db.close()
+
+    def count_scans(self, db_path) -> int:
+        from .history import HistoryDB
+
+        with self._run_lock:
+            db = HistoryDB(db_path)
+            try:
+                return db.conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
+            finally:
+                db.close()
+
     def _status(self, text: str) -> None:
         self.last_status = text
         log.info(text)

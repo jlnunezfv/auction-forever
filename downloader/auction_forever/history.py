@@ -29,7 +29,7 @@ from .suffixes import bonus_ids, modifiers_text, suffix_of
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -209,6 +209,37 @@ CREATE TABLE IF NOT EXISTS latest_totals (
     total_value INTEGER
 );
 
+-- Downloads unified by faction: per hour, the latest scan of every house of
+-- the faction added up (all Alliance houses together, all Horde, all
+-- neutral). Filled after every download; "Unify by faction" rebuilds it
+-- for all stored downloads.
+CREATE TABLE IF NOT EXISTS faction_item_hourly (
+    region       TEXT    NOT NULL,
+    faction      TEXT    NOT NULL,
+    hour         INTEGER NOT NULL,  -- unix time (UTC) of the start of the hour
+    item_id      INTEGER NOT NULL,
+    houses       INTEGER NOT NULL,  -- houses of the faction listing the item
+    min_price    INTEGER,           -- lowest unit price in any of them
+    median_price INTEGER,           -- quantity-weighted average of their medians
+    quantity     INTEGER NOT NULL,
+    auctions     INTEGER NOT NULL,
+    total_value  INTEGER,
+    PRIMARY KEY (region, faction, hour, item_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_faction_item_hourly_item
+    ON faction_item_hourly (item_id, region, faction, hour);
+
+CREATE TABLE IF NOT EXISTS faction_hourly (
+    region      TEXT    NOT NULL,
+    faction     TEXT    NOT NULL,
+    hour        INTEGER NOT NULL,
+    houses      INTEGER NOT NULL,  -- houses of the faction scanned in that hour
+    auctions    INTEGER NOT NULL,
+    items       INTEGER NOT NULL,
+    total_value INTEGER,
+    PRIMARY KEY (region, faction, hour)
+) WITHOUT ROWID;
+
 -- Battle.net API requests made by this app, per minute (UTC unix time).
 CREATE TABLE IF NOT EXISTS api_requests (
     minute INTEGER PRIMARY KEY,
@@ -275,20 +306,14 @@ FROM v_sales_daily GROUP BY region, house_id, item_id, month;
 -- of the same faction together: Alliance, Horde, neutral)
 -- Each hour, the latest scan of every house of the faction added up.
 CREATE VIEW IF NOT EXISTS v_faction_item_prices_hourly AS
-SELECT s.region, h.faction, i.item_id,
-       datetime(s.taken_at - s.taken_at % 3600, 'unixepoch') AS hour_utc,
-       COUNT(DISTINCT s.house_id) AS houses,
-       MIN(i.min_price) AS min_price,
-       CAST(SUM(i.median_price * i.quantity) / SUM(i.quantity) AS INTEGER) AS avg_median_price,
-       SUM(i.quantity) AS quantity, SUM(i.auctions) AS auctions,
-       SUM(i.total_value) AS total_value
-FROM item_snapshots i
-JOIN snapshots s ON s.id = i.snapshot_id
-JOIN houses h ON h.region = s.region AND h.house_id = s.house_id
-WHERE s.taken_at = (SELECT MAX(t.taken_at) FROM snapshots t WHERE t.region = s.region
-                    AND t.house_id = s.house_id
-                    AND t.taken_at - t.taken_at % 3600 = s.taken_at - s.taken_at % 3600)
-GROUP BY s.region, h.faction, i.item_id, hour_utc;
+SELECT region, faction, item_id, datetime(hour, 'unixepoch') AS hour_utc, houses,
+       min_price, median_price AS avg_median_price, quantity, auctions, total_value
+FROM faction_item_hourly;
+
+CREATE VIEW IF NOT EXISTS v_faction_hourly AS
+SELECT region, faction, datetime(hour, 'unixepoch') AS hour_utc, houses, auctions, items,
+       total_value
+FROM faction_hourly;
 
 CREATE VIEW IF NOT EXISTS v_faction_item_prices_daily AS
 SELECT region, faction, item_id, date(hour_utc) AS day,
@@ -419,6 +444,11 @@ class HistoryDB:
                            ("content_hash", "TEXT"), ("download_seconds", "REAL")):
             if name not in columns:
                 self.conn.execute(f"ALTER TABLE snapshots ADD COLUMN {name} {kind}")
+        row = self.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        if row and int(row[0]) < 10:
+            # v9 computed this view from the scans; it now reads faction_item_hourly.
+            self.conn.execute("DROP VIEW IF EXISTS v_faction_item_prices_hourly")
+            self.conn.executescript(SCHEMA)
         auction_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(auctions)")}
         for name in ("suffix", "bonus_lists", "modifiers"):
             if name not in auction_columns:
@@ -677,6 +707,61 @@ class HistoryDB:
     # ended_auctions) and per item per scan (item_snapshots) are written by
     # record(). The two latest_* tables hold the "all houses" totals.
 
+    def unify_factions(self, region: str | None = None,
+                       hours: list[int] | None = None) -> int:
+        """Combine the stored downloads by faction, hour by hour.
+
+        For every hour, the latest scan of each house in that hour is taken
+        and the houses of the same faction are added up into
+        faction_item_hourly and faction_hourly. With `hours` only those hours
+        (unix time of their start) are rebuilt, else everything.
+        Returns the number of (faction, hour) rows written.
+        """
+        where, args = ["1=1"], []
+        if region:
+            where.append("s.region = ?")
+            args.append(region)
+        if hours is not None:
+            if not hours:
+                return 0
+            where.append(f"(s.taken_at - s.taken_at % 3600) IN ({','.join('?' * len(hours))})")
+            args += list(hours)
+        c = self.conn
+        with self._tx():
+            c.execute("DROP TABLE IF EXISTS temp.unify_scans")
+            c.execute(
+                "CREATE TEMP TABLE unify_scans AS SELECT id, region, faction, hour, auctions,"
+                " total_value FROM (SELECT s.id, s.region,"
+                " COALESCE(h.faction, 'neutral') AS faction,"
+                " s.taken_at - s.taken_at % 3600 AS hour, s.auctions, s.total_value,"
+                " ROW_NUMBER() OVER (PARTITION BY s.region, s.house_id,"
+                "   s.taken_at - s.taken_at % 3600 ORDER BY s.taken_at DESC) AS rn"
+                " FROM snapshots s LEFT JOIN houses h"
+                " ON h.region = s.region AND h.house_id = s.house_id"
+                f" WHERE {' AND '.join(where)}) WHERE rn = 1", args)
+            keys = "SELECT DISTINCT region, faction, hour FROM temp.unify_scans"
+            for table in ("faction_item_hourly", "faction_hourly"):
+                if hours is None and region is None:
+                    c.execute(f"DELETE FROM {table}")
+                else:
+                    c.execute(f"DELETE FROM {table} WHERE (region, faction, hour) IN ({keys})")
+            c.execute(
+                "INSERT INTO faction_item_hourly SELECT u.region, u.faction, u.hour, i.item_id,"
+                " COUNT(*), MIN(i.min_price),"
+                " CAST(SUM(i.median_price * i.quantity) / NULLIF(SUM(CASE WHEN i.median_price"
+                "   IS NOT NULL THEN i.quantity END), 0) AS INTEGER),"
+                " SUM(i.quantity), SUM(i.auctions), SUM(i.total_value)"
+                " FROM temp.unify_scans u JOIN item_snapshots i ON i.snapshot_id = u.id"
+                " GROUP BY u.region, u.faction, u.hour, i.item_id")
+            written = c.execute(
+                "INSERT INTO faction_hourly SELECT u.region, u.faction, u.hour, COUNT(*),"
+                " SUM(u.auctions), (SELECT COUNT(*) FROM faction_item_hourly f"
+                "   WHERE f.region = u.region AND f.faction = u.faction AND f.hour = u.hour),"
+                " SUM(u.total_value) FROM temp.unify_scans u"
+                " GROUP BY u.region, u.faction, u.hour").rowcount
+            c.execute("DROP TABLE temp.unify_scans")
+        return written
+
     def refresh_latest_totals(self, region: str | None = None) -> None:
         """Totals of the latest scan of every house, per faction and per region."""
         regions = [region] if region else [r[0] for r in self.conn.execute(
@@ -796,6 +881,12 @@ class HistoryDB:
         return duplicates
 
     def delete_scans(self, scan_ids: list[int]) -> None:
+        hours: set[int] = set()
+        for i in range(0, len(scan_ids), 500):
+            chunk = scan_ids[i:i + 500]
+            hours.update(r[0] for r in self.conn.execute(
+                "SELECT DISTINCT taken_at - taken_at % 3600 FROM snapshots"
+                f" WHERE id IN ({','.join('?' * len(chunk))})", chunk))
         with self._tx():
             for i in range(0, len(scan_ids), 500):
                 chunk = scan_ids[i:i + 500]
@@ -807,6 +898,7 @@ class HistoryDB:
             # Auctions seen in a deleted copy were also in the older scan it
             # copied: point them back at a scan that still exists.
             self._repair_scan_references()
+        self.unify_factions(hours=sorted(hours))
         self.refresh_latest_totals()
 
     def repair_scan_references(self) -> int:
@@ -892,7 +984,8 @@ class HistoryDB:
 # request counts are needed to stay under Blizzard's hourly limit.
 CLEARED_TABLES = ("item_snapshots", "variant_snapshots", "snapshots", "auctions",
                   "sales_hourly", "latest_item_totals", "latest_variant_totals",
-                  "latest_faction_totals", "latest_totals")
+                  "latest_faction_totals", "latest_totals", "faction_item_hourly",
+                  "faction_hourly")
 
 
 def clear_history_file(path: Path) -> None:

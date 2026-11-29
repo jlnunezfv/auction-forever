@@ -173,6 +173,15 @@ def test_houses_combined_by_faction(tmp_path):
     db.record("eu", a1, [a(1, 2589, 2, buyout=200), a(2, 4306, 1, buyout=50)], T0)
     db.record("eu", a2, [a(3, 2589, 5, buyout=250)], T0)
     db.record("eu", h1, [a(4, 2589, 1, buyout=70)], T0)
+    # A second scan of house 110 in the same hour: only the latest counts.
+    db.record("eu", a1, [a(1, 2589, 2, buyout=200), a(2, 4306, 1, buyout=50),
+                         a(9, 4306, 3, buyout=90)], T0 + timedelta(minutes=20))
+    db.record("eu", a1, [a(1, 2589, 2, buyout=200)], T0 - timedelta(hours=1))  # older: ignored
+    assert db.unify_factions() == 2  # alliance and horde, one hour
+    db.record("eu", a1, [a(1, 2589, 2, buyout=200), a(2, 4306, 1, buyout=50)],
+              T0 + timedelta(minutes=40))
+    hour = int(T0.timestamp()) - int(T0.timestamp()) % 3600
+    assert db.unify_factions("eu", [hour]) == 2  # same as rebuilding everything
     db.refresh_latest_totals()
     db.close()
 
@@ -191,6 +200,9 @@ def test_houses_combined_by_faction(tmp_path):
     daily = conn.execute("SELECT faction, item_id, avg_quantity_listed FROM"
                          " v_faction_item_prices_daily ORDER BY faction, item_id").fetchall()
     assert daily == [("alliance", 2589, 7), ("alliance", 4306, 1), ("horde", 2589, 1)]
+    hourly = conn.execute("SELECT faction, houses, auctions, items FROM v_faction_hourly"
+                          " ORDER BY faction").fetchall()
+    assert hourly == [("alliance", 2, 3, 2), ("horde", 1, 1, 1)]
 
     combined = combine_factions({
         110: {"faction": "alliance", "items": {2589: {"min_price": 100, "quantity": 2,

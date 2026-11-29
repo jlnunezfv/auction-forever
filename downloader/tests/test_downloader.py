@@ -409,3 +409,27 @@ def test_config_file_is_completed_and_commented(tmp_path):
     with pytest.raises(ConfigError):
         load_config(path)
     assert path.read_text(encoding="utf-8") == '{"region": "eu",, }'
+
+
+def test_unify_by_faction_button_backfills_history(tmp_path):
+    import sqlite3
+
+    from auction_forever.scheduler import Scheduler
+
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
+    Downloader(cfg, client=FakeClient()).run_once()
+    db_path = tmp_path / "history.db"
+    conn = sqlite3.connect(db_path)
+    assert conn.execute("SELECT COUNT(*) FROM faction_hourly").fetchone()[0] == 3
+    conn.execute("DELETE FROM faction_hourly")  # history saved before this version
+    conn.execute("DELETE FROM faction_item_hourly")
+    conn.commit()
+    conn.close()
+
+    scheduler = Scheduler(lambda: None, 15)
+    assert scheduler.count_scans(db_path) == 3
+    deleted, written = scheduler.unify_factions(db_path, scheduler.find_duplicates(db_path))
+    assert (deleted, written) == (0, 3)
+    conn = sqlite3.connect(db_path)
+    rows = conn.execute("SELECT faction, houses FROM faction_hourly ORDER BY faction").fetchall()
+    assert rows == [("alliance", 1), ("horde", 1), ("neutral", 1)]

@@ -100,14 +100,16 @@ the .exe there.
   are yellow, finished ones green, failed ones red.
 
   ![Download status window](docs/download-status.png)
-- **Database Cleanup...** looks, per house ID, for scans identical to the
-  previous scan of the same house and shows how many it found. Only after you
-  confirm does it delete those newer copies, keeping the older scan. Scans are
-  identical when their data fingerprint matches, or (for scans saved by older
-  versions without one) when they have the same auctions count, exactly the
-  same per-item quantities, auction counts and lowest prices, and no new or
-  disappeared auctions. New downloads never need it: a download identical to
-  the previous one of the same house ID is not saved in the first place.
+- **Unify by faction...** combines all downloads already stored by faction:
+  for every hour, the latest scan of each house is taken and all houses of
+  the same faction are added up (all Alliance houses together, all Horde,
+  all neutral) into `faction_item_hourly` (per item: houses, lowest price,
+  average median, quantity, auctions, money) and `faction_hourly` (per
+  faction: houses, auctions, items, money). It asks for confirmation first.
+  It also removes duplicate scans (newer copies identical to the previous
+  scan of the same house; the older one is kept), which older versions could
+  store. New downloads are unified automatically after each download, so the
+  button is only needed once for the history saved before this version.
 - **Clear database...** deletes all price, auction and sales history after
   asking twice. Item names and API request counts are kept (looking names up
   again would cost thousands of requests, and the counts protect the hourly
@@ -340,7 +342,8 @@ auctions were already pruned get approximate values).
 | `v_item_prices_daily` / `_weekly` / `_monthly` | lowest, average lowest and average median price, average quantity listed |
 | `v_sales_hourly` / `_daily` / `_weekly` / `_monthly` | estimated units sold, value, unknown, expired |
 | `v_sales_by_hour_of_day` | units sold per hour of the day (0-23 UTC), to see when items sell |
-| `v_faction_item_prices_hourly` | per faction (all its houses together) and item, each hour: lowest price, average median, quantity, auctions, total value |
+| `v_faction_item_prices_hourly` | per faction (all its houses together) and item, each hour: lowest price, average median, quantity, auctions, total value (from `faction_item_hourly`) |
+| `v_faction_hourly` | per faction and hour: houses, auctions, items, total value |
 | `v_faction_item_prices_daily` / `_weekly` / `_monthly` | the same per day, week, month |
 | `v_faction_sales_hourly` / `_daily` / `_weekly` / `_monthly` | estimated sales per faction and item |
 

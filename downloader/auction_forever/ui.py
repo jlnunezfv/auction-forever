@@ -598,7 +598,7 @@ class Dashboard:
                            ("Open data folder", "data_folder"), ("Edit settings", "settings"),
                            ("Reload settings", "reload"), ("Items...", "items"),
                            ("Download status...", "status"),
-                           ("Database Cleanup...", "cleanup"),
+                           ("Unify by faction...", "unify"),
                            ("Clear database...", "clear_db")):
             cmd = {"refresh": self.refresh, "clear_db": self._confirm_clear,
                    "items": self.open_items, "status": self.open_status}.get(
@@ -708,23 +708,29 @@ class Dashboard:
             return None
         return AuctionWindow(self, self.selected, auction_id)
 
-    def confirm_cleanup(self, duplicate_ids: list[int], delete) -> None:
-        """Called with the duplicates found; asks before deleting them."""
-        if not duplicate_ids:
-            self.set_status("Database Cleanup: no duplicate scans found.")
-            messagebox.showinfo("Database Cleanup", "No duplicate scans found.",
+    def confirm_unify(self, scans: int, duplicate_ids: list[int], run) -> None:
+        """Asks before combining all stored downloads by faction."""
+        if not scans:
+            self.set_status("Unify by faction: there are no downloads stored yet.")
+            messagebox.showinfo("Unify by faction", "There are no downloads stored yet.",
                                 parent=self.root)
             return
-        if not messagebox.askyesno(
-                "Database Cleanup",
-                f"Found {len(duplicate_ids):,} scan(s) identical to the previous scan of the"
-                " same house ID.\n\nDelete these newer copies and keep the older scans?",
-                icon="warning", default="no", parent=self.root):
-            self.set_status("Database Cleanup cancelled.")
+        text = (f"Combine the {scans:,} stored download(s) by faction?\n\n"
+                "For every hour, the latest scan of each house is taken and all houses of"
+                " the same faction are added up (all Alliance houses together, all Horde,"
+                " all neutral). New downloads are combined automatically.")
+        if duplicate_ids:
+            text += (f"\n\nIt will also delete {len(duplicate_ids):,} duplicate scan(s): newer"
+                     " copies identical to the previous scan of the same house (the older"
+                     " scan is kept).")
+        if not messagebox.askyesno("Unify by faction", text, icon="question", default="no",
+                                   parent=self.root):
+            self.set_status("Unify by faction cancelled.")
             return
-        self.selected = None
-        self.set_status(f"Database Cleanup: deleting {len(duplicate_ids):,} duplicate scan(s)...")
-        delete(duplicate_ids)
+        if duplicate_ids:
+            self.selected = None
+        self.set_status("Unify by faction: combining the stored downloads...")
+        run(duplicate_ids)
 
     def _confirm_clear(self) -> None:
         """Ask twice before deleting the history."""

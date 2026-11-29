@@ -340,6 +340,7 @@ class Downloader:
         If any house fails or looks wrong, nothing from this download is
         saved (no partial scans); the next scheduled download tries again.
         """
+        self._saved_hours: set[int] = set()
         houses = self.find_houses()
         if not getattr(self, "catalog", None) and not houses:
             # Never true for the real API: treat it as an API problem.
@@ -384,6 +385,8 @@ class Downloader:
         storage.prune_snapshots(self.data_dir, self.cfg.keep_snapshots_days, now)
         if self.history:
             if result.houses_saved:
+                self.progress.set_phase("unifying by faction")
+                self.history.unify_factions(self.cfg.region, sorted(self._saved_hours))
                 self.history.refresh_latest_totals(self.cfg.region)
             self.history.prune_auctions(self.cfg.keep_auction_days, now)
             self.progress.set_phase("looking up item names")
@@ -511,6 +514,8 @@ class Downloader:
             result.houses_unchanged += 1
             self.progress.update(house.id, stage=P.UNCHANGED)
             return
+        ts = int(taken_at.timestamp())
+        self._saved_hours.add(ts - ts % 3600)
         raw_files.append(storage.save_snapshot(self.data_dir, self.cfg.region, house,
                                                auctions, commodities, taken_at, temporary=True))
         exported[house.id] = storage.summarize(house, auctions, commodities)
