@@ -26,6 +26,8 @@ from .ratelimit import BLIZZARD_PER_HOUR, BLIZZARD_PER_SECOND
 from .suffixes import full_name
 
 ROW_LIMIT = 2000
+# Values of the Result filter; "listed" = still on the auction house.
+RESULT_FILTERS = ("all", "sold", "reposted", "cancelled", "expired", "unknown", "listed")
 LATEST_DOWNLOADS = 3  # default X of the "Last X downloads" switch
 
 
@@ -434,6 +436,65 @@ OUTCOME_TEXT = {
 }
 
 
+class BookWindow:
+    """The order book of one item in one scan, the current auction in orange."""
+
+    def __init__(self, dashboard: "Dashboard", region: str, house_id: int, item_id: int,
+                 ts: int, auction_id: int, house: str):
+        self.win = tk.Toplevel(dashboard.root)
+        rows = dashboard.data.book(region, house_id, item_id, ts)
+        name = _item_name(rows[0][1]) if rows else f"item {item_id}"
+        self.win.title(f"Auction Forever - Book of {name}, {house}, {_time(ts)}")
+        self.win.geometry("1100x560")
+        units = sum(r[3] for r in rows)
+        ttk.Label(self.win, text=(
+            f"{name} (item {item_id}) in {house}, scan of {_time(ts)}: {len(rows):,} auctions,"
+            f" {units:,} units, cheapest first. The auction you opened is in orange."
+            " Units up to here: how many units are as cheap or cheaper."), wraplength=1060,
+            justify="left").pack(anchor="w", padx=8, pady=(8, 0))
+        self.tree = SortableTree(self.win, [
+            ("auction_id", "Auction ID", 100, "e"),
+            ("item_name", "Item + modifier", 220, "w"),
+            ("suffix", "Modifier", 110, "w"),
+            ("quantity", "Quantity", 70, "e"),
+            ("unit_price", "Unit price", 140, "e"),
+            ("total_value", "Total", 150, "e"),
+            ("cumulative", "Units up to here", 110, "e"),
+            ("time_left", "Time left", 90, "w"),
+            ("first_seen", "First seen", 130, "w"),
+            ("result", "Result", 80, "w"),
+        ], self._sorted, height=20)
+        self.tree.pack(fill="both", expand=True, padx=8, pady=6)
+        self.tree.tree.tag_configure("current", background="#ffb347", foreground="#000000")
+        self.auction_id = auction_id
+        self.rows = []
+        cumulative = 0
+        for r in rows:  # already cheapest first
+            cumulative += r[3]
+            self.rows.append({"auction_id": r[0], "item_name": full_name(_item_name(r[1]), r[2]),
+                              "suffix": r[2], "quantity": r[3], "unit_price": r[4],
+                              "total_value": r[5], "cumulative": cumulative,
+                              "time_left": r[6] or "", "first_seen": r[7], "result": r[9] or ""})
+        self._show(self.rows)
+        if self.tree.tree.exists(str(auction_id)):
+            self.tree.tree.see(str(auction_id))
+        self.win.lift()
+
+    def _sorted(self, key: str, descending: bool) -> None:
+        self._show(sorted(self.rows, key=lambda r: (r[key] is None, r[key] or 0)
+                          if key not in ("item_name", "suffix", "time_left", "result")
+                          else r[key], reverse=descending))
+
+    def _show(self, rows: list[dict]) -> None:
+        self.tree.set_rows([
+            (str(r["auction_id"]), (r["auction_id"], r["item_name"], r["suffix"],
+                                    _num(r["quantity"]), format_money(r["unit_price"]),
+                                    format_money(r["total_value"]), _num(r["cumulative"]),
+                                    r["time_left"], _time(r["first_seen"]), r["result"]),
+             ("current",) if r["auction_id"] == self.auction_id else ())
+            for r in rows])
+
+
 class AuctionWindow:
     """Everything known about one auction: our database and the raw API data."""
 
@@ -454,11 +515,25 @@ class AuctionWindow:
         bar = ttk.Frame(self.win)
         bar.pack(side="bottom", fill="x", padx=8, pady=6)
         ttk.Button(bar, text="Copy all", command=self._copy).pack(side="left")
+        self.book_button = ttk.Button(bar, text="Book (every auction of this item)",
+                                      command=self.open_book, state="disabled")
+        self.book_button.pack(side="left", padx=8)
         ttk.Button(bar, text="Close", command=self.win.destroy).pack(side="right")
         ys.pack(side="right", fill="y", pady=8)
+        self.auction: dict | None = None
         self.tree.pack(fill="both", expand=True, padx=(8, 0), pady=8)
         self.raw_node = None
         self.fill()
+
+    def open_book(self) -> "BookWindow | None":
+        a = self.auction
+        if a is None:
+            return None
+        # The scan the auction was last listed in, up to this scan (an auction
+        # that disappeared in this scan is shown in the book it was part of).
+        ts = min(self.snapshot.taken_at, a["last_seen"])
+        return BookWindow(self.dashboard, a["region"], a["house_id"], a["item_id"], ts,
+                          a["auction_id"], self.snapshot.house)
 
     def _section(self, title: str):
         return self.tree.insert("", "end", text=title, open=True)
@@ -476,6 +551,8 @@ class AuctionWindow:
         a = info["auction"]
         item = info["item"] or {}
         house = info["house"] or {}
+        self.auction = a
+        self.book_button.configure(state="normal")
 
         sec = self._section("Auction (from the API, as last seen)")
         self._add(sec, "Auction ID", a["auction_id"])
@@ -1085,6 +1162,12 @@ class AuctionsPanel(ttk.Frame):
         self.name_filter.pack(side="left", padx=(2, 8))
         for entry in (self.auction_filter, self.item_filter, self.name_filter):
             entry.bind("<Return>", lambda _e: self.load())
+        ttk.Label(bar, text="Result:").pack(side="left")
+        self.result_var = tk.StringVar(value="all")
+        box = ttk.Combobox(bar, textvariable=self.result_var, width=10, state="readonly",
+                           values=RESULT_FILTERS)
+        box.pack(side="left", padx=(2, 8))
+        box.bind("<<ComboboxSelected>>", lambda _e: self.load())
         ttk.Button(bar, text="Filter", command=self.load).pack(side="left")
         ttk.Button(bar, text="Clear", command=self._clear).pack(side="left", padx=4)
         self.count_var = tk.StringVar()
@@ -1122,6 +1205,7 @@ class AuctionsPanel(ttk.Frame):
     def _clear(self) -> None:
         for entry in (self.auction_filter, self.item_filter, self.name_filter):
             entry.delete(0, "end")
+        self.result_var.set("all")
         self.load()
 
     def _double_click(self, event) -> None:
@@ -1163,7 +1247,8 @@ class AuctionsPanel(ttk.Frame):
             auction_ids=parse_ids(self.auction_filter.get()),
             item_ids=parse_ids(self.item_filter.get()),
             name=self.name_filter.get(),
-            sort=key, descending=desc, limit=ROW_LIMIT)
+            sort=key, descending=desc, limit=ROW_LIMIT,
+            result="" if self.result_var.get() == "all" else self.result_var.get())
         if isinstance(scan, FactionScan):
             prev = {h: (p if p is not None else -1)
                     for _sid, h, _ts, p in data.faction_members(scan)}

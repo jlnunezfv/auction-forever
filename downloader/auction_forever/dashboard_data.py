@@ -44,6 +44,8 @@ AUCTION_SORT = {**AUCTION_COLUMNS,
                 "base_name": "i.name"}
 
 MODES = ("listed", "new", "ended")
+# Longest time an auction can stay listed (48 h in the game), with a margin.
+MAX_LISTED_HOURS = 72
 
 # Columns of the items list.
 ITEM_COLUMNS = {
@@ -462,45 +464,50 @@ class DashboardData:
                  auction_ids: list[int] | None = None, item_ids: list[int] | None = None,
                  name: str = "",
                  sort: str = "auction_id", descending: bool = False,
-                 limit: int = 2000) -> tuple[list[tuple], int]:
+                 limit: int = 2000, result: str = "") -> tuple[list[tuple], int]:
         """Auctions of one snapshot. Returns (rows, total matching rows).
 
         mode: listed = on the AH at that moment, new = first seen in that
         snapshot, ended = gone in that snapshot (sold, expired or unknown).
         Quantity is the quantity the last time the auction was seen.
+        result: only auctions with that Result (sold, reposted, cancelled,
+        expired, unknown, or "listed" for the ones still listed).
         """
         if mode not in MODES:
             raise ValueError(mode)
         if isinstance(snapshot, FactionScan):
             # Every house of the faction at its scan of that hour; new and
             # disappeared since the house's previous unified hour.
-            parts, args = [], [snapshot.region]
-            for _sid, house_id, ts, prev in self.faction_members(snapshot):
-                prev = prev if prev is not None else -1
-                if mode == "listed":
-                    parts.append("(a.house_id = ? AND a.first_seen <= ? AND a.last_seen >= ?)")
-                    args += [house_id, ts, ts]
-                elif mode == "new":
-                    parts.append("(a.house_id = ? AND a.first_seen > ? AND a.first_seen <= ?"
-                                 " AND a.last_seen >= ?)")
-                    args += [house_id, prev, ts, ts]
-                else:
-                    parts.append("(a.house_id = ? AND a.ended_at > ? AND a.ended_at <= ?)")
-                    args += [house_id, prev, ts]
-            where = ["a.region = ?", "(" + (" OR ".join(parts) or "0") + ")"]
+            scans = [(house_id, ts, prev if prev is not None else -1)
+                     for _sid, house_id, ts, prev in self.faction_members(snapshot)]
         else:
-            where = ["a.region = ?", "a.house_id = ?"]
-            args = [snapshot.region, snapshot.house_id]
-            ts = snapshot.taken_at
-            if mode == "listed":
-                where.append("a.first_seen <= ? AND a.last_seen >= ?")
-                args += [ts, ts]
-            elif mode == "new":
-                where.append("a.first_seen = ?")
-                args.append(ts)
+            # One house: new = first seen in this scan, ended = gone in it.
+            scans = [(snapshot.house_id, snapshot.taken_at, snapshot.taken_at - 1)]
+        # One indexed query per house, put together with UNION ALL (an OR
+        # between houses makes SQLite read every auction of the faction).
+        parts, args = [], []
+        for house_id, ts, prev in scans:
+            # Only the key, read from the index itself; the rows are fetched
+            # by primary key afterwards.
+            part = ("SELECT region, house_id, auction_id FROM auctions"
+                    " WHERE region = ? AND house_id = ?")
+            args += [snapshot.region, house_id]
+            if mode == "ended":
+                part += " AND ended_at > ? AND ended_at <= ?"
+                args += [prev, ts]
             else:
-                where.append("a.ended_at = ?")
-                args.append(ts)
+                # Listed at ts: seen at ts or later and first seen at ts or
+                # before. An auction lasts 48 hours at most, so last_seen is
+                # also below ts + MAX_LISTED_HOURS: this keeps the index range
+                # short for old scans.
+                part += (" AND last_seen >= ? AND last_seen < ? AND first_seen <= ?"
+                         " AND first_seen > ?")
+                args += [ts, ts + MAX_LISTED_HOURS * 3600, ts,
+                         prev if mode == "new" else ts - MAX_LISTED_HOURS * 3600]
+            parts.append(part)
+        source = (" UNION ALL ".join(parts)
+                  or "SELECT region, house_id, auction_id FROM auctions WHERE 0")
+        where: list[str] = []
         if auction_ids:
             where.append(f"a.auction_id IN ({','.join('?' * len(auction_ids))})")
             args += auction_ids
@@ -516,15 +523,24 @@ class DashboardData:
                 args.append(f"%{escaped}%")
         order = AUCTION_SORT.get(sort, "a.auction_id")
         direction = "DESC" if descending else "ASC"
-        sql_where = " AND ".join(where)
+        if result:
+            # "listed" = still on the auction house (no result yet).
+            where.append(f"COALESCE({RESULT_SQL}, 'listed') = ?")
+            args.append(result)
+        sql_where = " AND ".join(where) or "1=1"
 
         conn = self._connect()
         if conn is None:
             return [], 0
         try:
-            join = "FROM auctions a LEFT JOIN items i ON i.item_id = a.item_id"
-            total = conn.execute(f"SELECT COUNT(*) {join} WHERE {sql_where}",
-                                 args).fetchone()[0]
+            join = (f"FROM ({source}) k JOIN auctions a ON a.region = k.region"
+                    " AND a.house_id = k.house_id AND a.auction_id = k.auction_id"
+                    " LEFT JOIN items i ON i.item_id = a.item_id")
+            if where:
+                total = conn.execute(f"SELECT COUNT(*) {join} WHERE {sql_where}",
+                                     args).fetchone()[0]
+            else:  # counted on the index alone
+                total = conn.execute(f"SELECT COUNT(*) FROM ({source})", args).fetchone()[0]
             rows = conn.execute(
                 f"SELECT {', '.join(AUCTION_COLUMNS.values())} {join}"
                 f" WHERE {sql_where} ORDER BY {order} IS NULL, {order} {direction},"
@@ -534,6 +550,30 @@ class DashboardData:
         finally:
             conn.close()
         return rows, total
+
+    def book(self, region: str, house_id: int, item_id: int, ts: int) -> list[tuple]:
+        """The order book of one item: every auction of it (any modifier)
+        listed in the house's scan of `ts`, cheapest first.
+
+        Rows: (auction_id, item_name, suffix, quantity, unit_price, total,
+        time_left, first_seen, last_seen, result).
+        """
+        conn = self._connect()
+        if conn is None:
+            return []
+        try:
+            return conn.execute(
+                "SELECT a.auction_id, i.name, COALESCE(a.suffix, ''), a.quantity, a.unit_price,"
+                f" a.unit_price * a.quantity, a.time_left, a.first_seen, a.last_seen,"
+                f" {RESULT_SQL} FROM auctions a LEFT JOIN items i ON i.item_id = a.item_id"
+                " WHERE a.region = ? AND a.house_id = ? AND a.item_id = ?"
+                " AND a.first_seen <= ? AND a.first_seen > ? AND a.last_seen >= ?"
+                " ORDER BY a.unit_price IS NULL, a.unit_price, a.auction_id",
+                (region, house_id, item_id, ts, ts - MAX_LISTED_HOURS * 3600, ts)).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
 
     # -- one auction --------------------------------------------------------
     def auction_detail(self, region: str, house_id: int, auction_id: int,

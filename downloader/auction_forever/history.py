@@ -209,6 +209,9 @@ CREATE TABLE IF NOT EXISTS auctions (
 CREATE INDEX IF NOT EXISTS ix_auctions_active ON auctions (region, house_id, ended_at);
 -- Per item, for the selling statistics (kpis.py).
 CREATE INDEX IF NOT EXISTS ix_auctions_item ON auctions (region, house_id, item_id, first_seen);
+-- The auctions listed in one scan (dashboard): last_seen >= scan time, and
+-- first_seen <= scan time read from the index itself.
+CREATE INDEX IF NOT EXISTS ix_auctions_seen ON auctions (region, house_id, last_seen, first_seen);
 
 -- Estimated sales per item per hour.
 CREATE TABLE IF NOT EXISTS sales_hourly (

@@ -54,6 +54,22 @@ def test_auction_lists_filters_and_sorting(tmp_path):
     rows, total = data.auctions(first, "listed", auction_ids=[4])
     assert total == 1 and rows[0][5] == 30 * 20  # total value uses last seen quantity
 
+    # Filter by Result ("listed" = still on the auction house).
+    rows, total = data.auctions(latest, "ended", result="sold")
+    assert total == 1 and rows[0][0] == 1
+    rows, total = data.auctions(first, "listed", result="listed")
+    assert [r[0] for r in rows] == [4]
+    assert data.auctions(latest, "listed", result="expired") == ([], 0)
+
+
+def test_book_of_an_item(tmp_path):
+    data = make_db(tmp_path)
+    latest, first = data.snapshots()
+    book = data.book("eu", 110, 2589, first.taken_at)
+    assert [(r[0], r[1], r[4]) for r in book] == [(1, "Linen Cloth", 500), (2, "Linen Cloth", 900)]
+    assert [r[0] for r in data.book("eu", 110, 2589, latest.taken_at)] == [5]
+    assert data.book("eu", 110, 999, latest.taken_at) == []
+
 
 def test_missing_database(tmp_path):
     assert DashboardData(tmp_path / "nope.db").snapshots() == []

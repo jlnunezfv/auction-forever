@@ -185,7 +185,9 @@ the .exe there.
 - **Auctions of the selected scan:** choose **All listed**, **New** or
   **Disappeared**. Type one or more auction IDs or item IDs (separated by
   commas), or part of an item name (e.g. `silk` or `cloth linen`), and press
-  **Filter** or Enter. New auctions are highlighted in green. A line above
+  **Filter** or Enter. **Result** shows only the auctions with that result
+  (sold, reposted, cancelled, expired, unknown, or listed = still on the
+  auction house). New auctions are highlighted in green. A line above
   the list says which earlier scan New and Disappeared are compared with.
   **Result** shows how a disappeared auction most likely ended:
 
@@ -219,6 +221,12 @@ the .exe there.
   partial purchases, and whether the price statistics count it as a genuine
   sale or a cancellation). The reasoning is saved with the auction
   (`outcome_reason`) when its result is set. **Copy all** copies it as text.
+  **Book** opens the order book of the item: every auction of the same item
+  (any modifier) in that house, in the scan the auction was last listed in
+  (up to the scan you opened it from), cheapest first, with how many units
+  are as cheap or cheaper. The auction you opened is in orange.
+
+  ![Book of an item](docs/book.png)
 
   ![Why this result](docs/auction-reasoning.png)
 
@@ -446,6 +454,31 @@ download that saved new data). Opening the app does not recompute them. When the
 scans saved by older versions without totals and fills them in, in the
 background (rebuilt from the `auctions` table, so very old scans whose ended
 auctions were already pruned get approximate values).
+
+**How the data is organized for speed.** The window never adds up raw
+auctions to show a list; it reads ready-made rows, and only the ones it shows:
+
+- Download lists read only the downloads the **Show** switch asks for
+  (`faction_hourly` and `snapshots`); older ones stay on disk.
+- Item lists read the pre-computed totals above plus `item_kpis` (a few
+  thousand rows per house or faction).
+- Auction lists use the index `ix_auctions_seen (region, house_id,
+  last_seen, first_seen)`. The auctions listed in a scan at time T are the
+  ones with `last_seen >= T` and `first_seen <= T`; as an auction lasts 48
+  hours at most, the search is also limited to `last_seen < T + 72 h`, so
+  only a few days of the index are read whatever the size of the history.
+  Each house of a faction is a separate indexed query (`UNION ALL`); only
+  the 2,000 rows shown are then read from the table, and the count comes
+  from the index alone. Disappeared auctions use `ix_auctions_active
+  (region, house_id, ended_at)` and the selling statistics use
+  `ix_auctions_item`.
+- The selling statistics are computed after a saved download from small
+  per-day summaries (`kpi_daily`, `kpi_hours`, `kpi_to_sell`, `kpi_listed`)
+  that are updated with only the new auctions, never at display time.
+
+With 4 million auctions (4 houses, 14 days), showing the auctions of a
+faction went from about 2 seconds to 0.05-0.2 seconds. The index is created
+the first time the new version opens the database (a few seconds once).
 
 **Ready-made views** (use them like tables):
 
