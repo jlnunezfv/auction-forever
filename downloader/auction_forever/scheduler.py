@@ -60,6 +60,29 @@ class Scheduler:
                 self._downloader = None  # forget what was downloaded before
             clear_history_file(db_path)
 
+    def find_duplicates(self, db_path) -> list[int]:
+        """Blocks while a download runs; call it from a worker thread."""
+        from .history import HistoryDB
+
+        with self._run_lock:
+            db = HistoryDB(db_path)
+            try:
+                return db.find_duplicate_scans()
+            finally:
+                db.close()
+
+    def delete_scans(self, db_path, scan_ids: list[int]) -> None:
+        from .history import HistoryDB
+
+        with self._run_lock:
+            db = HistoryDB(db_path)
+            try:
+                # Re-check under the lock: only delete scans still duplicates.
+                still = set(db.find_duplicate_scans())
+                db.delete_scans([i for i in scan_ids if i in still])
+            finally:
+                db.close()
+
     def _status(self, text: str) -> None:
         self.last_status = text
         log.info(text)

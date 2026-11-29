@@ -110,7 +110,36 @@ def run_tray(base: Path, cfg_file: Path) -> int:
 
         threading.Thread(target=work, name="clear-db", daemon=True).start()
 
+    def cleanup_database():
+        db_path = data_dir / "history.db"
+
+        def find():
+            try:
+                found = scheduler.find_duplicates(db_path) if db_path.exists() else []
+            except Exception as exc:
+                log.exception("Looking for duplicate scans failed")
+                ui.post(lambda: ui.set_status(f"Database Cleanup failed: {exc}"))
+                return
+            ui.post(lambda: ui.confirm_cleanup(found, delete))
+
+        def delete(ids):
+            def work():
+                try:
+                    scheduler.delete_scans(db_path, ids)
+                    text = f"Database Cleanup: {len(ids):,} duplicate scan(s) deleted."
+                except Exception as exc:
+                    log.exception("Deleting duplicate scans failed")
+                    text = f"Database Cleanup failed: {exc}"
+                ui.post(lambda: (ui.set_status(text), ui.refresh()))
+
+            threading.Thread(target=work, name="cleanup-delete", daemon=True).start()
+
+        ui.set_status("Database Cleanup: looking for duplicate scans "
+                      "(waits for a running download to finish)...")
+        threading.Thread(target=find, name="cleanup-find", daemon=True).start()
+
     ui = Dashboard(root, data_dir / "history.db", {
+        "cleanup": cleanup_database,
         "clear_db": clear_database,
         "download": scheduler.run_now,
         "data_folder": open_data_folder,

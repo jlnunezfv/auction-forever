@@ -80,6 +80,14 @@ the .exe there.
   house. Filter by item ID or name; click a header to sort.
 
   ![Items window](docs/items-window.png)
+- **Database Cleanup...** looks, per house ID, for scans identical to the
+  previous scan of the same house and shows how many it found. Only after you
+  confirm does it delete those newer copies, keeping the older scan. Scans are
+  identical when their data fingerprint matches, or (for scans saved by older
+  versions without one) when they have the same auctions count, exactly the
+  same per-item quantities, auction counts and lowest prices, and no new or
+  disappeared auctions. New downloads never need it: a download identical to
+  the previous one of the same house ID is not saved in the first place.
 - **Clear database...** deletes all price, auction and sales history after
   asking twice. Item names and API request counts are kept (looking names up
   again would cost thousands of requests, and the counts protect the hourly

@@ -216,6 +216,7 @@ class Dashboard:
         for label, key in (("Download now", "download"), ("Refresh view", "refresh"),
                            ("Open data folder", "data_folder"), ("Edit settings", "settings"),
                            ("Reload settings", "reload"), ("Items...", "items"),
+                           ("Database Cleanup...", "cleanup"),
                            ("Clear database...", "clear_db")):
             cmd = {"refresh": self.refresh, "clear_db": self._confirm_clear,
                    "items": self.open_items}.get(
@@ -291,6 +292,24 @@ class Dashboard:
             self.items_window.refresh()
         else:
             self.items_window = ItemsWindow(self)
+
+    def confirm_cleanup(self, duplicate_ids: list[int], delete) -> None:
+        """Called with the duplicates found; asks before deleting them."""
+        if not duplicate_ids:
+            self.set_status("Database Cleanup: no duplicate scans found.")
+            messagebox.showinfo("Database Cleanup", "No duplicate scans found.",
+                                parent=self.root)
+            return
+        if not messagebox.askyesno(
+                "Database Cleanup",
+                f"Found {len(duplicate_ids):,} scan(s) identical to the previous scan of the"
+                " same house ID.\n\nDelete these newer copies and keep the older scans?",
+                icon="warning", default="no", parent=self.root):
+            self.set_status("Database Cleanup cancelled.")
+            return
+        self.selected = None
+        self.set_status(f"Database Cleanup: deleting {len(duplicate_ids):,} duplicate scan(s)...")
+        delete(duplicate_ids)
 
     def _confirm_clear(self) -> None:
         """Ask twice before deleting the history."""

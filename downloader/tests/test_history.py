@@ -139,3 +139,35 @@ def test_upgrade_removes_empty_snapshots(tmp_path):
     db.close()
     db = HistoryDB(tmp_path / "history.db")
     assert db.conn.execute("SELECT house_id FROM snapshots").fetchall() == [(110,)]
+
+
+def test_find_and_delete_duplicate_scans(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    one = [a(1, 2589, 1, "LONG", buyout=500), a(2, 2589, 3, "LONG", buyout=900)]
+    two = [a(2, 2589, 3, "LONG", buyout=900), a(3, 2589, 1, "LONG", buyout=700)]
+    db.record("eu", HOUSE, one, T0)
+    db.record("eu", HOUSE, two, T0 + timedelta(hours=1))
+    # Simulate copies stored by an older version (no fingerprint, 0 new / 0 gone).
+    def copy_of(source_ts, new_ts):
+        src = db.conn.execute("SELECT id, auctions FROM snapshots WHERE taken_at=?",
+                              (int(source_ts.timestamp()),)).fetchone()
+        cur = db.conn.execute(
+            "INSERT INTO snapshots (region, house_id, taken_at, auctions, new_auctions,"
+            " ended_auctions) VALUES ('eu', 110, ?, ?, 0, 0)",
+            (int(new_ts.timestamp()), src[1]))
+        db.conn.execute("INSERT INTO item_snapshots SELECT ?, item_id, min_price, median_price,"
+                        " quantity, auctions, total_value FROM item_snapshots WHERE snapshot_id=?",
+                        (cur.lastrowid, src[0]))
+        return cur.lastrowid
+    dup1 = copy_of(T0, T0 + timedelta(minutes=15))
+    dup2 = copy_of(T0, T0 + timedelta(minutes=30))
+    dup3 = copy_of(T0 + timedelta(hours=1), T0 + timedelta(hours=1, minutes=15))
+    db.conn.commit()
+
+    assert sorted(db.find_duplicate_scans()) == sorted([dup1, dup2, dup3])
+    db.delete_scans(db.find_duplicate_scans())
+    times = [r[0] for r in db.conn.execute("SELECT taken_at FROM snapshots ORDER BY taken_at")]
+    assert times == [int(T0.timestamp()), int((T0 + timedelta(hours=1)).timestamp())]
+    assert db.find_duplicate_scans() == []
+    left = db.conn.execute("SELECT COUNT(DISTINCT snapshot_id) FROM item_snapshots").fetchone()[0]
+    assert left == 2

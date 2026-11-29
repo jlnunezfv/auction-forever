@@ -582,6 +582,54 @@ class HistoryDB:
             self.refresh_latest_totals()
         return len(missing)
 
+    # -- Database Cleanup ------------------------------------------------------
+    def _scan_signature(self, snapshot_id: int) -> str:
+        """Fingerprint of a stored scan from its per-item totals."""
+        h = hashlib.sha1()
+        for row in self.conn.execute(
+                "SELECT item_id, quantity, auctions, COALESCE(min_price, -1)"
+                " FROM item_snapshots WHERE snapshot_id = ? ORDER BY item_id", (snapshot_id,)):
+            h.update(b"%d:%d:%d:%d;" % row)
+        return h.hexdigest()
+
+    def find_duplicate_scans(self) -> list[int]:
+        """Scans identical to the previous scan of the same house (the newer copies).
+
+        Two scans are identical when they have the same data fingerprint, or,
+        for scans saved without one, the same number of auctions and exactly
+        the same per-item quantities, auction counts and lowest prices, with
+        no new and no disappeared auctions in between.
+        """
+        duplicates = []
+        houses = self.conn.execute("SELECT DISTINCT region, house_id FROM snapshots").fetchall()
+        for region, house_id in houses:
+            scans = self.conn.execute(
+                "SELECT id, auctions, content_hash, new_auctions, ended_auctions"
+                " FROM snapshots WHERE region = ? AND house_id = ? ORDER BY taken_at",
+                (region, house_id)).fetchall()
+            kept = None  # (auctions, content_hash, signature) of the last kept scan
+            for scan_id, auctions, content_hash, new, ended in scans:
+                signature = self._scan_signature(scan_id)
+                if kept is not None:
+                    same_hash = content_hash is not None and content_hash == kept[1]
+                    same_items = (auctions == kept[0] and signature == kept[2]
+                                  and not new and not ended)
+                    if same_hash or same_items:
+                        duplicates.append(scan_id)
+                        continue  # compare the next scan with the older kept one
+                kept = (auctions, content_hash, signature)
+        return duplicates
+
+    def delete_scans(self, scan_ids: list[int]) -> None:
+        with self._tx():
+            for i in range(0, len(scan_ids), 500):
+                chunk = scan_ids[i:i + 500]
+                marks = ",".join("?" * len(chunk))
+                self.conn.execute(f"DELETE FROM item_snapshots WHERE snapshot_id IN ({marks})",
+                                  chunk)
+                self.conn.execute(f"DELETE FROM snapshots WHERE id IN ({marks})", chunk)
+        self.refresh_latest_totals()
+
     def add_api_requests(self, timestamps: list[float]) -> None:
         per_minute: dict[int, int] = {}
         for t in timestamps:
