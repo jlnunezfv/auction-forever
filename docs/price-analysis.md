@@ -45,8 +45,11 @@ All prices are **copper per unit** (1 gold = 100 silver = 10,000 copper).
   price) tells you when the market is too low to sell at all.
 - **Every number comes with a confidence grade** (A/B/C) based on how many
   independent auctions it rests on (section 8). With fewer than 30 ended
-  auctions or 10 genuine sales in the window, widen the window or pool the
-  houses of the same faction; otherwise show "not enough data".
+  auctions or 10 genuine sales in the window, widen the window to 30 days or
+  pool the whole region; otherwise show "not enough data".
+- **The official list of per-item KPIs** (8 core values for the addon and 5
+  analysis values for the app window), with exact definitions and SQL, is in
+  section 11.
 
 ---
 
@@ -288,10 +291,16 @@ STR at low relative prices are underestimated. The direction is conservative
 
 ### 4.7 Separate markets
 
-Each auction house is its own market (prices differ between Alliance, Horde
-and Blackwater, and between houses of the same faction). Compute everything
-**per `(region, house_id, item_id)`**. Pool houses only as a fallback for thin
-items (section 8), and pool by faction first.
+Alliance, Horde and Blackwater (neutral) are separate markets. The app
+combines all houses of the same faction ("Unify by faction",
+`faction_item_hourly`, `latest_item_totals` per faction), so the official KPIs
+(section 11) are computed **per `(region, faction, item_id, suffix)`**: all
+houses of a faction added up. The cleaning rules of section 4 still run inside
+each house, because a re-listing or a cheaper competing listing is always in
+the same house. Sections 5 to 9 show the formulas per house; the same queries
+work per faction by grouping on `faction` instead of `house_id`. Gear with a
+random suffix ("of the Bear") is a different product for each suffix, so the
+suffix is part of the key (`''` for items without one).
 
 ---
 
@@ -537,15 +546,20 @@ CREATE INDEX IF NOT EXISTS ix_pa_ended ON auctions (region, house_id, item_id, e
 ### 9.1 Cleaned ended auctions
 
 ```sql
--- Window: last 14 days of data. Change 110 / NULL to limit houses or items.
+-- Window: last 14 days of data. Add e.g. "AND a.house_id = 110" to test on one house.
+-- The cleaning rules compare auctions inside the same house (a re-listing or a
+-- cheaper listing is in the same house), and results can be grouped per house
+-- or per faction.
 DROP TABLE IF EXISTS pa_ended;
 CREATE TEMP TABLE pa_ended AS
-SELECT a.region, a.house_id, a.auction_id, a.item_id, a.unit_price,
+SELECT a.region, a.house_id, h.faction, a.auction_id, a.item_id,
+       COALESCE(a.suffix, '') AS suffix, a.unit_price,
        a.start_quantity, a.quantity AS left_qty, a.sold_quantity,
        a.time_left, a.first_seen, a.last_seen, a.ended_at, a.outcome,
        (a.ended_at - a.last_seen) / 3600.0 AS gap_h,
        0 AS relist, 0 AS undercut_alive
 FROM auctions a
+JOIN houses h ON h.region = a.region AND h.house_id = a.house_id
 WHERE a.ended_at IS NOT NULL
   AND a.unit_price IS NOT NULL
   AND a.ended_at >= (SELECT MAX(taken_at) FROM snapshots) - 14 * 86400;
@@ -555,7 +569,8 @@ UPDATE pa_ended SET relist = 1
 WHERE outcome = 'sold' AND EXISTS (
   SELECT 1 FROM auctions n
   WHERE n.region = pa_ended.region AND n.house_id = pa_ended.house_id
-    AND n.item_id = pa_ended.item_id AND n.first_seen = pa_ended.ended_at
+    AND n.item_id = pa_ended.item_id AND COALESCE(n.suffix, '') = pa_ended.suffix
+    AND n.first_seen = pa_ended.ended_at
     AND n.start_quantity = pa_ended.left_qty
     AND n.unit_price <= pa_ended.unit_price);
 
@@ -564,7 +579,7 @@ UPDATE pa_ended SET undercut_alive = 1
 WHERE outcome = 'sold' AND relist = 0 AND EXISTS (
   SELECT 1 FROM auctions b
   WHERE b.region = pa_ended.region AND b.house_id = pa_ended.house_id
-    AND b.item_id = pa_ended.item_id
+    AND b.item_id = pa_ended.item_id AND COALESCE(b.suffix, '') = pa_ended.suffix
     AND b.first_seen <= pa_ended.last_seen
     AND (b.ended_at IS NULL OR b.ended_at > pa_ended.ended_at)
     AND b.unit_price <= pa_ended.unit_price * 0.95);
@@ -751,16 +766,365 @@ downloader, not part of this document's scope.
 2. **Keep an aggregate of ended auctions** (per item, house, day and
    relative-price bucket: units sold, expired, unknown, cancelled) before
    pruning, so the price-response curve survives beyond 30 days.
-3. **Store the random suffix / bonus of gear** with the auction, and analyse
-   gear by `(item_id, suffix)`.
-4. **Record the gap used for each outcome** (or keep the scans that
-   `last_seen` refers to), so outcomes can always be re-checked.
+3. ~~Store the random suffix of gear~~: done in PR #1 (`auctions.suffix`,
+   `variant_snapshots`); the KPIs use it.
+4. **Record the gap used for each outcome**, so outcomes can always be
+   re-checked. (Auctions pointing at scans deleted by the old Database Cleanup
+   are repaired by PR #1.)
 5. **Flag re-listings at download time** using rule 4.2 a), so
    `sales_hourly` can be stored already cleaned.
 
 ---
 
-## 11. Glossary
+## 11. Official per-item KPI list
+
+Agreed with the user on 2026-11-29. These are the values the app computes
+for every **market** = `(region, faction, item_id, suffix)`, where `faction`
+is `alliance`, `horde` or `neutral` (all houses of the faction together, as
+in "Unify by faction") and `suffix` is `''` for items without a random
+suffix.
+
+### 11.1 Parameters
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `WINDOW_DAYS` | 14 | analysis window (section 7) |
+| `SHORT_DAYS` | 3 | short window for the trend |
+| `LISTING_HOURS` | 8 | listing duration the price is computed for (2, 8 or 24) |
+| `TARGET_STR` | 0.50 | wanted chance of selling (curve ceiling) |
+| `K_QUEUE` | 0.6 | share of demand that reaches a new listing (queue ceiling) |
+| `MAX_GAP_H` | 2 | disappearances after a longer gap are excluded (4.1) |
+
+`window_hours` = hours of data inside the window: `(t_end − max(t_first,
+t_end − WINDOW_DAYS × 86400)) / 3600`, with `t_end` the newest and `t_first`
+the oldest scan. With less history than the window, rates are divided by the
+real hours, not by 14 days.
+
+### 11.2 Core KPIs (stored per market, exported to the addon)
+
+| # | Field | Unit | Definition | Why it helps selling |
+| --- | --- | --- | --- | --- |
+| 1 | `max_price` | copper | `min(curve_max, queue_max, p90)`, the ceilings of section 6.2 to 6.4 (`curve_max` and `queue_max` may be NULL: then they are left out of the `min`) | The price to type in: the most you can ask and still sell |
+| 2 | `floor_price` | copper | `max(p25, vendor_price)`; `vendor_price` is NULL until a source exists, then `floor_price = p25` | Below it, better wait than sell cheap; if `max_price < floor_price` the advice is "wait" |
+| 3 | `sell_prob_8h`, `sell_prob_24h` | 0–1 | Hazard method (5.2): `1 − exp(−h × D)` with `h = sold_units / unit_hours_listed`, D = 8 and 24 | Turnover: will it sell during one listing |
+| 4 | `grade` | A/B/C | Section 8 rules (table in 11.5) | How much to trust 1–3 |
+| 5 | `velocity_per_hour` | units/h | `sold_units / window_hours`, genuine sales only (cancellations removed, unknown weighted) | How much the item really sells |
+| 6 | `days_of_supply` | days | `listed_units / (velocity_per_hour × 24)`; NULL when velocity is 0 | High = saturated market, sell few or wait |
+| 7 | `units_below_max` | units | units listed now with `unit_price < max_price` | How many units must sell before yours at the recommended price |
+| 8 | `min_price_now`, `price_vs_normal` | copper, ratio | lowest unit price listed now (all houses of the faction); `min_price_now / normal_min_price − 1`, where `normal_min_price` is the average hourly lowest price in the window (`faction_item_hourly.min_price`). −0.20 = "the cheapest listing is 20 % below its usual level". `faction_item_hourly` has no suffix split, so it is NULL for gear variants | Is now a good moment to sell |
+
+### 11.3 Analysis KPIs (stored per market, shown in the app window)
+
+| # | Field | Unit | Definition | Why it helps |
+| --- | --- | --- | --- | --- |
+| 9 | `p25`, `p50`, `p75`, `p90` | copper | quantity-weighted percentiles of genuine sale prices in the window (6.1) | What buyers really pay |
+| 10 | `cancel_share` | 0–1 | `cancelled_units / stored_sold_units`: share of the units stored as `sold` that rules 4.2 a/b reclassified as cancelled | High = price war, other sellers or bots undercutting |
+| 11 | `trend_3d_vs_14d` | ratio | `p50_3d / p50 − 1`, genuine sales; flag `trend_alert` when `abs() > 0.15` | Market moving up or down |
+| 12 | `best_hours_utc` | text | the 3 hours of the day (0–23, UTC) with most genuine units sold, e.g. `"18,19,20"`; the app shows them in local time; empty with less than 7 days of history | When to post |
+| 13 | `median_hours_to_sell` | hours | median of `ended_at − first_seen` over genuinely sold auctions, excluding auctions already listed in the first scan of their house (left-censored, 4.5); ±1 scan | How long a sale takes |
+
+Supporting fields, stored with the KPIs because the grade and the app need
+them: `computed_at`, `window_hours`, `ended_auctions`, `auctions_with_sale`,
+`sold_units`, `expired_units`, `cancelled_units`, `str_low`, `str_high`,
+`listed_units`, `normal_min_price`, `curve_max`, `queue_max`.
+
+### 11.4 Suggested storage
+
+One table, rebuilt after every download (it is small: one row per market):
+
+```sql
+CREATE TABLE IF NOT EXISTS item_kpis (
+    region TEXT NOT NULL, faction TEXT NOT NULL,
+    item_id INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT '',
+    computed_at INTEGER NOT NULL, window_hours REAL NOT NULL,
+    -- core
+    max_price INTEGER, floor_price INTEGER,
+    sell_prob_8h REAL, sell_prob_24h REAL, grade TEXT NOT NULL,
+    velocity_per_hour REAL, days_of_supply REAL, units_below_max INTEGER,
+    min_price_now INTEGER, price_vs_normal REAL,
+    -- analysis
+    p25 INTEGER, p50 INTEGER, p75 INTEGER, p90 INTEGER,
+    cancel_share REAL, trend_3d_vs_14d REAL, trend_alert INTEGER,
+    best_hours_utc TEXT, median_hours_to_sell REAL,
+    -- supporting
+    ended_auctions INTEGER, auctions_with_sale INTEGER,
+    sold_units REAL, expired_units REAL, cancelled_units INTEGER,
+    str_low REAL, str_high REAL, listed_units INTEGER, normal_min_price INTEGER,
+    curve_max INTEGER, queue_max INTEGER,
+    PRIMARY KEY (region, faction, item_id, suffix)
+) WITHOUT ROWID;
+```
+
+The addon's Lua file gets the 8 core values per faction and item, for
+example `[3858] = {max = 1363, floor = 1170, p8 = 0.79, p24 = 0.99, grade =
+"C", vel = 3393, dos = 0.30, below = 16186, min = 1000, vsn = -0.07}`
+(Mithril Ore, Alliance, real values from 11.6).
+
+### 11.5 SQL for all KPIs except the curve
+
+Run 9.1 first (it fills `pa_units` with `faction` and `suffix`). `exp()` and
+`sqrt()` need SQLite math functions; from Python register them with
+`conn.create_function("exp", 1, math.exp)` and
+`conn.create_function("sqrt", 1, math.sqrt)`. `curve_max` (6.2) needs
+isotonic regression and is computed in Python from `pa_units`; this SQL
+leaves it NULL, and the final `max_price` is then
+`min(curve_max, queue_max, p90)` in Python.
+
+```sql
+-- Parameters (11.1).
+DROP TABLE IF EXISTS kpi_params;
+CREATE TEMP TABLE kpi_params AS
+SELECT t_end, t_end - 14 * 86400 AS t_start, t_end - 3 * 86400 AS t_start_short,
+       (t_end - MAX(t_first, t_end - 14 * 86400)) / 3600.0 AS window_hours,
+       8 AS listing_hours, 0.6 AS k_queue
+FROM (SELECT MAX(taken_at) AS t_end, MIN(taken_at) AS t_first FROM snapshots);
+
+-- Sales, expiries, cancellations (KPIs 5, 10 and the grade inputs).
+DROP TABLE IF EXISTS kpi_sales;
+CREATE TEMP TABLE kpi_sales AS
+SELECT region, faction, item_id, suffix,
+       COUNT(*)                                          AS ended_auctions,
+       SUM(genuine + unk_sold > 0)                       AS auctions_with_sale,
+       SUM(genuine + unk_sold)                           AS sold_units,
+       SUM(expired + unk_expired)                        AS expired_units,
+       SUM(cancelled)                                    AS cancelled_units,
+       SUM(CASE WHEN outcome = 'sold' THEN sold_quantity ELSE 0 END) AS stored_sold_units,
+       SUM(genuine) * 1.0
+         / NULLIF(SUM(genuine + expired + unk_sold + unk_expired), 0) AS str_low,
+       SUM(genuine + unk_sold + unk_expired) * 1.0
+         / NULLIF(SUM(genuine + expired + unk_sold + unk_expired), 0) AS str_high
+FROM pa_units
+GROUP BY region, faction, item_id, suffix;
+
+-- Unit-hours on sale inside the window, ended and listed auctions (KPI 3).
+DROP TABLE IF EXISTS kpi_exposure;
+CREATE TEMP TABLE kpi_exposure AS
+SELECT a.region, h.faction, a.item_id, COALESCE(a.suffix, '') AS suffix,
+       SUM(a.quantity * (MIN(COALESCE(a.ended_at, a.last_seen), p.t_end)
+                         - MAX(a.first_seen, p.t_start)) / 3600.0) AS unit_hours
+FROM auctions a
+JOIN houses h ON h.region = a.region AND h.house_id = a.house_id
+CROSS JOIN kpi_params p
+WHERE COALESCE(a.ended_at, a.last_seen) > p.t_start
+GROUP BY a.region, h.faction, a.item_id, COALESCE(a.suffix, '');
+
+-- Genuine sale price percentiles, long and short window (KPIs 9, 11).
+DROP TABLE IF EXISTS kpi_prices;
+CREATE TEMP TABLE kpi_prices AS
+WITH s AS (
+  SELECT region, faction, item_id, suffix, 'long' AS win, unit_price,
+         SUM(genuine + unk_sold) AS units
+  FROM pa_units WHERE genuine + unk_sold > 0
+  GROUP BY region, faction, item_id, suffix, unit_price
+  UNION ALL
+  SELECT region, faction, item_id, suffix, 'short', unit_price,
+         SUM(genuine + unk_sold)
+  FROM pa_units
+  WHERE genuine + unk_sold > 0
+    AND ended_at >= (SELECT t_start_short FROM kpi_params)
+  GROUP BY region, faction, item_id, suffix, unit_price),
+c AS (
+  SELECT s.*,
+         SUM(units) OVER (PARTITION BY region, faction, item_id, suffix, win
+                          ORDER BY unit_price ROWS UNBOUNDED PRECEDING)
+         / SUM(units) OVER (PARTITION BY region, faction, item_id, suffix, win) AS cum
+  FROM s)
+SELECT region, faction, item_id, suffix,
+       MIN(CASE WHEN win = 'long'  AND cum >= 0.25 THEN unit_price END) AS p25,
+       MIN(CASE WHEN win = 'long'  AND cum >= 0.50 THEN unit_price END) AS p50,
+       MIN(CASE WHEN win = 'long'  AND cum >= 0.75 THEN unit_price END) AS p75,
+       MIN(CASE WHEN win = 'long'  AND cum >= 0.90 THEN unit_price END) AS p90,
+       MIN(CASE WHEN win = 'short' AND cum >= 0.50 THEN unit_price END) AS p50_short
+FROM c GROUP BY region, faction, item_id, suffix;
+
+-- Order book now: auctions in the latest scan of each house (KPIs 6, 7, 8).
+DROP TABLE IF EXISTS kpi_book;
+CREATE TEMP TABLE kpi_book AS
+SELECT a.region, h.faction, a.item_id, COALESCE(a.suffix, '') AS suffix,
+       a.unit_price, SUM(a.quantity) AS units
+FROM auctions a
+JOIN houses h ON h.region = a.region AND h.house_id = a.house_id
+JOIN (SELECT region, house_id, MAX(taken_at) AS t FROM snapshots
+      GROUP BY region, house_id) l
+  ON l.region = a.region AND l.house_id = a.house_id AND a.last_seen = l.t
+WHERE a.ended_at IS NULL AND a.unit_price IS NOT NULL
+GROUP BY a.region, h.faction, a.item_id, COALESCE(a.suffix, ''), a.unit_price;
+
+-- Usual lowest price: average hourly lowest price of the faction (KPI 8).
+DROP TABLE IF EXISTS kpi_normal;
+CREATE TEMP TABLE kpi_normal AS
+SELECT f.region, f.faction, f.item_id, '' AS suffix,
+       CAST(AVG(f.min_price) AS INTEGER) AS normal_min_price
+FROM faction_item_hourly f CROSS JOIN kpi_params p
+WHERE f.hour >= p.t_start AND f.min_price IS NOT NULL
+GROUP BY f.region, f.faction, f.item_id;
+
+-- Queue ceiling (6.3): highest price whose cheaper units fit in the demand.
+DROP TABLE IF EXISTS kpi_queue;
+CREATE TEMP TABLE kpi_queue AS
+WITH b AS (
+  SELECT k.*, s.sold_units / p.window_hours * p.listing_hours * p.k_queue AS demand,
+         SUM(k.units) OVER (PARTITION BY k.region, k.faction, k.item_id, k.suffix
+                            ORDER BY k.unit_price) - k.units AS units_cheaper
+  FROM kpi_book k
+  JOIN kpi_prices r USING (region, faction, item_id, suffix)
+  JOIN kpi_sales s USING (region, faction, item_id, suffix)
+  CROSS JOIN kpi_params p
+  WHERE k.unit_price <= 3 * r.p50)            -- 4.4: far-off listings never compete
+SELECT region, faction, item_id, suffix,
+       CASE WHEN MAX(units_cheaper + units) <= MAX(demand) THEN NULL  -- whole book sells
+            ELSE MAX(CASE WHEN units_cheaper <= demand THEN unit_price END) - 1
+       END AS queue_max
+FROM b GROUP BY region, faction, item_id, suffix;
+
+-- Median time to sell (KPI 13), not left-censored.
+DROP TABLE IF EXISTS kpi_tts;
+CREATE TEMP TABLE kpi_tts AS
+WITH f AS (SELECT region, house_id, MIN(taken_at) AS first_scan
+           FROM snapshots GROUP BY region, house_id),
+t AS (
+  SELECT u.region, u.faction, u.item_id, u.suffix,
+         (u.ended_at - u.first_seen) / 3600.0 AS hours,
+         ROW_NUMBER() OVER (PARTITION BY u.region, u.faction, u.item_id, u.suffix
+                            ORDER BY u.ended_at - u.first_seen) AS rn,
+         COUNT(*) OVER (PARTITION BY u.region, u.faction, u.item_id, u.suffix) AS n
+  FROM pa_units u JOIN f ON f.region = u.region AND f.house_id = u.house_id
+  WHERE u.outcome = 'sold' AND u.relist = 0 AND u.undercut_alive = 0
+    AND u.gap_h <= 2 AND u.first_seen > f.first_scan)
+SELECT region, faction, item_id, suffix,
+       ROUND(MIN(CASE WHEN rn >= n / 2.0 THEN hours END), 1) AS median_hours_to_sell
+FROM t GROUP BY region, faction, item_id, suffix;
+
+-- Best hours of the day (KPI 12). Only meaningful with 7+ days of history.
+DROP TABLE IF EXISTS kpi_hours;
+CREATE TEMP TABLE kpi_hours AS
+WITH h AS (
+  SELECT region, faction, item_id, suffix,
+         CAST(strftime('%H', ended_at, 'unixepoch') AS INTEGER) AS hour_utc,
+         SUM(genuine + unk_sold) AS units
+  FROM pa_units GROUP BY region, faction, item_id, suffix, hour_utc),
+r AS (
+  SELECT h.*, ROW_NUMBER() OVER (PARTITION BY region, faction, item_id, suffix
+                                 ORDER BY units DESC) AS rk
+  FROM h WHERE units > 0)
+SELECT region, faction, item_id, suffix, group_concat(hour_utc, ',') AS best_hours_utc
+FROM (SELECT * FROM r WHERE rk <= 3 ORDER BY hour_utc)
+GROUP BY region, faction, item_id, suffix;
+
+-- All KPIs together (curve_max is added in Python).
+WITH m AS (
+  SELECT s.region, s.faction, s.item_id, s.suffix,
+         MIN(COALESCE(q.queue_max, r.p90), r.p90) AS max_price
+  FROM kpi_sales s
+  JOIN kpi_prices r USING (region, faction, item_id, suffix)
+  LEFT JOIN kpi_queue q USING (region, faction, item_id, suffix)),
+below AS (
+  SELECT m.region, m.faction, m.item_id, m.suffix, m.max_price,
+         COALESCE(SUM(k.units), 0) AS units_below_max
+  FROM m LEFT JOIN kpi_book k
+    ON k.region = m.region AND k.faction = m.faction AND k.item_id = m.item_id
+   AND k.suffix = m.suffix AND k.unit_price < m.max_price
+  GROUP BY m.region, m.faction, m.item_id, m.suffix)
+SELECT s.region, s.faction, s.item_id, s.suffix, i.name,
+       p.window_hours,
+       -- 1, 2
+       w.max_price,
+       r.p25                                                         AS floor_price,
+       -- 3
+       ROUND(1 - exp(-(s.sold_units / e.unit_hours) * 8), 3)         AS sell_prob_8h,
+       ROUND(1 - exp(-(s.sold_units / e.unit_hours) * 24), 3)        AS sell_prob_24h,
+       -- 4 (section 8, Wilson width on auctions)
+       CASE
+         WHEN s.ended_auctions >= 100 AND s.auctions_with_sale >= 30
+              AND p.window_hours >= 168 AND s.str_high - s.str_low <= 0.20
+              AND 2 * 1.96 * sqrt(s.auctions_with_sale * 1.0 / s.ended_auctions
+                     * (1 - s.auctions_with_sale * 1.0 / s.ended_auctions) / s.ended_auctions
+                     + 1.96 * 1.96 / (4.0 * s.ended_auctions * s.ended_auctions))
+                  / (1 + 1.96 * 1.96 / s.ended_auctions) <= 0.15 THEN 'A'
+         WHEN s.ended_auctions >= 30 AND s.auctions_with_sale >= 10
+              AND p.window_hours >= 24 AND s.str_high - s.str_low <= 0.20 THEN 'B'
+         ELSE 'C' END                                                AS grade,
+       -- 5, 6
+       ROUND(s.sold_units / p.window_hours, 1)                       AS velocity_per_hour,
+       ROUND(b.listed_units / NULLIF(s.sold_units / p.window_hours * 24, 0), 2)
+                                                                     AS days_of_supply,
+       -- 7
+       w.units_below_max,
+       -- 8
+       b.min_price_now,
+       ROUND(b.min_price_now * 1.0 / n.normal_min_price - 1, 3)      AS price_vs_normal,
+       -- 9 to 13
+       r.p25, r.p50, r.p75, r.p90,
+       ROUND(s.cancelled_units * 1.0 / NULLIF(s.stored_sold_units, 0), 3) AS cancel_share,
+       ROUND(r.p50_short * 1.0 / r.p50 - 1, 3)                       AS trend_3d_vs_14d,
+       ABS(r.p50_short * 1.0 / r.p50 - 1) > 0.15                     AS trend_alert,
+       CASE WHEN p.window_hours >= 168 THEN hh.best_hours_utc END    AS best_hours_utc,
+       t.median_hours_to_sell,
+       -- supporting
+       s.ended_auctions, s.auctions_with_sale, ROUND(s.sold_units) AS sold_units,
+       ROUND(s.expired_units) AS expired_units, s.cancelled_units,
+       ROUND(s.str_low, 3) AS str_low, ROUND(s.str_high, 3) AS str_high,
+       b.listed_units, n.normal_min_price, q.queue_max
+FROM kpi_sales s
+CROSS JOIN kpi_params p
+JOIN kpi_prices r USING (region, faction, item_id, suffix)
+LEFT JOIN kpi_exposure e USING (region, faction, item_id, suffix)
+LEFT JOIN (SELECT region, faction, item_id, suffix, SUM(units) AS listed_units,
+                  MIN(unit_price) AS min_price_now
+           FROM kpi_book GROUP BY region, faction, item_id, suffix) b
+  USING (region, faction, item_id, suffix)
+LEFT JOIN kpi_queue q USING (region, faction, item_id, suffix)
+JOIN below w USING (region, faction, item_id, suffix)
+LEFT JOIN kpi_normal n USING (region, faction, item_id, suffix)
+LEFT JOIN kpi_tts t USING (region, faction, item_id, suffix)
+LEFT JOIN kpi_hours hh USING (region, faction, item_id, suffix)
+LEFT JOIN items i ON i.item_id = s.item_id
+WHERE r.p50 IS NOT NULL;
+```
+
+### 11.6 Real values (Alliance, all Alliance houses, 4.6-hour copy)
+
+The SQL above was run on the copy of the real data described in 2.2
+(Alliance houses only, 7,324 markets, about 4 minutes in total; the two
+cleaning `UPDATE`s take most of it). `curve_max` is not included.
+
+| KPI | Linen Cloth | Mithril Ore | Kingsblood | Medium Hide | Elemental Water | Purple Lotus |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 `max_price` | 49 c | 13s 63 | 3s 27 | 7s 97 | 19s 80 | 6s 83 |
+| 2 `floor_price` | 26 c | 11s 70 | 1s 37 | 3s 19 | 7s 98 | 7s 45 |
+| 3 `sell_prob_8h` / `_24h` | 75 % / 98 % | 79 % / 99 % | 77 % / 99 % | 62 % / 95 % | 72 % / 98 % | 26 % / 59 % |
+| 4 `grade` | C | C | C | C | C | C |
+| 5 `velocity_per_hour` | 13,352 | 3,393 | 2,301 | 773 | 864 | 397 |
+| 6 `days_of_supply` | 0.27 | 0.30 | 0.26 | 0.31 | 0.21 | 1.33 |
+| 7 `units_below_max` | 41,177 | 16,186 | 5,914 | 3,400 | 3,295 | 1,737 |
+| 8 `min_price_now` / `price_vs_normal` | 22 c / +16 % | 10s 00 / −7 % | 90 c / +22 % | 2s 19 / −4 % | 6s 50 / −16 % | 5s 50 / −5 % |
+| 9 `p25` / `p50` / `p75` / `p90` | 26 / 30 / 37 / 49 c | 11s 70 / 12s 43 / 12s 84 / 14s 25 | 1s 37 / 1s 40 / 3s 00 / 3s 27 | 3s 19 / 5s 99 / 6s 49 / 10s 74 | 7s 98 / 10s 71 / 14s 75 / 19s 80 | 7s 45 / 8s 44 / 10s 24 / 13s 48 |
+| 10 `cancel_share` | 27 % | 34 % | 38 % | 53 % | 50 % | 90 % |
+| 11 `trend_3d_vs_14d` | 0 % | 0 % | 0 % | 0 % | 0 % | 0 % |
+| 12 `best_hours_utc` | (needs 7 days) | | | | | |
+| 13 `median_hours_to_sell` | 1.1 h | 1.1 h | 0.8 h | 0.8 h | 1.3 h | 1.1 h |
+
+How to read it:
+
+- **Grade C everywhere** is correct: 4.6 hours of history, and the
+  sold/unknown bounds are wide (`str_low`–`str_high` about 0.5–0.95). None
+  of these prices should be used yet.
+- **Purple Lotus:** `max_price` (6s 83) is below `floor_price` (7s 45), so
+  the advice is "wait": the book is deep and cheap compared with what buyers
+  paid. Its `cancel_share` of 90 % shows a price war.
+- **Kingsblood:** the whole Alliance book sells within 8 hours at the
+  current pace, so the queue sets no limit and `max_price` = `p90`. Its
+  wide `p25`–`p90` range (1s 37 to 3s 27) mixes houses with very different
+  prices: with more data, check whether the houses of a faction really form
+  one market (compare `p50` per house).
+- **Trend is 0 %** because the 3-day and 14-day windows contain the same 4.6
+  hours; **days of supply under 1** and the high velocities come from one
+  busy afternoon plus the cancellations rules 4.2 cannot catch. Both settle
+  with more history.
+
+---
+
+## 12. Glossary
 
 - **Sell-through rate (STR):** share of offered units that are bought.
 - **Velocity:** units bought per hour.
