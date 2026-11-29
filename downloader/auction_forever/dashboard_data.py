@@ -129,6 +129,20 @@ class DashboardData:
             conn.close()
         return [Snapshot(*r) for r in rows]
 
+    def latest_totals(self) -> tuple[int | None, int, int | None]:
+        """(data time, auctions, total value) of the latest scan of every house."""
+        conn = self._connect()
+        if conn is None:
+            return None, 0, None
+        try:
+            row = conn.execute("SELECT MAX(data_time), COALESCE(SUM(auctions), 0),"
+                               " SUM(total_value) FROM latest_totals").fetchone()
+        except sqlite3.OperationalError:
+            return None, 0, None
+        finally:
+            conn.close()
+        return row
+
     def previous_scan_time(self, snapshot: Snapshot) -> int | None:
         """Time of the scan of the same house that came before `snapshot`.
 
@@ -157,13 +171,10 @@ class DashboardData:
             source = ("SELECT item_id, auctions, quantity, total_value, min_price"
                       " FROM item_snapshots WHERE snapshot_id = ?")
             args: list = [snapshot.id]
-        else:
-            source = ("SELECT t.item_id, SUM(t.auctions) AS auctions,"
-                      " SUM(t.quantity) AS quantity, SUM(t.total_value) AS total_value,"
-                      " MIN(t.min_price) AS min_price FROM item_snapshots t"
-                      " WHERE t.snapshot_id IN (SELECT id FROM snapshots s WHERE s.taken_at ="
-                      " (SELECT MAX(taken_at) FROM snapshots l WHERE l.region = s.region"
-                      " AND l.house_id = s.house_id)) GROUP BY t.item_id")
+        else:  # pre-computed after every download
+            source = ("SELECT item_id, SUM(auctions) AS auctions, SUM(quantity) AS quantity,"
+                      " SUM(total_value) AS total_value, MIN(min_price) AS min_price"
+                      " FROM latest_item_totals GROUP BY item_id")
             args = []
         where = ["1=1"]
         if item_ids:

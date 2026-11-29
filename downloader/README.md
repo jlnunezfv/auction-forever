@@ -216,6 +216,16 @@ compares each snapshot with the previous one:
   with). If the PC was off for hours, most vanished auctions become `unknown`
   instead of fake sales.
 
+**Pre-computed totals.** Everything the window shows as a total is computed
+once, when the scan is downloaded, and saved: per scan in `snapshots`
+(`items`, `total_value`, `new_auctions`, `ended_auctions`), per item per scan
+in `item_snapshots`, and the "latest scan of every house" totals in
+`latest_totals` and `latest_item_totals` (refreshed after every download).
+Opening the app does not recompute them. When the app starts, it checks for
+scans saved by older versions without totals and fills them in, in the
+background (rebuilt from the `auctions` table, so very old scans whose ended
+auctions were already pruned get approximate values).
+
 **Ready-made views** (use them like tables):
 
 | View | What |

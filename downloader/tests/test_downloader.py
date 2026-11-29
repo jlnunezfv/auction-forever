@@ -80,6 +80,10 @@ def test_run_once_filters_and_saves(tmp_path):
     assert "[2589] = {150, 26, 3}," in lua
     assert "[4306] = {nil, 1, 1}," in lua
 
+    from auction_forever.dashboard_data import DashboardData
+    _, auctions, _ = DashboardData(tmp_path / "history.db").latest_totals()
+    assert auctions == 2 * 4  # 2 houses x (3 auctions + 1 commodity), totals saved
+
 
 def test_second_run_skips_unchanged(tmp_path):
     cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))

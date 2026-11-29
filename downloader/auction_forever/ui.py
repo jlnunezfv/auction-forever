@@ -320,13 +320,11 @@ class Dashboard:
     def refresh(self) -> None:
         self.refresh_api_usage()
         self._snapshots = self.data.snapshots()
-        if self._snapshots:
-            latest = max(s.taken_at for s in self._snapshots)
-            current = [s for s in self._snapshots if s.taken_at == latest]
+        data_time, auctions, value = self.data.latest_totals()
+        if data_time:
             self.last_var.set(
-                f"Last data refresh: {_time(latest)}   ·   "
-                f"{sum(s.auctions for s in current):,} auctions   ·   "
-                f"{format_money(sum(s.total_value or 0 for s in current))}")
+                f"Last data refresh: {_time(data_time)}   ·   {auctions:,} auctions"
+                f" (latest scan of each house)   ·   {format_money(value or 0)}")
         self._show_snapshots()
         if self.selected is None and self._snapshots:
             first = self.snap_tree.tree.get_children()

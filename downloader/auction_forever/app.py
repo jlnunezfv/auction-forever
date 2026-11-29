@@ -143,6 +143,27 @@ def run_tray(base: Path, cfg_file: Path) -> int:
         pystray.MenuItem("Quit", on_ui(quit_app)),
     )
 
+    def backfill_totals():
+        """Complete totals of scans saved by older versions (in the background)."""
+        from .history import HistoryDB
+
+        db_path = data_dir / "history.db"
+        if not db_path.exists():
+            return
+        try:
+            with scheduler.run_lock:
+                db = HistoryDB(db_path)
+                try:
+                    fixed = db.backfill_totals()
+                finally:
+                    db.close()
+            if fixed:
+                log.info("Computed missing totals for %d scan(s)", fixed)
+                ui.post(ui.refresh)
+        except Exception:
+            log.exception("Computing missing totals failed")
+
+    threading.Thread(target=backfill_totals, name="backfill", daemon=True).start()
     ui.refresh()
     if problems:
         ui.set_status("Settings problem: " + " ".join(problems) +

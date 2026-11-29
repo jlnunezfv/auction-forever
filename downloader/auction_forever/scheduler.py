@@ -23,6 +23,7 @@ class Scheduler:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._run_lock = threading.Lock()  # held while a download is running
+        self.run_lock = self._run_lock  # for other database writers (backfill)
         self._stale = False  # settings changed: make a new downloader before the next run
         self._thread = threading.Thread(target=self._loop, name="downloader", daemon=True)
         self.last_status = "Starting..."

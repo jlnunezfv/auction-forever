@@ -14,6 +14,7 @@ def make_db(tmp_path):
                             a(5, 2589, 2, "VERY_LONG", buyout=1200)],
               T0 + timedelta(hours=1), "lm2")
     db.save_items([(2589, "Linen Cloth", "COMMON"), (4306, "Silk Cloth", "COMMON")], T0)
+    db.refresh_latest_totals()  # done by the downloader after every run
     db.close()
     return DashboardData(tmp_path / "history.db")
 
@@ -84,3 +85,34 @@ def test_items_list(tmp_path):
     assert [(r[0], r[3]) for r in rows] == [(2589, 2), (4306, 30)]
     assert data.previous_scan_time(latest) == first.taken_at
     assert data.previous_scan_time(first) is None
+
+
+def test_latest_totals(tmp_path):
+    data = make_db(tmp_path)
+    data_time, auctions, value = data.latest_totals()
+    assert (auctions, value) == (2, 30 * 20 + 1200)
+    assert data_time == data.snapshots()[0].taken_at
+
+
+def test_backfill_fills_missing_totals(tmp_path):
+    make_db(tmp_path)
+    db = HistoryDB(tmp_path / "history.db")
+    full = db.conn.execute("SELECT id, items, total_value, new_auctions, ended_auctions"
+                           " FROM snapshots ORDER BY id").fetchall()
+    items_full = db.conn.execute("SELECT * FROM item_snapshots ORDER BY 1, 2").fetchall()
+    # Pretend the scans were stored by an old version without totals.
+    db.conn.execute("UPDATE snapshots SET items=NULL, total_value=NULL,"
+                    " new_auctions=NULL, ended_auctions=NULL")
+    db.conn.execute("UPDATE item_snapshots SET total_value=NULL")
+    db.conn.execute("DELETE FROM latest_totals")
+    db.conn.commit()
+    assert db.backfill_totals() == 2
+    assert db.backfill_totals() == 0  # nothing left to do
+    after = db.conn.execute("SELECT id, items, total_value, new_auctions, ended_auctions"
+                            " FROM snapshots ORDER BY id").fetchall()
+    assert after[1] == full[1]
+    # The first scan's item 4306 was later partly bought, so its value is
+    # rebuilt from the last seen quantity (approximate for old scans).
+    assert after[0][:2] == full[0][:2] and after[0][3:] == full[0][3:]
+    assert db.conn.execute("SELECT COUNT(*) FROM latest_totals").fetchone()[0] == 1
+    assert len(items_full) == db.conn.execute("SELECT COUNT(*) FROM item_snapshots").fetchone()[0]

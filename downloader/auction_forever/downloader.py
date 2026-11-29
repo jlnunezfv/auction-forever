@@ -280,6 +280,8 @@ class Downloader:
                                  self.cfg.addon_export_path)
         storage.prune_snapshots(self.data_dir, self.cfg.keep_snapshots_days, now)
         if self.history:
+            if result.houses_saved:
+                self.history.refresh_latest_totals(self.cfg.region)
             self.history.prune_auctions(self.cfg.keep_auction_days, now)
         return result
 

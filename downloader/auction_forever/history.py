@@ -135,6 +135,28 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE INDEX IF NOT EXISTS ix_items_name ON items (name COLLATE NOCASE);
 
+-- Pre-computed totals for the dashboard, refreshed after every download.
+-- Per item, added up over the latest scan of every house of a region.
+CREATE TABLE IF NOT EXISTS latest_item_totals (
+    region      TEXT    NOT NULL,
+    item_id     INTEGER NOT NULL,
+    auctions    INTEGER NOT NULL,
+    quantity    INTEGER NOT NULL,
+    total_value INTEGER,
+    min_price   INTEGER,
+    PRIMARY KEY (region, item_id)
+) WITHOUT ROWID;
+
+-- Per region, the latest scan of every house added up.
+CREATE TABLE IF NOT EXISTS latest_totals (
+    region      TEXT PRIMARY KEY,
+    data_time   INTEGER,
+    houses      INTEGER NOT NULL,
+    auctions    INTEGER NOT NULL,
+    items       INTEGER NOT NULL,
+    total_value INTEGER
+);
+
 -- Battle.net API requests made by this app, per minute (UTC unix time).
 CREATE TABLE IF NOT EXISTS api_requests (
     minute INTEGER PRIMARY KEY,
@@ -447,6 +469,74 @@ class HistoryDB:
                 "INSERT OR REPLACE INTO items VALUES (?,?,?,?)",
                 [(item_id, name, quality, ts) for item_id, name, quality in items])
 
+    # -- pre-computed totals ---------------------------------------------------
+    # Totals per scan (snapshots.items / total_value / new_auctions /
+    # ended_auctions) and per item per scan (item_snapshots) are written by
+    # record(). The two latest_* tables hold the "all houses" totals.
+
+    def refresh_latest_totals(self, region: str | None = None) -> None:
+        regions = [region] if region else [r[0] for r in self.conn.execute(
+            "SELECT DISTINCT region FROM snapshots")]
+        latest_ids = ("SELECT id FROM snapshots s WHERE s.region = ? AND s.taken_at ="
+                      " (SELECT MAX(taken_at) FROM snapshots l WHERE l.region = s.region"
+                      " AND l.house_id = s.house_id)")
+        with self.conn:
+            for reg in regions:
+                self.conn.execute("DELETE FROM latest_item_totals WHERE region = ?", (reg,))
+                self.conn.execute(
+                    "INSERT INTO latest_item_totals SELECT ?, item_id, SUM(auctions),"
+                    " SUM(quantity), SUM(total_value), MIN(min_price) FROM item_snapshots"
+                    f" WHERE snapshot_id IN ({latest_ids}) GROUP BY item_id", (reg, reg))
+                self.conn.execute("DELETE FROM latest_totals WHERE region = ?", (reg,))
+                self.conn.execute(
+                    "INSERT INTO latest_totals SELECT ?, MAX(taken_at), COUNT(*),"
+                    " COALESCE(SUM(auctions), 0),"
+                    " (SELECT COUNT(*) FROM latest_item_totals WHERE region = ?),"
+                    f" SUM(total_value) FROM snapshots WHERE id IN ({latest_ids})",
+                    (reg, reg, reg))
+
+    def backfill_totals(self) -> int:
+        """Compute totals for scans stored without them (older versions).
+
+        Uses the auctions table, so for scans whose ended auctions were
+        already pruned (keep_auction_days) the values are approximate.
+        Returns the number of scans that were completed.
+        """
+        c = self.conn
+        missing = c.execute(
+            "SELECT id, region, house_id, taken_at FROM snapshots"
+            " WHERE items IS NULL OR total_value IS NULL OR new_auctions IS NULL"
+            " OR ended_auctions IS NULL OR EXISTS (SELECT 1 FROM item_snapshots i"
+            " WHERE i.snapshot_id = snapshots.id AND i.total_value IS NULL)").fetchall()
+        for snapshot_id, region, house_id, ts in missing:
+            listed = ("FROM auctions WHERE region = ? AND house_id = ?"
+                      " AND first_seen <= ? AND last_seen >= ?")
+            args = (region, house_id, ts, ts)
+            with c:
+                values = dict(c.execute(
+                    f"SELECT item_id, SUM(unit_price * quantity) {listed} GROUP BY item_id",
+                    args))
+                c.executemany(
+                    "UPDATE item_snapshots SET total_value = ?"
+                    " WHERE snapshot_id = ? AND item_id = ? AND total_value IS NULL",
+                    [(v, snapshot_id, item_id) for item_id, v in values.items()])
+                c.execute(
+                    "UPDATE snapshots SET"
+                    " items = COALESCE(items, (SELECT COUNT(*) FROM item_snapshots"
+                    "   WHERE snapshot_id = :id)),"
+                    " total_value = COALESCE(total_value, (SELECT SUM(total_value)"
+                    "   FROM item_snapshots WHERE snapshot_id = :id)),"
+                    " new_auctions = COALESCE(new_auctions, (SELECT COUNT(*) FROM auctions"
+                    "   WHERE region = :r AND house_id = :h AND first_seen = :ts)),"
+                    " ended_auctions = COALESCE(ended_auctions, (SELECT COUNT(*) FROM auctions"
+                    "   WHERE region = :r AND house_id = :h AND ended_at = :ts))"
+                    " WHERE id = :id",
+                    {"id": snapshot_id, "r": region, "h": house_id, "ts": ts})
+        has_latest = c.execute("SELECT 1 FROM latest_totals LIMIT 1").fetchone()
+        if missing or not has_latest:
+            self.refresh_latest_totals()
+        return len(missing)
+
     def add_api_requests(self, timestamps: list[float]) -> None:
         per_minute: dict[int, int] = {}
         for t in timestamps:
@@ -489,7 +579,8 @@ class HistoryDB:
 # Tables emptied by "Clear database". Item names and API request counts are
 # kept: names would cost thousands of API requests to look up again, and the
 # request counts are needed to stay under Blizzard's hourly limit.
-CLEARED_TABLES = ("item_snapshots", "snapshots", "auctions", "sales_hourly")
+CLEARED_TABLES = ("item_snapshots", "snapshots", "auctions", "sales_hourly",
+                  "latest_item_totals", "latest_totals")
 
 
 def clear_history_file(path: Path) -> None:
