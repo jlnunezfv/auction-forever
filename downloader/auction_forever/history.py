@@ -19,12 +19,15 @@ Views (v_*) roll this up per day, week and month. Open the file with
 from __future__ import annotations
 
 import hashlib
+import logging
 import sqlite3
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 6
+log = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 7
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -300,6 +303,10 @@ class HistoryDB:
             self._remove_repeated_snapshots()
         if row and int(row[0]) < 5:
             self._remove_empty_snapshots()
+        if row and int(row[0]) < 7:
+            fixed = self.repair_scan_references()
+            if fixed:
+                log.info("Repaired %d auction(s) that pointed at deleted scans", fixed)
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)",
                           (str(SCHEMA_VERSION),))
 
@@ -631,7 +638,41 @@ class HistoryDB:
                 self.conn.execute(f"DELETE FROM item_snapshots WHERE snapshot_id IN ({marks})",
                                   chunk)
                 self.conn.execute(f"DELETE FROM snapshots WHERE id IN ({marks})", chunk)
+            # Auctions seen in a deleted copy were also in the older scan it
+            # copied: point them back at a scan that still exists.
+            self._repair_scan_references()
         self.refresh_latest_totals()
+
+    def repair_scan_references(self) -> int:
+        """Point auction times that name a deleted scan at a scan that exists.
+
+        Returns how many auctions were changed.
+        """
+        with self._tx():
+            return self._repair_scan_references()
+
+    def _repair_scan_references(self) -> int:
+        def scan_exists(column: str) -> str:
+            return (f"EXISTS (SELECT 1 FROM snapshots s WHERE s.region = auctions.region"
+                    f" AND s.house_id = auctions.house_id AND s.taken_at = auctions.{column})")
+
+        def nearest(column: str, op: str, agg: str) -> str:
+            return (f"(SELECT {agg}(s.taken_at) FROM snapshots s WHERE s.region = auctions.region"
+                    f" AND s.house_id = auctions.house_id AND s.taken_at {op} auctions.{column})")
+
+        changed = 0
+        # Last seen in a deleted copy: the scan it copied (the latest one before).
+        # First seen / ended in a deleted scan: the next scan that exists.
+        for column, op, agg in (("last_seen", "<=", "MAX"), ("first_seen", ">=", "MIN"),
+                                ("ended_at", ">=", "MIN")):
+            target = nearest(column, op, agg)
+            changed += self.conn.execute(
+                f"UPDATE auctions SET {column} = {target}"
+                f" WHERE {column} IS NOT NULL AND NOT {scan_exists(column)}"
+                f" AND {target} IS NOT NULL").rowcount
+        # Keep first_seen <= last_seen.
+        self.conn.execute("UPDATE auctions SET last_seen = first_seen WHERE last_seen < first_seen")
+        return changed
 
     def add_api_requests(self, timestamps: list[float]) -> None:
         per_minute: dict[int, int] = {}

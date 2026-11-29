@@ -162,6 +162,9 @@ def test_find_and_delete_duplicate_scans(tmp_path):
     dup1 = copy_of(T0, T0 + timedelta(minutes=15))
     dup2 = copy_of(T0, T0 + timedelta(minutes=30))
     dup3 = copy_of(T0 + timedelta(hours=1), T0 + timedelta(hours=1, minutes=15))
+    # The older version also moved last_seen of the listed auctions to the copy.
+    db.conn.execute("UPDATE auctions SET last_seen=? WHERE ended_at IS NULL",
+                    (int((T0 + timedelta(hours=1, minutes=15)).timestamp()),))
     db.conn.commit()
 
     assert sorted(db.find_duplicate_scans()) == sorted([dup1, dup2, dup3])
@@ -171,3 +174,43 @@ def test_find_and_delete_duplicate_scans(tmp_path):
     assert db.find_duplicate_scans() == []
     left = db.conn.execute("SELECT COUNT(DISTINCT snapshot_id) FROM item_snapshots").fetchone()[0]
     assert left == 2
+    # No auction points at a deleted scan any more.
+    assert _dangling(db) == 0
+    assert db.conn.execute("SELECT DISTINCT last_seen FROM auctions WHERE ended_at IS NULL"
+                           ).fetchall() == [(int((T0 + timedelta(hours=1)).timestamp()),)]
+
+
+def _dangling(db):
+    return db.conn.execute(
+        "SELECT COUNT(*) FROM auctions a WHERE NOT EXISTS (SELECT 1 FROM snapshots s"
+        " WHERE s.region=a.region AND s.house_id=a.house_id AND s.taken_at=a.last_seen)"
+        " OR NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.region=a.region"
+        " AND s.house_id=a.house_id AND s.taken_at=a.first_seen)"
+        " OR (a.ended_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM snapshots s"
+        " WHERE s.region=a.region AND s.house_id=a.house_id AND s.taken_at=a.ended_at))"
+    ).fetchone()[0]
+
+
+def test_upgrade_repairs_auctions_pointing_at_deleted_scans(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", HOUSE, [a(1, 2589, 1, buyout=500), a(2, 2589, 2, buyout=900)], T0)
+    db.record("eu", HOUSE, [a(2, 2589, 2, buyout=900), a(3, 2589, 1, buyout=700)],
+              T0 + timedelta(hours=2))
+    # A database cleaned by an older version: times of scans that were deleted.
+    gone = int((T0 + timedelta(hours=1)).timestamp())
+    db.conn.execute("UPDATE auctions SET last_seen=? WHERE auction_id=1", (gone,))
+    db.conn.execute("UPDATE auctions SET ended_at=? WHERE auction_id=1", (gone + 60,))
+    db.conn.execute("UPDATE auctions SET last_seen=? WHERE auction_id=2",
+                    (int((T0 + timedelta(hours=2, minutes=20)).timestamp()),))
+    db.conn.execute("UPDATE meta SET value='6' WHERE key='schema_version'")
+    db.conn.commit()
+    assert _dangling(db) == 2
+    db.close()
+
+    db = HistoryDB(tmp_path / "history.db")
+    assert _dangling(db) == 0
+    rows = dict(db.conn.execute("SELECT auction_id, last_seen FROM auctions"))
+    assert rows[1] == int(T0.timestamp())
+    assert rows[2] == int((T0 + timedelta(hours=2)).timestamp())
+    ended = db.conn.execute("SELECT ended_at FROM auctions WHERE auction_id=1").fetchone()[0]
+    assert ended == int((T0 + timedelta(hours=2)).timestamp())
