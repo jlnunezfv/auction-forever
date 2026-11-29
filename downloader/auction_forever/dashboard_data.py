@@ -25,7 +25,11 @@ AUCTION_COLUMNS = {
     "first_seen": "a.first_seen",
     "last_seen": "a.last_seen",
     "outcome": "a.outcome",
+    "suffix": "COALESCE(a.suffix, '')",
 }
+
+# Sorting by item name also sorts by suffix ("Cloak of the Bear" < "Cloak of the Eagle").
+AUCTION_SORT = {**AUCTION_COLUMNS, "item_name": "(COALESCE(i.name, '') || ' ' || COALESCE(a.suffix, ''))"}
 
 MODES = ("listed", "new", "ended")
 
@@ -37,6 +41,7 @@ ITEM_COLUMNS = {
     "quantity": "x.quantity",
     "total_value": "x.total_value",
     "min_price": "x.min_price",
+    "suffix": "x.suffix",
 }
 
 
@@ -204,26 +209,43 @@ class DashboardData:
 
     def items(self, snapshot: Snapshot | None, item_ids: list[int] | None = None,
               name: str = "", sort: str = "total_value", descending: bool = True,
-              limit: int = 5000) -> tuple[list[tuple], int]:
-        """Per item totals: (item_id, name, auctions, quantity, total_value, min_price).
+              limit: int = 5000, by_suffix: bool = False) -> tuple[list[tuple], int]:
+        """Per item totals: (item_id, name, auctions, quantity, total_value, min_price,
+        suffix).
 
-        snapshot=None adds up the latest scan of every house.
+        snapshot=None adds up the latest scan of every house. by_suffix=True
+        gives one row per item and suffix ("of the Bear"...) for items that
+        have suffixes; suffix is "" otherwise.
         """
+        totals = ("SUM(auctions) AS auctions, SUM(quantity) AS quantity,"
+                  " SUM(total_value) AS total_value, MIN(min_price) AS min_price")
         if snapshot is not None:
-            source = ("SELECT item_id, auctions, quantity, total_value, min_price"
-                      " FROM item_snapshots WHERE snapshot_id = ?")
+            plain = ("SELECT item_id, '' AS suffix, auctions, quantity, total_value, min_price"
+                     " FROM item_snapshots WHERE snapshot_id = ?")
             args: list = [snapshot.id]
+            if by_suffix:
+                plain = (f"SELECT item_id, suffix, auctions, quantity, total_value, min_price"
+                         f" FROM variant_snapshots WHERE snapshot_id = ? UNION ALL {plain}"
+                         " AND item_id NOT IN (SELECT item_id FROM variant_snapshots"
+                         " WHERE snapshot_id = ?)")
+                args = [snapshot.id, snapshot.id, snapshot.id]
+            source = plain
         else:  # pre-computed after every download
-            source = ("SELECT item_id, SUM(auctions) AS auctions, SUM(quantity) AS quantity,"
-                      " SUM(total_value) AS total_value, MIN(min_price) AS min_price"
+            source = (f"SELECT item_id, '' AS suffix, {totals}"
                       " FROM latest_item_totals GROUP BY item_id")
             args = []
+            if by_suffix:
+                source = (f"SELECT item_id, suffix, {totals} FROM latest_variant_totals"
+                          f" GROUP BY item_id, suffix UNION ALL"
+                          f" SELECT item_id, '' AS suffix, {totals} FROM latest_item_totals"
+                          " WHERE item_id NOT IN (SELECT item_id FROM latest_variant_totals)"
+                          " GROUP BY item_id")
         where = ["1=1"]
         if item_ids:
             where.append(f"x.item_id IN ({','.join('?' * len(item_ids))})")
             args += item_ids
         for word in name.split():
-            where.append("i.name LIKE ? ESCAPE '\\'")
+            where.append("(COALESCE(i.name, '') || ' ' || x.suffix) LIKE ? ESCAPE '\\'")
             escaped = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             args.append(f"%{escaped}%")
         order = ITEM_COLUMNS.get(sort, "x.total_value")
@@ -237,7 +259,7 @@ class DashboardData:
             total = conn.execute(f"SELECT COUNT(*) {sql}", args).fetchone()[0]
             rows = conn.execute(
                 f"SELECT {', '.join(ITEM_COLUMNS.values())} {sql}"
-                f" ORDER BY {order} IS NULL, {order} {direction}, x.item_id LIMIT ?",
+                f" ORDER BY {order} IS NULL, {order} {direction}, x.item_id, x.suffix LIMIT ?",
                 args + [limit]).fetchall()
         except sqlite3.OperationalError:
             return [], 0
@@ -279,10 +301,11 @@ class DashboardData:
         if name.strip():
             # Words in any order: "silk cloth" matches "Silk Cloth" and "Cloth of Silk".
             for word in name.split():
-                where.append("i.name LIKE ? ESCAPE '\\'")
+                where.append("(COALESCE(i.name, '') || ' ' || COALESCE(a.suffix, ''))"
+                             " LIKE ? ESCAPE '\\'")
                 escaped = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                 args.append(f"%{escaped}%")
-        order = AUCTION_COLUMNS.get(sort, "a.auction_id")
+        order = AUCTION_SORT.get(sort, "a.auction_id")
         direction = "DESC" if descending else "ASC"
         sql_where = " AND ".join(where)
 
@@ -351,6 +374,13 @@ class DashboardData:
                 if m is not None:
                     market = dict(m)
                     market["taken_at"] = market_row["taken_at"]
+                    if auction.get("suffix"):
+                        v = conn.execute(
+                            "SELECT min_price, median_price, quantity, auctions, total_value"
+                            " FROM variant_snapshots WHERE snapshot_id=? AND item_id=?"
+                            " AND suffix=?", (market_row["id"], auction["item_id"],
+                                              auction["suffix"])).fetchone()
+                        market["variant"] = dict(v) if v else None
             sales = None
             if auction["ended_at"]:
                 hour = auction["ended_at"] - auction["ended_at"] % 3600

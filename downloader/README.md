@@ -139,6 +139,20 @@ an hour, so most 15-minute downloads bring exactly the same auctions; those
 are recognised and not stored again (the status line then says "without new
 data yet"), so a scan row always means real new data.
 
+**Item suffixes** ("of the Bear", "of the Monkey"...): in WoW: Forever an
+item's random suffix comes as a bonus ID in the auction (`item.bonus_lists`).
+The Battle.net API has no endpoint for bonus names, so the app has a built-in
+list of the known suffix bonus IDs (`auction_forever/suffixes.py`). Every
+auction stores its suffix, its bonus IDs and its other item fields
+(`modifiers`...) in `history.db`, so unknown bonus IDs are kept as numbers.
+Item names in the window include the suffix ("Bandit Cloak of the Monkey"),
+the name filter also matches the suffix (`cloak monkey`), the auction details
+window shows the suffix, bonus IDs and modifiers plus the market of that
+exact variant, and the Items window has **Split by suffix** to get one row
+per item and suffix. Variant totals are stored in `variant_snapshots` and
+`latest_variant_totals`. Auctions saved before this version get their suffix
+at the next download while they are still listed.
+
 Item names come from the Battle.net item API (`static-forever-<region>`
 namespace, in the language set by `locale`, e.g. `es_ES`). They are looked up
 once and cached in `history.db` (table `items`), up to 3,000 new items per

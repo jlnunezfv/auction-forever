@@ -25,9 +25,11 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
+from .suffixes import bonus_ids, modifiers_text, suffix_of
+
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -99,6 +101,20 @@ CREATE TABLE IF NOT EXISTS item_snapshots (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_item_snapshots_item ON item_snapshots (item_id, snapshot_id);
 
+-- Like item_snapshots, split by suffix ("of the Bear"...). Only items with at
+-- least one suffixed auction in the scan; suffix '' is the plain item.
+CREATE TABLE IF NOT EXISTS variant_snapshots (
+    snapshot_id  INTEGER NOT NULL REFERENCES snapshots(id),
+    item_id      INTEGER NOT NULL,
+    suffix       TEXT    NOT NULL,
+    min_price    INTEGER,
+    median_price INTEGER,
+    quantity     INTEGER NOT NULL,
+    auctions     INTEGER NOT NULL,
+    total_value  INTEGER,
+    PRIMARY KEY (snapshot_id, item_id, suffix)
+) WITHOUT ROWID;
+
 -- Individual auctions, used to estimate sales.
 CREATE TABLE IF NOT EXISTS auctions (
     region         TEXT    NOT NULL,
@@ -114,6 +130,9 @@ CREATE TABLE IF NOT EXISTS auctions (
     last_seen      INTEGER NOT NULL,
     ended_at       INTEGER,                -- NULL while still listed
     outcome        TEXT,                   -- sold / expired / unknown
+    suffix         TEXT,                   -- e.g. "of the Bear" ('' = none)
+    bonus_lists    TEXT,                   -- item bonus IDs from the API, "12722,1485"
+    modifiers      TEXT,                   -- other item fields from the API (JSON)
     PRIMARY KEY (region, house_id, auction_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_auctions_active ON auctions (region, house_id, ended_at);
@@ -150,6 +169,18 @@ CREATE TABLE IF NOT EXISTS latest_item_totals (
     total_value INTEGER,
     min_price   INTEGER,
     PRIMARY KEY (region, item_id)
+) WITHOUT ROWID;
+
+-- Same per item and suffix (items with suffixes only).
+CREATE TABLE IF NOT EXISTS latest_variant_totals (
+    region      TEXT    NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT    NOT NULL,
+    auctions    INTEGER NOT NULL,
+    quantity    INTEGER NOT NULL,
+    total_value INTEGER,
+    min_price   INTEGER,
+    PRIMARY KEY (region, item_id, suffix)
 ) WITHOUT ROWID;
 
 -- Per region, the latest scan of every house added up.
@@ -295,6 +326,10 @@ class HistoryDB:
                            ("content_hash", "TEXT"), ("download_seconds", "REAL")):
             if name not in columns:
                 self.conn.execute(f"ALTER TABLE snapshots ADD COLUMN {name} {kind}")
+        auction_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(auctions)")}
+        for name in ("suffix", "bonus_lists", "modifiers"):
+            if name not in auction_columns:
+                self.conn.execute(f"ALTER TABLE auctions ADD COLUMN {name} TEXT")
         item_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_snapshots)")}
         if "total_value" not in item_columns:
             self.conn.execute("ALTER TABLE item_snapshots ADD COLUMN total_value INTEGER")
@@ -418,27 +453,45 @@ class HistoryDB:
 
             # 1. Per item listing summary.
             per_item: dict[int, dict] = {}
+            per_variant: dict[tuple[int, str], dict] = {}
+            suffixed_items: set[int] = set()
             current: dict[int, tuple] = {}
+            details: dict[int, tuple] = {}  # auction id -> (suffix, bonus_lists, modifiers)
             for a in auctions:
                 item_id = item_id_of(a)
                 if item_id is None or "id" not in a:
                     continue
                 qty = int(a.get("quantity") or 1)
                 price = unit_price(a)
-                e = per_item.setdefault(item_id, {"prices": [], "qty": 0, "n": 0})
-                e["qty"] += qty
-                e["n"] += 1
-                if price is not None:
-                    e["prices"].append((price, qty))
+                suffix = suffix_of(a)
+                for e in (per_item.setdefault(item_id, {"prices": [], "qty": 0, "n": 0}),
+                          per_variant.setdefault((item_id, suffix),
+                                                 {"prices": [], "qty": 0, "n": 0})):
+                    e["qty"] += qty
+                    e["n"] += 1
+                    if price is not None:
+                        e["prices"].append((price, qty))
+                if suffix:
+                    suffixed_items.add(item_id)
                 current[int(a["id"])] = (item_id, price, qty, a.get("time_left"))
+                bonuses = bonus_ids(a)
+                details[int(a["id"])] = (suffix, ",".join(map(str, bonuses)) or None,
+                                         modifiers_text(a))
+
+            def summary(e):
+                return (min((p for p, _ in e["prices"]), default=None),
+                        _weighted_median(e["prices"]), e["qty"], e["n"],
+                        sum(p * q for p, q in e["prices"]))
+
             c.executemany(
                 "INSERT INTO item_snapshots (snapshot_id, item_id, min_price, median_price,"
                 " quantity, auctions, total_value) VALUES (?,?,?,?,?,?,?)",
-                [(snapshot_id, item_id,
-                  min((p for p, _ in e["prices"]), default=None),
-                  _weighted_median(e["prices"]), e["qty"], e["n"],
-                  sum(p * q for p, q in e["prices"]))
-                 for item_id, e in per_item.items()])
+                [(snapshot_id, item_id, *summary(e)) for item_id, e in per_item.items()])
+            c.executemany(
+                "INSERT INTO variant_snapshots (snapshot_id, item_id, suffix, min_price,"
+                " median_price, quantity, auctions, total_value) VALUES (?,?,?,?,?,?,?,?)",
+                [(snapshot_id, item_id, suffix, *summary(e))
+                 for (item_id, suffix), e in per_variant.items() if item_id in suffixed_items])
 
             # 2. Compare with the auctions that were listed last time.
             previous = {row[0]: row[1:] for row in c.execute(
@@ -474,15 +527,17 @@ class HistoryDB:
                 if old is not None and qty < old[2]:
                     add(item_id, "sold", old[2] - qty, price)  # partial purchase
                 upserts.append((region, house.id, auction_id, item_id, price, qty, qty,
-                                time_left, ts, ts))
+                                time_left, ts, ts, *details[auction_id]))
             c.executemany(
                 "INSERT INTO auctions (region, house_id, auction_id, item_id, unit_price,"
-                " start_quantity, quantity, time_left, first_seen, last_seen)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?)"
+                " start_quantity, quantity, time_left, first_seen, last_seen,"
+                " suffix, bonus_lists, modifiers)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
                 " ON CONFLICT(region, house_id, auction_id) DO UPDATE SET"
                 " sold_quantity = sold_quantity + MAX(quantity - excluded.quantity, 0),"
                 " quantity = excluded.quantity, time_left = excluded.time_left,"
-                " last_seen = excluded.last_seen", upserts)
+                " last_seen = excluded.last_seen, suffix = excluded.suffix,"
+                " bonus_lists = excluded.bonus_lists, modifiers = excluded.modifiers", upserts)
 
             new_count = sum(1 for auction_id in current if auction_id not in previous)
             total_value = sum((e[1] or 0) * e[2] for e in current.values())
@@ -542,6 +597,11 @@ class HistoryDB:
                     "INSERT INTO latest_item_totals SELECT ?, item_id, SUM(auctions),"
                     " SUM(quantity), SUM(total_value), MIN(min_price) FROM item_snapshots"
                     f" WHERE snapshot_id IN ({latest_ids}) GROUP BY item_id", (reg, reg))
+                self.conn.execute("DELETE FROM latest_variant_totals WHERE region = ?", (reg,))
+                self.conn.execute(
+                    "INSERT INTO latest_variant_totals SELECT ?, item_id, suffix, SUM(auctions),"
+                    " SUM(quantity), SUM(total_value), MIN(min_price) FROM variant_snapshots"
+                    f" WHERE snapshot_id IN ({latest_ids}) GROUP BY item_id, suffix", (reg, reg))
                 self.conn.execute("DELETE FROM latest_totals WHERE region = ?", (reg,))
                 self.conn.execute(
                     "INSERT INTO latest_totals SELECT ?, MAX(taken_at), COUNT(*),"
@@ -635,8 +695,9 @@ class HistoryDB:
             for i in range(0, len(scan_ids), 500):
                 chunk = scan_ids[i:i + 500]
                 marks = ",".join("?" * len(chunk))
-                self.conn.execute(f"DELETE FROM item_snapshots WHERE snapshot_id IN ({marks})",
-                                  chunk)
+                for table in ("item_snapshots", "variant_snapshots"):
+                    self.conn.execute(f"DELETE FROM {table} WHERE snapshot_id IN ({marks})",
+                                      chunk)
                 self.conn.execute(f"DELETE FROM snapshots WHERE id IN ({marks})", chunk)
             # Auctions seen in a deleted copy were also in the older scan it
             # copied: point them back at a scan that still exists.
@@ -724,8 +785,8 @@ class HistoryDB:
 # Tables emptied by "Clear database". Item names and API request counts are
 # kept: names would cost thousands of API requests to look up again, and the
 # request counts are needed to stay under Blizzard's hourly limit.
-CLEARED_TABLES = ("item_snapshots", "snapshots", "auctions", "sales_hourly",
-                  "latest_item_totals", "latest_totals")
+CLEARED_TABLES = ("item_snapshots", "variant_snapshots", "snapshots", "auctions",
+                  "sales_hourly", "latest_item_totals", "latest_variant_totals", "latest_totals")
 
 
 def clear_history_file(path: Path) -> None:

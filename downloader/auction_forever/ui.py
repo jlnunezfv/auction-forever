@@ -21,6 +21,7 @@ from . import progress as P
 from .dashboard_data import (DashboardData, Snapshot, format_money, parse_ids, raw_auction,
                              raw_file_path)
 from .ratelimit import BLIZZARD_PER_HOUR, BLIZZARD_PER_SECOND
+from .suffixes import full_name
 
 ROW_LIMIT = 2000
 
@@ -114,7 +115,7 @@ class ItemsWindow:
         self.data = dashboard.data
         self.win = tk.Toplevel(dashboard.root)
         self.win.title("Auction Forever - Items")
-        self.win.geometry("900x650")
+        self.win.geometry("1000x650")
         self._sort = ("total_value", True)
 
         bar = ttk.Frame(self.win)
@@ -134,6 +135,9 @@ class ItemsWindow:
             entry.bind("<Return>", lambda _e: self.refresh())
         ttk.Button(bar, text="Filter", command=self.refresh).pack(side="left")
         ttk.Button(bar, text="Clear", command=self._clear).pack(side="left", padx=4)
+        self.split_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bar, text="Split by suffix (of the Bear...)", variable=self.split_var,
+                        command=self.refresh).pack(side="left", padx=8)
 
         self.scope_label = tk.StringVar()
         ttk.Label(self.win, textvariable=self.scope_label).pack(anchor="w", padx=8)
@@ -178,10 +182,11 @@ class ItemsWindow:
             scope = "All houses, latest scan of each"
         key, desc = self._sort
         rows, total = self.data.items(snap, item_ids=parse_ids(self.id_filter.get()),
-                                      name=self.name_filter.get(), sort=key, descending=desc)
+                                      name=self.name_filter.get(), sort=key, descending=desc,
+                                      by_suffix=self.split_var.get())
         self.tree.set_rows([
-            (str(r[0]), (r[0], _item_name(r[1]), _num(r[2]), _num(r[3]),
-                         format_money(r[4]), format_money(r[5])))
+            (f"{r[0]}|{r[6]}", (r[0], full_name(_item_name(r[1]), r[6]), _num(r[2]),
+                                _num(r[3]), format_money(r[4]), format_money(r[5])))
             for r in rows])
         money = sum(r[4] or 0 for r in rows)
         shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
@@ -374,6 +379,11 @@ class AuctionWindow:
         sec = self._section("Auction (from the API, as last seen)")
         self._add(sec, "Auction ID", a["auction_id"])
         self._add(sec, "Item ID", a["item_id"])
+        self._add(sec, "Item (with suffix)", full_name(_item_name(item.get("name")),
+                                                      a.get("suffix")))
+        self._add(sec, "Suffix", a.get("suffix") or "none")
+        self._add(sec, "Bonus IDs", a.get("bonus_lists") or "none")
+        self._add(sec, "Modifiers and other item fields", a.get("modifiers") or "none")
         self._add(sec, "Quantity left", _num(a["quantity"]))
         self._add(sec, "Unit price", format_money(a["unit_price"]))
         if a["unit_price"] is not None:
@@ -422,6 +432,16 @@ class AuctionWindow:
                 self._add(sec, "This price vs lowest", f"{price / low * 100:,.0f}%")
             if price and median:
                 self._add(sec, "This price vs median", f"{price / median * 100:,.0f}%")
+            variant = market.get("variant")
+            if variant:
+                sec = self._section(f"Same item {a['suffix']} in that scan")
+                self._add(sec, "Auctions", _num(variant["auctions"]))
+                self._add(sec, "Units", _num(variant["quantity"]))
+                self._add(sec, "Lowest unit price", format_money(variant["min_price"]))
+                self._add(sec, "Median unit price", format_money(variant["median_price"]))
+                if price and variant["min_price"]:
+                    self._add(sec, "This price vs lowest",
+                              f"{price / variant['min_price'] * 100:,.0f}%")
 
         sales = info["sales"]
         if sales:
@@ -822,7 +842,7 @@ class Dashboard:
             sort=key, descending=desc, limit=ROW_LIMIT)
         ts = self.selected.taken_at
         self.auction_tree.set_rows([
-            (str(r[0]), (r[0], r[1], _item_name(r[2]), _num(r[3]),
+            (str(r[0]), (r[0], r[1], full_name(_item_name(r[2]), r[10]), _num(r[3]),
                          format_money(r[4]), format_money(r[5]), r[6] or "", _time(r[7]),
                          _time(r[8]), r[9] or ""),
              ("new",) if r[7] == ts else ())

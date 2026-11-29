@@ -77,8 +77,8 @@ def test_items_list(tmp_path):
     rows, total = data.items(first)
     # 2589: 500 + 900 copper, 2 auctions, 2 units; 4306: 50 x 20 copper
     assert total == 2
-    assert rows[0] == (2589, "Linen Cloth", 2, 2, 1400, 500)
-    assert rows[1] == (4306, "Silk Cloth", 1, 50, 1000, 20)
+    assert rows[0] == (2589, "Linen Cloth", 2, 2, 1400, 500, "")
+    assert rows[1] == (4306, "Silk Cloth", 1, 50, 1000, 20, "")
     rows, _ = data.items(first, name="silk")
     assert [r[0] for r in rows] == [4306]
     rows, _ = data.items(None, sort="quantity", descending=False)  # latest scan of each house
@@ -116,3 +116,45 @@ def test_backfill_fills_missing_totals(tmp_path):
     assert after[0][:2] == full[0][:2] and after[0][3:] == full[0][3:]
     assert db.conn.execute("SELECT COUNT(*) FROM latest_totals").fetchone()[0] == 1
     assert len(items_full) == db.conn.execute("SELECT COUNT(*) FROM item_snapshots").fetchone()[0]
+
+
+def test_suffixes_are_stored_and_split(tmp_path):
+    from auction_forever.history import HistoryDB
+    from auction_forever.suffixes import full_name
+    from test_history import HOUSE, T0, a
+
+    def cloak(auction_id, bonus, buyout):
+        x = a(auction_id, 15000, 1, "LONG", buyout=buyout)
+        if bonus:
+            x["item"]["bonus_lists"] = [1485, bonus]
+            x["item"]["modifiers"] = [{"type": 28, "value": 5239}]
+        return x
+
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", HOUSE, [cloak(1, 12722, 900), cloak(2, 12722, 700),  # of the Bear
+                            cloak(3, 12721, 5000),                       # of the Monkey
+                            cloak(4, None, 300),                         # plain
+                            a(5, 2589, 4, "LONG", buyout=40)], T0)
+    db.save_items([(15000, "Bandit Cloak", "UNCOMMON"), (2589, "Linen Cloth", "COMMON")], T0)
+    db.refresh_latest_totals()
+    stored = dict(db.conn.execute("SELECT auction_id, suffix FROM auctions"))
+    assert stored == {1: "of the Bear", 2: "of the Bear", 3: "of the Monkey", 4: "", 5: ""}
+    row = db.conn.execute("SELECT bonus_lists, modifiers FROM auctions WHERE auction_id=1"
+                          ).fetchone()
+    assert row == ("1485,12722", '{"modifiers":[{"type":28,"value":5239}]}')
+    db.close()
+
+    data = DashboardData(tmp_path / "history.db")
+    snap = data.snapshots()[0]
+    for scope in (snap, None):
+        rows, _ = data.items(scope, by_suffix=True, sort="item_id", descending=False)
+        got = {(r[0], r[6]): (r[2], r[5]) for r in rows}
+        assert got == {(2589, ""): (1, 10), (15000, ""): (1, 300),
+                       (15000, "of the Bear"): (2, 700), (15000, "of the Monkey"): (1, 5000)}
+        rows, _ = data.items(scope)
+        assert {r[0]: r[2] for r in rows} == {2589: 1, 15000: 4}
+    rows, _ = data.items(snap, by_suffix=True, name="bear")
+    assert [(r[0], r[6]) for r in rows] == [(15000, "of the Bear")]
+    rows, total = data.auctions(snap, name="cloak monkey")
+    assert total == 1 and rows[0][0] == 3 and rows[0][10] == "of the Monkey"
+    assert full_name("Bandit Cloak", "of the Monkey") == "Bandit Cloak of the Monkey"
