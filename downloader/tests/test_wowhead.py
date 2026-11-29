@@ -128,3 +128,16 @@ def test_crawler_stops_when_refused(tmp_path):
     crawler.run()
     assert "refused" in crawler.status
     assert len(wowhead.pending_items(tmp_path / "history.db")) == 2
+
+
+def test_seconds_between_requests_setting():
+    from auction_forever.config import Config
+
+    assert Config(client_id="a", client_secret="b").wowhead_seconds == 15
+    assert not Config(client_id="a", client_secret="b", wowhead_seconds=5).validate()
+    assert Config(client_id="a", client_secret="b", wowhead_seconds=1).validate()
+    setting = {"s": 5}
+    crawler = wowhead.NameCrawler("x.db", interval=lambda: setting["s"])
+    assert crawler.interval == 5
+    setting["s"] = 0.5  # never faster than the floor
+    assert crawler.interval == wowhead.MIN_INTERVAL == 2

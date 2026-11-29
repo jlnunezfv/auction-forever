@@ -241,7 +241,8 @@ the .exe there.
 
   **Get all Wowhead names: Start / Stop** (at the top of the window) asks
   Wowhead for the names of all items in the background, one item every 15
-  seconds (about 240 per hour): first the items without a Blizzard name,
+  seconds by default (about 240 per hour; `wowhead_seconds` in `config.json`,
+  at least 2): first the items without a Blizzard name,
   then the rest, skipping the ones already looked up. Items Wowhead does not
   know are saved with an empty name and not asked again. The line under the
   buttons shows the progress and the time left. If Wowhead answers with an
@@ -331,6 +332,7 @@ bottom right to stop that.
 | `history_enabled` | Keep price and sales history in `data/history.db` | `true` |
 | `keep_auction_days` | Delete single ended auctions from the history after this many days (summaries are kept forever, 0 = never) | `30` |
 | `addon_export_path` | Optional extra path for the Lua file (for the future addon) | empty |
+| `wowhead_seconds` | Seconds between two requests to Wowhead in **Get all Wowhead names** (at least 2; a change applies after **Reload settings**, even while it runs) | `15` |
 
 Note: the community reports that all rulesets of a region share the same
 auction houses. The app downloads each house only once even if several

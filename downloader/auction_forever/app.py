@@ -95,6 +95,7 @@ def run_tray(base: Path, cfg_file: Path) -> int:
             return
         scheduler.reload(lambda c=new_cfg: Downloader(c, base_dir=base),
                          new_cfg.interval_minutes)
+        ui.wowhead_seconds = new_cfg.wowhead_seconds  # also for a running lookup
         scheduler.start()
 
     def quit_app():
@@ -162,6 +163,7 @@ def run_tray(base: Path, cfg_file: Path) -> int:
         "reload": reload_settings,
         "progress": scheduler.progress_snapshot,
     })
+    ui.wowhead_seconds = cfg.wowhead_seconds
 
     def on_status(text: str) -> None:  # called from the download thread
         icon.title = f"Auction Forever\n{text}"[:127]

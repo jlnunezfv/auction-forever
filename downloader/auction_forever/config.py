@@ -10,6 +10,8 @@ from pathlib import Path
 REGIONS = ("us", "eu", "kr", "tw")
 RULESET_TYPES = ("pve", "pvp", "rp", "rp_pvp", "other")
 FACTIONS = ("alliance", "horde", "neutral")
+# Shortest pause allowed between two Wowhead requests (seconds).
+WOWHEAD_MIN_SECONDS = 2
 
 
 def app_dir() -> Path:
@@ -80,6 +82,9 @@ class Config:
     # Optional: full path of a .lua file to also write the price table to,
     # e.g. ...\World of Warcraft\_forever_\Interface\AddOns\AuctionForeverData\Data.lua
     addon_export_path: str = ""
+    # Seconds between two requests to Wowhead when "Get all Wowhead names"
+    # runs (wowhead.py). At least WOWHEAD_MIN_SECONDS, to stay polite.
+    wowhead_seconds: float = 15
 
     def validate(self) -> list[str]:
         """Return a list of human-readable problems (empty when valid)."""
@@ -96,6 +101,11 @@ class Config:
         if parallel_workers(self.parallel_downloads, 1) is None:
             problems.append('parallel_downloads must be a whole number (1 or more), or 0 or'
                             ' "all" to download all houses at the same time.')
+        if (isinstance(self.wowhead_seconds, bool)
+                or not isinstance(self.wowhead_seconds, (int, float))
+                or self.wowhead_seconds < WOWHEAD_MIN_SECONDS):
+            problems.append(f"wowhead_seconds must be a number of at least"
+                            f" {WOWHEAD_MIN_SECONDS} (seconds between Wowhead requests).")
         if not any(self.rulesets.get(k) for k in RULESET_TYPES):
             problems.append(f"Enable at least one ruleset ({', '.join(RULESET_TYPES)}).")
         if not any(self.factions.get(k) for k in FACTIONS):
@@ -129,6 +139,8 @@ HELP = {
     "history_enabled": "Keep the price and sales history in data/history.db",
     "keep_auction_days": "Delete single ended auctions from the history after this many days"
                          " (price and sales summaries are kept); 0 = keep all",
+    "wowhead_seconds": f"Seconds between requests to Wowhead for item names (Get all Wowhead"
+                       f" names); at least {WOWHEAD_MIN_SECONDS}",
     "addon_export_path": "Optional full path of an extra .lua file with the prices, for the addon;"
                          ' empty = none',
 }

@@ -862,6 +862,7 @@ class Dashboard:
             ttk.Radiobutton(buttons, text=text, value=value, variable=self.names_var,
                             command=self._names_changed).pack(side="left", padx=(4, 0))
         self.crawler: wowhead.NameCrawler | None = None
+        self.wowhead_seconds: float = wowhead.INTERVAL  # set from config.json by the app
         self.crawl_button = ttk.Button(buttons, text="Get all Wowhead names: Start",
                                        command=self.toggle_wowhead_names)
         self.crawl_button.pack(side="left", padx=(12, 0))
@@ -1036,7 +1037,8 @@ class Dashboard:
     def toggle_wowhead_names(self) -> None:
         """Start or stop asking Wowhead for every item's name, one every 15 s."""
         if self.crawler is None:
-            self.crawler = wowhead.NameCrawler(self.data.db_path)
+            self.crawler = wowhead.NameCrawler(self.data.db_path,
+                                               interval=lambda: self.wowhead_seconds)
         if self.crawler.running:
             self.crawler.stop()
         else:

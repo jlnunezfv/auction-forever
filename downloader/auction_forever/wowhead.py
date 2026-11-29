@@ -16,6 +16,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .config import WOWHEAD_MIN_SECONDS as MIN_INTERVAL  # never faster than this
+
 ITEM_URL = "https://www.wowhead.com/forever/item={item_id}"
 USER_AGENT = "AuctionForever/1.0 (WoW Forever auction tracker; one item per click)"
 TIMEOUT = 15
@@ -92,7 +94,7 @@ def save_name(db_path: Path, item_id: int, name: str) -> None:
 
 
 # -- every item, one at a time -------------------------------------------------
-INTERVAL = 15            # seconds between two requests
+INTERVAL = 15            # seconds between two requests (wowhead_seconds in config.json)
 MAX_BACKOFF = 30 * 60    # longest pause after errors
 NOT_FOUND = ""           # saved for items Wowhead does not know (not asked again)
 
@@ -117,17 +119,23 @@ class NameCrawler:
     """Asks Wowhead for the name of every item, one every INTERVAL seconds,
     in a background thread. start() / stop(); `status` says what it does."""
 
-    def __init__(self, db_path: Path, fetch=fetch_name, interval: float = INTERVAL,
-                 sleep=None):
+    def __init__(self, db_path: Path, fetch=fetch_name, interval=INTERVAL, sleep=None):
+        """interval: seconds, or a function giving them (read before every
+        request, so a changed setting applies at once)."""
         self.db_path = Path(db_path)
         self.fetch = fetch
-        self.interval = interval
+        self._interval = interval
         self._stop = threading.Event()
         self._sleep = sleep or self._stop.wait
         self._thread: threading.Thread | None = None
         self.status = "Wowhead names: stopped"
         self.done = 0
         self.found = 0
+
+    @property
+    def interval(self) -> float:
+        value = self._interval() if callable(self._interval) else self._interval
+        return max(MIN_INTERVAL, float(value))
 
     @property
     def running(self) -> bool:
