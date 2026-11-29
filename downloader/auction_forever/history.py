@@ -22,7 +22,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -71,6 +71,10 @@ CREATE TABLE IF NOT EXISTS snapshots (
     taken_at      INTEGER NOT NULL,  -- unix time (UTC) of the data
     last_modified TEXT,              -- API Last-Modified header
     auctions      INTEGER NOT NULL,
+    items         INTEGER,  -- distinct items listed
+    total_value   INTEGER,  -- copper, sum of unit price x quantity of priced auctions
+    new_auctions  INTEGER,  -- auctions not seen in the previous snapshot
+    ended_auctions INTEGER, -- auctions of the previous snapshot that are gone
     UNIQUE (region, house_id, taken_at)
 );
 CREATE INDEX IF NOT EXISTS ix_snapshots_house ON snapshots (region, house_id, taken_at);
@@ -221,9 +225,17 @@ class HistoryDB:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
-        self.conn.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)",
-                          (str(SCHEMA_VERSION),))
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        """Add columns introduced after version 1 to an existing database."""
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(snapshots)")}
+        for name in ("items", "total_value", "new_auctions", "ended_auctions"):
+            if name not in columns:
+                self.conn.execute(f"ALTER TABLE snapshots ADD COLUMN {name} INTEGER")
+        self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)",
+                          (str(SCHEMA_VERSION),))
 
     def close(self) -> None:
         self.conn.close()
@@ -325,6 +337,12 @@ class HistoryDB:
                 " sold_quantity = sold_quantity + MAX(quantity - excluded.quantity, 0),"
                 " quantity = excluded.quantity, time_left = excluded.time_left,"
                 " last_seen = excluded.last_seen", upserts)
+
+            new_count = sum(1 for auction_id in current if auction_id not in previous)
+            total_value = sum((e[1] or 0) * e[2] for e in current.values())
+            c.execute("UPDATE snapshots SET items=?, total_value=?, new_auctions=?,"
+                      " ended_auctions=? WHERE id=?",
+                      (len(per_item), total_value, new_count, len(ended), snapshot_id))
 
             # 3. Hourly sales totals. Sales are counted in the hour of the
             # snapshot that noticed them. The first snapshot of a house has no

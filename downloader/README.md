@@ -53,16 +53,38 @@ python run.py
 
 ## 3. First start
 
-1. Double-click `AuctionForever.exe`. It creates `config.json` next to itself
-   and opens it in Notepad.
+1. Double-click `AuctionForever.exe`. It opens the Auction Forever window,
+   creates `config.json` next to itself and opens it in Notepad.
 2. Paste your `client_id` and `client_secret`, pick your `region`
    (`eu`, `us`, `kr` or `tw`) and save.
-3. Right-click the gold coin icon in the tray → **Reload settings**.
+3. Click **Reload settings** in the window. The first download starts.
 
-Tray menu: **Download now**, **Open data folder**, **Edit settings**,
-**Reload settings**, **Open log**, **Quit**. The first line shows the result
-of the last download. Tip: to start it with Windows, press `Win + R`, type
-`shell:startup` and put a shortcut to the .exe there.
+Closing the window does not stop the app: it keeps running as a gold coin
+icon in the tray (next to the clock). Double-click the coin to open the
+window again. To stop the app, right-click the coin → **Quit**. Tip: to start
+it with Windows, press `Win + R`, type `shell:startup` and put a shortcut to
+the .exe there.
+
+## The window
+
+![Dashboard](docs/dashboard.png)
+
+- **Top:** when the data was last refreshed, how many auctions and their total
+  value, the result of the last download, and buttons (Download now, Refresh
+  view, Open data folder, Edit settings, Reload settings).
+- **Scans:** one row per auction house per data refresh: time, house,
+  faction, number of auctions, number of different items, total value (gold,
+  silver, copper), new auctions and disappeared auctions compared with the
+  previous scan.
+- **Auctions of the selected scan:** choose **All listed**, **New** or
+  **Disappeared**. Type one or more auction IDs or item IDs (separated by
+  commas) and press **Filter** or Enter. **Result** shows how a disappeared
+  auction most likely ended (sold, expired or unknown).
+- Click any column header to sort by it; click again to reverse. Lists show
+  at most 2,000 rows; the counter says how many matched.
+
+Times in the window are in your PC's time zone. Quantity is the quantity the
+last time the auction was seen.
 
 ## Settings (`config.json`)
 

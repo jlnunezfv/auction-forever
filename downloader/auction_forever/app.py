@@ -61,58 +61,84 @@ def make_icon_image():
 
 
 def run_tray(base: Path, cfg_file: Path) -> int:
+    """Dashboard window plus tray icon. Closing the window keeps the app in the tray."""
+    import tkinter as tk
+
     import pystray
 
+    from .ui import Dashboard
+
     cfg, problems = load_valid_config(cfg_file)
-    if problems:
-        # Show the settings file so the user can fill it in, then keep the
-        # tray open so they can reload it.
-        open_path(cfg_file)
+    scheduler = Scheduler(lambda c=cfg: Downloader(c, base_dir=base), cfg.interval_minutes)
+    data_dir = cfg.data_path(base)
 
-    def factory(c=cfg):
-        return Downloader(c, base_dir=base)
-
-    scheduler = Scheduler(factory, cfg.interval_minutes)
+    root = tk.Tk()
     icon = pystray.Icon("auction_forever", make_icon_image(), "Auction Forever")
 
-    def on_status(text: str) -> None:
-        icon.title = f"Auction Forever\n{text}"[:127]
-        icon.update_menu()
+    def show_window():
+        root.deiconify()
+        root.lift()
+        root.focus_force()
 
-    scheduler.on_status = on_status
-    if problems:
-        scheduler.last_status = "Fix config.json, then choose 'Reload settings'"
+    def open_data_folder():
+        data_dir.mkdir(parents=True, exist_ok=True)
+        open_path(data_dir)
 
-    def reload_settings(_icon=None, _item=None):
+    def reload_settings():
         new_cfg, new_problems = load_valid_config(cfg_file)
         if new_problems:
-            on_status("Config problem: " + new_problems[0])
+            ui.set_status("Settings problem: " + " ".join(new_problems))
             return
         scheduler.reload(lambda c=new_cfg: Downloader(c, base_dir=base),
                          new_cfg.interval_minutes)
         scheduler.start()
 
-    def quit_app(_icon, _item):
+    def quit_app():
         scheduler.stop()
         icon.stop()
+        root.destroy()
 
-    data_dir = cfg.data_path(base)
+    ui = Dashboard(root, data_dir / "history.db", {
+        "download": scheduler.run_now,
+        "data_folder": open_data_folder,
+        "settings": lambda: open_path(cfg_file),
+        "reload": reload_settings,
+    })
+
+    def on_status(text: str) -> None:  # called from the download thread
+        icon.title = f"Auction Forever\n{text}"[:127]
+        ui.post(lambda: (ui.set_status(text), ui.refresh()))
+
+    scheduler.on_status = on_status
+    # Closing the window only hides it; Quit is in the tray menu.
+    root.protocol("WM_DELETE_WINDOW", root.withdraw)
+
+    # Tray menu callbacks run on the tray thread, so hand them to the UI thread.
+    def on_ui(fn):
+        return lambda: ui.post(fn)
+
     icon.menu = pystray.Menu(
         pystray.MenuItem(lambda _item: scheduler.last_status[:120], None, enabled=False),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Download now", lambda: scheduler.run_now(), default=True),
-        pystray.MenuItem("Open data folder",
-                         lambda: (data_dir.mkdir(parents=True, exist_ok=True),
-                                  open_path(data_dir))),
-        pystray.MenuItem("Edit settings", lambda: open_path(cfg_file)),
-        pystray.MenuItem("Reload settings", reload_settings),
-        pystray.MenuItem("Open log", lambda: open_path(base / "auction_forever.log")),
+        pystray.MenuItem("Open window", on_ui(show_window), default=True),
+        pystray.MenuItem("Download now", lambda: scheduler.run_now()),
+        pystray.MenuItem("Open data folder", on_ui(open_data_folder)),
+        pystray.MenuItem("Edit settings", on_ui(lambda: open_path(cfg_file))),
+        pystray.MenuItem("Reload settings", on_ui(reload_settings)),
+        pystray.MenuItem("Open log", on_ui(lambda: open_path(base / "auction_forever.log"))),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Quit", quit_app),
+        pystray.MenuItem("Quit", on_ui(quit_app)),
     )
-    if not problems:
+
+    ui.refresh()
+    if problems:
+        ui.set_status("Settings problem: " + " ".join(problems) +
+                      " Then click 'Reload settings'.")
+        open_path(cfg_file)
+    else:
         scheduler.start()
-    icon.run()
+    icon.run_detached()
+    root.mainloop()
     return 0
 
 
