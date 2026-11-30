@@ -175,6 +175,8 @@ class ItemPage(Page):
             Col("sells", "Sells within", tip="When buyers are expected to reach this auction,"
                 " at the item's sales per hour"),
             Col("time_left", "Time left", width=95),
+            Col("seller", "Seller", tip="Seller seen by the in-game scanner addon for this"
+                " auction (empty = not matched with an in-game scan)", width=120),
             Col("first_seen", "Listed since", "time", width=130),
         ], self.prefs)
         self.book_table.set_style(self._book_style)
@@ -262,7 +264,10 @@ class ItemPage(Page):
         self.suffix = self.modifier.currentData()
         tabs = {"chart": 0, "book": 1, "assistant": 2, "compare": 3, "stats": 4}
         if tab in tabs:
+            # filled by refresh() below, once the data of the new item is read
+            self.tabs.blockSignals(True)
             self.tabs.setCurrentIndex(tabs[tab])
+            self.tabs.blockSignals(False)
         self.refresh()
         if self.info.get("wowhead_name") is None:
             self._lookup_wowhead(item_id)

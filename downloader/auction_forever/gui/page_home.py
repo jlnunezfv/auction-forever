@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QPushButton, QVBoxLayout, QWidget
 
 from .. import fmt
@@ -40,7 +41,11 @@ class HomePage(Page):
             "value": Card("Money on the auction house", "Unit price x units of every auction"),
             "sold": Card("Sold today (estimated)", "Units bought since midnight in the chosen"
                          " faction or house"),
+            "ingame": Card("Latest in-game scan", "Newest scan of the in-game addon and how much"
+                           " of it matched the API. Click to open In-game scans."),
         }
+        self.cards["ingame"].setCursor(Qt.PointingHandCursor)
+        self.cards["ingame"].mousePressEvent = lambda _e: shared.go("ingame")
         self.add(card_row(list(self.cards.values())))
         grid = QGridLayout()
         grid.setSpacing(14)
@@ -116,6 +121,15 @@ class HomePage(Page):
         sold, money = data.sold_since(ctx, today_start())
         self.cards["sold"].set(fmt.num(sold), f"{fmt.format_money(money)}"
                                f"  ·  {self.shared.context_text()}")
+        scan = next((x for x in data.ingame_scans(20) if x["status"] == "complete"), None)
+        if scan:
+            stored = scan["rows_stored"] or 0
+            matched = f"{scan['matched'] / stored:.0%} matched" if stored else "summary only"
+            self.cards["ingame"].set(fmt.time_text(scan["started_at"])[-5:],
+                                     f"{scan['house_label']}  ·  {fmt.num(scan['auction_count'])}"
+                                     f" auctions  ·  {matched}")
+        else:
+            self.cards["ingame"].set("–", "none yet: scan in the game with the addon")
         rows = []
         for faction, _t, n_houses, f_auctions, items, f_value in data.faction_totals():
             s = sales.get(faction, {})

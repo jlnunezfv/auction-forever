@@ -1,0 +1,317 @@
+"""Read the scans saved by the Auction Forever Scanner addon.
+
+Copied unchanged from addon/reader/scan_reader.py (keep the two in step).
+
+The game writes the addon's data to
+``<WoW>/_forever_/WTF/Account/<ACCOUNT>/SavedVariables/AuctionForeverScanner.lua``
+when the player reloads the UI, logs out or exits. That file is plain Lua:
+
+    AuctionForeverScannerDB = {
+        ["formatVersion"] = 1,
+        ["rowFormat"] = "itemID;itemString;count;...",
+        ["scans"] = { { ["id"] = "...", ["auctions"] = { "row", ... }, ... }, ... },
+        ...
+    }
+
+This module has no dependencies so the desktop app can import it as is.
+See addon/README.md for the meaning of every field.
+
+Usage::
+
+    from scan_reader import load_scans
+    for scan in load_scans(path):
+        if scan.is_complete and scan.auctions is not None:
+            for auction in scan.auctions:
+                print(auction.item_id, auction.buyout)
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterator, Optional
+
+SUPPORTED_FORMAT_VERSION = 1
+VARIABLE_NAME = "AuctionForeverScannerDB"
+TIME_LEFT_NAMES = {0: "short", 1: "medium", 2: "long", 3: "very_long"}
+
+
+class LuaParseError(ValueError):
+    """The SavedVariables file is not valid Lua table data."""
+
+
+# --------------------------------------------------------------------------
+# Minimal parser for the Lua subset that WoW writes to SavedVariables files:
+# assignments of nil, booleans, numbers, strings and nested tables.
+# --------------------------------------------------------------------------
+
+_TOKEN_RE = re.compile(
+    r"""
+    (?P<ws>\s+)
+  | (?P<comment>--\[(?P<eq>=*)\[.*?\](?P=eq)\]|--[^\n]*)
+  | (?P<number>-?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?))
+  | (?P<string>"(?:[^"\\\n]|\\.|\\\n)*"|'(?:[^'\\\n]|\\.|\\\n)*')
+  | (?P<name>[A-Za-z_][A-Za-z0-9_]*)
+  | (?P<punct>[{}\[\]=,;])
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+
+_ESCAPES = {
+    "n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b",
+    "f": "\f", "v": "\v", "\\": "\\", '"': '"', "'": "'", "\n": "\n",
+}
+
+
+def _unescape(body: str) -> str:
+    out = []
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        nxt = body[i + 1]
+        if nxt.isdigit():
+            digits = re.match(r"\d{1,3}", body[i + 1:]).group(0)
+            out.append(chr(int(digits)))
+            i += 1 + len(digits)
+        else:
+            out.append(_ESCAPES.get(nxt, nxt))
+            i += 2
+    # WoW strings are UTF-8 bytes; \ddd escapes produce single bytes.
+    text = "".join(out)
+    try:
+        return text.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return text
+
+
+def _tokenize(text: str) -> list[tuple[str, str]]:
+    tokens = []
+    pos = 0
+    while pos < len(text):
+        match = _TOKEN_RE.match(text, pos)
+        if not match:
+            raise LuaParseError(f"unexpected character {text[pos]!r} at offset {pos}")
+        pos = match.end()
+        kind = match.lastgroup
+        if kind in ("ws", "comment", "eq"):
+            continue
+        tokens.append((kind, match.group(kind)))
+    return tokens
+
+
+class _Parser:
+    def __init__(self, tokens: list[tuple[str, str]]):
+        self.tokens = tokens
+        self.pos = 0
+
+    def peek(self) -> Optional[tuple[str, str]]:
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+
+    def take(self, value: Optional[str] = None) -> tuple[str, str]:
+        token = self.peek()
+        if token is None or (value is not None and token[1] != value):
+            raise LuaParseError(f"expected {value!r}, got {token!r}")
+        self.pos += 1
+        return token
+
+    def assignments(self) -> dict[str, Any]:
+        result = {}
+        while self.peek() is not None:
+            kind, name = self.take()
+            if kind != "name":
+                raise LuaParseError(f"expected a variable name, got {name!r}")
+            self.take("=")
+            result[name] = self.value()
+            if self.peek() and self.peek()[1] == ";":
+                self.take()
+        return result
+
+    def value(self) -> Any:
+        kind, text = self.take()
+        if kind == "number":
+            number = float.fromhex(text) if "x" in text.lower() else float(text)
+            return int(number) if number.is_integer() and "." not in text and "e" not in text.lower() else number
+        if kind == "string":
+            return _unescape(text[1:-1])
+        if kind == "name":
+            if text == "true":
+                return True
+            if text == "false":
+                return False
+            if text == "nil":
+                return None
+            raise LuaParseError(f"unexpected name {text!r}")
+        if text == "{":
+            return self.table()
+        raise LuaParseError(f"unexpected token {text!r}")
+
+    def table(self) -> Any:
+        array: list[Any] = []
+        mapping: dict[Any, Any] = {}
+        while True:
+            token = self.peek()
+            if token is None:
+                raise LuaParseError("unterminated table")
+            if token[1] == "}":
+                self.take()
+                break
+            if token[1] == "[":
+                self.take()
+                key = self.value()
+                self.take("]")
+                self.take("=")
+                mapping[key] = self.value()
+            elif token[0] == "name" and self.pos + 1 < len(self.tokens) and self.tokens[self.pos + 1][1] == "=":
+                self.take()
+                self.take("=")
+                mapping[token[1]] = self.value()
+            else:
+                array.append(self.value())
+            if self.peek() and self.peek()[1] in (",", ";"):
+                self.take()
+        # Merge explicit integer keys [1], [2], ... with positional values.
+        for index, item in enumerate(array, start=1):
+            mapping[index] = item
+        if mapping and all(isinstance(k, int) for k in mapping) and set(mapping) == set(range(1, len(mapping) + 1)):
+            return [mapping[i] for i in range(1, len(mapping) + 1)]
+        if not mapping:
+            return []
+        return mapping
+
+
+def parse_saved_variables(text: str) -> dict[str, Any]:
+    """Parses a SavedVariables file into {variable name: value}."""
+    return _Parser(_tokenize(text)).assignments()
+
+
+# --------------------------------------------------------------------------
+# Scan objects
+# --------------------------------------------------------------------------
+
+@dataclass
+class Auction:
+    item_id: int
+    item_string: str      # e.g. "item:2589:0:0:0:0:0:0:0:..." (has suffix / bonus IDs)
+    count: int            # stack size
+    min_bid: int          # copper, whole stack
+    min_increment: int    # copper
+    buyout: int           # copper, whole stack; 0 = bid only
+    bid_amount: int       # copper, current bid; 0 = no bids
+    time_left: Optional[int]  # 0 short, 1 medium, 2 long, 3 very long
+    quality: Optional[int]
+    level: Optional[int]
+    owner: str            # "" when the game hides it
+    sale_status: int
+
+    @property
+    def unit_buyout(self) -> Optional[float]:
+        if not self.buyout or not self.count:
+            return None
+        return self.buyout / self.count
+
+
+@dataclass
+class Scan:
+    id: str
+    status: str               # complete, failed, aborted
+    region: str               # us, eu, kr, tw, cn
+    realm: str
+    house: str                # Alliance, Horde, Blackwater
+    house_source: str         # auctioneer, manual, player
+    character: str
+    player_faction: str
+    started_at: int           # Unix time (seconds, UTC)
+    finished_at: Optional[int]
+    auction_count: int
+    missing_info_count: int
+    addon_version: str
+    reason: Optional[str] = None
+    auctions: Optional[list[Auction]] = field(default=None, repr=False)
+
+    @property
+    def is_complete(self) -> bool:
+        return self.status == "complete"
+
+
+def _int_or_none(text: str) -> Optional[int]:
+    return int(text) if text not in ("", None) else None
+
+
+def parse_row(row: str) -> Auction:
+    parts = row.split(";")
+    if len(parts) != 12:
+        raise ValueError(f"expected 12 fields, got {len(parts)}: {row!r}")
+    return Auction(
+        item_id=int(parts[0]),
+        item_string=parts[1],
+        count=int(parts[2]),
+        min_bid=int(float(parts[3])),
+        min_increment=int(float(parts[4])),
+        buyout=int(float(parts[5])),
+        bid_amount=int(float(parts[6])),
+        time_left=_int_or_none(parts[7]),
+        quality=_int_or_none(parts[8]),
+        level=_int_or_none(parts[9]),
+        owner=parts[10],
+        sale_status=int(parts[11] or 0),
+    )
+
+
+def _scan_from_table(data: dict[str, Any]) -> Scan:
+    rows = data.get("auctions")
+    return Scan(
+        id=str(data.get("id", "")),
+        status=data.get("status", ""),
+        region=data.get("region", ""),
+        realm=data.get("realm", ""),
+        house=data.get("house", ""),
+        house_source=data.get("houseSource", ""),
+        character=data.get("character", ""),
+        player_faction=data.get("playerFaction", ""),
+        started_at=int(data.get("startedAt", 0)),
+        finished_at=data.get("finishedAt"),
+        auction_count=int(data.get("auctionCount", 0)),
+        missing_info_count=int(data.get("missingInfoCount", 0)),
+        addon_version=data.get("addonVersion", ""),
+        reason=data.get("reason"),
+        auctions=[parse_row(r) for r in rows] if isinstance(rows, list) else None,
+    )
+
+
+def load_scans_from_text(text: str) -> list[Scan]:
+    variables = parse_saved_variables(text)
+    db = variables.get(VARIABLE_NAME)
+    if not isinstance(db, dict):
+        return []
+    version = db.get("formatVersion")
+    if version != SUPPORTED_FORMAT_VERSION:
+        raise ValueError(f"unsupported formatVersion {version!r}")
+    scans = db.get("scans") or []
+    return [_scan_from_table(s) for s in scans if isinstance(s, dict)]
+
+
+def load_scans(path: str | Path) -> list[Scan]:
+    """Returns every scan in the file, newest first."""
+    # Latin-1 maps every byte to one character; strings are turned back into
+    # UTF-8 text after their escapes are decoded.
+    return load_scans_from_text(Path(path).read_bytes().decode("latin-1"))
+
+
+def find_saved_variables(wow_folder: str | Path) -> Iterator[Path]:
+    """Yields every AuctionForeverScanner.lua under <WoW>/_forever_/WTF/Account."""
+    accounts = Path(wow_folder) / "_forever_" / "WTF" / "Account"
+    yield from sorted(accounts.glob("*/SavedVariables/AuctionForeverScanner.lua"))
+
+
+if __name__ == "__main__":
+    import sys
+
+    for file_path in sys.argv[1:]:
+        for scan in load_scans(file_path):
+            rows = "summary only" if scan.auctions is None else f"{len(scan.auctions)} rows"
+            print(f"{scan.id}: {scan.status}, {scan.house}, {scan.auction_count} auctions ({rows})")

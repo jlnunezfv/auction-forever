@@ -16,6 +16,7 @@ from .core import Shared
 from .page_auctions import AuctionsPage
 from .page_downloads import DownloadsPage
 from .page_home import HomePage
+from .page_ingame import InGamePage
 from .page_item import ItemPage
 from .page_lists import OpportunitiesPage, WatchlistPage
 from .page_market import MarketPage
@@ -23,7 +24,7 @@ from .page_tools import SHORTCUTS, SettingsPage, ToolsPage
 
 SIDEBAR = (("home", "⌂   Home"), ("market", "▦   Market"), ("opportunities", "★   Opportunities"),
            ("watchlist", "◉   Watchlist"), ("auctions", "☰   Auctions"),
-           ("downloads", "⇩   Downloads"), ("tools", "⚒   Tools"), ("settings", "⚙   Settings"))
+           ("ingame", "⌖   In-game scans"), ("downloads", "⇩   Downloads"), ("tools", "⚒   Tools"), ("settings", "⚙   Settings"))
 FACTION_CHOICES = (("all", "All factions"), ("alliance", "Alliance"), ("horde", "Horde"),
                    ("neutral", "Neutral"))
 
@@ -55,7 +56,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, AuctionsPage,
-                    DownloadsPage, ToolsPage, SettingsPage, ItemPage):
+                    InGamePage, DownloadsPage, ToolsPage, SettingsPage, ItemPage):
             page = cls(shared)
             self.pages[cls.key] = page
             self.stack.addWidget(page)
@@ -148,7 +149,12 @@ class MainWindow(QMainWindow):
         self.data_label = QLabel("")
         self.api_label = QLabel("")
         self.wowhead_label = QLabel("")
-        for w in (self.wowhead_label, self.data_label, self.api_label):
+        self.ingame_label = QLabel("")
+        self.ingame_label.setToolTip("Last time the file of the in-game scanner addon was copied"
+                                     " (checked every 5 minutes). Click to see the scans.")
+        self.ingame_label.setCursor(Qt.PointingHandCursor)
+        self.ingame_label.mousePressEvent = lambda _e: self.go("ingame")
+        for w in (self.wowhead_label, self.ingame_label, self.data_label, self.api_label):
             bar.addPermanentWidget(w)
         self.refresh_status()
 
@@ -251,6 +257,16 @@ class MainWindow(QMainWindow):
         self.nav.blockSignals(False)
         if key in self.dirty:
             self.refresh_current()
+        if key == "ingame":
+            self.mark_ingame_seen()
+
+    def mark_ingame_seen(self) -> None:
+        """The scans are seen: no "new" badge until the next one."""
+        latest = self.shared.data.ingame_latest_start()
+        if latest and latest != self.shared.prefs["ingame_seen"]:
+            self.shared.prefs["ingame_seen"] = latest
+        self._ingame_new = 0
+        self._update_badges()
 
     def back(self) -> None:
         while self.history:
@@ -293,6 +309,13 @@ class MainWindow(QMainWindow):
         self.refresh_current()
         self.refresh_status()
 
+    def refresh_ingame(self) -> None:
+        """The in-game page shows the state of the file check (busy, next check)."""
+        if self.current_page() is self.pages["ingame"]:
+            self.refresh_current()
+        else:
+            self.dirty.add("ingame")
+
     def refresh_all(self) -> None:
         self._fill_houses()
         self.data_changed()
@@ -322,6 +345,12 @@ class MainWindow(QMainWindow):
             text += f"  ·  next download ~{fmt.time_text(nxt)[-5:]}"
         self.data_label.setText(text)
         self.api_label.setText(f"API: {usage.last_hour:,} requests in the last hour")
+        ingame = data.ingame_status()
+        self.ingame_label.setVisible(bool(ingame["last_copy_at"] or ingame["last_check_at"]))
+        self.ingame_label.setText(
+            f"In-game file: {fmt.time_text(ingame['last_copy_at'])[-5:]}"
+            if ingame["last_copy_at"] else "In-game file: none yet")
+        self._ingame_new = data.ingame_new_scans(self.shared.prefs["ingame_seen"])
         crawler = self.shared.crawler
         running = crawler is not None and crawler.running
         self.wowhead_label.setVisible(running)
@@ -333,6 +362,9 @@ class MainWindow(QMainWindow):
         alerts = len(self.shared.alerts)
         item = self.nav.item(next(i for i, (k, _t) in enumerate(SIDEBAR) if k == "watchlist"))
         item.setText("◉   Watchlist" + (f"  ({alerts})" if alerts else ""))
+        new = getattr(self, "_ingame_new", 0)
+        item = self.nav.item(next(i for i, (k, _t) in enumerate(SIDEBAR) if k == "ingame"))
+        item.setText("⌖   In-game scans" + (f"  ({new} new)" if new else ""))
         self.side_foot.setText(f"Showing: {self.shared.context_text()}")
 
     # -- window -------------------------------------------------------------

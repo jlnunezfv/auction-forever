@@ -379,6 +379,62 @@ CREATE TABLE IF NOT EXISTS api_requests (
     count  INTEGER NOT NULL
 );
 
+-- In-game scans read from the Auction Forever Scanner addon (ingame.py),
+-- each matched against the API download of the same house closest in time.
+CREATE TABLE IF NOT EXISTS addon_scans (
+    scan_id       TEXT PRIMARY KEY,   -- the addon's id, "1767225600-Alliance"
+    region        TEXT,
+    realm         TEXT,
+    house_label   TEXT,               -- Alliance / Horde / Blackwater (the addon's name)
+    character     TEXT,
+    started_at    INTEGER,            -- unix time (UTC)
+    finished_at   INTEGER,
+    status        TEXT,               -- complete / failed / aborted
+    auction_count INTEGER,            -- auctions the addon counted
+    rows_stored   INTEGER,            -- auctions kept in the file (newest scans only)
+    source_file   TEXT,
+    imported_at   INTEGER,
+    api_house_id  INTEGER,            -- API house the scan was matched against
+    api_taken_at  INTEGER,            -- time of the API download used
+    matched       INTEGER NOT NULL DEFAULT 0,
+    ambiguous     INTEGER NOT NULL DEFAULT 0,
+    unmatched     INTEGER NOT NULL DEFAULT 0,
+    note          TEXT                -- why nothing was matched, if so
+);
+
+-- Every auction of an in-game scan and how it matched the API.
+-- match: matched (one API auction fits) / ambiguous (several identical ones fit)
+--        / not_found / no_api (no API download close enough in time yet)
+CREATE TABLE IF NOT EXISTS addon_auctions (
+    scan_id     TEXT    NOT NULL,
+    row_no      INTEGER NOT NULL,
+    item_id     INTEGER NOT NULL,
+    item_string TEXT,
+    suffix      TEXT    NOT NULL DEFAULT '',
+    quantity    INTEGER NOT NULL,
+    min_bid     INTEGER,
+    bid         INTEGER,
+    buyout      INTEGER,               -- whole stack, 0 = bid only
+    unit_price  INTEGER,               -- buyout / quantity
+    time_left   INTEGER,               -- 0 short, 1 medium, 2 long, 3 very long
+    seller      TEXT,
+    match       TEXT    NOT NULL DEFAULT 'no_api',
+    auction_id  INTEGER,               -- API auction, when matched
+    candidates  INTEGER NOT NULL DEFAULT 0,  -- API auctions that fit
+    PRIMARY KEY (scan_id, row_no)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_addon_auctions_api ON addon_auctions (auction_id);
+
+-- Sellers learnt from matched in-game scans (the API has no seller).
+CREATE TABLE IF NOT EXISTS addon_sellers (
+    region     TEXT    NOT NULL,
+    house_id   INTEGER NOT NULL,
+    auction_id INTEGER NOT NULL,
+    seller     TEXT    NOT NULL,
+    seen_at    INTEGER NOT NULL,
+    PRIMARY KEY (region, house_id, auction_id)
+) WITHOUT ROWID;
+
 -- ---------------------------------------------------------------- views
 -- Prices and listings with readable times.
 CREATE VIEW IF NOT EXISTS v_item_prices AS
@@ -1196,7 +1252,7 @@ CLEARED_TABLES = ("item_snapshots", "variant_snapshots", "snapshots", "auctions"
                   "sales_hourly", "latest_item_totals", "latest_variant_totals",
                   "latest_faction_totals", "latest_totals", "faction_item_hourly",
                   "faction_hourly", "item_kpis", "kpi_rollup_state", "kpi_daily", "kpi_hours",
-                  "kpi_to_sell", "kpi_listed")
+                  "kpi_to_sell", "kpi_listed", "addon_scans", "addon_auctions", "addon_sellers")
 
 
 def clear_history_file(path: Path) -> None:

@@ -1,0 +1,152 @@
+import os
+from datetime import timedelta
+
+from auction_forever import ingame
+from auction_forever.history import HistoryDB
+from auction_forever.market import Context, MarketData
+from test_history import HOUSE, T0, a
+
+SCAN_AT = int((T0 + timedelta(minutes=10)).timestamp())
+
+LUA = r'''
+AuctionForeverScannerDB = {
+	["formatVersion"] = 1,
+	["scans"] = {
+		{
+			["auctionCount"] = 5,
+			["auctions"] = {
+				"2589;item:2589::::::;1;400;20;500;0;2;1;5;Jos\195\169-Forever;0",
+				"4306;item:4306::::::;20;300;20;400;0;3;1;5;Ann;0",
+				"4306;item:4306::::::;20;300;20;400;0;3;1;5;Bob;0",
+				"6268;item:6268::::::12722;1;8000;100;9000;0;3;2;22;Cid;0",
+				"2589;item:2589::::::;5;2000;20;3000;0;3;1;5;Dan;0",
+			},
+			["character"] = "Tester",
+			["finishedAt"] = SCAN_END,
+			["house"] = "Alliance",
+			["id"] = "SCAN_AT-Alliance",
+			["region"] = "eu",
+			["realm"] = "Forever",
+			["startedAt"] = SCAN_AT,
+			["status"] = "complete",
+		},
+		{
+			["auctionCount"] = 0,
+			["house"] = "Horde",
+			["id"] = "1767220000-Horde",
+			["region"] = "eu",
+			["startedAt"] = 1767220000,
+			["status"] = "aborted",
+		},
+	},
+}
+'''.replace("SCAN_END", str(SCAN_AT + 60)).replace("SCAN_AT", str(SCAN_AT))
+
+
+def bonus(auction_id, item, bonus_id, buyout):
+    d = a(auction_id, item, 1, "VERY_LONG", buyout=buyout)
+    d["item"]["bonus_lists"] = [bonus_id]
+    return d
+
+
+def make_api(tmp_path):
+    db = HistoryDB(tmp_path / "data" / "history.db")
+    listed = [a(1, 2589, 1, "LONG", buyout=500),
+              a(2, 2589, 1, "LONG", buyout=900),
+              a(10, 4306, 20, "VERY_LONG", unit_price=20),
+              a(11, 4306, 20, "VERY_LONG", unit_price=20),
+              bonus(12, 6268, 12722, 9000),
+              bonus(13, 6268, 12723, 9000)]
+    db.record("eu", HOUSE, listed, T0, "lm1")
+    db.record("eu", HOUSE, listed, T0 + timedelta(hours=1), "lm2")
+    db.save_items([(2589, "Linen Cloth", "COMMON"), (4306, "Silk Cloth", "COMMON"),
+                   (6268, "Training Sword", "UNCOMMON")], T0)
+    db.close()
+    return tmp_path / "data" / "history.db"
+
+
+def make_game(tmp_path):
+    addons = tmp_path / "WoW" / "_forever_" / "Interface" / "AddOns"
+    addons.mkdir(parents=True)
+    saved = tmp_path / "WoW" / "_forever_" / "WTF" / "Account" / "ACC1" / "SavedVariables"
+    saved.mkdir(parents=True)
+    path = saved / ingame.FILE_NAME
+    path.write_bytes(LUA.encode("utf-8"))
+    return addons, path
+
+
+def test_item_string_suffix():
+    assert ingame.suffix_of_item_string("item:6268::::::12722") == "of the Bear"
+    assert ingame.suffix_of_item_string("item:2589::::::") == ""
+    assert ingame.suffix_of_item_string("item:6268:0:0:0:0:0:0:0:20:0:0:0:1:12722") \
+        == "of the Bear"
+    assert ingame.suffix_of_item_string("") == ""
+
+
+def test_check_copies_imports_and_matches(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    data_dir = tmp_path / "data"
+    assert ingame.saved_variables_files(str(addons)) == [source]
+
+    result = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 600)
+    assert result.new_scans == 1 and not result.problem
+    assert (data_dir / "addon-files" / "ACC1-AuctionForeverScanner.lua").exists()
+    assert "1 new scan" in result.text()
+
+    data = MarketData(db_path, "eu")
+    scans = data.ingame_scans()
+    assert [s["status"] for s in scans] == ["complete", "aborted"]
+    scan = scans[0]
+    assert (scan["matched"], scan["ambiguous"], scan["unmatched"]) == (2, 2, 1)
+    assert scan["api_house_id"] == HOUSE.id and scan["auction_count"] == 5
+
+    rows = data.ingame_auctions(scan["scan_id"])
+    by = {(r["item_id"], r["quantity"], r["seller"]): r for r in rows}
+    linen = by[(2589, 1, "José-Forever")]
+    assert linen["match"] == "matched" and linen["auction_id"] == 1
+    assert linen["name"] == "Linen Cloth"
+    bear = by[(6268, 1, "Cid")]
+    assert bear["suffix"] == "of the Bear" and bear["auction_id"] == 12
+    assert by[(4306, 20, "Ann")]["match"] == "ambiguous"
+    assert by[(4306, 20, "Ann")]["candidates"] == 2
+    assert by[(2589, 5, "Dan")]["match"] == "not_found"
+    assert [r["seller"] for r in data.ingame_auctions(scan["scan_id"], "matched")] \
+        == ["José-Forever", "Cid"]
+    assert len(data.ingame_auctions(scan["scan_id"], name="silk")) == 2
+
+    # The seller reaches the order book and the auction details.
+    book = {r["auction_id"]: r["seller"] for r in data.book_now(2589, Context("alliance"))}
+    assert book[1] == "José-Forever" and book[2] is None
+    detail = data.auction_detail("eu", HOUSE.id, 12)
+    assert detail["ingame"][0]["seller"] == "Cid"
+
+    status = ingame.status(db_path)
+    assert status["last_copy_at"] == SCAN_AT + 600 and status["scans"] == 2
+
+    # Unchanged file: nothing copied again, nothing imported twice.
+    again = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 900)
+    assert not again.copied and again.new_scans == 0
+    assert "not changed" in again.text()
+    os.utime(source, ns=(source.stat().st_atime_ns, source.stat().st_mtime_ns + 10**9))
+    third = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 1200)
+    assert len(third.copied) == 1 and third.new_scans == 0
+    assert len(data.ingame_auctions(scan["scan_id"])) == 5
+
+
+def test_no_api_download_close_enough(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    late = SCAN_AT + 10 * 3600
+    source.write_bytes(LUA.replace(str(SCAN_AT), str(late)).encode("utf-8"))
+    ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=late)
+    scan = MarketData(db_path, "eu").ingame_scans()[0]
+    assert scan["matched"] == 0 and scan["unmatched"] == 5
+    assert "within 3 hours" in scan["note"]
+
+
+def test_check_without_folder(tmp_path):
+    result = ingame.check("", tmp_path, tmp_path / "history.db", "eu")
+    assert "AddOns folder" in result.text()
+    result = ingame.check(str(tmp_path), tmp_path, tmp_path / "history.db", "eu")
+    assert result.files == [] and "no addon file" in result.text()

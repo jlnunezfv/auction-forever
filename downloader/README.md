@@ -71,7 +71,7 @@ the .exe there.
 ![Home](docs/home.png)
 
 One window with a **sidebar** on the left (Home, Market, Opportunities,
-Watchlist, Auctions, Downloads, Tools, Settings) and a **bar at the top**
+Watchlist, Auctions, In-game scans, Downloads, Tools, Settings) and a **bar at the top**
 that every page follows:
 
 - **Faction and house:** what the pages show: all factions, one faction (all
@@ -83,8 +83,10 @@ that every page follows:
 - **Download now** (Ctrl+D).
 
 The **status bar** at the bottom shows the last message of the downloader,
-the time of the latest data and of the next download, the API requests of
-the last hour and, while it runs, how many Wowhead names were found.
+the time the in-game addon file was last copied (click it to open In-game
+scans), the time of the latest data and of the next download, the API
+requests of the last hour and, while it runs, how many Wowhead names were
+found.
 
 Colours mean the same everywhere: **green** = sells soon / alert reached /
 new, **orange** = the auction you opened, a cancellation or a download in
@@ -105,7 +107,9 @@ its actions (open the item sheet, order book, follow).
 
 What happened at a glance: time of the latest data and of the next
 download, auctions listed, money on the auction house, units sold today
-(estimated) in the chosen faction or house, the totals of each faction, the
+(estimated) in the chosen faction or house, the latest **in-game scan** and
+how much of it matched the API (click it to open In-game scans), the totals
+of each faction, the
 **price alerts** of your watchlist, the **best sellers** (sales per hour x
 price) and the best **opportunities**. Double-click an item to open its
 sheet. New or vanished auction houses and settings problems are shown at the
@@ -282,6 +286,59 @@ an item sheet the app asks Wowhead's WoW Forever section for the name of that
 one item (`https://www.wowhead.com/forever/item=<id>`), only if it does not
 have it yet, and keeps it in `wowhead_names`.
 
+### In-game scans
+
+![In-game scans](docs/ingame.png)
+
+What the **Auction Forever Scanner** addon saw in the game's auction house,
+crossed with the API downloads. The API does not say who sells an auction
+and the game does; matching the two gives the seller of each API auction.
+
+**How the file gets here.** The game saves the addon's scans in
+`_forever_\WTF\Account\<ACCOUNT>\SavedVariables\AuctionForeverScanner.lua`
+only when you log out or type `/reload`. Every **5 minutes** (and right after
+every download) the window looks for that file in the WoW: Forever
+installation of the **AddOns folder** chosen in Settings. When the file
+changed, it is **copied** to `data\addon-files\<ACCOUNT>-AuctionForeverScanner.lua`
+and its new scans are stored in `history.db` (tables `addon_scans`,
+`addon_auctions`). **Check now** (or the tray menu) looks at once; **Copied
+files** opens that folder. A tray message says when new scans were read.
+
+The top of the page shows the file read, the last and the next check, and
+cards with **when the last file was copied**, how many scans are stored, the
+**latest scan** (date, time, house and auctions) and how much of the
+selected scan matched.
+
+**Scans** (upper table): one row per in-game scan, newest first: when it
+started, how long it took, house (Alliance, Horde or Blackwater), realm,
+character, status (complete, failed, aborted), **auctions**, how many were
+**matched**, **ambiguous** or not matched, and the API download used. The
+addon keeps the auctions of its 10 newest complete scans; older ones have
+the summary only. The sidebar shows "(N new)" until you open the page.
+
+**Auctions** (lower table) of the selected scan, each marked:
+
+| Mark | Match | Meaning |
+| --- | --- | --- |
+| ✓ (green) | Matched | exactly one API auction has the same item, modifier, stack size and buyout per unit (or exactly one with the same time left): it is that auction. Its API auction ID and seller are kept. |
+| ≈ (orange) | Ambiguous | several identical API auctions fit (the same stack posted more than once), so it is not known which one it is |
+| – | Not in the API | no API auction fits: posted after the API download, or already gone |
+| … | Waiting for API | no API download of that faction within 3 hours of the scan yet; tried again at every check |
+
+The addon has no auction ID, so the match compares the auction with the API
+auctions of every house of the same faction (Blackwater = neutral) that may
+have been listed at the time of the scan (seen by the API download before
+it and first seen by the one after it), and keeps the house with the most
+matches. Scans of the last 12 hours are matched again at every check, so
+auctions posted after the last download are found by the next one. Filter
+by match or by item, modifier or seller; double-click to open the item
+sheet; right-click for the order book or the details of the API auction.
+**In the API now** says what happened to a matched auction since (still
+listed, sold, expired).
+
+The seller also shows up in the **Seller** column of the item sheet's order
+book and in the auction details of the Auctions page ("Seen in the game").
+
 ### Downloads
 
 ![Downloads](docs/downloads.png)
@@ -355,12 +412,15 @@ in-game addon with one click.
    or restart WoW. **Check for a new version** shows the installed version
    and the newest build without installing.
 
+The same AddOns folder tells the window where the addon's scans are saved;
+see [In-game scans](#in-game-scans).
+
 ### Keyboard shortcuts
 
 | Keys | Does |
 | --- | --- |
 | Ctrl+F | search an item |
-| Ctrl+1 ... Ctrl+8 | go to a page of the sidebar |
+| Ctrl+1 ... Ctrl+9 | go to a page of the sidebar |
 | Alt+Left | back (from an item sheet) |
 | F5 | read the data again |
 | Ctrl+D | download now |
@@ -455,6 +515,7 @@ data/
   latest/eu_prices.json                            per item: lowest price, total quantity, auction count
   latest/AuctionForeverData.lua                    the same summary as a Lua table for the addon
   history.db                                       price and sales history (SQLite database)
+  addon-files/<ACCOUNT>-AuctionForeverScanner.lua  last copy of the in-game addon's scans
 ```
 
 Prices are in copper (1 gold = 10000 copper). The Lua file looks like:
@@ -570,6 +631,9 @@ unit.
 | `auctions` | single auction | item, unit price, quantity, first/last seen, how it ended |
 | `sales_hourly` | item per house per hour | estimated units sold, their value, and units that expired |
 | `wowhead_names` | item | its name on Wowhead (WoW Forever), looked up when you open one of its auctions |
+| `addon_scans` | in-game scan of the addon | when, house, realm, character, status, auctions, matched / ambiguous / not matched, API download used |
+| `addon_auctions` | auction of an in-game scan | item, modifier, stack, bid, buyout, time left, seller, how it matched and the API auction ID |
+| `addon_sellers` | API auction matched in the game | its seller |
 
 **How sales are estimated.** The API does not report sales, so the app
 compares each snapshot with the previous one:

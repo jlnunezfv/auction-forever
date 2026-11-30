@@ -18,7 +18,7 @@ from .widgets import label
 
 SHORTCUTS = (
     ("Ctrl+F", "Search an item"),
-    ("Ctrl+1 ... Ctrl+8", "Go to a page of the sidebar"),
+    ("Ctrl+1 ... Ctrl+9", "Go to a page of the sidebar"),
     ("Alt+Left", "Back (from an item sheet)"),
     ("F5", "Read the data again"),
     ("Ctrl+D", "Download now"),
@@ -305,6 +305,13 @@ class SettingsPage(Page):
         row.addWidget(self.install_button)
         row.addStretch(1)
         form.addRow(row)
+        ingame = label("The scans the addon saves in the game (when you log out or type"
+                       " /reload) are read from this installation every 5 minutes:"
+                       " _forever_\\WTF\\Account\\&lt;account&gt;\\SavedVariables. See them"
+                       " in <a href='#ingame'>In-game scans</a>.", muted=True, wrap=True)
+        ingame.setOpenExternalLinks(False)
+        ingame.linkActivated.connect(lambda _l: self.shared.go("ingame"))
+        form.addRow(ingame)
         path.editingFinished.connect(self._show_installed)
         return box
 

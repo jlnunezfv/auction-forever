@@ -17,6 +17,7 @@ DEFAULTS = {
     "faction": "alliance",      # context: all / alliance / horde / neutral
     "house": 0,                 # context: 0 = every house of the faction
     "page": "home",
+    "ingame_seen": 0,           # start time of the newest in-game scan already seen
     "show_downloads": "latest",  # latest / last / all
     "last_downloads": 3,
     "chart_days": 7,

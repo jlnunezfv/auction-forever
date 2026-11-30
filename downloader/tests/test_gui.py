@@ -105,3 +105,38 @@ def test_book_bands():
     assert [(r["cheaper"], r["cumulative"], r["sells"]) for r in rows] == [
         (0, 5, "1 h"), (5, 25, "part in 1 h")]
     assert band_index("part in 1 h") == 0 and band_index("later") is None
+
+
+def test_ingame_page(app, tmp_path):
+    from auction_forever import ingame
+    from test_ingame import SCAN_AT, make_api, make_game
+
+    db_path = make_api(tmp_path)
+    addons, _source = make_game(tmp_path)
+    ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 60)
+    prefs = Prefs(tmp_path / "prefs.json")
+    shared = Shared(db_path, prefs)
+    cfg = Config(client_id="id", client_secret="secret", wow_addons_path=str(addons))
+    shared.actions.update({"config": lambda: cfg, "interval": lambda: 15,
+                           "progress": lambda: None,
+                           "ingame_state": lambda: {"next": SCAN_AT + 300, "files": True}})
+    w = MainWindow(shared)
+    try:
+        nav = [w.nav.item(i).text() for i in range(w.nav.count())]
+        assert any("In-game scans  (1 new)" in t for t in nav)
+        w.go("ingame")
+        page = w.pages["ingame"]
+        assert not any("new)" in w.nav.item(i).text() for i in range(w.nav.count())
+                       if "In-game" in w.nav.item(i).text())
+        assert [s["status"] for s in page.scans.rows()] == ["complete", "aborted"]
+        rows = page.auctions.rows()
+        assert [r["mark"] for r in rows][:2] == ["✓", "✓"] and len(rows) == 5
+        assert page.cards["match"].value.text() == "40%"
+        page.match.setCurrentIndex(page.match.findData("ambiguous"))
+        assert {r["seller"] for r in page.auctions.rows()} == {"Ann", "Bob"}
+        page.scans.select(lambda r: r["status"] == "aborted")
+        assert page.auctions.rows() == []
+        w.go("home")
+        assert w.pages["home"].cards["ingame"].value.text() != "–"
+    finally:
+        w.close()

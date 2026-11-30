@@ -178,6 +178,16 @@ class AuctionDetail(QWidget):
             self._add(sec, "Total (unit price x quantity left)",
                       fmt.format_money(a["unit_price"] * a["quantity"]))
         self._add(sec, "Time left", TIME_LEFT_TEXT.get(a["time_left"], a["time_left"]))
+        ingame = info.get("ingame") or []
+        seller = next((g["seller"] for g in ingame if g["seller"]), None)
+        self._add(sec, "Seller (in-game scan)",
+                  seller or ("hidden by the game" if ingame else "not seen in an in-game scan"))
+
+        if ingame:
+            sec = self._section("Seen in the game (Auction Forever Scanner addon)")
+            for g in ingame:
+                self._add(sec, fmt.time_text(g["started_at"]),
+                          f"{g['house_label']}, {g['realm']}: seller {g['seller'] or '?'}")
 
         sec = self._section("Item")
         self._add(sec, "Name", fmt.item_name(item.get("name")))
@@ -683,3 +693,20 @@ class AuctionsPage(Page):
 
     def main_table(self):
         return self.table
+
+
+class AuctionDialog(QDialog):
+    """The details of one API auction in a window of its own (from other pages)."""
+
+    def __init__(self, auctions_page, region: str, house_id: int, auction_id: int, ts: int,
+                 parent=None):
+        super().__init__(parent)
+        from types import SimpleNamespace
+
+        self.setWindowTitle(f"Auction {auction_id}")
+        self.resize(620, 720)
+        layout = QVBoxLayout(self)
+        self.detail = AuctionDetail(auctions_page)
+        layout.addWidget(self.detail)
+        self.detail.show_auction(SimpleNamespace(region=region, id=None, taken_at=ts),
+                                 house_id, auction_id)

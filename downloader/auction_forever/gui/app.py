@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from .. import fmt
+from .. import fmt, ingame
 from ..config import save_config
 from ..downloader import Downloader
 from ..prefs import Prefs
@@ -74,6 +75,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         open_path(data_dir)
 
     def apply_config(new_cfg) -> None:
+        folder_changed = new_cfg.wow_addons_path != state["cfg"].wow_addons_path
         state["cfg"] = new_cfg
         state["problems"] = []
         scheduler.reload(lambda c=new_cfg: Downloader(c, base_dir=base),
@@ -81,6 +83,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         shared.wowhead_seconds = new_cfg.wowhead_seconds
         shared.data.region = new_cfg.region
         scheduler.start()
+        if folder_changed:
+            check_ingame()
 
     def reload_settings():
         new_cfg, new_problems = load_valid_config(cfg_file)
@@ -158,6 +162,58 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
         shared.background(find, ask, "Unify by faction")
 
+    # -- in-game scans: the addon file, checked every 5 minutes (ingame.py) --
+    watch = {"busy": False, "next": 0.0, "problem": "", "files": True}
+
+    def check_ingame(manual: bool = False, after_download: bool = False) -> None:
+        folder = state["cfg"].wow_addons_path
+        watch["next"] = time.time() + ingame.CHECK_MINUTES * 60
+        if watch["busy"] or not folder:
+            if manual and not folder:
+                status("In-game scans: choose the AddOns folder in Settings first.")
+            return
+        watch["busy"] = True
+        if manual:
+            status("In-game scans: looking for a new addon file (waits for a running"
+                   " download to finish)...")
+        region = state["cfg"].region
+        if window is not None:
+            window.refresh_ingame()
+
+        def work():
+            with scheduler.run_lock:
+                return ingame.check(folder, data_dir, db_path, region)
+
+        def done(result) -> None:
+            watch["busy"] = False
+            watch["problem"] = result.problem
+            watch["files"] = bool(result.files)
+            if manual or result.copied or result.problem:
+                status(result.text())
+            if result.copied or after_download or manual:
+                shared.data_changed.emit()
+            elif window is not None:
+                window.refresh_ingame()
+            if result.new_scans and tray is not None:
+                tray.showMessage("Auction Forever: in-game scan",
+                                 f"{result.new_scans} new in-game scan(s) read from the addon"
+                                 " file and matched with the API.",
+                                 QSystemTrayIcon.Information, 10000)
+
+        def failed(work_fn):
+            try:
+                return work_fn()
+            except Exception:
+                watch["busy"] = False
+                raise
+
+        shared.background(lambda: failed(work), done, "In-game scans")
+
+    def open_ingame_folder():
+        folder = data_dir / "addon-files"
+        folder.mkdir(parents=True, exist_ok=True)
+        open_path(folder)
+
     def set_theme(mode: str) -> None:
         prefs["theme"] = mode
         apply_theme(app, mode)
@@ -200,6 +256,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "toggle_theme": toggle_theme,
         "quit": quit_app,
         "hide_on_close": lambda: tray is not None,
+        "ingame_check": lambda manual=True: check_ingame(manual),
+        "ingame_state": lambda: dict(watch),
+        "ingame_folder": open_ingame_folder,
     })
     window = MainWindow(shared)
 
@@ -208,6 +267,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         if tray is not None:
             tray.setToolTip(f"Auction Forever\n{text}"[:120])
         shared.data_changed.emit()
+        check_ingame(after_download=True)  # match the in-game scans with the new data
         alerts = shared.check_alerts()
         if alerts and tray is not None:
             lines = [f"{a.name}: {fmt.format_money(a.price)} ({a.reason})" for a in alerts[:5]]
@@ -222,6 +282,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         menu = QMenu()
         menu.addAction("Open window", show_window)
         menu.addAction("Download now", scheduler.run_now)
+        menu.addAction("Check in-game scans now", lambda: check_ingame(True))
         menu.addAction("Open data folder", open_data_folder)
         menu.addSeparator()
         menu.addAction("Quit", quit_app)
@@ -259,6 +320,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
     shared.background(backfill, lambda fixed: fixed and shared.data_changed.emit(),
                       "Preparing the database")
+    ingame_timer = QTimer(app, interval=ingame.CHECK_MINUTES * 60 * 1000)
+    ingame_timer.timeout.connect(check_ingame)
+    ingame_timer.start()
+    QTimer.singleShot(3000, check_ingame)
     window.show()
     if state["problems"]:
         status("Settings problem: " + " ".join(state["problems"]))

@@ -196,10 +196,12 @@ class MarketData(DashboardData):
         return self._query(
             "SELECT a.house_id, COALESCE(h.name, 'House ' || a.house_id) AS house,"
             " a.auction_id, COALESCE(a.suffix, '') AS suffix, a.quantity, a.unit_price,"
-            " a.unit_price * a.quantity AS total, a.time_left, a.first_seen"
+            " a.unit_price * a.quantity AS total, a.time_left, a.first_seen, x.seller"
             f" FROM ({' UNION ALL '.join(parts)}) k JOIN auctions a ON a.region = k.region"
             " AND a.house_id = k.house_id AND a.auction_id = k.auction_id"
             " LEFT JOIN houses h ON h.region = a.region AND h.house_id = a.house_id"
+            " LEFT JOIN addon_sellers x ON x.region = a.region AND x.house_id = a.house_id"
+            " AND x.auction_id = a.auction_id"
             f"{where} ORDER BY a.unit_price IS NULL, a.unit_price, a.auction_id", args)
 
     def velocity(self, item_id: int, ctx: Context, suffix: str | None = None) -> float | None:
@@ -303,6 +305,61 @@ class MarketData(DashboardData):
             " WHERE k.region = ? AND k.scope = ? AND k.velocity_per_hour > 0"
             " ORDER BY k.velocity_per_hour * COALESCE(k.p50, 0) DESC LIMIT ?",
             (self.region, ctx.scope, limit), names=True)
+
+
+    # -- in-game scans (ingame.py) ---------------------------------------------
+    def ingame_status(self) -> dict:
+        from .ingame import status
+
+        return status(self.db_path)
+
+    def ingame_latest_start(self) -> int:
+        rows = self._query("SELECT MAX(started_at) AS t FROM addon_scans WHERE region = ?",
+                           (self.region,))
+        return (rows[0]["t"] or 0) if rows else 0
+
+    def ingame_new_scans(self, seen: int) -> int:
+        """Complete in-game scans newer than `seen` (for the sidebar badge)."""
+        rows = self._query("SELECT COUNT(*) AS n FROM addon_scans WHERE region = ?"
+                           " AND status = 'complete' AND started_at > ?", (self.region, seen or 0))
+        return rows[0]["n"] if rows else 0
+
+    def ingame_scans(self, limit: int = 500) -> list[dict]:
+        """The in-game scans read from the addon file, newest first."""
+        return self._query(
+            "SELECT s.scan_id, s.realm, s.house_label, s.character, s.started_at,"
+            " s.finished_at, s.status, s.auction_count, s.rows_stored, s.api_house_id,"
+            " s.api_taken_at, s.matched, s.ambiguous, s.unmatched, s.note, s.imported_at,"
+            " h.name AS api_house, h.faction,"
+            " CASE WHEN s.rows_stored > 0 THEN 1.0 * s.matched / s.rows_stored END AS match_pct"
+            " FROM addon_scans s LEFT JOIN houses h ON h.region = s.region"
+            " AND h.house_id = s.api_house_id WHERE s.region = ?"
+            " ORDER BY s.started_at DESC LIMIT ?", (self.region, limit))
+
+    def ingame_auctions(self, scan_id: str, match: str = "", name: str = "") -> list[dict]:
+        """The auctions of one in-game scan with how they matched the API."""
+        where, args = ["x.scan_id = ?"], [scan_id]
+        if match:
+            where.append("x.match = ?")
+            args.append(match)
+        for word in name.split():
+            if word.isdigit():
+                where.append("x.item_id = ?")
+                args.append(int(word))
+            else:
+                where.append("(i.name LIKE ? OR x.suffix LIKE ? OR x.seller LIKE ?)")
+                args += [f"%{word}%"] * 3
+        return self._query(
+            "SELECT x.row_no, x.item_id, i.name AS name, x.suffix, x.quantity, x.unit_price, x.buyout,"
+            " x.min_bid, x.bid, x.time_left, x.seller, x.match, x.auction_id, x.candidates,"
+            " s.api_house_id AS house_id, a.first_seen, a.ended_at, a.outcome"
+            " FROM addon_auctions x JOIN addon_scans s ON s.scan_id = x.scan_id"
+            " LEFT JOIN items i ON i.item_id = x.item_id"
+            " LEFT JOIN auctions a ON a.region = s.region AND a.house_id = s.api_house_id"
+            " AND a.auction_id = x.auction_id"
+            f" WHERE {' AND '.join(where)}"
+            " ORDER BY CASE x.match WHEN 'matched' THEN 0 WHEN 'ambiguous' THEN 1 ELSE 2 END,"
+            " i.name, x.suffix, x.unit_price", args, names=True)
 
 
 def today_start() -> int:

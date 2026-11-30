@@ -708,6 +708,16 @@ class DashboardData:
                 wowhead_name = row[0] if row else None
             except sqlite3.OperationalError:
                 wowhead_name = None
+            try:
+                ingame = conn.execute(
+                    "SELECT x.scan_id, x.seller, s.started_at, s.realm, s.house_label"
+                    " FROM addon_auctions x JOIN addon_scans s ON s.scan_id = x.scan_id"
+                    " WHERE x.auction_id=? AND x.match='matched' AND s.region=?"
+                    " AND s.api_house_id=? ORDER BY s.started_at DESC",
+                    (auction_id, region, house_id)).fetchall()
+                ingame = [dict(r) for r in ingame]
+            except sqlite3.OperationalError:  # older database
+                ingame = []
         except sqlite3.OperationalError:
             return None
         finally:
@@ -722,6 +732,7 @@ class DashboardData:
             "reasoning": reasoning,
             "stats": stats,
             "wowhead_name": wowhead_name,
+            "ingame": ingame,
         }
 
 
