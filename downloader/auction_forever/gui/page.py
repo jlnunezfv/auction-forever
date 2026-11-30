@@ -31,6 +31,10 @@ class Page(QWidget):
         self.title_label = QLabel(self.title, objectName="PageTitle")
         head.addWidget(self.title_label)
         self.head_right = QHBoxLayout()
+        self.loading = QLabel("", objectName="Muted")
+        self.loading.hide()
+        head.addSpacing(12)
+        head.addWidget(self.loading)
         head.addStretch(1)
         head.addLayout(self.head_right)
         self.layout_.addLayout(head)
@@ -38,6 +42,30 @@ class Page(QWidget):
             sub = QLabel(self.subtitle, objectName="Muted")
             sub.setWordWrap(True)
             self.layout_.addWidget(sub)
+
+    # Pages that read a lot load in the background (load_async): the
+    # database is read in a thread and only the filling of the widgets runs
+    # on the window's thread, so the window never freezes.
+    def load_async(self, params, load, show, what: str = "") -> None:
+        """Run load(params) in a thread, then show(result) here. A newer call
+        wins: the result of an older one is dropped."""
+        self._load_token = getattr(self, "_load_token", 0) + 1
+        token = self._load_token
+        self.loading.setText(f"Loading{' ' + what if what else ''}...")
+        self.loading.show()
+
+        def done(result):
+            if token != self._load_token:
+                return
+            self.loading.hide()
+            show(result)
+
+        def failed(_message):
+            if token == self._load_token:
+                self.loading.hide()
+
+        self.shared.background(lambda: load(params), done, f"Loading {self.title}", failed,
+                               pool=True)
 
     def refresh(self) -> None:
         """Read the data again and show it."""

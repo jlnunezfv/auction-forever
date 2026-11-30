@@ -27,6 +27,7 @@ class Scheduler:
         self._stale = False  # settings changed: make a new downloader before the next run
         self._thread = threading.Thread(target=self._loop, name="downloader", daemon=True)
         self.last_status = "Starting..."
+        self.last_result: RunResult | None = None  # of the last download (None = failed)
 
     def start(self) -> None:
         if not self._thread.is_alive():
@@ -35,6 +36,11 @@ class Scheduler:
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()
+        with self._lock:
+            downloader = self._downloader
+        stop = getattr(downloader, "stop", None)  # ProcessDownloader: end its process
+        if stop is not None:
+            stop()
 
     def run_now(self) -> None:
         self._wake.set()
@@ -162,8 +168,10 @@ class Scheduler:
             result = downloader.run_once()
         except Exception as exc:  # keep the app alive whatever happens
             log.exception("Download failed")
+            self.last_result = None
             self._status(f"Last run failed at {datetime.now():%H:%M}: {exc}")
             return None
+        self.last_result = result
         for err in result.errors:
             log.warning(err)
         self._status(f"Last run {datetime.now():%H:%M}: {result.summary()}")

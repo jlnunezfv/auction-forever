@@ -441,3 +441,22 @@ def test_unify_by_faction_button_backfills_history(tmp_path):
     conn = sqlite3.connect(db_path)
     rows = conn.execute("SELECT faction, houses FROM faction_hourly ORDER BY faction").fetchall()
     assert rows == [("alliance", 1), ("horde", 1), ("neutral", 1)]
+
+
+def test_downloads_in_a_separate_process(tmp_path):
+    from auction_forever.scheduler import Scheduler
+    from auction_forever.worker import ProcessDownloader
+
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
+    scheduler = Scheduler(lambda: ProcessDownloader(cfg, client_factory=FakeClient), 15)
+    try:
+        result = scheduler.run_once()
+        assert result.houses_saved == 3 and not result.errors
+        run, _requests = scheduler.progress_snapshot()
+        assert run.houses and _count(tmp_path, "snapshots") == 3
+        # The same process (and its memory of the last download) is used again.
+        assert scheduler.run_once().houses_saved == 0
+        scheduler.clear_history(tmp_path / "history.db")
+        assert scheduler.run_once().houses_saved == 3
+    finally:
+        scheduler.stop()

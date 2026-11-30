@@ -97,10 +97,28 @@ class HomePage(Page):
         return rows
 
     def refresh(self) -> None:
+        self.load_async((self.shared.ctx, self.prefs["opportunity_discount"]), self._load,
+                        self._show)
+
+    def _load(self, params) -> dict:
+        """In a thread: everything the page shows."""
+        ctx, discount = params
         data = self.data
-        ctx = self.shared.ctx
-        data_time, auctions, value = data.latest_totals()
-        usage = data.api_usage()
+        start = today_start()
+        return {
+            "totals": data.latest_totals(), "usage": data.api_usage(),
+            "sales": data.sales_since(start), "sold": data.sold_since(ctx, start),
+            "ingame": next((x for x in data.ingame_scans(20) if x["status"] == "complete"),
+                           None),
+            "factions": data.faction_totals(),
+            "sellers": self._named(data.top_sellers(ctx, 10)),
+            "deals": self._named(data.opportunities(ctx, discount, limit=10)),
+            "houses": data.house_status(),
+        }
+
+    def _show(self, d: dict) -> None:
+        data_time, auctions, value = d["totals"]
+        usage = d["usage"]
         if data_time:
             ago = fmt.duration(max(0, time.time() - data_time))
             self.cards["data"].set(fmt.time_text(data_time)[-5:], f"{ago} ago,"
@@ -117,11 +135,11 @@ class HomePage(Page):
         self.cards["auctions"].set(fmt.num(auctions), "all houses")
         self.cards["value"].set(fmt.format_money(value).split(" ")[0] if value else "–",
                                 fmt.format_money(value))
-        sales = {r["faction"]: r for r in data.sales_since(today_start())}
-        sold, money = data.sold_since(ctx, today_start())
+        sales = {r["faction"]: r for r in d["sales"]}
+        sold, money = d["sold"]
         self.cards["sold"].set(fmt.num(sold), f"{fmt.format_money(money)}"
                                f"  ·  {self.shared.context_text()}")
-        scan = next((x for x in data.ingame_scans(20) if x["status"] == "complete"), None)
+        scan = d["ingame"]
         if scan:
             stored = scan["rows_stored"] or 0
             matched = f"{scan['matched'] / stored:.0%} matched" if stored else "summary only"
@@ -131,35 +149,34 @@ class HomePage(Page):
         else:
             self.cards["ingame"].set("–", "none yet: scan in the game with the addon")
         rows = []
-        for faction, _t, n_houses, f_auctions, items, f_value in data.faction_totals():
+        for faction, _t, n_houses, f_auctions, items, f_value in d["factions"]:
             s = sales.get(faction, {})
             rows.append({"faction": faction.capitalize(), "houses": n_houses,
                          "auctions": f_auctions, "items": items, "value": f_value,
                          "sold": s.get("sold"), "sold_value": s.get("sold_value")})
         self.factions.set_rows(rows)
-        self.sellers.set_rows(self._named(data.top_sellers(ctx, 10)))
-        self.deals.set_rows(self._named(data.opportunities(
-            ctx, self.prefs["opportunity_discount"], limit=10)))
+        self.sellers.set_rows(d["sellers"])
+        self.deals.set_rows(d["deals"])
         self._fill_alerts()
-        self._fill_notice()
+        self._fill_notice(d["houses"], bool(data_time))
 
     def _fill_alerts(self) -> None:
         self.alerts.set_rows([{"item_id": a.item_id, "suffix": a.suffix, "name": a.name,
                                "price": a.price, "reason": a.reason, "time": a.data_time}
                               for a in self.shared.alerts])
 
-    def _fill_notice(self) -> None:
+    def _fill_notice(self, houses, has_data: bool) -> None:
         parts = []
         problems = self.shared.actions.get("problems", lambda: [])()
         if problems:
             parts.append("Settings problem: " + " ".join(problems) + " Open Settings to fix it.")
-        _known, change = self.data.house_status()
+        _known, change = houses
         if change and change.get("at", 0) > time.time() - 7 * 86400:
             if change.get("new"):
                 parts.append("New auction houses: " + "; ".join(change["new"]))
             if change.get("missing"):
                 parts.append("No longer listed: " + "; ".join(change["missing"]))
-        if not self.data.latest_totals()[0] and not problems:
+        if not has_data and not problems:
             parts.append("No data yet. The first download starts by itself; it can take a"
                          " few minutes.")
         self.notice.setText("  ·  ".join(parts))

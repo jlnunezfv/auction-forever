@@ -614,6 +614,8 @@ class HistoryDB:
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
+        self.conn.execute("PRAGMA cache_size=-131072")  # 128 MB: big downloads and statistics
+        self.conn.execute("PRAGMA temp_store=MEMORY")
         self.conn.executescript(SCHEMA)
         from .kpis import ROLLUP_SCHEMA
         self.conn.executescript(ROLLUP_SCHEMA)

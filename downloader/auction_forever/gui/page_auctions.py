@@ -656,11 +656,17 @@ class AuctionsPage(Page):
                 return r["first_seen"] == ts
         key, desc = self.table.sort
         result = self.result.currentData()
-        rows, total = data.auctions(
-            scan, self.mode.currentData(), auction_ids=parse_ids(self.auction_filter.text()),
-            item_ids=parse_ids(self.item_filter.text()), name=self.name_filter.text(),
-            sort=key, descending=desc, limit=ROW_LIMIT,
-            result="" if result == "all" else result)
+        params = (scan, self.mode.currentData(), parse_ids(self.auction_filter.text()),
+                  parse_ids(self.item_filter.text()), self.name_filter.text(), key, desc,
+                  "" if result == "all" else result, is_new)
+        self.load_async(params, self._load_auctions, self._show_auctions, "auctions")
+
+    def _load_auctions(self, params):
+        """In a thread: the auctions of the selected download."""
+        scan, mode, auction_ids, item_ids, name, key, desc, result, is_new = params
+        rows, total = self.data.auctions(
+            scan, mode, auction_ids=auction_ids, item_ids=item_ids, name=name, sort=key,
+            descending=desc, limit=ROW_LIMIT, result=result)
         out = []
         for r in rows:
             d = dict(zip(AUCTION_KEYS, r))
@@ -669,11 +675,16 @@ class AuctionsPage(Page):
             d["wowhead_name"] = d["wowhead_name"] or ""
             d["new"] = is_new(d)
             out.append(d)
+        return out, len(rows), total
+
+    def _show_auctions(self, result) -> None:
+        out, n_rows, total = result
+        rows = out
         self.table.set_style(self._style)
         self.table.set_rows(out)
-        shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
+        shown = f"{n_rows:,} of {total:,}" if total > n_rows else f"{total:,}"
         self.count.setText(f"{shown} auctions")
-        if out:
+        if rows:
             self.table.select_first()
         else:
             self.detail.clear()

@@ -295,9 +295,17 @@ class InGamePage(Page):
                                     f" {stored:,}", tone)
         else:
             self.cards["match"].set("–", "this scan has no auctions stored")
-        rows, total = self.data.ingame_auctions(
-            scan["scan_id"], self.match.currentData() or "", self.filter.text(), limit=LIMIT)
-        rows = auction_rows(rows)
+        self.load_async((scan["scan_id"], self.match.currentData() or "", self.filter.text()),
+                        self._load_auctions, lambda r: self._show_auctions(scan, *r),
+                        "auctions")
+
+    def _load_auctions(self, params):
+        """In a thread: the auctions of a scan."""
+        rows, total = self.data.ingame_auctions(*params, limit=LIMIT)
+        return auction_rows(rows), total
+
+    def _show_auctions(self, scan, rows, total) -> None:
+        stored = scan["rows_stored"] or 0
         self.auctions.set_rows(rows)
         if stored:
             shown = f"first {len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QPointF, QRectF,
-                            QSortFilterProxyModel, Qt, QTimer, Signal)
+                            Qt, QTimer, Signal)
 from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout,
                                QLabel, QMenu, QMessageBox, QTableView, QToolTip,
@@ -58,12 +58,30 @@ def cell_text(col: Col, row: dict) -> str:
     return fmt.kpi_text(kind, value, row.get("velocity_per_hour"))
 
 
+def _sort_key(value):
+    """Numbers before text, so a column with both still sorts."""
+    if isinstance(value, (int, float)):
+        return (0, value, "")
+    return (1, 0, str(value))
+
+
 class TableModel(QAbstractTableModel):
+    """The rows of a table. Sorting is done here, on the raw values, in one
+    Python sort (a sort proxy asks for every pair of cells and is many times
+    slower). The text of a cell and the colours of a row are worked out once
+    and kept until the rows change."""
+
     def __init__(self, cols: list[Col]):
         super().__init__()
         self.cols = cols
         self.rows: list[dict] = []
+        self._text: list[list | None] = []    # per row: the text of each column
+        self._colors: list[tuple | None] = []  # per row: (QColor | None, QColor | None)
         self.style: Callable[[dict], tuple] | None = None  # row -> (background, foreground)
+        self.sort_column = -1
+        self.sort_order = Qt.AscendingOrder
+        self._right = int(Qt.AlignRight | Qt.AlignVCenter)
+        self._left = int(Qt.AlignLeft | Qt.AlignVCenter)
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
@@ -71,25 +89,36 @@ class TableModel(QAbstractTableModel):
     def columnCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.cols)
 
+    def _texts(self, r: int) -> list:
+        texts = self._text[r]
+        if texts is None:
+            row = self.rows[r]
+            texts = self._text[r] = [cell_text(c, row) for c in self.cols]
+        return texts
+
+    def _row_colors(self, r: int) -> tuple:
+        pair = self._colors[r]
+        if pair is None:
+            bg, fg = self.style(self.rows[r]) if self.style else (None, None)
+            pair = self._colors[r] = (QColor(bg) if bg else None, QColor(fg) if fg else None)
+        return pair
+
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid():
             return None
-        row = self.rows[index.row()]
-        col = self.cols[index.column()]
+        r, c = index.row(), index.column()
         if role == Qt.DisplayRole:
-            return cell_text(col, row)
-        if role == SORT_ROLE:
-            return row.get(col.key)
+            return self._texts(r)[c]
         if role == Qt.TextAlignmentRole:
-            if col.kind in NUMERIC:
-                return int(Qt.AlignRight | Qt.AlignVCenter)
-            return int(Qt.AlignLeft | Qt.AlignVCenter)
-        if role in (Qt.BackgroundRole, Qt.ForegroundRole) and self.style:
-            bg, fg = self.style(row)
-            value = bg if role == Qt.BackgroundRole else fg
-            return QColor(value) if value else None
-        if role == Qt.ToolTipRole and col.kind == "text":
-            text = cell_text(col, row)
+            return self._right if self.cols[c].kind in NUMERIC else self._left
+        if role == Qt.BackgroundRole:
+            return self._row_colors(r)[0] if self.style else None
+        if role == Qt.ForegroundRole:
+            return self._row_colors(r)[1] if self.style else None
+        if role == SORT_ROLE:
+            return self.rows[r].get(self.cols[c].key)
+        if role == Qt.ToolTipRole and self.cols[c].kind == "text":
+            text = self._texts(r)[c]
             return text if len(text) > 25 else None
         return None
 
@@ -102,26 +131,47 @@ class TableModel(QAbstractTableModel):
             return self.cols[section].tip or None
         return None
 
+    def _sorted(self, rows: list[dict]) -> list[dict]:
+        if not 0 <= self.sort_column < len(self.cols):
+            return rows
+        key = self.cols[self.sort_column].key
+        full = [r for r in rows if r.get(key) is not None and r.get(key) != ""]
+        empty = [r for r in rows if r.get(key) is None or r.get(key) == ""]
+        full.sort(key=lambda r: _sort_key(r[key]),
+                  reverse=self.sort_order == Qt.DescendingOrder)
+        return full + empty  # empty cells always last
+
     def set_rows(self, rows: list[dict]) -> None:
         self.beginResetModel()
-        self.rows = rows
+        self.rows = self._sorted(list(rows))
+        self._text = [None] * len(self.rows)
+        self._colors = [None] * len(self.rows)
         self.endResetModel()
 
+    def restyle(self) -> None:
+        """The colours changed (theme): work them out again."""
+        self._colors = [None] * len(self.rows)
+        if self.rows:
+            self.dataChanged.emit(self.index(0, 0),
+                                  self.index(len(self.rows) - 1, len(self.cols) - 1))
 
-class SortProxy(QSortFilterProxyModel):
-    """Sorts by the raw values; empty cells always last."""
-
-    def lessThan(self, left, right):
-        a = left.data(SORT_ROLE)
-        b = right.data(SORT_ROLE)
-        if a is None or a == "":
-            return False if self.sortOrder() == Qt.AscendingOrder else True
-        if b is None or b == "":
-            return True if self.sortOrder() == Qt.AscendingOrder else False
-        try:
-            return a < b
-        except TypeError:
-            return str(a) < str(b)
+    def sort(self, column, order=Qt.AscendingOrder):
+        self.sort_column, self.sort_order = column, order
+        if not self.rows:
+            return
+        self.layoutAboutToBeChanged.emit()
+        before = self.rows
+        persistent = self.persistentIndexList()  # the selection: keep it on its row
+        old = {id(r): i for i, r in enumerate(before)}
+        texts, colors = self._text, self._colors
+        self.rows = self._sorted(before)
+        self._text = [texts[old[id(r)]] for r in self.rows]
+        self._colors = [colors[old[id(r)]] for r in self.rows]
+        new_pos = {id(r): i for i, r in enumerate(self.rows)}
+        self.changePersistentIndexList(
+            persistent, [self.index(new_pos[id(before[p.row()])], p.column())
+                         for p in persistent])
+        self.layoutChanged.emit()
 
 
 class DataTable(QWidget):
@@ -143,11 +193,8 @@ class DataTable(QWidget):
         self.server_sort = server_sort
         self.row_menu = row_menu  # row -> [(text, callable)]
         self.model = TableModel(cols)
-        self.proxy = SortProxy()
-        self.proxy.setSourceModel(self.model)
-        self.proxy.setSortRole(SORT_ROLE)
         self.view = QTableView()
-        self.view.setModel(self.proxy if not server_sort else self.model)
+        self.view.setModel(self.model)
         self.view.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.view.setSelectionMode(QAbstractItemView.SingleSelection)
         self.view.setAlternatingRowColors(True)
@@ -279,28 +326,22 @@ class DataTable(QWidget):
 
     def set_style(self, style) -> None:
         self.model.style = style
+        self.model.restyle()
 
     def rows(self) -> list[dict]:
         """The rows in the order shown."""
-        if self.server_sort:
-            return list(self.model.rows)
-        return [self.model.rows[self.proxy.mapToSource(self.proxy.index(i, 0)).row()]
-                for i in range(self.proxy.rowCount())]
+        return list(self.model.rows)
 
     def current(self) -> dict | None:
         index = self.view.currentIndex()
         if not index.isValid():
             return None
-        if not self.server_sort:
-            index = self.proxy.mapToSource(index)
         return self.model.rows[index.row()] if index.row() < len(self.model.rows) else None
 
     def select(self, match) -> bool:
         for i, row in enumerate(self.model.rows):
             if match(row):
                 index = self.model.index(i, 0)
-                if not self.server_sort:
-                    index = self.proxy.mapFromSource(index)
                 self.view.setCurrentIndex(index)
                 self.view.scrollTo(index)
                 return True

@@ -579,6 +579,24 @@ only load `.lua` files inside their own addon folder when you log in or
 `/reload`. That is why the app writes this Lua file. Later the addon can ship
 an empty `Data.lua`, and `addon_export_path` will point at it.
 
+## Speed
+
+The window stays responsive while it works:
+
+- **Downloads run in a separate process** (`worker.py`): reading and saving
+  hundreds of thousands of auctions is heavy Python work that would
+  otherwise make the window stutter for minutes. Task Manager shows a second
+  AuctionForever process while the app runs; it ends with the app.
+- **Pages load in the background**: Home, Market, Auctions and In-game scans
+  read the database in a thread ("Loading..." next to the page title) and
+  only fill the tables on the window's thread.
+- **Tables sort and format in one go** (no per-cell sorting): filling 5,000
+  rows takes about 0.1 s and sorting by a column about 0.01 s.
+- **Pages are read again only when there is new data** (a download that
+  saved something, new in-game scans), not after every check.
+- Reading connections to `history.db` are kept open with a 64 MB cache each,
+  so repeated reads come from memory.
+
 ## Reliable downloads
 
 A download is saved **all or nothing**. All selected houses are downloaded

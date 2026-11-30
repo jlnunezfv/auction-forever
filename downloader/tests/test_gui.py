@@ -20,6 +20,19 @@ from auction_forever.prefs import Prefs  # noqa: E402
 from test_market import make_db  # noqa: E402
 
 
+def settle(window, timeout=10.0):
+    """Wait until the pages loading in the background have shown their data."""
+    import time
+
+    end = time.time() + timeout
+    while time.time() < end:
+        QApplication.processEvents()
+        if all(p.loading.isHidden() for p in window.pages.values()):
+            return
+        time.sleep(0.01)
+    raise AssertionError("a page did not finish loading")
+
+
 @pytest.fixture(scope="module")
 def app():
     return QApplication.instance() or QApplication([])
@@ -45,6 +58,7 @@ def test_every_page_opens(window):
         window.go(key)
         assert window.current_page().key == key
     window.go("market")
+    settle(window)
     names = [r["full_name"] for r in window.pages["market"].table.rows()]
     assert "Linen Cloth" in names and "Silk Cloth" in names
 
@@ -68,6 +82,7 @@ def test_context_and_search(window):
     window.faction.setCurrentIndex(window.faction.findData("horde"))
     assert window.shared.ctx.faction == "horde"
     window.go("market")
+    settle(window)
     assert window.pages["market"].table.rows() == []  # no horde house in the test data
     window._search_typed("silk")
     assert window.completer.model().stringList() == ["Silk Cloth   #4306"]
@@ -77,6 +92,7 @@ def test_context_and_search(window):
 
 def test_auctions_page(window):
     window.go("auctions")
+    settle(window)
     page = window.pages["auctions"]
     assert page.selected is not None
     assert {r["auction_id"] for r in page.table.rows()} == {4, 5}
@@ -88,6 +104,7 @@ def test_auctions_page(window):
 
 def test_export_and_settings(window, tmp_path):
     window.go("market")
+    settle(window)
     window.pages["market"].table.export(tmp_path / "items.xlsx")
     with zipfile.ZipFile(tmp_path / "items.xlsx") as zf:
         sheet = zf.read("xl/worksheets/sheet1.xml").decode()
@@ -125,6 +142,7 @@ def test_ingame_page(app, tmp_path):
         nav = [w.nav.item(i).text() for i in range(w.nav.count())]
         assert any("In-game scans  (1 new)" in t for t in nav)
         w.go("ingame")
+        settle(w)
         page = w.pages["ingame"]
         assert not any("new)" in w.nav.item(i).text() for i in range(w.nav.count())
                        if "In-game" in w.nav.item(i).text())
@@ -133,10 +151,13 @@ def test_ingame_page(app, tmp_path):
         assert [r["mark"] for r in rows][:2] == ["✓", "✓"] and len(rows) == 5
         assert page.cards["match"].value.text() == "40%"
         page.match.setCurrentIndex(page.match.findData("ambiguous"))
+        settle(w)
         assert {r["seller"] for r in page.auctions.rows()} == {"Ann", "Bob"}
         page.scans.select(lambda r: r["status"] == "aborted")
+        settle(w)
         assert page.auctions.rows() == []
         w.go("home")
+        settle(w)
         assert w.pages["home"].cards["ingame"].value.text() != "–"
     finally:
         w.close()

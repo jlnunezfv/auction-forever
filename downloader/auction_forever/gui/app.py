@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from .. import fmt, ingame
 from ..config import save_config
-from ..downloader import Downloader
+from ..worker import ProcessDownloader
 from ..prefs import Prefs
 from ..scheduler import Scheduler
 from .core import Shared
@@ -55,7 +55,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     state = {}
     state["cfg"], state["problems"] = load_valid_config(cfg_file)
     cfg = state["cfg"]
-    scheduler = Scheduler(lambda c=cfg: Downloader(c, base_dir=base), cfg.interval_minutes)
+    scheduler = Scheduler(lambda c=cfg: ProcessDownloader(c, base_dir=base), cfg.interval_minutes)
     data_dir = cfg.data_path(base)
     db_path = data_dir / "history.db"
     prefs = Prefs(base / "prefs.json")
@@ -79,7 +79,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             (state["cfg"].wow_addons_path, state["cfg"].wow_savedvariables_path)
         state["cfg"] = new_cfg
         state["problems"] = []
-        scheduler.reload(lambda c=new_cfg: Downloader(c, base_dir=base),
+        scheduler.reload(lambda c=new_cfg: ProcessDownloader(c, base_dir=base),
                          new_cfg.interval_minutes)
         shared.wowhead_seconds = new_cfg.wowhead_seconds
         shared.data.region = new_cfg.region
@@ -226,9 +226,11 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             watch["files"] = bool(result.files) or bool(shared.data.ingame_status()["last_copy_at"])
             if manual or result.copied or result.problem:
                 status(result.text())
-            if result.copied or after_download or manual or result.rematched:
+            if result.new_scans or result.rematched:
                 shared.data_changed.emit()
             elif window is not None:
+                if result.copied:
+                    window.refresh_ingame()  # the time of the last copy
                 window.ingame_busy_changed()
             if result.new_scans and tray is not None:
                 tray.showMessage("Auction Forever: in-game scan",
@@ -307,7 +309,11 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         status(text)
         if tray is not None:
             tray.setToolTip(f"Auction Forever\n{text}"[:120])
-        shared.data_changed.emit()
+        result = scheduler.last_result
+        if result is not None and result.houses_saved:
+            shared.data_changed.emit()  # new data: the pages read it again
+        elif window is not None:
+            window.refresh_status()  # nothing new: no page is read again
         watch["pending"] = False
         check_ingame(after_download=True)  # match the in-game scans with the new data
         alerts = shared.check_alerts()

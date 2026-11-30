@@ -6,6 +6,7 @@ import gzip
 import json
 import re
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -173,6 +174,25 @@ NAME_SOURCES = ("blizzard", "wowhead")
 _ITEMS_JOIN = re.compile(r"LEFT JOIN items i ON i\.item_id = (\w+\.item_id)")
 
 
+READ_CACHE_KB = 64 * 1024  # page cache of each reading connection
+_KEPT = threading.local()
+
+
+class _KeptConnection(sqlite3.Connection):
+    """close() keeps it open for the next query of the same thread."""
+
+    def close(self):
+        if self.in_transaction:
+            self.rollback()
+
+
+def close_kept_connections() -> None:
+    """Really close the reading connections of this thread."""
+    for conn in (getattr(_KEPT, "conns", None) or {}).values():
+        sqlite3.Connection.close(conn)
+    _KEPT.conns = {}
+
+
 class DashboardData:
     def __init__(self, db_path: Path):
         self.db_path = db_path
@@ -185,9 +205,22 @@ class DashboardData:
         return _ITEMS_JOIN.sub(r"\g<0> LEFT JOIN wowhead_names w ON w.item_id = \1", sql)
 
     def _connect(self) -> sqlite3.Connection | None:
+        """A read-only connection, kept open per thread: its page cache stays
+        warm between the queries of the window (close() does not close it)."""
         if not self.db_path.exists():
             return None
-        conn = sqlite3.connect(f"file:{self.db_path.as_posix()}?mode=ro", uri=True)
+        kept = getattr(_KEPT, "conns", None)
+        if kept is None:
+            kept = _KEPT.conns = {}
+        key = str(self.db_path)
+        conn = kept.get(key)
+        if conn is None:
+            conn = sqlite3.connect(f"file:{self.db_path.as_posix()}?mode=ro", uri=True,
+                                   timeout=30, factory=_KeptConnection)
+            conn.execute(f"PRAGMA cache_size=-{READ_CACHE_KB}")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            kept[key] = conn
+        conn.row_factory = None
         return conn
 
     def api_usage(self, now: float | None = None) -> ApiUsage:

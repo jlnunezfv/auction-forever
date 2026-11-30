@@ -26,6 +26,7 @@ class Shared(QObject):
     def __init__(self, db_path: Path, prefs: Prefs, actions: dict[str, Callable] | None = None,
                  region: str = "eu"):
         super().__init__()
+        self._pool = None  # threads that read for the pages (see background)
         self.data = MarketData(Path(db_path), region)
         self.prefs = prefs
         self.actions = actions or {}
@@ -44,8 +45,11 @@ class Shared(QObject):
         self._call.emit(fn)
 
     def background(self, work: Callable, done: Callable | None = None,
-                   name: str = "work") -> None:
-        """Run work() in a thread, then done(result) on the window's thread."""
+                   name: str = "work", failed: Callable | None = None,
+                   pool: bool = False) -> None:
+        """Run work() in a thread, then done(result) on the window's thread
+        (failed(message) there if it raised). pool=True: in one of the two
+        threads kept for the pages' reads (their database cache stays warm)."""
         def run():
             try:
                 result = work()
@@ -53,10 +57,19 @@ class Shared(QObject):
                 log.exception("%s failed", name)
                 message = f"{name} failed: {exc}"
                 self.post(lambda: self.status.emit(message))
+                if failed is not None:
+                    self.post(lambda: failed(message))
                 return
             if done is not None:
                 self.post(lambda: done(result))
 
+        if pool:
+            if self._pool is None:
+                from concurrent.futures import ThreadPoolExecutor
+
+                self._pool = ThreadPoolExecutor(2, thread_name_prefix="page-load")
+            self._pool.submit(run)
+            return
         threading.Thread(target=run, name=name, daemon=True).start()
 
     def action(self, name: str, *args) -> None:
