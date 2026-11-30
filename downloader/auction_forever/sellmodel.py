@@ -38,7 +38,7 @@ MIN_COVERAGE = 0.8       # share of the hours of a window with a scan
 K_SHRINK = 20            # 12.1: strength of the faction prior for thin houses
 R_STEP = math.log(1.02)  # relative price steps of posted units
 R_MAX = 2.0              # posts above 2 x P50 never compete
-LISTINGS = (12, 24, 48)  # listing durations of the modern auction house (hours)
+LISTINGS = (2, 8, 24)    # listing durations seen on WoW: Forever (hours)
 CUT_FACTION = 0.05
 CUT_NEUTRAL = 0.15
 
@@ -54,7 +54,7 @@ def r_bucket_max() -> int:
 
 def listing_hours(horizon: float) -> int:
     """Shortest listing duration that lasts the whole horizon."""
-    return next((h for h in LISTINGS if h > horizon), LISTINGS[-1])
+    return next((h for h in LISTINGS if h >= horizon), LISTINGS[-1])
 
 
 def cut_of(faction: str | None) -> float:

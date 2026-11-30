@@ -77,7 +77,7 @@ def test_sell_prices_wait_below_floor_and_net():
     cheap = sm.sell_prices(sm.Model(series(10.0), sm.Book.of({100: 5}), 100), 10,
                            {"p50": 100, "p90": 130}, floor=90, cap=130, cut=0.05)
     r = cheap[8]
-    assert r.price == 130 and r.listing == 12 and cheap[24].listing == 48
+    assert r.price == 130 and r.listing == 8 and cheap[24].listing == 24
     assert math.isclose(r.net, r.prob * 130 * 0.95)
 
 
