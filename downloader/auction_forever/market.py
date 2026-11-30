@@ -336,8 +336,10 @@ class MarketData(DashboardData):
             " AND h.house_id = s.api_house_id WHERE s.region = ?"
             " ORDER BY s.started_at DESC LIMIT ?", (self.region, limit))
 
-    def ingame_auctions(self, scan_id: str, match: str = "", name: str = "") -> list[dict]:
-        """The auctions of one in-game scan with how they matched the API."""
+    def ingame_auctions(self, scan_id: str, match: str = "", name: str = "",
+                        limit: int | None = None):
+        """The auctions of one in-game scan with how they matched the API.
+        With a limit: (the first `limit` rows, number of matching rows)."""
         where, args = ["x.scan_id = ?"], [scan_id]
         if match:
             where.append("x.match = ?")
@@ -349,7 +351,7 @@ class MarketData(DashboardData):
             else:
                 where.append("(i.name LIKE ? OR x.suffix LIKE ? OR x.seller LIKE ?)")
                 args += [f"%{word}%"] * 3
-        return self._query(
+        rows = self._query(
             "SELECT x.row_no, x.item_id, i.name AS name, x.suffix, x.quantity, x.unit_price, x.buyout,"
             " x.min_bid, x.bid, x.time_left, x.seller, x.match, x.auction_id, x.candidates,"
             " s.api_house_id AS house_id, a.first_seen, a.ended_at, a.outcome"
@@ -359,7 +361,17 @@ class MarketData(DashboardData):
             " AND a.auction_id = x.auction_id"
             f" WHERE {' AND '.join(where)}"
             " ORDER BY CASE x.match WHEN 'matched' THEN 0 WHEN 'ambiguous' THEN 1 ELSE 2 END,"
-            " i.name, x.suffix, x.unit_price", args, names=True)
+            " i.name, x.suffix, x.unit_price" + (f" LIMIT {int(limit)}" if limit else ""),
+            args, names=True)
+        if limit is None:
+            return rows
+        if len(rows) < limit:
+            return rows, len(rows)
+        count = self._query(
+            "SELECT COUNT(*) AS n FROM addon_auctions x JOIN addon_scans s"
+            " ON s.scan_id = x.scan_id LEFT JOIN items i ON i.item_id = x.item_id"
+            f" WHERE {' AND '.join(where)}", args, names=True)
+        return rows, (count[0]["n"] if count else len(rows))
 
 
 def today_start() -> int:

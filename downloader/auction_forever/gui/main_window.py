@@ -309,6 +309,10 @@ class MainWindow(QMainWindow):
         self.refresh_current()
         self.refresh_status()
 
+    def ingame_busy_changed(self) -> None:
+        """Only the check button and the line of the in-game page (no tables)."""
+        self.pages["ingame"].show_check_state()
+
     def refresh_ingame(self) -> None:
         """The in-game page shows the state of the file check (busy, next check)."""
         if self.current_page() is self.pages["ingame"]:

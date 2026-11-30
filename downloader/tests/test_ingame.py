@@ -1,4 +1,3 @@
-import os
 from datetime import timedelta
 
 from auction_forever import ingame
@@ -91,8 +90,10 @@ def test_check_copies_imports_and_matches(tmp_path):
 
     result = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 600)
     assert result.new_scans == 1 and not result.problem
-    assert (data_dir / "addon-files" / "ACC1-AuctionForeverScanner.lua").exists()
-    assert "1 new scan" in result.text()
+    copies = list((data_dir / "addon-files").glob("ACC1-AuctionForeverScanner-*.lua"))
+    assert len(copies) == 1 and copies[0].read_bytes() == LUA.encode("utf-8")
+    assert "1 new scan" in result.text() and "removed from SavedVariables" in result.text()
+    assert not source.exists() and result.deleted == [source]
 
     data = MarketData(db_path, "eu")
     scans = data.ingame_scans()
@@ -124,14 +125,36 @@ def test_check_copies_imports_and_matches(tmp_path):
     status = ingame.status(db_path)
     assert status["last_copy_at"] == SCAN_AT + 600 and status["scans"] == 2
 
-    # Unchanged file: nothing copied again, nothing imported twice.
+    # The game writes the same content again: not copied, not processed, kept.
+    source.write_bytes(LUA.encode("utf-8"))
     again = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 900)
-    assert not again.copied and again.new_scans == 0
-    assert "not changed" in again.text()
-    os.utime(source, ns=(source.stat().st_atime_ns, source.stat().st_mtime_ns + 10**9))
+    assert not again.copied and again.same == [source] and again.new_scans == 0
+    assert "same as the last one" in again.text() and source.exists()
+    # Different content (the old scan again plus a new one): only the new one is added.
+    start = LUA.index("\t\t{")
+    block = LUA[start:LUA.index("\n\t\t},", start) + 5].replace(str(SCAN_AT), str(SCAN_AT + 300))
+    newer = LUA[:start] + block + "\n" + LUA[start:]
+    source.write_bytes(newer.encode("utf-8"))
     third = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 1200)
-    assert len(third.copied) == 1 and third.new_scans == 0
+    assert len(third.copied) == 1 and third.new_scans == 1 and not source.exists()
+    assert len(data.ingame_scans()) == 3
     assert len(data.ingame_auctions(scan["scan_id"])) == 5
+    rows, total = data.ingame_auctions(scan["scan_id"], limit=2)
+    assert len(rows) == 2 and total == 5
+    # Nothing new in the API: the recent scans are not matched again.
+    assert ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 1500).rematched == 0
+
+
+def test_same_seller_stacks_are_matched(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    source.write_bytes(LUA.replace(";Bob;", ";Ann;").encode("utf-8"))
+    ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 60)
+    data = MarketData(db_path, "eu")
+    scan = data.ingame_scans()[0]
+    assert (scan["matched"], scan["ambiguous"]) == (4, 0)
+    silk = data.ingame_auctions(scan["scan_id"], name="silk")
+    assert sorted(r["auction_id"] for r in silk) == [10, 11]
 
 
 def test_no_api_download_close_enough(tmp_path):
@@ -149,7 +172,7 @@ def test_check_without_folder(tmp_path):
     result = ingame.check("", tmp_path, tmp_path / "history.db", "eu")
     assert "SavedVariables folder" in result.text()
     result = ingame.check(str(tmp_path), tmp_path, tmp_path / "history.db", "eu")
-    assert result.files == [] and "no addon file" in result.text()
+    assert result.files == [] and "no new addon file" in result.text()
 
 
 def test_savedvariables_folder_setting(tmp_path):
@@ -165,4 +188,4 @@ def test_savedvariables_folder_setting(tmp_path):
     result = ingame.check("", tmp_path / "data", db_path, "eu", now=SCAN_AT + 60,
                           saved_path=str(saved))
     assert result.new_scans == 1
-    assert (tmp_path / "data" / "addon-files" / "ACC1-AuctionForeverScanner.lua").exists()
+    assert list((tmp_path / "data" / "addon-files").glob("ACC1-AuctionForeverScanner-*.lua"))

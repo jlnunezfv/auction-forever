@@ -26,6 +26,7 @@ MATCH_TIPS = {
     "no_api": "No API download of this faction close enough in time yet. Tried again at"
               " every check.",
 }
+LIMIT = 5000  # rows shown at once (a scan can have hundreds of thousands): filter to narrow
 API_RESULT = {"sold": "sold", "expired": "expired", "unknown": "gone (sold or expired)"}
 
 
@@ -60,8 +61,9 @@ class InGamePage(Page):
     key = "ingame"
     title = "In-game scans"
     subtitle = ("Scans made in the game by the Auction Forever Scanner addon. Every 5 minutes"
-                " the window looks for the file the addon saves, copies it when it changed and"
-                " matches each in-game auction with the API auctions: ✓ matched, ≈ ambiguous"
+                " the window looks for the file the addon saves; when it is new it is copied,"
+                " read and removed from SavedVariables, and each in-game auction is matched"
+                " with the API auctions: ✓ matched, ≈ ambiguous"
                 " (identical stacks), – not in the API. Matched auctions give the seller.")
 
     def __init__(self, shared, parent=None):
@@ -223,18 +225,8 @@ class InGamePage(Page):
             self.notice.show()
         else:
             self.notice.hide()
-        self.check_button.setEnabled(bool(folder) and not state.get("busy"))
-        self.check_button.setText("Checking..." if state.get("busy") else "Check now")
-        parts = []
-        if status["source"]:
-            parts.append(f"File: {status['source']}")
-        if status["last_check_at"]:
-            parts.append(f"last check {fmt.time_text(status['last_check_at'])[-5:]}")
-        nxt = state.get("next")
-        if folder and nxt:
-            parts.append(f"next check ~{fmt.time_text(max(nxt, time.time()))[-5:]}")
-        self.source.setText("  ·  ".join(parts))
-        self.source.setVisible(bool(parts))
+        self._folder = folder
+        self.show_check_state(state)
 
         copied = status["last_copy_at"]
         if copied:
@@ -259,6 +251,31 @@ class InGamePage(Page):
             self.scans.select_first()
         self._fill_auctions()
 
+    def show_check_state(self, state: dict | None = None) -> None:
+        """The check button and the line with the file and the check times."""
+        if state is None:
+            state = self.shared.actions.get("ingame_state", lambda: {})()
+        folder = getattr(self, "_folder", "")
+        status = self.data.ingame_status()
+        busy = state.get("busy")
+        self.check_button.setEnabled(bool(folder) and not busy)
+        self.check_button.setText("Checking..." if busy else "Check now")
+        self.check_button.setToolTip(state.get("step") or "Look for a new addon file now")
+        parts = []
+        if status["source"]:
+            parts.append(f"File: {status['source']}")
+        if status["last_check_at"]:
+            parts.append(f"last check {fmt.time_text(status['last_check_at'])[-5:]}")
+        nxt = state.get("next")
+        if folder and nxt:
+            parts.append(f"next check ~{fmt.time_text(max(nxt, time.time()))[-5:]}")
+        if busy and state.get("step"):
+            parts.append(f"checking now: {state['step']}")
+        elif state.get("pending"):
+            parts.append("a download is running: checked when it ends")
+        self.source.setText("  ·  ".join(parts))
+        self.source.setVisible(bool(parts))
+
     def _fill_auctions(self) -> None:
         scan = self.scans.current()
         if scan is None:
@@ -278,11 +295,14 @@ class InGamePage(Page):
                                     f" {stored:,}", tone)
         else:
             self.cards["match"].set("–", "this scan has no auctions stored")
-        rows = auction_rows(self.data.ingame_auctions(
-            scan["scan_id"], self.match.currentData() or "", self.filter.text()))
+        rows, total = self.data.ingame_auctions(
+            scan["scan_id"], self.match.currentData() or "", self.filter.text(), limit=LIMIT)
+        rows = auction_rows(rows)
         self.auctions.set_rows(rows)
         if stored:
-            self.count.setText(f"{len(rows):,} of {stored:,} auctions")
+            shown = f"first {len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
+            self.count.setText(f"{shown} auctions" + (f" (of {stored:,})" if total != stored
+                                                       else ""))
         elif scan["status"] == "complete":
             self.count.setText("The addon keeps the auctions of its 10 newest complete scans"
                                " only; this one has the summary.")

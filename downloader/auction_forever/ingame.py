@@ -24,8 +24,8 @@ scan, by item + modifier, stack size and buyout per unit:
 
 from __future__ import annotations
 
+import hashlib
 import logging
-import shutil
 import sqlite3
 import time
 from collections import defaultdict
@@ -53,6 +53,8 @@ MATCH_TEXT = {"matched": "Matched", "ambiguous": "Ambiguous", "not_found": "Not 
 class CheckResult:
     files: list[Path] = field(default_factory=list)   # addon files found
     copied: list[Path] = field(default_factory=list)  # files that changed and were copied
+    same: list[Path] = field(default_factory=list)    # files identical to the last one read
+    deleted: list[Path] = field(default_factory=list)  # removed from SavedVariables after
     new_scans: int = 0
     rematched: int = 0
     problem: str = ""
@@ -61,11 +63,14 @@ class CheckResult:
         if self.problem:
             return "In-game scans: " + self.problem
         if not self.files:
-            return "In-game scans: no addon file yet (log out or /reload in the game to save it)."
+            return ("In-game scans: no new addon file (the game saves it when you log out or"
+                    " type /reload).")
         if not self.copied:
-            return "In-game scans: the addon file has not changed."
-        return (f"In-game scans: new addon file copied, {self.new_scans} new scan(s)"
-                f" imported.")
+            return "In-game scans: the addon file is the same as the last one read."
+        text = f"In-game scans: new addon file copied, {self.new_scans} new scan(s) imported"
+        if self.deleted:
+            text += " and the file removed from SavedVariables"
+        return text + "."
 
 
 # -- files -----------------------------------------------------------------------
@@ -144,6 +149,14 @@ def _pick(addon_rows: list, api_rows: list) -> dict[int, tuple[str, int | None, 
         api = by_rank_api.get(rank, [])
         if rank is not None and len(rows) == 1 and len(api) == 1:
             out[rows[0]["row_no"]] = ("matched", api[0][0], 1)
+    # Identical stacks of one seller: as many in the game as in the API, so
+    # every one of those API auctions is that seller's. Which is which does
+    # not matter (they are the same), so they are paired in order.
+    sellers = {r.get("seller") or "" for r in addon_rows}
+    if len(addon_rows) == len(api_rows) and len(sellers) == 1 and "" not in sellers:
+        rows = sorted(addon_rows, key=lambda r: (r["time_left"] is None, r["time_left"] or 0))
+        api = sorted(api_rows, key=lambda a: TIME_LEFT_RANK.get(a[1] or "", 9))
+        return {r["row_no"]: ("matched", a[0], len(api_rows)) for r, a in zip(rows, api)}
     for r in addon_rows:
         out.setdefault(r["row_no"], ("ambiguous", None, len(api_rows)))
     return out
@@ -163,7 +176,9 @@ def _api_window(conn, region: str, house_id: int, ts: int):
     if prev is None and nxt is None:
         return None
     nearest = min((t for t in (prev, nxt) if t is not None), key=lambda t: abs(t - ts))
-    return (prev if prev is not None else nxt), (nxt if nxt is not None else prev), nearest
+    final = prev is not None and nxt is not None  # a later API download cannot change it
+    return (prev if prev is not None else nxt), (nxt if nxt is not None else prev), nearest, \
+        final
 
 
 def _api_auctions(conn, region: str, house_id: int, low: int, high: int):
@@ -184,9 +199,11 @@ def match_scan(conn, scan_id: str, region: str) -> tuple[int, int, int]:
     if row is None:
         return 0, 0, 0
     label, ts = row
-    rows = [dict(zip(("row_no", "item_id", "suffix", "quantity", "unit_price", "time_left"), r))
+    rows = [dict(zip(("row_no", "item_id", "suffix", "quantity", "unit_price", "time_left",
+                      "seller"), r))
             for r in conn.execute("SELECT row_no, item_id, suffix, quantity, unit_price,"
-                                  " time_left FROM addon_auctions WHERE scan_id=?", (scan_id,))]
+                                  " time_left, seller FROM addon_auctions WHERE scan_id=?",
+                                  (scan_id,))]
     if not rows:
         return 0, 0, 0
     faction = HOUSE_FACTION.get((label or "").lower())
@@ -197,7 +214,7 @@ def match_scan(conn, scan_id: str, region: str) -> tuple[int, int, int]:
         window = _api_window(conn, region, house_id, ts)
         if window is None:
             continue
-        low, high, nearest = window
+        low, high, nearest, final = window
         groups = defaultdict(list)
         for auction_id, item_id, suffix, start_qty, qty, unit, left, first, last in \
                 _api_auctions(conn, region, house_id, low, high):
@@ -220,9 +237,11 @@ def match_scan(conn, scan_id: str, region: str) -> tuple[int, int, int]:
             results.update(picked)
         matched = sum(1 for m, _, _ in results.values() if m == "matched")
         ambiguous = sum(1 for m, _, _ in results.values() if m == "ambiguous")
-        candidate = (matched, ambiguous, house_id, nearest, results)
+        candidate = (matched, ambiguous, house_id, nearest, results, final)
         if best is None or candidate[:2] > best[:2]:
             best = candidate
+    checked = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region=?",
+                           (region,)).fetchone()[0] or 0
     with conn:
         if best is None:
             conn.execute("UPDATE addon_auctions SET match='no_api', auction_id=NULL,"
@@ -230,10 +249,10 @@ def match_scan(conn, scan_id: str, region: str) -> tuple[int, int, int]:
             note = ("No API download of this faction within 3 hours of the scan yet."
                     if houses else f"No API house of this faction ({label}) in the database.")
             conn.execute("UPDATE addon_scans SET api_house_id=NULL, api_taken_at=NULL,"
-                         " matched=0, ambiguous=0, unmatched=?, note=? WHERE scan_id=?",
-                         (len(rows), note, scan_id))
+                         " matched=0, ambiguous=0, unmatched=?, note=?, api_final=0,"
+                         " api_checked_at=? WHERE scan_id=?", (len(rows), note, checked, scan_id))
             return 0, 0, len(rows)
-        matched, ambiguous, house_id, taken_at, results = best
+        matched, ambiguous, house_id, taken_at, results, final = best
         conn.executemany("UPDATE addon_auctions SET match=?, auction_id=?, candidates=?"
                          " WHERE scan_id=? AND row_no=?",
                          [(m, aid, c, scan_id, no) for no, (m, aid, c) in results.items()])
@@ -247,8 +266,9 @@ def match_scan(conn, scan_id: str, region: str) -> tuple[int, int, int]:
                          [(region, house_id, aid, seller, ts) for aid, seller in sellers])
         unmatched = len(rows) - matched - ambiguous
         conn.execute("UPDATE addon_scans SET api_house_id=?, api_taken_at=?, matched=?,"
-                     " ambiguous=?, unmatched=?, note=NULL WHERE scan_id=?",
-                     (house_id, taken_at, matched, ambiguous, unmatched, scan_id))
+                     " ambiguous=?, unmatched=?, note=NULL, api_final=?, api_checked_at=?"
+                     " WHERE scan_id=?", (house_id, taken_at, matched, ambiguous, unmatched,
+                                         int(final), checked, scan_id))
     return matched, ambiguous, unmatched
 
 
@@ -293,13 +313,33 @@ def import_scans(conn, scans: list[Scan], region: str, source: str) -> list[str]
     return new_rows
 
 
+KEEP_COPIES = 10  # copies of the addon file kept per account in data/addon-files
+
+
+def file_hash(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _keep_newest(folder: Path, account_prefix: str) -> None:
+    copies = sorted(folder.glob(f"{account_prefix}-*.lua"))
+    for old in copies[:-KEEP_COPIES]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+
 def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
-          now: float | None = None, saved_path: str = "") -> CheckResult:
-    """Copies the addon files that changed, imports their new scans and
-    matches the recent scans with the API again."""
+          now: float | None = None, saved_path: str = "", delete_source: bool = True,
+          log_step=None) -> CheckResult:
+    """Reads the addon files that are new (a different content than the last
+    one read), copies them to data/addon-files, imports their new scans,
+    deletes them from SavedVariables (delete_source) and matches the recent
+    scans with the API again."""
     from .history import HistoryDB
 
     now = time.time() if now is None else now
+    step = log_step or (lambda _t: None)
     result = CheckResult()
     if not addons_path and not saved_path:
         result.problem = "choose the AddOns or the SavedVariables folder in Settings first."
@@ -309,36 +349,59 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
     conn = db.conn
     try:
         db.set_meta("addon_last_check_at", str(int(now)))
+        conn.commit()
         imported = []
         for source in result.files:
             try:
-                stat = source.stat()
-            except OSError:
+                data = source.read_bytes()
+            except OSError as exc:  # the game may be writing it: next check
+                log.info("Could not read %s: %s", source, exc)
                 continue
-            key = f"addon_file_mtime:{source}"
-            if db.get_meta(key) == str(stat.st_mtime_ns):
+            digest = file_hash(data)
+            if digest in (db.get_meta(f"addon_file_hash:{source}"),
+                          db.get_meta("addon_last_hash")):
+                result.same.append(source)
                 continue
             target_dir = Path(data_dir) / "addon-files"
             target_dir.mkdir(parents=True, exist_ok=True)
-            target = target_dir / copy_name(source)
-            shutil.copy2(source, target)
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+            name = copy_name(source)
+            target = target_dir / name.replace(".lua", f"-{stamp}.lua")
+            target.write_bytes(data)
             result.copied.append(target)
+            _keep_newest(target_dir, name[:-len(".lua")])
+            step(f"reading {len(data) / 1e6:,.1f} MB")
             try:
                 scans = load_scans(target)
             except (ValueError, OSError) as exc:
                 result.problem = f"could not read {source.name}: {exc}"
                 log.warning("Could not read %s: %s", source, exc)
-                continue
+                continue  # kept in SavedVariables: maybe the game was still writing it
+            step("storing the new scans")
             ids = import_scans(conn, scans, region, str(source))
             imported += ids
             result.new_scans += len(ids)
-            db.set_meta(key, str(stat.st_mtime_ns))
+            db.set_meta(f"addon_file_hash:{source}", digest)
+            db.set_meta("addon_last_hash", digest)
             db.set_meta("addon_last_copy_at", str(int(now)))
             db.set_meta("addon_last_source", str(source))
+            conn.commit()
+            if delete_source:
+                try:
+                    source.unlink()
+                    result.deleted.append(source)
+                except OSError as exc:
+                    log.warning("Could not delete %s: %s", source, exc)
+        # Match again only what a newer API download can change.
+        latest = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region=?",
+                              (region,)).fetchone()[0] or 0
         recent = [sid for (sid,) in conn.execute(
-            "SELECT scan_id FROM addon_scans WHERE rows_stored > 0 AND region=? AND"
-            " (started_at >= ? OR api_house_id IS NULL)", (region, int(now) - REMATCH_SECONDS))]
-        for sid in dict.fromkeys(imported + recent):
+            "SELECT scan_id FROM addon_scans WHERE rows_stored > 0 AND region=?"
+            " AND api_final = 0 AND COALESCE(api_checked_at, 0) < ? AND started_at >= ?",
+            (region, latest, int(now) - REMATCH_SECONDS))]
+        todo = list(dict.fromkeys(imported + recent))
+        for n, sid in enumerate(todo, 1):
+            step(f"matching scan {n} of {len(todo)} with the API")
             match_scan(conn, sid, region)
             result.rematched += 1
         conn.commit()

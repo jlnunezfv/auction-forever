@@ -164,53 +164,91 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         shared.background(find, ask, "Unify by faction")
 
     # -- in-game scans: the addon file, checked every 5 minutes (ingame.py) --
-    watch = {"busy": False, "next": 0.0, "problem": "", "files": True}
+    watch = {"busy": False, "next": 0.0, "problem": "", "files": True, "step": "",
+             "pending": False}
 
     def check_ingame(manual: bool = False, after_download: bool = False) -> None:
         folder = state["cfg"].wow_addons_path
         saved = state["cfg"].wow_savedvariables_path
         watch["next"] = time.time() + ingame.CHECK_MINUTES * 60
-        if watch["busy"] or not (folder or saved):
-            if manual and not (folder or saved):
+        if not (folder or saved):
+            if manual:
                 status("In-game scans: choose the AddOns or the SavedVariables folder in"
                        " Settings first.")
             return
+        if watch["busy"]:
+            if manual:
+                status("In-game scans: a check is already running"
+                       + (f" ({watch['step']})." if watch["step"] else "."))
+            return
         watch["busy"] = True
+        watch["step"] = "looking for a new addon file"
         if manual:
-            status("In-game scans: looking for a new addon file (waits for a running"
-                   " download to finish)...")
+            status("In-game scans: looking for a new addon file...")
         region = state["cfg"].region
         if window is not None:
-            window.refresh_ingame()
+            window.ingame_busy_changed()
+
+        def set_step(text: str) -> None:
+            watch["step"] = text
+            shared.post(lambda: (status(f"In-game scans: {text}..."),
+                                 window is not None and window.ingame_busy_changed()))
 
         def work():
-            with scheduler.run_lock:
-                return ingame.check(folder, data_dir, db_path, region, saved_path=saved)
+            # Never wait for a running download (it can take minutes): the
+            # check runs again as soon as the download ends.
+            if not scheduler.run_lock.acquire(blocking=False):
+                return None
+            try:
+                return ingame.check(folder, data_dir, db_path, region, saved_path=saved,
+                                    log_step=set_step)
+            finally:
+                scheduler.run_lock.release()
+
+        def finished(result, error: str = "") -> None:
+            watch["busy"] = False
+            watch["step"] = ""
+            if error:
+                watch["problem"] = error
+                status(f"In-game scans failed: {error}")
+            elif result is None:
+                watch["pending"] = True
+                if manual:
+                    status("In-game scans: a download is running; checked when it ends.")
+            if result is None:
+                if window is not None:
+                    window.ingame_busy_changed()
+                return
+            done(result)
 
         def done(result) -> None:
-            watch["busy"] = False
             watch["problem"] = result.problem
-            watch["files"] = bool(result.files)
+            watch["files"] = bool(result.files) or bool(shared.data.ingame_status()["last_copy_at"])
             if manual or result.copied or result.problem:
                 status(result.text())
-            if result.copied or after_download or manual:
+            if result.copied or after_download or manual or result.rematched:
                 shared.data_changed.emit()
             elif window is not None:
-                window.refresh_ingame()
+                window.ingame_busy_changed()
             if result.new_scans and tray is not None:
                 tray.showMessage("Auction Forever: in-game scan",
                                  f"{result.new_scans} new in-game scan(s) read from the addon"
                                  " file and matched with the API.",
                                  QSystemTrayIcon.Information, 10000)
 
-        def failed(work_fn):
+        def run():
             try:
-                return work_fn()
-            except Exception:
-                watch["busy"] = False
-                raise
+                result = work()
+            except Exception as exc:  # shown, and the button never stays on "Checking..."
+                log.exception("In-game scans failed")
+                message = str(exc) or type(exc).__name__
+                shared.post(lambda: finished(None, message))
+                return
+            shared.post(lambda: finished(result))
 
-        shared.background(lambda: failed(work), done, "In-game scans")
+        import threading
+
+        threading.Thread(target=run, name="in-game scans", daemon=True).start()
 
     def open_ingame_folder():
         folder = data_dir / "addon-files"
@@ -270,6 +308,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         if tray is not None:
             tray.setToolTip(f"Auction Forever\n{text}"[:120])
         shared.data_changed.emit()
+        watch["pending"] = False
         check_ingame(after_download=True)  # match the in-game scans with the new data
         alerts = shared.check_alerts()
         if alerts and tray is not None:

@@ -399,7 +399,9 @@ CREATE TABLE IF NOT EXISTS addon_scans (
     matched       INTEGER NOT NULL DEFAULT 0,
     ambiguous     INTEGER NOT NULL DEFAULT 0,
     unmatched     INTEGER NOT NULL DEFAULT 0,
-    note          TEXT                -- why nothing was matched, if so
+    note          TEXT,               -- why nothing was matched, if so
+    api_final     INTEGER NOT NULL DEFAULT 0,  -- 1 = API downloads before and after it used
+    api_checked_at INTEGER            -- newest API download when it was last matched
 );
 
 -- Every auction of an in-game scan and how it matched the API.
@@ -656,6 +658,12 @@ class HistoryDB:
         for name in ("suffix", "bonus_lists", "modifiers", "outcome_reason", "cancel_signal"):
             if name not in auction_columns:
                 self.conn.execute(f"ALTER TABLE auctions ADD COLUMN {name} TEXT")
+        scan_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(addon_scans)")}
+        if "api_final" not in scan_columns:
+            self.conn.execute("ALTER TABLE addon_scans ADD COLUMN api_final INTEGER NOT NULL"
+                              " DEFAULT 0")
+        if "api_checked_at" not in scan_columns:
+            self.conn.execute("ALTER TABLE addon_scans ADD COLUMN api_checked_at INTEGER")
         item_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_snapshots)")}
         if "total_value" not in item_columns:
             self.conn.execute("ALTER TABLE item_snapshots ADD COLUMN total_value INTEGER")

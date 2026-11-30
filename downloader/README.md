@@ -300,9 +300,17 @@ only when you log out or type `/reload`. Every **5 minutes** (and right after
 every download) the window looks for that file in the **SavedVariables
 folder** chosen in Settings or, when that is empty, in every account of the
 WoW: Forever installation of the **AddOns folder**. When the file
-changed, it is **copied** to `data\addon-files\<ACCOUNT>-AuctionForeverScanner.lua`
-and its new scans are stored in `history.db` (tables `addon_scans`,
-`addon_auctions`). **Check now** (or the tray menu) looks at once; **Copied
+is different from the last one read (same content = not copied and not read
+again), it is **copied** to
+`data\addon-files\<ACCOUNT>-AuctionForeverScanner-<date>-<time>.lua` (the 10
+newest copies are kept), its new scans are stored in `history.db` (tables
+`addon_scans`, `addon_auctions`) and then the file is **deleted from
+SavedVariables**, so the next file holds only what the game saved after it.
+Scans already stored are never added twice (they are known by their start
+time and house). If the file cannot be read (for example the game was still
+writing it) it is left where it is and read at the next check. While a
+download is running the check waits for it to end instead of blocking the
+window. **Check now** (or the tray menu) looks at once; **Copied
 files** opens that folder. A tray message says when new scans were read.
 
 The top of the page shows the file read, the last and the next check, and
@@ -321,7 +329,7 @@ the summary only. The sidebar shows "(N new)" until you open the page.
 
 | Mark | Match | Meaning |
 | --- | --- | --- |
-| ✓ (green) | Matched | exactly one API auction has the same item, modifier, stack size and buyout per unit (or exactly one with the same time left): it is that auction. Its API auction ID and seller are kept. |
+| ✓ (green) | Matched | exactly one API auction has the same item, modifier, stack size and buyout per unit (or exactly one with the same time left): it is that auction. Also identical stacks of **one seller** when the game and the API have the same number of them: each of those API auctions is that seller's. Its API auction ID and seller are kept. |
 | ≈ (orange) | Ambiguous | several identical API auctions fit (the same stack posted more than once), so it is not known which one it is |
 | – | Not in the API | no API auction fits: posted after the API download, or already gone |
 | … | Waiting for API | no API download of that faction within 3 hours of the scan yet; tried again at every check |
@@ -330,8 +338,10 @@ The addon has no auction ID, so the match compares the auction with the API
 auctions of every house of the same faction (Blackwater = neutral) that may
 have been listed at the time of the scan (seen by the API download before
 it and first seen by the one after it), and keeps the house with the most
-matches. Scans of the last 12 hours are matched again at every check, so
-auctions posted after the last download are found by the next one. Filter
+matches. A scan of the last 12 hours is matched again when a new API
+download arrives, until there is an API download after it, so auctions
+posted after the last download are found by the next one. The table shows
+the first 5,000 auctions of the scan; filter to narrow it. Filter
 by match or by item, modifier or seller; double-click to open the item
 sheet; right-click for the order book or the details of the API auction.
 **In the API now** says what happened to a matched auction since (still
@@ -523,7 +533,7 @@ data/
   latest/eu_prices.json                            per item: lowest price, total quantity, auction count
   latest/AuctionForeverData.lua                    the same summary as a Lua table for the addon
   history.db                                       price and sales history (SQLite database)
-  addon-files/<ACCOUNT>-AuctionForeverScanner.lua  last copy of the in-game addon's scans
+  addon-files/<ACCOUNT>-AuctionForeverScanner-<date>-<time>.lua  copies of the in-game addon's file (10 newest)
 ```
 
 Prices are in copper (1 gold = 10000 copper). The Lua file looks like:
