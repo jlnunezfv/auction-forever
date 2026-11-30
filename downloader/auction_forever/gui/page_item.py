@@ -20,6 +20,7 @@ from ..dashboard_data import BOOK_HORIZONS, sells_within
 from ..market import FACTIONS
 from .page import Page
 from .theme import colors
+from .item_analysis import AnalysisTab
 from .widgets import Card, Chart, Col, DataTable, card_row, label
 
 CHART_RANGES = (("Last 24 hours", 1), ("Last 7 days", 7), ("Last 30 days", 30),
@@ -128,6 +129,8 @@ class ItemPage(Page):
 
         self.tabs = QTabWidget()
         self.add(self.tabs, 1)
+        self.analysis = AnalysisTab(self)
+        self.tabs.addTab(self.analysis, "Analysis")
         self.tabs.addTab(self._chart_tab(), "Chart")
         self.tabs.addTab(self._book_tab(), "Order book")
         self.tabs.addTab(self._assistant_tab(), "Posting assistant")
@@ -262,7 +265,7 @@ class ItemPage(Page):
         self.modifier.setVisible(bool(suffixes))
         self.modifier.blockSignals(False)
         self.suffix = self.modifier.currentData()
-        tabs = {"chart": 0, "book": 1, "assistant": 2, "compare": 3, "stats": 4}
+        tabs = {"analysis": 0, "chart": 1, "book": 2, "assistant": 3, "compare": 4, "stats": 5}
         if tab in tabs:
             # filled by refresh() below, once the data of the new item is read
             self.tabs.blockSignals(True)
@@ -373,8 +376,26 @@ class ItemPage(Page):
         if i in getattr(self, "_loaded", set()):
             return
         self._loaded.add(i)
-        [self._fill_chart, self._fill_book, self._fill_assistant, self._fill_compare,
-         self._fill_stats][i]()
+        [self._fill_analysis, self._fill_chart, self._fill_book, self._fill_assistant,
+         self._fill_compare, self._fill_stats][i]()
+
+    # -- analysis -----------------------------------------------------------
+    def _fill_analysis(self, keep_house: bool = False) -> None:
+        if self.item_id is None:
+            return
+        houses = self.data.houses()
+        if keep_house and self.analysis.current_house():
+            house = self.analysis.current_house()
+        else:
+            ctx = self.shared.ctx
+            house = ctx.house_id or self.data.home_house(self.prefs["home_house"])
+        self.analysis.fill_houses(houses, house)
+        if house is None:
+            self.analysis.set_result(None)
+            return
+        params = (self.item_id, self.suffix or "", house)
+        self.load_async(params, lambda p: self.data.item_analysis(*p),
+                        self.analysis.set_result, "analysis")
 
     # -- chart --------------------------------------------------------------
     def _range_changed(self) -> None:
@@ -523,6 +544,6 @@ class ItemPage(Page):
             self._fill_head()
 
     def main_table(self):
-        return {1: self.book_table, 2: self.assist_table, 3: self.compare_table,
-                4: self.stats_table}.get(self.tabs.currentIndex())
+        return {2: self.book_table, 3: self.assist_table, 4: self.compare_table,
+                5: self.stats_table}.get(self.tabs.currentIndex())
 

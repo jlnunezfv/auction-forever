@@ -70,12 +70,49 @@ def test_item_sheet_and_back(window):
     assert page.title_label.text() == "Linen Cloth"
     for i in range(page.tabs.count()):
         page.tabs.setCurrentIndex(i)
+    settle(window)
+    assert page.analysis.verdict.text() and page.analysis.house.count() >= 1
     assert [r["auction_id"] for r in page.book_table.rows()] == [5]
     assert page.assist_table.rows()
     page.follow.click()
     assert window.shared.data.watched(2589, "") is not None
     window.back()
     assert window.current_page().key == "market"
+
+
+def test_item_analysis_tab(app, tmp_path):
+    from auction_forever.market import MarketData
+    from test_analysis import make
+
+    make(tmp_path).close()
+    prefs = Prefs(tmp_path / "prefs.json")
+    shared = Shared(tmp_path / "history.db", prefs)
+    shared.actions.update({"config": lambda: Config(), "interval": lambda: 15,
+                           "progress": lambda: None})
+    assert isinstance(shared.data, MarketData)
+    w = MainWindow(shared)
+    try:
+        w.show_item(3858, tab="analysis")
+        settle(w)
+        tab = w.pages["item"].analysis
+        assert tab.verdict.text().startswith("Sell now")
+        assert [r["price"] for r in tab.horizons.rows()] == [100, 100, 100]
+        tab.my_price.setValue(0.0150)   # 150 copper
+        assert "Chance to sell all within" in tab.live.text()
+        assert len(tab.houses.rows()) == 2
+        tab.house.setCurrentIndex(tab.house.findData(113))
+        tab.house.activated.emit(tab.house.currentIndex())
+        settle(w)
+        assert tab.result.house_id == 113
+        tools = w.pages["tools"]
+        tools.event_label.setText("Phase 2")
+        tools._add_event()
+        assert tools.events.count() == 1 and w.shared.data.events()[0]["label"] == "Phase 2"
+        tools.events.setCurrentRow(0)
+        tools._remove_event()
+        assert tools.events.count() == 0
+    finally:
+        w.close()
 
 
 def test_context_and_search(window):

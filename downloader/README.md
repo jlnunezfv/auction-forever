@@ -169,6 +169,59 @@ and **Open on Wowhead**, and cards with the max price, min price, lowest
 price now (green when well below usual), sales per hour, chance to sell in
 8 hours and the trend. The tabs:
 
+- **Analysis** (opens first): the full picture of the item in **one auction
+  house** (the market a player really buys in). It opens on **your house**
+  (Settings → *My auction house*; automatic = the house of your latest
+  in-game scan) and the list at the top switches to any other downloaded
+  house: every house is analysed after each download. Top to bottom:
+
+  1. **Verdict:** sell now or wait, and the **price to type to sell within
+     2, 8 and 24 hours with an 80 % chance**, with the chance, the expected
+     time, the listing duration to choose, the net gold per unit and for the
+     usual stack (after the 5 % cut, 15 % at Blackwater), and the
+     confidence. "wait" means only a price under the min price (P25 of the
+     sales) would sell that fast. **My price** gives, live, the chance to
+     sell your own price and quantity within 2, 8 and 24 hours.
+  2. **Price:** lowest now against usual, the range buyers paid (P25 –
+     P90), the normal daily swing, the trend of 7, 30 and 90 days (in % per
+     week, a robust slope) and whether the price jumped and stayed; a chart
+     of the lowest price with its 7-day median, the units sold and the
+     weekly resets and your own events.
+  3. **Demand:** units bought in 2, 8 and 24 hours starting at this hour
+     (pessimistic – normal – optimistic) and the chance to sell the usual
+     stack at each price.
+  4. **Competition:** the wall (units at the lowest price) and the gap to
+     the next price, new cheap units per hour, how often the lowest price is
+     undercut, sellers and the share of the 3 largest (from your latest
+     in-game scan), and the order book marked with the 2 / 8 / 24 h prices.
+     Your own auctions (sellers that are your characters) are left out of
+     the queue.
+  5. **Time patterns** in your time zone: price by hour of the day (and by
+     weekday and hour from 4 weeks of history) against the trend, and the
+     buyers by hour. Only effects that repeat (bootstrap 90 % interval) and
+     are large enough (3 % price, 15 % buyers) are coloured strongly; hours
+     need 14 days of history, weekdays 28.
+  6. **Other houses:** lowest price, median sale, sales per hour, 8 h and
+     24 h prices of the item in every house.
+  7. **Data quality and my results:** history, unknown and cancelled shares,
+     share seen in the game and of "sales" that were re-posts, how often the
+     80 % really sold in time (checked once a day on the last 4 weeks), and
+     your own sales, expiries and net gold from the mailbox.
+
+  ![Item analysis](docs/item-analysis.png)
+
+  How the prices are found: if you post `q` units at price `p`, they are
+  bought once buyers have taken every unit listed at that price or cheaper,
+  plus yours, while competitors keep posting cheaper units that jump ahead.
+  For each of the last 28 days the app takes the window of 2, 8 or 24 hours
+  that started at about this hour (busy evenings bring both more buyers and
+  more sellers), counts what was bought and what was posted cheaper, and
+  the chance is the share of those windows in which your stack would have
+  sold (recent days weigh more). The price shown is the highest one (1
+  copper under a listed price, or a usual sale price) that reaches 80 %,
+  never above P90 of the sales. Thin houses lean on the other houses of
+  their faction. Where the daily check finds that the 80 % prices sold in
+  time less than 75 % of the time, that house aims at 85 % instead.
 - **Chart:** lowest and median listed price (lines) and the units sold
   (bars), for the last 24 hours, 7, 30 or 90 days (daily values beyond 7
   days). Hover to read the values.
@@ -307,7 +360,10 @@ newest copies are kept), its new scans are stored in `history.db` (tables
 `addon_scans`, `addon_auctions`). The file stays in SavedVariables: it is
 the addon's own data (its scan list, settings and the mailbox results it
 recorded), and the addon trims it itself. A file whose modification time did
-not change is not even read again. Scans already stored are never added twice (they are known by their start
+not change is not even read again. The **mailbox results** the addon
+recorded (auction sold, expired or cancelled, with the gold, cut and deposit)
+are stored too (table `my_auction_results`, each mail once) and show in the
+Item analysis of the item. Scans already stored are never added twice (they are known by their start
 time and house). If the file cannot be read (for example the game was still
 writing it) it is left where it is and read at the next check. While a
 download is running the check waits for it to end instead of blocking the
@@ -379,6 +435,11 @@ are reported) and how many item names are loaded.
   left off after Stop or a restart (press Start again). Wowhead offers no
   official way to download its data, so use it at a gentle pace and at your
   own discretion.
+- **Events on the item charts:** add a day and what happened (a patch, a new
+  content phase...) and it is marked on the price chart of every Item
+  analysis, next to the weekly resets (Wednesday in Europe, Tuesday in the
+  Americas), so you can see what moved a price. **Remove selected** deletes
+  one.
 - **Unify by faction...** combines all downloads already stored by faction:
   for every hour, the latest scan of each house is taken and all houses of
   the same faction are added up into `faction_item_hourly` and
@@ -671,6 +732,11 @@ unit.
 | `addon_scans` | in-game scan of the addon | when, house, realm, character, status, auctions, matched / ambiguous / not matched, API download used |
 | `addon_auctions` | auction of an in-game scan | item, modifier, stack, bid, buyout, time left, seller, how it matched and the API auction ID |
 | `addon_sellers` | API auction matched in the game | its seller |
+| `my_auction_results` | mail of the auction house to one of your characters (read by the addon) | sold / expired / cancelled, item, units, price, cut, deposit, net gold, the API auction when found |
+| `kpi_posted` | item per house, hour and price step | new units posted, by price relative to the median sale price then (last 4 weeks) |
+| `kpi_price_daily` | item per house per day | lowest, highest and average lowest price (90 days) |
+| `kpi_calibration` | house and horizon (2, 8, 24 h) | auctions replayed, how often the 80 % prices sold in time, Brier score |
+| `events` | day | your own events (patches, phases) shown on the item chart |
 
 **How sales are estimated.** The API does not report sales, so the app
 compares each snapshot with the previous one:
@@ -714,8 +780,10 @@ auctions to show a list; it reads ready-made rows, and only the ones it shows:
   (region, house_id, ended_at)` and the selling statistics use
   `ix_auctions_item`.
 - The selling statistics are computed after a saved download from small
-  per-day summaries (`kpi_daily`, `kpi_hours`, `kpi_to_sell`, `kpi_listed`)
-  that are updated with only the new auctions, never at display time.
+  per-day summaries (`kpi_daily`, `kpi_hours`, `kpi_to_sell`, `kpi_listed`,
+  `kpi_posted`, `kpi_price_daily`) that are updated with only the new
+  auctions, never at display time. The 2 / 8 / 24 h prices of every item
+  with sales take a few milliseconds each, in the download process.
 
 With 4 million auctions (4 houses, 14 days), showing the auctions of a
 faction went from about 2 seconds to 0.05-0.2 seconds. The index is created

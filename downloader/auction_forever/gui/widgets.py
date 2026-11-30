@@ -475,10 +475,14 @@ class Chart(QWidget):
         self.bars: tuple[str, list[tuple[int, float]]] | None = None
         self.bar_seconds = 3600
         self.message = ""
+        self.markers: list[tuple[int, str]] = []
         self._hover: int | None = None
 
-    def set_data(self, lines, bars=None, bar_seconds: int = 3600, message: str = "") -> None:
+    def set_data(self, lines, bars=None, bar_seconds: int = 3600, message: str = "",
+                 markers=None) -> None:
+        """markers: (time, label) drawn as dashed vertical lines (events)."""
         self.lines = [(name, [(t, v) for t, v in pts if v is not None]) for name, pts in lines]
+        self.markers = list(markers or [])
         self.bars = bars
         self.bar_seconds = bar_seconds
         self.message = message
@@ -552,6 +556,18 @@ class Chart(QWidget):
                 if v:
                     y = y_of(v, utop)
                     p.fillRect(QRectF(x_of(t) + width * 0.1, y, width, area.bottom() - y), color)
+        # event markers
+        if self.markers:
+            pen = QPen(QColor(c["muted"]), 1, Qt.DashLine)
+            for t, text in self.markers:
+                if not t0 <= t <= t1:
+                    continue
+                x = x_of(t)
+                p.setPen(pen)
+                p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()))
+                p.setPen(text_pen)
+                p.drawText(QRectF(x + 3, area.top(), 120, 14), Qt.AlignLeft | Qt.AlignTop,
+                           text if text != "Weekly reset" else "reset")
         # lines: prices
         for (name, pts), color in zip(self.lines, c["chart_lines"]):
             if not pts:

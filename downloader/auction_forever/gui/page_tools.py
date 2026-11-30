@@ -5,10 +5,11 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
-                               QGroupBox, QHBoxLayout, QLineEdit, QMessageBox, QPushButton,
-                               QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QFileDialog,
+                               QFormLayout, QGroupBox, QHBoxLayout, QLineEdit, QListWidget,
+                               QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSpinBox,
+                               QVBoxLayout, QWidget)
 
 from .. import addon_install, ingame, wowhead
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
@@ -69,6 +70,27 @@ class ToolsPage(Page):
             " checks every auction again for cancellations and recalculates the selling"
             " statistics. New downloads are combined automatically.", unify))
 
+        events = QGroupBox("Events on the item charts")
+        ev = QVBoxLayout(events)
+        ev.addWidget(label("Patches, new content phases... are marked on the price chart of the"
+                           " Item analysis (the weekly resets are marked by themselves), to"
+                           " see what moved a price.", muted=True, wrap=True))
+        row = QHBoxLayout()
+        self.event_day = QDateEdit(QDate.currentDate(), calendarPopup=True)
+        self.event_day.setDisplayFormat("yyyy-MM-dd")
+        self.event_label = QLineEdit(placeholderText="What happened (e.g. Phase 2 opens)")
+        add_event = QPushButton("Add")
+        add_event.clicked.connect(self._add_event)
+        remove_event = QPushButton("Remove selected")
+        remove_event.clicked.connect(self._remove_event)
+        for w in (self.event_day, self.event_label, add_event, remove_event):
+            row.addWidget(w)
+        ev.addLayout(row)
+        self.events = QListWidget()
+        self.events.setMaximumHeight(120)
+        ev.addWidget(self.events)
+        layout.addWidget(events)
+
         folder = QPushButton("Open data folder")
         folder.clicked.connect(lambda: shared.action("data_folder"))
         log = QPushButton("Open log")
@@ -124,8 +146,31 @@ class ToolsPage(Page):
             return
         self.shared.action("clear_db")
 
+    # -- events -------------------------------------------------------------
+    def _show_events(self) -> None:
+        self.events.clear()
+        for e in self.data.events():
+            item = QListWidgetItem(f"{e['day']}   {e['label']}")
+            item.setData(Qt.UserRole, (e["day"], e["label"]))
+            self.events.addItem(item)
+
+    def _add_event(self) -> None:
+        text = self.event_label.text().strip()
+        if not text:
+            return
+        self.shared.store.add_event(self.event_day.date().toString("yyyy-MM-dd"), text)
+        self.event_label.clear()
+        self._show_events()
+
+    def _remove_event(self) -> None:
+        item = self.events.currentItem()
+        if item is not None:
+            self.shared.store.remove_event(*item.data(Qt.UserRole))
+            self._show_events()
+
     def refresh(self) -> None:
         self._show_crawler()
+        self._show_events()
 
 
 class SettingsPage(Page):
@@ -249,6 +294,12 @@ class SettingsPage(Page):
         self.names.currentIndexChanged.connect(
             lambda: shared.set_names(self.names.currentData()))
         form.addRow("Item names", self.names)
+        self.home_house = QComboBox()
+        self.home_house.setToolTip("The house the Item analysis of an item opens on (yours)."
+                                   " Every downloaded house is analysed anyway.")
+        self.home_house.activated.connect(
+            lambda _i: self.prefs.__setitem__("home_house", self.home_house.currentData() or 0))
+        form.addRow("My auction house", self.home_house)
         keys = label("<br>".join(f"<b>{k}</b>: {t}" for k, t in SHORTCUTS), wrap=True)
         form.addRow("Shortcuts", keys)
         right.addWidget(look)
@@ -546,8 +597,17 @@ class SettingsPage(Page):
             box.setChecked(bool(getattr(cfg, group).get(key)))
         self.theme.setCurrentIndex(max(0, self.theme.findData(self.prefs["theme"])))
         self.names.setCurrentIndex(max(0, self.names.findData(self.prefs["names"])))
+        self._fill_home_house()
         problems = self.shared.actions.get("problems", lambda: [])()
         self._show_message(" ".join(problems), "Bad" if problems else None)
+
+    def _fill_home_house(self) -> None:
+        self.home_house.clear()
+        self.home_house.addItem("Automatic (the house of your latest in-game scan)", 0)
+        for h in self.data.houses():
+            self.home_house.addItem(f"{h['name']} ({h['faction'] or 'neutral'})", h["house_id"])
+        self.home_house.setCurrentIndex(max(0, self.home_house.findData(
+            self.prefs["home_house"])))
 
     def values(self, cfg):
         """A copy of cfg with the values of the form."""

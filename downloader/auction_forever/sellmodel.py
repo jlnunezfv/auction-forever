@@ -313,6 +313,7 @@ class HorizonResult:
     listing: int = 12
     wait: bool = False
     fallback: bool = False        # too few windows: grade C
+    below_floor: int | None = None  # the price that would reach the chance, under the floor
 
 
 def sell_prices(model: Model, qty: float, percentiles: dict, floor: int | None,
@@ -327,7 +328,7 @@ def sell_prices(model: Model, qty: float, percentiles: dict, floor: int | None,
             r.fallback = True
         price, prob = model.best_price(qty, h, cands, target)
         if price is not None and floor and price < floor:
-            r.wait = True
+            r.wait, r.below_floor = True, price
         elif price is not None:
             r.price, r.prob = price, prob
             r.eta = model.eta(price, qty, h)

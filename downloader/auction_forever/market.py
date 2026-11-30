@@ -74,6 +74,37 @@ class MarketData(DashboardData):
                            " ORDER BY CASE faction WHEN 'alliance' THEN 0 WHEN 'horde' THEN 1"
                            " ELSE 2 END, name", (self.region,))
 
+    def home_house(self, preferred: int = 0) -> int | None:
+        """The house the item analysis opens on: the one chosen in Settings,
+        else the house of the latest in-game scan, else the first Horde one."""
+        houses = self.houses()
+        ids = [h["house_id"] for h in houses]
+        if preferred in ids:
+            return preferred
+        rows = self._query("SELECT api_house_id AS h FROM addon_scans WHERE region = ?"
+                           " AND api_house_id IS NOT NULL ORDER BY started_at DESC LIMIT 1",
+                           (self.region,))
+        if rows and rows[0]["h"] in ids:
+            return rows[0]["h"]
+        horde = [h["house_id"] for h in houses if h["faction"] == "horde"]
+        return (horde or ids or [None])[0]
+
+    def events(self) -> list[dict]:
+        return self._query("SELECT day, label FROM events ORDER BY day DESC, label")
+
+    def item_analysis(self, item_id: int, suffix: str | None, house_id: int):
+        """Everything the Item analysis section shows (analysis.item_analysis)."""
+        from . import analysis
+        conn = self._connect()
+        if conn is None:
+            return None
+        try:
+            return analysis.item_analysis(conn, self.region, item_id, suffix or "", house_id)
+        except sqlite3.OperationalError:
+            return None
+        finally:
+            conn.close()
+
     def house_ids(self, ctx: Context) -> list[int]:
         if ctx.house_id:
             return [ctx.house_id]
@@ -393,6 +424,13 @@ class WatchlistStore:
                 conn.execute(sql, args)
         finally:
             conn.close()
+
+    def add_event(self, day: str, label_text: str) -> None:
+        """An event (patch, phase...) marked on the item charts (12.8)."""
+        self._write("INSERT OR IGNORE INTO events (day, label) VALUES (?, ?)", (day, label_text))
+
+    def remove_event(self, day: str, label_text: str) -> None:
+        self._write("DELETE FROM events WHERE day = ? AND label = ?", (day, label_text))
 
     def add(self, item_id: int, suffix: str = "") -> None:
         self._write("INSERT OR IGNORE INTO watchlist (item_id, suffix, added_at) VALUES (?,?,?)",

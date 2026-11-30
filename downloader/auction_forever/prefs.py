@@ -21,6 +21,7 @@ DEFAULTS = {
     "show_downloads": "latest",  # latest / last / all
     "last_downloads": 3,
     "chart_days": 7,
+    "home_house": 0,            # house the item analysis opens on (0 = of the latest in-game scan)
     "assistant_hours": 8,
     "opportunity_discount": 0.2,
     "hidden_columns": {},       # table key -> [column keys]
