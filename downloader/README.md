@@ -333,6 +333,28 @@ values, writes `config.json` (see below) and applies them at once.
 **Open config.json** opens the file itself; after editing it by hand, click
 **Reload config.json**.
 
+**WoW: Forever addon (Auction Forever Scanner):** installs or updates the
+in-game addon with one click.
+
+1. **AddOns folder:** the AddOns folder of WoW: Forever, usually
+   `...\World of Warcraft\_forever_\Interface\AddOns`. **Find** looks in the
+   usual places, **Browse...** lets you pick it. It is kept in `config.json`
+   (`wow_addons_path`).
+2. **GitHub token:** the repository is private, so downloading needs the
+   same read-only token as the exe updater (fine-grained, only the
+   auction-forever repository, **Actions: Read-only**; see
+   `updater/README.md`). It is kept encrypted for your Windows user in
+   `updater-token.dat` next to the app, the same file the updater uses, so
+   you type it only once for both.
+3. **Install / update addon** downloads the newest addon built by GitHub
+   Actions (the artifact `AuctionForeverScanner`, made by
+   `.github/workflows/build-addon.yml` at every change of `addon/`) and puts
+   it in `AddOns\AuctionForeverScanner`. The previous version is moved to
+   `data\addon-backup` first. The scans the addon saved are not touched
+   (WoW keeps them in `WTF\...\SavedVariables`). In the game type `/reload`
+   or restart WoW. **Check for a new version** shows the installed version
+   and the newest build without installing.
+
 ### Keyboard shortcuts
 
 | Keys | Does |

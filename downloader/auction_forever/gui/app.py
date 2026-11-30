@@ -191,6 +191,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "save_config": save_settings,
         "reload": reload_settings,
         "edit_config": lambda: open_path(cfg_file),
+        "base": lambda: base,
         "data_folder": open_data_folder,
         "open_log": lambda: open_path(base / "auction_forever.log"),
         "clear_db": clear_database,

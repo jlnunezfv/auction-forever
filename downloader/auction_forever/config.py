@@ -85,6 +85,9 @@ class Config:
     # Seconds between two requests to Wowhead when "Get all Wowhead names"
     # runs (wowhead.py). At least WOWHEAD_MIN_SECONDS, to stay polite.
     wowhead_seconds: float = 15
+    # The AddOns folder of WoW: Forever, where "Install / update addon" puts
+    # the Auction Forever Scanner addon (addon_install.py).
+    wow_addons_path: str = ""
 
     def validate(self) -> list[str]:
         """Return a list of human-readable problems (empty when valid)."""
@@ -141,6 +144,8 @@ HELP = {
                          " (price and sales summaries are kept); 0 = keep all",
     "wowhead_seconds": f"Seconds between requests to Wowhead for item names (Get all Wowhead"
                        f" names); at least {WOWHEAD_MIN_SECONDS}",
+    "wow_addons_path": "AddOns folder of WoW: Forever (...\\World of Warcraft\\_forever_\\"
+                       "Interface\\AddOns), for Install / update addon; empty = not set",
     "addon_export_path": "Optional full path of an extra .lua file with the prices, for the addon;"
                          ' empty = none',
 }
@@ -255,7 +260,7 @@ def render_config(values: dict, extra: dict | None = None) -> str:
     lines = ["{",
              "  // Auction Forever settings. Each setting is followed by a comment that",
              "  // explains it. Missing settings are added with their default value when",
-             "  // the app starts. After editing, click 'Reload settings' in the window."]
+             "  // the app starts. After editing, click 'Reload config.json' in Settings."]
     items = list(values.items()) + list((extra or {}).items())
     for index, (key, value) in enumerate(items):
         last = index == len(items) - 1

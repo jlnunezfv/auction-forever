@@ -1,0 +1,239 @@
+"""Installs the newest Auction Forever Scanner addon into the WoW: Forever
+AddOns folder.
+
+Where the newest version comes from: GitHub Actions packs the addon folder
+(addon/AuctionForeverScanner) into the build artifact "AuctionForeverScanner"
+at every push that changes it (.github/workflows/build-addon.yml). The
+repository is private, so a GitHub token is needed: the same read-only token
+as the exe updater (fine-grained, this repository only, Actions: Read-only).
+It is kept encrypted for your Windows user (DPAPI) in updater-token.dat next
+to the app, the same file the updater uses, so it is typed only once.
+
+Installing replaces the folder AddOns/AuctionForeverScanner. The previous
+version is moved to data/addon-backup first. The addon's saved scans are not
+in that folder (WoW keeps them in WTF/.../SavedVariables), so they are kept.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import shutil
+import string
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO = "jlnunezfv/auction-forever"
+ARTIFACT = "AuctionForeverScanner"
+ADDON = "AuctionForeverScanner"
+TOKEN_FILE = "updater-token.dat"
+USER_AGENT = "AuctionForever/1.0 (addon installer)"
+TIMEOUT = 60
+
+
+class InstallError(Exception):
+    """A problem the window shows as it is."""
+
+
+@dataclass
+class Build:
+    id: int
+    created_at: str          # ISO time of the build
+    branch: str
+    commit: str
+    download_url: str
+
+
+# -- token (encrypted with Windows DPAPI, like PowerShell ConvertFrom-SecureString) --
+def _dpapi(data: bytes, protect: bool) -> bytes:
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob_in = Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = Blob()
+    crypt = ctypes.windll.crypt32
+    fn = crypt.CryptProtectData if protect else crypt.CryptUnprotectData
+    if not fn(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)):
+        raise OSError("Windows could not encrypt or decrypt the token")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+
+
+def load_token(base: Path) -> str:
+    """The stored GitHub token, or "" (also when it cannot be read)."""
+    path = Path(base) / TOKEN_FILE
+    try:
+        text = path.read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return ""
+    if not text:
+        return ""
+    try:
+        if sys.platform.startswith("win"):
+            # PowerShell's format: hex of the DPAPI-protected UTF-16 text.
+            return _dpapi(bytes.fromhex(text), protect=False).decode("utf-16-le").strip()
+        return bytes.fromhex(text).decode("utf-16-le").strip()  # tests / other systems
+    except (OSError, ValueError):
+        return ""
+
+
+def save_token(base: Path, token: str) -> None:
+    raw = token.strip().encode("utf-16-le")
+    if sys.platform.startswith("win"):
+        raw = _dpapi(raw, protect=True)
+    path = Path(base) / TOKEN_FILE
+    path.write_text(raw.hex(), encoding="utf-8")
+
+
+# -- GitHub ------------------------------------------------------------------
+def _request(url: str, token: str | None, accept: str = "application/vnd.github+json"):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept,
+                                               "X-GitHub-Api-Version": "2022-11-28"})
+    if token:
+        # Not sent on to the redirect (the signed download URL must not get it).
+        req.add_unredirected_header("Authorization", f"Bearer {token}")
+    return urllib.request.urlopen(req, timeout=TIMEOUT)
+
+
+def _http_error(exc: urllib.error.HTTPError) -> InstallError:
+    if exc.code in (401, 403, 404):
+        return InstallError("GitHub refused the token (HTTP %d). It must be a fine-grained"
+                            " token for the auction-forever repository with Actions:"
+                            " Read-only, and not expired." % exc.code)
+    return InstallError(f"GitHub answered HTTP {exc.code}.")
+
+
+def latest_build(token: str, branch: str = "", opener=_request) -> Build | None:
+    """The newest addon build that has not expired, or None."""
+    if not token:
+        raise InstallError("Type your GitHub token first (see the help of the field).")
+    url = (f"https://api.github.com/repos/{REPO}/actions/artifacts"
+           f"?name={ARTIFACT}&per_page=100")
+    try:
+        with opener(url, token) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise _http_error(exc) from exc
+    except OSError as exc:
+        raise InstallError(f"Could not reach GitHub: {exc}") from exc
+    builds = [a for a in payload.get("artifacts", []) if not a.get("expired")]
+    if branch:
+        builds = [a for a in builds if (a.get("workflow_run") or {}).get("head_branch") == branch]
+    if not builds:
+        return None
+    a = max(builds, key=lambda x: x.get("created_at") or "")
+    run = a.get("workflow_run") or {}
+    return Build(a["id"], a.get("created_at") or "", run.get("head_branch") or "",
+                 (run.get("head_sha") or "")[:7], a["archive_download_url"])
+
+
+def download(build: Build, token: str, opener=_request) -> bytes:
+    try:
+        with opener(build.download_url, token) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        raise _http_error(exc) from exc
+    except OSError as exc:
+        raise InstallError(f"The download failed: {exc}") from exc
+
+
+# -- the AddOns folder ---------------------------------------------------------
+def toc_version(folder: Path) -> str | None:
+    """The `## Version:` of the addon in `folder`, "" if it has none, None if
+    the addon is not there."""
+    toc = Path(folder) / f"{ADDON}.toc"
+    try:
+        text = toc.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return None
+    m = re.search(r"^##\s*Version:\s*(.+?)\s*$", text, re.M)
+    return m.group(1) if m else ""
+
+
+def check_addons_dir(path: str) -> str:
+    """"" when `path` looks like the AddOns folder, else what is wrong."""
+    if not path:
+        return "Choose the AddOns folder of WoW: Forever first."
+    p = Path(path)
+    if not p.is_dir():
+        return f"The folder {path} does not exist."
+    if p.name.lower() != "addons" or p.parent.name.lower() != "interface":
+        return ("That does not look like an AddOns folder. It is usually"
+                r" ...\World of Warcraft\_forever_\Interface\AddOns.")
+    return ""
+
+
+def find_addons_dirs() -> list[str]:
+    """AddOns folders of WoW: Forever found in the usual places."""
+    roots = []
+    if sys.platform.startswith("win"):
+        for drive in string.ascii_uppercase:
+            if os.path.exists(f"{drive}:\\"):
+                for sub in (r"Program Files (x86)\World of Warcraft",
+                            r"Program Files\World of Warcraft", r"World of Warcraft",
+                            r"Games\World of Warcraft", r"Juegos\World of Warcraft",
+                            r"Battle.net\World of Warcraft"):
+                    roots.append(Path(f"{drive}:\\") / sub)
+    else:
+        roots.append(Path.home() / "Games" / "World of Warcraft")
+    found = []
+    for root in roots:
+        addons = root / "_forever_" / "Interface" / "AddOns"
+        if addons.is_dir():
+            found.append(str(addons))
+    return found
+
+
+def _addon_root(zf: zipfile.ZipFile) -> str:
+    """Folder inside the zip that holds the addon's .toc ("" = the top)."""
+    for name in zf.namelist():
+        if name.replace("\\", "/").split("/")[-1] == f"{ADDON}.toc":
+            return name[: -len(f"{ADDON}.toc")]
+    raise InstallError("The download does not contain the addon (no .toc file).")
+
+
+def install(zip_bytes: bytes, addons_dir: Path, backup_dir: Path) -> str:
+    """Puts the addon of the zip into AddOns/AuctionForeverScanner.
+    Returns the installed version."""
+    problem = check_addons_dir(str(addons_dir))
+    if problem:
+        raise InstallError(problem)
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    except zipfile.BadZipFile as exc:
+        raise InstallError("The download is not a valid zip file.") from exc
+    target = Path(addons_dir) / ADDON
+    with zf, tempfile.TemporaryDirectory(dir=addons_dir) as tmp:
+        root = _addon_root(zf)
+        new = Path(tmp) / ADDON
+        new.mkdir()
+        for info in zf.infolist():
+            name = info.filename.replace("\\", "/")
+            if info.is_dir() or not name.startswith(root):
+                continue
+            rel = Path(name[len(root):])
+            if rel.is_absolute() or ".." in rel.parts:
+                raise InstallError("The download has an unsafe file name.")
+            dest = new / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(zf.read(info))
+        if target.exists():
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            shutil.move(str(target), str(backup_dir / f"{ADDON}-{stamp}"))
+        shutil.move(str(new), str(target))
+    return toc_version(target) or "?"

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QGroupBox, QHBoxLayout, QLineEdit, QMessageBox, QPushButton,
                                QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from .. import wowhead
+from .. import addon_install, wowhead
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .theme import THEMES
@@ -212,6 +213,7 @@ class SettingsPage(Page):
         form.addRow("Data folder", self.fields["data_dir"])
         form.addRow("Extra .lua file for the addon", row)
         left.addWidget(files)
+        left.addWidget(self._addon_group())
         left.addStretch(1)
 
         what = QGroupBox("What to download")
@@ -261,6 +263,172 @@ class SettingsPage(Page):
         scroll.setWidget(body)
         self.add(scroll, 1)
 
+    # -- WoW: Forever addon ----------------------------------------------------
+    def _addon_group(self) -> QGroupBox:
+        box = QGroupBox("WoW: Forever addon (Auction Forever Scanner)")
+        form = QFormLayout(box)
+        path = QLineEdit(placeholderText=r"...\World of Warcraft\_forever_\Interface\AddOns")
+        self.fields["wow_addons_path"] = path
+        browse = QPushButton("Browse...")
+        browse.clicked.connect(self._browse_addons_dir)
+        find = QPushButton("Find")
+        find.setToolTip("Look for WoW: Forever in the usual folders")
+        find.clicked.connect(self._find_addons_dir)
+        row = QHBoxLayout()
+        row.addWidget(path)
+        row.addWidget(browse)
+        row.addWidget(find)
+        form.addRow("AddOns folder", row)
+        self.token = QLineEdit(echoMode=QLineEdit.Password)
+        self.token.setPlaceholderText("stored (type a new one to change it)" if
+                                      self._stored_token() else "github_pat_...")
+        self.token.setToolTip("Fine-grained GitHub token for the auction-forever repository with"
+                              " Actions: Read-only (the same one the exe updater uses). Kept"
+                              " encrypted for your Windows user in updater-token.dat.")
+        show = QCheckBox("show")
+        show.toggled.connect(lambda on: self.token.setEchoMode(
+            QLineEdit.Normal if on else QLineEdit.Password))
+        row = QHBoxLayout()
+        row.addWidget(self.token)
+        row.addWidget(show)
+        form.addRow("GitHub token", row)
+        self.addon_status = label(muted=True, wrap=True)
+        form.addRow(self.addon_status)
+        check = QPushButton("Check for a new version")
+        check.clicked.connect(self.check_addon)
+        self.install_button = QPushButton("Install / update addon", objectName="Primary")
+        self.install_button.setToolTip("Downloads the newest addon built on GitHub and copies it"
+                                       " into the AddOns folder")
+        self.install_button.clicked.connect(self.install_addon)
+        row = QHBoxLayout()
+        row.addWidget(check)
+        row.addWidget(self.install_button)
+        row.addStretch(1)
+        form.addRow(row)
+        path.editingFinished.connect(self._show_installed)
+        return box
+
+    def _base(self):
+        get = self.shared.actions.get("base")
+        return get() if get else None
+
+    def _stored_token(self) -> str:
+        base = self._base()
+        return addon_install.load_token(base) if base else ""
+
+    def _token(self) -> str:
+        """The token typed (saved for next time) or the stored one."""
+        typed = self.token.text().strip()
+        base = self._base()
+        if typed and base:
+            try:
+                addon_install.save_token(base, typed)
+                self.token.clear()
+                self.token.setPlaceholderText("stored (type a new one to change it)")
+            except OSError as exc:
+                self._show_message(f"The token could not be stored: {exc}", "Bad")
+        return typed or self._stored_token()
+
+    def _browse_addons_dir(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "AddOns folder of WoW: Forever",
+                                                self.fields["wow_addons_path"].text())
+        if path:
+            self.fields["wow_addons_path"].setText(path)
+            self._addons_dir_chosen()
+
+    def _find_addons_dir(self) -> None:
+        found = addon_install.find_addons_dirs()
+        if found:
+            self.fields["wow_addons_path"].setText(found[0])
+            self._addons_dir_chosen()
+        else:
+            self.addon_status.setText("WoW: Forever was not found in the usual folders: use"
+                                      " Browse... and pick _forever_\\Interface\\AddOns.")
+
+    def _addons_dir_chosen(self) -> None:
+        """Keep the folder in config.json at once when the other settings allow it."""
+        get = self.shared.actions.get("config")
+        save = self.shared.actions.get("save_config")
+        self._show_installed()
+        if get is None or save is None:
+            return
+        cfg = get()
+        path = self.fields["wow_addons_path"].text().strip()
+        if cfg.wow_addons_path != path and not cfg.validate():
+            save(dataclasses.replace(cfg, wow_addons_path=path))
+
+    def _show_installed(self) -> None:
+        path = self.fields["wow_addons_path"].text().strip()
+        problem = addon_install.check_addons_dir(path)
+        if problem:
+            self.addon_status.setText(problem)
+            return
+        version = addon_install.toc_version(Path(path) / addon_install.ADDON)
+        self.addon_status.setText(
+            "The addon is not installed in this folder yet." if version is None else
+            f"Installed: version {version or '(no number)'}.")
+
+    def _build_text(self, build) -> str:
+        if build is None:
+            return "GitHub has no build of the addon yet."
+        when = build.created_at.replace("T", " ").replace("Z", " UTC")
+        return f"Newest on GitHub: built {when} (branch {build.branch}, {build.commit})."
+
+    def check_addon(self) -> None:
+        token = self._token()
+        self.addon_status.setText("Asking GitHub...")
+
+        def done(result):
+            ok, value = result
+            if not ok:
+                self.addon_status.setText(value)
+                return
+            self._show_installed()
+            self.addon_status.setText(self.addon_status.text() + " " + self._build_text(value))
+
+        self.shared.background(lambda: self._call(addon_install.latest_build, token), done,
+                               "Checking the addon")
+
+    @staticmethod
+    def _call(fn, *args):
+        try:
+            return True, fn(*args)
+        except addon_install.InstallError as exc:
+            return False, str(exc)
+
+    def install_addon(self) -> None:
+        path = self.fields["wow_addons_path"].text().strip()
+        problem = addon_install.check_addons_dir(path)
+        if problem:
+            self.addon_status.setText(problem)
+            return
+        self._addons_dir_chosen()
+        token = self._token()
+        backup = self.data.db_path.parent / "addon-backup"
+        self.install_button.setEnabled(False)
+        self.addon_status.setText("Downloading the newest addon from GitHub...")
+
+        def work():
+            build = addon_install.latest_build(token)
+            if build is None:
+                raise addon_install.InstallError("GitHub has no build of the addon yet.")
+            data = addon_install.download(build, token)
+            return build, addon_install.install(data, Path(path), backup)
+
+        def done(result):
+            self.install_button.setEnabled(True)
+            ok, value = result
+            if not ok:
+                self.addon_status.setText(value)
+                return
+            build, version = value
+            self.addon_status.setText(
+                f"Installed version {version}, built {build.created_at[:10]} ({build.branch},"
+                f" {build.commit}). In the game type"
+                " /reload, or restart WoW. The previous version is in data\\addon-backup.")
+
+        self.shared.background(lambda: self._call(work), done, "Installing the addon")
+
     def _browse_addon(self) -> None:
         path, _f = QFileDialog.getSaveFileName(self, "Extra .lua file for the addon",
                                                self.fields["addon_export_path"].text(),
@@ -287,6 +455,8 @@ class SettingsPage(Page):
         f["data_dir"].setText(cfg.data_dir)
         f["addon_export_path"].setText(cfg.addon_export_path)
         f["wowhead_seconds"].setValue(float(cfg.wowhead_seconds))
+        f["wow_addons_path"].setText(cfg.wow_addons_path)
+        self._show_installed()
         for (group, key), box in self.checks.items():
             box.setChecked(bool(getattr(cfg, group).get(key)))
         self.theme.setCurrentIndex(max(0, self.theme.findData(self.prefs["theme"])))
@@ -309,6 +479,7 @@ class SettingsPage(Page):
             keep_auction_days=f["keep_auction_days"].value(),
             data_dir=f["data_dir"].text().strip() or "data",
             addon_export_path=f["addon_export_path"].text().strip(),
+            wow_addons_path=f["wow_addons_path"].text().strip(),
             wowhead_seconds=int(wowhead_seconds) if wowhead_seconds.is_integer()
             else wowhead_seconds,
             rulesets={k: self.checks[("rulesets", k)].isChecked() for k in RULESET_TYPES},
