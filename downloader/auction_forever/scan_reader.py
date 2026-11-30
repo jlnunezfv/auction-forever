@@ -302,6 +302,93 @@ def load_scans(path: str | Path) -> list[Scan]:
     return load_scans_from_text(Path(path).read_bytes().decode("latin-1"))
 
 
+@dataclass
+class MailResult:
+    """One auction house mail recorded by the addon (real result of an auction)."""
+
+    mail_key: str             # stable de-duplication key, unique per realm + character
+    outcome: str              # sold, expired, cancelled, outbid, won
+    received_at: int          # Unix time the mail arrived (estimated, +- seconds)
+    recorded_at: Optional[int]
+    region: str
+    realm: str
+    character: str
+    player_faction: str
+    house: str                # Alliance, Horde, Blackwater
+    sender: str
+    subject: str
+    item_id: Optional[int]    # None when the game had no link for it
+    item_name: str
+    item_link: Optional[str]
+    quantity: Optional[int]
+    money: int                # copper in the mail
+    bid: Optional[int] = None       # invoices (sold, won): whole stack, copper
+    buyout: Optional[int] = None
+    deposit: Optional[int] = None
+    cut: Optional[int] = None
+    other_player: Optional[str] = None  # buyer (sold) or seller (won)
+
+    @property
+    def gross(self) -> Optional[int]:
+        """Sale or purchase price of the whole stack (sold and won only)."""
+        if self.outcome not in ("sold", "won"):
+            return None
+        return self.buyout or self.bid or None
+
+    @property
+    def net(self) -> Optional[int]:
+        """Gold earned by a sale: price minus the cut (the deposit is refunded)."""
+        if self.outcome != "sold":
+            return None
+        return self.money - (self.deposit or 0)
+
+    @property
+    def unit_price(self) -> Optional[float]:
+        gross = self.gross
+        if gross is None or not self.quantity:
+            return None
+        return gross / self.quantity
+
+
+def _mail_from_table(data: dict[str, Any]) -> MailResult:
+    return MailResult(
+        mail_key=str(data.get("mailKey", "")),
+        outcome=data.get("outcome", ""),
+        received_at=int(data.get("receivedAt", 0)),
+        recorded_at=data.get("recordedAt"),
+        region=data.get("region", ""),
+        realm=data.get("realm", ""),
+        character=data.get("character", ""),
+        player_faction=data.get("playerFaction", ""),
+        house=data.get("house", ""),
+        sender=data.get("sender", ""),
+        subject=data.get("subject", ""),
+        item_id=data.get("itemID"),
+        item_name=data.get("itemName", ""),
+        item_link=data.get("itemLink"),
+        quantity=data.get("quantity"),
+        money=int(data.get("money", 0)),
+        bid=data.get("bid"),
+        buyout=data.get("buyout"),
+        deposit=data.get("deposit"),
+        cut=data.get("cut"),
+        other_player=data.get("otherPlayer"),
+    )
+
+
+def load_mail_results_from_text(text: str) -> list[MailResult]:
+    db = parse_saved_variables(text).get(VARIABLE_NAME)
+    if not isinstance(db, dict):
+        return []
+    records = db.get("mailResults") or []
+    return [_mail_from_table(r) for r in records if isinstance(r, dict)]
+
+
+def load_mail_results(path: str | Path) -> list[MailResult]:
+    """Returns every recorded auction house mail in the file, newest first."""
+    return load_mail_results_from_text(Path(path).read_bytes().decode("latin-1"))
+
+
 def find_saved_variables(wow_folder: str | Path) -> Iterator[Path]:
     """Yields every AuctionForeverScanner.lua under <WoW>/_forever_/WTF/Account."""
     accounts = Path(wow_folder) / "_forever_" / "WTF" / "Account"
@@ -315,3 +402,5 @@ if __name__ == "__main__":
         for scan in load_scans(file_path):
             rows = "summary only" if scan.auctions is None else f"{len(scan.auctions)} rows"
             print(f"{scan.id}: {scan.status}, {scan.house}, {scan.auction_count} auctions ({rows})")
+        for mail in load_mail_results(file_path):
+            print(f"mail {mail.outcome}: {mail.item_name} x{mail.quantity} gross={mail.gross} net={mail.net}")

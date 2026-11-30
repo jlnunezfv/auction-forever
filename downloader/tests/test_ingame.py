@@ -92,8 +92,11 @@ def test_check_copies_imports_and_matches(tmp_path):
     assert result.new_scans == 1 and not result.problem
     copies = list((data_dir / "addon-files").glob("ACC1-AuctionForeverScanner-*.lua"))
     assert len(copies) == 1 and copies[0].read_bytes() == LUA.encode("utf-8")
-    assert "1 new scan" in result.text() and "removed from SavedVariables" in result.text()
-    assert not source.exists() and result.deleted == [source]
+    assert "1 new scan" in result.text() and "removed" not in result.text()
+    assert source.exists() and result.deleted == []
+    # Not changed since: not even read again.
+    unchanged = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 700)
+    assert unchanged.same == [source] and not unchanged.copied
 
     data = MarketData(db_path, "eu")
     scans = data.ingame_scans()
@@ -136,7 +139,7 @@ def test_check_copies_imports_and_matches(tmp_path):
     newer = LUA[:start] + block + "\n" + LUA[start:]
     source.write_bytes(newer.encode("utf-8"))
     third = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 1200)
-    assert len(third.copied) == 1 and third.new_scans == 1 and not source.exists()
+    assert len(third.copied) == 1 and third.new_scans == 1 and source.exists()
     assert len(data.ingame_scans()) == 3
     assert len(data.ingame_auctions(scan["scan_id"])) == 5
     rows, total = data.ingame_auctions(scan["scan_id"], limit=2)

@@ -6,7 +6,9 @@ _forever_/WTF/Account/<ACCOUNT>/SavedVariables/AuctionForeverScanner.lua when
 you log out or type /reload. The window checks that file every 5 minutes
 (check()). When it changed, it is copied to data/addon-files (so a later game
 session cannot overwrite what was read) and its new scans are stored in the
-database (tables addon_scans and addon_auctions).
+database (tables addon_scans and addon_auctions). The file itself stays in
+SavedVariables: it is the addon's own data (its scan list, settings and the
+mailbox results it already recorded, whose keys must stay stable).
 
 Matching. The addon has no auction ID, so each in-game auction is compared
 with the API auctions of the same faction that were listed at the time of the
@@ -330,12 +332,13 @@ def _keep_newest(folder: Path, account_prefix: str) -> None:
 
 
 def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
-          now: float | None = None, saved_path: str = "", delete_source: bool = True,
+          now: float | None = None, saved_path: str = "", delete_source: bool = False,
           log_step=None) -> CheckResult:
     """Reads the addon files that are new (a different content than the last
-    one read), copies them to data/addon-files, imports their new scans,
-    deletes them from SavedVariables (delete_source) and matches the recent
-    scans with the API again."""
+    one read), copies them to data/addon-files, imports their new scans and
+    mailbox results and matches the recent scans with the API again. The file
+    is left in place unless delete_source. A file whose modification time did
+    not change since it was read is not read again."""
     from .history import HistoryDB
 
     now = time.time() if now is None else now
@@ -353,6 +356,10 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
         imported = []
         for source in result.files:
             try:
+                mtime = str(source.stat().st_mtime_ns)
+                if mtime == db.get_meta(f"addon_file_mtime:{source}"):
+                    result.same.append(source)
+                    continue
                 data = source.read_bytes()
             except OSError as exc:  # the game may be writing it: next check
                 log.info("Could not read %s: %s", source, exc)
@@ -360,6 +367,7 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             digest = file_hash(data)
             if digest in (db.get_meta(f"addon_file_hash:{source}"),
                           db.get_meta("addon_last_hash")):
+                db.set_meta(f"addon_file_mtime:{source}", mtime)
                 result.same.append(source)
                 continue
             target_dir = Path(data_dir) / "addon-files"
@@ -382,6 +390,7 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             imported += ids
             result.new_scans += len(ids)
             db.set_meta(f"addon_file_hash:{source}", digest)
+            db.set_meta(f"addon_file_mtime:{source}", mtime)
             db.set_meta("addon_last_hash", digest)
             db.set_meta("addon_last_copy_at", str(int(now)))
             db.set_meta("addon_last_source", str(source))

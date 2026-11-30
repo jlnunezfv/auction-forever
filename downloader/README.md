@@ -304,9 +304,10 @@ is different from the last one read (same content = not copied and not read
 again), it is **copied** to
 `data\addon-files\<ACCOUNT>-AuctionForeverScanner-<date>-<time>.lua` (the 10
 newest copies are kept), its new scans are stored in `history.db` (tables
-`addon_scans`, `addon_auctions`) and then the file is **deleted from
-SavedVariables**, so the next file holds only what the game saved after it.
-Scans already stored are never added twice (they are known by their start
+`addon_scans`, `addon_auctions`). The file stays in SavedVariables: it is
+the addon's own data (its scan list, settings and the mailbox results it
+recorded), and the addon trims it itself. A file whose modification time did
+not change is not even read again. Scans already stored are never added twice (they are known by their start
 time and house). If the file cannot be read (for example the game was still
 writing it) it is left where it is and read at the next check. While a
 download is running the check waits for it to end instead of blocking the
