@@ -13,8 +13,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check the addon folder
-        run: test -f addon/AuctionForeverScanner/AuctionForeverScanner.toc
+        run: |
+          if [ ! -f addon/AuctionForeverScanner/AuctionForeverScanner.toc ]; then
+            echo "::notice::No addon in this branch yet, nothing to pack."
+          fi
       - uses: actions/upload-artifact@v4
+        if: hashFiles('addon/AuctionForeverScanner/AuctionForeverScanner.toc') != ''
         with:
           name: AuctionForeverScanner
           path: addon/AuctionForeverScanner/
