@@ -147,6 +147,22 @@ def test_no_api_download_close_enough(tmp_path):
 
 def test_check_without_folder(tmp_path):
     result = ingame.check("", tmp_path, tmp_path / "history.db", "eu")
-    assert "AddOns folder" in result.text()
+    assert "SavedVariables folder" in result.text()
     result = ingame.check(str(tmp_path), tmp_path, tmp_path / "history.db", "eu")
     assert result.files == [] and "no addon file" in result.text()
+
+
+def test_savedvariables_folder_setting(tmp_path):
+    db_path = make_api(tmp_path)
+    _addons, source = make_game(tmp_path)
+    saved = source.parent
+    # The folder itself, the file, or a folder above the accounts.
+    assert ingame.saved_variables_files("", str(saved)) == [source]
+    assert ingame.saved_variables_files("", str(source)) == [source]
+    assert ingame.saved_variables_files("", str(tmp_path / "WoW")) == [source]
+    assert ingame.saved_variables_files("", str(tmp_path / "nothing")) == []
+    # Used instead of the AddOns folder (here not set at all).
+    result = ingame.check("", tmp_path / "data", db_path, "eu", now=SCAN_AT + 60,
+                          saved_path=str(saved))
+    assert result.new_scans == 1
+    assert (tmp_path / "data" / "addon-files" / "ACC1-AuctionForeverScanner.lua").exists()

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog
                                QGroupBox, QHBoxLayout, QLineEdit, QMessageBox, QPushButton,
                                QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from .. import addon_install, wowhead
+from .. import addon_install, ingame, wowhead
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .theme import THEMES
@@ -279,6 +279,26 @@ class SettingsPage(Page):
         row.addWidget(browse)
         row.addWidget(find)
         form.addRow("AddOns folder", row)
+        saved = QLineEdit(placeholderText=r"empty = ...\_forever_\WTF\Account\<ACCOUNT>"
+                          r"\SavedVariables (found from the AddOns folder)")
+        saved.setToolTip("Folder where WoW saves the addon's scans"
+                         " (AuctionForeverScanner.lua). Leave it empty to look in every account"
+                         " of the WoW: Forever installation of the AddOns folder.")
+        self.fields["wow_savedvariables_path"] = saved
+        browse = QPushButton("Browse...")
+        browse.clicked.connect(self._browse_saved_dir)
+        find = QPushButton("Find")
+        find.setToolTip("Look for the addon's file in the accounts of the AddOns folder's"
+                        " installation")
+        find.clicked.connect(self._find_saved_dir)
+        row = QHBoxLayout()
+        row.addWidget(saved)
+        row.addWidget(browse)
+        row.addWidget(find)
+        form.addRow("SavedVariables folder", row)
+        self.saved_status = label(muted=True, wrap=True)
+        form.addRow(self.saved_status)
+        saved.editingFinished.connect(self._saved_dir_chosen)
         self.token = QLineEdit(echoMode=QLineEdit.Password)
         self.token.setPlaceholderText("stored (type a new one to change it)" if
                                       self._stored_token() else "github_pat_...")
@@ -306,9 +326,10 @@ class SettingsPage(Page):
         row.addStretch(1)
         form.addRow(row)
         ingame = label("The scans the addon saves in the game (when you log out or type"
-                       " /reload) are read from this installation every 5 minutes:"
-                       " _forever_\\WTF\\Account\\&lt;account&gt;\\SavedVariables. See them"
-                       " in <a href='#ingame'>In-game scans</a>.", muted=True, wrap=True)
+                       " /reload) are read every 5 minutes from the SavedVariables folder"
+                       " (or, when it is empty, from every account of this installation)."
+                       " See them in <a href='#ingame'>In-game scans</a>.", muted=True,
+                       wrap=True)
         ingame.setOpenExternalLinks(False)
         ingame.linkActivated.connect(lambda _l: self.shared.go("ingame"))
         form.addRow(ingame)
@@ -352,11 +373,66 @@ class SettingsPage(Page):
             self.addon_status.setText("WoW: Forever was not found in the usual folders: use"
                                       " Browse... and pick _forever_\\Interface\\AddOns.")
 
+    def _browse_saved_dir(self) -> None:
+        start = self.fields["wow_savedvariables_path"].text() or self._derived_wtf()
+        path = QFileDialog.getExistingDirectory(self, "SavedVariables folder of WoW: Forever",
+                                                start)
+        if path:
+            self.fields["wow_savedvariables_path"].setText(path)
+            self._saved_dir_chosen()
+
+    def _derived_wtf(self) -> str:
+        addons = self.fields["wow_addons_path"].text().strip()
+        if not addons:
+            return ""
+        wtf = Path(addons).parent.parent / "WTF" / "Account"
+        return str(wtf) if wtf.is_dir() else ""
+
+    def _find_saved_dir(self) -> None:
+        found = ingame.saved_variables_files(self.fields["wow_addons_path"].text().strip())
+        if found:
+            self.fields["wow_savedvariables_path"].setText(str(found[0].parent))
+            self._saved_dir_chosen()
+        else:
+            self.saved_status.setText("No AuctionForeverScanner.lua found under the AddOns"
+                                      " folder's WTF\\Account: scan in the game and log out or"
+                                      " type /reload first, or use Browse...")
+
+    def _saved_dir_chosen(self) -> None:
+        """Keep the folder in config.json at once when the other settings allow it."""
+        self._show_saved()
+        get = self.shared.actions.get("config")
+        save = self.shared.actions.get("save_config")
+        if get is None or save is None:
+            return
+        cfg = get()
+        path = self.fields["wow_savedvariables_path"].text().strip()
+        if cfg.wow_savedvariables_path != path and not cfg.validate():
+            save(dataclasses.replace(cfg, wow_savedvariables_path=path))
+
+    def _show_saved(self) -> None:
+        saved = self.fields["wow_savedvariables_path"].text().strip()
+        addons = self.fields["wow_addons_path"].text().strip()
+        if saved and not Path(saved).exists():
+            self.saved_status.setText(f"The folder {saved} does not exist.")
+            return
+        files = ingame.saved_variables_files(addons, saved)
+        if files:
+            names = ", ".join(str(f) for f in files[:3])
+            self.saved_status.setText(f"Addon file found: {names}" +
+                                      (f" (+{len(files) - 3} more)" if len(files) > 3 else ""))
+        elif saved or addons:
+            self.saved_status.setText("No AuctionForeverScanner.lua there yet. WoW writes it"
+                                      " when you log out or type /reload after a scan.")
+        else:
+            self.saved_status.setText("")
+
     def _addons_dir_chosen(self) -> None:
         """Keep the folder in config.json at once when the other settings allow it."""
         get = self.shared.actions.get("config")
         save = self.shared.actions.get("save_config")
         self._show_installed()
+        self._show_saved()
         if get is None or save is None:
             return
         cfg = get()
@@ -463,7 +539,9 @@ class SettingsPage(Page):
         f["addon_export_path"].setText(cfg.addon_export_path)
         f["wowhead_seconds"].setValue(float(cfg.wowhead_seconds))
         f["wow_addons_path"].setText(cfg.wow_addons_path)
+        f["wow_savedvariables_path"].setText(cfg.wow_savedvariables_path)
         self._show_installed()
+        self._show_saved()
         for (group, key), box in self.checks.items():
             box.setChecked(bool(getattr(cfg, group).get(key)))
         self.theme.setCurrentIndex(max(0, self.theme.findData(self.prefs["theme"])))
@@ -487,6 +565,7 @@ class SettingsPage(Page):
             data_dir=f["data_dir"].text().strip() or "data",
             addon_export_path=f["addon_export_path"].text().strip(),
             wow_addons_path=f["wow_addons_path"].text().strip(),
+            wow_savedvariables_path=f["wow_savedvariables_path"].text().strip(),
             wowhead_seconds=int(wowhead_seconds) if wowhead_seconds.is_integer()
             else wowhead_seconds,
             rulesets={k: self.checks[("rulesets", k)].isChecked() for k in RULESET_TYPES},

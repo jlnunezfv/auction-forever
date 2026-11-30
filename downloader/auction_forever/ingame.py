@@ -69,9 +69,20 @@ class CheckResult:
 
 
 # -- files -----------------------------------------------------------------------
-def saved_variables_files(addons_path: str) -> list[Path]:
-    """Every AuctionForeverScanner.lua of the WoW: Forever installation whose
-    AddOns folder is `addons_path` (one per game account)."""
+def saved_variables_files(addons_path: str, saved_path: str = "") -> list[Path]:
+    """Every AuctionForeverScanner.lua to read: the one in `saved_path` (the
+    SavedVariables folder chosen in Settings, or the file itself) when set,
+    else one per game account of the WoW: Forever installation whose AddOns
+    folder is `addons_path`."""
+    if saved_path:
+        p = Path(saved_path)
+        if p.is_file():
+            return [p]
+        if (p / FILE_NAME).is_file():
+            return [p / FILE_NAME]
+        # the WTF or Account folder: every account below it
+        found = sorted(x for x in p.glob(f"**/SavedVariables/{FILE_NAME}") if x.is_file())
+        return found
     if not addons_path:
         return []
     forever = Path(addons_path).parent.parent  # .../_forever_/Interface/AddOns
@@ -83,8 +94,9 @@ def saved_variables_files(addons_path: str) -> list[Path]:
 
 def copy_name(source: Path) -> str:
     """Name of the copy in data/addon-files: <ACCOUNT>-AuctionForeverScanner.lua."""
-    account = source.parent.parent.name
-    return f"{account}-{FILE_NAME}"
+    account = source.parent.parent.name if source.parent.name.lower() == "savedvariables" \
+        else source.parent.name
+    return f"{account or 'file'}-{FILE_NAME}"
 
 
 # -- matching helpers ----------------------------------------------------------------
@@ -282,17 +294,17 @@ def import_scans(conn, scans: list[Scan], region: str, source: str) -> list[str]
 
 
 def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
-          now: float | None = None) -> CheckResult:
+          now: float | None = None, saved_path: str = "") -> CheckResult:
     """Copies the addon files that changed, imports their new scans and
     matches the recent scans with the API again."""
     from .history import HistoryDB
 
     now = time.time() if now is None else now
     result = CheckResult()
-    if not addons_path:
-        result.problem = "choose the AddOns folder in Settings first."
+    if not addons_path and not saved_path:
+        result.problem = "choose the AddOns or the SavedVariables folder in Settings first."
         return result
-    result.files = saved_variables_files(addons_path)
+    result.files = saved_variables_files(addons_path, saved_path)
     db = HistoryDB(db_path)
     conn = db.conn
     try:

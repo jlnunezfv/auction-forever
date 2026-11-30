@@ -140,3 +140,15 @@ def test_ingame_page(app, tmp_path):
         assert w.pages["home"].cards["ingame"].value.text() != "–"
     finally:
         w.close()
+
+
+def test_settings_savedvariables_field(window, tmp_path):
+    from test_ingame import make_game
+
+    _addons, source = make_game(tmp_path)
+    window.go("settings")
+    page = window.pages["settings"]
+    page.fields["wow_savedvariables_path"].setText(str(source.parent))
+    page._saved_dir_chosen()
+    assert "Addon file found" in page.saved_status.text()
+    assert window.saved[-1].wow_savedvariables_path == str(source.parent)

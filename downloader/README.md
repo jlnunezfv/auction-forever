@@ -297,8 +297,9 @@ and the game does; matching the two gives the seller of each API auction.
 **How the file gets here.** The game saves the addon's scans in
 `_forever_\WTF\Account\<ACCOUNT>\SavedVariables\AuctionForeverScanner.lua`
 only when you log out or type `/reload`. Every **5 minutes** (and right after
-every download) the window looks for that file in the WoW: Forever
-installation of the **AddOns folder** chosen in Settings. When the file
+every download) the window looks for that file in the **SavedVariables
+folder** chosen in Settings or, when that is empty, in every account of the
+WoW: Forever installation of the **AddOns folder**. When the file
 changed, it is **copied** to `data\addon-files\<ACCOUNT>-AuctionForeverScanner.lua`
 and its new scans are stored in `history.db` (tables `addon_scans`,
 `addon_auctions`). **Check now** (or the tray menu) looks at once; **Copied
@@ -397,6 +398,13 @@ in-game addon with one click.
    `...\World of Warcraft\_forever_\Interface\AddOns`. **Find** looks in the
    usual places, **Browse...** lets you pick it. It is kept in `config.json`
    (`wow_addons_path`).
+   **SavedVariables folder** (below it): where WoW saves the addon's scans,
+   usually `...\_forever_\WTF\Account\<ACCOUNT>\SavedVariables`. Leave it
+   empty to look in every account of the AddOns folder's installation;
+   **Find** fills it in from there, **Browse...** lets you pick it (it may
+   also be the `WTF` or `Account` folder, or the file itself). It is kept in
+   `config.json` (`wow_savedvariables_path`). The line below it says whether
+   the addon's file is there.
 2. **GitHub token:** the repository is private, so downloading needs the
    same read-only token as the exe updater (fine-grained, only the
    auction-forever repository, **Actions: Read-only**; see

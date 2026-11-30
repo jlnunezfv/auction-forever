@@ -88,6 +88,10 @@ class Config:
     # The AddOns folder of WoW: Forever, where "Install / update addon" puts
     # the Auction Forever Scanner addon (addon_install.py).
     wow_addons_path: str = ""
+    # The SavedVariables folder where WoW saves the addon's scans
+    # (ingame.py). Empty = found from wow_addons_path:
+    # _forever_/WTF/Account/<every account>/SavedVariables.
+    wow_savedvariables_path: str = ""
 
     def validate(self) -> list[str]:
         """Return a list of human-readable problems (empty when valid)."""
@@ -146,6 +150,9 @@ HELP = {
                        f" names); at least {WOWHEAD_MIN_SECONDS}",
     "wow_addons_path": "AddOns folder of WoW: Forever (...\\World of Warcraft\\_forever_\\"
                        "Interface\\AddOns), for Install / update addon; empty = not set",
+    "wow_savedvariables_path": "SavedVariables folder where WoW saves the addon's scans"
+                               " (...\\_forever_\\WTF\\Account\\<ACCOUNT>\\SavedVariables);"
+                               " empty = found from the AddOns folder",
     "addon_export_path": "Optional full path of an extra .lua file with the prices, for the addon;"
                          ' empty = none',
 }

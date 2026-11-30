@@ -75,7 +75,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         open_path(data_dir)
 
     def apply_config(new_cfg) -> None:
-        folder_changed = new_cfg.wow_addons_path != state["cfg"].wow_addons_path
+        folder_changed = (new_cfg.wow_addons_path, new_cfg.wow_savedvariables_path) != \
+            (state["cfg"].wow_addons_path, state["cfg"].wow_savedvariables_path)
         state["cfg"] = new_cfg
         state["problems"] = []
         scheduler.reload(lambda c=new_cfg: Downloader(c, base_dir=base),
@@ -167,10 +168,12 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
     def check_ingame(manual: bool = False, after_download: bool = False) -> None:
         folder = state["cfg"].wow_addons_path
+        saved = state["cfg"].wow_savedvariables_path
         watch["next"] = time.time() + ingame.CHECK_MINUTES * 60
-        if watch["busy"] or not folder:
-            if manual and not folder:
-                status("In-game scans: choose the AddOns folder in Settings first.")
+        if watch["busy"] or not (folder or saved):
+            if manual and not (folder or saved):
+                status("In-game scans: choose the AddOns or the SavedVariables folder in"
+                       " Settings first.")
             return
         watch["busy"] = True
         if manual:
@@ -182,7 +185,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
         def work():
             with scheduler.run_lock:
-                return ingame.check(folder, data_dir, db_path, region)
+                return ingame.check(folder, data_dir, db_path, region, saved_path=saved)
 
         def done(result) -> None:
             watch["busy"] = False

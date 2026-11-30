@@ -205,11 +205,13 @@ class InGamePage(Page):
     def refresh(self) -> None:
         state = self.shared.actions.get("ingame_state", lambda: {})()
         cfg = self.shared.actions.get("config", lambda: None)()
-        folder = getattr(cfg, "wow_addons_path", "") if cfg is not None else ""
+        folder = (getattr(cfg, "wow_addons_path", "") or getattr(cfg, "wow_savedvariables_path", "")
+                  if cfg is not None else "")
         status = self.data.ingame_status()
         if not folder:
-            self.notice.setText("Choose the AddOns folder of WoW: Forever in <a href='#'>"
-                                "Settings</a> so the window can find the addon's scans.")
+            self.notice.setText("Choose the AddOns folder of WoW: Forever, or the"
+                                " SavedVariables folder, in <a href='#'>Settings</a> so the"
+                                " window can find the addon's scans.")
             self.notice.show()
         elif state.get("problem"):
             self.notice.setText(state["problem"])
