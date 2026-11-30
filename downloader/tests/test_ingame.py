@@ -192,3 +192,70 @@ def test_savedvariables_folder_setting(tmp_path):
                           saved_path=str(saved))
     assert result.new_scans == 1
     assert list((tmp_path / "data" / "addon-files").glob("ACC1-AuctionForeverScanner-*.lua"))
+
+
+MAILS = r'''
+	["mailResults"] = {
+		{
+			["mailKey"] = "Tester-Forever-1",
+			["outcome"] = "sold",
+			["receivedAt"] = 1767225000,
+			["region"] = "eu",
+			["realm"] = "Forever",
+			["character"] = "Tester",
+			["playerFaction"] = "Alliance",
+			["house"] = "Alliance",
+			["sender"] = "Alliance Auction House",
+			["subject"] = "Auction successful: Linen Cloth (5)",
+			["itemName"] = "Linen Cloth",
+			["quantity"] = 5,
+			["money"] = 2400,
+			["buyout"] = 2500,
+			["deposit"] = 25,
+			["cut"] = 125,
+			["otherPlayer"] = "Buyer",
+		},
+		{
+			["mailKey"] = "Tester-Forever-2",
+			["outcome"] = "expired",
+			["receivedAt"] = 1767226000,
+			["region"] = "eu",
+			["character"] = "Tester",
+			["house"] = "Alliance",
+			["itemName"] = "Silk Cloth",
+			["itemID"] = 4306,
+			["quantity"] = 20,
+			["money"] = 0,
+		},
+		{
+			["mailKey"] = "Tester-Forever-3",
+			["outcome"] = "won",
+			["receivedAt"] = 1767226000,
+			["character"] = "Tester",
+			["house"] = "Alliance",
+			["itemName"] = "Silk Cloth",
+			["money"] = 0,
+		},
+	},
+'''
+
+
+def test_mailbox_results_are_imported_once(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    text = LUA.replace('\t["formatVersion"] = 1,', '\t["formatVersion"] = 1,' + MAILS)
+    source.write_bytes(text.encode("utf-8"))
+    result = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 60)
+    assert result.new_mails == 2 and "2 new mailbox result" in result.text()
+    import sqlite3
+    conn = sqlite3.connect(db_path)
+    rows = conn.execute("SELECT outcome, item_id, quantity, unit_price, gross, cut, deposit,"
+                        " net, house_id FROM my_auction_results ORDER BY mail_key").fetchall()
+    assert rows[0] == ("sold", 2589, 5, 500, 2500, 125, 25, 2375, HOUSE.id)
+    assert rows[1][:3] == ("expired", 4306, 20)
+    # The same records again (a new file): nothing added twice.
+    source.write_bytes((text + "\n").encode("utf-8"))
+    again = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 120)
+    assert again.new_mails == 0
+    assert conn.execute("SELECT COUNT(*) FROM my_auction_results").fetchone()[0] == 2
+    conn.close()

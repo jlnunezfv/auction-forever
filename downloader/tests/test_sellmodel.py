@@ -1,0 +1,125 @@
+import math
+from datetime import datetime, timezone
+
+from auction_forever import sellmodel as sm
+
+NOW = 500_000  # an absolute hour
+
+
+def series(demand=10.0, posts=None, days=28, now=NOW):
+    hours = range(now - days * 24, now)
+    return sm.Series({h: demand for h in hours},
+                     {h: dict(posts) for h in hours} if posts else {},
+                     frozenset(hours), now)
+
+
+def test_probability_follows_the_queue():
+    book = sm.Book.of({100: 5, 110: 10})
+    model = sm.Model(series(10.0), book, p50=100)
+    # 2 h: 20 units bought. 5 ahead at 105 + 5 mine = 10 -> always.
+    assert model.prob(105, 5, 2) == 1.0
+    # 15 ahead at 115 + 6 mine = 21 > 20 -> never.
+    assert model.prob(115, 6, 2) == 0.0
+    assert model.prob(115, 5, 2) == 1.0
+    price, p = model.best_price(5, 2, sm.candidates(book, [], None) + [150], 0.8)
+    assert price == 150 and p == 1.0
+    assert model.best_price(6, 2, [99, 109, 150], 0.8)[0] == 109
+
+
+def test_new_cheaper_posts_jump_the_queue():
+    book = sm.Book.of({100: 5})
+    # 4 units an hour posted at 0.9 x P50: cheaper than 95, not than 85
+    rb = sm.r_bucket(90, 100)
+    model = sm.Model(series(10.0, {rb: 4.0}), book, p50=100)
+    assert model.prob(85, 10, 2) == 1.0          # nothing ahead: 20 >= 10
+    assert model.prob(95, 10, 2) == 1.0          # 20 - 8 >= 0 + 10
+    assert model.prob(101, 10, 2) == 0.0         # 20 - 8 < 5 + 10
+    assert model.inflow_below(0) == 4.0
+
+
+def test_windows_start_near_the_current_hour_and_weigh_recent_days_more():
+    s = series(10.0)
+    ws = sm.windows(s, 8)
+    starts = {(w.start - NOW) % 24 for w in ws}
+    assert starts == {23, 0, 1}
+    assert len(ws) >= 3 * 27
+    newest = max(ws, key=lambda w: w.start)
+    oldest = min(ws, key=lambda w: w.start)
+    assert newest.weight > 0.9 and oldest.weight < 0.1
+    # A gap without scans: those windows are left out.
+    kept = frozenset(h for h in s.covered if h % 24 != NOW % 24)
+    gappy = sm.Series({h: 10.0 for h in kept}, {}, kept, NOW)
+    assert all(w.demand == 80.0 for w in sm.windows(gappy, 8))
+
+
+def test_busy_evenings():
+    # 2 units an hour, 30 an hour from 18:00 to 22:00 UTC
+    hours = range(NOW - 28 * 24, NOW)
+    now = (NOW // 24) * 24 + 18
+    demand = {h: (30.0 if 18 <= h % 24 < 22 else 2.0) for h in hours}
+    s = sm.Series(demand, {}, frozenset(hours), now)
+    evening = sm.Model(s, sm.Book.of({100: 20}), 100)
+    morning = sm.Model(sm.Series(demand, {}, frozenset(hours), now - 12), sm.Book.of({100: 20}),
+                       100)
+    assert evening.prob(101, 10, 2) > 0.9 and morning.prob(101, 10, 2) == 0.0
+    assert evening.eta(99, 10, 2) == 1.0
+    lo, mid, hi = evening.demand_quantiles(2)
+    assert lo <= mid <= hi and mid == 60.0
+
+
+def test_sell_prices_wait_below_floor_and_net():
+    book = sm.Book.of({100: 500})
+    model = sm.Model(series(10.0), book, p50=100)
+    # Only undercutting (99, nobody ahead) sells, and that is below the floor.
+    res = sm.sell_prices(model, 10, {"p50": 100, "p90": 130}, floor=100, cap=130, cut=0.05)
+    assert res[2].wait and res[2].price is None
+    assert res[24].price is None and res[24].wait
+    cheap = sm.sell_prices(sm.Model(series(10.0), sm.Book.of({100: 5}), 100), 10,
+                           {"p50": 100, "p90": 130}, floor=90, cap=130, cut=0.05)
+    r = cheap[8]
+    assert r.price == 130 and r.listing == 12 and cheap[24].listing == 48
+    assert math.isclose(r.net, r.prob * 130 * 0.95)
+
+
+def test_shrinkage():
+    assert sm.shrink(0.5, 20, 0.7) == 0.6
+    assert sm.shrink(None, 0, 0.7) == 0.7
+    assert sm.shrink_price(100, 20, 400) == 200   # half way on log price
+    assert sm.shrink_price(100, 10_000, 400) in (100, 101)
+
+
+def test_trend_regime_and_volatility():
+    days = {d: 100 * 1.01 ** d for d in range(40)}  # +1 % a day
+    t = sm.trend_per_week(days, 39, 30)
+    assert abs(t - (1.01 ** 7 - 1)) < 1e-9
+    flat = {d: 100.0 for d in range(30)}
+    assert sm.regime_change(flat, 29) == 0
+    jump = {**flat, **{d: 150.0 for d in range(26, 30)}}
+    assert sm.regime_change(jump, 29) == 1
+    assert math.isclose(sm.volatility_day({1: (90, 110, 100), 2: (95, 105, 100)}), 0.15)
+
+
+def test_patterns_find_the_evening_price():
+    tz = timezone.utc
+    start = int(datetime(2026, 10, 1, tzinfo=tz).timestamp())
+    prices = []
+    for h in range(35 * 24):
+        t = start + h * 3600
+        hour = (h % 24)
+        prices.append((t, int(1000 * (1.10 if hour == 20 else 1.0) * (1 + 0.001 * (h % 7)))))
+    demand = {start // 3600 + h: (5.0 if h % 24 == 20 else 1.0) for h in range(35 * 24)}
+    pat = sm.patterns(prices, demand, tz=tz)
+    assert pat.days > 34
+    assert pat.best_hours() == [20]
+    assert not pat.hours[3].shown
+    assert pat.best_demand_hours() == [20]
+    assert pat.heat and pat.best_day() is None
+    short = sm.patterns(prices[:24 * 5], {}, tz=tz)
+    assert short.best_hours() == [] and "hour patterns need 14" in short.note
+
+
+def test_weekly_resets_eu_wednesday():
+    start = int(datetime(2026, 11, 1, tzinfo=timezone.utc).timestamp())
+    resets = sm.weekly_resets("eu", start, start + 14 * 86400)
+    assert [datetime.fromtimestamp(t, timezone.utc).strftime("%a %H") for t in resets] \
+        == ["Wed 07", "Wed 07"]

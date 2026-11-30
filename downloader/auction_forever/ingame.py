@@ -34,7 +34,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .scan_reader import Scan, load_scans
+from .scan_reader import (SUPPORTED_FORMAT_VERSION, VARIABLE_NAME, MailResult, Scan,
+                          _mail_from_table, _scan_from_table, parse_saved_variables)
 from .suffixes import BONUS_SUFFIXES
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,7 @@ class CheckResult:
     same: list[Path] = field(default_factory=list)    # files identical to the last one read
     deleted: list[Path] = field(default_factory=list)  # removed from SavedVariables after
     new_scans: int = 0
+    new_mails: int = 0      # mailbox results (sold / expired / cancelled) stored
     rematched: int = 0
     problem: str = ""
 
@@ -70,6 +72,8 @@ class CheckResult:
         if not self.copied:
             return "In-game scans: the addon file is the same as the last one read."
         text = f"In-game scans: new addon file copied, {self.new_scans} new scan(s) imported"
+        if self.new_mails:
+            text += f", {self.new_mails} new mailbox result(s)"
         if self.deleted:
             text += " and the file removed from SavedVariables"
         return text + "."
@@ -315,6 +319,93 @@ def import_scans(conn, scans: list[Scan], region: str, source: str) -> list[str]
     return new_rows
 
 
+def load_file(data: bytes) -> tuple[list[Scan], list[MailResult]]:
+    """The scans and the mailbox results of an addon file (parsed once)."""
+    text = data.decode("latin-1")
+    db = parse_saved_variables(text).get(VARIABLE_NAME)
+    if not isinstance(db, dict):
+        return [], []
+    if db.get("formatVersion") != SUPPORTED_FORMAT_VERSION:
+        raise ValueError(f"unsupported formatVersion {db.get('formatVersion')!r}")
+    scans = [_scan_from_table(t) for t in db.get("scans") or [] if isinstance(t, dict)]
+    mails = [_mail_from_table(r) for r in db.get("mailResults") or [] if isinstance(r, dict)]
+    return scans, mails
+
+
+MAIL_OUTCOMES = ("sold", "expired", "cancelled")
+
+
+def _mail_house(conn, region: str, mail: MailResult) -> int | None:
+    """API house of the character's in-game scans of that house (faction)."""
+    for sql, args in (
+            ("SELECT api_house_id FROM addon_scans WHERE region=? AND character=?"
+             " AND LOWER(house_label)=LOWER(?) AND api_house_id IS NOT NULL"
+             " ORDER BY started_at DESC LIMIT 1", (region, mail.character, mail.house)),
+            ("SELECT api_house_id FROM addon_scans WHERE region=?"
+             " AND LOWER(house_label)=LOWER(?) AND api_house_id IS NOT NULL"
+             " ORDER BY started_at DESC LIMIT 1", (region, mail.house))):
+        row = conn.execute(sql, args).fetchone()
+        if row:
+            return row[0]
+    return None
+
+
+def _item_by_name(conn, name: str) -> int | None:
+    if not name:
+        return None
+    ids = {i for (i,) in conn.execute(
+        "SELECT item_id FROM items WHERE name = ? COLLATE NOCASE UNION"
+        " SELECT item_id FROM wowhead_names WHERE name = ? COLLATE NOCASE", (name, name))}
+    return ids.pop() if len(ids) == 1 else None
+
+
+def _mail_auction(conn, region: str, house_id: int | None, item_id: int | None,
+                  qty: int | None, unit: int | None, at: int) -> int | None:
+    """The API auction a sale mail belongs to: same item, stack and price,
+    gone as sold shortly before the mail. Only when exactly one fits."""
+    if house_id is None or item_id is None or not qty or not unit:
+        return None
+    rows = conn.execute(
+        "SELECT auction_id FROM auctions WHERE region=? AND house_id=? AND item_id=?"
+        " AND start_quantity=? AND unit_price BETWEEN ? AND ? AND outcome='sold'"
+        " AND ended_at BETWEEN ? AND ?", (region, house_id, item_id, qty, unit - 1, unit + 1,
+                                           at - 3 * 3600, at + 3600)).fetchall()
+    return rows[0][0] if len(rows) == 1 else None
+
+
+def import_mails(conn, mails: list[MailResult], region: str, now: float) -> int:
+    """Stores the sold / expired / cancelled mails not stored yet (12.5).
+    Returns how many were new."""
+    have = {(c, k) for c, k in conn.execute(
+        "SELECT character, mail_key FROM my_auction_results WHERE region=?", (region,))}
+    rows = []
+    for m in mails:
+        if m.outcome not in MAIL_OUTCOMES or not m.mail_key or not m.character:
+            continue
+        if m.region and m.region.lower() != region:
+            continue
+        if (m.character, m.mail_key) in have:
+            continue
+        have.add((m.character, m.mail_key))
+        house_id = _mail_house(conn, region, m)
+        item_id = m.item_id or _item_by_name(conn, m.item_name)
+        gross = m.gross
+        unit = int(round(gross / m.quantity)) if gross and m.quantity else None
+        auction_id = _mail_auction(conn, region, house_id, item_id, m.quantity, unit,
+                                   m.received_at) if m.outcome == "sold" else None
+        rows.append((region, house_id, m.house, m.realm, m.character, m.mail_key,
+                     m.received_at, m.outcome, item_id, m.item_name, m.quantity, unit, gross,
+                     m.cut, m.deposit, m.net, m.other_player, auction_id, int(now)))
+    if rows:
+        with conn:
+            conn.executemany(
+                "INSERT OR IGNORE INTO my_auction_results (region, house_id, house_label,"
+                " realm, character, mail_key, received_at, outcome, item_id, item_name,"
+                " quantity, unit_price, gross, cut, deposit, net, buyer, auction_id,"
+                " imported_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
 KEEP_COPIES = 10  # copies of the addon file kept per account in data/addon-files
 
 
@@ -354,6 +445,7 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
         db.set_meta("addon_last_check_at", str(int(now)))
         conn.commit()
         imported = []
+        new_mails: list[MailResult] = []
         for source in result.files:
             try:
                 mtime = str(source.stat().st_mtime_ns)
@@ -380,7 +472,7 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             _keep_newest(target_dir, name[:-len(".lua")])
             step(f"reading {len(data) / 1e6:,.1f} MB")
             try:
-                scans = load_scans(target)
+                scans, mails = load_file(data)
             except (ValueError, OSError) as exc:
                 result.problem = f"could not read {source.name}: {exc}"
                 log.warning("Could not read %s: %s", source, exc)
@@ -389,6 +481,7 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             ids = import_scans(conn, scans, region, str(source))
             imported += ids
             result.new_scans += len(ids)
+            new_mails += mails  # stored after the matching: it tells the house
             db.set_meta(f"addon_file_hash:{source}", digest)
             db.set_meta(f"addon_file_mtime:{source}", mtime)
             db.set_meta("addon_last_hash", digest)
@@ -414,6 +507,9 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             match_scan(conn, sid, region)
             result.rematched += 1
         conn.commit()
+        if new_mails:
+            step("storing the mailbox results")
+            result.new_mails = import_mails(conn, new_mails, region, now)
     finally:
         db.close()
     return result

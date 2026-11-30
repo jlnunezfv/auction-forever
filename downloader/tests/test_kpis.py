@@ -211,8 +211,13 @@ def test_incremental_summaries_match_a_full_rebuild(tmp_path):
             db.compute_kpis("eu")
     db.compute_kpis("eu")
 
+    # The classic statistics; the posted units of the v2 model are stored
+    # against the P50 of their time, so a full rebuild may differ there.
+    classic = ", ".join(("region", "scope", "item_id", "suffix") + kpis.KPI_COLUMNS[2:]
+                        [:len(kpis.KPI_COLUMNS) - 2 - len(kpis.V2_COLUMNS)])
+
     def table():
-        return sorted(r[:4] + r[6:] for r in db.conn.execute("SELECT * FROM item_kpis"))
+        return sorted(db.conn.execute(f"SELECT {classic} FROM item_kpis"))
 
     incremental = table()
     kpis.reset_rollups(db.conn, scans_too=True)

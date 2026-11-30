@@ -360,6 +360,26 @@ CREATE TABLE IF NOT EXISTS item_kpis (
     PRIMARY KEY (region, scope, item_id, suffix)
 ) WITHOUT ROWID;
 
+-- 12.5: real results of the user's auctions, from the mailbox (read by the addon).
+CREATE TABLE IF NOT EXISTS my_auction_results (
+    region      TEXT NOT NULL,
+    house_id    INTEGER,          -- from the character's in-game scans, when known
+    house_label TEXT,             -- Alliance / Horde / Blackwater (the addon's name)
+    realm       TEXT,
+    character   TEXT NOT NULL,
+    mail_key    TEXT NOT NULL,    -- the addon's de-duplication key
+    received_at INTEGER NOT NULL, -- unix time the mail arrived (estimated from days left)
+    outcome     TEXT NOT NULL,    -- sold / expired / cancelled
+    item_id     INTEGER, item_name TEXT, quantity INTEGER,
+    unit_price  INTEGER,          -- copper; gross / quantity for sales
+    gross       INTEGER, cut INTEGER, deposit INTEGER, net INTEGER,
+    buyer       TEXT,
+    auction_id  INTEGER,          -- API auction matched to it, when found
+    imported_at INTEGER NOT NULL,
+    PRIMARY KEY (region, character, mail_key)
+);
+CREATE INDEX IF NOT EXISTS ix_my_results_item ON my_auction_results (item_id, received_at);
+
 -- Items you follow in the window (Watchlist), with optional price alerts:
 -- a tray notice when the lowest price listed is at or below alert_price, or
 -- at least alert_below_normal (0.2 = 20 %) under its usual lowest price.
@@ -617,8 +637,9 @@ class HistoryDB:
         self.conn.execute("PRAGMA cache_size=-131072")  # 128 MB: big downloads and statistics
         self.conn.execute("PRAGMA temp_store=MEMORY")
         self.conn.executescript(SCHEMA)
-        from .kpis import ROLLUP_SCHEMA
+        from .kpis import ROLLUP_SCHEMA, migrate_rollups
         self.conn.executescript(ROLLUP_SCHEMA)
+        migrate_rollups(self.conn)
         self._migrate()
         self.conn.commit()
 
@@ -656,6 +677,11 @@ class HistoryDB:
             # first version of the statistics: rebuilt after the next download
             self.conn.execute("DROP TABLE item_kpis")
             self.conn.executescript(SCHEMA)
+            kpi_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_kpis)")}
+        from .kpis import V2_TYPES
+        for name, kind in V2_TYPES.items():  # methodology v2 (section 12)
+            if name not in kpi_columns:
+                self.conn.execute(f"ALTER TABLE item_kpis ADD COLUMN {name} {kind}")
         auction_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(auctions)")}
         for name in ("suffix", "bonus_lists", "modifiers", "outcome_reason", "cancel_signal"):
             if name not in auction_columns:
@@ -1262,7 +1288,8 @@ CLEARED_TABLES = ("item_snapshots", "variant_snapshots", "snapshots", "auctions"
                   "sales_hourly", "latest_item_totals", "latest_variant_totals",
                   "latest_faction_totals", "latest_totals", "faction_item_hourly",
                   "faction_hourly", "item_kpis", "kpi_rollup_state", "kpi_daily", "kpi_hours",
-                  "kpi_to_sell", "kpi_listed", "addon_scans", "addon_auctions", "addon_sellers")
+                  "kpi_to_sell", "kpi_listed", "kpi_posted", "kpi_price_daily", "kpi_calibration",
+                  "addon_scans", "addon_auctions", "addon_sellers", "my_auction_results")
 
 
 def clear_history_file(path: Path) -> None:
