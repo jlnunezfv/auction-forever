@@ -100,6 +100,8 @@ function Scanner:Start(force)
     C_AuctionHouse.ReplicateItems()
 
     driver:Show()
+    ns.Print(string.format("Scan started for the %s auction house (%s). Waiting for the server...",
+        house, ns.FormatTime(startedAt)))
     SetMessage("Waiting for the server to send all auctions...")
     return true
 end
@@ -172,12 +174,20 @@ function Scanner:ReadBatch()
         end
     end
     SetMessage(string.format("Reading auctions: %d / %d", self.nextIndex, total))
+    -- Progress in the chat window every 10%.
+    local percent = total > 0 and math.floor(self.nextIndex * 100 / total) or 100
+    if percent >= self.nextProgressPercent and percent < 100 then
+        ns.Print(string.format("Scan progress: %d%% (%d / %d auctions)", percent, self.nextIndex, total))
+        self.nextProgressPercent = (math.floor(percent / 10) + 1) * 10
+    end
     if self.nextIndex >= total then
         if #self.missing > 0 then
             self.state = "resolving"
             self.resolveUntil = Now() + MISSING_INFO_TIMEOUT
             self.nextRetry = Now() + MISSING_INFO_RETRY
-            SetMessage(string.format("Loading item data for %d auctions...", #self.missing))
+            local text = string.format("Loading item data for %d auctions...", #self.missing)
+            ns.Print(text)
+            SetMessage(text)
         else
             self:Finish("complete")
         end
@@ -217,7 +227,9 @@ function Scanner:OnUpdate()
         elseif Now() - self.countChangedAt >= SETTLE_SECONDS then
             self.total = count
             self.nextIndex = 0
+            self.nextProgressPercent = 10
             self.state = "reading"
+            ns.Print(string.format("Received %d auctions from the server. Reading them...", count))
         end
     elseif self.state == "reading" then
         self:ReadBatch()
@@ -260,7 +272,9 @@ function Scanner:Finish(status, reason)
     self:Store(scan)
 
     if status == "complete" then
-        local text = string.format("Scan complete: %d auctions. Use /reload or log out to write the file.", scan.auctionCount)
+        local text = string.format("Scan complete: %d auctions in %s (%s - %s). Use /reload or log out to write the file.",
+            scan.auctionCount, ns.FormatDuration(scan.finishedAt - scan.startedAt),
+            ns.FormatTime(scan.startedAt), ns.FormatTime(scan.finishedAt))
         ns.Print(text)
         SetMessage(text)
     else

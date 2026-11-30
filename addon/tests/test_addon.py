@@ -25,10 +25,18 @@ def toc_files():
     return files
 
 
+def toc_version():
+    for line in (ADDON / "AuctionForeverScanner.toc").read_text().splitlines():
+        if line.startswith("## Version:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
 class AddonTest(unittest.TestCase):
     def setUp(self):
         self.lua = lua51.LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute((HERE / "wow_mock.lua").read_text())
+        self.lua.globals().Mock.metadata = self.lua.table_from({"Version": toc_version()})
         self.ns = self.lua.table()
         for name in toc_files():
             chunk = self.lua.eval(
@@ -96,6 +104,26 @@ class AddonTest(unittest.TestCase):
         self.tick(0.016)       # first reading frame
         self.assertEqual(self.ns.Scanner.state, "reading")
         self.assertLess(self.ns.Scanner.nextIndex, 100)
+
+    def printed(self):
+        return list(self.mock.printed.values())
+
+    def test_load_message_has_name_and_version(self):
+        self.assertEqual(len(self.printed()), 1)
+        self.assertIn("Auction Forever Scanner v" + toc_version() + " loaded", self.printed()[0])
+
+    def test_console_shows_start_progress_and_end(self):
+        self.run_scan(count=200)
+        lines = self.printed()[1:]
+        self.assertIn("Scan started for the Alliance auction house", lines[0])
+        self.assertIn("Received 200 auctions", lines[1])
+        progress = [line for line in lines if "Scan progress:" in line]
+        # At most one line per 10% step (a big batch can skip a step).
+        self.assertTrue(1 <= len(progress) <= 9)
+        percents = [int(line.split("progress: ")[1].split("%")[0]) for line in progress]
+        self.assertEqual(percents, sorted(percents))
+        self.assertEqual(len({p // 10 for p in percents}), len(percents))
+        self.assertIn("Scan complete: 200 auctions", lines[-1])
 
     def test_cooldown_blocks_second_scan(self):
         self.run_scan(count=5)

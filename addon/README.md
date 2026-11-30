@@ -59,7 +59,9 @@ takes to answer on a busy house.
 1. Talk to an auctioneer. The scanner window opens to the right of the
    auction house. `/afs` opens or closes it at any time.
 2. Click **Scan all auctions**, keep the auction house open and wait until the
-   status says *Scan complete*.
+   status says *Scan complete*. The chat window also shows when the scan
+   starts, its progress every 10% and when it ends. On login the addon prints
+   its name and version there.
 3. Click **Write file (reload UI)**, or log out. Only then is the file on disk.
 4. Import the file with the desktop app.
 
@@ -98,7 +100,7 @@ AuctionForeverScannerDB = {
             ["finishedAt"] = 1767225671,
             ["auctionCount"] = 48213,
             ["missingInfoCount"] = 0,
-            ["addonVersion"] = "1.0.0",
+            ["addonVersion"] = "1.1.0",
             ["auctions"] = { "row", "row", ... }, -- only complete scans; dropped on old scans
             ["rowsDropped"] = true,           -- set when the rows were trimmed
         },

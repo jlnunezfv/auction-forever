@@ -81,6 +81,12 @@ function IsShiftKeyDown() return false end
 function ReloadUI() Mock.reloaded = true end
 function issecretvalue(v) return v == "SECRET" end
 
+C_AddOns = {
+    GetAddOnMetadata = function(name, field)
+        return Mock.metadata and Mock.metadata[field]
+    end,
+}
+
 C_Timer = { After = function(_, fn) Mock.timers[#Mock.timers + 1] = fn end }
 C_Item = { RequestLoadItemDataByID = function(id) Mock.requested = (Mock.requested or 0) + 1 end }
 

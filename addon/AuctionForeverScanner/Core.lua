@@ -1,7 +1,10 @@
 -- Auction Forever Scanner: core (saved data, events, helpers).
 local addonName, ns = ...
 
-ns.VERSION = "1.0.0"
+ns.TITLE = "Auction Forever Scanner"
+-- Read from the .toc so there is a single place to change it.
+local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+ns.VERSION = (GetMetadata and GetMetadata(addonName, "Version")) or "unknown"
 -- Version of the saved file layout. The desktop app checks it before importing.
 ns.FORMAT_VERSION = 1
 -- Field order of every auction row string (fields are separated by ";").
@@ -38,7 +41,7 @@ function ns.Readable(value)
 end
 
 function ns.Print(message)
-    print("|cff33ff99Auction Forever:|r " .. message)
+    print("|cff33ff99Auction Forever Scanner:|r " .. message)
 end
 
 function ns.InitDB()
@@ -118,6 +121,7 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         if loaded == addonName then
             ns.InitDB()
             eventFrame:UnregisterEvent("ADDON_LOADED")
+            ns.Print(string.format("%s v%s loaded. Type /afs to open the window.", ns.TITLE, ns.VERSION))
         end
     elseif event == "AUCTION_HOUSE_SHOW" then
         ns.ahOpen = true
