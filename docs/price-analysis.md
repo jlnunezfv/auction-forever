@@ -49,7 +49,9 @@ All prices are **copper per unit** (1 gold = 100 silver = 10,000 copper).
   pool the whole region; otherwise show "not enough data".
 - **The official list of per-item KPIs** (8 core values for the addon and 5
   analysis values for the app window), with exact definitions and SQL, is in
-  section 11.
+  section 11, and the methodology v2 (house-level markets, best price to
+  sell within 2, 8 and 24 hours at 80 %, item analysis section, time
+  patterns, mailbox sales) is in section 12.
 
 ---
 
@@ -1124,7 +1126,237 @@ How to read it:
 
 ---
 
-## 12. Glossary
+## 12. Methodology v2: sell-time prices, item analysis and time patterns
+
+Agreed with the user on 2026-11-30. It extends sections 1 to 11 with what we
+learned since: the API houses of one faction are separate markets, the
+WoW: Forever auction house is the modern one (commodities: buyers take the
+cheapest units first, partial purchases), and the in-game addon adds the
+seller of each auction and can read the mailbox. Where this section and an
+earlier one differ, this section wins.
+
+User choices: probabilities are given at **80 %** only; everything is computed
+for **every downloaded house** (and every faction selected in the app or the
+addon), not only the user's; the user sells on **PvE, Horde**, which is only
+the default house the item sheet opens on; the addon **reads the mailbox** to
+record real sales.
+
+### 12.1 Market = one house
+
+A player buys only in the house of their own ruleset and faction. In the real
+data the four Alliance houses had very different prices for the same item
+(Kingsblood genuine sales ranged from 1s 37 to 3s 27 when pooled). Pooling the
+houses of a faction makes the queue (units ahead of you) and the velocity
+wrong.
+
+- **Market key: `(region, house_id, item_id, suffix)`.** All KPIs are computed
+  for every house that is downloaded.
+- **Faction and region rows stay**, as comparison ("cheaper on PvP Horde") and
+  as a prior for thin houses.
+- **Shrinkage for thin houses** (empirical Bayes): a rate or price `x` of a
+  house with `n` ended auctions is reported as
+  `x̂ = (n × x_house + K × x_faction) / (n + K)`, with `K = 20`. With plenty of
+  data the house's own value wins; with little data it leans on its faction.
+  Percentiles are shrunk the same way, on log price.
+- **Default view:** a setting `home_house` (the user's: PvE Horde) chooses
+  which house the item sheet opens on. It changes nothing in the computation.
+
+### 12.2 Best price to sell within 2, 8 and 24 hours at 80 %
+
+The old 8 h / 24 h probabilities (5.2) assume a constant buying rate and give
+one number per item, not per price. The new model answers: *if I post `q`
+units at price `p` now, what is the chance that all of them are bought within
+`H` hours?*
+
+With a commodity auction house, my stack is bought once buyers have taken all
+units cheaper than mine, plus mine. Competitors keep posting during those `H`
+hours; units posted below `p` jump the queue. So
+
+```
+sold within H  ⇔  D_H − C_H(p) ≥ A(p) + q
+A(p)   = units listed now below p (current book of the house)
+D_H    = genuine units bought in the house during the next H hours
+C_H(p) = new units posted below p during those H hours (queue jumpers)
+P(p, q, H) = Pr[ D_H − C_H(p) ≥ A(p) + q ]
+```
+
+`D_H` and `C_H` are random and depend on the time of day. Estimate their
+joint distribution **empirically**, without assuming a shape:
+
+1. From the last 28 days of the house, build the series of hourly genuine
+   units bought (after the cleaning of section 4 and 12.4) and of new units
+   posted with their relative price `r = unit_price / p50` at posting time.
+2. Take every historical window of `H` hours that **starts within ±1 hour of
+   the current hour of the day** (so posting at 20:00 is compared with past
+   20:00 postings). Each window `w` gives a pair `(D_w, C_w(r))`. Using pairs
+   keeps the fact that busy hours bring both more buyers and more sellers.
+3. `P(p, q, H)` = share of windows with `D_w − C_w(p / p50_now) ≥ A(p) + q`,
+   with recent windows weighted more (half-life 7 days, section 7).
+4. With fewer than 20 windows (new item, short history), use all hours of the
+   day; with fewer than 20 still, fall back to 5.2 and grade C.
+
+**Price for each horizon at 80 %.** For `H` in 2, 8 and 24 h, test every
+price level of the book minus 1 copper (the way a seller undercuts) plus the
+genuine-sale percentiles, and keep the highest `p` with `P(p, q, H) ≥ 0.80`.
+`q` is the user's stack in the sell assistant and the item's median posted
+stack on the sheet. Rules:
+
+- Never above `p90` of genuine sales (6.1); if `p < floor_price`, show "wait"
+  for that horizon.
+- `H` must fit the listing duration: 2 h needs at least the 2-hour listing,
+  8 h the 8-hour, 24 h the 24-hour. Show the duration with the price.
+- Also give the **expected time** to sell at that price (median of the
+  window distribution) and the **expected net gold**
+  `P × p × q × (1 − cut) − (1 − P) × deposit`, with `cut` 5 % at faction
+  houses and 15 % at Blackwater.
+
+The sell assistant computes `P(p, q, H)` live for the price the user types.
+
+### 12.3 Checking that "80 %" means 80 % (calibration)
+
+Once a day, replay the model on the past:
+
+- For every auction posted in the last 28 days (and, when available, every real
+  sale or expiry of the user from the mailbox, 12.5), compute the
+  probability the model would have given **at the time of posting** for 2, 8
+  and 24 h, using only data from before that moment.
+- Compare with what happened: bought in time or not (cleaned outcome; mailbox
+  records are exact).
+- Store per house and horizon: number of cases, share of "80 %" predictions
+  that actually sold in time (**hit rate**), and the Brier score
+  (mean of `(P − outcome)²`, lower is better).
+- If the hit rate of the 80 % predictions is below 75 % in a house, the model
+  is too optimistic there: use the 85 % quantile internally for that house
+  until the next check, and show it in the data-quality block.
+
+### 12.4 Better cancellation detection with the addon's sellers
+
+Rules 4.2 a/b guess cancellations without knowing the seller. When an
+auction is matched to an addon scan (it has a seller):
+
+- **Same-seller re-post:** the auction disappears and, within the next scan,
+  the **same seller** posts the same item and suffix (any quantity, any price)
+  → cancelled, not sold. This replaces 4.2 a for matched auctions.
+- **Seller cancels before expiry:** a seller whose auctions of an item vanish
+  in groups while that seller's new auctions of the item appear (a reset)
+  → all of that group are cancelled.
+- Only ~23 % of auctions match uniquely today, so use the matched auctions
+  to **measure how often 4.2 a/b are wrong** per item (share of matched
+  "genuine" sales that are actually same-seller re-posts) and correct the
+  unmatched ones by that factor: `genuine_adj = genuine × (1 − miss_rate)`.
+
+### 12.5 Real sales from the mailbox (addon)
+
+In WoW the seller receives a mail for every auction: sold ("Auction
+successful", with the gold minus the cut), expired and cancelled (with the
+items back). The addon will read these when the mailbox is open and save them
+in its file; the app imports them into a table:
+
+```sql
+CREATE TABLE IF NOT EXISTS my_auction_results (
+    region      TEXT NOT NULL,
+    house_id    INTEGER,          -- from the character's realm and faction
+    character   TEXT NOT NULL,
+    mail_key    TEXT NOT NULL,    -- de-duplication key (sender, subject, time, money)
+    received_at INTEGER NOT NULL, -- unix time the mail arrived (estimated from days left)
+    outcome     TEXT NOT NULL,    -- sold / expired / cancelled
+    item_id     INTEGER, item_name TEXT, quantity INTEGER,
+    unit_price  INTEGER,          -- copper; buyout / quantity for sales
+    gross       INTEGER, cut INTEGER, deposit INTEGER, net INTEGER,
+    auction_id  INTEGER,          -- API auction matched to it, when found
+    PRIMARY KEY (region, character, mail_key)
+);
+```
+
+Uses: exact labels for calibration (12.3); the user's real profit per item
+(gross, cut, deposit, net); and matching the user's own API auctions (seller =
+character) so they can be excluded from "competition" when computing the
+queue `A(p)`. In-game API to confirm on the Forever client:
+`GetInboxNumItems`, `GetInboxHeaderInfo`, `GetInboxInvoiceInfo` (invoice
+type, item name, buyer, bid, buyout, deposit, cut, count) and
+`MAIL_INBOX_UPDATE`.
+
+### 12.6 New KPIs (per house, added to the item sheet)
+
+All on the market of 12.1, refreshed after every download, stored in
+`item_kpis` (new columns) except the live assistant values.
+
+| Field | Definition | Why it helps |
+| --- | --- | --- |
+| `price_2h_80`, `price_8h_80`, `price_24h_80` | 12.2, for the item's median posted stack; NULL + "wait" when below floor | The price to type for each deadline |
+| `eta_2h`, `eta_8h`, `eta_24h` | median expected hours to sell at that price | Realistic waiting time |
+| `net_2h`, `net_8h`, `net_24h` | expected net gold per unit at that price (12.2) | Compares deadlines in money |
+| `demand_8h_p10/p50/p90` (and 2h, 24h) | percentiles of `D_H` for windows starting at the current hour | Pessimistic / normal / optimistic demand |
+| `inflow_below_p50_per_h` | new units per hour posted below `p50` (last 7 days, same hours) | How fast competition arrives |
+| `undercut_minutes` | median time from a listing becoming the cheapest to a cheaper listing appearing | How long you stay first |
+| `active_sellers`, `top3_share`, `hhi` | from addon-matched auctions in the latest addon scan: sellers with listings; share of units of the 3 largest; Herfindahl index `Σ share²` | One dominant seller sets the price |
+| `wall_units`, `gap_next_pct` | units at the lowest price level; `(2nd level / 1st level − 1)` | Room to post above the wall |
+| `volatility_day` | median over days of `(max − min) / median` of the hourly lowest price | How much the price moves in a normal day |
+| `elasticity` | `Δln(STR) / Δln(r)` between `r = 1.0` and `r = 1.1` on the price curve (6.2) | How many sales a 10 % higher price costs |
+| `trend_7d`, `trend_30d`, `trend_90d` | Theil-Sen slope of the daily median lowest price, in % per week | Direction of the market |
+| `regime_change` | the 3-day median is outside `7-day median ± 3 MAD` for at least 24 h | The price jumped and did not come back |
+| `calib_hit_80`, `calib_cases` | 12.3, per house and horizon | Can the 80 % be trusted |
+| `history_hours`, `unknown_share`, `cancel_share`, `matched_share` | data quality | How much to trust the sheet |
+
+### 12.7 Item analysis section (item sheet)
+
+One section, top to bottom, all for the selected house (default `home_house`),
+with a house/faction selector:
+
+1. **Verdict.** Sell now or wait; `price_2h_80`, `price_8h_80`,
+   `price_24h_80` with duration, expected time and net gold; grade and
+   calibration hit rate.
+2. **Price.** Lowest now vs usual (`price_vs_normal`); `p25`–`p90` band;
+   volatility; trend 7/30/90 days with the regime flag; chart of hourly
+   lowest price with the trend line and event markers (12.8).
+3. **Demand.** Units sold per hour, demand bands for 2/8/24 h, median time to
+   sell, the price → probability curve for 8 h with the user's price marked.
+4. **Competition.** The book with the 2/8/24 h price marks, the wall and gap,
+   new units per hour below normal, undercut time, sellers and top-3 share.
+5. **Time patterns** (12.8). Heatmap hour × weekday of price effect and of
+   demand, in the PC's time zone; "best hours to sell" and "best day".
+6. **Other houses.** Same item in every downloaded house: lowest price,
+   `p50`, velocity, `price_8h_80`, so price differences between servers and
+   factions are visible.
+7. **Data quality and my results.** History hours, unknown, cancellations,
+   matched share, calibration; the user's own results from the mailbox
+   (sold, expired, net gold, average realised price vs recommended).
+
+### 12.8 Intraday, intraweek and intramonth patterns
+
+Work on `y = ln(lowest price)` per house and hour (dense: one value per scan),
+and on hourly genuine units bought for demand:
+
+1. **Trend:** `T` = rolling 7-day median of `y` (centred for history,
+   trailing for "now"). Residual `s = y − T`.
+2. **Intraday:** hour-of-day effect = median of `s` by local hour. Demand:
+   share of the day's units bought in each hour.
+3. **Intraweek:** weekday effect = median of the daily mean of `s` by weekday;
+   heatmap hour × weekday only with at least 4 weeks.
+4. **Show only what repeats:** an effect is displayed when its bootstrap 90 %
+   interval excludes 0 and it is at least 3 % (price) or 15 % (demand
+   share); minimum 14 days of history for hours, 28 days for weekdays.
+   Otherwise "not enough data yet".
+5. **Intramonth:** WoW has no monthly cycle; prices move with the weekly
+   reset (Wednesday in EU), patches and content phases. Instead of a
+   day-of-month profile, show `trend_30d`, `trend_90d`, `regime_change` and
+   **event markers**: weekly resets automatically, patches and phases from a
+   small `events` table (date, label) that the user can edit.
+
+### 12.9 Implementation split
+
+- **Desktop app (PR #1):** house-level KPIs and shrinkage (12.1), the
+  probability engine and sell assistant (12.2), daily calibration (12.3),
+  seller-based cancellations (12.4), import of mailbox results (12.5), new
+  KPIs (12.6), item analysis section (12.7) and patterns (12.8).
+- **Addon (PR #4):** read the mailbox and save sold / expired / cancelled
+  results with their amounts (12.5).
+- Order: 12.1 → 12.2 → 12.6 (price/demand fields) → 12.7 → 12.8 → 12.5 →
+  12.3 → 12.4.
+
+---
+
+## 13. Glossary
 
 - **Sell-through rate (STR):** share of offered units that are bought.
 - **Velocity:** units bought per hour.
