@@ -32,7 +32,9 @@ def toc_version():
     return None
 
 
-class AddonTest(unittest.TestCase):
+class AddonTestCase(unittest.TestCase):
+    """Loads the addon into a fresh Lua state with the fake WoW API."""
+
     def setUp(self):
         self.lua = lua51.LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute((HERE / "wow_mock.lua").read_text())
@@ -46,6 +48,11 @@ class AddonTest(unittest.TestCase):
         self.mock = self.lua.globals().Mock
         self.lua.execute('Mock.FireEvent("ADDON_LOADED", "AuctionForeverScanner")')
 
+    def db(self):
+        return self.lua.globals().AuctionForeverScannerDB
+
+
+class AddonTest(AddonTestCase):
     # helpers -------------------------------------------------------------
 
     def set_auctions(self, count, missing_every=0):

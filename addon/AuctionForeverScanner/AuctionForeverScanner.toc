@@ -2,9 +2,10 @@
 ## Title: Auction Forever Scanner
 ## Notes: Scans the whole auction house and saves it for the Auction Forever desktop app.
 ## Author: Auction Forever
-## Version: 1.1.0
+## Version: 1.2.0
 ## SavedVariables: AuctionForeverScannerDB
 
 Core.lua
 Scanner.lua
+Mail.lua
 UI.lua

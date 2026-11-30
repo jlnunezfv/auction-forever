@@ -58,6 +58,7 @@ function ns.InitDB()
         end
     end
     db.scans = db.scans or {}
+    db.mailResults = db.mailResults or {}
     db.lastRequestAt = db.lastRequestAt or 0
     ns.db = db
 end

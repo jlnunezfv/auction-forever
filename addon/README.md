@@ -9,6 +9,8 @@ desktop app can import it.
 - The window lists the recent scans: start time, end time, number of auctions,
   house (Alliance, Horde or Blackwater) and status.
 - **Write file (reload UI)** makes the game write the data to disk at once.
+- When you open a mailbox it records your auction mails (sold, expired,
+  cancelled, outbid, won) so the app knows your real sales.
 
 ## Target client
 
@@ -100,7 +102,7 @@ AuctionForeverScannerDB = {
             ["finishedAt"] = 1767225671,
             ["auctionCount"] = 48213,
             ["missingInfoCount"] = 0,
-            ["addonVersion"] = "1.1.0",
+            ["addonVersion"] = "1.2.0",
             ["auctions"] = { "row", "row", ... }, -- only complete scans; dropped on old scans
             ["rowsDropped"] = true,           -- set when the rows were trimmed
         },
@@ -128,6 +130,36 @@ Each auction row is one string with 12 fields separated by `;`:
 Only the 10 newest complete scans keep their rows; older ones keep the summary
 (up to 100 scans). Both limits are in `settings`.
 
+## Mailbox results (real sales)
+
+When the mailbox is open, the addon records every auction house mail once in
+`mailResults` (newest first, up to 5000). It only reads the mails: it never
+opens, takes or deletes them, so they stay unread. The chat window says how
+many new results were recorded.
+
+| Field | Meaning |
+|-------|---------|
+| mailKey | Stable de-duplication key, unique per realm + character. A mail keeps its key as long as the file is kept |
+| outcome | `sold`, `expired`, `cancelled`, `outbid` or `won` |
+| receivedAt | Unix time the mail arrived, estimated from its days left (auction mails last 30 days); accurate to seconds |
+| recordedAt | Unix time the addon first saw it |
+| region, realm, character, playerFaction | Who received it |
+| house | `Blackwater` when the sender is a neutral auction house, else the character's faction |
+| sender, subject | Mail sender and subject as shown in game |
+| itemName, itemID, itemLink | Item; `itemID` is nil when the game had no link or cached item |
+| quantity | Stack size (may be nil) |
+| money | Copper in the mail. Sold: price + deposit - cut. Outbid: your bid back |
+| attachments | Number of attached items (expired, cancelled, won) |
+| bid, buyout, deposit, cut, otherPlayer | Only for `sold` and `won` (from the invoice). Copper, whole stack. `otherPlayer` is the buyer (sold) or seller (won) |
+
+A sale's gross price is `buyout` (or `bid` when the buyout is 0) and its net
+gold is `money - deposit`. Pending sales ("Sale pending", money not yet
+delivered) are skipped; the final "Auction successful" mail is recorded.
+
+Keep the file in place after importing: the addon de-duplicates mails against
+the records it holds, so deleting the file would record mails still in the
+mailbox again under new keys.
+
 ## Reading the file from Python
 
 `addon/reader/scan_reader.py` has no dependencies and can be copied into the
@@ -142,6 +174,7 @@ for path in find_saved_variables(r"C:\Program Files (x86)\World of Warcraft"):
             print(scan.id, scan.house, len(scan.auctions))
 ```
 
+`load_mail_results(path)` returns the mailbox results the same way.
 `python addon/reader/scan_reader.py <file>` prints a summary of a file.
 
 ## Tests

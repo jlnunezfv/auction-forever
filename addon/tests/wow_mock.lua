@@ -107,6 +107,22 @@ C_AuctionHouse = {
     GetReplicateItemTimeLeft = function() return 2 end,
 }
 
+-- Mailbox: Mock.mails = { {sender=, subject=, money=, daysLeft=, itemCount=,
+-- firstItemQuantity=, firstItemLink=, invoice={type, item, player, bid, buyout,
+-- deposit, cut, count}} }
+Mock.mails = {}
+function GetInboxNumItems() return #Mock.mails, #Mock.mails end
+function GetInboxHeaderInfo(i)
+    local m = Mock.mails[i]
+    return nil, nil, m.sender, m.subject, m.money or 0, 0, m.daysLeft or 30, m.itemCount,
+        false, false, true, false, false, m.firstItemQuantity, m.firstItemLink
+end
+function GetInboxInvoiceInfo(i)
+    local inv = Mock.mails[i].invoice
+    if not inv then return nil end
+    return inv.type, inv.item, inv.player, inv.bid, inv.buyout, inv.deposit, inv.cut, 0, 0, 0, inv.count
+end
+
 -- Test helpers --------------------------------------------------------------
 
 function Mock.FireEvent(event, ...)
