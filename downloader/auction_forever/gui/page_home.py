@@ -1,0 +1,152 @@
+"""Home: what happened since the last time, at a glance."""
+
+from __future__ import annotations
+
+import time
+
+from PySide6.QtWidgets import QGridLayout, QPushButton, QVBoxLayout, QWidget
+
+from .. import fmt
+from ..market import today_start
+from .page import Page
+from .widgets import Card, Col, DataTable, card_row, label
+
+
+def _box(title: str, widget, button: QPushButton | None = None) -> QWidget:
+    w = QWidget()
+    layout = QVBoxLayout(w)
+    layout.setContentsMargins(0, 0, 0, 0)
+    head = label(title)
+    head.setStyleSheet("font-weight: 600; font-size: 11pt;")
+    layout.addWidget(head)
+    layout.addWidget(widget, 1)
+    if button is not None:
+        layout.addWidget(button)
+    return w
+
+
+class HomePage(Page):
+    key = "home"
+    title = "Home"
+
+    def __init__(self, shared, parent=None):
+        super().__init__(shared, parent)
+        self.notice = label(wrap=True, name="Notice")
+        self.add(self.notice)
+        self.cards = {
+            "data": Card("Latest data", "Time of the newest auction house data downloaded"),
+            "next": Card("Next download", "Downloads run every few minutes (Settings)"),
+            "auctions": Card("Auctions listed", "Latest scan of every house"),
+            "value": Card("Money on the auction house", "Unit price x units of every auction"),
+            "sold": Card("Sold today (estimated)", "Units bought since midnight in the chosen"
+                         " faction or house"),
+        }
+        self.add(card_row(list(self.cards.values())))
+        grid = QGridLayout()
+        grid.setSpacing(14)
+        self.factions = DataTable("home_factions", [
+            Col("faction", "Faction"), Col("houses", "Houses", "num"),
+            Col("auctions", "Auctions", "num"), Col("items", "Items", "num"),
+            Col("value", "Total value", "money", width=150),
+            Col("sold", "Sold today", "num"), Col("sold_value", "Sold today (money)", "money",
+                                                  width=150),
+        ], self.prefs)
+        self.alerts = DataTable("home_alerts", [
+            Col("name", "Item", width=200), Col("price", "Lowest now", "money", width=130),
+            Col("reason", "Why", width=220), Col("time", "Download", "time"),
+        ], self.prefs)
+        self.alerts.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
+        self.sellers = DataTable("home_sellers", [
+            Col("name", "Item", width=200), Col("velocity_per_hour", "Sales / hour", "rate"),
+            Col("p50", "Median sale", "money", width=120),
+            Col("min_price_now", "Lowest now", "money", width=120),
+            Col("grade", "Confidence"),
+        ], self.prefs)
+        self.sellers.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
+        self.deals = DataTable("home_deals", [
+            Col("name", "Item", width=200), Col("min_price_now", "Buy now", "money", width=120),
+            Col("price_vs_normal", "vs usual", "signed"),
+            Col("max_price", "Resell up to", "money", width=120),
+        ], self.prefs)
+        self.deals.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
+        more_deals = QPushButton("All opportunities")
+        more_deals.clicked.connect(lambda: shared.go("opportunities"))
+        watch = QPushButton("Watchlist")
+        watch.clicked.connect(lambda: shared.go("watchlist"))
+        grid.addWidget(_box("By faction (latest scan of every house)", self.factions), 0, 0)
+        grid.addWidget(_box("Price alerts of your watchlist", self.alerts, watch), 0, 1)
+        grid.addWidget(_box("Best sellers (sales x price)", self.sellers), 1, 0)
+        grid.addWidget(_box("Opportunities: cheap now, sells well", self.deals, more_deals), 1, 1)
+        grid.setRowStretch(0, 1)
+        grid.setRowStretch(1, 2)
+        holder = QWidget()
+        holder.setLayout(grid)
+        self.add(holder, 1)
+        shared.alerts_changed.connect(self._fill_alerts)
+
+    @staticmethod
+    def _named(rows: list[dict]) -> list[dict]:
+        for r in rows:
+            name = r.get("name") or r.get("wowhead_name") or f"Item {r['item_id']}"
+            r["name"] = f"{name} {r['suffix']}" if r.get("suffix") else name
+        return rows
+
+    def refresh(self) -> None:
+        data = self.data
+        ctx = self.shared.ctx
+        data_time, auctions, value = data.latest_totals()
+        usage = data.api_usage()
+        if data_time:
+            ago = fmt.duration(max(0, time.time() - data_time))
+            self.cards["data"].set(fmt.time_text(data_time)[-5:], f"{ago} ago,"
+                                   f" {fmt.time_text(data_time)[:10]}")
+        else:
+            self.cards["data"].set("–", "no download yet")
+        interval = self.shared.actions.get("interval", lambda: 15)()
+        if usage.last_run_at:
+            nxt = usage.last_run_at + interval * 60
+            self.cards["next"].set(fmt.time_text(nxt)[-5:],
+                                   f"every {interval} min  ·  Ctrl+D downloads now")
+        else:
+            self.cards["next"].set("soon", f"every {interval} min")
+        self.cards["auctions"].set(fmt.num(auctions), "all houses")
+        self.cards["value"].set(fmt.format_money(value).split(" ")[0] if value else "–",
+                                fmt.format_money(value))
+        sales = {r["faction"]: r for r in data.sales_since(today_start())}
+        sold, money = data.sold_since(ctx, today_start())
+        self.cards["sold"].set(fmt.num(sold), f"{fmt.format_money(money)}"
+                               f"  ·  {self.shared.context_text()}")
+        rows = []
+        for faction, _t, n_houses, f_auctions, items, f_value in data.faction_totals():
+            s = sales.get(faction, {})
+            rows.append({"faction": faction.capitalize(), "houses": n_houses,
+                         "auctions": f_auctions, "items": items, "value": f_value,
+                         "sold": s.get("sold"), "sold_value": s.get("sold_value")})
+        self.factions.set_rows(rows)
+        self.sellers.set_rows(self._named(data.top_sellers(ctx, 10)))
+        self.deals.set_rows(self._named(data.opportunities(
+            ctx, self.prefs["opportunity_discount"], limit=10)))
+        self._fill_alerts()
+        self._fill_notice()
+
+    def _fill_alerts(self) -> None:
+        self.alerts.set_rows([{"item_id": a.item_id, "suffix": a.suffix, "name": a.name,
+                               "price": a.price, "reason": a.reason, "time": a.data_time}
+                              for a in self.shared.alerts])
+
+    def _fill_notice(self) -> None:
+        parts = []
+        problems = self.shared.actions.get("problems", lambda: [])()
+        if problems:
+            parts.append("Settings problem: " + " ".join(problems) + " Open Settings to fix it.")
+        _known, change = self.data.house_status()
+        if change and change.get("at", 0) > time.time() - 7 * 86400:
+            if change.get("new"):
+                parts.append("New auction houses: " + "; ".join(change["new"]))
+            if change.get("missing"):
+                parts.append("No longer listed: " + "; ".join(change["missing"]))
+        if not self.data.latest_totals()[0] and not problems:
+            parts.append("No data yet. The first download starts by itself; it can take a"
+                         " few minutes.")
+        self.notice.setText("  ·  ".join(parts))
+        self.notice.setVisible(bool(parts))

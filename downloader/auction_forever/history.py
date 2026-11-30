@@ -360,6 +360,19 @@ CREATE TABLE IF NOT EXISTS item_kpis (
     PRIMARY KEY (region, scope, item_id, suffix)
 ) WITHOUT ROWID;
 
+-- Items you follow in the window (Watchlist), with optional price alerts:
+-- a tray notice when the lowest price listed is at or below alert_price, or
+-- at least alert_below_normal (0.2 = 20 %) under its usual lowest price.
+CREATE TABLE IF NOT EXISTS watchlist (
+    item_id            INTEGER NOT NULL,
+    suffix             TEXT    NOT NULL DEFAULT '',
+    added_at           INTEGER NOT NULL,
+    alert_price        INTEGER,
+    alert_below_normal REAL,
+    last_alert         INTEGER,   -- data time of the last notice (one per download)
+    PRIMARY KEY (item_id, suffix)
+);
+
 -- Battle.net API requests made by this app, per minute (UTC unix time).
 CREATE TABLE IF NOT EXISTS api_requests (
     minute INTEGER PRIMARY KEY,

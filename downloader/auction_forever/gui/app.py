@@ -1,0 +1,268 @@
+"""Starts the window and the tray icon, and connects them to the downloader."""
+
+from __future__ import annotations
+
+import logging
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
+
+from .. import fmt
+from ..config import save_config
+from ..downloader import Downloader
+from ..prefs import Prefs
+from ..scheduler import Scheduler
+from .core import Shared
+from .main_window import MainWindow
+from .theme import apply_theme, is_dark
+
+log = logging.getLogger("auction_forever")
+
+
+def make_icon() -> QIcon:
+    """A gold coin, drawn (no image file needed)."""
+    icon = QIcon()
+    for size in (16, 32, 64, 256):
+        pix = QPixmap(size, size)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.Antialiasing)
+        s = size / 64
+        p.setPen(QPen(QColor(120, 80, 0), 4 * s))
+        p.setBrush(QColor(212, 160, 23))
+        p.drawEllipse(QRectF(4 * s, 4 * s, 56 * s, 56 * s))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(120, 80, 0))
+        p.drawRect(QRectF(27 * s, 16 * s, 10 * s, 32 * s))
+        p.drawEllipse(QPointF(32 * s, 16 * s), 5 * s, 3 * s)
+        p.end()
+        icon.addPixmap(pix)
+    return icon
+
+
+def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
+    """The window plus a tray icon. Closing the window keeps the app in the tray."""
+    app = QApplication.instance() or QApplication(sys.argv)
+    app.setApplicationName("Auction Forever")
+    app.setQuitOnLastWindowClosed(False)
+    icon = make_icon()
+    app.setWindowIcon(icon)
+
+    state = {}
+    state["cfg"], state["problems"] = load_valid_config(cfg_file)
+    cfg = state["cfg"]
+    scheduler = Scheduler(lambda c=cfg: Downloader(c, base_dir=base), cfg.interval_minutes)
+    data_dir = cfg.data_path(base)
+    db_path = data_dir / "history.db"
+    prefs = Prefs(base / "prefs.json")
+    apply_theme(app, prefs["theme"])
+
+    tray_ok = QSystemTrayIcon.isSystemTrayAvailable()
+    shared = Shared(db_path, prefs, region=cfg.region)
+    shared.wowhead_seconds = cfg.wowhead_seconds
+    window: MainWindow | None = None
+    tray = QSystemTrayIcon(icon) if tray_ok else None
+
+    def status(text: str) -> None:
+        shared.status.emit(text)
+
+    def open_data_folder():
+        data_dir.mkdir(parents=True, exist_ok=True)
+        open_path(data_dir)
+
+    def apply_config(new_cfg) -> None:
+        state["cfg"] = new_cfg
+        state["problems"] = []
+        scheduler.reload(lambda c=new_cfg: Downloader(c, base_dir=base),
+                         new_cfg.interval_minutes)
+        shared.wowhead_seconds = new_cfg.wowhead_seconds
+        shared.data.region = new_cfg.region
+        scheduler.start()
+
+    def reload_settings():
+        new_cfg, new_problems = load_valid_config(cfg_file)
+        if new_problems:
+            state["problems"] = new_problems
+            status("Settings problem: " + " ".join(new_problems))
+            return
+        apply_config(new_cfg)
+        status("Settings reloaded.")
+
+    def save_settings(new_cfg) -> str:
+        try:
+            save_config(new_cfg, cfg_file)
+        except OSError as exc:
+            return str(exc)
+        if new_cfg.data_path(base) != data_dir:
+            QMessageBox.information(window, "Data folder",
+                                    "The new data folder is used after you restart the app.")
+        apply_config(new_cfg)
+        status("Settings saved.")
+        return ""
+
+    def clear_database():
+        status("Clearing the database (waits for a running download to finish)...")
+
+        def work():
+            scheduler.clear_history(db_path)
+            return "Database cleared. The next download starts a new history."
+
+        shared.background(work, lambda text: (status(text), shared.data_changed.emit()),
+                          "Clearing the database")
+
+    def unify_database():
+        status("Unify by faction: checking the stored downloads (waits for a running"
+               " download to finish)...")
+
+        def find():
+            if not db_path.exists():
+                return 0, []
+            return scheduler.count_scans(db_path), scheduler.find_duplicates(db_path)
+
+        def ask(result):
+            scans, duplicates = result
+            if not scans:
+                status("Unify by faction: there are no downloads stored yet.")
+                QMessageBox.information(window, "Unify by faction",
+                                        "There are no downloads stored yet.")
+                return
+            text = (f"Combine the {scans:,} stored download(s) by faction?\n\n"
+                    "For every hour, the latest scan of each house is taken and all houses of"
+                    " the same faction are added up. New downloads are combined automatically."
+                    "\n\nIt also checks every stored auction again for cancellations and"
+                    " recalculates the selling statistics of every item. With a big database"
+                    " this can take a few minutes.")
+            if duplicates:
+                text += (f"\n\nIt will also delete {len(duplicates):,} duplicate scan(s): newer"
+                         " copies identical to the previous scan of the same house.")
+            if QMessageBox.question(window, "Unify by faction", text,
+                                    QMessageBox.Yes | QMessageBox.No,
+                                    QMessageBox.No) != QMessageBox.Yes:
+                status("Unify by faction cancelled.")
+                return
+            status("Unify by faction: combining the stored downloads...")
+
+            def work():
+                deleted, written, updated, rows = scheduler.unify_factions(
+                    db_path, duplicates, status=lambda t: shared.post(lambda: status(t)))
+                return (f"Unify by faction: done, {written:,} faction-hours combined,"
+                        f" {updated:,} auction result(s) updated, statistics for {rows:,}"
+                        f" market(s)" + (f", {deleted:,} duplicate scan(s) removed."
+                                         if deleted else "."))
+
+            shared.background(work, lambda t: (status(t), shared.data_changed.emit()),
+                              "Unify by faction")
+
+        shared.background(find, ask, "Unify by faction")
+
+    def set_theme(mode: str) -> None:
+        prefs["theme"] = mode
+        apply_theme(app, mode)
+        if window is not None:
+            window.data_changed()
+
+    def toggle_theme() -> None:
+        set_theme("light" if is_dark(prefs["theme"]) else "dark")
+
+    def quit_app():
+        scheduler.stop()
+        if shared.crawler is not None:
+            shared.crawler.stop()
+        if window is not None:
+            prefs["window"] = bytes(window.saveGeometry().toBase64()).decode()
+        if tray is not None:
+            tray.hide()
+        app.quit()
+
+    def show_window():
+        window.showNormal()
+        window.raise_()
+        window.activateWindow()
+
+    shared.actions.update({
+        "download": scheduler.run_now,
+        "progress": scheduler.progress_snapshot,
+        "interval": lambda: state["cfg"].interval_minutes,
+        "problems": lambda: state["problems"],
+        "config": lambda: state["cfg"],
+        "save_config": save_settings,
+        "reload": reload_settings,
+        "edit_config": lambda: open_path(cfg_file),
+        "data_folder": open_data_folder,
+        "open_log": lambda: open_path(base / "auction_forever.log"),
+        "clear_db": clear_database,
+        "unify": unify_database,
+        "theme": set_theme,
+        "toggle_theme": toggle_theme,
+        "quit": quit_app,
+        "hide_on_close": lambda: tray is not None,
+    })
+    window = MainWindow(shared)
+
+    def after_download(text: str) -> None:
+        status(text)
+        if tray is not None:
+            tray.setToolTip(f"Auction Forever\n{text}"[:120])
+        shared.data_changed.emit()
+        alerts = shared.check_alerts()
+        if alerts and tray is not None:
+            lines = [f"{a.name}: {fmt.format_money(a.price)} ({a.reason})" for a in alerts[:5]]
+            more = f"\n... and {len(alerts) - 5} more" if len(alerts) > 5 else ""
+            tray.showMessage("Auction Forever: price alert", "\n".join(lines) + more,
+                             QSystemTrayIcon.Information, 15000)
+
+    # called from the download thread
+    scheduler.on_status = lambda text: shared.post(lambda: after_download(text))
+
+    if tray is not None:
+        menu = QMenu()
+        menu.addAction("Open window", show_window)
+        menu.addAction("Download now", scheduler.run_now)
+        menu.addAction("Open data folder", open_data_folder)
+        menu.addSeparator()
+        menu.addAction("Quit", quit_app)
+        tray.setContextMenu(menu)
+        tray.setToolTip("Auction Forever")
+        tray.activated.connect(lambda reason: show_window() if reason in (
+            QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None)
+        tray.messageClicked.connect(lambda: (show_window(), window.go("watchlist")))
+        tray.show()
+    else:
+        app.setQuitOnLastWindowClosed(True)
+        app.aboutToQuit.connect(scheduler.stop)
+
+    def backfill():
+        """Complete what scans saved by older versions miss (in the background)."""
+        from ..history import HistoryDB
+
+        if not db_path.exists():
+            return 0
+        with scheduler.run_lock:
+            db = HistoryDB(db_path)
+            try:
+                fixed = db.backfill_totals()
+                if db.needs_unify():
+                    shared.post(lambda: status("Combining the stored downloads by faction"
+                                               " (first start of this version)..."))
+                    fixed += db.unify_factions()
+                if db.needs_kpis():
+                    shared.post(lambda: status("Computing the selling statistics of every"
+                                               " item (first start of this version)..."))
+                    fixed += db.compute_kpis()
+            finally:
+                db.close()
+        return fixed
+
+    shared.background(backfill, lambda fixed: fixed and shared.data_changed.emit(),
+                      "Preparing the database")
+    window.show()
+    if state["problems"]:
+        status("Settings problem: " + " ".join(state["problems"]))
+        window.go("settings")
+    else:
+        status("Starting the downloads...")
+        scheduler.start()
+    return app.exec()

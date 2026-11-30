@@ -1,0 +1,113 @@
+"""What every page shares: the data, the preferences, the context
+(faction / house) and the actions of the app (download, settings...)."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from pathlib import Path
+from typing import Callable
+
+from PySide6.QtCore import QObject, Signal
+
+from ..market import Alert, Context, MarketData, WatchlistStore
+from ..prefs import Prefs
+
+log = logging.getLogger(__name__)
+
+
+class Shared(QObject):
+    context_changed = Signal()   # faction or house changed
+    data_changed = Signal()      # a download saved new data, names were found...
+    status = Signal(str)         # text for the status bar
+    alerts_changed = Signal()
+    _call = Signal(object)
+
+    def __init__(self, db_path: Path, prefs: Prefs, actions: dict[str, Callable] | None = None,
+                 region: str = "eu"):
+        super().__init__()
+        self.data = MarketData(Path(db_path), region)
+        self.prefs = prefs
+        self.actions = actions or {}
+        self.data.name_source = prefs["names"]
+        self.ctx = Context(prefs["faction"], int(prefs["house"] or 0))
+        self.store = WatchlistStore(self.data.db_path)
+        self.alerts: list[Alert] = []
+        self.wowhead_seconds: float = 15
+        self.crawler = None
+        self.window = None  # the main window, for moving between pages
+        self._call.connect(lambda fn: fn())
+
+    # -- threads -----------------------------------------------------------
+    def post(self, fn: Callable[[], None]) -> None:
+        """Run fn on the window's thread (safe to call from any thread)."""
+        self._call.emit(fn)
+
+    def background(self, work: Callable, done: Callable | None = None,
+                   name: str = "work") -> None:
+        """Run work() in a thread, then done(result) on the window's thread."""
+        def run():
+            try:
+                result = work()
+            except Exception as exc:  # shown, not raised: the window must go on
+                log.exception("%s failed", name)
+                message = f"{name} failed: {exc}"
+                self.post(lambda: self.status.emit(message))
+                return
+            if done is not None:
+                self.post(lambda: done(result))
+
+        threading.Thread(target=run, name=name, daemon=True).start()
+
+    def action(self, name: str, *args) -> None:
+        fn = self.actions.get(name)
+        if fn is not None:
+            fn(*args)
+
+    # -- context -----------------------------------------------------------
+    def set_context(self, faction: str, house_id: int = 0) -> None:
+        if (faction, house_id) == (self.ctx.faction, self.ctx.house_id):
+            return
+        self.ctx = Context(faction, house_id)
+        self.prefs["faction"] = faction
+        self.prefs["house"] = house_id
+        self.context_changed.emit()
+
+    def context_text(self) -> str:
+        if self.ctx.house_id:
+            house = next((h for h in self.data.houses() if h["house_id"] == self.ctx.house_id),
+                         None)
+            return house["name"] if house else f"House {self.ctx.house_id}"
+        return {"all": "all factions"}.get(self.ctx.faction,
+                                           f"all {self.ctx.faction} houses")
+
+    def set_names(self, source: str) -> None:
+        if source == self.data.name_source:
+            return
+        self.data.name_source = source
+        self.prefs["names"] = source
+        self.data_changed.emit()
+
+    # -- navigation --------------------------------------------------------
+    def open_item(self, item_id: int, suffix: str | None = None, tab: str | None = None) -> None:
+        if self.window is not None:
+            self.window.show_item(item_id, suffix, tab)
+
+    def go(self, page: str) -> None:
+        if self.window is not None:
+            self.window.go(page)
+
+    # -- alerts ------------------------------------------------------------
+    def check_alerts(self) -> list[Alert]:
+        """New price alerts of the watchlist (once per download)."""
+        try:
+            new = self.data.check_alerts(self.ctx)
+            if new:
+                self.store.alerted(new)
+        except Exception:
+            log.exception("Checking the price alerts failed")
+            return []
+        if new:
+            self.alerts = (new + self.alerts)[:50]
+            self.alerts_changed.emit()
+        return new

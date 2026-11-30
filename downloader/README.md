@@ -1,9 +1,11 @@
 # Auction Forever downloader
 
-A small app that sits in the Windows system tray (next to the clock) and
-downloads the WoW: Forever auction houses every 15 minutes. You choose which
-kinds of servers (PvE, PvP, RP, RP-PvP) and which factions (Alliance, Horde,
-neutral/Blackwater) to download.
+A Windows app that downloads the WoW: Forever auction houses every 15
+minutes, keeps their price and sales history, and helps you buy and sell:
+item sheets with charts, a posting assistant, opportunities, a watchlist with
+price alerts. It keeps running in the system tray (next to the clock). You
+choose which kinds of servers (PvE, PvP, RP, RP-PvP) and which factions
+(Alliance, Horde, neutral/Blackwater) to download.
 
 ## Where the data comes from
 
@@ -53,11 +55,10 @@ python run.py
 
 ## 3. First start
 
-1. Double-click `AuctionForever.exe`. It opens the Auction Forever window,
-   creates `config.json` next to itself and opens it in Notepad.
-2. Paste your `client_id` and `client_secret`, pick your `region`
-   (`eu`, `us`, `kr` or `tw`) and save.
-3. Click **Reload settings** in the window. The first download starts.
+1. Double-click `AuctionForever.exe`. It opens the Auction Forever window
+   on the **Settings** page (and creates `config.json` next to itself).
+2. Paste your Client ID and Client secret, pick your region (`eu`, `us`,
+   `kr` or `tw`) and click **Save settings**. The first download starts.
 
 Closing the window does not stop the app: it keeps running as a gold coin
 icon in the tray (next to the clock). Double-click the coin to open the
@@ -67,129 +68,184 @@ the .exe there.
 
 ## The window
 
-![Dashboard](docs/dashboard.png)
+![Home](docs/home.png)
 
-- **Top left:** Battle.net API requests made in the last download, the last
-  hour and the last 24 hours (see "API limits" below).
-- **Top:** when the data was last refreshed, how many auctions and their total
-  value, the result of the last download, and buttons (Download now, Refresh
-  view, Open data folder, Edit settings, Reload settings, Clear database).
-- **Items...** opens a second window with one row per item: item ID, name,
-  number of auctions, total quantity, total money and lowest unit price,
-  either for the selected scan or added up over the latest scan of every
-  house. Filter by item ID or name; click a header to sort.
+One window with a **sidebar** on the left (Home, Market, Opportunities,
+Watchlist, Auctions, Downloads, Tools, Settings) and a **bar at the top**
+that every page follows:
 
-  ![Items window](docs/items-window.png)
-- **Selling statistics** (columns after "Lowest unit price" in the Items
-  window), as defined in section 11 of
-  [docs/price-analysis.md](../docs/price-analysis.md). After every download
-  that saved new data (never after a download skipped because nothing had
-  changed), Auction Forever analyses the last 14 days of every **market**:
-  an item and its suffix ("of the Bear" gear is its own market), per faction
-  (all its houses together, the official key), per house and for the whole
-  region. Cancellations are left out (see **Result** below). The Items window
-  shows the statistics of what it lists (the selected faction or house scan,
-  one faction, or all houses); tick **Split by modifier** to see each suffix:
+- **Faction and house:** what the pages show: all factions, one faction (all
+  its houses added up) or one auction house. The choice is remembered.
+- **Search:** type part of an item name (Blizzard's or Wowhead's) or an item
+  ID and pick the item to open its sheet (Ctrl+F).
+- **Blizzard names / Wowhead names:** which item names the lists show
+  (Wowhead's where known, else Blizzard's).
+- **Download now** (Ctrl+D).
 
-  | Column | Field in `item_kpis` | Meaning |
-  | --- | --- | --- |
-  | Max price | `max_price` | the most to ask and still sell within 8 h: lowest of the P90 sale price, the queue of cheaper listings and the price curve |
-  | Min price | `floor_price` | P25 of genuine sales: below it you sell cheaper than 3 of 4 buyers paid |
-  | Sells in 8 h / 24 h | `sell_prob_8h` / `sell_prob_24h` | chance a listed unit sells in that time |
-  | Confidence | `grade` | A reliable, B approximate, C little data (sample size, history, unknown results) |
-  | Sales / hour | `velocity_per_hour` | genuine units sold per hour |
-  | Days of stock | `days_of_supply` | units listed now / sales per day |
-  | Units below max | `units_below_max` | units listed now below the max price (they sell before yours) |
-  | Lowest now, Now vs usual | `min_price_now`, `price_vs_normal` | lowest price now, and against its usual lowest price (-20 % = cheaper than usual) |
-  | Sale P25-P90 | `p25`..`p90` | prices really paid |
-  | Cancelled | `cancel_share` | share of the units stored as sold that were really cancellations |
-  | Trend 3d/14d | `trend_3d_vs_14d` | 3-day P50 against the 14-day P50 (▲ ▼ beyond 15 %) |
-  | Best hours | `best_hours_utc` | the 3 hours of the day with most sales, in your local time (needs 7 days) |
-  | Time to sell | `median_hours_to_sell` | median time from listing to sale |
-  | Sample | `ended_auctions` | ended auctions analysed |
+The **status bar** at the bottom shows the last message of the downloader,
+the time of the latest data and of the next download, the API requests of
+the last hour and, while it runs, how many Wowhead names were found.
 
-  The table also keeps the supporting values of the document (`str_low`,
-  `str_high`, `curve_max`, `queue_max`, ...). Speed: the cancellation checks
-  are done once per auction when it disappears, and ended auctions and scans
-  are added once, incrementally, to small per day summaries (`kpi_daily`,
-  `kpi_hours`, `kpi_to_sell`, `kpi_listed`; prices in 1 % steps keeping the
-  exact average price of each step). The statistics are computed from those,
-  so the time does not grow with the number of auctions. The first start of
-  this version checks the auctions stored before it and builds the
-  summaries once, in the background (a few minutes with millions of
-  auctions).
+Colours mean the same everywhere: **green** = sells soon / alert reached /
+new, **orange** = the auction you opened, a cancellation or a download in
+progress, **red** = a problem. **Theme** in Settings switches between
+light, dark or the same as Windows (Ctrl+L switches light / dark).
 
-  ![Selling statistics](docs/items-statistics.png)
-- **By faction:** a line at the top adds up all houses of the same faction
-  (all Alliance houses together, all Horde, all neutral) using the latest
-  scan of each: houses, auctions, items and total value. The scans table has
-  a **Faction** filter, and the Items window can show **One faction**: every
-  item added up over all houses of that faction (lowest price = the lowest of
-  any of its houses). These totals are computed after every download
-  (`latest_faction_totals`, and `latest_item_totals` / `latest_variant_totals`
-  per faction). For history by faction use the `v_faction_*` views below. The
-  exported `<region>_prices.json` and `AuctionForeverData.lua` also contain a
-  `factions` section with the same combined prices for the addon.
-- **Download status...** opens a live view of the running download (or the
-  last one when none is running), refreshed twice a second: elapsed time,
-  phase, houses done, parallel downloads, megabytes downloaded and speed,
-  auctions read and API requests used. One row per house shows its stage
-  (waiting, downloading auctions, downloading commodities, saving, saved, no
-  new data, empty, failed), when it started, elapsed time, download time,
-  megabytes and auctions, and the error if it failed. Houses being downloaded
-  are yellow, finished ones green, failed ones red.
+![Dark theme](docs/dark.png)
 
-  ![Download status window](docs/download-status.png)
-- **All downloads...** opens a window with every stored download (by faction
-  or by house, with the same columns as the main list). Double-click one to
-  open its auctions in a new window, with the same filters and details as
-  the main window. It also has the **Show** switch (see below), set to All.
+**Every table:** click a column title to sort (again to reverse);
+**right-click a column title** to choose the columns shown or to export;
+column widths and the columns you choose are remembered (in `prefs.json`,
+next to `config.json`). **Export to Excel / CSV** (also Ctrl+E) saves the
+rows and columns as shown: an Excel workbook (`.xlsx`) or a CSV file; money
+is written in gold as a number, so Excel can add it up. Right-click a row for
+its actions (open the item sheet, order book, follow).
 
-  ![All downloads](docs/all-downloads.png)
-- **Unify by faction...** combines all downloads already stored by faction:
-  for every hour, the latest scan of each house is taken and all houses of
-  the same faction are added up (all Alliance houses together, all Horde,
-  all neutral) into `faction_item_hourly` (per item: houses, lowest price,
-  average median, quantity, auctions, money) and `faction_hourly` (per
-  faction: houses, auctions, items, money). It asks for confirmation first.
-  It also removes duplicate scans (newer copies identical to the previous
-  scan of the same house; the older one is kept), which older versions could
-  store. It also checks every stored auction again for cancellations (the
-  **reposted** and **cancelled** results, with their reasoning) and
-  recalculates the selling statistics. New downloads get all of this
-  automatically, so the button is only needed for history saved by older
-  versions.
-- **Clear database...** deletes all price, auction and sales history after
-  asking twice. Item names and API request counts are kept (looking names up
-  again would cost thousands of requests, and the counts protect the hourly
-  limit). If a download is running, it waits for it to finish.
-- **Show: Latest download / Last X downloads / All:** the switch above the
-  downloads list. By default only the latest download is shown, and only the
-  downloads shown are read from `history.db` and kept in memory (the rest
-  stay on disk and are only read to update data or recalculate statistics).
-  Pick **Last** and type X (Enter) to see the X latest downloads, or **All**.
+### Home
 
-  ![Show switch](docs/show-switch.png)
-- **Downloads, by faction (the default view):** one row per faction per hour:
-  all houses of the faction combined (Alliance, Horde, neutral), each at its
-  latest scan of that hour. Shows the number of houses, auctions, items,
-  total value, new and disappeared auctions (each house compared with its
-  previous hour, added up) and the longest download time. Selecting a row
-  lists the auctions of all its houses together (with a House ID column);
-  New / Disappeared and the green highlight work the same way. Switch to
-  **By house** to see one row per house scan as before.
-- **Scans, by house:** one row per auction house per data refresh: time, house,
-  faction, number of auctions, number of different items, total value (gold,
-  silver, copper), new auctions and disappeared auctions compared with the
-  previous scan, and how long downloading that house took.
-- **Auctions of the selected scan:** choose **All listed**, **New** or
+What happened at a glance: time of the latest data and of the next
+download, auctions listed, money on the auction house, units sold today
+(estimated) in the chosen faction or house, the totals of each faction, the
+**price alerts** of your watchlist, the **best sellers** (sales per hour x
+price) and the best **opportunities**. Double-click an item to open its
+sheet. New or vanished auction houses and settings problems are shown at the
+top.
+
+### Market
+
+![Market](docs/market.png)
+
+Every item listed now in the chosen faction or house (or all of them), with
+its totals (auctions, units, lowest price, total value) and its **selling
+statistics**. **One row per modifier** gives each suffix ("of the Bear") its
+own row. Double-click an item to open its sheet.
+
+**Selling statistics**, as defined in section 11 of
+[docs/price-analysis.md](../docs/price-analysis.md): after every download
+that saved new data (never after a download skipped because nothing had
+changed), Auction Forever analyses the last 14 days of every **market**: an
+item and its suffix ("of the Bear" gear is its own market), per faction (all
+its houses together, the official key), per house and for the whole region.
+Cancellations are left out (see **Result** below). The pages show the
+statistics of the faction or house chosen at the top (the whole region for
+"All factions"):
+
+| Column | Field in `item_kpis` | Meaning |
+| --- | --- | --- |
+| Max price | `max_price` | the most to ask and still sell within 8 h: lowest of the P90 sale price, the queue of cheaper listings and the price curve |
+| Min price | `floor_price` | P25 of genuine sales: below it you sell cheaper than 3 of 4 buyers paid |
+| Sells in 8 h / 24 h | `sell_prob_8h` / `sell_prob_24h` | chance a listed unit sells in that time |
+| Confidence | `grade` | A reliable, B approximate, C little data (sample size, history, unknown results) |
+| Sales / hour | `velocity_per_hour` | genuine units sold per hour |
+| Days of stock | `days_of_supply` | units listed now / sales per day |
+| Units below max | `units_below_max` | units listed now below the max price (they sell before yours) |
+| Lowest now, Now vs usual | `min_price_now`, `price_vs_normal` | lowest price now, and against its usual lowest price (-20 % = cheaper than usual) |
+| Sale P25-P90 | `p25`..`p90` | prices really paid |
+| Cancelled | `cancel_share` | share of the units stored as sold that were really cancellations |
+| Trend 3d/14d | `trend_3d_vs_14d` | 3-day P50 against the 14-day P50 (▲ ▼ beyond 15 %) |
+| Best hours | `best_hours_utc` | the 3 hours of the day with most sales, in your local time (needs 7 days) |
+| Time to sell | `median_hours_to_sell` | median time from listing to sale |
+| Sample | `ended_auctions` | ended auctions analysed |
+
+The table also keeps the supporting values of the document (`str_low`,
+`str_high`, `curve_max`, `queue_max`, ...). Speed: the cancellation checks
+are done once per auction when it disappears, and ended auctions and scans
+are added once, incrementally, to small per day summaries (`kpi_daily`,
+`kpi_hours`, `kpi_to_sell`, `kpi_listed`; prices in 1 % steps keeping the
+exact average price of each step). The statistics are computed from those,
+so the time does not grow with the number of auctions.
+
+### Item sheet
+
+Opened from the search, or by double-clicking an item anywhere. **← Back**
+(Alt+Left) returns to the page you came from. At the top: the name (and the
+other name, Blizzard's or Wowhead's), the **modifier** (all modifiers
+together or one of them), **Follow** (adds it to the watchlist), **Alert...**
+and **Open on Wowhead**, and cards with the max price, min price, lowest
+price now (green when well below usual), sales per hour, chance to sell in
+8 hours and the trend. The tabs:
+
+- **Chart:** lowest and median listed price (lines) and the units sold
+  (bars), for the last 24 hours, 7, 30 or 90 days (daily values beyond 7
+  days). Hover to read the values.
+
+  ![Chart](docs/item-chart.png)
+- **Order book:** every auction of the item listed now in the chosen faction
+  or house, cheapest first. **Cheaper units** is how many units are listed at
+  a lower price (they sell before this one), **Units up to here** adds this
+  row. From the item's sales per hour, the page says how many units are
+  expected to be bought in the next 1, 2, 8 and 24 hours, and **Sells
+  within** / the green shading (darker = sooner) mark which rows those sales
+  reach, buyers taking the cheapest first ("part in 2 h": only part of the
+  row).
+
+  ![Order book](docs/item-book.png)
+- **Posting assistant:** type how many units you want to sell and within how
+  long (1, 2, 8, 24 or 48 hours). Buyers take the cheapest units first, so
+  your stack is bought once every cheaper unit has been bought, then yours;
+  with the item's sales per hour the assistant picks the **highest price**
+  (1 copper under an existing price level) at which that happens in time,
+  never above the max price. It shows the price per unit, the stack total,
+  the units ahead of you and the expected time, the same for every time
+  limit, and warns when the price is below the usual minimum or when more
+  units are listed than sell in that time.
+
+  ![Posting assistant](docs/item-assistant.png)
+- **Compare factions:** every selling statistic for Alliance, Horde, neutral
+  and the whole region side by side, with where it is cheapest to buy now,
+  where it sells best, and what buying in one and selling in another leaves
+  per unit (before the auction house cut).
+
+  ![Compare factions](docs/item-compare.png)
+- **All statistics:** every selling statistic with what it means.
+
+### Opportunities
+
+![Opportunities](docs/opportunities.png)
+
+Items listed now at least X % (20 % by default) below their usual lowest
+price that also sell: buy at the lowest price now and post again up to the
+max price. The best first: margin per unit x what sells in a day (at most
+the units listed below the max price). Tick the confidence grades to show
+(A and B by default).
+
+### Watchlist and price alerts
+
+![Watchlist](docs/watchlist.png)
+
+The items you follow (**Follow** in the item sheet, or right-click an item
+in any list), with their prices now in the chosen faction or house.
+**Alert...** sets a price ("lowest price at or below 12g") and / or a
+percentage below the usual price ("30 % below usual"). After every download
+the app checks the alerts in the faction or house chosen at the top; an
+alert reached shows on Home, as a number next to Watchlist in the sidebar
+and as a Windows notification (click it to open the watchlist). Each alert
+is shown once per download. Rows whose alert is reached are green. The
+watchlist is kept in `history.db` (table `watchlist`) and survives **Clear
+database**.
+
+### Auctions
+
+![Auctions](docs/auctions.png)
+
+- **Downloads list** (top): **By faction** (the default) is one row per
+  faction per hour: all houses of the faction combined, each at its latest
+  scan of that hour, with houses, auctions, items, total value, new and
+  disappeared auctions (each house compared with its previous hour, added
+  up) and the longest download time. **By house** is one row per house scan.
+  **Show: Latest download / Last X downloads / All:** by default only the
+  latest download is shown, and only the downloads shown are read from
+  `history.db` and kept in memory (the rest stay on disk and are only read
+  to update data or recalculate statistics).
+- **Auctions of the selected download:** choose **All listed**, **New** or
   **Disappeared**. Type one or more auction IDs or item IDs (separated by
   commas), or part of an item name (e.g. `silk` or `cloth linen`), and press
-  **Filter** or Enter. **Result** shows only the auctions with that result
-  (sold, reposted, cancelled, expired, unknown, or listed = still on the
-  auction house). New auctions are highlighted in green. A line above
-  the list says which earlier scan New and Disappeared are compared with.
-  **Result** shows how a disappeared auction most likely ended:
+  **Filter** or Enter. The result list shows only the auctions with that
+  result (sold, reposted, cancelled, expired, unknown, or listed = still on
+  the auction house). New auctions are green. A line above the list says
+  which earlier scan New and Disappeared are compared with. Lists show at
+  most 2,000 rows (sorted by the database); the counter says how many
+  matched. **Result** shows how a disappeared auction most likely ended:
 
   | Result | Meaning |
   | --- | --- |
@@ -204,61 +260,94 @@ the .exe there.
   saved with the auction (`outcome_reason`, and `cancel_signal` =
   `relist` / `undercut` / empty); the stored `outcome` stays `sold`, and
   `sales_hourly` is not cleaned for cancellations.
+- **Auction details** (right panel, shows the selected auction): the API
+  fields as last seen (item, quantity, unit price, time left), the item name
+  and quality, the house, what Auction Forever tracked (first and last seen,
+  scans it was listed in, time listed, starting quantity, partial sales,
+  whether it disappeared and the estimated result), the item's market in
+  that scan, its estimated sales in the hour the auction disappeared, the
+  item's selling statistics in that house, the raw auction exactly as
+  Blizzard sent it (read from the raw scan file while it is kept on disk,
+  `keep_snapshots_days`), and at the end **Why this result**: step by step,
+  how the result was decided. **Copy** copies it as text, **Item sheet**
+  opens the item, **Book at that time** (or double-click the auction) opens
+  the order book of the item in that house in the scan the auction was last
+  listed in, with the auction you opened in orange and the same green bands.
 
-  ![Auctions of one download](docs/download-auctions.png)
-- **Double-click an auction** to open a window with everything known about
-  it: the API fields as last seen (item, quantity, unit price, time left),
-  the item name and quality, the house, what Auction Forever tracked (first
-  and last seen, scans it was listed in, time listed, starting quantity,
-  partial sales, whether it disappeared and the estimated result), the item's
-  market in that scan (auctions, units, lowest and median price, and this
-  price compared with them), the item's estimated sales in the hour the
-  auction disappeared, and the raw auction exactly as Blizzard sent it (bid,
-  buyout, bonus lists, modifiers...), read from the raw scan file while it is
-  kept on disk (`keep_snapshots_days`), the item's selling statistics in
-  that house, and at the end **Why this result**: step by step, how the
-  result was decided (time left when last seen, time until the next scan,
-  partial purchases, and whether the price statistics count it as a genuine
-  sale or a cancellation). The reasoning is saved with the auction
-  (`outcome_reason`) when its result is set. **Copy all** copies it as text.
-  **Book** opens the order book of the item: every auction of the same item
-  (any modifier) in that house, in the scan the auction was last listed in
-  (up to the scan you opened it from), cheapest first. **Cheaper units** is
-  how many units are listed at a lower price (they sell before this one),
-  **Units up to here** adds this row. From the item's sales per hour in that
-  house (selling statistics), the window says how many units are expected
-  to be bought in the next 1, 2, 8 and 24 hours, and **Sells within** /
-  the green shading (darker = sooner) mark which rows those sales reach,
-  buyers taking the cheapest first ("part in 2 h": only part of the row).
-  The auction you opened is in orange.
+  ![Book at that time](docs/book-dialog.png)
 
-  **Name on Wowhead:** Wowhead has no API or item list to download (and
-  its `robots.txt` does not allow bulk downloads), so when you open an
-  auction the app asks Wowhead's WoW Forever section for the name of that
-  one item (`https://www.wowhead.com/forever/item=<id>`), only if it does not
-  have it yet, and keeps it in `wowhead_names`. **Open on Wowhead** opens the
-  item page in your browser.
+**Name on Wowhead:** Wowhead has no API or item list to download (and its
+`robots.txt` does not allow bulk downloads), so when you open an auction or
+an item sheet the app asks Wowhead's WoW Forever section for the name of that
+one item (`https://www.wowhead.com/forever/item=<id>`), only if it does not
+have it yet, and keeps it in `wowhead_names`.
 
-  **Get all Wowhead names: Start / Stop** (at the top of the window) asks
-  Wowhead for the names of all items in the background, one item every 15
-  seconds by default (about 240 per hour; `wowhead_seconds` in `config.json`,
-  at least 2): first the items without a Blizzard name,
-  then the rest, skipping the ones already looked up. Items Wowhead does not
-  know are saved with an empty name and not asked again. The line under the
-  buttons shows the progress and the time left. If Wowhead answers with an
-  error or asks to slow down (429), it pauses (1 minute, doubling up to 30
-  minutes, or as long as Wowhead asks); if Wowhead refuses the requests
-  (403), it stops. It continues where it left off after Stop or a restart
-  (press Start again). Wowhead offers no official way to download its data,
-  so use it at a gentle pace and at your own discretion.
+### Downloads
 
-  ![Book of an item](docs/book.png)
+![Downloads](docs/downloads.png)
 
-  ![Why this result](docs/auction-reasoning.png)
+A live view of the running download (or the last one when none is running),
+refreshed every second: state, houses done, megabytes downloaded and speed,
+auctions read and API requests used (last download, last hour, last 24
+hours). One row per house shows its stage (waiting, downloading auctions,
+downloading commodities, saving, saved, no new data, empty, failed), when it
+started, elapsed time, download time, megabytes and auctions, and the error
+if it failed. Houses being downloaded are orange, finished ones green, failed
+ones red. Below: the auction houses the API listed (new or vanished houses
+are reported) and how many item names are loaded.
 
-  ![Auction details window](docs/auction-details.png)
-- Click any column header to sort by it; click again to reverse. Lists show
-  at most 2,000 rows; the counter says how many matched.
+### Tools
+
+- **Get all Wowhead names: Start / Stop** asks Wowhead for the names of all
+  items in the background, one item every 15 seconds by default (about 240
+  per hour; **Seconds between requests** in Settings, at least 2): first the
+  items without a Blizzard name, then the rest, skipping the ones already
+  looked up. Items Wowhead does not know are saved with an empty name and
+  not asked again. The line under the button shows the progress and the time
+  left. If Wowhead answers with an error or asks to slow down (429), it
+  pauses (1 minute, doubling up to 30 minutes, or as long as Wowhead asks);
+  if Wowhead refuses the requests (403), it stops. It continues where it
+  left off after Stop or a restart (press Start again). Wowhead offers no
+  official way to download its data, so use it at a gentle pace and at your
+  own discretion.
+- **Unify by faction...** combines all downloads already stored by faction:
+  for every hour, the latest scan of each house is taken and all houses of
+  the same faction are added up into `faction_item_hourly` and
+  `faction_hourly`. It asks for confirmation first. It also removes duplicate
+  scans (newer copies identical to the previous scan of the same house),
+  checks every stored auction again for cancellations and recalculates the
+  selling statistics. New downloads get all of this automatically, so the
+  button is only needed for history saved by older versions.
+- **Open data folder**, **Open log**.
+- **Clear database...** deletes all price, auction and sales history after
+  asking twice. Item names, the watchlist and API request counts are kept.
+  If a download is running, it waits for it to finish.
+
+### Settings
+
+![Settings](docs/settings.png)
+
+Every setting of `config.json` as a form (hover a setting to see what it
+does), plus the theme and the item names. **Save settings** checks the
+values, writes `config.json` (see below) and applies them at once.
+**Open config.json** opens the file itself; after editing it by hand, click
+**Reload config.json**.
+
+### Keyboard shortcuts
+
+| Keys | Does |
+| --- | --- |
+| Ctrl+F | search an item |
+| Ctrl+1 ... Ctrl+8 | go to a page of the sidebar |
+| Alt+Left | back (from an item sheet) |
+| F5 | read the data again |
+| Ctrl+D | download now |
+| Ctrl+E | export the table of the page |
+| Ctrl+L | switch light / dark theme |
+| F1 | list of shortcuts |
+| Ctrl+Q | quit |
+
+### More about the data shown
 
 **New** and **Disappeared** come from comparing each scan of a house with the
 previous scan of the same house. Because Blizzard publishes new data about
@@ -277,20 +366,18 @@ The Battle.net API has no endpoint for bonus names, so the app has a built-in
 list of the known suffix bonus IDs (`auction_forever/suffixes.py`). Every
 auction stores its suffix, its bonus IDs and its other item fields
 (`modifiers`...) in `history.db`, so unknown bonus IDs are kept as numbers.
-The auction lists and the Items window have these name columns: **Item +
+The auction lists and the Market page have these name columns: **Item +
 modifier** ("Bandit Cloak of the Monkey"), **Item** ("Bandit Cloak"),
 **Wowhead name** (once looked up, see the auction details) and **Modifier**
 ("of the Monkey"); each one sorts on its own. **Item names: Blizzard /
-Wowhead** at the top of the window chooses which names the Item columns,
-the name filter and the Book use (Wowhead's where known, else Blizzard's).
-
-![Item and modifier columns](docs/item-modifier.png)
+Wowhead names** at the top of the window chooses which names the lists,
+the search and the name filters use (Wowhead's where known, else Blizzard's).
 
 Item names include the suffix,
 the name filter also matches the suffix (`cloak monkey`), the auction details
-window shows the suffix, bonus IDs and modifiers plus the market of that
-exact variant, and the Items window has **Split by modifier** to get one row
-per item and suffix. Variant totals are stored in `variant_snapshots` and
+show the suffix, bonus IDs and modifiers plus the market of that exact
+variant, and the Market page has **One row per modifier** to get one row per
+item and suffix. Variant totals are stored in `variant_snapshots` and
 `latest_variant_totals`. Auctions saved before this version get their suffix
 at the next download while they are still listed.
 
@@ -304,7 +391,7 @@ last time the auction was seen.
 
 ## Settings (`config.json`)
 
-Every time the app starts (and on **Reload settings**), it checks
+Every time the app starts (and on **Save settings** / **Reload config.json**), it checks
 `config.json` and writes it back complete: settings that are missing (for
 example ones added by a newer version) are added with their default value,
 and every setting is followed by a `// comment` that explains it. Your values
@@ -332,7 +419,7 @@ bottom right to stop that.
 | `history_enabled` | Keep price and sales history in `data/history.db` | `true` |
 | `keep_auction_days` | Delete single ended auctions from the history after this many days (summaries are kept forever, 0 = never) | `30` |
 | `addon_export_path` | Optional extra path for the Lua file (for the future addon) | empty |
-| `wowhead_seconds` | Seconds between two requests to Wowhead in **Get all Wowhead names** (at least 2; a change applies after **Reload settings**, even while it runs) | `15` |
+| `wowhead_seconds` | Seconds between two requests to Wowhead in **Get all Wowhead names** (at least 2; a change applies at once after saving, even while it runs) | `15` |
 
 Note: the community reports that all rulesets of a region share the same
 auction houses. The app downloads each house only once even if several
@@ -551,9 +638,13 @@ python run.py --once      :: download once and exit
 python run.py --no-tray   :: keep running in the console window
 ```
 
+To run the window from the source code: `python -m pip install -r
+requirements.txt` (PySide6, the Qt library the window is built with), then
+`python run.py`.
+
 ## Tests
 
 ```bat
-python -m pip install pytest
+python -m pip install -r requirements-dev.txt
 python -m pytest -q tests
 ```

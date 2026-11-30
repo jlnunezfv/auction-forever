@@ -1,0 +1,119 @@
+"""Light and dark look (Qt Fusion style with our own colours).
+
+Colours keep one meaning everywhere: green = sells soon / good,
+orange = your auction or a cancellation, red = a problem.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QGuiApplication, QPalette
+from PySide6.QtWidgets import QApplication
+
+THEMES = ("system", "light", "dark")
+
+LIGHT = {
+    "window": "#f4f5f7", "base": "#ffffff", "alt": "#f7f8fa", "text": "#1d2129",
+    "muted": "#6b7280", "button": "#ffffff", "border": "#d9dce1", "accent": "#c8922a",
+    "accent_text": "#ffffff", "sidebar": "#20242c", "sidebar_text": "#d6d9df",
+    "sidebar_sel": "#343a46", "card": "#ffffff",
+    "green": "#1f7a3a", "green_bg": "#d9f2df", "orange": "#b45309", "orange_bg": "#fde7c8",
+    "red": "#b42318", "red_bg": "#fde2e0", "blue": "#2563eb",
+    "bands": ("#8fd18f", "#b5e3b5", "#d6f0d6", "#eef9ee"),
+    "chart_lines": ("#c8922a", "#2563eb", "#7c3aed"), "chart_bars": "#9ccfa8",
+}
+DARK = {
+    "window": "#17191e", "base": "#1f2228", "alt": "#24282f", "text": "#e6e8eb",
+    "muted": "#9aa1ac", "button": "#2a2e36", "border": "#363b45", "accent": "#e0a93b",
+    "accent_text": "#17191e", "sidebar": "#111317", "sidebar_text": "#c9cdd4",
+    "sidebar_sel": "#2a2f39", "card": "#22262d",
+    "green": "#5cc77a", "green_bg": "#1d3a26", "orange": "#f0a03c", "orange_bg": "#3f2c12",
+    "red": "#f27066", "red_bg": "#43201e", "blue": "#7aa7ff",
+    "bands": ("#2e6b3a", "#285a32", "#22492a", "#1d3823"),
+    "chart_lines": ("#e0a93b", "#7aa7ff", "#b68cff"), "chart_bars": "#3f7a4f",
+}
+
+_current = dict(LIGHT)
+
+
+def colors() -> dict:
+    """The colours of the theme in use."""
+    return _current
+
+
+def is_dark(mode: str) -> bool:
+    if mode == "dark":
+        return True
+    if mode == "light":
+        return False
+    hints = QGuiApplication.styleHints()
+    return hasattr(hints, "colorScheme") and hints.colorScheme() == Qt.ColorScheme.Dark
+
+
+def apply_theme(app: QApplication, mode: str) -> None:
+    c = DARK if is_dark(mode) else LIGHT
+    _current.clear()
+    _current.update(c)
+    app.setStyle("Fusion")
+    pal = QPalette()
+    roles = {
+        QPalette.Window: c["window"], QPalette.WindowText: c["text"], QPalette.Base: c["base"],
+        QPalette.AlternateBase: c["alt"], QPalette.Text: c["text"], QPalette.Button: c["button"],
+        QPalette.ButtonText: c["text"], QPalette.ToolTipBase: c["card"],
+        QPalette.ToolTipText: c["text"], QPalette.Highlight: c["accent"],
+        QPalette.HighlightedText: c["accent_text"], QPalette.PlaceholderText: c["muted"],
+        QPalette.Link: c["blue"], QPalette.Mid: c["border"], QPalette.Midlight: c["border"],
+    }
+    for role, value in roles.items():
+        pal.setColor(role, QColor(value))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        pal.setColor(QPalette.Disabled, role, QColor(c["muted"]))
+    app.setPalette(pal)
+    app.setStyleSheet(STYLE.format(**c))
+
+
+STYLE = """
+QWidget {{ font-size: 10pt; }}
+#Sidebar {{ background: {sidebar}; border: none; }}
+#Sidebar QListWidget {{ background: {sidebar}; color: {sidebar_text}; border: none;
+    font-size: 11pt; outline: 0; }}
+#Sidebar QListWidget::item {{ padding: 9px 14px; border-radius: 6px; margin: 1px 8px; }}
+#Sidebar QListWidget::item:selected {{ background: {sidebar_sel}; color: {accent}; }}
+#Sidebar QListWidget::item:hover:!selected {{ background: {sidebar_sel}; }}
+#AppTitle {{ color: {accent}; font-size: 14pt; font-weight: 600; padding: 14px 16px 10px; }}
+#SidebarFoot {{ color: {sidebar_text}; padding: 8px 16px; font-size: 9pt; }}
+#ContextBar {{ background: {base}; border-bottom: 1px solid {border}; }}
+#PageTitle {{ font-size: 16pt; font-weight: 600; }}
+#Muted, QLabel[muted="true"] {{ color: {muted}; }}
+#Card {{ background: {card}; border: 1px solid {border}; border-radius: 8px; }}
+#CardTitle {{ color: {muted}; font-size: 9pt; }}
+#CardValue {{ font-size: 15pt; font-weight: 600; }}
+#CardSub {{ color: {muted}; font-size: 9pt; }}
+#Big {{ font-size: 18pt; font-weight: 600; color: {accent}; }}
+#Notice {{ background: {orange_bg}; color: {orange}; border-radius: 6px; padding: 6px 10px; }}
+#Good {{ background: {green_bg}; color: {green}; border-radius: 6px; padding: 6px 10px; }}
+#Bad {{ background: {red_bg}; color: {red}; border-radius: 6px; padding: 6px 10px; }}
+QPushButton {{ padding: 5px 12px; border: 1px solid {border}; border-radius: 6px;
+    background: {button}; }}
+QPushButton:hover {{ border-color: {accent}; }}
+QPushButton#Primary {{ background: {accent}; color: {accent_text}; border-color: {accent};
+    font-weight: 600; }}
+QPushButton#Danger {{ color: {red}; }}
+QPushButton:checked {{ background: {sidebar_sel}; color: {accent}; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ padding: 4px 6px; border: 1px solid {border};
+    border-radius: 6px; background: {base}; }}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {accent}; }}
+QTableView {{ border: 1px solid {border}; border-radius: 6px; gridline-color: {border};
+    selection-background-color: {accent}; selection-color: {accent_text}; }}
+QHeaderView::section {{ background: {alt}; padding: 5px 6px; border: none;
+    border-right: 1px solid {border}; border-bottom: 1px solid {border}; font-weight: 600; }}
+QTreeWidget {{ border: 1px solid {border}; border-radius: 6px; }}
+QTabWidget::pane {{ border: 1px solid {border}; border-radius: 6px; top: -1px; }}
+QTabBar::tab {{ padding: 6px 14px; border: none; }}
+QTabBar::tab:selected {{ color: {accent}; border-bottom: 2px solid {accent}; }}
+QGroupBox {{ border: 1px solid {border}; border-radius: 8px; margin-top: 14px; padding: 10px; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; font-weight: 600; }}
+QStatusBar {{ border-top: 1px solid {border}; }}
+QStatusBar QLabel {{ color: {muted}; padding: 0 8px; }}
+QToolTip {{ border: 1px solid {border}; padding: 4px; }}
+"""

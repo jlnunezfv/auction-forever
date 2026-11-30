@@ -1,0 +1,67 @@
+"""Window preferences (theme, names, columns, layout...) kept in prefs.json
+next to config.json. Separate from config.json: these change while you use
+the window and are not download settings."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+DEFAULTS = {
+    "theme": "system",          # system / light / dark
+    "names": "blizzard",        # blizzard / wowhead
+    "faction": "alliance",      # context: all / alliance / horde / neutral
+    "house": 0,                 # context: 0 = every house of the faction
+    "page": "home",
+    "show_downloads": "latest",  # latest / last / all
+    "last_downloads": 3,
+    "chart_days": 7,
+    "assistant_hours": 8,
+    "opportunity_discount": 0.2,
+    "hidden_columns": {},       # table key -> [column keys]
+    "column_widths": {},        # table key -> {column key: width}
+    "window": None,             # saved geometry (base64)
+    "splitters": {},
+}
+
+
+class Prefs:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.values = dict(DEFAULTS)
+        try:
+            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                self.values.update({k: v for k, v in loaded.items() if k in DEFAULTS})
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as exc:
+            log.warning("Ignoring unreadable %s: %s", self.path, exc)
+
+    def __getitem__(self, key: str):
+        return self.values.get(key, DEFAULTS.get(key))
+
+    def __setitem__(self, key: str, value) -> None:
+        self.values[key] = value
+        self.save()
+
+    def save(self) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(self.values, indent=2), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError as exc:
+            log.warning("Could not save %s: %s", self.path, exc)
+
+    # per-table settings
+    def hidden(self, table: str) -> set[str]:
+        return set(self["hidden_columns"].get(table, []))
+
+    def set_hidden(self, table: str, keys: set[str]) -> None:
+        hidden = dict(self["hidden_columns"])
+        hidden[table] = sorted(keys)
+        self["hidden_columns"] = hidden

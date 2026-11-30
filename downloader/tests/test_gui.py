@@ -1,0 +1,107 @@
+"""The window opens, every page shows the data, and tables export.
+
+Skipped when PySide6 is not installed. Runs without a screen
+(QT_QPA_PLATFORM=offscreen)."""
+import os
+import zipfile
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from auction_forever.config import Config  # noqa: E402
+from auction_forever.gui.core import Shared  # noqa: E402
+from auction_forever.gui.main_window import SIDEBAR, MainWindow  # noqa: E402
+from auction_forever.gui.page_item import band_index, book_rows  # noqa: E402
+from auction_forever.prefs import Prefs  # noqa: E402
+from test_market import make_db  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(app, tmp_path):
+    data = make_db(tmp_path)
+    prefs = Prefs(tmp_path / "prefs.json")
+    shared = Shared(data.db_path, prefs)
+    cfg = Config(client_id="id", client_secret="secret")
+    saved = []
+    shared.actions.update({"config": lambda: cfg, "save_config": lambda c: saved.append(c) or "",
+                           "interval": lambda: 15, "progress": lambda: None})
+    w = MainWindow(shared)
+    w.saved = saved
+    yield w
+    w.close()
+
+
+def test_every_page_opens(window):
+    for key, _title in SIDEBAR:
+        window.go(key)
+        assert window.current_page().key == key
+    window.go("market")
+    names = [r["full_name"] for r in window.pages["market"].table.rows()]
+    assert "Linen Cloth" in names and "Silk Cloth" in names
+
+
+def test_item_sheet_and_back(window):
+    window.go("market")
+    window.show_item(2589)
+    page = window.pages["item"]
+    assert page.title_label.text() == "Linen Cloth"
+    for i in range(page.tabs.count()):
+        page.tabs.setCurrentIndex(i)
+    assert [r["auction_id"] for r in page.book_table.rows()] == [5]
+    assert page.assist_table.rows()
+    page.follow.click()
+    assert window.shared.data.watched(2589, "") is not None
+    window.back()
+    assert window.current_page().key == "market"
+
+
+def test_context_and_search(window):
+    window.faction.setCurrentIndex(window.faction.findData("horde"))
+    assert window.shared.ctx.faction == "horde"
+    window.go("market")
+    assert window.pages["market"].table.rows() == []  # no horde house in the test data
+    window._search_typed("silk")
+    assert window.completer.model().stringList() == ["Silk Cloth   #4306"]
+    window._search_enter()
+    assert window.pages["item"].item_id == 4306
+
+
+def test_auctions_page(window):
+    window.go("auctions")
+    page = window.pages["auctions"]
+    assert page.selected is not None
+    assert {r["auction_id"] for r in page.table.rows()} == {4, 5}
+    assert page.detail.auction is not None
+    dialog = page.detail.open_book()
+    assert dialog.table.rows()
+    dialog.close()
+
+
+def test_export_and_settings(window, tmp_path):
+    window.go("market")
+    window.pages["market"].table.export(tmp_path / "items.xlsx")
+    with zipfile.ZipFile(tmp_path / "items.xlsx") as zf:
+        sheet = zf.read("xl/worksheets/sheet1.xml").decode()
+    assert "Linen Cloth" in sheet and "Lowest price (gold)" in sheet
+    window.go("settings")
+    page = window.pages["settings"]
+    page.fields["interval_minutes"].setValue(30)
+    page.save()
+    assert window.saved and window.saved[0].interval_minutes == 30
+
+
+def test_book_bands():
+    book = [{"unit_price": 10, "quantity": 5}, {"unit_price": 12, "quantity": 20}]
+    rows = book_rows(book, 10)
+    assert [(r["cheaper"], r["cumulative"], r["sells"]) for r in rows] == [
+        (0, 5, "1 h"), (5, 25, "part in 1 h")]
+    assert band_index("part in 1 h") == 0 and band_index("later") is None
