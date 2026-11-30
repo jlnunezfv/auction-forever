@@ -1,0 +1,22 @@
+name: Build addon
+
+# Packs the WoW: Forever addon so the desktop app (Settings > Install / update
+# addon) can download its newest version: artifact "AuctionForeverScanner".
+on:
+  push:
+    paths: ["addon/**", ".github/workflows/build-addon.yml"]
+  workflow_dispatch:
+
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the addon folder
+        run: test -f addon/AuctionForeverScanner/AuctionForeverScanner.toc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AuctionForeverScanner
+          path: addon/AuctionForeverScanner/
+          if-no-files-found: error
+          retention-days: 90
