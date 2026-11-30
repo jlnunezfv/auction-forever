@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .core import Shared
@@ -14,6 +15,12 @@ class Page(QWidget):
 
     def __init__(self, shared: Shared, parent=None):
         super().__init__(parent)
+        # A solid background of its own: with a transparent page, Windows can
+        # leave the previous page's pixels behind it (pages drawn on top of
+        # each other after Back).
+        self.setObjectName("Page")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setAutoFillBackground(True)
         self.shared = shared
         self.data = shared.data
         self.prefs = shared.prefs

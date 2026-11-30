@@ -75,6 +75,7 @@ def apply_theme(app: QApplication, mode: str) -> None:
 STYLE = """
 QWidget {{ font-size: 10pt; }}
 #Sidebar {{ background: {sidebar}; border: none; }}
+#Page {{ background: {window}; }}
 #Sidebar QListWidget {{ background: {sidebar}; color: {sidebar_text}; border: none;
     font-size: 11pt; outline: 0; }}
 #Sidebar QListWidget::item {{ padding: 9px 14px; border-radius: 6px; margin: 1px 8px; }}

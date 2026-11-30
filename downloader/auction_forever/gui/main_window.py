@@ -246,7 +246,7 @@ class MainWindow(QMainWindow):
         if current is not None and current is not page:
             self.history.append(current.key)
             self.history = self.history[-30:]
-        self.stack.setCurrentWidget(page)
+        self._show_page(page)
         if key != "item":
             self.shared.prefs.values["page"] = key  # saved with the next preference
         self.nav.blockSignals(True)
@@ -268,11 +268,18 @@ class MainWindow(QMainWindow):
         self._ingame_new = 0
         self._update_badges()
 
+    def _show_page(self, page) -> None:
+        self.stack.setCurrentWidget(page)
+        # Repaint the whole page area at once (see Page: no leftovers of the
+        # page shown before).
+        self.stack.update()
+        page.update()
+
     def back(self) -> None:
         while self.history:
             key = self.history.pop()
             if key in self.pages:
-                self.stack.setCurrentWidget(self.pages[key])
+                self._show_page(self.pages[key])
                 self.nav.blockSignals(True)
                 self.nav.setCurrentRow(next((i for i, (k, _t) in enumerate(SIDEBAR)
                                              if k == key), -1))
