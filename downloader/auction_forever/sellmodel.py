@@ -100,6 +100,7 @@ class Series:
     posts: dict = field(default_factory=dict)   # absolute hour -> {r bucket: units}
     covered: frozenset = frozenset()            # hours with a scan of the house
     now_hour: int = 0                           # hour of the latest scan
+    first_hour: int | None = None               # first covered hour (min(covered) if None)
 
 
 class Window:
@@ -129,6 +130,9 @@ def windows(series: Series, hours: int, all_hours: bool = False) -> list[Window]
     slide: one hour added, one removed."""
     last_start = series.now_hour - hours  # the window [start, start + hours) is over
     first = series.now_hour - ENGINE_DAYS * 24
+    first_cov = series.first_hour if series.first_hour is not None else (
+        min(series.covered) if series.covered else first)
+    first = max(first, first_cov)
     demand, posts, covered = series.demand, series.posts, series.covered
     out = []
     prev = None
@@ -143,11 +147,13 @@ def windows(series: Series, hours: int, all_hours: bool = False) -> list[Window]
         for rb, units in posts.get(h, {}).items():
             posted[rb] = posted.get(rb, 0.0) + sign * units
 
-    for start in range(first, last_start + 1):
-        if not all_hours:
-            diff = (start - series.now_hour) % 24
-            if min(diff, 24 - diff) > HOUR_SPREAD:
-                continue
+    if all_hours:
+        starts = range(first, last_start + 1)
+    else:
+        starts = sorted(series.now_hour - 24 * d + o for d in range(ENGINE_DAYS + 1)
+                        for o in range(-HOUR_SPREAD, HOUR_SPREAD + 1)
+                        if first <= series.now_hour - 24 * d + o <= last_start)
+    for start in starts:
         if prev is not None and start == prev + 1:
             add(start - 1, -1)
             add(start + hours - 1, 1)
@@ -258,11 +264,15 @@ class Model:
         rb = r_bucket(price, self.p50)
         s = self.series
         times = []
+        below: dict = {}
         for w in ws:
             got, when = 0.0, None
             for i, h in enumerate(range(w.start, w.start + hours)):
                 got += s.demand.get(h, 0.0)
-                got -= sum(u for b, u in s.posts.get(h, {}).items() if b < rb)
+                cheaper = below.get(h)
+                if cheaper is None:
+                    cheaper = below[h] = sum(u for b, u in s.posts.get(h, {}).items() if b < rb)
+                got -= cheaper
                 if got >= need:
                     when = i + 1
                     break

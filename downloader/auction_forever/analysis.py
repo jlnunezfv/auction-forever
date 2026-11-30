@@ -350,12 +350,13 @@ def house_v2(conn, region: str, house_id: int, faction: str, market, house_k: di
     undercuts = undercut_minutes(conn, region, house_id, t_end - 7 * 86400)
     deposits = my_deposits(conn, region, house_id)
     cut = sm.cut_of(faction)
+    first_hour = min(covered) if covered else None
     models = {}
     for key in active:
         k = house_k[key]
         acc = market.items[key]
         series = sm.Series(_scaled(demand.get(key, {}), k.get("miss_rate")),
-                           posts.get(key, {}), covered, now_hour)
+                           posts.get(key, {}), covered, now_hour, first_hour)
         model = sm.Model(series, sm.Book.of(acc.book), k["p50"])
         models[key] = model
         pct = percentiles_of(acc)
@@ -417,7 +418,8 @@ def calibrate(conn, region: str, house_id: int, models: dict, t_end: int, cases:
     for item, sfx, first_seen, last_seen, ended, outcome, signal, price, qty, sold in rows:
         model = models[(item, sfx)]
         hour = first_seen // 3600
-        series = sm.Series(model.series.demand, model.series.posts, model.series.covered, hour)
+        series = sm.Series(model.series.demand, model.series.posts, model.series.covered, hour,
+                           model.series.first_hour)
         ahead = conn.execute(
             "SELECT COALESCE(SUM(quantity), 0) FROM auctions WHERE region=? AND house_id=?"
             " AND item_id=? AND COALESCE(suffix, '')=? AND first_seen < ? AND last_seen >= ?"

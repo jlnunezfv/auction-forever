@@ -456,6 +456,7 @@ CREATE TABLE IF NOT EXISTS addon_sellers (
     seen_at    INTEGER NOT NULL,
     PRIMARY KEY (region, house_id, auction_id)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_addon_sellers_seller ON addon_sellers (region, house_id, seller);
 
 -- ---------------------------------------------------------------- views
 -- Prices and listings with readable times.
