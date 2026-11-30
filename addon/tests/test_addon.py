@@ -1,0 +1,196 @@
+"""Runs the addon's Lua code against a fake WoW API (needs `pip install lupa`).
+
+Run from the repository root:  python -m unittest discover -s addon/tests
+"""
+
+import sys
+import unittest
+from pathlib import Path
+
+from lupa import lua51
+
+ADDON = Path(__file__).resolve().parents[1] / "AuctionForeverScanner"
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(ADDON.parent / "reader"))
+
+import scan_reader  # noqa: E402
+
+
+def toc_files():
+    files = []
+    for line in (ADDON / "AuctionForeverScanner.toc").read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            files.append(line)
+    return files
+
+
+class AddonTest(unittest.TestCase):
+    def setUp(self):
+        self.lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+        self.lua.execute((HERE / "wow_mock.lua").read_text())
+        self.ns = self.lua.table()
+        for name in toc_files():
+            chunk = self.lua.eval(
+                "function(code, name) return assert(loadstring(code, name)) end"
+            )((ADDON / name).read_text(), name)
+            chunk("AuctionForeverScanner", self.ns)
+        self.mock = self.lua.globals().Mock
+        self.lua.execute('Mock.FireEvent("ADDON_LOADED", "AuctionForeverScanner")')
+
+    # helpers -------------------------------------------------------------
+
+    def set_auctions(self, count, missing_every=0):
+        self.lua.execute(
+            f"""
+            Mock.auctions = {{}}
+            for i = 1, {count} do
+                Mock.auctions[i] = {{
+                    itemID = 1000 + i, count = 2, buyout = 500 * i, minBid = 100,
+                    owner = "Seller" .. i,
+                    hasAllInfo = not ({missing_every} > 0 and i % {missing_every} == 0),
+                }}
+            end
+            """
+        )
+
+    def open_ah(self):
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_SHOW"); Mock.RunTimers()')
+
+    def tick(self, seconds, times=1):
+        for _ in range(times):
+            self.lua.execute(f"Mock.Tick({seconds})")
+
+    def db(self):
+        return self.lua.globals().AuctionForeverScannerDB
+
+    def run_scan(self, count=50, missing_every=0):
+        self.set_auctions(count, missing_every)
+        self.open_ah()
+        self.assertTrue(self.ns.Scanner.Start(self.ns.Scanner, False))
+        self.tick(1)
+        self.lua.execute('Mock.FireEvent("REPLICATE_ITEM_LIST_UPDATE")')
+        self.tick(1, times=400)
+
+    # tests ---------------------------------------------------------------
+
+    def test_full_scan_saves_every_auction(self):
+        self.run_scan(count=50)
+        scans = self.db().scans
+        self.assertEqual(len(scans), 1)
+        scan = scans[1]
+        self.assertEqual(scan.status, "complete")
+        self.assertEqual(scan.auctionCount, 50)
+        self.assertEqual(scan.house, "Alliance")
+        self.assertEqual(scan.region, "eu")
+        self.assertEqual(self.mock.replicateCalls, 1)
+        self.assertEqual(scan.auctions[1], "1001;item:1001::::::12722;2;100;1;500;0;2;1;10;Seller1;0")
+        self.assertGreaterEqual(scan.finishedAt, scan.startedAt)
+
+    def test_rows_are_read_in_batches(self):
+        self.set_auctions(100)
+        self.open_ah()
+        self.ns.Scanner.Start(self.ns.Scanner, False)
+        self.lua.execute('Mock.FireEvent("REPLICATE_ITEM_LIST_UPDATE")')
+        self.tick(1, times=2)  # settle
+        self.tick(0.016)       # first reading frame
+        self.assertEqual(self.ns.Scanner.state, "reading")
+        self.assertLess(self.ns.Scanner.nextIndex, 100)
+
+    def test_cooldown_blocks_second_scan(self):
+        self.run_scan(count=5)
+        self.assertFalse(self.ns.Scanner.Start(self.ns.Scanner, False))
+        self.assertEqual(self.mock.replicateCalls, 1)
+        self.tick(15 * 60)
+        self.assertTrue(self.ns.Scanner.Start(self.ns.Scanner, False))
+        self.assertEqual(self.mock.replicateCalls, 2)
+
+    def test_scan_needs_open_auction_house(self):
+        self.set_auctions(5)
+        self.assertFalse(self.ns.Scanner.Start(self.ns.Scanner, False))
+        self.assertEqual(self.mock.replicateCalls, 0)
+
+    def test_closing_auction_house_aborts(self):
+        self.set_auctions(5)
+        self.open_ah()
+        self.ns.Scanner.Start(self.ns.Scanner, False)
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
+        scan = self.db().scans[1]
+        self.assertEqual(scan.status, "aborted")
+        self.assertIsNone(scan.auctions)
+        self.assertEqual(self.ns.Scanner.state, "idle")
+
+    def test_no_answer_times_out(self):
+        self.set_auctions(5)
+        self.open_ah()
+        self.ns.Scanner.Start(self.ns.Scanner, False)
+        self.tick(1, times=130)
+        self.assertEqual(self.db().scans[1].status, "failed")
+
+    def test_missing_item_data_is_retried(self):
+        self.set_auctions(20, missing_every=5)
+        self.open_ah()
+        self.ns.Scanner.Start(self.ns.Scanner, False)
+        self.lua.execute('Mock.FireEvent("REPLICATE_ITEM_LIST_UPDATE")')
+        self.tick(1, times=10)
+        self.assertEqual(self.ns.Scanner.state, "resolving")
+        # The game finishes loading the items.
+        self.lua.execute("for _, a in ipairs(Mock.auctions) do a.hasAllInfo = true end")
+        self.tick(1, times=3)
+        scan = self.db().scans[1]
+        self.assertEqual(scan.status, "complete")
+        self.assertEqual(scan.missingInfoCount, 0)
+        self.assertEqual(scan.auctions[5], "1005;item:1005::::::12722;2;100;1;2500;0;2;1;10;Seller5;0")
+
+    def test_neutral_auctioneer_is_blackwater(self):
+        self.lua.execute("Mock.npcFaction = nil")
+        self.run_scan(count=3)
+        self.assertEqual(self.db().scans[1].house, "Blackwater")
+
+    def test_manual_house_override(self):
+        self.db().settings.houseOverride = "Horde"
+        self.run_scan(count=3)
+        self.assertEqual(self.db().scans[1].house, "Horde")
+        self.assertEqual(self.db().scans[1].houseSource, "manual")
+
+    def test_old_scans_keep_only_summary(self):
+        self.db().settings.keepFullScans = 2
+        self.db().settings.keepHistory = 3
+        for _ in range(4):
+            self.run_scan(count=3)
+            self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
+            self.tick(15 * 60)
+        scans = self.db().scans
+        self.assertEqual(len(scans), 3)
+        self.assertIsNotNone(scans[1].auctions)
+        self.assertIsNotNone(scans[2].auctions)
+        self.assertIsNone(scans[3].auctions)
+        self.assertTrue(scans[3].rowsDropped)
+
+    def test_window_lists_scans(self):
+        self.run_scan(count=7)
+        frame = self.lua.globals().AuctionForeverScannerFrame
+        self.assertTrue(frame.shown)
+        self.ns.UI.Refresh(self.ns.UI)
+        row = frame.rows[1]
+        self.assertEqual(row.cells[3].text, "7")
+        self.assertEqual(row.cells[5].text, "complete")
+
+    def test_saved_file_round_trip(self):
+        self.run_scan(count=30)
+        text = "\nAuctionForeverScannerDB = " + self.lua.eval(
+            "Mock.Serialize(AuctionForeverScannerDB)") + "\n"
+        scans = scan_reader.load_scans_from_text(text)
+        self.assertEqual(len(scans), 1)
+        scan = scans[0]
+        self.assertTrue(scan.is_complete)
+        self.assertEqual(scan.auction_count, 30)
+        self.assertEqual(len(scan.auctions), 30)
+        first = scan.auctions[0]
+        self.assertEqual(first.item_id, 1001)
+        self.assertEqual(first.unit_buyout, 250)
+        self.assertEqual(first.owner, "Seller1")
+
+
+if __name__ == "__main__":
+    unittest.main()
