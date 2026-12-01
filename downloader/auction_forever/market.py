@@ -124,6 +124,17 @@ class MarketData(DashboardData):
         finally:
             conn.close()
 
+    def my_auctions(self, progress=None):
+        """The auctions of my characters and their analysis (myauctions.py)."""
+        from . import myauctions
+        conn = self._connect()
+        if conn is None:
+            return myauctions.MyAuctions()
+        try:
+            return myauctions.load(conn, self.region, progress=progress)
+        finally:
+            conn.close()
+
     def item_analysis(self, item_id: int, suffix: str | None, market: str):
         """Everything the Item analysis section shows (analysis.item_analysis)."""
         from . import analysis

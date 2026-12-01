@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import math
 import random
+import re
 import sqlite3
 import time
 from dataclasses import dataclass, field
@@ -523,7 +524,8 @@ def my_characters(conn) -> set[str]:
 def _is_mine(seller: str | None, mine: set[str]) -> bool:
     if not seller:
         return False
-    return seller in mine or seller.split("-")[0] in mine
+    # the game names your own auctions 'Name Realm' or 'Name-Realm'
+    return seller in mine or re.split(r"[-\s]", seller, maxsplit=1)[0] in mine
 
 
 @dataclass

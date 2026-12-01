@@ -313,6 +313,35 @@ is shown once per download. Rows whose alert is reached are green. The
 watchlist is kept in `history.db` (table `watchlist`) and survives **Clear
 database**.
 
+### My auctions
+
+The auctions of your own characters and whether their price is right. The
+game only names the seller of **your own** auctions, so they come from your
+in-game scans (Auction Forever Scanner: scan at the auction house after you
+post); each one matched to the API is then followed in every download (still
+listed, sold, expired, cancelled). Characters are the ones of your scans and
+mailbox. **Analyse again** reads them again (a task with progress).
+
+- Cards: auctions listed now and their value, how many need attention,
+  the gold you can expect from them (price x chance to sell in their time
+  left, after the cut), gold made in 7 and 30 days and the share of your
+  auctions that sold (mailbox).
+- **Listed now:** per auction the **advice** (Keep, Repost lower, Priced low,
+  Wait, Let it expire then repost), your price, the lowest price of other
+  sellers, how far above it you are, the units of others cheaper than yours
+  (bought first), the time left, the chance to sell in the time left and
+  within 24 h at your price (the item's sell-time model, your own auctions
+  left out of the queue), the **suggested price** (highest price that sells
+  within 24 h with 80 %), the usual sale price, the expected gold and the
+  expected gold if reposted at the suggested price (after a new deposit).
+  Red = repost lower, orange = check it, green = fine. Select a row to read
+  why. Double-click opens the item sheet.
+- **Ended lately:** your auctions that ended since they were scanned (sold,
+  expired, cancelled, or gone when an unmatched one is no longer listed).
+- **My results (30 days):** per item from your mailbox: sold, expired,
+  cancelled, share sold, units, average price and net gold. Items that sold
+  less than half the time are orange: post them lower or less often.
+
 ### Auctions
 
 ![Auctions](docs/auctions.png)

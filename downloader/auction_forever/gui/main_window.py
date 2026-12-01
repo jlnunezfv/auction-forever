@@ -19,12 +19,13 @@ from .page_home import HomePage
 from .page_ingame import InGamePage
 from .page_item import ItemPage
 from .page_log import LogPage
+from .page_myauctions import MyAuctionsPage
 from .page_lists import OpportunitiesPage, WatchlistPage
 from .page_market import MarketPage
 from .page_tools import SHORTCUTS, SettingsPage, ToolsPage
 
 SIDEBAR = (("home", "⌂   Home"), ("market", "▦   Market"), ("opportunities", "★   Opportunities"),
-           ("watchlist", "◉   Watchlist"), ("auctions", "☰   Auctions"),
+           ("watchlist", "◉   Watchlist"), ("myauctions", "♦   My auctions"), ("auctions", "☰   Auctions"),
            ("ingame", "⌖   In-game scans"), ("downloads", "⇩   Downloads"), ("tools", "⚒   Tools"), ("settings", "⚙   Settings"),
            ("log", "≡   Log"))
 
@@ -54,7 +55,8 @@ class MainWindow(QMainWindow):
         root.addLayout(right, 1)
         self.setCentralWidget(central)
 
-        for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, AuctionsPage,
+        for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, MyAuctionsPage,
+                    AuctionsPage,
                     InGamePage, DownloadsPage, ToolsPage, SettingsPage, LogPage, ItemPage):
             page = cls(shared)
             self.pages[cls.key] = page
