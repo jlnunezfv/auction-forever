@@ -68,7 +68,11 @@ def test_folder_rules(tmp_path):
     assert be.check_folder(None)
     assert "own folder" in be.check_folder(folder / be.ADDON)
     assert "named" in be.check_folder(tmp_path / "Other")
-    assert "does not exist" in be.check_folder(tmp_path / "nope" / be.DATA_ADDON)
+    saved = tmp_path / "_forever_" / "WTF" / "Account" / "X" / "SavedVariables"
+    saved.mkdir(parents=True)
+    assert "not inside an AddOns folder" in be.check_folder(saved / be.DATA_ADDON)
+    assert "does not exist" in be.check_folder(tmp_path / "x" / "Interface" / "AddOns"
+                                               / be.DATA_ADDON)
     assert be.check_folder(folder / be.DATA_ADDON) == ""
 
 
@@ -136,3 +140,15 @@ def test_lua_is_read_by_the_addon(tmp_path):
     assert ns.Data.EntryForLink(ns.Data, 15000, link, "pve_horde").p8 == 40000
     lua.globals().Mock.realm = "Firemaw"
     assert ns.Data.CurrentMarket(ns.Data)[0] == "pvp_horde"
+
+
+def test_no_statistics_keeps_previous_prices(tmp_path):
+    db = make_db(tmp_path)
+    folder = addons(tmp_path) / be.DATA_ADDON
+    be.export(db.conn, "eu", folder, now=1767225600)
+    before = (folder / "Data.lua").read_text()
+    db.conn.execute("DELETE FROM item_kpis")
+    db.conn.commit()
+    with pytest.raises(be.ExportError, match="no selling statistics yet"):
+        be.export(db.conn, "eu", folder)
+    assert (folder / "Data.lua").read_text() == before

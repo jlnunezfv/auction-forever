@@ -651,6 +651,12 @@ class SettingsPage(Page):
         if problem:
             self.broker_status.setText(problem)
             return
+        if self.shared.busy("Preparing the database"):
+            self.broker_status.setText(
+                "The app is still preparing the database (see the status bar): the selling"
+                " statistics are being computed. The prices are sent to the addon by"
+                " themselves when it finishes.")
+            return
         get = self.shared.actions.get("config")
         region = get().region if get else "eu"
         home = self.prefs["home_market"]

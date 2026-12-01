@@ -94,11 +94,15 @@ def check_folder(folder: Path | None) -> str:
     if folder.name.lower() == ADDON.lower():
         return (f"The data folder must not be the addon's own folder {ADDON}: installing a"
                 f" new version would delete the prices. Use {DATA_ADDON}.")
-    if not folder.parent.is_dir():
-        return f"The folder {folder.parent} does not exist."
     if folder.name.lower() != DATA_ADDON.lower():
         return (f"WoW only loads the prices from a folder named {DATA_ADDON} inside"
                 r" ...\_forever_\Interface\AddOns.")
+    if folder.parent.name.lower() != "addons" or folder.parent.parent.name.lower() != "interface":
+        return (f"{folder} is not inside an AddOns folder, so WoW would never load it. Use"
+                r" ...\_forever_\Interface\AddOns\PriceBrokerForever_Data (or leave the field"
+                " empty to use the AddOns folder above).")
+    if not folder.parent.is_dir():
+        return f"The folder {folder.parent} does not exist."
     return ""
 
 
@@ -288,6 +292,12 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
     if problem:
         raise ExportError(problem)
     data = collect(conn, region, preferred_home, now)
+    if not data["markets"]:
+        # Never replace good prices with an empty file.
+        raise ExportError("There are no selling statistics yet (they are computed after a"
+                          " download, or while the status bar says \"Preparing the database\")."
+                          " The prices are sent by themselves once they are ready; the"
+                          " previous prices, if any, are kept.")
     write(folder, data)
     items = sum(len(m["items"]) + sum(len(v) for v in m["variants"].values())
                 for m in data["markets"].values())

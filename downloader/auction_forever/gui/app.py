@@ -11,7 +11,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from .. import fmt, ingame
+from .. import broker_export, fmt, ingame
 from ..config import save_config
 from ..worker import ProcessDownloader
 from ..prefs import Prefs
@@ -382,6 +382,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                                                " item (first start of this version)..."))
                     fixed += db.compute_kpis(progress=lambda done, total: report(
                         "computing the selling statistics house by house", done, total))
+                    # New statistics: send them to Price Broker Forever at once.
+                    report("sending prices to Price Broker Forever")
+                    broker_export.export_after_download(db.conn, state["cfg"], base,
+                                                        db_path.parent)
             finally:
                 db.close()
         return fixed
