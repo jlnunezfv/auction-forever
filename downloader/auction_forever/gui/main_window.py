@@ -18,13 +18,15 @@ from .page_downloads import DownloadsPage
 from .page_home import HomePage
 from .page_ingame import InGamePage
 from .page_item import ItemPage
+from .page_log import LogPage
 from .page_lists import OpportunitiesPage, WatchlistPage
 from .page_market import MarketPage
 from .page_tools import SHORTCUTS, SettingsPage, ToolsPage
 
 SIDEBAR = (("home", "⌂   Home"), ("market", "▦   Market"), ("opportunities", "★   Opportunities"),
            ("watchlist", "◉   Watchlist"), ("auctions", "☰   Auctions"),
-           ("ingame", "⌖   In-game scans"), ("downloads", "⇩   Downloads"), ("tools", "⚒   Tools"), ("settings", "⚙   Settings"))
+           ("ingame", "⌖   In-game scans"), ("downloads", "⇩   Downloads"), ("tools", "⚒   Tools"), ("settings", "⚙   Settings"),
+           ("log", "≡   Log"))
 
 class MainWindow(QMainWindow):
     def __init__(self, shared: Shared):
@@ -53,7 +55,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, AuctionsPage,
-                    InGamePage, DownloadsPage, ToolsPage, SettingsPage, ItemPage):
+                    InGamePage, DownloadsPage, ToolsPage, SettingsPage, LogPage, ItemPage):
             page = cls(shared)
             self.pages[cls.key] = page
             self.stack.addWidget(page)
@@ -64,6 +66,7 @@ class MainWindow(QMainWindow):
         shared.context_changed.connect(self._context_changed)
         shared.data_changed.connect(self.data_changed)
         shared.status.connect(self.set_status)
+        shared.heartbeat.timeout.connect(self._download_heartbeat)
         shared.alerts_changed.connect(self._update_badges)
         geometry = shared.prefs["window"]
         if geometry:
@@ -85,7 +88,7 @@ class MainWindow(QMainWindow):
         for i, (key, text) in enumerate(SIDEBAR, 1):
             item = QListWidgetItem(text)
             item.setData(Qt.UserRole, key)
-            item.setToolTip(f"Ctrl+{i}")
+            item.setToolTip(f"Ctrl+{i % 10}")
             self.nav.addItem(item)
         # Clicks only: following the current row would also react when the list
         # gets the focus with no current row (on the item sheet) and Qt makes
@@ -144,6 +147,8 @@ class MainWindow(QMainWindow):
         self.task_bar.setTextVisible(False)
         self.task_bar.hide()
         self.task_text = QLabel("")
+        self.task_text.setCursor(Qt.PointingHandCursor)
+        self.task_text.mousePressEvent = lambda _e: self.go("log")
         self.task_text.hide()
         bar.addWidget(self.task_bar)
         bar.addWidget(self.task_text)
@@ -178,7 +183,7 @@ class MainWindow(QMainWindow):
         key("F1", self.show_shortcuts)
         key("Ctrl+Q", lambda: self.shared.action("quit"))
         for i, (page, _t) in enumerate(SIDEBAR, 1):
-            key(f"Ctrl+{i}", lambda p=page: self.go(p))
+            key(f"Ctrl+{i % 10}", lambda p=page: self.go(p))  # the 10th is Ctrl+0
 
     # -- context ------------------------------------------------------------
     def _fill_context(self) -> None:
@@ -361,6 +366,12 @@ class MainWindow(QMainWindow):
             text += f" ({done:,} of {len(houses):,} houses)"
         return f"{text}  ·  {seconds // 60}:{seconds % 60:02d}", done, len(houses) or None
 
+    def _download_heartbeat(self) -> None:
+        """The download runs in another process: its line for the Log page."""
+        download = self._download_task()
+        if download is not None:
+            self.shared.add_log(f"{time.strftime('%H:%M:%S')}  {download[0]}")
+
     def show_tasks(self) -> None:
         """The long tasks running now: a progress bar (moving when the steps
         cannot be counted), what is being done and for how long."""
@@ -383,7 +394,7 @@ class MainWindow(QMainWindow):
             self.task_bar.setRange(0, 0)  # busy: the bar moves by itself
         text = line + (f"   (+{len(lines) - 1} more)" if len(lines) > 1 else "")
         self.task_text.setText(text)
-        self.task_text.setToolTip("\n".join(x[0] for x in lines))
+        self.task_text.setToolTip("\n".join(x[0] for x in lines) + "\n\nClick to open the Log")
         self.task_bar.setToolTip(self.task_text.toolTip())
         self.task_bar.show()
         self.task_text.show()

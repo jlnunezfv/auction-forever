@@ -20,7 +20,7 @@ from .widgets import Col, DataTable, label
 
 SHORTCUTS = (
     ("Ctrl+F", "Search an item"),
-    ("Ctrl+1 ... Ctrl+9", "Go to a page of the sidebar"),
+    ("Ctrl+1 ... Ctrl+0", "Go to a page of the sidebar (Ctrl+0: Log)"),
     ("Alt+Left", "Back (from an item sheet)"),
     ("F5", "Read the data again"),
     ("Ctrl+D", "Download now"),

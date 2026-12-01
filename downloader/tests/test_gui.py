@@ -305,3 +305,43 @@ def test_long_tasks_show_progress_in_the_status_bar(window):
     window.show_tasks()
     assert ended == ["ok"] and window.shared.tasks == {}
     assert not window.task_bar.isVisibleTo(window) and tools.clear_button.isEnabled()
+
+
+def test_log_page_shows_what_the_app_is_doing(window):
+    import logging
+
+    from auction_forever.gui.core import UiLogHandler
+
+    shared = window.shared
+    handler = UiLogHandler(shared)
+    logger = logging.getLogger("auction_forever")
+    logger.addHandler(handler)
+    level = logger.level
+    logger.setLevel(logging.INFO)  # as in the app (basicConfig)
+    try:
+        logging.getLogger("auction_forever.kpis").info("Statistics: realm house %s read", 7)
+        QApplication.processEvents()
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(level)
+    window.go("log")
+    page = window.pages["log"]
+    assert "Statistics: realm house 7 read" in page.text.toPlainText()
+
+    # A running task writes a line at every heartbeat (every 5 s), with what
+    # it does and for how long; its start and end are logged too.
+    report = shared.start_task("Preparing the database", "selling statistics")
+    assert "Running now: Preparing the database" in page.running.text()
+    shared.tasks[max(shared.tasks)].started -= 6
+    report("selling statistics: PvE Horde auction house: sell-time model, 2,000 of 9,000 items",
+           3, 8)
+    QApplication.processEvents()
+    shared._heartbeat()
+    text = page.text.toPlainText()
+    assert "Started: Preparing the database" in text
+    assert "sell-time model, 2,000 of 9,000 items (3 of 8)  ·  0:0" in text
+    report.end()
+    assert "Finished: Preparing the database" in page.text.toPlainText()
+    assert page.running.text() == "Nothing running now."
+    page.clear()
+    assert page.text.toPlainText() == "" and not shared.log_lines

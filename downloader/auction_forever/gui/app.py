@@ -16,7 +16,7 @@ from ..config import save_config
 from ..worker import ProcessDownloader
 from ..prefs import Prefs
 from ..scheduler import Scheduler
-from .core import Shared
+from .core import Shared, UiLogHandler
 from .main_window import MainWindow
 from .theme import apply_theme, is_dark
 
@@ -63,6 +63,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
     tray_ok = QSystemTrayIcon.isSystemTrayAvailable()
     shared = Shared(db_path, prefs, region=cfg.region)
+    logging.getLogger("auction_forever").addHandler(UiLogHandler(shared))  # the Log page
     shared.wowhead_seconds = cfg.wowhead_seconds
     window: MainWindow | None = None
     tray = QSystemTrayIcon(icon) if tray_ok else None
@@ -380,8 +381,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 if db.needs_kpis():
                     shared.post(lambda: status("Computing the selling statistics of every"
                                                " item (first start of this version)..."))
-                    fixed += db.compute_kpis(progress=lambda done, total: report(
-                        "computing the selling statistics house by house", done, total))
+                    fixed += db.compute_kpis(progress=lambda done, total, text=None: report(
+                        "selling statistics" + (f": {text}" if text else ""), done, total))
             finally:
                 db.close()
         return fixed
