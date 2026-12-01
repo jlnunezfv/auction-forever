@@ -107,9 +107,13 @@ class DataTest(BrokerTestCase):
             self.assertTrue((ADDON / name).is_file(), name)
 
     def test_loaded_message_and_defaults(self):
-        printed = list(self.mock.printed.values())
-        self.assertIn("v test loaded".replace(" test", "test"), printed[-1])
-        self.assertIn("3 market(s)", printed[-1])
+        printed = "\n".join(self.mock.printed.values())
+        self.assertIn("vtest loaded", printed)
+        self.assertIn("exported 2025-12-31 22:00 (2.0 h ago), region eu", printed)
+        self.assertIn("Items with a price: 5 (PvE Horde 3, PvE Neutral 1, PvP Horde 1)", printed)
+        self.assertIn("Realm Testrealm: PvE server (the app's My auction house)", printed)
+        self.assertIn("Home market: PvE Horde", printed)
+        self.assertNotIn("more than a day old", printed)
         db = self.lua.globals().PriceBrokerForeverDB
         self.assertEqual(db.settings.sellWithin, 8)
         self.assertEqual(db.settings.priceMode, "smart")
@@ -217,8 +221,9 @@ class NoAppDataTest(BrokerTestCase):
 
     def test_problem_and_suggestion_without_data(self):
         self.assertIn("No prices", self.ns.Data.Problem(self.ns.Data))
-        printed = list(self.mock.printed.values())
-        self.assertIn("No prices", printed[-1])
+        printed = "\n".join(self.mock.printed.values())
+        self.assertIn("No prices", printed)
+        self.assertIn("vtest loaded", printed)
         self.assertEqual(self.ns.Data.CurrentMarket(self.ns.Data)[0], "pve_horde")
 
 
@@ -233,6 +238,10 @@ class FlowTest(BrokerTestCase):
         self.lua.execute("Mock.classes[1234] = 2; Mock.commodity[2589] = true; Mock.commodity[2592] = true")
         self.open_ah()
         self.ui = self.ns.UI
+
+    def test_prints_market_when_ah_opens(self):
+        self.assertIn("Auction house open: using PvE Horde prices (automatic)",
+                      "\n".join(self.mock.printed.values()))
 
     def test_tab_is_added_without_touching_blizzard_tabs(self):
         ah = self.lua.globals().AuctionHouseFrame

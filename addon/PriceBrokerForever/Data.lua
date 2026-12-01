@@ -55,6 +55,52 @@ function Data:StatusText()
         ns.FormatAge(time() - (app.generatedAt or 0)))
 end
 
+-- Lines printed in chat when the addon loads (and by /pbf): what the app sent.
+function Data:LoadReport()
+    local problem = self:Problem()
+    if problem then
+        return { "|cffff6060" .. problem .. "|r" }
+    end
+    local app = self:App()
+    local lines = {}
+    local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+    local dataVersion = GetMetadata and GetMetadata("PriceBrokerForever_Data", "Version") or nil
+    lines[#lines + 1] = string.format("App prices: exported %s (%s ago), region %s, data format %d%s.",
+        date("%Y-%m-%d %H:%M", app.generatedAt or 0), ns.FormatAge(time() - (app.generatedAt or 0)),
+        tostring(app.region or "?"), app.formatVersion or 0,
+        dataVersion and (", data addon " .. dataVersion) or "")
+    local parts, total = {}, 0
+    for _, key in ipairs(self:MarketKeys()) do
+        local m = app.markets[key]
+        local n = 0
+        for _ in pairs(m.items or {}) do
+            n = n + 1
+        end
+        for _, variants in pairs(m.variants or {}) do
+            for _ in pairs(variants) do
+                n = n + 1
+            end
+        end
+        total = total + n
+        parts[#parts + 1] = string.format("%s %d", self.MarketName(key), n)
+    end
+    lines[#lines + 1] = string.format("Items with a price: %d (%s).", total, table.concat(parts, ", "))
+    local realms = 0
+    for _ in pairs(app.realms or {}) do
+        realms = realms + 1
+    end
+    local serverType, how = self:ServerType()
+    local realm = GetRealmName and GetRealmName() or "?"
+    local source = { realm = "learnt from your scans", home = "the app's My auction house", default = "default" }
+    lines[#lines + 1] = string.format("Realm %s: %s server (%s); %d realm(s) known. Home market: %s.",
+        realm, self.SERVER_TYPE_NAMES[serverType] or serverType, source[how] or how, realms,
+        self.MarketName(app.homeMarket or "?"))
+    if time() - (app.generatedAt or 0) > 86400 then
+        lines[#lines + 1] = "|cffff8040The prices are more than a day old: run the app, then /reload.|r"
+    end
+    return lines
+end
+
 -- Markets -----------------------------------------------------------------------
 
 function Data.SplitMarket(key)

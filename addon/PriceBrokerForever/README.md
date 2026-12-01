@@ -56,6 +56,12 @@ for that item.
 Without an app price the suggestion is an undercut of the cheapest auction;
 with no auctions either, type the price yourself.
 
+When it loads, the addon prints in chat its version and settings, when the
+app exported the prices (and how long ago, with a warning past one day), how
+many items have a price per market, this realm's server type and how it was
+found, and the app's home market. Opening the auction house prints which
+market's prices are used.
+
 Chat commands: `/pbf` shows whether the app's prices are loaded and how old
 they are; `/pbf reset` puts the settings back to their defaults.
 

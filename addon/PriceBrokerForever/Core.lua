@@ -214,8 +214,11 @@ ns.RegisterEvent("ADDON_LOADED", function(_, loaded)
     if loaded == addonName then
         ns.InitDB()
         ns.Fire("DB_READY")
-        local status = ns.Data and ns.Data:StatusText() or ""
-        ns.Print(string.format("v%s loaded. %s", ns.VERSION, status))
+        ns.Print(string.format("v%s loaded (settings: sell within %d h, %s prices, market %s). Open the auction house and click the \"Price Broker\" tab; /pbf for help.",
+            ns.VERSION, ns.settings.sellWithin, ns.settings.priceMode, ns.settings.market))
+        for _, line in ipairs(ns.Data:LoadReport()) do
+            ns.Print(line)
+        end
     elseif loaded == "Blizzard_AuctionHouseUI" then
         ns.Fire("AH_UI_LOADED")
     end
@@ -223,6 +226,9 @@ end)
 
 ns.RegisterEvent("AUCTION_HOUSE_SHOW", function()
     ns.ahOpen = true
+    local market, how = ns.Data:CurrentMarket()
+    ns.Print(string.format("Auction house open: using %s prices (%s).", ns.Data.MarketName(market),
+        how == "manual" and "chosen by you" or "automatic"))
     ns.Fire("AH_SHOW")
 end)
 
@@ -236,7 +242,10 @@ SLASH_PRICEBROKERFOREVER2 = "/pricebroker"
 SlashCmdList.PRICEBROKERFOREVER = function(text)
     text = (text or ""):lower()
     if text == "status" or text == "" then
-        ns.Print(ns.Data:StatusText())
+        ns.Print("v" .. ns.VERSION .. ".")
+        for _, line in ipairs(ns.Data:LoadReport()) do
+            ns.Print(line)
+        end
         ns.Print("Open the auction house and click the \"Price Broker\" tab. /pbf reset puts the settings back to their defaults.")
     elseif text == "reset" then
         ns.db.settings = {}
