@@ -1,0 +1,375 @@
+"""Runs Price Broker Forever's Lua code against a fake WoW API (needs
+`pip install lupa`).
+
+Run from the repository root:  python -m unittest discover -s addon/tests
+"""
+
+import unittest
+from pathlib import Path
+
+from lupa import lua51
+
+ADDON = Path(__file__).resolve().parents[1] / "PriceBrokerForever"
+HERE = Path(__file__).resolve().parent
+
+APP_DATA = """
+PriceBrokerForever_AppData = {
+  formatVersion = 1, generatedAt = 1767225600 - 7200, region = "eu",
+  homeMarket = "pve_horde",
+  realms = { ["Pvprealm"] = "pvp" },
+  suffixes = { [12722] = "of the Bear" },
+  fields = { "p2", "p8", "p24", "floor", "p50", "max", "grade", "vel", "stack" },
+  markets = {
+    pve_horde = { name = "PvE Horde", items = {
+        [2589] = { 1200, 1000, 900, 800, 1000, 1500, "A", 12.5, 20 },
+        [2592] = { nil, nil, 3000, nil, 2800, nil, "C", 0.2, 1 },
+      }, variants = { [15000] = { ["of the Bear"] = { 50000, 40000, 30000, 25000, 40000, 60000, "B", 0.1, 1 } } } },
+    pvp_horde = { name = "PvP Horde", items = { [2589] = { 2200, 2000, 1900, 1800, 2000, 2500, "A", 3, 20 } } },
+    pve_neutral = { name = "PvE Neutral", items = { [2589] = { 700, 600, 500, 400, 600, 900, "B", 1, 20 } } },
+  },
+}
+"""
+
+
+def toc(field=None):
+    files, meta = [], {}
+    for line in (ADDON / "PriceBrokerForever.toc").read_text().splitlines():
+        line = line.strip()
+        if line.startswith("##"):
+            k, _, v = line[2:].partition(":")
+            meta[k.strip()] = v.strip()
+        elif line and not line.startswith("#"):
+            files.append(line)
+    return files, meta
+
+
+class BrokerTestCase(unittest.TestCase):
+    app_data = APP_DATA
+
+    def setUp(self):
+        self.lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+        self.lua.execute((HERE / "broker_mock.lua").read_text())
+        if self.app_data:
+            self.lua.execute(self.app_data)
+        self.ns = self.lua.table()
+        files, _meta = toc()
+        for name in files:
+            chunk = self.lua.eval("function(code, name) return assert(loadstring(code, name)) end")(
+                (ADDON / name).read_text(), name)
+            chunk("PriceBrokerForever", self.ns)
+        self.mock = self.lua.globals().Mock
+        self.lua.execute('Mock.FireEvent("ADDON_LOADED", "PriceBrokerForever")')
+
+    def run_lua(self, code):
+        return self.lua.execute(code)
+
+    def bag(self, bag, slot, item_id, count=1, link=None, bound=False, name=None):
+        link = link or f"|cffffffff|Hitem:{item_id}::::::::60:::::|h[Item {item_id}]|h|r"
+        self.lua.execute(
+            f"Mock.bags[{bag}] = Mock.bags[{bag}] or {{}};"
+            f"Mock.bags[{bag}][{slot}] = {{ itemID = {item_id}, stackCount = {count},"
+            f" hyperlink = [[{link}]], itemName = [[{name or f'Item {item_id}'}]], iconFileID = 1,"
+            f" quality = 1, isBound = {'true' if bound else 'false'} }}")
+
+    def open_ah(self):
+        self.lua.execute("""
+            Mock.CreateAuctionHouseFrame()
+            Mock.FireEvent("ADDON_LOADED", "Blizzard_AuctionHouseUI")
+            Mock.FireEvent("AUCTION_HOUSE_SHOW")
+        """)
+
+    def suggest(self, entry_lua, auctions_lua="{}", **settings):
+        s = {"sellWithin": 8, "priceMode": "smart", "undercutPercent": 0, "respectFloor": True}
+        s.update(settings)
+        fields = ", ".join(f"{k} = {self.lua_value(v)}" for k, v in s.items())
+        return self.lua.eval(f"(function() return ns_Data.Suggest({entry_lua}, {auctions_lua}, {{ {fields} }}) end)()")
+
+    @staticmethod
+    def lua_value(v):
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, str):
+            return f'"{v}"'
+        return str(v)
+
+
+class DataTest(BrokerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.lua.globals().ns_Data = self.ns.Data
+
+    def test_toc(self):
+        files, meta = toc()
+        self.assertEqual(meta["Interface"], "16001")
+        self.assertEqual(meta["SavedVariables"], "PriceBrokerForeverDB")
+        self.assertEqual(meta["OptionalDeps"], "PriceBrokerForever_Data")
+        for name in files:
+            self.assertTrue((ADDON / name).is_file(), name)
+
+    def test_loaded_message_and_defaults(self):
+        printed = list(self.mock.printed.values())
+        self.assertIn("v test loaded".replace(" test", "test"), printed[-1])
+        self.assertIn("3 market(s)", printed[-1])
+        db = self.lua.globals().PriceBrokerForeverDB
+        self.assertEqual(db.settings.sellWithin, 8)
+        self.assertEqual(db.settings.priceMode, "smart")
+
+    def test_saved_settings_are_kept(self):
+        self.lua.execute("PriceBrokerForeverDB = { settings = { sellWithin = 24 },"
+                         " lastPrices = { ['2589'] = { price = 5 } } }")
+        self.ns.InitDB()
+        db = self.lua.globals().PriceBrokerForeverDB
+        self.assertEqual(db.settings.sellWithin, 24)
+        self.assertEqual(db.settings.priceMode, "smart")
+        self.assertEqual(db.lastPrices["2589"].price, 5)
+
+    def test_market_auto_from_home_market_and_npc(self):
+        key, how = self.ns.Data.CurrentMarket(self.ns.Data)
+        self.assertEqual((key, how), ("pve_horde", "home"))
+        self.mock.npcFaction = None
+        key, _ = self.ns.Data.CurrentMarket(self.ns.Data)
+        self.assertEqual(key, "pve_neutral")
+
+    def test_market_from_realm_and_manual(self):
+        self.mock.realm = "Pvprealm"
+        self.assertEqual(self.ns.Data.CurrentMarket(self.ns.Data)[0], "pvp_horde")
+        self.ns.SetSetting("market", "pve_neutral")
+        self.assertEqual(tuple(self.ns.Data.CurrentMarket(self.ns.Data)), ("pve_neutral", "manual"))
+
+    def test_market_names(self):
+        self.assertEqual(self.ns.Data.MarketName("pve_horde"), "PvE Horde")
+        self.assertEqual(self.ns.Data.MarketName("rp_pvp_alliance"), "RP-PvP Alliance")
+        self.assertEqual(list(self.ns.Data.MarketKeys(self.ns.Data).values()),
+                         ["pve_horde", "pve_neutral", "pvp_horde"])
+
+    def test_entry_and_suffix(self):
+        e = self.ns.Data.Entry(self.ns.Data, 2589, "", "pve_horde")
+        self.assertEqual((e.p2, e.p8, e.p24, e.floor, e.grade), (1200, 1000, 900, 800, "A"))
+        link = "|cff1eff00|Hitem:15000::::::::60::::1:12722:::|h[Ring of the Bear]|h|r"
+        self.assertEqual(self.ns.Data.SuffixOf(self.ns.Data, link), "of the Bear")
+        e = self.ns.Data.EntryForLink(self.ns.Data, 15000, link, "pve_horde")
+        self.assertEqual(e.p8, 40000)
+        self.assertEqual(self.ns.Data.SuffixOf(self.ns.Data, "|Hitem:2589::::::::60:::::|h"), "")
+        self.assertIsNone(self.ns.Data.Entry(self.ns.Data, 99999, "", "pve_horde"))
+
+    def test_app_price_falls_back_to_other_horizon(self):
+        e = self.ns.Data.Entry(self.ns.Data, 2592, "", "pve_horde")
+        self.assertEqual(tuple(self.ns.Data.AppPrice(e, 2)), (3000, 24))
+        self.assertEqual(tuple(self.ns.Data.AppPrice(e, 8)), (3000, 24))
+
+    def test_suggest_app_mode(self):
+        e = "{ p2 = 1200, p8 = 1000, p24 = 900, floor = 800 }"
+        price, reason = self.suggest(e, "{ { unitPrice = 950, quantity = 5 } }", priceMode="app")
+        self.assertEqual(price, 1000)
+        self.assertIn("8 h", reason)
+        price, _ = self.suggest(e, priceMode="app", sellWithin=2)
+        self.assertEqual(price, 1200)
+
+    def test_suggest_smart_undercuts_cheaper_auction(self):
+        e = "{ p2 = 1200, p8 = 1000, p24 = 900, floor = 800 }"
+        price, reason = self.suggest(e, "{ { unitPrice = 950, quantity = 5 }, { unitPrice = 900, quantity = 2, mine = true } }")
+        self.assertEqual(price, 949)   # own auctions are ignored
+        self.assertIn("undercut", reason)
+        price, _ = self.suggest(e, "{ { unitPrice = 1100, quantity = 5 } }")
+        self.assertEqual(price, 1000)
+
+    def test_suggest_respects_floor(self):
+        e = "{ p8 = 1000, floor = 800 }"
+        price, reason = self.suggest(e, "{ { unitPrice = 500, quantity = 5 } }")
+        self.assertEqual(price, 800)
+        self.assertIn("floor", reason)
+        price, _ = self.suggest(e, "{ { unitPrice = 500, quantity = 5 } }", respectFloor=False)
+        self.assertEqual(price, 499)
+
+    def test_suggest_undercut_percent_and_silver_step(self):
+        e = "{ p8 = 100000 }"
+        price, _ = self.suggest(e, "{ { unitPrice = 50000, quantity = 1 } }", priceMode="undercut",
+                                undercutPercent=5)
+        self.assertEqual(price, 47500)
+        self.mock.copper = False
+        price, _ = self.suggest(e, "{ { unitPrice = 50050, quantity = 1 } }", priceMode="undercut")
+        self.assertEqual(price, 50000)
+        price, _ = self.suggest(e, "{ { unitPrice = 50000, quantity = 1 } }", priceMode="undercut")
+        self.assertEqual(price, 49900)
+
+    def test_suggest_without_anything(self):
+        price, reason = self.suggest("nil")
+        self.assertIsNone(price)
+        self.assertIn("type a price", reason)
+        price, reason = self.suggest("nil", "{ { unitPrice = 700, quantity = 1 } }", priceMode="app")
+        self.assertEqual(price, 699)
+
+    def test_duration_index(self):
+        d = self.ns.Data.DurationIndex
+        self.assertEqual(d(self.lua.eval("{ sellWithin = 2, duration = 0 }")), 1)
+        self.assertEqual(d(self.lua.eval("{ sellWithin = 8, duration = 0 }")), 2)
+        self.assertEqual(d(self.lua.eval("{ sellWithin = 24, duration = 0 }")), 3)
+        self.assertEqual(d(self.lua.eval("{ sellWithin = 2, duration = 3 }")), 3)
+
+    def test_money_text(self):
+        self.assertEqual(self.ns.MoneyText(123456), "12g 34s 56c")
+        self.assertEqual(self.ns.MoneyText(10005), "1g 0s 5c")
+        self.assertEqual(self.ns.MoneyText(0), "0c")
+
+
+class NoAppDataTest(BrokerTestCase):
+    app_data = None
+
+    def test_problem_and_suggestion_without_data(self):
+        self.assertIn("No prices", self.ns.Data.Problem(self.ns.Data))
+        printed = list(self.mock.printed.values())
+        self.assertIn("No prices", printed[-1])
+        self.assertEqual(self.ns.Data.CurrentMarket(self.ns.Data)[0], "pve_horde")
+
+
+class FlowTest(BrokerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.bag(0, 1, 2589, 20, name="Linen Cloth")
+        self.bag(0, 2, 2589, 7, name="Linen Cloth")
+        self.bag(1, 3, 2592, 4, name="Wool Cloth")
+        self.bag(1, 4, 6948, 1, bound=True, name="Hearthstone")
+        self.bag(2, 1, 1234, 1, name="Old Sword")
+        self.lua.execute("Mock.classes[1234] = 2; Mock.commodity[2589] = true; Mock.commodity[2592] = true")
+        self.open_ah()
+        self.ui = self.ns.UI
+
+    def test_tab_is_added_without_touching_blizzard_tabs(self):
+        ah = self.lua.globals().AuctionHouseFrame
+        self.assertEqual(len(ah.Tabs), 3)
+        self.assertEqual(self.ui.tab.text, "Price Broker")
+        self.assertFalse(self.ui.panel.shown)
+        self.ui.tab.Click(self.ui.tab)
+        self.assertTrue(self.ui.panel.shown)
+        self.lua.globals().ns_UI = self.ui
+        self.assertTrue(self.lua.eval("AuctionHouseFrame.displayMode == ns_UI.DISPLAY_MODE"))
+        self.assertEqual(ah.selectedTab, 0)
+        self.assertTrue(self.ui.tab.selected)
+        ah.SetDisplayMode(ah, "Buy")
+        self.assertFalse(self.ui.panel.shown)
+        self.assertFalse(self.ui.tab.selected)
+
+    def test_bags_grouped_by_class(self):
+        self.ui.tab.Click(self.ui.tab)
+        rows = self.ui.bagList.data
+        kinds = []
+        for i in range(1, len(rows) + 1):
+            r = rows[i]
+            kinds.append(("H", r.group.name) if r.header else (r.item.name, r.item.count))
+        self.assertEqual(kinds, [("H", "Trade Goods"), ("Linen Cloth", 27), ("Wool Cloth", 4),
+                                 ("H", "Weapon"), ("Old Sword", 1)])
+
+    def test_hide_items_without_app_price_and_collapse(self):
+        self.ui.tab.Click(self.ui.tab)
+        self.ns.SetSetting("hideNoData", True)
+        self.assertEqual(len(self.ui.bagList.data), 3)
+        header = self.ui.bagList.rows[1]
+        header.Click(header)
+        self.assertEqual(len(self.ui.bagList.data), 1)
+
+    def select(self, name):
+        rows = self.ui.bagList.data
+        for i in range(1, len(rows) + 1):
+            if rows[i].item and rows[i].item.name == name:
+                self.ui.SelectItem(self.ui, rows[i].item)
+                return rows[i].item
+        raise AssertionError(name)
+
+    def test_select_searches_and_fills_price(self):
+        self.ui.tab.Click(self.ui.tab)
+        self.select("Linen Cloth")
+        self.assertEqual(len(self.mock.searches), 1)
+        self.assertEqual(self.mock.searches[1].itemKey.itemID, 2589)
+        self.assertEqual(self.ui.d.money.Get(self.ui.d.money), 1000)   # app 8 h price
+        self.assertEqual(self.ui.d.qty.text, "27")
+        self.lua.execute("""Mock.results[2589] = {
+            { unitPrice = 950, quantity = 40, owners = {"Bob"}, numOwnerItems = 0, containsOwnerItem = false, timeLeftSeconds = 3600 },
+            { unitPrice = 990, quantity = 10, owners = {"Me"}, numOwnerItems = 10, containsOwnerItem = true } }
+            Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)""")
+        self.assertEqual(len(self.ui.auctionList.data), 2)
+        self.assertEqual(self.ui.d.money.Get(self.ui.d.money), 949)
+        self.assertIn("50 on sale", self.ui.d.state.text)
+
+    def test_user_price_is_not_overwritten_by_results(self):
+        self.ui.tab.Click(self.ui.tab)
+        self.select("Linen Cloth")
+        m = self.ui.d.money
+        m.gold.SetText(m.gold, "2")
+        m.gold.scripts.OnTextChanged(m.gold, True)
+        self.lua.execute("""Mock.results[2589] = { { unitPrice = 950, quantity = 40, owners = {"Bob"}, numOwnerItems = 0 } }
+            Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)""")
+        self.assertEqual(m.Get(m), 21000)  # 2g + the 1000 copper that was there -> 2g 10s 0c
+        self.ui.SetPrice(self.ui, 1234, None, True)
+        self.assertEqual(m.Get(m), 1234)
+
+    def test_waits_for_throttle(self):
+        self.mock.throttleReady = False
+        self.ui.tab.Click(self.ui.tab)
+        self.select("Wool Cloth")
+        self.assertEqual(len(self.mock.searches), 0)
+        self.mock.throttleReady = True
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")')
+        self.assertEqual(len(self.mock.searches), 1)
+
+    def test_post_commodity(self):
+        self.ui.tab.Click(self.ui.tab)
+        self.select("Linen Cloth")
+        self.ui.d.qty.SetText(self.ui.d.qty, "10")
+        self.ui.d.postButton.Click(self.ui.d.postButton)
+        post = self.mock.posts[1]
+        self.assertEqual((post.kind, post.quantity, post.price, post.duration), ("commodity", 10, 1000, 2))
+        db = self.lua.globals().PriceBrokerForeverDB
+        self.assertEqual(db.lastPrices["2589"].price, 1000)
+        log = db.postLog[1]
+        self.assertEqual((log.itemID, log.quantity, log.unitPrice, log.market, log.status),
+                         (2589, 10, 1000, "pve_horde", "posted"))
+
+    def test_post_item_with_confirmation_dialog(self):
+        self.mock.needsConfirmation = True
+        self.ui.tab.Click(self.ui.tab)
+        self.select("Old Sword")
+        self.assertIsNone(self.ui.d.money.Get(self.ui.d.money))  # no app price, no auctions
+        self.ui.SetPrice(self.ui, 25000, None, True)
+        self.ui.d.postButton.Click(self.ui.d.postButton)
+        self.assertEqual(self.mock.posts[1].kind, "item")
+        self.assertEqual(self.mock.posts[1].price, 25000)
+        self.assertEqual(len(self.mock.confirms), 0)
+        self.assertEqual(len(self.lua.globals().PriceBrokerForeverDB.postLog), 0)
+        self.lua.execute("StaticPopupDialogs.AUCTION_HOUSE_POST_WARNING.OnAccept()")
+        self.assertEqual(self.mock.confirms[1].price, 25000)
+        self.assertEqual(len(self.lua.globals().PriceBrokerForeverDB.postLog), 1)
+        self.assertFalse(self.mock.blizzardAccepted)
+        # With nothing of ours pending, the game's own Sell tab still works.
+        self.lua.execute("StaticPopupDialogs.AUCTION_HOUSE_POST_WARNING.OnAccept()")
+        self.assertTrue(self.mock.blizzardAccepted)
+
+    def test_post_needs_price_and_open_ah(self):
+        self.ui.tab.Click(self.ui.tab)
+        item = self.select("Old Sword")
+        ok, msg = self.ns.Post.Post(self.ns.Post, item, 1, None, 1)
+        self.assertFalse(ok)
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
+        ok, msg = self.ns.Post.Post(self.ns.Post, item, 1, 100, 1)
+        self.assertFalse(ok)
+        self.assertIn("closed", msg)
+
+    def test_market_change_reloads_prices(self):
+        self.ui.tab.Click(self.ui.tab)
+        self.select("Linen Cloth")
+        self.ns.SetSetting("market", "pvp_horde")
+        self.assertEqual(self.ui.selected.entry.p8, 2000)
+        self.assertEqual(self.ui.d.money.Get(self.ui.d.money), 2000)
+        self.assertIn("PvP Horde", self.ui.controls.market.text)
+
+    def test_market_button_cycles(self):
+        self.ui.tab.Click(self.ui.tab)
+        b = self.ui.controls.market
+        seen = []
+        for _ in range(4):
+            b.Click(b)
+            seen.append(self.ns.settings.market)
+        self.assertEqual(seen, ["pve_horde", "pve_neutral", "pvp_horde", "auto"])
+
+
+if __name__ == "__main__":
+    unittest.main()
