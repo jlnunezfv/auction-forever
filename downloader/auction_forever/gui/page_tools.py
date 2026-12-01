@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdi
                                QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSpinBox,
                                QVBoxLayout, QWidget)
 
-from .. import addon_install, fmt, ingame, markets, wowhead
+from .. import addon_install, datamove, fmt, ingame, markets, wowhead
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .theme import THEMES
@@ -440,7 +440,9 @@ class SettingsPage(Page):
 
         files = QGroupBox("Files")
         form = QFormLayout(files)
-        self.fields["data_dir"] = QLineEdit()
+        self.fields["data_dir"] = QLineEdit(readOnly=True)
+        self.fields["data_dir"].setToolTip("Change it with Move data..., which copies the"
+                                           " data there first")
         self.fields["addon_export_path"] = QLineEdit()
         browse = QPushButton("Browse...")
         browse.clicked.connect(self._browse_addon)
@@ -448,8 +450,24 @@ class SettingsPage(Page):
         row.addWidget(self.fields["addon_export_path"])
         row.addWidget(browse)
         form.addRow("Data folder", self.fields["data_dir"])
+        self.data_usage = label("", muted=True, wrap=True)
+        form.addRow("", self.data_usage)
+        self.move_button = QPushButton("Move data...")
+        self.move_button.setToolTip("Copy all the data (database, raw downloads...) to another"
+                                    " folder, check the copy and use it from then on")
+        self.move_button.clicked.connect(self._move_data)
+        self.old_data = label("", muted=True, wrap=True)
+        self.delete_old_button = QPushButton("Delete old copy...")
+        self.delete_old_button.clicked.connect(self._delete_old_data)
+        moves = QHBoxLayout()
+        moves.addWidget(self.move_button)
+        moves.addWidget(self.delete_old_button)
+        moves.addStretch(1)
+        form.addRow("", moves)
+        form.addRow("", self.old_data)
         form.addRow("Extra .lua file for the addon", row)
         left.addWidget(files)
+        shared.tasks_changed.connect(self._show_moving)
         left.addWidget(self._addon_group())
         left.addStretch(1)
 
@@ -764,6 +782,49 @@ class SettingsPage(Page):
         self.shared.run_task("Installing the addon", lambda report: self._call(work, report),
                              done, failed)
 
+    # -- data folder -----------------------------------------------------------
+    def _show_usage(self) -> None:
+        get = self.shared.actions.get("data_usage")
+        if get is None:
+            return
+
+        def show(info) -> None:
+            folder, usage, old, old_size = info
+            self.fields["data_dir"].setText(str(folder))
+            self.data_usage.setText(
+                f"Used now: <b>{datamove.size_text(usage['total'])}</b> (database"
+                f" {datamove.size_text(usage['database'])}, raw downloads"
+                f" {datamove.size_text(usage['raw'])}, other"
+                f" {datamove.size_text(usage['other'])}). Free on that drive:"
+                f" {datamove.size_text(usage['free'])}.")
+            self.old_data.setVisible(old is not None)
+            self.delete_old_button.setVisible(old is not None)
+            if old is not None:
+                self.old_data.setText(f"The old copy is still in {old} ({datamove.size_text(old_size)}),"
+                                      " not used any more. Delete it once you have checked that"
+                                      " everything is in the new folder.")
+            self._show_moving()
+
+        self.data_usage.setText("Measuring the data folder...")
+        self.shared.background(get, show, "Measuring the data folder")
+
+    def _show_moving(self) -> None:
+        busy = any(t.title.startswith(("Moving the data", "Deleting the old data"))
+                   for t in self.shared.tasks.values())
+        self.move_button.setEnabled(not busy)
+        self.delete_old_button.setEnabled(not busy)
+
+    def _move_data(self) -> None:
+        current = Path(self.fields["data_dir"].text() or ".")
+        start = str(current.parent) if current.parent != current else ""
+        target = QFileDialog.getExistingDirectory(
+            self, "Move the data to (choose or create an empty folder)", start)
+        if target:
+            self.shared.action("move_data", Path(target))
+
+    def _delete_old_data(self) -> None:
+        self.shared.action("delete_old_data")
+
     def _browse_addon(self) -> None:
         path, _f = QFileDialog.getSaveFileName(self, "Extra .lua file for the addon",
                                                self.fields["addon_export_path"].text(),
@@ -788,6 +849,7 @@ class SettingsPage(Page):
         f["history_enabled"].setChecked(bool(cfg.history_enabled))
         f["keep_auction_days"].setValue(int(cfg.keep_auction_days))
         f["data_dir"].setText(cfg.data_dir)
+        self._show_usage()
         f["addon_export_path"].setText(cfg.addon_export_path)
         f["wowhead_seconds"].setValue(float(cfg.wowhead_seconds))
         f["wow_addons_path"].setText(cfg.wow_addons_path)
@@ -828,7 +890,7 @@ class SettingsPage(Page):
             keep_snapshots_days=f["keep_snapshots_days"].value(),
             history_enabled=f["history_enabled"].isChecked(),
             keep_auction_days=f["keep_auction_days"].value(),
-            data_dir=f["data_dir"].text().strip() or "data",
+            data_dir=cfg.data_dir,  # changed only by Move data...
             addon_export_path=f["addon_export_path"].text().strip(),
             wow_addons_path=f["wow_addons_path"].text().strip(),
             wow_savedvariables_path=f["wow_savedvariables_path"].text().strip(),

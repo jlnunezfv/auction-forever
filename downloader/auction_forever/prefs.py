@@ -22,6 +22,7 @@ DEFAULTS = {
     "last_downloads": 3,
     "chart_days": 7,
     "home_market": "",          # My auction house ("" = of the latest in-game scan, else PvE Horde)
+    "old_data_dir": "",         # data folder left behind by Move data..., until deleted
     "assistant_hours": 8,
     "opportunity_discount": 0.2,
     "hidden_columns": {},       # table key -> [column keys]

@@ -345,3 +345,33 @@ def test_log_page_shows_what_the_app_is_doing(window):
     assert page.running.text() == "Nothing running now."
     page.clear()
     assert page.text.toPlainText() == "" and not shared.log_lines
+
+
+def test_settings_show_the_data_folder_and_its_size(window, tmp_path):
+    import time
+
+    from auction_forever import datamove
+
+    folder = tmp_path / "data"
+    (folder / "snapshots").mkdir(parents=True)
+    (folder / "snapshots" / "a.json.gz").write_bytes(b"x" * 3 * 1024 * 1024)
+    (folder / "history.db").write_bytes(b"y" * 2 * 1024 * 1024)
+    old = tmp_path / "old"
+    old.mkdir()
+    moved = []
+    window.shared.actions.update({
+        "data_usage": lambda: (folder, datamove.folder_usage(folder), old, 1024),
+        "move_data": moved.append})
+    window.go("settings")
+    page = window.pages["settings"]
+    page.refresh()
+    end = time.time() + 5
+    while "Used now" not in page.data_usage.text() and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert "Used now: <b>5 MB</b> (database 2 MB, raw downloads 3 MB" in page.data_usage.text()
+    assert page.fields["data_dir"].text() == str(folder) and page.fields["data_dir"].isReadOnly()
+    assert not page.delete_old_button.isHidden() and str(old) in page.old_data.text()
+    # Saving the settings never changes the data folder (only Move data... does).
+    assert page.values(window.shared.actions["config"]()).data_dir == \
+        window.shared.actions["config"]().data_dir

@@ -508,6 +508,19 @@ values, writes `config.json` (see below) and applies them at once.
 **Open config.json** opens the file itself; after editing it by hand, click
 **Reload config.json**.
 
+**Data folder:** where the database, the raw downloads and the addon files
+are kept, how much they use now (database, raw downloads, other) and the
+free space on that drive. **Move data...** copies everything to another
+folder (choose an empty or new one, for example on a faster drive or
+outside OneDrive): downloads wait meanwhile, the database is copied as it is
+at that moment, the copy is checked (every file and its size, the database
+opened, checked and holding the same downloads) and only then the app
+switches to the new folder and restarts. If anything goes wrong, the copy is
+removed and the app goes on with the old folder. The old folder is kept:
+**Delete old copy...** (it asks twice) removes it once you have checked
+that everything is there. The progress shows in the status bar and in the
+Log.
+
 **My auction house:** the auction house (for example PvE Horde) the app
 opens on. Choosing one also switches the bar at the top to it. Automatic =
 the auction house of your latest in-game scan.
@@ -625,7 +638,7 @@ bottom right to stop that.
 | `parallel_downloads` | How many houses to download at the same time: `1` = one after the other, `0` or `"all"` = all at once. Lower it if downloads fail or the PC runs short of memory (each house in flight can take a few hundred MB). The API rate limit is respected whatever the value | `3` |
 | `rulesets` | `pve`, `pvp`, `rp`, `rp_pvp`, `other` (any new kind of ruleset Blizzard adds later): `true` to download | PvE, PvP and other |
 | `factions` | `alliance`, `horde`, `neutral`: `true` to download | all |
-| `data_dir` | Where data is saved | `data` (next to the .exe) |
+| `data_dir` | Where data is saved (change it with **Move data...** in Settings, which copies the data there first) | `data` (next to the .exe) |
 | `keep_snapshots_days` | Delete raw snapshots older than this (0 = never) | `3` |
 | `history_enabled` | Keep price and sales history in `data/history.db` | `true` |
 | `keep_auction_days` | Delete single ended auctions from the history after this many days (summaries are kept forever, 0 = never) | `30` |
