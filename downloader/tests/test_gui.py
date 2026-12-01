@@ -489,3 +489,17 @@ def test_today_portfolio_and_opportunities_fill(window):
     opp.near.setChecked(True)
     settle(window)
     assert window.shared.prefs["flips_near"] is True
+
+
+def test_market_overview_and_empty_states(window):
+    window.go("market")
+    settle(window)
+    page = window.pages["market"]
+    page.tabs.setCurrentIndex(1)
+    settle(window)
+    assert page.factions.rows() and "auction houses" in page.count.text()
+    window.go("watchlist")
+    settle(window)
+    wl = window.pages["watchlist"].table
+    assert not wl.rows() and "follow no item" in wl.empty.text()
+    assert not wl.empty.isHidden()

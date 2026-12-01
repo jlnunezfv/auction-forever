@@ -154,6 +154,18 @@ class PortfolioPage(Page):
             Col("quantity", "Units", "num"), Col("unit_price", "Price", "money", width=115),
             Col("character", "Character"), Col("source", "From"),
         ], self.prefs, row_menu=lambda _r: [("Delete", lambda r: self._delete_buy(r))])
+        self.holdings.set_empty("Nothing saved yet. Price Broker Forever saves your bags (and the"
+                                " bank and mailbox when you open them) when you log out or type"
+                                " /reload.")
+        self.items.set_empty("No sale in the period. Sales come from your mailbox (scanner"
+                             " addon); the profit needs the purchases.")
+        self.days.set_empty("No sales, deposits or purchases in the period.")
+        self.paper.set_empty("No paper trade. In Opportunities, right-click a flip and choose"
+                             " Follow on paper: it is checked against what really sold.")
+        self.shopping.set_empty("The buy list is empty. In Opportunities, right-click a row and"
+                                " choose Add to the buy list.")
+        self.buys.set_empty("No purchase recorded. Buy in the Broker Buy tab of the game, or"
+                            " record one here or from Opportunities.")
         for table in (self.holdings, self.items, self.paper, self.shopping, self.buys):
             table.activated.connect(lambda r: shared.open_item(r["item_id"], r.get("suffix")))
         shop = QWidget()

@@ -100,6 +100,14 @@ class HomePage(Page):
         grid.addWidget(_box("Price alerts of your watchlist", self.alerts, buttons["alerts"]),
                        1, 0)
         grid.addWidget(_box("Last days", self.days, buttons["days"]), 1, 1)
+        self.bags.set_empty("Nothing saved yet. Install Price Broker Forever (Settings, Files and"
+                            " addons) and log in: it saves your bags, bank and mail.")
+        self.deals.set_empty("No flip passes every check now. Opportunities shows the near"
+                             " misses.")
+        self.alerts.set_empty("No price alert. Follow items (right-click any list) and set an"
+                              " alert in the Watchlist.")
+        self.days.set_empty("No sales, deposits or purchases in the last 7 days. Your mailbox"
+                            " results come from the scanner addon.")
         holder = QWidget()
         holder.setLayout(grid)
         self.add(holder, 1)

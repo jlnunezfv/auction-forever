@@ -238,6 +238,7 @@ class MainWindow(QMainWindow):
     def _context_changed(self) -> None:
         self.dirty = set(self.pages)
         self.refresh_current()
+        self.refresh_status()   # the badges count the new auction house
 
     # -- search -------------------------------------------------------------
     def _search_typed(self, text: str) -> None:
@@ -461,6 +462,7 @@ class MainWindow(QMainWindow):
             f"In-game file: {fmt.time_text(ingame['last_copy_at'])[-5:]}"
             if ingame["last_copy_at"] else "In-game file: none yet")
         self._ingame_new = data.ingame_new_scans(self.shared.prefs["ingame_seen"])
+        self._flips = data.flip_count(self.shared.ctx.scope)
         crawler = self.shared.crawler
         running = crawler is not None and crawler.running
         self.wowhead_label.setVisible(running)
@@ -475,6 +477,9 @@ class MainWindow(QMainWindow):
         new = getattr(self, "_ingame_new", 0)
         item = self.nav.item(self.nav_row("ingame"))
         item.setText(SIDEBAR_TEXT["ingame"] + (f"  ({new} new)" if new else ""))
+        flips = getattr(self, "_flips", 0)
+        item = self.nav.item(self.nav_row("opportunities"))
+        item.setText(SIDEBAR_TEXT["opportunities"] + (f"  ({flips})" if flips else ""))
         attention = getattr(self, "my_attention", 0)
         item = self.nav.item(self.nav_row("myauctions"))
         item.setText(SIDEBAR_TEXT["myauctions"] + (f"  ({attention})" if attention else ""))

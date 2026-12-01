@@ -13,7 +13,7 @@ import webbrowser
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-                               QHBoxLayout, QPushButton, QSlider, QSpinBox, QTabWidget,
+                               QHBoxLayout, QMenu, QPushButton, QSlider, QSpinBox, QTabWidget,
                                QVBoxLayout, QWidget)
 
 from .. import fmt, markets, wowhead
@@ -108,7 +108,16 @@ class ItemPage(Page):
         wh = QPushButton("Open on Wowhead")
         wh.clicked.connect(lambda: self.item_id and webbrowser.open(
             wowhead.item_url(self.item_id)))
-        for w in (self.modifier, self.follow, self.alert_button, wh):
+        trade = QPushButton("Buy / track ▾")
+        trade.setToolTip("Add the item to the buy list of Price Broker Forever, follow a flip on"
+                         " paper or record a purchase (Portfolio)")
+        menu = QMenu(trade)
+        for text, kind in (("Add to the buy list...", "shopping"),
+                           ("Follow on paper...", "paper"),
+                           ("Record a purchase...", "buy")):
+            menu.addAction(text, lambda k=kind: self._trade(k))
+        trade.setMenu(menu)
+        for w in (self.modifier, self.follow, self.alert_button, trade, wh):
             self.head_right.addWidget(w)
         self.sub = label(muted=True)
         self.add(self.sub)
@@ -628,6 +637,17 @@ class ItemPage(Page):
              "tip": tip} for key, title, tip, kind in fmt.KPI_FIELDS])
 
     # -- watchlist ----------------------------------------------------------
+    def _trade(self, kind: str) -> None:
+        """Buy list / paper trade / purchase for this item, prefilled with its flip."""
+        from .page_portfolio import trade
+        if not self.item_id:
+            return
+        row = dict(self.data.kpis(self.item_id, self.suffix or "", self.shared.ctx.scope) or {})
+        row.update(item_id=self.item_id, suffix=self.suffix or "",
+                   name=self.title_label.text())
+        if trade(self, row, kind):
+            self.shared.mark_dirty("portfolio", "home")
+
     def _toggle_follow(self) -> None:
         if self.item_id is None:
             return

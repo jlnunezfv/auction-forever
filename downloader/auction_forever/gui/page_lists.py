@@ -97,6 +97,11 @@ class OpportunitiesPage(Page):
             Col("velocity_per_hour", "Sales / hour there", "rate"),
             Col("grade", "Confidence there"),
         ], self.prefs, row_menu=self._menu)
+        self.table.set_empty("No flip now. Tick \"Show near misses\" to see the items that fail"
+                             " one check, or lower the thresholds in Settings, Flipping.")
+        self.vendor.set_empty("No listing is cheaper than what a vendor pays now.")
+        self.between.set_empty("No item is clearly cheaper here than in the other auction houses"
+                               " of this server type now.")
         self.tabs = QTabWidget()
         for table, title in ((self.table, "Flips"), (self.vendor, "Vendor"),
                              (self.between, "Between auction houses")):
@@ -200,6 +205,8 @@ class WatchlistPage(Page):
                                             ("Alert...", lambda r: self._alert()),
                                             ("Stop following", lambda r: self._remove())])
         self.table.set_style(self._style)
+        self.table.set_empty("You follow no item yet. Click Follow on an item sheet, or"
+                             " right-click an item in any list.")
         self.table.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
         self.add(self.table, 1)
 

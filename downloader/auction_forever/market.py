@@ -353,6 +353,12 @@ class MarketData(DashboardData):
         out.sort(key=lambda r: -r["profit"])
         return out[:limit]
 
+    def flip_count(self, scope: str) -> int:
+        """Flips that pass every check in a market (the sidebar badge)."""
+        rows = self._query("SELECT COUNT(*) AS n FROM item_kpis WHERE region = ? AND scope = ?"
+                           " AND flip_ok = 1", (self.region, scope))
+        return rows[0]["n"] if rows else 0
+
     def flip_notices(self, scope: str, min_profit: int) -> list[dict]:
         return self._query(
             f"SELECT {self.FLIP_COLUMNS} FROM item_kpis k LEFT JOIN items i ON i.item_id ="

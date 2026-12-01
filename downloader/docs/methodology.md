@@ -63,7 +63,7 @@ sold within H    D_H - C_H(p) >= A(p) + q
 
 A(p) = units listed now below p, D_H = genuine units bought in the next H hours,
 C_H(p) = units posted below p in those hours. D and C come together from past windows of H
-hours of the last 28 days that started within 1 h hour(s) of the
+hours of the last 28 days that started within 1 h of the
 current hour (busy hours bring both buyers and sellers). A window counts only when
 80 % of its hours have a scan, and its weight halves every
 7 days. The chance P(p, q, H) is the weighted share of windows where the

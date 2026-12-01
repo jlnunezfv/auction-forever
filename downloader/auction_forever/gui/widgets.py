@@ -225,6 +225,12 @@ class DataTable(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.view)
+        # What an empty table means and what to do (set_empty).
+        self.empty = QLabel("", self.view.viewport())
+        self.empty.setObjectName("Muted")
+        self.empty.setWordWrap(True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.hide()
         self._save_timer = QTimer(self, singleShot=True, interval=600)
         self._save_timer.timeout.connect(self._save_widths)
         self._apply_prefs()
@@ -323,6 +329,23 @@ class DataTable(QWidget):
         self.model.set_rows(rows)
         if keep and old is not None:
             self.select(lambda r: r.get(keep) == old.get(keep))
+        self._show_empty()
+
+    def set_empty(self, text: str) -> None:
+        """Text shown in the table while it has no rows."""
+        self.empty.setText(text)
+        self._show_empty()
+
+    def _show_empty(self) -> None:
+        show = bool(self.empty.text()) and not self.model.rows
+        if show:
+            vp = self.view.viewport()
+            self.empty.setGeometry(16, 8, max(100, vp.width() - 32), max(60, vp.height() - 16))
+        self.empty.setVisible(show)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._show_empty()
 
     def set_style(self, style) -> None:
         self.model.style = style

@@ -78,7 +78,7 @@ waits, and units posted below p jump the queue. For a horizon of H hours:</p>
 {f("sold within H  <=>  D_H - C_H(p) >= A(p) + q")}
 <p>A(p) = units listed now below p, D_H = genuine units bought in the next H hours,
 C_H(p) = units posted below p in those hours. D and C come together from past windows of H
-hours of the last {v("engine_days")} that started within {v("hour_spread")} hour(s) of the
+hours of the last {v("engine_days")} that started within {v("hour_spread")} of the
 current hour (busy hours bring both buyers and sellers). A window counts only when
 {v("min_coverage")} of its hours have a scan, and its weight halves every
 {v("half_life_days")}. The chance P(p, q, H) is the weighted share of windows where the

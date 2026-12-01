@@ -177,7 +177,7 @@ PARAMS: tuple[Param, ...] = (
     Param("flip_min_roi", "flip", "Minimum return", 0.10, "pct", 0, 5,
           "Expected net profit / money spent needed.", ((F, "MIN_ROI", 1),)),
     Param("flip_min_profit", "flip", "Minimum profit", 10000, "money", 0, 1e10,
-          "Expected net profit needed, in copper (10000 = 1 gold).",
+          "Expected net profit a flip must make.",
           ((F, "MIN_PROFIT", 1),)),
     Param("flip_max_half_life", "flip", "Price must come back within", 48.0, "hours", 1, 720,
           "Half-life of a price gap (how fast prices return to fair value) allowed.",
@@ -189,7 +189,7 @@ PARAMS: tuple[Param, ...] = (
           "Never buy more than this share of the units sold in a usual day (P50 of 24 h"
           " demand): more would sink your own price.", ((F, "DEMAND_SHARE", 1),)),
     Param("flip_capital", "flip", "Capital for flipping", 0, "money", 0, 1e12,
-          "Gold you are ready to keep in flips, in copper (0 = no limit).",
+          "Gold you are ready to keep in flips (0 = no limit).",
           ((F, "CAPITAL", 1),)),
     Param("flip_kelly", "flip", "Kelly fraction", 0.25, "pct", 0.05, 1,
           "Share of the Kelly size to use (0.25 = a quarter): bets a share of the capital"
@@ -214,7 +214,7 @@ PARAMS: tuple[Param, ...] = (
                " every clear flip with its most to pay and how many.",
           targets=((F, "AUTO_BUY_LIST", 1),)),
     Param("vendor_min_profit", "flip", "Vendor flips: minimum profit", 100, "money", 0, 1e9,
-          "Buying below what a vendor pays: profit per unit needed, in copper.",
+          "Buying below what a vendor pays: profit per unit needed.",
           ((F, "VENDOR_MIN_PROFIT", 1),)),
     Param("spread_min_roi", "flip", "Between auction houses: minimum return", 0.15, "pct", 0,
           5, "Price gap between two auction houses (after the cut) needed.",
@@ -233,7 +233,7 @@ PARAMS: tuple[Param, ...] = (
           help="A Windows notice after a download when a flip with at least the profit"
                " below appears.", targets=((P, "NOTIFY_FLIPS", 1),)),
     Param("notify_min_profit", "advice", "Notify flips from", 50000, "money", 0, 1e12,
-          "Expected net profit of a flip needed for a notice, in copper.",
+          "Expected net profit of a flip needed for a notice.",
           ((P, "NOTIFY_MIN_PROFIT", 1),)),
     # -- patterns ---------------------------------------------------------------------
     Param("price_effect", "patterns", "Hour/weekday price effect shown from", 0.03, "pct",
