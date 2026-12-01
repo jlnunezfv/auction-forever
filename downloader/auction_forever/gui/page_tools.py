@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdi
                                QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSpinBox,
                                QVBoxLayout, QWidget)
 
-from .. import addon_install, fmt, ingame, markets, wowhead
+from .. import addon_install, broker_export, fmt, ingame, markets, wowhead
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .theme import THEMES
@@ -451,6 +451,7 @@ class SettingsPage(Page):
         form.addRow("Extra .lua file for the addon", row)
         left.addWidget(files)
         left.addWidget(self._addon_group())
+        left.addWidget(self._broker_group())
         left.addStretch(1)
 
         what = QGroupBox("What to download")
@@ -577,7 +578,152 @@ class SettingsPage(Page):
         ingame.linkActivated.connect(lambda _l: self.shared.go("ingame"))
         form.addRow(ingame)
         path.editingFinished.connect(self._show_installed)
+        path.editingFinished.connect(lambda: self._show_broker())
         return box
+
+    # -- Price Broker Forever ---------------------------------------------------
+    def _broker_group(self) -> QGroupBox:
+        box = QGroupBox("Price Broker Forever addon (selling tab in the auction house)")
+        form = QFormLayout(box)
+        enabled = QCheckBox("Send the prices to the addon after every download")
+        self.fields["broker_enabled"] = enabled
+        form.addRow("", enabled)
+        path = QLineEdit(placeholderText=r"empty = <AddOns folder>\PriceBrokerForever_Data")
+        self.fields["broker_data_path"] = path
+        browse = QPushButton("Browse...")
+        browse.clicked.connect(self._browse_broker_dir)
+        row = QHBoxLayout()
+        row.addWidget(path)
+        row.addWidget(browse)
+        form.addRow("Price data folder", row)
+        self.broker_status = label(muted=True, wrap=True)
+        form.addRow(self.broker_status)
+        send = QPushButton("Send prices now")
+        send.setToolTip("Writes the latest recommended prices for the addon now")
+        send.clicked.connect(self.send_broker_prices)
+        self.broker_install = QPushButton("Install / update Price Broker Forever")
+        self.broker_install.setToolTip("Downloads the newest Price Broker Forever built on GitHub"
+                                       " and copies it into the AddOns folder (uses the GitHub"
+                                       " token above)")
+        self.broker_install.clicked.connect(self.install_broker)
+        row = QHBoxLayout()
+        row.addWidget(send)
+        row.addWidget(self.broker_install)
+        row.addStretch(1)
+        form.addRow(row)
+        form.addRow(label(
+            "The addon adds a <b>Price Broker</b> tab to the auction house: your bags, the"
+            " current auctions and these prices, filled in for you. WoW reads the prices only"
+            " when you log in or type /reload. They are written as a small separate addon,"
+            " PriceBrokerForever_Data, so the addon's own settings and post log (kept by WoW)"
+            " are never touched.", muted=True, wrap=True))
+        path.editingFinished.connect(self._show_broker)
+        return box
+
+    def _broker_folder(self) -> Path | None:
+        return broker_export.data_folder(self.fields["broker_data_path"].text().strip(),
+                                          self.fields["wow_addons_path"].text().strip())
+
+    def _browse_broker_dir(self) -> None:
+        start = self.fields["broker_data_path"].text() or self.fields["wow_addons_path"].text()
+        path = QFileDialog.getExistingDirectory(
+            self, "Folder for the prices (PriceBrokerForever_Data)", start)
+        if path:
+            if Path(path).name.lower() != broker_export.DATA_ADDON.lower():
+                path = str(Path(path) / broker_export.DATA_ADDON)
+            self.fields["broker_data_path"].setText(path)
+            self._show_broker()
+
+    def _show_broker(self) -> None:
+        folder = self._broker_folder()
+        problem = broker_export.check_folder(folder)
+        addons = self.fields["wow_addons_path"].text().strip()
+        version = (addon_install.toc_version(Path(addons) / broker_export.ADDON,
+                                             broker_export.ADDON) if addons else None)
+        installed = ("Price Broker Forever is not installed yet." if version is None else
+                     f"Price Broker Forever installed: version {version or '(no number)'}.")
+        last = broker_export.status_text(broker_export.load_status(self.data.db_path.parent))
+        self.broker_status.setText(" ".join(t for t in (problem, installed, last) if t))
+
+    def send_broker_prices(self) -> None:
+        folder = self._broker_folder()
+        problem = broker_export.check_folder(folder)
+        if problem:
+            self.broker_status.setText(problem)
+            return
+        get = self.shared.actions.get("config")
+        region = get().region if get else "eu"
+        home = self.prefs["home_market"]
+        db_path = self.data.db_path
+        self.broker_status.setText("Writing the prices...")
+
+        def work(_report):
+            import sqlite3
+            try:
+                conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30)
+                try:
+                    result = broker_export.export(conn, region, folder, home)
+                finally:
+                    conn.close()
+            except (broker_export.ExportError, OSError, sqlite3.Error) as exc:
+                broker_export.save_status(db_path.parent, None, str(exc))
+                return False, str(exc)
+            broker_export.save_status(db_path.parent, result)
+            return True, result.text()
+
+        def done(result):
+            self._show_broker()
+            ok, text = result
+            if not ok:
+                self.broker_status.setText("Not sent: " + text)
+
+        self.shared.run_task("Sending prices to Price Broker Forever", work, done,
+                             lambda message: self.broker_status.setText(message),
+                             text="writing the prices")
+
+    def install_broker(self) -> None:
+        path = self.fields["wow_addons_path"].text().strip()
+        problem = addon_install.check_addons_dir(path)
+        if problem:
+            self.broker_status.setText(problem)
+            return
+        self._addons_dir_chosen()
+        token = self._token()
+        backup = self.data.db_path.parent / "addon-backup"
+        addon = broker_export.ADDON
+        self.broker_install.setEnabled(False)
+        self.broker_status.setText("Downloading the newest Price Broker Forever from GitHub...")
+
+        def work(report):
+            report("asking GitHub for the newest build", 0, 3)
+            build = addon_install.latest_build(token, artifact=addon)
+            if build is None:
+                raise addon_install.InstallError("GitHub has no build of Price Broker Forever"
+                                                 " yet.")
+            report("downloading it", 1, 3)
+            data = addon_install.download(build, token)
+            report("copying it into the AddOns folder", 2, 3)
+            return build, addon_install.install(data, Path(path), backup, addon)
+
+        def done(result):
+            self.broker_install.setEnabled(True)
+            ok, value = result
+            if not ok:
+                self.broker_status.setText(value)
+                return
+            build, version = value
+            self._show_broker()
+            self.broker_status.setText(
+                f"Installed Price Broker Forever {version}, built {build.created_at[:10]}"
+                f" ({build.branch}, {build.commit}). In the game type /reload, or restart WoW. "
+                + self.broker_status.text())
+
+        def failed(message):
+            self.broker_install.setEnabled(True)
+            self.broker_status.setText(message)
+
+        self.shared.run_task("Installing Price Broker Forever",
+                             lambda report: self._call(work, report), done, failed)
 
     def _base(self):
         get = self.shared.actions.get("base")
@@ -676,6 +822,7 @@ class SettingsPage(Page):
         save = self.shared.actions.get("save_config")
         self._show_installed()
         self._show_saved()
+        self._show_broker()
         if get is None or save is None:
             return
         cfg = get()
@@ -792,7 +939,10 @@ class SettingsPage(Page):
         f["wowhead_seconds"].setValue(float(cfg.wowhead_seconds))
         f["wow_addons_path"].setText(cfg.wow_addons_path)
         f["wow_savedvariables_path"].setText(cfg.wow_savedvariables_path)
+        f["broker_enabled"].setChecked(bool(cfg.broker_enabled))
+        f["broker_data_path"].setText(cfg.broker_data_path)
         self._show_installed()
+        self._show_broker()
         self._show_saved()
         for (group, key), box in self.checks.items():
             box.setChecked(bool(getattr(cfg, group).get(key)))
@@ -832,6 +982,8 @@ class SettingsPage(Page):
             addon_export_path=f["addon_export_path"].text().strip(),
             wow_addons_path=f["wow_addons_path"].text().strip(),
             wow_savedvariables_path=f["wow_savedvariables_path"].text().strip(),
+            broker_enabled=f["broker_enabled"].isChecked(),
+            broker_data_path=f["broker_data_path"].text().strip(),
             wowhead_seconds=int(wowhead_seconds) if wowhead_seconds.is_integer()
             else wowhead_seconds,
             rulesets={k: self.checks[("rulesets", k)].isChecked() for k in RULESET_TYPES},

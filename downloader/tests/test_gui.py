@@ -305,3 +305,26 @@ def test_long_tasks_show_progress_in_the_status_bar(window):
     window.show_tasks()
     assert ended == ["ok"] and window.shared.tasks == {}
     assert not window.task_bar.isVisibleTo(window) and tools.clear_button.isEnabled()
+
+
+def test_settings_price_broker(window, tmp_path):
+    import time
+
+    addons = tmp_path / "World of Warcraft" / "_forever_" / "Interface" / "AddOns"
+    addons.mkdir(parents=True)
+    window.go("settings")
+    page = window.pages["settings"]
+    page.fields["wow_addons_path"].setText(str(addons))
+    page._show_broker()
+    assert "not installed yet" in page.broker_status.text()
+    page.send_broker_prices()
+    end = time.time() + 10
+    while "Prices sent" not in page.broker_status.text() and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert "Prices sent" in page.broker_status.text()
+    assert (addons / "PriceBrokerForever_Data" / "Data.lua").is_file()
+    page.fields["broker_enabled"].setChecked(False)
+    page.save()
+    assert window.saved[-1].broker_enabled is False
+    assert window.saved[-1].broker_data_path == ""

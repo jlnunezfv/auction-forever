@@ -1,0 +1,138 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from auction_forever import broker_export as be
+from auction_forever.config import Config
+from auction_forever.history import HistoryDB
+
+ADDON_DIR = Path(__file__).resolve().parents[2] / "addon" / "PriceBrokerForever"
+
+
+def make_db(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    c = db.conn
+    c.executemany("INSERT INTO houses (region, house_id, name, faction, server_type)"
+                  " VALUES ('eu', ?, ?, ?, ?)",
+                  [(1, "Horde", "horde", "pve"), (2, "Horde", "horde", "pvp"),
+                   (3, "Blackwater", "neutral", "pve")])
+    rows = [
+        # scope, item, suffix, p2, p8, p24, floor, p50, max, grade, vel, stack, min
+        ("pve_horde", 2589, "", 1200, 1000, 900.4, 800, 1000, 1500, "A", 12.5, 20, 950),
+        ("pve_horde", 15000, "of the Bear", 50000, 40000, 30000, 25000, 40000, 60000, "B", 0.1, 1,
+         None),
+        ("pve_horde", 777, "", None, None, None, None, None, 10, "C", None, None, None),
+        ("pvp_horde", 2589, "", 2200, 2000, 1900, 1800, 2000, 2500, "A", 3, 20, 2100),
+        ("all", 2589, "", 1, 1, 1, 1, 1, 1, "A", 1, 1, 1),
+        ("house:1", 2589, "", 1, 1, 1, 1, 1, 1, "A", 1, 1, 1),
+    ]
+    c.executemany(
+        "INSERT INTO item_kpis (region, scope, item_id, suffix, computed_at, window_hours,"
+        " price_2h_80, price_8h_80, price_24h_80, floor_price, p50, max_price, grade,"
+        " velocity_per_hour, stack_size, min_price_now) VALUES ('eu', ?, ?, ?, 1767220000, 336,"
+        " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    c.executemany("INSERT INTO addon_scans (scan_id, region, realm, house_label, started_at,"
+                  " api_house_id) VALUES (?, 'eu', ?, 'Horde', ?, ?)",
+                  [("a", "Firemaw", 100, 2), ("b", "Nethergarde", 200, 1)])
+    c.commit()
+    return db
+
+
+def addons(tmp_path):
+    path = tmp_path / "World of Warcraft" / "_forever_" / "Interface" / "AddOns"
+    path.mkdir(parents=True)
+    return path
+
+
+def test_collect(tmp_path):
+    db = make_db(tmp_path)
+    data = be.collect(db.conn, "eu", now=1767225600)
+    assert sorted(data["markets"]) == ["pve_horde", "pvp_horde"]
+    m = data["markets"]["pve_horde"]
+    assert m["name"] == "PvE Horde"
+    assert m["items"][2589] == [1200, 1000, 900, 800, 1000, 1500, "A", 12.5, 20, 950]
+    assert 777 not in m["items"]  # no price at all
+    assert m["variants"][15000]["of the Bear"][1] == 40000
+    assert data["realms"] == {"Firemaw": "pvp", "Nethergarde": "pve"}
+    assert data["homeMarket"] == "pve_horde"  # latest in-game scan
+    assert be.collect(db.conn, "eu", "pvp_horde")["homeMarket"] == "pvp_horde"
+    assert data["suffixes"][12722] == "of the Bear"
+
+
+def test_folder_rules(tmp_path):
+    folder = addons(tmp_path)
+    assert be.data_folder("", str(folder)) == folder / be.DATA_ADDON
+    assert be.data_folder("", "") is None
+    assert be.data_folder(str(tmp_path / "x"), str(folder)) == tmp_path / "x"
+    assert be.check_folder(None)
+    assert "own folder" in be.check_folder(folder / be.ADDON)
+    assert "named" in be.check_folder(tmp_path / "Other")
+    assert "does not exist" in be.check_folder(tmp_path / "nope" / be.DATA_ADDON)
+    assert be.check_folder(folder / be.DATA_ADDON) == ""
+
+
+def test_export_writes_only_its_files(tmp_path):
+    db = make_db(tmp_path)
+    folder = addons(tmp_path)
+    (folder / be.ADDON).mkdir()
+    (folder / be.ADDON / f"{be.ADDON}.toc").write_text("## Interface: 16002\n## Version: 1\n")
+    target = folder / be.DATA_ADDON
+    target.mkdir()
+    (target / "keep.txt").write_text("mine")
+    result = be.export(db.conn, "eu", target, now=1767225600)
+    assert (result.markets, result.items) == (2, 3)
+    assert sorted(p.name for p in target.iterdir()) == ["Data.lua", f"{be.DATA_ADDON}.toc",
+                                                         "keep.txt"]
+    toc = (target / f"{be.DATA_ADDON}.toc").read_text()
+    assert "## Interface: 16002" in toc and toc.strip().endswith("Data.lua")
+    lua = (target / "Data.lua").read_text()
+    assert lua.startswith("-- Written by the Auction Forever desktop app")
+    assert '["pve_horde"]' in lua
+    # the addon's own SavedVariables are elsewhere and never written
+    assert not list(tmp_path.rglob("PriceBrokerForever.lua"))
+
+
+def test_export_after_download_records_status(tmp_path):
+    db = make_db(tmp_path)
+    folder = addons(tmp_path)
+    (tmp_path / "prefs.json").write_text(json.dumps({"home_market": "pvp_horde"}))
+    cfg = Config(region="eu", wow_addons_path=str(folder))
+    result = be.export_after_download(db.conn, cfg, tmp_path, tmp_path)
+    assert result is not None
+    assert "2 market(s)" in result.text()
+    assert 'homeMarket = "pvp_horde"' in (folder / be.DATA_ADDON / "Data.lua").read_text()
+    assert be.load_status(tmp_path)["items"] == 3
+    # turned off, or not set up: nothing happens
+    assert be.export_after_download(db.conn, Config(broker_enabled=False,
+                                                    wow_addons_path=str(folder)), None,
+                                    tmp_path) is None
+    assert be.export_after_download(db.conn, Config(), None, tmp_path) is None
+    # a bad folder is remembered as an error, never raised
+    bad = Config(wow_addons_path=str(folder), broker_data_path=str(folder / be.ADDON))
+    assert be.export_after_download(db.conn, bad, None, tmp_path) is None
+    assert "own folder" in be.status_text(be.load_status(tmp_path))
+
+
+def test_lua_is_read_by_the_addon(tmp_path):
+    """The exported file loads in Lua and the addon finds the prices in it."""
+    lupa = pytest.importorskip("lupa")
+    db = make_db(tmp_path)
+    data = be.collect(db.conn, "eu", now=1767225600)
+    lua = lupa.lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute((ADDON_DIR.parent / "tests" / "broker_mock.lua").read_text())
+    lua.execute(be.to_lua(data))
+    ns = lua.table()
+    for name in ("Core.lua", "Data.lua"):
+        chunk = lua.eval("function(code, name) return assert(loadstring(code, name)) end")(
+            (ADDON_DIR / name).read_text(), name)
+        chunk("PriceBrokerForever", ns)
+    lua.execute('Mock.FireEvent("ADDON_LOADED", "PriceBrokerForever")')
+    assert ns.Data.Problem(ns.Data) is None
+    entry = ns.Data.Entry(ns.Data, 2589, "", "pve_horde")
+    assert (entry.p2, entry.p8, entry.p24, entry.floor, entry.grade, entry.minNow) == \
+        (1200, 1000, 900, 800, "A", 950)
+    link = "|Hitem:15000::::::::60::::1:12722:::|h[Ring]|h"
+    assert ns.Data.EntryForLink(ns.Data, 15000, link, "pve_horde").p8 == 40000
+    lua.globals().Mock.realm = "Firemaw"
+    assert ns.Data.CurrentMarket(ns.Data)[0] == "pvp_horde"

@@ -17,10 +17,17 @@ end
 Search.SameKey = SameKey
 
 function Search.IsCommodity(location)
-    if not (C_AuctionHouse and C_AuctionHouse.GetItemCommodityStatus) then
+    if not (location and C_AuctionHouse and C_AuctionHouse.GetItemCommodityStatus) then
         return false
     end
-    local status = C_AuctionHouse.GetItemCommodityStatus(location)
+    -- The slot may have been emptied by a post a moment ago.
+    if C_Item and C_Item.DoesItemExist and not C_Item.DoesItemExist(location) then
+        return false
+    end
+    local ok, status = pcall(C_AuctionHouse.GetItemCommodityStatus, location)
+    if not ok then
+        return false
+    end
     local commodity = Enum and Enum.ItemCommodityStatus and Enum.ItemCommodityStatus.Commodity or 2
     return status == commodity
 end

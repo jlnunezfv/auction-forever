@@ -92,6 +92,11 @@ class Config:
     # (ingame.py). Empty = found from wow_addons_path:
     # _forever_/WTF/Account/<every account>/SavedVariables.
     wow_savedvariables_path: str = ""
+    # Price Broker Forever: after every download that saved new data, write
+    # the recommended prices for the addon (broker_export.py).
+    broker_enabled: bool = True
+    # Folder of the price data addon. Empty = <wow_addons_path>/PriceBrokerForever_Data.
+    broker_data_path: str = ""
 
     def validate(self) -> list[str]:
         """Return a list of human-readable problems (empty when valid)."""
@@ -153,6 +158,10 @@ HELP = {
     "wow_savedvariables_path": "SavedVariables folder where WoW saves the addon's scans"
                                " (...\\_forever_\\WTF\\Account\\<ACCOUNT>\\SavedVariables);"
                                " empty = found from the AddOns folder",
+    "broker_enabled": "Send the recommended prices to the Price Broker Forever addon after"
+                      " every download",
+    "broker_data_path": "Folder for the Price Broker Forever prices (an addon folder named"
+                        " PriceBrokerForever_Data); empty = inside the AddOns folder",
     "addon_export_path": "Optional full path of an extra .lua file with the prices, for the addon;"
                          ' empty = none',
 }

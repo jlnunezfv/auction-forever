@@ -1,7 +1,8 @@
 name: Build addon
 
-# Packs the WoW: Forever addon so the desktop app (Settings > Install / update
-# addon) can download its newest version: artifact "AuctionForeverScanner".
+# Packs the WoW: Forever addons so the desktop app (Settings > Install / update
+# addon) can download their newest version: one artifact per addon,
+# "AuctionForeverScanner" and "PriceBrokerForever".
 on:
   push:
     paths: ["addon/**", ".github/workflows/build-addon.yml"]
@@ -12,15 +13,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check the addon folder
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test the addons
+        run: |
+          pip install lupa==2.8
+          python -m unittest discover -s addon/tests
+      - name: Check the addon folders
         run: |
           if [ ! -f addon/AuctionForeverScanner/AuctionForeverScanner.toc ]; then
-            echo "::notice::No addon in this branch yet, nothing to pack."
+            echo "::notice::No Auction Forever Scanner in this branch, not packed."
+          fi
+          if [ ! -f addon/PriceBrokerForever/PriceBrokerForever.toc ]; then
+            echo "::notice::No Price Broker Forever in this branch, not packed."
           fi
       - uses: actions/upload-artifact@v4
         if: hashFiles('addon/AuctionForeverScanner/AuctionForeverScanner.toc') != ''
         with:
           name: AuctionForeverScanner
           path: addon/AuctionForeverScanner/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('addon/PriceBrokerForever/PriceBrokerForever.toc') != ''
+        with:
+          name: PriceBrokerForever
+          path: addon/PriceBrokerForever/
           if-no-files-found: error
           retention-days: 90
