@@ -22,6 +22,7 @@ from .page_log import LogPage
 from .page_myauctions import MyAuctionsPage
 from .page_lists import OpportunitiesPage, WatchlistPage
 from .page_market import MarketPage
+from .page_methodology import MethodologyPage
 from .page_portfolio import PortfolioPage
 from .page_tools import SHORTCUTS, SettingsPage, ToolsPage
 
@@ -34,7 +35,8 @@ SECTIONS = (
                         ("market", "▦   Market"))),
     ("Data", (("auctions", "☰   Auction browser"), ("ingame", "⌖   In-game scans"),
               ("downloads", "⇩   Download status"))),
-    ("App", (("tools", "⚒   Maintenance"), ("settings", "⚙   Settings"), ("log", "≡   Log"))),
+    ("App", (("tools", "⚒   Maintenance"), ("settings", "⚙   Settings"), ("log", "≡   Log"),
+             ("methodology", "∑   Formulas & methodology"))),
 )
 SIDEBAR = tuple(page for _section, pages in SECTIONS for page in pages)
 SIDEBAR_TEXT = dict(SIDEBAR)
@@ -69,7 +71,8 @@ class MainWindow(QMainWindow):
         for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, MyAuctionsPage,
                     PortfolioPage,
                     AuctionsPage,
-                    InGamePage, DownloadsPage, ToolsPage, SettingsPage, LogPage, ItemPage):
+                    InGamePage, DownloadsPage, ToolsPage, SettingsPage, LogPage, MethodologyPage,
+                    ItemPage):
             page = cls(shared)
             self.pages[cls.key] = page
             self.stack.addWidget(page)

@@ -1,5 +1,5 @@
 """Sell-time model: the best price to sell within 2, 8 and 24 hours at 80 %
-(docs/price-analysis.md section 12), and the time patterns of an item (12.8).
+(Formulas & methodology (methodology.py) section 12), and the time patterns of an item (12.8).
 
 With a commodity auction house a stack of q units posted at price p is
 bought once buyers have taken every unit listed cheaper, plus the stack.

@@ -10,11 +10,12 @@ from PySide6.QtCore import QDate, QItemSelection, QItemSelectionModel, Qt, QTime
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGroupBox, QHBoxLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSpinBox,
-                               QVBoxLayout, QWidget)
+                               QTabWidget, QVBoxLayout, QWidget)
 
-from .. import addon_install, broker_export, datamove, fmt, ingame, markets, wowhead
+from .. import addon_install, broker_export, datamove, fmt, ingame, markets, tuning, wowhead
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
+from .settings_analysis import AnalysisTab
 from .theme import THEMES
 from .widgets import Col, DataTable, label
 
@@ -388,13 +389,28 @@ class SettingsPage(Page):
         self.add(self.message)
         self.message.hide()
 
-        body = QWidget()
-        cols = QHBoxLayout(body)
-        cols.setContentsMargins(0, 0, 0, 0)
-        left = QVBoxLayout()
-        right = QVBoxLayout()
-        cols.addLayout(left, 3)
-        cols.addLayout(right, 2)
+        # Tabs: the app's own settings, then one tab per group of analysis
+        # settings (tuning.GROUPS).
+        self.tabs = QTabWidget()
+        pages = {}
+        for key, title in (("general", "General"), ("files", "Files and addons"),
+                           ("window", "Window")):
+            page = QWidget()
+            QVBoxLayout(page)
+            pages[key] = page
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QScrollArea.NoFrame)
+            scroll.setWidget(page)
+            self.tabs.addTab(scroll, title)
+        left = pages["general"].layout()
+        files_tab = pages["files"].layout()
+        right = pages["window"].layout()
+        self.analysis_tabs: list[AnalysisTab] = []
+        for key, title, text in tuning.GROUPS:
+            tab = AnalysisTab(key, text)
+            self.analysis_tabs.append(tab)
+            self.tabs.addTab(tab, title)
 
         self.fields: dict[str, QWidget] = {}
         api = QGroupBox("Battle.net API")
@@ -466,11 +482,11 @@ class SettingsPage(Page):
         form.addRow("", moves)
         form.addRow("", self.old_data)
         form.addRow("Extra .lua file for the addon", row)
-        left.addWidget(files)
+        files_tab.addWidget(files)
         shared.tasks_changed.connect(self._show_moving)
-        left.addWidget(self._addon_group())
-        left.addWidget(self._broker_group())
-        left.addStretch(1)
+        files_tab.addWidget(self._addon_group())
+        files_tab.addWidget(self._broker_group())
+        files_tab.addStretch(1)
 
         what = QGroupBox("What to download")
         form = QFormLayout(what)
@@ -480,14 +496,15 @@ class SettingsPage(Page):
                 box = QCheckBox(NESTED_HELP[group][key])
                 self.checks[(group, key)] = box
                 form.addRow(box)
-        right.addWidget(what)
+        left.addWidget(what)
 
         wh = QGroupBox("Wowhead")
         form = QFormLayout(wh)
         self.fields["wowhead_seconds"] = QDoubleSpinBox(minimum=WOWHEAD_MIN_SECONDS,
                                                         maximum=3600, decimals=1, suffix=" s")
         form.addRow("Seconds between requests", self.fields["wowhead_seconds"])
-        right.addWidget(wh)
+        left.addWidget(wh)
+        left.addStretch(1)
 
         look = QGroupBox("Window")
         form = QFormLayout(look)
@@ -519,11 +536,7 @@ class SettingsPage(Page):
         for key, widget in self.fields.items():
             if key in HELP:
                 widget.setToolTip(HELP[key])
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
-        scroll.setWidget(body)
-        self.add(scroll, 1)
+        self.add(self.tabs, 1)
 
     # -- WoW: Forever addon ----------------------------------------------------
     def _addon_group(self) -> QGroupBox:
@@ -1017,6 +1030,8 @@ class SettingsPage(Page):
         self.theme.setCurrentIndex(max(0, self.theme.findData(self.prefs["theme"])))
         self.names.setCurrentIndex(max(0, self.names.findData(self.prefs["names"])))
         self._fill_home_market()
+        for tab in self.analysis_tabs:
+            tab.set_values(cfg.analysis)
         problems = self.shared.actions.get("problems", lambda: [])()
         self._show_message(" ".join(problems), "Bad" if problems else None)
 
@@ -1055,7 +1070,19 @@ class SettingsPage(Page):
             wowhead_seconds=int(wowhead_seconds) if wowhead_seconds.is_integer()
             else wowhead_seconds,
             rulesets={k: self.checks[("rulesets", k)].isChecked() for k in RULESET_TYPES},
-            factions={k: self.checks[("factions", k)].isChecked() for k in FACTIONS})
+            factions={k: self.checks[("factions", k)].isChecked() for k in FACTIONS},
+            analysis=self.analysis_values())
+
+    def analysis_values(self) -> dict:
+        """The analysis settings of the form, only those that differ from
+        the default (config.json stays short)."""
+        out = {}
+        defaults = tuning.defaults()
+        for tab in self.analysis_tabs:
+            for key, value in tab.values().items():
+                if value != defaults[key]:
+                    out[key] = value
+        return out
 
     def save(self) -> None:
         get = self.shared.actions.get("config")
@@ -1071,7 +1098,10 @@ class SettingsPage(Page):
         if error:
             self._show_message(f"Not saved: {error}", "Bad")
         else:
-            self._show_message("Saved. Downloads use the new settings from now on.", "Good")
+            self._show_message("Saved. Downloads use the new settings from now on; the analysis"
+                               " settings apply from the next statistics computation.", "Good")
+            self.shared.mark_dirty(*[k for k in ("home", "opportunities", "myauctions",
+                                                 "portfolio", "methodology", "item")])
 
     def _show_message(self, text: str, kind: str | None) -> None:
         self.message.setObjectName(kind or "")

@@ -1,4 +1,4 @@
-"""Methodology v2 (docs/price-analysis.md section 12) on top of kpis.py.
+"""Methodology v2 (Formulas & methodology (methodology.py) section 12) on top of kpis.py.
 
 * market_v2(): per market (every house of one server type and faction
   added up, markets.py), after the classic KPIs of kpis.finalize: shrinkage

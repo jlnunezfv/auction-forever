@@ -130,6 +130,10 @@ PARAMS: tuple[Param, ...] = (
     Param("undercut", "classic", "Cancellation: cheaper listing", 0.95, "pct", 0.5, 1.0,
           "An auction that vanished while a listing this much cheaper stayed was cancelled,"
           " not sold.", ((K, "UNDERCUT", 1),)),
+    Param("smooth_hours", "classic", "Smoothed sales: prior weight", 72.0, "hours", 0, 2000,
+          "Sales per hour of rare items are pulled toward the rate of their item class with"
+          " the weight of this many hours of data (Gamma-Poisson).",
+          ((A, "SMOOTH_HOURS", 1),)),
     Param("bait_share", "classic", "Usual price: units to buy", 0.10, "pct", 0.0, 1.0,
           "\"Now vs usual\" and the buy price use the average price of the cheapest units"
           " up to this share of a day of sales (at least 1 unit), so one cheap bait unit"

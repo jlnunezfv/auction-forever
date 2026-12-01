@@ -1,4 +1,4 @@
-"""Per item selling statistics (KPIs): section 11 of docs/price-analysis.md.
+"""Per item selling statistics (KPIs): section 11 of Formulas & methodology (methodology.py).
 
 A market is (region, scope, item_id, suffix). scope is a market key
 (markets.py: every house of one server type and faction together, e.g.
@@ -260,7 +260,7 @@ CREATE TABLE IF NOT EXISTS kpi_rollup_state (
     scans_to INTEGER NOT NULL DEFAULT 0,   -- scans added up to this time
     PRIMARY KEY (region, house_id)
 );
--- Ended auctions per day and price step (cleaned as in docs/price-analysis.md 9.1).
+-- Ended auctions per day and price step (cleaned as in Formulas & methodology (methodology.py) 9.1).
 CREATE TABLE IF NOT EXISTS kpi_daily (
     region TEXT NOT NULL, house_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
     suffix TEXT NOT NULL, day INTEGER NOT NULL, bucket INTEGER NOT NULL,

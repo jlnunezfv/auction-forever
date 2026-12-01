@@ -167,7 +167,7 @@ def _lua_entry(entry: dict) -> str:
 def _lua_stats(stats: dict | None) -> list[str]:
     split = split_stats(stats)
     lines = [
-        "  -- Selling statistics of the last 14 days (docs/price-analysis.md, section 11).",
+        "  -- Selling statistics of the last 14 days (Formulas & methodology (methodology.py), section 11).",
         "  -- max = recommended max price, floor = min price (copper); p8 / p24 = chance to",
         "  -- sell in 8 / 24 h; grade A (reliable) / B (approx.) / C (little data); vel =",
         "  -- genuine units sold per hour; dos = days of stock; below = units listed below",

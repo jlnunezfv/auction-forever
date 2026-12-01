@@ -1,4 +1,4 @@
-"""Item analysis section of the item sheet (docs/price-analysis.md 12.7).
+"""Item analysis section of the item sheet (Formulas & methodology (methodology.py) 12.7).
 
 Top to bottom, for one auction house (every house of a server type and
 faction added up, markets.py; the one of the top bar by default): the

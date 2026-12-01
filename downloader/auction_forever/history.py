@@ -334,7 +334,7 @@ CREATE TABLE IF NOT EXISTS faction_hourly (
 ) WITHOUT ROWID;
 
 -- Selling statistics per market, refreshed after every download that saved
--- new data (kpis.py; section 11 of docs/price-analysis.md). A market is
+-- new data (kpis.py; section 11 of Formulas & methodology (methodology.py)). A market is
 -- (region, scope, item_id, suffix): scope = a faction ('alliance', 'horde',
 -- 'neutral': all its houses together), 'house:<id>' or 'all' (the region).
 -- Prices in copper, chances 0..1, velocity in units per hour.
@@ -1012,7 +1012,7 @@ class HistoryDB:
                 "SELECT auction_id, item_id, unit_price, quantity, time_left,"
                 " COALESCE(suffix, '') FROM auctions "
                 "WHERE region=? AND house_id=? AND ended_at IS NULL", (region, house.id))}
-            # For the cancellation checks (docs/price-analysis.md 4.2): per item
+            # For the cancellation checks (Formulas & methodology (methodology.py) 4.2): per item
             # and suffix, the new auctions by quantity, and the cheapest auction
             # that was listed before and is still listed now.
             reposted: dict[tuple, tuple[int, int]] = {}   # (item, suffix, qty) -> (price, id)

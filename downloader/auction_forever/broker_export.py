@@ -16,7 +16,7 @@ PriceBrokerForever) never deletes the prices. Each side owns one file.
 
 The data is one table per market ("pve_horde"...: every auction house of a
 server type and faction, markets.py) with, per item, the 2 / 8 / 24 h prices
-at 80 % and a few statistics from item_kpis (docs/price-analysis.md).
+at 80 % and a few statistics from item_kpis (Formulas & methodology (methodology.py)).
 """
 
 from __future__ import annotations

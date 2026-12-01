@@ -185,8 +185,19 @@ def test_export_and_settings(window, tmp_path):
     window.go("settings")
     page = window.pages["settings"]
     page.fields["interval_minutes"].setValue(30)
+    # the analysis tabs come from the registry; only changed values are saved
+    from auction_forever import tuning
+    titles = [page.tabs.tabText(i) for i in range(page.tabs.count())]
+    assert titles[:3] == ["General", "Files and addons", "Window"]
+    assert titles[3:] == [name for _k, name, _t in tuning.GROUPS]
+    flip = next(t for t in page.analysis_tabs if t.group == "flip")
+    flip.editors["flip_min_roi"].setValue(25.0)
+    flip.editors["flip_min_profit"].set_value(12345)
     page.save()
     assert window.saved and window.saved[0].interval_minutes == 30
+    assert window.saved[0].analysis == {"flip_min_roi": 0.25, "flip_min_profit": 12345}
+    flip.defaults()
+    assert page.analysis_values() == {}
 
 
 def test_book_bands():

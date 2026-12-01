@@ -130,3 +130,21 @@ def test_tuning_writes_the_modules():
     assert tuning.clean({"sell_target": 5})["sell_target"] == 0.99
     tuning.apply({})
     assert sm.TARGET == 0.8
+
+
+def test_methodology_names_every_section_and_is_in_docs():
+    from pathlib import Path
+
+    from auction_forever import methodology
+    tuning.apply({})
+    page = methodology.html()
+    for _a, title, _b in methodology.sections():
+        assert title in page
+    for p in tuning.PARAMS:   # every setting is listed with its value
+        assert p.label in page
+    tuning.apply({"flip_z": 3})
+    assert ">3</span>" in methodology.html()
+    tuning.apply({})
+    doc = Path(__file__).resolve().parents[1] / "docs" / "methodology.md"
+    assert doc.read_text(encoding="utf-8") == methodology.markdown(), (
+        "docs/methodology.md is out of date: write methodology.markdown() to it")
