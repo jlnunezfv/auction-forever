@@ -44,6 +44,7 @@ PRIOR_K = 5          # Beta prior strength (units) for the price curve (6.2)
 OUTLIER_FACTOR = 3   # order book: listings above 3 x P50 never compete (4.4)
 TREND_ALERT = 0.15
 UNDERCUT = 0.95
+BAIT_SHARE = 0.10    # "now vs usual" uses the cheapest units up to this share of a day of sales
 BUCKETS = [0, .85, .90, .95, 1.00, 1.05, 1.10, 1.20, 1.35, 1.50, 2.00]
 
 # Methodology v2 (section 12), houses only: name -> SQL type.
@@ -64,6 +65,22 @@ V2_TYPES = {
     "history_hours": "REAL", "unknown_share": "REAL", "matched_share": "REAL",
     "miss_rate": "REAL",              # 12.4: share of 'genuine' sales that were re-posts
     "shrink_weight": "REAL",          # 12.1: n / (n + K), 1 = the house's own data only
+    # quick wins (2026-12): buying price of a few units, price intervals
+    "buy_vwap": "INTEGER", "buy_units": "INTEGER",
+    **{f"{k}_{h}h": "INTEGER" for h in sellmodel.HORIZONS for k in ("low", "high")},
+    # 12.9 most gold per hour with re-posts
+    "evh_price": "INTEGER", "evh_listing": "INTEGER", "evh_prob": "REAL", "evh_rate": "REAL",
+    # 12.10 own results
+    "own_cases": "REAL", "own_sold": "REAL", "own_expected": "REAL", "own_offset": "REAL",
+    # 12.11 smoothed demand (Gamma-Poisson by item class)
+    "velocity_smoothed": "REAL",
+    # 12.12 flipping
+    "fair_value": "INTEGER", "fair_sigma": "REAL", "flip_z": "REAL", "half_life_h": "REAL",
+    "flip_units": "INTEGER", "flip_max_buy": "INTEGER", "flip_cost": "INTEGER",
+    "flip_resell": "INTEGER", "flip_prob": "REAL", "flip_profit": "INTEGER",
+    "flip_roi": "REAL", "flip_exit_h": "REAL", "flip_cvar": "INTEGER", "flip_kelly": "REAL",
+    "flip_score": "REAL", "flip_ok": "INTEGER", "flip_why": "TEXT",
+    "undercut_2h": "REAL", "vendor_units": "INTEGER", "vendor_profit": "INTEGER",
 }
 V2_COLUMNS = tuple(V2_TYPES)
 
@@ -295,6 +312,29 @@ CREATE TABLE IF NOT EXISTS kpi_calibration (
     hit_80 REAL,                   -- share of those that sold in time
     brier REAL,                    -- mean of (P - outcome)^2 over every case
     PRIMARY KEY (region, scope, horizon)
+);
+-- 12.3: the auctions replayed by the last check: the raw chance the model gave
+-- when each was posted and whether it sold in time (p, y), per horizon.
+CREATE TABLE IF NOT EXISTS kpi_calib_cases (
+    region TEXT NOT NULL, scope TEXT NOT NULL, horizon INTEGER NOT NULL,
+    p REAL NOT NULL, y REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_kpi_calib_cases ON kpi_calib_cases (region, scope, horizon);
+-- 12.3 / 12.10: isotonic map of the chances per market and horizon (JSON list
+-- of [raw, real] points), fitted on the replayed auctions and your own results.
+CREATE TABLE IF NOT EXISTS kpi_recal (
+    region TEXT NOT NULL, scope TEXT NOT NULL, horizon INTEGER NOT NULL,
+    computed_at INTEGER NOT NULL, points TEXT NOT NULL,
+    api_cases INTEGER NOT NULL, own_cases INTEGER NOT NULL,
+    PRIMARY KEY (region, scope, horizon)
+);
+-- 12.10: log-odds correction from your own results: item_id -1 = the whole
+-- market, else one item (added to the market's).
+CREATE TABLE IF NOT EXISTS kpi_own_offsets (
+    region TEXT NOT NULL, scope TEXT NOT NULL, item_id INTEGER NOT NULL,
+    suffix TEXT NOT NULL, delta REAL NOT NULL, cases REAL NOT NULL,
+    sold REAL NOT NULL, expected REAL NOT NULL, computed_at INTEGER NOT NULL,
+    PRIMARY KEY (region, scope, item_id, suffix)
 );
 -- 12.8: patches, content phases... shown on the price chart (weekly resets are automatic).
 CREATE TABLE IF NOT EXISTS events (
@@ -608,6 +648,19 @@ def _queue_max(acc: Acc, p50: int, demand: float) -> int | None:
     return best
 
 
+def vwap(book: dict, units: float) -> float | None:
+    """Average unit price of the cheapest `units` units of the book (fewer when
+    the book holds fewer)."""
+    got = cost = 0.0
+    for price in sorted(book):
+        take = min(book[price], units - got)
+        if take <= 0:
+            break
+        got += take
+        cost += take * price
+    return cost / got if got else None
+
+
 def finalize(acc: Acc, window_hours: float, normal: float | None, now: int) -> dict:
     sold = acc.genuine + acc.unk_sold
     denom = acc.genuine + acc.expired + acc.unk_sold + acc.unk_expired
@@ -617,6 +670,10 @@ def finalize(acc: Acc, window_hours: float, normal: float | None, now: int) -> d
     velocity = sold / window_hours if window_hours > 0 else None
     h = sold / acc.exposure if acc.exposure > 0 else None
     min_now = min(acc.book) if acc.book else None
+    buy_units = max(1.0, BAIT_SHARE * (velocity or 0) * 24)
+    buy_vwap = vwap(acc.book, buy_units) if acc.book else None
+    if BAIT_SHARE <= 0:
+        buy_vwap = min_now
 
     curve_max = queue_max = max_price = trend = elasticity = None
     if p50:
@@ -652,7 +709,9 @@ def finalize(acc: Acc, window_hours: float, normal: float | None, now: int) -> d
         "units_below_max": (sum(u for p, u in acc.book.items() if p < max_price)
                             if max_price is not None else None),
         "min_price_now": min_now,
-        "price_vs_normal": min_now / normal - 1 if min_now and normal else None,
+        "price_vs_normal": buy_vwap / normal - 1 if buy_vwap and normal else None,
+        "buy_vwap": int(round(buy_vwap)) if buy_vwap else None,
+        "buy_units": int(math.ceil(buy_units)),
         "p25": p25, "p50": p50, "p75": p75, "p90": p90,
         "cancel_share": acc.cancelled / acc.stored_sold if acc.stored_sold else None,
         "trend_3d_vs_14d": trend,

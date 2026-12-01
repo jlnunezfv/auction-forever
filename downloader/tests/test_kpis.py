@@ -93,7 +93,11 @@ def test_kpis_from_a_simple_market(tmp_path):
     # Markets (server type + faction) pool their houses; "all" is the region;
     # usual lowest price comes from the market history.
     f = kpi(conn, "pve_alliance")
-    assert f["p50"] == 100 and f["normal_min_price"] == 100 and f["price_vs_normal"] == 0
+    assert f["p50"] == 100 and f["normal_min_price"] == 100
+    # "now vs usual" uses the average price of the cheapest units up to 10 %
+    # of a day of sales (no single bait unit): here they reach the 500c listings.
+    assert f["buy_units"] >= 1 and f["buy_vwap"] >= 100
+    assert abs(f["price_vs_normal"] - (f["buy_vwap"] / 100 - 1)) < 0.01
     assert kpi(conn, "pve_horde")["ended_auctions"] == k["ended_auctions"]
     assert kpi(conn, "all")["ended_auctions"] == 2 * k["ended_auctions"]
     conn.close()

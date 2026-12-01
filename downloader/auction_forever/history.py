@@ -464,6 +464,62 @@ CREATE TABLE IF NOT EXISTS addon_sellers (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_addon_sellers_seller ON addon_sellers (region, house_id, seller);
 
+-- Auctions posted with Price Broker Forever (its postLog, read from its
+-- SavedVariables): price, stack and listing time of your own posts, matched
+-- with their mailbox results to correct the chances (ownresults.py).
+CREATE TABLE IF NOT EXISTS my_posts (
+    region      TEXT NOT NULL,
+    character   TEXT NOT NULL,
+    posted_at   INTEGER NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    name        TEXT,
+    quantity    INTEGER NOT NULL,
+    unit_price  INTEGER NOT NULL,
+    duration_h  INTEGER,          -- 2 / 8 / 24
+    deposit     INTEGER,          -- copper, the whole stack, when the addon knew it
+    suggested   INTEGER,
+    market      TEXT,             -- market key the addon used, e.g. pve_horde
+    realm       TEXT,
+    imported_at INTEGER NOT NULL,
+    PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price)
+) WITHOUT ROWID;
+-- What your characters carry (bags, bank, mail), saved by Price Broker Forever.
+CREATE TABLE IF NOT EXISTS my_inventory (
+    region      TEXT NOT NULL,
+    character   TEXT NOT NULL,
+    realm       TEXT,
+    market      TEXT,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    name        TEXT,
+    location    TEXT NOT NULL,    -- bags / bank / mail
+    count       INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (region, character, item_id, suffix, location)
+) WITHOUT ROWID;
+-- Purchases: bought with the Buy tab of Price Broker Forever, typed by hand
+-- or simulated (paper = 1: a flip followed without spending gold).
+CREATE TABLE IF NOT EXISTS my_buys (
+    id          INTEGER PRIMARY KEY,
+    region      TEXT NOT NULL,
+    market      TEXT,
+    character   TEXT,
+    bought_at   INTEGER NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    quantity    INTEGER NOT NULL,
+    unit_price  INTEGER NOT NULL,
+    source      TEXT NOT NULL,    -- buy tab / manual / paper
+    paper       INTEGER NOT NULL DEFAULT 0,
+    target_price INTEGER,         -- resale price planned when bought
+    note        TEXT,
+    closed_at   INTEGER,          -- paper trades: when the simulation ended
+    paper_result INTEGER          -- paper trades: simulated net copper
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_my_buys_key
+    ON my_buys (region, character, bought_at, item_id, quantity, unit_price, source);
+
 -- ---------------------------------------------------------------- views
 -- Prices and listings with readable times.
 CREATE VIEW IF NOT EXISTS v_item_prices AS
@@ -705,6 +761,10 @@ class HistoryDB:
                               " DEFAULT 0")
         if "api_checked_at" not in scan_columns:
             self.conn.execute("ALTER TABLE addon_scans ADD COLUMN api_checked_at INTEGER")
+        items_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(items)")}
+        for name in ("sell_price", "item_class", "item_subclass", "item_level"):
+            if name not in items_cols:
+                self.conn.execute(f"ALTER TABLE items ADD COLUMN {name} INTEGER")
         item_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_snapshots)")}
         if "total_value" not in item_columns:
             self.conn.execute("ALTER TABLE item_snapshots ADD COLUMN total_value INTEGER")
@@ -1037,16 +1097,23 @@ class HistoryDB:
             "SELECT item_id FROM (SELECT DISTINCT item_id FROM item_snapshots) a"
             " LEFT JOIN items i USING (item_id)"
             " WHERE i.item_id IS NULL OR (i.name = '' AND i.fetched_at < ?)"
-            " LIMIT ?", (retry_before, limit)).fetchall()
+            " OR (i.name != '' AND i.sell_price IS NULL)"  # details added later (vendor price)
+            " ORDER BY i.item_id IS NOT NULL LIMIT ?", (retry_before, limit)).fetchall()
         return [r[0] for r in rows]
 
-    def save_items(self, items: list[tuple[int, str, str | None]], now: datetime) -> None:
-        """items: (item_id, name, quality)."""
+    def save_items(self, items: list[tuple], now: datetime) -> None:
+        """items: (item_id, name, quality[, sell_price, item_class, item_subclass,
+        item_level])."""
         ts = int(now.timestamp())
+        rows = []
+        for it in items:
+            it = tuple(it) + (None,) * (7 - len(it))
+            item_id, name, quality, sell, klass, sub, level = it[:7]
+            rows.append((item_id, name, quality, ts, sell, klass, sub, level))
         with self.conn:
             self.conn.executemany(
-                "INSERT OR REPLACE INTO items VALUES (?,?,?,?)",
-                [(item_id, name, quality, ts) for item_id, name, quality in items])
+                "INSERT OR REPLACE INTO items (item_id, name, quality, fetched_at, sell_price,"
+                " item_class, item_subclass, item_level) VALUES (?,?,?,?,?,?,?,?)", rows)
 
     # -- pre-computed totals ---------------------------------------------------
     # Totals per scan (snapshots.items / total_value / new_auctions /

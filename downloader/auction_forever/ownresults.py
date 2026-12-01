@@ -1,0 +1,460 @@
+"""Your own auctions as ground truth (docs: Formulas & methodology, 12.10).
+
+Two sources describe what really happened to your auctions:
+
+* the mailbox results the scanner addon records (sold / expired /
+  cancelled, table my_auction_results, see ingame.py);
+* the posts made with Price Broker Forever (its postLog in
+  PriceBrokerForever.lua, imported here into my_posts): price, stack,
+  listing time and the moment of posting.
+
+A post and its mail are paired here (same character, item and stack; a sale
+at the same unit price; the mail within the listing time plus a slack).
+Your auctions the in-game scanner saw (seller = one of your characters,
+matched with an API auction) add the sales that were not posted with Price
+Broker. Each pair is a *case*: what the model would have said when the
+auction was posted (the raw chance) and whether it sold within 2, 8 and 24
+hours.
+
+The cases are used twice:
+
+1. with the auctions replayed through the API (analysis.calibrate), each of
+   yours weighing OWN_WEIGHT times more, to fit the isotonic map of the
+   chances of the market (sellmodel.Recal);
+2. alone, to fit a log-odds offset: one for the whole market and one per
+   item on top of it, each pulled toward 0 by a normal prior (SIGMA_MARKET,
+   SIGMA_ITEM). It moves every chance of the item, hence its 2 / 8 / 24 h
+   prices, toward what your own auctions showed.
+
+The file of Price Broker Forever is only read, never written (it is the
+addon's own data). Its inventory (bags, bank, mail) goes to my_inventory for
+the Portfolio page.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import sellmodel as sm
+from .scan_reader import parse_saved_variables
+
+log = logging.getLogger(__name__)
+
+FILE_NAME = "PriceBrokerForever.lua"
+VARIABLE = "PriceBrokerForeverDB"
+DURATION_HOURS = {1: 2, 2: 8, 3: 24}
+
+# Settings (tuning.py)
+OWN_WEIGHT = 5.0          # one own result = this many API cases
+SIGMA_MARKET = 1.0        # prior sd of the market offset (log-odds)
+SIGMA_ITEM = 0.7          # prior sd of the item offset on top of it
+OWN_DAYS = 60
+OWN_HALF_LIFE_D = 21.0
+MATCH_SLACK_H = 2.0
+
+
+# ---------------------------------------------------------------- reading the addon file
+def broker_files(addons_path: str, saved_path: str = "") -> list[Path]:
+    from .ingame import saved_variables_files
+    return saved_variables_files(addons_path, saved_path, FILE_NAME)
+
+
+def _num(v) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _list(v) -> list:
+    if isinstance(v, list):
+        return v
+    if isinstance(v, dict):  # a Lua array with holes comes back as a dict
+        return [v[k] for k in sorted(v, key=lambda x: (not isinstance(x, int), x))]
+    return []
+
+
+def read_broker(data: bytes) -> dict:
+    db = parse_saved_variables(data.decode("latin-1")).get(VARIABLE)
+    return db if isinstance(db, dict) else {}
+
+
+def import_broker(conn, db: dict, region: str, now: float | None = None) -> tuple[int, int]:
+    """Stores the new posts of the postLog and replaces the inventory of the
+    characters the file has. Returns (new posts, inventory rows)."""
+    now = int(now or time.time())
+    rows = []
+    for e in _list(db.get("postLog")):
+        if not isinstance(e, dict) or e.get("status", "posted") != "posted":
+            continue
+        at, item, qty, unit = (_num(e.get("at")), _num(e.get("itemID")),
+                               _num(e.get("quantity")), _num(e.get("unitPrice")))
+        if not (at and item and qty and unit and e.get("character")):
+            continue
+        dur = DURATION_HOURS.get(_num(e.get("duration")) or 0)
+        rows.append((region, str(e["character"]), at, item, str(e.get("suffix") or ""),
+                     e.get("name"), qty, unit, dur, _num(e.get("deposit")),
+                     _num(e.get("suggested")), e.get("market"), e.get("realm"), now))
+    new = 0
+    if rows:
+        before = conn.total_changes
+        with conn:
+            conn.executemany(
+                "INSERT OR IGNORE INTO my_posts (region, character, posted_at, item_id, suffix,"
+                " name, quantity, unit_price, duration_h, deposit, suggested, market, realm,"
+                " imported_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        new = conn.total_changes - before
+    inv_rows = []
+    chars = []
+    inventory = db.get("inventory")
+    if isinstance(inventory, dict):
+        for char, data in inventory.items():
+            if not isinstance(data, dict):
+                continue
+            chars.append(str(char))
+            updated = _num(data.get("updatedAt")) or now
+            for it in _list(data.get("items")):
+                if not isinstance(it, dict):
+                    continue
+                item, count = _num(it.get("itemID")), _num(it.get("count"))
+                if not item or not count:
+                    continue
+                inv_rows.append((region, str(char), data.get("realm"), data.get("market"), item,
+                                 str(it.get("suffix") or ""), it.get("name"),
+                                 str(it.get("location") or "bags"), count, updated))
+    if chars:
+        with conn:
+            conn.executemany("DELETE FROM my_inventory WHERE region=? AND character=?",
+                             [(region, c) for c in chars])
+            conn.executemany(
+                "INSERT INTO my_inventory (region, character, realm, market, item_id, suffix,"
+                " name, location, count, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT (region, character, item_id, suffix, location)"
+                " DO UPDATE SET count = count + excluded.count", inv_rows)
+    return new, len(inv_rows)
+
+
+def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
+    """Reads every PriceBrokerForever.lua that changed (by modification time)
+    and imports it. Returns a line for the log ("" when nothing changed)."""
+    from .history import HistoryDB
+
+    files = broker_files(addons_path, saved_path)
+    if not files:
+        return ""
+    db = HistoryDB(db_path)
+    try:
+        posts = inv = 0
+        read = 0
+        for f in files:
+            try:
+                mtime = str(f.stat().st_mtime_ns)
+                if mtime == db.get_meta(f"broker_file_mtime:{f}"):
+                    continue
+                data = f.read_bytes()
+            except OSError as exc:
+                log.info("Could not read %s: %s", f, exc)
+                continue
+            try:
+                p, i = import_broker(db.conn, read_broker(data), region)
+            except Exception as exc:  # a bad file must not stop the app
+                log.warning("Could not import %s: %s", f, exc)
+                continue
+            posts += p
+            inv += i
+            read += 1
+            db.set_meta(f"broker_file_mtime:{f}", mtime)
+            db.conn.commit()
+        if not read:
+            return ""
+        return (f"Price Broker file: {posts} new post(s) of yours, {inv} item(s) in your"
+                " bags, bank and mail.")
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------- cases
+@dataclass
+class Case:
+    item_id: int
+    suffix: str
+    posted_at: int
+    unit_price: int
+    quantity: int
+    listing: int | None        # listing hours (None: not known)
+    sold_after: float | None   # hours from posting to the sale (None: not sold)
+    ended_after: float | None  # hours from posting to its end (expired / cancelled)
+    weight: float = 1.0
+    source: str = "post"
+
+    def outcome(self, h: int) -> float | None:
+        """1 sold within h hours, 0 not, None unknown (ended early: censored)."""
+        if self.sold_after is not None and self.sold_after <= h + 0.25:
+            return 1.0
+        if self.sold_after is not None:
+            return 0.0
+        if self.ended_after is not None and self.ended_after >= h - 0.25:
+            return 0.0   # it was listed the whole h hours and did not sell
+        return None      # ended (cancelled / expired) before h: censored
+
+
+def _weight(posted_at: int, now: int) -> float:
+    age_d = max(0.0, (now - posted_at) / 86400)
+    return OWN_WEIGHT * 0.5 ** (age_d / OWN_HALF_LIFE_D)
+
+
+def cases(conn, region: str, houses, now: int, keys: set | None = None) -> list[Case]:
+    """Your auctions of the last OWN_DAYS days in these houses with a known
+    outcome. keys: only these (item_id, suffix)."""
+    houses = tuple(houses)
+    since = now - OWN_DAYS * 86400
+    slack = MATCH_SLACK_H * 3600
+    marks = ",".join("?" * len(houses))
+    out: list[Case] = []
+    try:
+        mails = conn.execute(
+            "SELECT rowid, character, received_at, outcome, item_id, quantity, unit_price,"
+            " auction_id FROM my_auction_results WHERE region=? AND received_at >= ?"
+            f" AND (house_id IN ({marks}) OR house_id IS NULL) AND item_id IS NOT NULL",
+            (region, since, *houses)).fetchall()
+        posts = conn.execute(
+            "SELECT character, posted_at, item_id, suffix, quantity, unit_price, duration_h"
+            " FROM my_posts WHERE region=? AND posted_at >= ? ORDER BY posted_at",
+            (region, since)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    houses_of_char = _houses_of_characters(conn, region)
+    by_key: dict = {}
+    for rowid, char, at, outcome, item, qty, unit, auction_id in mails:
+        by_key.setdefault((char.lower(), item, qty), []).append(
+            [rowid, at, outcome, unit, auction_id, False])
+    used_auctions: set = set()
+    for char, at, item, sfx, qty, unit, dur in posts:
+        if keys is not None and (item, sfx or "") not in keys:
+            continue
+        hs = houses_of_char.get(char.lower())
+        if hs is not None and not hs & set(houses):
+            continue  # posted in another market
+        cands = by_key.get((char.lower(), item, qty), [])
+        limit = at + (dur or 24) * 3600 + slack
+        pick = None
+        for m in cands:
+            rowid, rat, outcome, munit, auction_id, taken = m
+            if taken or rat < at - 600 or rat > limit:
+                continue
+            if outcome == "sold" and munit and abs(munit - unit) > max(1, unit * 0.002):
+                continue
+            pick = m
+            break
+        if pick is None:
+            continue
+        pick[5] = True
+        if pick[4]:
+            used_auctions.add(pick[4])
+        hours = max(0.0, (pick[1] - at) / 3600)
+        out.append(Case(item, sfx or "", at, unit, qty, dur,
+                        hours if pick[2] == "sold" else None,
+                        hours if pick[2] != "sold" else None, _weight(at, now), "post"))
+    # sales of yours seen through the API (posted without Price Broker)
+    try:
+        rows = conn.execute(
+            "SELECT r.auction_id, a.item_id, COALESCE(a.suffix, ''), a.first_seen,"
+            " a.unit_price, a.start_quantity, r.received_at FROM my_auction_results r"
+            " JOIN auctions a ON a.region = r.region AND a.house_id = r.house_id"
+            " AND a.auction_id = r.auction_id WHERE r.region=? AND r.outcome='sold'"
+            f" AND r.house_id IN ({marks}) AND r.received_at >= ?",
+            (region, *houses, since)).fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    for auction_id, item, sfx, first, unit, qty, rat in rows:
+        if auction_id in used_auctions or not unit or not qty or not first:
+            continue
+        if keys is not None and (item, sfx) not in keys:
+            continue
+        out.append(Case(item, sfx, first, unit, qty, None, max(0.0, (rat - first) / 3600),
+                        None, _weight(first, now), "api"))
+    return out
+
+
+def _houses_of_characters(conn, region: str) -> dict:
+    out: dict = {}
+    try:
+        for char, house in conn.execute(
+                "SELECT DISTINCT character, api_house_id FROM addon_scans WHERE region=?"
+                " AND api_house_id IS NOT NULL", (region,)):
+            if char:
+                out.setdefault(char.lower(), set()).add(house)
+    except sqlite3.OperationalError:
+        pass
+    return out
+
+
+def raw_chances(conn, region: str, houses, model: sm.Model, case: Case) -> dict:
+    """{horizon: (raw chance the model gave when the auction was posted, outcome)}."""
+    houses = tuple(houses)
+    hour = case.posted_at // 3600
+    series = sm.Series(model.series.demand, model.series.posts, model.series.covered, hour,
+                       model.series.first_hour)
+    marks = ",".join("?" * len(houses))
+    ahead = conn.execute(
+        f"SELECT COALESCE(SUM(quantity), 0) FROM auctions WHERE region=? AND house_id IN ({marks})"
+        " AND item_id=? AND COALESCE(suffix, '')=? AND first_seen < ? AND last_seen >= ?"
+        " AND unit_price <= ?", (region, *houses, case.item_id, case.suffix, case.posted_at,
+                                 case.posted_at, case.unit_price)).fetchone()[0]
+    past = sm.Model(series, sm.Book([case.unit_price - 1], [0, ahead]) if ahead
+                    else sm.Book([], [0]), model.p50)
+    out = {}
+    for h in sm.HORIZONS:
+        y = case.outcome(h)
+        if y is None:
+            continue
+        out[h] = (past.prob(case.unit_price, case.quantity, h, raw=True), y)
+    return out
+
+
+# ---------------------------------------------------------------- fitting
+def fit_offset(obs: list[tuple[float, float, float]], sigma: float,
+               base: float = 0.0) -> float:
+    """MAP log-odds offset d: maximise
+        sum w [y log s(l + base + d) + (1 - y) log(1 - s(l + base + d))] - d^2 / (2 sigma^2)
+    over (l = logit of the calibrated chance, y, w). Newton steps."""
+    if not obs:
+        return 0.0
+    d = 0.0
+    inv = 1 / (sigma * sigma)
+    for _ in range(30):
+        g = -d * inv
+        hss = -inv
+        for l, y, w in obs:
+            p = sm.logistic(l + base + d)
+            g += w * (y - p)
+            hss -= w * p * (1 - p)
+        step = g / hss
+        d -= step
+        d = max(-6.0, min(6.0, d))
+        if abs(step) < 1e-6:
+            break
+    return d
+
+
+def recal_points(conn, region: str, scope: str) -> dict:
+    """{horizon: Recal} stored for a market."""
+    out = {}
+    try:
+        for h, pts in conn.execute("SELECT horizon, points FROM kpi_recal WHERE region=? AND"
+                                   " scope=?", (region, scope)):
+            out[h] = sm.Recal([tuple(p) for p in json.loads(pts)])
+    except (sqlite3.OperationalError, ValueError):
+        pass
+    return out
+
+
+def offsets(conn, region: str, scope: str) -> dict:
+    """{(item_id, suffix) or (-1, ''): (delta, cases, sold, expected)}."""
+    try:
+        return {(i, s): (d, c, so, e) for i, s, d, c, so, e in conn.execute(
+            "SELECT item_id, suffix, delta, cases, sold, expected FROM kpi_own_offsets"
+            " WHERE region=? AND scope=?", (region, scope))}
+    except sqlite3.OperationalError:
+        return {}
+
+
+def apply_to(model: sm.Model, recal: dict, offs: dict, key) -> None:
+    """Sets the corrections of a market (and of the item) on its model."""
+    from . import analysis
+    model.recal = recal if analysis.USE_ISOTONIC else {}
+    market = offs.get((-1, ""), (0.0,))[0]
+    item = offs.get(tuple(key), (0.0,))[0]
+    model.offset = market + item
+
+
+def correct(conn, region: str, scope: str, houses, models: dict, now: int) -> dict:
+    """Fits the isotonic maps (API + own cases) and the own offsets of a market
+    and sets them on the models. Returns {key: (cases, sold, expected, offset)}."""
+    from . import analysis
+    houses = tuple(houses)
+    own = cases(conn, region, houses, now, set(models))
+    obs: dict = {h: [] for h in sm.HORIZONS}       # (p_raw, y, w) of own cases
+    per_item: dict = {}
+    for c in own:
+        model = models.get((c.item_id, c.suffix))
+        if model is None:
+            continue
+        for h, (p, y) in raw_chances(conn, region, houses, model, c).items():
+            obs[h].append((p, y, c.weight))
+            per_item.setdefault((c.item_id, c.suffix), []).append((h, p, y, c.weight))
+    # 1. isotonic map per horizon: API cases (weight 1) + own cases
+    recal: dict = {}
+    rows = []
+    for h in sm.HORIZONS:
+        try:
+            api = [(p, y, 1.0) for p, y in conn.execute(
+                "SELECT p, y FROM kpi_calib_cases WHERE region=? AND scope=? AND horizon=?",
+                (region, scope, h))]
+        except sqlite3.OperationalError:
+            api = []
+        allc = api + obs[h]
+        if sum(w for _, _, w in allc) >= analysis.ISOTONIC_MIN_CASES and len(allc) >= 10:
+            pts = sm.isotonic_fit(allc)
+            if pts:
+                recal[h] = sm.Recal(pts)
+                rows.append((region, scope, h, now, json.dumps([list(p) for p in pts]),
+                             len(api), len(obs[h])))
+    with conn:
+        conn.execute("DELETE FROM kpi_recal WHERE region=? AND scope=?", (region, scope))
+        conn.executemany("INSERT INTO kpi_recal VALUES (?,?,?,?,?,?,?)", rows)
+    use = recal if analysis.USE_ISOTONIC else {}
+
+    def calibrated(h, p):
+        rc = use.get(h)
+        return rc(p) if rc else p
+
+    # 2. offsets: the market, then each item on top of it
+    all_obs = [(sm.logit(calibrated(h, p)), y, w) for h, p, y, w in
+               (x for v in per_item.values() for x in v)]
+    d_market = fit_offset(all_obs, SIGMA_MARKET) if all_obs else 0.0
+    off_rows = []
+    out = {}
+    if all_obs:
+        off_rows.append((region, scope, -1, "", d_market, sum(w for _, _, w in all_obs),
+                         sum(w * y for _, y, w in all_obs),
+                         sum(w * sm.logistic(l) for l, _, w in all_obs), now))
+    for key, items in per_item.items():
+        o = [(sm.logit(calibrated(h, p)), y, w) for h, p, y, w in items]
+        d = fit_offset(o, SIGMA_ITEM, base=d_market)
+        n = sum(w for _, _, w in o)
+        sold = sum(w * y for _, y, w in o)
+        expected = sum(w * sm.logistic(l) for l, _, w in o)
+        off_rows.append((region, scope, key[0], key[1], d, n, sold, expected, now))
+        out[key] = (n / OWN_WEIGHT if OWN_WEIGHT else n, sold / OWN_WEIGHT if OWN_WEIGHT
+                    else sold, expected / OWN_WEIGHT if OWN_WEIGHT else expected, d_market + d)
+    with conn:
+        conn.execute("DELETE FROM kpi_own_offsets WHERE region=? AND scope=?", (region, scope))
+        conn.executemany("INSERT INTO kpi_own_offsets VALUES (?,?,?,?,?,?,?,?,?)", off_rows)
+    offs = {(r[2], r[3]): (r[4], r[5], r[6], r[7]) for r in off_rows}
+    for key, model in models.items():
+        apply_to(model, recal, offs, key)
+    return out
+
+
+def deposit_per_hour(conn, region: str) -> dict:
+    """{item_id: median deposit per unit and listing hour} from your posts."""
+    out: dict = {}
+    try:
+        for item, dep, qty, dur in conn.execute(
+                "SELECT item_id, deposit, quantity, duration_h FROM my_posts WHERE region=?"
+                " AND deposit > 0 AND quantity > 0 AND duration_h > 0", (region,)):
+            out.setdefault(item, []).append(dep / qty / dur)
+    except sqlite3.OperationalError:
+        return {}
+    return {k: sm.median(v) for k, v in out.items()}
+
+
+def character_name(seller: str) -> str:
+    return re.split(r"[-\s]", seller or "", maxsplit=1)[0]

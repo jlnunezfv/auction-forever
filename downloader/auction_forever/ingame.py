@@ -80,7 +80,8 @@ class CheckResult:
 
 
 # -- files -----------------------------------------------------------------------
-def saved_variables_files(addons_path: str, saved_path: str = "") -> list[Path]:
+def saved_variables_files(addons_path: str, saved_path: str = "",
+                          file_name: str = FILE_NAME) -> list[Path]:
     """Every AuctionForeverScanner.lua to read: the one in `saved_path` (the
     SavedVariables folder chosen in Settings, or the file itself) when set,
     else one per game account of the WoW: Forever installation whose AddOns
@@ -88,11 +89,13 @@ def saved_variables_files(addons_path: str, saved_path: str = "") -> list[Path]:
     if saved_path:
         p = Path(saved_path)
         if p.is_file():
-            return [p]
-        if (p / FILE_NAME).is_file():
-            return [p / FILE_NAME]
+            if p.name.lower() == file_name.lower():
+                return [p]
+            p = p.parent  # the file of the other addon: look next to it
+        if (p / file_name).is_file():
+            return [p / file_name]
         # the WTF or Account folder: every account below it
-        found = sorted(x for x in p.glob(f"**/SavedVariables/{FILE_NAME}") if x.is_file())
+        found = sorted(x for x in p.glob(f"**/SavedVariables/{file_name}") if x.is_file())
         return found
     if not addons_path:
         return []
@@ -100,7 +103,7 @@ def saved_variables_files(addons_path: str, saved_path: str = "") -> list[Path]:
     accounts = forever / "WTF" / "Account"
     if not accounts.is_dir():
         return []
-    return sorted(p for p in accounts.glob(f"*/SavedVariables/{FILE_NAME}") if p.is_file())
+    return sorted(p for p in accounts.glob(f"*/SavedVariables/{file_name}") if p.is_file())
 
 
 def copy_name(source: Path) -> str:

@@ -32,6 +32,8 @@ from .history import TIME_LEFT_HOURS
 RECENT_DAYS = 3          # in-game scans looked at for auctions still listed
 HISTORY_DAYS = 30        # mailbox results summed up
 MAX_LISTING_H = 24       # longest listing in WoW: Forever (2, 8 or 24 h)
+CHEAP_FACTOR = 0.85      # priced low: under this share of the 24 h price (settings)
+ENDING_HOURS = 2.0       # ends this soon: not worth cancelling (settings)
 ADDON_TIME_LEFT = {0: "SHORT", 1: "MEDIUM", 2: "LONG", 3: "VERY_LONG", 4: "VERY_LONG"}
 
 KEEP, REPOST, CHEAP, WAIT, UNKNOWN, ENDING = ("Keep", "Repost lower", "Priced low", "Wait",
@@ -255,8 +257,12 @@ def _advise(r: dict, a, target: float) -> None:
     cut = a.cut
     r["expected_net"] = price * qty * (1 - cut) * r["chance_left"]
     if r["suggested"]:
-        r["repost_net"] = (r["suggested"] * qty * (1 - cut) * (r["suggested_chance"] or 0)
-                           - (a.deposit or 0) * qty)
+        # Cancelling loses the deposit already paid (sunk, not counted here);
+        # the new deposit comes back with the sale and is lost only when the
+        # new auction does not sell.
+        chance = r["suggested_chance"] or 0
+        r["repost_net"] = (r["suggested"] * qty * (1 - cut) * chance
+                           - (1 - chance) * (a.deposit or 0) * qty)
     ahead = r["cheaper_units"] or 0
     span = f"{r['hours_high']:.0f} h" if r["hours_high"] >= 1 else "less than 1 h"
     sug = r["suggested"]
@@ -265,13 +271,13 @@ def _advise(r: dict, a, target: float) -> None:
         r["why"] = (f"{r['chance_left']:.0%} chance it sells in the time it has left (up to"
                     f" {span}); {ahead:,} units of others are cheaper.")
         floor = r.get("floor_price")
-        if sug and price < sug * 0.85 and (not floor or price < floor):
+        if sug and price < sug * CHEAP_FACTOR and (not floor or price < floor):
             r["advice"], r["tone"] = CHEAP, "amber"
             r["why"] += (f" But it is priced low: {sm_money(sug)} still sells within 24 h"
                          f" with {r['suggested_chance'] or 0:.0%}.")
         return
     if sug and price > sug:
-        if r["hours_high"] <= 2:
+        if r["hours_high"] <= ENDING_HOURS:
             r["advice"], r["tone"] = ENDING, "amber"
             r["why"] = (f"Only {r['chance_left']:.0%} chance to sell in the time left, but it"
                         f" ends within {span}: cancelling now would only lose the deposit."

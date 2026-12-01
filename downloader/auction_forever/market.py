@@ -281,25 +281,85 @@ class MarketData(DashboardData):
                                (self.region, ctx.scope, item_id, suffix))
         return rows[0]["v"] if rows else None
 
-    # -- opportunities -------------------------------------------------------------
-    def opportunities(self, ctx: Context, discount: float = 0.2, limit: int = 300,
-                      grades: tuple[str, ...] = ("A", "B")) -> list[dict]:
-        """Items listed now well below their usual lowest price that also sell:
-        buy at min_price_now, resell up to max_price."""
+    # -- opportunities (flipping.py, 12.12) ---------------------------------------
+    FLIP_COLUMNS = (
+        "k.item_id, k.suffix, i.name AS name, w.name AS wowhead_name, k.grade,"
+        " k.min_price_now, k.buy_vwap, k.fair_value, k.flip_z, k.half_life_h,"
+        " k.flip_units, k.flip_max_buy, k.flip_cost, k.flip_resell, k.flip_prob,"
+        " k.flip_profit, k.flip_roi, k.flip_exit_h, k.flip_cvar, k.flip_kelly, k.flip_score,"
+        " k.flip_ok, k.flip_why, k.velocity_per_hour, k.days_of_supply, k.top3_share,"
+        " k.price_vs_normal, k.normal_min_price, k.max_price, k.floor_price,"
+        " k.price_24h_80, k.computed_at")
+
+    def opportunities(self, ctx: Context, discount: float | None = None, limit: int = 300,
+                      grades: tuple[str, ...] = ("A", "B"), near: bool = False) -> list[dict]:
+        """Flips: listings well under their fair value that can be posted again
+        with a net profit after the cut and the deposit (flipping.py). near:
+        also the ones that miss a check (flip_why says which). discount is
+        kept for old callers and ignored."""
         marks = ",".join("?" * len(grades))
+        ok = "k.flip_units > 0" if near else "k.flip_ok = 1"
         return self._query(
-            "SELECT k.item_id, k.suffix, i.name AS name, w.name AS wowhead_name, k.grade,"
-            " k.min_price_now, k.normal_min_price, k.price_vs_normal, k.max_price,"
-            " k.floor_price, k.velocity_per_hour, k.days_of_supply, k.units_below_max,"
-            " k.max_price - k.min_price_now AS margin,"
-            " CAST(k.max_price - k.min_price_now AS REAL) / k.min_price_now AS margin_pct"
+            f"SELECT {self.FLIP_COLUMNS} FROM item_kpis k LEFT JOIN items i ON i.item_id ="
+            " k.item_id"
+            f" WHERE k.region = ? AND k.scope = ? AND {ok} AND k.grade IN ({marks})"
+            " ORDER BY k.flip_ok DESC, k.flip_score DESC LIMIT ?",
+            (self.region, ctx.scope, *grades, limit), names=True)
+
+    def vendor_flips(self, ctx: Context, limit: int = 300) -> list[dict]:
+        """Listings cheaper than what a vendor pays for the item."""
+        return self._query(
+            "SELECT k.item_id, k.suffix, i.name AS name, w.name AS wowhead_name,"
+            " i.sell_price, k.min_price_now, k.vendor_units, k.vendor_profit"
             " FROM item_kpis k LEFT JOIN items i ON i.item_id = k.item_id"
-            " WHERE k.region = ? AND k.scope = ? AND k.price_vs_normal <= ?"
-            f" AND k.min_price_now > 0 AND k.max_price > k.min_price_now AND k.grade IN ({marks})"
-            " AND k.velocity_per_hour > 0"
-            " ORDER BY (k.max_price - k.min_price_now) * MIN(k.velocity_per_hour * 24,"
-            " COALESCE(k.units_below_max, 1)) DESC LIMIT ?",
-            (self.region, ctx.scope, -abs(discount), *grades, limit), names=True)
+            " WHERE k.region = ? AND k.scope = ? AND k.vendor_profit > 0"
+            " ORDER BY k.vendor_profit DESC LIMIT ?", (self.region, ctx.scope, limit),
+            names=True)
+
+    def spreads(self, ctx: Context, limit: int = 300) -> list[dict]:
+        """Buy in this auction house, sell in another of the same server type:
+        the 24 h price there after its cut (and the neutral cut to move the
+        goods across factions) against the buying price here."""
+        from . import flipping, markets as mk
+        from . import sellmodel as sm
+        here = ctx.scope
+        if here == "all":
+            return []
+        server = here.rsplit("_", 1)[0]
+        mine = mk.faction_of(here)
+        out = []
+        for other in ("alliance", "horde", "neutral"):
+            if other == mine:
+                continue
+            there = f"{server}_{other}"
+            move = 0.0 if "neutral" in (mine, other) else sm.CUT_NEUTRAL
+            cut = sm.cut_of(other)
+            rows = self._query(
+                "SELECT a.item_id, a.suffix, i.name AS name, w.name AS wowhead_name,"
+                " a.buy_vwap AS buy, a.buy_units, b.price_24h_80 AS sell, b.grade,"
+                " b.velocity_per_hour FROM item_kpis a JOIN item_kpis b ON b.region = a.region"
+                " AND b.item_id = a.item_id AND b.suffix = a.suffix AND b.scope = ?"
+                " LEFT JOIN items i ON i.item_id = a.item_id"
+                " WHERE a.region = ? AND a.scope = ? AND a.buy_vwap > 0 AND b.price_24h_80 > 0"
+                " AND b.grade IN ('A', 'B')", (there, self.region, here), names=True)
+            for r in rows:
+                net = r["sell"] * (1 - cut) * (1 - move)
+                roi = net / r["buy"] - 1
+                if roi >= flipping.SPREAD_MIN_ROI:
+                    r.update(market=there, market_name=mk.name(there), net=int(net), roi=roi,
+                             profit=int((net - r["buy"]) * (r["buy_units"] or 1)),
+                             move_cut=move)
+                    out.append(r)
+        out.sort(key=lambda r: -r["profit"])
+        return out[:limit]
+
+    def flip_notices(self, scope: str, min_profit: int) -> list[dict]:
+        return self._query(
+            f"SELECT {self.FLIP_COLUMNS} FROM item_kpis k LEFT JOIN items i ON i.item_id ="
+            " k.item_id"
+            " WHERE k.region = ? AND k.scope = ? AND k.flip_ok = 1 AND k.flip_profit >= ?"
+            " ORDER BY k.flip_profit DESC LIMIT 20", (self.region, scope, min_profit),
+            names=True)
 
     # -- watchlist -----------------------------------------------------------------
     def watchlist(self, ctx: Context) -> list[dict]:

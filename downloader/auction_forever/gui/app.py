@@ -13,6 +13,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from .. import broker_export, fmt, ingame
+from .. import ownresults, tuning
 from ..config import save_config
 from ..worker import ProcessDownloader
 from ..prefs import Prefs
@@ -81,6 +82,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             (state["cfg"].wow_addons_path, state["cfg"].wow_savedvariables_path)
         state["cfg"] = new_cfg
         state["problems"] = []
+        tuning.apply(new_cfg.analysis)
         scheduler.reload(lambda c=new_cfg: ProcessDownloader(c, base_dir=base),
                          new_cfg.interval_minutes)
         shared.wowhead_seconds = new_cfg.wowhead_seconds
@@ -217,8 +219,16 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             if not scheduler.run_lock.acquire(blocking=False):
                 return None
             try:
-                return ingame.check(folder, data_dir, db_path, region, saved_path=saved,
-                                    log_step=set_step)
+                result = ingame.check(folder, data_dir, db_path, region, saved_path=saved,
+                                      log_step=set_step)
+                set_step("reading the Price Broker Forever file")
+                try:
+                    line = ownresults.check(folder, saved, db_path, region)
+                except Exception as exc:  # never stop the in-game check for it
+                    line = f"Price Broker file could not be read: {exc}"
+                if line:
+                    shared.post(lambda: shared.add_log(f"{time.strftime('%H:%M:%S')}  {line}"))
+                return result
             finally:
                 scheduler.run_lock.release()
 
@@ -431,6 +441,13 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             window.refresh_status()  # nothing new: no page is read again
         watch["pending"] = False
         check_ingame(after_download=True)  # match the in-game scans with the new data
+        flips = shared.check_flip_notices()
+        if flips and tray is not None:
+            lines = [f"{f['name']}: buy {f['units']:,} up to {fmt.format_money(f['max_buy'])},"
+                     f" profit {fmt.format_money(f['profit'])}" for f in flips[:5]]
+            more = f"\n... and {len(flips) - 5} more" if len(flips) > 5 else ""
+            tray.showMessage("Auction Forever: flips", "\n".join(lines) + more,
+                             QSystemTrayIcon.Information, 15000)
         alerts = shared.check_alerts()
         if alerts and tray is not None:
             lines = [f"{a.name}: {fmt.format_money(a.price)} ({a.reason})" for a in alerts[:5]]
