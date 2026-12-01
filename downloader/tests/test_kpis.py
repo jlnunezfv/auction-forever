@@ -62,8 +62,18 @@ def test_kpis_from_a_simple_market(tmp_path):
     _market(db, HORDE)
     db.unify_factions()
     assert db.needs_kpis()
-    assert db.compute_kpis("eu") > 0
+    steps = []
+    assert db.compute_kpis("eu", progress=lambda done, total, text: steps.append(
+        (done, total, text))) > 0
     assert not db.needs_kpis()
+    texts = [t for _d, _n, t in steps if t]
+    # Fine-grained progress: each realm house read, each stage of each
+    # auction house, and the overall step count only ever goes up.
+    assert "PvE Alliance auction house: reading realm house 1 of 1" in texts
+    assert any(t.startswith("PvE Horde auction house: sell-time model") for t in texts)
+    assert texts[-1] == "saving the statistics"
+    counted = [d for d, n, _t in steps if n]
+    assert counted == sorted(counted) and counted[-1] == steps[-1][1]
     conn = sqlite3.connect(tmp_path / "history.db")
     k = kpi(conn, "pve_alliance")
     # Genuine sales were all at 100c; the 500c "sales" were re-posts.

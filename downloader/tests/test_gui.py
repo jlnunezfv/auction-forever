@@ -345,3 +345,73 @@ def test_price_broker_waits_for_database(window, tmp_path):
                                                 / "PriceBrokerForever_Data"))
     page.send_broker_prices()
     assert "not inside an AddOns folder" in page.broker_status.text()
+
+
+def test_log_page_shows_what_the_app_is_doing(window):
+    import logging
+
+    from auction_forever.gui.core import UiLogHandler
+
+    shared = window.shared
+    handler = UiLogHandler(shared)
+    logger = logging.getLogger("auction_forever")
+    logger.addHandler(handler)
+    level = logger.level
+    logger.setLevel(logging.INFO)  # as in the app (basicConfig)
+    try:
+        logging.getLogger("auction_forever.kpis").info("Statistics: realm house %s read", 7)
+        QApplication.processEvents()
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(level)
+    window.go("log")
+    page = window.pages["log"]
+    assert "Statistics: realm house 7 read" in page.text.toPlainText()
+
+    # A running task writes a line at every heartbeat (every 5 s), with what
+    # it does and for how long; its start and end are logged too.
+    report = shared.start_task("Preparing the database", "selling statistics")
+    assert "Running now: Preparing the database" in page.running.text()
+    shared.tasks[max(shared.tasks)].started -= 6
+    report("selling statistics: PvE Horde auction house: sell-time model, 2,000 of 9,000 items",
+           3, 8)
+    QApplication.processEvents()
+    shared._heartbeat()
+    text = page.text.toPlainText()
+    assert "Started: Preparing the database" in text
+    assert "sell-time model, 2,000 of 9,000 items (3 of 8)  ·  0:0" in text
+    report.end()
+    assert "Finished: Preparing the database" in page.text.toPlainText()
+    assert page.running.text() == "Nothing running now."
+    page.clear()
+    assert page.text.toPlainText() == "" and not shared.log_lines
+
+
+def test_settings_show_the_data_folder_and_its_size(window, tmp_path):
+    import time
+
+    from auction_forever import datamove
+
+    folder = tmp_path / "data"
+    (folder / "snapshots").mkdir(parents=True)
+    (folder / "snapshots" / "a.json.gz").write_bytes(b"x" * 3 * 1024 * 1024)
+    (folder / "history.db").write_bytes(b"y" * 2 * 1024 * 1024)
+    old = tmp_path / "old"
+    old.mkdir()
+    moved = []
+    window.shared.actions.update({
+        "data_usage": lambda: (folder, datamove.folder_usage(folder), old, 1024),
+        "move_data": moved.append})
+    window.go("settings")
+    page = window.pages["settings"]
+    page.refresh()
+    end = time.time() + 5
+    while "Used now" not in page.data_usage.text() and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert "Used now: <b>5 MB</b> (database 2 MB, raw downloads 3 MB" in page.data_usage.text()
+    assert page.fields["data_dir"].text() == str(folder) and page.fields["data_dir"].isReadOnly()
+    assert not page.delete_old_button.isHidden() and str(old) in page.old_data.text()
+    # Saving the settings never changes the data folder (only Move data... does).
+    assert page.values(window.shared.actions["config"]()).data_dir == \
+        window.shared.actions["config"]().data_dir

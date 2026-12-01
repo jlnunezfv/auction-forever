@@ -712,12 +712,16 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
 
     Reading takes a while on a big database; the table is only locked for
     writing at the end, for a moment. Returns the rows written.
-    progress(done, total) is called per house read and per market analysed.
+    progress(done, total, text) is called per house read, per market
+    analysed and every few seconds in between (text: what is being done).
     """
     from . import analysis
     now = int(now or time.time())
     started = time.monotonic()
-    if reclassify_auctions(conn):
+    if progress:
+        progress(0, None, "checking stored auctions for cancellations")
+    if reclassify_auctions(conn, progress=lambda done, total: progress and progress(
+            done, total, "checking stored auctions for cancellations")):
         reset_rollups(conn)  # results changed: add the ended auctions up again
     regions = [region] if region else [r[0] for r in conn.execute(
         "SELECT DISTINCT region FROM snapshots")]
@@ -731,11 +735,12 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
         + (" WHERE s.region = ?" if region else ""), (region,) if region else ()).fetchone()[0]
     step = 0
 
-    def tick() -> None:
+    def tick(text: str | None = None, advance: bool = True) -> None:
         nonlocal step
-        step += 1
+        if advance:
+            step += 1
         if progress:
-            progress(min(step, total), total)
+            progress(min(step, total), total, text)
 
     for reg in regions:
         houses = conn.execute(
@@ -756,8 +761,13 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
         for market_key, ids in sorted(by_market.items()):
             pool = Market(normal=normals.get(market_key, {}))
             used = []
-            for house_id in ids:
+            for i, house_id in enumerate(ids, 1):
+                tick(f"{markets_mod.long_name(market_key)}: reading realm house"
+                     f" {i} of {len(ids)}", advance=False)
+                t0 = time.monotonic()
                 one = house_market(conn, reg, house_id)
+                log.info("Statistics: realm house %s read in %.1f s", house_id,
+                         time.monotonic() - t0)
                 tick()
                 if one is None:
                     continue
@@ -768,10 +778,15 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
                 continue
             pooled[market_key] = (pool, used)
             region_market.merge(pool)
+        tick("adding up the whole region", advance=False)
         region_k = _finals(region_market, now)
         for market_key, (pool, used) in pooled.items():
+            name = markets_mod.long_name(market_key)
+            tick(f"{name}: preparing", advance=False)
             market_k = _finals(pool, now)
-            analysis.market_v2(conn, reg, market_key, used, pool, market_k, region_k)
+            analysis.market_v2(conn, reg, market_key, used, pool, market_k, region_k,
+                               note=lambda text, name=name: tick(f"{name}: {text}",
+                                                                 advance=False))
             tick()
             rows += _rows(reg, market_key, market_k)
         rows += _rows(reg, "all", region_k)
@@ -780,6 +795,7 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
     newest = conn.execute("SELECT MAX(taken_at) FROM snapshots").fetchone()[0] or 0
     prune_rollups(conn, newest // 86400)
     written = 0
+    tick("saving the statistics", advance=False)
     with conn:
         for reg, rows in results.items():
             conn.execute("DELETE FROM item_kpis WHERE region=?", (reg,))

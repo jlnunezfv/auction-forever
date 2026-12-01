@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import sys
 import time
@@ -16,7 +17,7 @@ from ..config import save_config
 from ..worker import ProcessDownloader
 from ..prefs import Prefs
 from ..scheduler import Scheduler
-from .core import Shared
+from .core import Shared, UiLogHandler
 from .main_window import MainWindow
 from .theme import apply_theme, is_dark
 
@@ -63,6 +64,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
     tray_ok = QSystemTrayIcon.isSystemTrayAvailable()
     shared = Shared(db_path, prefs, region=cfg.region)
+    logging.getLogger("auction_forever").addHandler(UiLogHandler(shared))  # the Log page
     shared.wowhead_seconds = cfg.wowhead_seconds
     window: MainWindow | None = None
     tray = QSystemTrayIcon(icon) if tray_ok else None
@@ -282,6 +284,99 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     def toggle_theme() -> None:
         set_theme("light" if is_dark(prefs["theme"]) else "dark")
 
+    # -- data folder (Settings) ---------------------------------------------
+    def data_usage():
+        """(folder, usage, old folder or None, its size), read in a thread."""
+        from .. import datamove
+
+        old = prefs["old_data_dir"]
+        old_path = Path(old) if old else None
+        if old_path is not None and (not old_path.exists()
+                                     or old_path.resolve() == data_dir.resolve()):
+            old_path = None
+        old_size = datamove.folder_usage(old_path)["total"] if old_path else 0
+        return data_dir, datamove.folder_usage(data_dir), old_path, old_size
+
+    def move_data(target: Path):
+        from .. import datamove
+
+        if shared.busy("Moving the data"):
+            return
+        usage = datamove.folder_usage(data_dir)
+        problem = datamove.target_problem(data_dir, target, usage["total"])
+        if problem:
+            QMessageBox.warning(window, "Move data", problem)
+            return
+        if QMessageBox.question(
+                window, "Move data",
+                f"Copy all the data ({datamove.size_text(usage['total'])}) from\n{data_dir}\n"
+                f"to\n{target}\n\nDownloads wait until it is done. The copy is checked, then"
+                " the app uses the new folder after a restart. The old folder is kept until"
+                " you delete it.\n\nMove the data now?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        ingame_timer.stop()  # nothing writes to the data while it is copied
+
+        def work(report):
+            with scheduler.locked(report):
+                result = datamove.move_data(data_dir, target, report)
+                new_cfg = dataclasses.replace(state["cfg"], data_dir=str(target))
+                save_config(new_cfg, cfg_file)
+                state["cfg"] = new_cfg
+                scheduler.stop()  # no download into the old folder before the restart
+            return result
+
+        def done(result):
+            prefs["old_data_dir"] = str(data_dir)
+            log.info("Data moved to %s: %d files, %s in %.0f s", target, result["files"],
+                     datamove.size_text(result["bytes"]), result["seconds"])
+            QMessageBox.information(
+                window, "Move data",
+                f"The data was copied to {target} and checked.\n\nThe app restarts now to"
+                " use it. The old folder is kept: delete it in Settings (Delete old copy...)"
+                " once you have checked that everything is there.")
+            restart()
+
+        def failed(message):
+            ingame_timer.start()
+            QMessageBox.warning(window, "Move data",
+                                f"The data was not moved; the app goes on with the current"
+                                f" folder.\n\n{message}")
+
+        shared.run_task("Moving the data", work, done, failed)
+
+    def delete_old_data():
+        from .. import datamove
+
+        old = prefs["old_data_dir"]
+        if not old or not Path(old).exists() or shared.busy("Deleting the old data"):
+            return
+        size = datamove.size_text(datamove.folder_usage(Path(old))["total"])
+        for text in (f"Delete the old data folder\n{old}\n({size})?\n\nThe app uses"
+                     f" {data_dir} now.",
+                     f"Really delete {old} and everything in it? This cannot be undone."):
+            if QMessageBox.warning(window, "Delete old copy", text,
+                                   QMessageBox.Yes | QMessageBox.No,
+                                   QMessageBox.No) != QMessageBox.Yes:
+                return
+
+        def done(freed):
+            prefs["old_data_dir"] = ""
+            status(f"Old data folder deleted ({datamove.size_text(freed)} freed).")
+            window.pages["settings"].refresh()
+
+        shared.run_task("Deleting the old data", lambda report: datamove.delete_folder(
+            Path(old), data_dir, report), done)
+
+    def restart():
+        from PySide6.QtCore import QProcess
+
+        if getattr(sys, "frozen", False):
+            QProcess.startDetached(sys.executable, sys.argv[1:])
+        else:
+            QProcess.startDetached(sys.executable, ["-m", "auction_forever", *sys.argv[1:]])
+        quit_app()
+
     def quit_app():
         scheduler.stop()
         if shared.crawler is not None:
@@ -309,6 +404,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "base": lambda: base,
         "data_folder": open_data_folder,
         "open_log": lambda: open_path(base / "auction_forever.log"),
+        "data_usage": data_usage,
+        "move_data": move_data,
+        "delete_old_data": delete_old_data,
         "clear_db": clear_database,
         "delete_downloads": delete_downloads,
         "unify": unify_database,
@@ -380,8 +478,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 if db.needs_kpis():
                     shared.post(lambda: status("Computing the selling statistics of every"
                                                " item (first start of this version)..."))
-                    fixed += db.compute_kpis(progress=lambda done, total: report(
-                        "computing the selling statistics house by house", done, total))
+                    fixed += db.compute_kpis(progress=lambda done, total, text=None: report(
+                        "selling statistics" + (f": {text}" if text else ""), done, total))
                     # New statistics: send them to Price Broker Forever at once.
                     report("sending prices to Price Broker Forever")
                     broker_export.export_after_download(db.conn, state["cfg"], base,

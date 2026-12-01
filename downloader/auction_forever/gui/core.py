@@ -7,16 +7,42 @@ import itertools
 import logging
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from ..market import Alert, Context, MarketData, WatchlistStore
 from ..prefs import Prefs
 
 log = logging.getLogger(__name__)
+
+HEARTBEAT_SECONDS = 5   # a running task writes a line to the Log page this often
+LOG_LINES = 2000        # lines kept for the Log page
+
+
+def _clock() -> str:
+    return time.strftime("%H:%M:%S")
+
+
+class UiLogHandler(logging.Handler):
+    """Sends the app's log messages (INFO and up) to the Log page."""
+
+    def __init__(self, shared: "Shared"):
+        super().__init__(logging.INFO)
+        self.shared = shared
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            text = record.getMessage().splitlines()[0] if record.getMessage() else ""
+        except Exception:  # a bad format string must not break the app
+            return
+        if record.levelno >= logging.WARNING:
+            text = f"{record.levelname.capitalize()}: {text}"
+        line = f"{time.strftime('%H:%M:%S', time.localtime(record.created))}  {text}"
+        self.shared.post(lambda: self.shared.add_log(line))
 
 
 @dataclass
@@ -44,6 +70,7 @@ class Shared(QObject):
     status = Signal(str)         # text for the status bar
     alerts_changed = Signal()
     tasks_changed = Signal()     # a long task started, moved on or ended
+    log_added = Signal(str)      # a line for the Log page
     _call = Signal(object)
 
     def __init__(self, db_path: Path, prefs: Prefs, actions: dict[str, Callable] | None = None,
@@ -63,6 +90,10 @@ class Shared(QObject):
         self.tasks: dict[int, Task] = {}
         self._task_keys = itertools.count(1)
         self._call.connect(lambda fn: fn())
+        self.log_lines: deque[str] = deque(maxlen=LOG_LINES)
+        self.heartbeat = QTimer(self, interval=HEARTBEAT_SECONDS * 1000)
+        self.heartbeat.timeout.connect(self._heartbeat)
+        self.heartbeat.start()
 
     # -- threads -----------------------------------------------------------
     def post(self, fn: Callable[[], None]) -> None:
@@ -97,6 +128,20 @@ class Shared(QObject):
             return
         threading.Thread(target=run, name=name, daemon=True).start()
 
+    # -- log -----------------------------------------------------------------
+    def add_log(self, text: str) -> None:
+        """Add a line to the Log page (call on the window's thread)."""
+        self.log_lines.append(text)
+        self.log_added.emit(text)
+
+    def _heartbeat(self) -> None:
+        """Every few seconds, one line per running task: what it is doing
+        and for how long, so a long task is seen to be alive."""
+        now = time.monotonic()
+        for task in list(self.tasks.values()):
+            if now - task.started >= HEARTBEAT_SECONDS - 0.5:
+                self.add_log(f"{_clock()}  {task.line(now)}")
+
     # -- long tasks ----------------------------------------------------------
     def start_task(self, title: str, text: str = "") -> Callable:
         """Show a long task in the status bar (call on the window's thread).
@@ -107,6 +152,7 @@ class Shared(QObject):
         key = next(self._task_keys)
         self.tasks[key] = Task(key, title, text)
         self.tasks_changed.emit()
+        self.add_log(f"{_clock()}  Started: {title}")
 
         def update(text, done, total):
             task = self.tasks.get(key)
@@ -118,7 +164,11 @@ class Shared(QObject):
             self.post(lambda: update(text, done, total))
 
         def end() -> None:
-            if self.tasks.pop(key, None) is not None:
+            task = self.tasks.pop(key, None)
+            if task is not None:
+                seconds = int(time.monotonic() - task.started)
+                self.add_log(f"{_clock()}  Finished: {title}"
+                             f" ({seconds // 60}:{seconds % 60:02d})")
                 self.tasks_changed.emit()
 
         report.end = end

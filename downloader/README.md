@@ -77,7 +77,7 @@ progress bar in the status bar shows how far it got.
 ![Home](docs/home.png)
 
 One window with a **sidebar** on the left (Home, Market, Opportunities,
-Watchlist, Auctions, In-game scans, Downloads, Tools, Settings) and a **bar at the top**
+Watchlist, Auctions, In-game scans, Downloads, Tools, Settings, Log) and a **bar at the top**
 that every page follows:
 
 - **Auction house:** which auction house the pages show: the **Alliance,
@@ -107,8 +107,17 @@ working: a download, deleting downloads, Clear database, Unify auction houses,
 preparing the database after an update, the in-game addon file check and
 installing the addon. When the steps cannot be counted, the bar moves back
 and forth. If a task must wait for a download to finish, it says so. Hover
-it to see every task running. Tasks that end in less than a second do not
-show up.
+it to see every task running, click it to open the **Log**. Tasks that end in
+less than a second do not show up.
+
+The **Log** page (last in the sidebar, Ctrl+0) lists what the app is doing:
+when each task starts and ends, and while a long task runs one line every 5
+seconds with what it is doing, how far it got and for how long (for example
+"Preparing the database: selling statistics: PvE Horde auction house:
+sell-time model, 4,000 of 22,000 items (6 of 9) · 12:41"), plus the
+messages of the app (downloads, statistics, errors). If the lines keep
+coming, the app is working. **Clear** empties the page, **Open log file**
+opens `auction_forever.log`, which keeps everything.
 
 Colours mean the same everywhere: **green** = sells soon / alert reached /
 new, **orange** = the auction you opened, a cancellation or a download in
@@ -499,6 +508,19 @@ values, writes `config.json` (see below) and applies them at once.
 **Open config.json** opens the file itself; after editing it by hand, click
 **Reload config.json**.
 
+**Data folder:** where the database, the raw downloads and the addon files
+are kept, how much they use now (database, raw downloads, other) and the
+free space on that drive. **Move data...** copies everything to another
+folder (choose an empty or new one, for example on a faster drive or
+outside OneDrive): downloads wait meanwhile, the database is copied as it is
+at that moment, the copy is checked (every file and its size, the database
+opened, checked and holding the same downloads) and only then the app
+switches to the new folder and restarts. If anything goes wrong, the copy is
+removed and the app goes on with the old folder. The old folder is kept:
+**Delete old copy...** (it asks twice) removes it once you have checked
+that everything is there. The progress shows in the status bar and in the
+Log.
+
 **My auction house:** the auction house (for example PvE Horde) the app
 opens on. Choosing one also switches the bar at the top to it. Automatic =
 the auction house of your latest in-game scan.
@@ -558,7 +580,7 @@ WoW reads the prices only when you log in or type `/reload`.
 | Keys | Does |
 | --- | --- |
 | Ctrl+F | search an item |
-| Ctrl+1 ... Ctrl+9 | go to a page of the sidebar |
+| Ctrl+1 ... Ctrl+0 | go to a page of the sidebar (Ctrl+0: Log) |
 | Alt+Left | back (from an item sheet) |
 | F5 | read the data again |
 | Ctrl+D | download now |
@@ -634,7 +656,7 @@ bottom right to stop that.
 | `parallel_downloads` | How many houses to download at the same time: `1` = one after the other, `0` or `"all"` = all at once. Lower it if downloads fail or the PC runs short of memory (each house in flight can take a few hundred MB). The API rate limit is respected whatever the value | `3` |
 | `rulesets` | `pve`, `pvp`, `rp`, `rp_pvp`, `other` (any new kind of ruleset Blizzard adds later): `true` to download | PvE, PvP and other |
 | `factions` | `alliance`, `horde`, `neutral`: `true` to download | all |
-| `data_dir` | Where data is saved | `data` (next to the .exe) |
+| `data_dir` | Where data is saved (change it with **Move data...** in Settings, which copies the data there first) | `data` (next to the .exe) |
 | `keep_snapshots_days` | Delete raw snapshots older than this (0 = never) | `3` |
 | `history_enabled` | Keep price and sales history in `data/history.db` | `true` |
 | `keep_auction_days` | Delete single ended auctions from the history after this many days (summaries are kept forever, 0 = never) | `30` |

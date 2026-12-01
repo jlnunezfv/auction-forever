@@ -165,7 +165,7 @@ class Scheduler:
                 if ids:
                     db.delete_scans(ids, lambda text, done, total: status(
                         f"duplicate scans: {text}", done, total))
-                status("combining the stored downloads by faction", None, None)
+                status("combining the stored downloads by auction house", None, None)
                 written = db.unify_factions()
                 db.refresh_latest_totals()
                 updated = kpis.reclassify_auctions(
@@ -173,8 +173,8 @@ class Scheduler:
                         "checking results (reposted / cancelled) house by house",
                         done, total))
                 kpis.reset_rollups(db.conn, scans_too=True)  # add everything up again
-                rows = db.compute_kpis(progress=lambda done, total: status(
-                    "computing the selling statistics house by house", done, total))
+                rows = db.compute_kpis(progress=lambda done, total, text=None: status(
+                    "selling statistics" + (f": {text}" if text else ""), done, total))
                 return len(ids), written, updated, rows
             finally:
                 db.close()

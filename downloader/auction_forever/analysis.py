@@ -330,13 +330,24 @@ def engine_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
 
 
 def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
-              faction_k: dict) -> None:
+              faction_k: dict, note=None) -> None:
     """Adds the v2 fields to the KPI dicts of one market (in place): scope is
     its key (markets.py), houses its houses, market their pooled data and
-    faction_k the region's statistics it is shrunk toward."""
+    faction_k the region's statistics it is shrunk toward. note(text) is
+    told what is being done (for the progress shown and the log)."""
     from . import markets
     houses = tuple(houses)
     started = time.monotonic()
+    stage_t = [started]
+
+    def stage(text: str) -> None:
+        now = time.monotonic()
+        log.info("Market %s: %s (%.1f s since the last step)", scope, text, now - stage_t[0])
+        stage_t[0] = now
+        if note:
+            note(text)
+
+    stage("reading the in-game sellers")
     t_end = market.t_end
     now_hour = t_end // 3600
     window_start = t_end - 14 * 86400
@@ -370,17 +381,26 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
             k["matched_share"] = matched
     if not active:
         return
+    stage(f"reading the sales history of {len(active):,} items")
     _active_table(conn, active)
     covered = covered_hours(conn, region, houses, (now_hour - (sm.ENGINE_DAYS + 1) * 24) * 3600)
     demand, posts = load_series(conn, region, houses, now_hour)
+    stage("reading the posted stacks")
     stacks = stack_sizes(conn, region, houses, t_end - 14 * 86400)
+    stage("reading the daily prices")
     days = daily_prices(conn, region, houses, t_end // 86400 - 91)
+    stage("reading how often prices are undercut")
     undercuts = undercut_minutes(conn, region, houses, t_end - 7 * 86400)
     deposits = my_deposits(conn, region, houses)
     cut = sm.cut_of(markets.faction_of(scope))
     first_hour = min(covered) if covered else None
     models = {}
-    for key in active:
+    stage(f"sell-time model, 0 of {len(active):,} items")
+    last_note = time.monotonic()
+    for n, key in enumerate(active, 1):
+        if note and time.monotonic() - last_note >= 2:
+            last_note = time.monotonic()
+            note(f"sell-time model, {n:,} of {len(active):,} items")
         k = house_k[key]
         acc = market.items[key]
         series = sm.Series(_scaled(demand.get(key, {}), k.get("miss_rate")),
@@ -394,6 +414,7 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         k["undercut_minutes"] = undercuts.get(key)
         k.update(trend_fields(days.get(key, {}), t_end // 86400))
     conn.execute("DROP TABLE IF EXISTS temp.kpi_active")
+    stage("checking past prices against what really sold")
     calibrate(conn, region, scope, houses, models, t_end)
     log.info("Market %s: sell-time model for %d items in %.1f s", scope, len(active),
              time.monotonic() - started)

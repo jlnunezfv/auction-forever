@@ -1127,7 +1127,7 @@ class HistoryDB:
 
     def compute_kpis(self, region: str | None = None, progress=None) -> int:
         """Refresh the per item selling statistics (see kpis.py).
-        progress(done, total) is called per house."""
+        progress(done, total, text) tells how far it got (see kpis.compute_kpis)."""
         from . import kpis
         written = kpis.compute_kpis(self.conn, region, progress=progress)
         self.set_meta("kpis_v2_computed_at", str(int(datetime.now().timestamp())))
