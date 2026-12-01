@@ -1050,10 +1050,11 @@ class HistoryDB:
             c.execute("DROP TABLE temp.unify_scans")
         return written
 
-    def compute_kpis(self, region: str | None = None) -> int:
-        """Refresh the per item selling statistics (see kpis.py)."""
+    def compute_kpis(self, region: str | None = None, progress=None) -> int:
+        """Refresh the per item selling statistics (see kpis.py).
+        progress(done, total) is called per house."""
         from . import kpis
-        written = kpis.compute_kpis(self.conn, region)
+        written = kpis.compute_kpis(self.conn, region, progress=progress)
         self.set_meta("kpis_v2_computed_at", str(int(datetime.now().timestamp())))
         return written
 
@@ -1187,16 +1188,23 @@ class HistoryDB:
                 kept = (auctions, content_hash, signature)
         return duplicates
 
-    def delete_scans(self, scan_ids: list[int]) -> None:
+    def delete_scans(self, scan_ids: list[int], progress=None) -> None:
+        """Delete scans and combine the faction totals of their hours again.
+
+        progress(text, done, total) reports each step (done/total = None
+        when it cannot be counted)."""
+        progress = progress or (lambda *_args: None)
         hours: set[int] = set()
         for i in range(0, len(scan_ids), 500):
             chunk = scan_ids[i:i + 500]
             hours.update(r[0] for r in self.conn.execute(
                 "SELECT DISTINCT taken_at - taken_at % 3600 FROM snapshots"
                 f" WHERE id IN ({','.join('?' * len(chunk))})", chunk))
+        step = 50
         with self._tx():
-            for i in range(0, len(scan_ids), 500):
-                chunk = scan_ids[i:i + 500]
+            for i in range(0, len(scan_ids), step):
+                progress("removing their prices", i, len(scan_ids))
+                chunk = scan_ids[i:i + step]
                 marks = ",".join("?" * len(chunk))
                 for table in ("item_snapshots", "variant_snapshots"):
                     self.conn.execute(f"DELETE FROM {table} WHERE snapshot_id IN ({marks})",
@@ -1204,8 +1212,13 @@ class HistoryDB:
                 self.conn.execute(f"DELETE FROM snapshots WHERE id IN ({marks})", chunk)
             # Auctions seen in a deleted copy were also in the older scan it
             # copied: point them back at a scan that still exists.
+            progress("updating the auctions that pointed at them", None, None)
             self._repair_scan_references()
-        self.unify_factions(hours=sorted(hours))
+        ordered = sorted(hours)
+        for i in range(0, len(ordered), 24):
+            progress("combining the faction totals of those hours again", i, len(ordered))
+            self.unify_factions(hours=ordered[i:i + 24])
+        progress("refreshing the latest totals", None, None)
         self.refresh_latest_totals()
 
     def repair_scan_references(self) -> int:
@@ -1371,17 +1384,21 @@ CLEARED_TABLES = ("item_snapshots", "variant_snapshots", "snapshots", "auctions"
                   "addon_scans", "addon_auctions", "addon_sellers", "my_auction_results")
 
 
-def clear_history_file(path: Path) -> None:
-    """Delete all price, auction and sales history from the database file."""
+def clear_history_file(path: Path, progress=None) -> None:
+    """Delete all price, auction and sales history from the database file.
+    progress(text, done, total) reports each step."""
+    progress = progress or (lambda *_args: None)
     if not path.exists():
         return
     conn = sqlite3.connect(path, timeout=60)
     try:
         existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+        tables = [t for t in CLEARED_TABLES if t in existing]
         with conn:
-            for table in CLEARED_TABLES:
-                if table in existing:
-                    conn.execute(f"DELETE FROM {table}")
+            for i, table in enumerate(tables):
+                progress(f"emptying {table}", i, len(tables))
+                conn.execute(f"DELETE FROM {table}")
+        progress("giving the disk space back (can take a few minutes)", None, None)
         conn.execute("VACUUM")  # give the disk space back
     finally:
         conn.close()

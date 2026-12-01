@@ -114,6 +114,8 @@ class ToolsPage(Page):
         self.add(scroll, 1)
         self.timer = QTimer(self, interval=1000)
         self.timer.timeout.connect(self._show_crawler)
+        self.clear_button = clear
+        shared.tasks_changed.connect(self._show_busy)
 
     # -- Wowhead names ------------------------------------------------------
     def toggle_crawler(self) -> None:
@@ -214,6 +216,7 @@ class ToolsPage(Page):
         self.dl_summary = label(muted=True, wrap=True)
         lay.addWidget(self.dl_summary)
         self._all_downloads: list[dict] = []
+        self.clear_button = None
         return box
 
     def _load_downloads(self) -> None:
@@ -283,7 +286,20 @@ class ToolsPage(Page):
             text += (f" Selected: {len(picked):,},"
                      f" {self._size_text(sum(r['size'] for r in picked))}.")
         self.dl_summary.setText(text)
-        self.dl_delete.setEnabled(bool(picked))
+        self._show_busy()
+
+    def _database_busy(self) -> bool:
+        return any(t.title.startswith(("Deleting", "Clearing", "Unify"))
+                   for t in self.shared.tasks.values())
+
+    def _show_busy(self) -> None:
+        """While the database is being changed, its buttons wait (the status
+        bar shows how far it got)."""
+        busy = self._database_busy()
+        self.dl_delete.setEnabled(not busy and bool(self.selected_downloads()))
+        self.dl_delete.setText("Please wait..." if busy else "Delete selected...")
+        if self.clear_button is not None:
+            self.clear_button.setEnabled(not busy)
 
     def _confirm_delete_downloads(self) -> None:
         picked = self.selected_downloads()
@@ -684,8 +700,9 @@ class SettingsPage(Page):
             self._show_installed()
             self.addon_status.setText(self.addon_status.text() + " " + self._build_text(value))
 
-        self.shared.background(lambda: self._call(addon_install.latest_build, token), done,
-                               "Checking the addon")
+        self.shared.run_task("Checking the addon",
+                             lambda _report: self._call(addon_install.latest_build, token), done,
+                             text="asking GitHub")
 
     @staticmethod
     def _call(fn, *args):
@@ -706,11 +723,14 @@ class SettingsPage(Page):
         self.install_button.setEnabled(False)
         self.addon_status.setText("Downloading the newest addon from GitHub...")
 
-        def work():
+        def work(report):
+            report("asking GitHub for the newest build", 0, 3)
             build = addon_install.latest_build(token)
             if build is None:
                 raise addon_install.InstallError("GitHub has no build of the addon yet.")
+            report("downloading it", 1, 3)
             data = addon_install.download(build, token)
+            report("copying it into the AddOns folder", 2, 3)
             return build, addon_install.install(data, Path(path), backup)
 
         def done(result):
@@ -725,7 +745,12 @@ class SettingsPage(Page):
                 f" {build.commit}). In the game type"
                 " /reload, or restart WoW. The previous version is in data\\addon-backup.")
 
-        self.shared.background(lambda: self._call(work), done, "Installing the addon")
+        def failed(message):
+            self.install_button.setEnabled(True)
+            self.addon_status.setText(message)
+
+        self.shared.run_task("Installing the addon", lambda report: self._call(work, report),
+                             done, failed)
 
     def _browse_addon(self) -> None:
         path, _f = QFileDialog.getSaveFileName(self, "Extra .lua file for the addon",

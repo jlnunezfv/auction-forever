@@ -256,3 +256,40 @@ def test_database_management(window, monkeypatch):
     assert sorted(deleted[0]) == sorted(r["id"] for r in rows)
     tools.dl_faction.setCurrentIndex(tools.dl_faction.findData("horde"))
     assert tools.downloads.rows() == []
+
+
+def test_long_tasks_show_progress_in_the_status_bar(window):
+    import threading
+    import time
+
+    from auction_forever.gui.core import Task
+
+    assert Task(1, "Deleting 3 download(s)", "removing their prices", 50, 120,
+                started=time.monotonic() - 72).line().startswith(
+        "Deleting 3 download(s): removing their prices (50 of 120)  ·  1:1")
+    window.TASK_DELAY = 0
+    gate = threading.Event()
+    ended = []
+
+    def work(report):
+        report("step one", 1, 4)
+        gate.wait(5)
+        return "ok"
+
+    window.shared.run_task("Deleting 2 download(s)", work, ended.append)
+    window.go("tools")
+    tools = window.pages["tools"]
+    end = time.time() + 5
+    while "step one" not in window.task_text.text() and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert window.task_bar.isVisibleTo(window) and window.task_bar.maximum() == 4
+    assert window.task_bar.value() == 1 and "(1 of 4)" in window.task_text.text()
+    assert not tools.dl_delete.isEnabled() and not tools.clear_button.isEnabled()
+    gate.set()
+    while not ended and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    window.show_tasks()
+    assert ended == ["ok"] and window.shared.tasks == {}
+    assert not window.task_bar.isVisibleTo(window) and tools.clear_button.isEnabled()

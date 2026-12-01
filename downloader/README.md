@@ -88,6 +88,16 @@ scans), the time of the latest data and of the next download, the API
 requests of the last hour and, while it runs, how many Wowhead names were
 found.
 
+**Long tasks** show a progress bar on the left of the status bar, with
+what is being done, how far it got (for example "removing their prices (50
+of 120)") and how long it has been running, so you can see the app is
+working: a download, deleting downloads, Clear database, Unify by faction,
+preparing the database after an update, the in-game addon file check and
+installing the addon. When the steps cannot be counted, the bar moves back
+and forth. If a task must wait for a download to finish, it says so. Hover
+it to see every task running. Tasks that end in less than a second do not
+show up.
+
 Colours mean the same everywhere: **green** = sells soon / alert reached /
 new, **orange** = the auction you opened, a cancellation or a download in
 progress, **red** = a problem. **Theme** in Settings switches between
@@ -459,7 +469,8 @@ are reported) and how many item names are loaded.
   of those hours are combined again) and deletes their raw files. The
   auctions they saw are kept (they were also in the scans before and after),
   so the selling statistics do not change. If a download is running, it
-  waits for it to finish.
+  waits for it to finish. The status bar shows how far it got; the delete
+  and Clear database buttons wait until it ends.
 - **Clear database...** deletes all price, auction and sales history after
   asking twice. Item names, the watchlist and API request counts are kept.
   If a download is running, it waits for it to finish.

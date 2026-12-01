@@ -7,7 +7,7 @@ import time
 
 from PySide6.QtCore import QByteArray, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QComboBox, QCompleter, QFrame, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QComboBox, QProgressBar, QCompleter, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                                QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -147,8 +147,20 @@ class MainWindow(QMainWindow):
 
     def _status_bar(self) -> None:
         bar = self.statusBar()
+        self.task_bar = QProgressBar()
+        self.task_bar.setFixedWidth(160)
+        self.task_bar.setTextVisible(False)
+        self.task_bar.hide()
+        self.task_text = QLabel("")
+        self.task_text.hide()
+        bar.addWidget(self.task_bar)
+        bar.addWidget(self.task_text)
         self.status_text = QLabel("")
         bar.addWidget(self.status_text, 1)
+        self.task_timer = QTimer(self, interval=500)
+        self.task_timer.timeout.connect(self.show_tasks)
+        self.task_timer.start()
+        self.shared.tasks_changed.connect(self.show_tasks)
         self.data_label = QLabel("")
         self.api_label = QLabel("")
         self.wowhead_label = QLabel("")
@@ -344,6 +356,54 @@ class MainWindow(QMainWindow):
                                 "\n".join(f"{k}:  {t}" for k, t in SHORTCUTS))
 
     # -- status -------------------------------------------------------------
+    TASK_DELAY = 0.7  # seconds: quick tasks never show up
+
+    def _download_task(self):
+        """The download running now, as (line, done, total), or None."""
+        get = self.shared.actions.get("progress")
+        state = get() if get else None
+        if state is None:
+            return None
+        run = state[0]
+        if not run.started or run.finished:
+            return None
+        from ..progress import FINAL
+
+        seconds = int(time.time() - run.started)
+        houses = run.houses
+        done = sum(1 for h in houses if h.stage in FINAL)
+        text = f"Downloading: {run.phase}"
+        if houses:
+            text += f" ({done:,} of {len(houses):,} houses)"
+        return f"{text}  ·  {seconds // 60}:{seconds % 60:02d}", done, len(houses) or None
+
+    def show_tasks(self) -> None:
+        """The long tasks running now: a progress bar (moving when the steps
+        cannot be counted), what is being done and for how long."""
+        now = time.monotonic()
+        lines = [(t.line(now), t.done, t.total) for t in self.shared.tasks.values()
+                 if now - t.started >= self.TASK_DELAY]
+        download = self._download_task()
+        if download is not None:
+            lines.append(download)
+        if not lines:
+            if not self.task_bar.isHidden():
+                self.task_bar.hide()
+                self.task_text.hide()
+            return
+        line, done, total = lines[0]
+        if total:
+            self.task_bar.setRange(0, total)
+            self.task_bar.setValue(min(done or 0, total))
+        else:
+            self.task_bar.setRange(0, 0)  # busy: the bar moves by itself
+        text = line + (f"   (+{len(lines) - 1} more)" if len(lines) > 1 else "")
+        self.task_text.setText(text)
+        self.task_text.setToolTip("\n".join(x[0] for x in lines))
+        self.task_bar.setToolTip(self.task_text.toolTip())
+        self.task_bar.show()
+        self.task_text.show()
+
     def set_status(self, text: str) -> None:
         self.status_text.setText(text)
         self.status_text.setToolTip(text)

@@ -109,35 +109,36 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         return ""
 
     def clear_database():
-        status("Clearing the database (waits for a running download to finish)...")
+        status("Clearing the database...")
 
-        def work():
-            scheduler.clear_history(db_path)
+        def work(report):
+            scheduler.clear_history(db_path, report)
             return "Database cleared. The next download starts a new history."
 
-        shared.background(work, lambda text: (status(text), shared.data_changed.emit()),
-                          "Clearing the database")
+        shared.run_task("Clearing the database", work,
+                        lambda text: (status(text), shared.data_changed.emit()))
 
     def delete_downloads(scan_ids: list[int]):
-        status(f"Deleting {len(scan_ids):,} download(s) (waits for a running download to"
-               " finish)...")
+        status(f"Deleting {len(scan_ids):,} download(s)...")
 
-        def work():
-            scans, files = scheduler.delete_downloads(db_path, scan_ids, data_dir)
+        def work(report):
+            scans, files = scheduler.delete_downloads(db_path, scan_ids, data_dir, report)
             return (f"Deleted {scans:,} download(s)"
                     + (f" and {files:,} raw file(s)." if files else "."))
 
-        shared.background(work, lambda text: (status(text), shared.data_changed.emit()),
-                          "Deleting downloads")
+        shared.run_task(f"Deleting {len(scan_ids):,} download(s)", work,
+                        lambda text: (status(text), shared.data_changed.emit()))
 
     def unify_database():
         status("Unify by faction: checking the stored downloads (waits for a running"
                " download to finish)...")
 
-        def find():
+        def find(report):
             if not db_path.exists():
                 return 0, []
-            return scheduler.count_scans(db_path), scheduler.find_duplicates(db_path)
+            scans = scheduler.count_scans(db_path, report)
+            report("looking for duplicate scans")
+            return scans, scheduler.find_duplicates(db_path, report)
 
         def ask(result):
             scans, duplicates = result
@@ -162,18 +163,18 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 return
             status("Unify by faction: combining the stored downloads...")
 
-            def work():
+            def work(report):
                 deleted, written, updated, rows = scheduler.unify_factions(
-                    db_path, duplicates, status=lambda t: shared.post(lambda: status(t)))
+                    db_path, duplicates, status=report)
                 return (f"Unify by faction: done, {written:,} faction-hours combined,"
                         f" {updated:,} auction result(s) updated, statistics for {rows:,}"
                         f" market(s)" + (f", {deleted:,} duplicate scan(s) removed."
                                          if deleted else "."))
 
-            shared.background(work, lambda t: (status(t), shared.data_changed.emit()),
-                              "Unify by faction")
+            shared.run_task("Unify by faction", work,
+                            lambda t: (status(t), shared.data_changed.emit()))
 
-        shared.background(find, ask, "Unify by faction")
+        shared.run_task("Unify by faction", find, ask, text="counting the stored downloads")
 
     # -- in-game scans: the addon file, checked every 5 minutes (ingame.py) --
     watch = {"busy": False, "next": 0.0, "problem": "", "files": True, "step": "",
@@ -200,9 +201,11 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         region = state["cfg"].region
         if window is not None:
             window.ingame_busy_changed()
+        report = shared.start_task("In-game scans", watch["step"])
 
         def set_step(text: str) -> None:
             watch["step"] = text
+            report(text)
             shared.post(lambda: (status(f"In-game scans: {text}..."),
                                  window is not None and window.ingame_busy_changed()))
 
@@ -218,6 +221,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 scheduler.run_lock.release()
 
         def finished(result, error: str = "") -> None:
+            report.end()
             watch["busy"] = False
             watch["step"] = ""
             if error:
@@ -357,30 +361,33 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         app.setQuitOnLastWindowClosed(True)
         app.aboutToQuit.connect(scheduler.stop)
 
-    def backfill():
+    def backfill(report):
         """Complete what scans saved by older versions miss (in the background)."""
         from ..history import HistoryDB
 
         if not db_path.exists():
             return 0
-        with scheduler.run_lock:
+        with scheduler.locked(report):
             db = HistoryDB(db_path)
             try:
+                report("checking the stored totals")
                 fixed = db.backfill_totals()
                 if db.needs_unify():
                     shared.post(lambda: status("Combining the stored downloads by faction"
                                                " (first start of this version)..."))
+                    report("combining the stored downloads by faction")
                     fixed += db.unify_factions()
                 if db.needs_kpis():
                     shared.post(lambda: status("Computing the selling statistics of every"
                                                " item (first start of this version)..."))
-                    fixed += db.compute_kpis()
+                    fixed += db.compute_kpis(progress=lambda done, total: report(
+                        "computing the selling statistics house by house", done, total))
             finally:
                 db.close()
         return fixed
 
-    shared.background(backfill, lambda fixed: fixed and shared.data_changed.emit(),
-                      "Preparing the database")
+    shared.run_task("Preparing the database", backfill,
+                    lambda fixed: fixed and shared.data_changed.emit())
     ingame_timer = QTimer(app, interval=ingame.CHECK_MINUTES * 60 * 1000)
     ingame_timer.timeout.connect(check_ingame)
     ingame_timer.start()

@@ -250,3 +250,37 @@ def test_list_and_delete_downloads(tmp_path):
     assert db.conn.execute("SELECT COUNT(*) FROM item_snapshots WHERE snapshot_id=?",
                            (middle,)).fetchone()[0] == 0
     db.close()
+
+
+def test_deleting_downloads_reports_its_steps(tmp_path):
+    from auction_forever.scheduler import Scheduler
+
+    db = HistoryDB(tmp_path / "history.db")
+    for h in range(3):
+        db.record("eu", HOUSE, [a(h + 1, 2589, 1, buyout=500 + h)], T0 + timedelta(hours=h))
+    ids = [r[0] for r in db.conn.execute("SELECT id FROM snapshots")]
+    db.close()
+    steps = []
+    sched = Scheduler(lambda: None, 15)
+    sched.delete_downloads(tmp_path / "history.db", ids[:2], tmp_path,
+                           lambda text, done=None, total=None: steps.append((text, done, total)))
+    texts = [s[0] for s in steps]
+    assert texts[0] == "removing their prices" and steps[0][2] == 2
+    assert "combining the faction totals of those hours again" in texts
+    assert texts[-1] == "deleting the raw files"
+    # A download running: it says it is waiting first.
+    steps.clear()
+    sched.run_lock.acquire()
+    import threading
+    t = threading.Thread(target=sched.delete_downloads, args=(
+        tmp_path / "history.db", ids[2:], None,
+        lambda text, done=None, total=None: steps.append(text)))
+    t.start()
+    import time
+    end = time.time() + 5
+    while not steps and time.time() < end:
+        time.sleep(0.01)
+    assert steps == ["waiting for the running download to finish"]
+    sched.run_lock.release()
+    t.join(5)
+    assert "removing their prices" in steps

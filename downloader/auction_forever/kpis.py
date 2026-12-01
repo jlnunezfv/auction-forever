@@ -700,11 +700,12 @@ def _faction_normals(conn: sqlite3.Connection, region: str, t_start: int) -> dic
 
 
 def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
-                 now: int | None = None) -> int:
+                 now: int | None = None, progress=None) -> int:
     """Recompute item_kpis for every house, faction and the region.
 
     Reading takes a while on a big database; the table is only locked for
     writing at the end, for a moment. Returns the rows written.
+    progress(done, total) is called per house read and per house analysed.
     """
     from . import analysis
     now = int(now or time.time())
@@ -714,6 +715,17 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
     regions = [region] if region else [r[0] for r in conn.execute(
         "SELECT DISTINCT region FROM snapshots")]
     results: dict[str, list[tuple]] = {}
+    total = conn.execute("SELECT COUNT(*) FROM (SELECT DISTINCT region, house_id FROM snapshots"
+                         + (" WHERE region = ?)" if region else ")"),
+                         (region,) if region else ()).fetchone()[0] * 2
+    step = 0
+
+    def tick() -> None:
+        nonlocal step
+        step += 1
+        if progress:
+            progress(min(step, total), total)
+
     for reg in regions:
         houses = conn.execute(
             "SELECT DISTINCT s.house_id, COALESCE(h.faction, 'neutral') FROM snapshots s"
@@ -732,7 +744,9 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
             markets = {}
             for house_id in ids:
                 market = house_market(conn, reg, house_id)
+                tick()
                 if market is None:
+                    tick()
                     continue
                 markets[house_id] = market
                 faction_market.merge(market)
@@ -741,6 +755,7 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
             for house_id, market in markets.items():
                 house_k = _finals(market, now)
                 analysis.house_v2(conn, reg, house_id, faction, market, house_k, faction_k)
+                tick()
                 rows += _rows(reg, house_scope(house_id), house_k)
             region_market.merge(faction_market)
         rows += _rows(reg, "all", _finals(region_market, now))

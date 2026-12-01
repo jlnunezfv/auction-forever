@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
 import threading
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -16,11 +19,31 @@ from ..prefs import Prefs
 log = logging.getLogger(__name__)
 
 
+@dataclass
+class Task:
+    """A long job running in the background, shown in the status bar."""
+    key: int
+    title: str
+    text: str = ""
+    done: int | None = None
+    total: int | None = None
+    started: float = field(default_factory=time.monotonic)
+
+    def line(self, now: float | None = None) -> str:
+        """'Deleting downloads: removing their prices (50 of 120) · 0:12'."""
+        text = self.title + (f": {self.text}" if self.text else "")
+        if self.total:
+            text += f" ({min(self.done or 0, self.total):,} of {self.total:,})"
+        seconds = int((now or time.monotonic()) - self.started)
+        return f"{text}  ·  {seconds // 60}:{seconds % 60:02d}"
+
+
 class Shared(QObject):
     context_changed = Signal()   # faction or house changed
     data_changed = Signal()      # a download saved new data, names were found...
     status = Signal(str)         # text for the status bar
     alerts_changed = Signal()
+    tasks_changed = Signal()     # a long task started, moved on or ended
     _call = Signal(object)
 
     def __init__(self, db_path: Path, prefs: Prefs, actions: dict[str, Callable] | None = None,
@@ -37,6 +60,8 @@ class Shared(QObject):
         self.wowhead_seconds: float = 15
         self.crawler = None
         self.window = None  # the main window, for moving between pages
+        self.tasks: dict[int, Task] = {}
+        self._task_keys = itertools.count(1)
         self._call.connect(lambda fn: fn())
 
     # -- threads -----------------------------------------------------------
@@ -71,6 +96,54 @@ class Shared(QObject):
             self._pool.submit(run)
             return
         threading.Thread(target=run, name=name, daemon=True).start()
+
+    # -- long tasks ----------------------------------------------------------
+    def start_task(self, title: str, text: str = "") -> Callable:
+        """Show a long task in the status bar (call on the window's thread).
+
+        Returns report(text, done=None, total=None), safe to call from any
+        thread, and report.end() to remove it. done/total give a progress
+        bar; without them the bar just moves to show it is working."""
+        key = next(self._task_keys)
+        self.tasks[key] = Task(key, title, text)
+        self.tasks_changed.emit()
+
+        def update(text, done, total):
+            task = self.tasks.get(key)
+            if task is not None:
+                task.text, task.done, task.total = text, done, total
+                self.tasks_changed.emit()
+
+        def report(text: str, done: int | None = None, total: int | None = None) -> None:
+            self.post(lambda: update(text, done, total))
+
+        def end() -> None:
+            if self.tasks.pop(key, None) is not None:
+                self.tasks_changed.emit()
+
+        report.end = end
+        return report
+
+    def run_task(self, title: str, work: Callable, done: Callable | None = None,
+                 failed: Callable | None = None, text: str = "starting") -> None:
+        """Run work(report) in a thread, shown in the status bar as a task
+        until it ends; then done(result) (or failed(message))."""
+        report = self.start_task(title, text)
+
+        def finished(result):
+            report.end()
+            if done is not None:
+                done(result)
+
+        def broke(message):
+            report.end()
+            if failed is not None:
+                failed(message)
+
+        self.background(lambda: work(report), finished, title, broke)
+
+    def busy(self, title: str) -> bool:
+        return any(t.title == title for t in self.tasks.values())
 
     def action(self, name: str, *args) -> None:
         fn = self.actions.get(name)

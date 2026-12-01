@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Callable
 
@@ -52,25 +53,38 @@ class Scheduler:
             self._stale = True
         self._wake.set()
 
-    def clear_history(self, db_path) -> None:
+    @contextmanager
+    def locked(self, progress=None):
+        """Hold the download lock, saying so while waiting for a download."""
+        if not self._run_lock.acquire(blocking=False):
+            if progress:
+                progress("waiting for the running download to finish", None, None)
+            self._run_lock.acquire()
+        try:
+            yield
+        finally:
+            self._run_lock.release()
+
+    def clear_history(self, db_path, progress=None) -> None:
         """Wait for a running download to finish, then empty the history database.
 
-        Blocks; call it from a worker thread, not the UI thread.
+        progress(text, done, total) reports each step. Blocks; call it from a
+        worker thread, not the UI thread.
         """
         from .history import clear_history_file
 
-        with self._run_lock:
+        with self.locked(progress):
             with self._lock:
                 if self._downloader is not None:
                     self._downloader.close()
                 self._downloader = None  # forget what was downloaded before
-            clear_history_file(db_path)
+            clear_history_file(db_path, progress)
 
-    def find_duplicates(self, db_path) -> list[int]:
+    def find_duplicates(self, db_path, progress=None) -> list[int]:
         """Blocks while a download runs; call it from a worker thread."""
         from .history import HistoryDB
 
-        with self._run_lock:
+        with self.locked(progress):
             db = HistoryDB(db_path)
             try:
                 return db.find_duplicate_scans()
@@ -89,15 +103,17 @@ class Scheduler:
             finally:
                 db.close()
 
-    def delete_downloads(self, db_path, scan_ids: list[int], data_dir=None) -> tuple[int, int]:
+    def delete_downloads(self, db_path, scan_ids: list[int], data_dir=None,
+                         progress=None) -> tuple[int, int]:
         """Delete stored downloads (scans) and their raw files.
 
-        Returns (downloads deleted, raw files deleted). Blocks while a
-        download runs; call it from a worker thread.
+        Returns (downloads deleted, raw files deleted). progress(text, done,
+        total) reports each step. Blocks while a download runs; call it from
+        a worker thread.
         """
         from .history import HistoryDB, delete_raw_files
 
-        with self._run_lock:
+        with self.locked(progress):
             db = HistoryDB(db_path)
             try:
                 scans = []
@@ -107,7 +123,9 @@ class Scheduler:
                         "SELECT id, region, house_id, taken_at FROM snapshots"
                         f" WHERE id IN ({','.join('?' * len(chunk))})", chunk).fetchall()
                 if scans:
-                    db.delete_scans([s[0] for s in scans])
+                    db.delete_scans([s[0] for s in scans], progress)
+                if progress and data_dir:
+                    progress("deleting the raw files", None, None)
                 files = delete_raw_files(data_dir, [s[1:] for s in scans]) if data_dir else 0
                 return len(scans), files
             finally:
@@ -131,38 +149,40 @@ class Scheduler:
         recompute the selling statistics.
 
         Returns (scans deleted, faction-hours written, auctions updated,
-        statistics rows). status(text) reports progress. Blocks while a
+        statistics rows). status(text, done, total) reports progress. Blocks while a
         download runs; call it from a worker thread.
         """
         from . import kpis
         from .history import HistoryDB
 
-        status = status or (lambda _text: None)
-        with self._run_lock:
+        status = status or (lambda _text, _done=None, _total=None: None)
+        with self.locked(status):
             db = HistoryDB(db_path)
             try:
+                status("looking for duplicate scans", None, None)
                 still = set(db.find_duplicate_scans())
                 ids = [i for i in duplicate_ids if i in still]
                 if ids:
-                    db.delete_scans(ids)
-                status("Unify by faction: combining the stored downloads...")
+                    db.delete_scans(ids, lambda text, done, total: status(
+                        f"duplicate scans: {text}", done, total))
+                status("combining the stored downloads by faction", None, None)
                 written = db.unify_factions()
                 db.refresh_latest_totals()
                 updated = kpis.reclassify_auctions(
                     db.conn, everything=True, progress=lambda done, total: status(
-                        f"Unify by faction: checking results (reposted / cancelled) of"
-                        f" house {done + 1 if done < total else total} of {total}..."))
+                        "checking results (reposted / cancelled) house by house",
+                        done, total))
                 kpis.reset_rollups(db.conn, scans_too=True)  # add everything up again
-                status("Unify by faction: computing the selling statistics...")
-                rows = db.compute_kpis()
+                rows = db.compute_kpis(progress=lambda done, total: status(
+                    "computing the selling statistics house by house", done, total))
                 return len(ids), written, updated, rows
             finally:
                 db.close()
 
-    def count_scans(self, db_path) -> int:
+    def count_scans(self, db_path, progress=None) -> int:
         from .history import HistoryDB
 
-        with self._run_lock:
+        with self.locked(progress):
             db = HistoryDB(db_path)
             try:
                 return db.conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
