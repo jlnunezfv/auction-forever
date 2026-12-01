@@ -1,8 +1,16 @@
 # Price Broker Forever
 
-A WoW: Forever addon that adds a **Price Broker** tab to the auction house
-window, next to Buy, Sell and Auctions. It helps you sell what is in your bags
-at the prices the Auction Forever desktop app recommends.
+A WoW: Forever addon that adds two tabs to the auction house window, next to
+Buy, Sell and Auctions:
+
+* **Price Broker** helps you sell what is in your bags at the prices the
+  Auction Forever desktop app recommends;
+* **Broker Buy** shows the app's buy list (clear flips and the items you
+  added in the app) and buys them only at or under their price limit.
+
+It also saves what your characters hold (bags, bank, mail) and what you buy,
+so the app's Portfolio page can show what your stock is worth and what you
+made.
 
 ```
 +---------------------------------------------------------------------------+
@@ -62,6 +70,26 @@ many items have a price per market, this realm's server type and how it was
 found, and the app's home market. Opening the auction house prints which
 market's prices are used.
 
+## Broker Buy
+
+```
++------------------------------+--------------------------------------------+
+| Buy list: PvE Horde (2)      | Linen Cloth                       Refresh  |
+|   Wool Cloth      <= 20s     | Pay at most 9s each · up to 30 · resell 12s|
+|   (flip) Linen Cloth <= 9s   | Listed at or under the limit: 22 units ... |
+|                              | Units [22]  [Buy]                          |
+|                              | [Confirm 22 for 1g 85s 90c]  [Cancel]      |
++------------------------------+--------------------------------------------+
+```
+
+Click an item of the list: the auction house is searched and the units
+listed at or under the limit are counted. **Buy** asks the game for the real
+price of that many units; **Confirm** buys them, and only when that price is
+at most the limit (otherwise the purchase is cancelled and you are told why).
+Only commodities (stackable goods) can be bought from this tab; for other
+items it shows the listings, to be bought in the game's Buy tab. Every
+purchase is logged for the app.
+
 Chat commands: `/pbf` shows whether the app's prices are loaded and how old
 they are; `/pbf reset` puts the settings back to their defaults.
 
@@ -71,14 +99,18 @@ There are two separate files, so neither side can overwrite the other:
 
 | | Written by | Holds |
 | --- | --- | --- |
-| `WTF\Account\<ACCOUNT>\SavedVariables\PriceBrokerForever.lua` (`PriceBrokerForeverDB`) | WoW, for this addon | the settings above, the last price per item, the log of your last 500 posts (time, item, quantity, price, duration, market, suggested price) |
-| `Interface\AddOns\PriceBrokerForever_Data\Data.lua` (`PriceBrokerForever_AppData`) | the desktop app | the recommended prices, per market |
+| `WTF\Account\<ACCOUNT>\SavedVariables\PriceBrokerForever.lua` (`PriceBrokerForeverDB`) | WoW, for this addon | the settings above, the last price per item, the log of your last 500 posts (time, item, quantity, price, duration, deposit, market, suggested price), the log of your last 500 purchases in Broker Buy (`buyLog`) and what each character holds (`inventory`, by "Name-Realm": bags at every bag change and logout, the bank while it is open, the mailbox while it is open; soulbound items left out) |
+| `Interface\AddOns\PriceBrokerForever_Data\Data.lua` (`PriceBrokerForever_AppData`) | the desktop app | the recommended prices, per market, and the buy list |
 
 WoW addons cannot read files while the game runs; WoW loads both files when
-you log in or type `/reload`. That is why the app writes its prices as a tiny
-addon of their own, `PriceBrokerForever_Data`, which Price Broker Forever lists
-as an optional dependency. The app never opens the SavedVariables file, and
-installing a new version of Price Broker Forever never deletes the prices.
+you log in or type `/reload`, and writes the SavedVariables file when you log
+out or type `/reload`. That is why the app writes its prices as a tiny addon
+of their own, `PriceBrokerForever_Data`, which Price Broker Forever lists as an
+optional dependency. The app only **reads** the SavedVariables file (every 5
+minutes, when it changed): your posts and their mailbox results correct the
+app's sell chances, your purchases give the cost of your stock, and the
+inventory feeds the Portfolio page. It never writes it, and installing a new
+version of Price Broker Forever never deletes the prices.
 
 `Data.lua` layout (`formatVersion = 1`):
 
@@ -94,6 +126,10 @@ PriceBrokerForever_AppData = {
       items = { [2589] = { 1200, 1000, 900, 800, 1000, 1500, "A", 12.5, 20, 950 } },
       variants = { [15000] = { ["of the Bear"] = { ... } } } },
   },
+  shopping = {                              -- the buy list (Broker Buy)
+    { market = "pve_horde", itemID = 2589, suffix = "", maxPrice = 900, units = 30,
+      resell = 1200, name = "Linen Cloth", source = "flip" },   -- or "list"
+  },
 }
 ```
 
@@ -101,7 +137,8 @@ Prices are copper per unit. `p2` / `p8` / `p24`: sell within 2 / 8 / 24 h with
 80 % chance; `floor`: cheapest sensible price; `p50`: usual sale price;
 `max`: recommended maximum; `grade`: confidence A / B / C; `vel`: units sold
 per hour; `stack`: usual stack; `minNow`: lowest price at the last download.
-See `docs/price-analysis.md` for how they are computed.
+See the app's **Formulas & methodology** page (or `downloader/docs/methodology.md`)
+for how they are computed.
 
 ## Tests
 

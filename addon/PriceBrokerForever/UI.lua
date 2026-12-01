@@ -223,6 +223,11 @@ local function ScrollList(parent, numRows, createRow, updateRow)
     return list
 end
 
+-- Shared with the Buy tab (Buy.lua).
+ns.Widgets = { Background = Background, Label = Label, Button = Button, NumberBox = NumberBox,
+               MoneyInput = MoneyInput, ScrollList = ScrollList, QualityColor = QualityColor,
+               ROW_HEIGHT = ROW_HEIGHT }
+
 -- Settings bar -------------------------------------------------------------------
 
 function UI:CreateSettingsBar(panel)

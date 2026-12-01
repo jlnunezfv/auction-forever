@@ -86,7 +86,8 @@ def read_broker(data: bytes) -> dict:
 
 
 def import_broker(conn, db: dict, region: str, now: float | None = None) -> tuple[int, int]:
-    """Stores the new posts of the postLog and replaces the inventory of the
+    """Stores the new posts of the postLog and the purchases of the buyLog
+    (my_buys, the cost of your holdings) and replaces the inventory of the
     characters the file has. Returns (new posts, inventory rows)."""
     now = int(now or time.time())
     rows = []
@@ -110,6 +111,22 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                 " name, quantity, unit_price, duration_h, deposit, suggested, market, realm,"
                 " imported_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
         new = conn.total_changes - before
+    buys = []
+    for e in _list(db.get("buyLog")):
+        if not isinstance(e, dict):
+            continue
+        at, item, qty, unit = (_num(e.get("at")), _num(e.get("itemID")),
+                               _num(e.get("quantity")), _num(e.get("unitPrice")))
+        if not (at and item and qty and unit):
+            continue
+        buys.append((region, e.get("market"), str(e.get("character") or ""), at, item,
+                     str(e.get("suffix") or ""), qty, unit, "buy tab", _num(e.get("resell"))))
+    if buys:
+        with conn:
+            conn.executemany(
+                "INSERT OR IGNORE INTO my_buys (region, market, character, bought_at, item_id,"
+                " suffix, quantity, unit_price, source, paper, target_price)"
+                " VALUES (?,?,?,?,?,?,?,?,?,0,?)", buys)
     inv_rows = []
     chars = []
     inventory = db.get("inventory")

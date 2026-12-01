@@ -332,6 +332,7 @@ class FlowTest(BrokerTestCase):
         log = db.postLog[1]
         self.assertEqual((log.itemID, log.quantity, log.unitPrice, log.market, log.status),
                          (2589, 10, 1000, "pve_horde", "posted"))
+        self.assertEqual(log.deposit, 15 * 10 * 2)   # the mock deposit of 10 units, 8 h
 
     def test_post_item_with_confirmation_dialog(self):
         self.mock.needsConfirmation = True
@@ -378,6 +379,95 @@ class FlowTest(BrokerTestCase):
             b.Click(b)
             seen.append(self.ns.settings.market)
         self.assertEqual(seen, ["pve_horde", "pve_neutral", "pvp_horde", "auto"])
+
+
+SHOPPING = """
+PriceBrokerForever_AppData.shopping = {
+  { market = "pve_horde", itemID = 2589, suffix = "", maxPrice = 900, units = 30, resell = 1200,
+    name = "Linen Cloth", source = "flip" },
+  { market = "pve_horde", itemID = 2592, suffix = "", maxPrice = 2000, units = nil, resell = nil,
+    name = "Wool Cloth", source = "list" },
+  { market = "pvp_horde", itemID = 2589, suffix = "", maxPrice = 1500, units = 5, resell = 2000,
+    name = "Linen Cloth", source = "flip" },
+}
+"""
+
+
+class BuyAndInventoryTest(BrokerTestCase):
+    app_data = APP_DATA + SHOPPING
+
+    def setUp(self):
+        super().setUp()
+        self.bag(0, 1, 2589, 20, name="Linen Cloth")
+        self.bag(1, 4, 6948, 1, bound=True, name="Hearthstone")
+        self.lua.execute("Mock.commodity[2589] = true; Mock.commodity[2592] = true")
+        self.open_ah()
+        self.buy = self.ns.Buy
+        self.ui = self.buy.UI
+
+    def results(self, item_id, rows):
+        self.lua.execute(f"Mock.results[{item_id}] = {{ {rows} }}")
+        self.lua.execute(f'Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", {item_id})')
+
+    def test_load_report_and_toc(self):
+        printed = "\n".join(self.mock.printed.values())
+        self.assertIn("Buy list: 2 here (3 in every market)", printed)
+        _files, meta = toc()
+        self.assertEqual(meta["Version"], "1.1.0")
+
+    def test_buy_tab_list_and_flow(self):
+        self.assertEqual(self.ui.tab.text, "Broker Buy")
+        self.ui.tab.Click(self.ui.tab)
+        self.assertTrue(self.ui.panel.shown)
+        self.assertFalse(self.ns.UI.panel.shown)
+        rows = self.ui.list.data
+        self.assertEqual([rows[i].name for i in (1, 2)], ["Wool Cloth", "Linen Cloth"])  # list first
+        self.buy.Select(self.buy, rows[2])
+        self.results(2589, "{ unitPrice = 800, quantity = 12 }, { unitPrice = 900, quantity = 10 },"
+                           " { unitPrice = 1000, quantity = 50 }")
+        self.assertIn("22 units", self.ui.d.market.text)
+        self.assertEqual(self.ui.d.qty.text, "22")
+        self.ui.d.buy.Click(self.ui.d.buy)
+        self.assertEqual(self.mock.purchases[1].step, "start")
+        self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 845, 22 * 845)')
+        self.assertTrue(self.ui.d.confirm.shown)
+        self.ui.d.confirm.Click(self.ui.d.confirm)
+        self.assertEqual(self.mock.purchases[2].step, "confirm")
+        self.lua.execute('Mock.FireEvent("COMMODITY_PURCHASE_SUCCEEDED")')
+        log = self.lua.globals().PriceBrokerForeverDB.buyLog[1]
+        self.assertEqual((log.itemID, log.quantity, log.unitPrice, log.market, log.character),
+                         (2589, 22, 845, "pve_horde", "Tester"))
+
+    def test_quote_over_the_limit_is_cancelled(self):
+        self.ui.tab.Click(self.ui.tab)
+        entry = self.ui.list.data[2]
+        self.buy.Select(self.buy, entry)
+        self.results(2589, "{ unitPrice = 800, quantity = 5 }")
+        ok, _msg = self.buy.Start(self.buy, 5)
+        self.assertTrue(ok)
+        self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 950, 5 * 950)')
+        self.assertEqual(self.mock.purchases[2].step, "cancel")
+        self.assertIsNone(self.buy.pending)
+        self.assertIn("over your limit", self.buy.lastMessage)
+        self.assertEqual(len(self.lua.globals().PriceBrokerForeverDB.buyLog), 0)
+
+    def test_inventory_bags_bank_and_mail(self):
+        self.lua.execute('Mock.FireEvent("BAG_UPDATE_DELAYED")')
+        self.mock.RunTimers()
+        self.lua.execute("Mock.bags[-1] = { [1] = { itemID = 2592, stackCount = 3, hyperlink = 'x',"
+                         " itemName = 'Wool Cloth', isBound = false } }")
+        self.lua.execute('Mock.FireEvent("BANKFRAME_OPENED")')
+        self.lua.execute("Mock.inbox = { { [1] = { name = 'Linen Cloth', itemID = 2589, count = 5 } } }")
+        self.lua.execute('Mock.FireEvent("MAIL_INBOX_UPDATE")')
+        inv = self.lua.globals().PriceBrokerForeverDB.inventory["Tester-Testrealm"]
+        items = {(it.location, it.itemID): it.count for it in inv["items"].values()}
+        self.assertEqual(items, {("bags", 2589): 20, ("bank", 2592): 3, ("mail", 2589): 5})
+        self.assertEqual(inv.market, "pve_horde")
+        # the bank is not read again once closed (it may be unreadable then)
+        self.lua.execute('Mock.FireEvent("BANKFRAME_CLOSED"); Mock.bags[-1] = nil')
+        self.lua.execute('Mock.FireEvent("PLAYER_LOGOUT")')
+        inv = self.lua.globals().PriceBrokerForeverDB.inventory["Tester-Testrealm"]
+        self.assertIn(("bank", 2592), {(it.location, it.itemID) for it in inv["items"].values()})
 
 
 if __name__ == "__main__":

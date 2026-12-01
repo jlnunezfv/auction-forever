@@ -29,12 +29,12 @@ function Post.Deposit(item, location, durationIndex, quantity, isCommodity)
     return ok and deposit or nil
 end
 
-local function Log(item, quantity, unitPrice, durationIndex, suggested, status)
+local function Log(item, quantity, unitPrice, durationIndex, suggested, status, deposit)
     local log = ns.db.postLog
     log[#log + 1] = {
         at = time(), itemID = item.itemID, suffix = item.suffix ~= "" and item.suffix or nil,
         name = item.name, quantity = quantity, unitPrice = unitPrice,
-        duration = durationIndex, suggested = suggested,
+        duration = durationIndex, suggested = suggested, deposit = deposit,
         market = (ns.Data:CurrentMarket()), realm = GetRealmName and GetRealmName() or nil,
         character = UnitName and UnitName("player") or nil, status = status,
     }
@@ -56,7 +56,7 @@ local function Confirm(p)
     else
         C_AuctionHouse.ConfirmPostItem(p.location, p.duration, p.quantity, nil, p.unitPrice)
     end
-    Log(p.item, p.quantity, p.unitPrice, p.duration, p.suggested, "posted")
+    Log(p.item, p.quantity, p.unitPrice, p.duration, p.suggested, "posted", p.deposit)
 end
 
 -- Posts `quantity` of `item` at `unitPrice` copper each. Returns true when
@@ -85,6 +85,9 @@ function Post:Post(item, quantity, unitPrice, durationIndex, suggested)
         item = item, location = location, duration = durationIndex, quantity = quantity,
         unitPrice = unitPrice, isCommodity = ns.Search.IsCommodity(location), suggested = suggested,
     }
+    -- The deposit of the whole stack, read before posting (lost when it does
+    -- not sell; the app uses it for the gold per hour of re-posting).
+    p.deposit = Post.Deposit(item, location, durationIndex, quantity, p.isCommodity)
     local needsConfirmation = Send(p)
     if ns.settings.rememberPrices then
         ns.db.lastPrices[item.key] = { price = unitPrice, at = time() }
@@ -96,7 +99,7 @@ function Post:Post(item, quantity, unitPrice, durationIndex, suggested)
         self.pending = p
         return true, "Confirm the post in the game's dialog."
     end
-    Log(item, quantity, unitPrice, durationIndex, suggested, "posted")
+    Log(item, quantity, unitPrice, durationIndex, suggested, "posted", p.deposit)
     return true, string.format("Posted %d x %s at %s each.", quantity, item.name or "?", ns.MoneyText(unitPrice))
 end
 

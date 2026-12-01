@@ -105,7 +105,7 @@ function ItemLocation:CreateFromBagAndSlot(bag, slot) return { bag = bag, slot =
 
 -- Bags: Mock.bags[bag][slot] = ContainerItemInfo
 C_Container = {
-    GetContainerNumSlots = function(bag) return bag <= 4 and 16 or 0 end,
+    GetContainerNumSlots = function(bag) return (bag >= 0 and bag <= 4 or Mock.bags[bag]) and 16 or 0 end,
     GetContainerItemInfo = function(bag, slot) return Mock.bags[bag] and Mock.bags[bag][slot] or nil end,
 }
 Mock.classes = {}   -- itemID -> classID
@@ -134,7 +134,19 @@ C_AuctionHouse = {
     CalculateCommodityDeposit = function(itemID, d, q) return 15 * q * d end,
     CalculateItemDeposit = function(loc, d, q) return 100 * q * d end,
     SupportsCopperValues = function() return Mock.copper end,
+    MakeItemKey = function(itemID) return { itemID = itemID, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } end,
+    StartCommoditiesPurchase = function(itemID, q) table.insert(Mock.purchases, { step = "start", itemID = itemID, quantity = q }) end,
+    ConfirmCommoditiesPurchase = function(itemID, q) table.insert(Mock.purchases, { step = "confirm", itemID = itemID, quantity = q }) end,
+    CancelCommoditiesPurchase = function() table.insert(Mock.purchases, { step = "cancel" }) end,
 }
+Mock.purchases = {}
+
+-- Mailbox: Mock.inbox[i][a] = { name, itemID, count }
+Mock.inbox = {}
+BANK_CONTAINER = -1
+function GetInboxNumItems() return #Mock.inbox end
+function GetInboxItem(i, a) local x = Mock.inbox[i] and Mock.inbox[i][a]; if x then return x.name, x.itemID, 1, x.count end end
+function GetInboxItemLink() return nil end
 
 -- The auction house frame (Blizzard_AuctionHouseUI).
 function Mock.CreateAuctionHouseFrame()
