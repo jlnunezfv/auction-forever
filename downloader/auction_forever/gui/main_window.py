@@ -90,8 +90,11 @@ class MainWindow(QMainWindow):
             item.setData(Qt.UserRole, key)
             item.setToolTip(f"Ctrl+{i}")
             self.nav.addItem(item)
-        self.nav.currentItemChanged.connect(
-            lambda item, _old: item and self._nav_clicked(item.data(Qt.UserRole)))
+        # Clicks only: following the current row would also react when the list
+        # gets the focus with no current row (on the item sheet) and Qt makes
+        # its first row (Home) current by itself.
+        self.nav.setFocusPolicy(Qt.NoFocus)
+        self.nav.itemClicked.connect(lambda item: self._nav_clicked(item.data(Qt.UserRole)))
         layout.addWidget(self.nav, 1)
         self.side_foot = QLabel("", objectName="SidebarFoot")
         self.side_foot.setWordWrap(True)

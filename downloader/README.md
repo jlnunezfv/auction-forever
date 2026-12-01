@@ -649,13 +649,17 @@ The window stays responsive while it works:
   hundreds of thousands of auctions is heavy Python work that would
   otherwise make the window stutter for minutes. Task Manager shows a second
   AuctionForever process while the app runs; it ends with the app.
-- **Pages load in the background**: Home, Market, Auctions and In-game scans
-  read the database in a thread ("Loading..." next to the page title) and
+- **Pages load in the background**: Home, Market, Auctions, In-game scans
+  and the item sheet (the item and its Analysis, side by side) read the
+  database in a thread ("Loading..." next to the page title) and
   only fill the tables on the window's thread.
 - **Tables sort and format in one go** (no per-cell sorting): filling 5,000
   rows takes about 0.1 s and sorting by a column about 0.01 s.
 - **Pages are read again only when there is new data** (a download that
   saved something, new in-game scans), not after every check.
+- The auctions of an item listed now (order book) are read from a small
+  index of the open auctions only (`ix_auctions_open_item`), not from every
+  auction stored for the house.
 - Reading connections to `history.db` are kept open with a 64 MB cache each,
   so repeated reads come from memory.
 

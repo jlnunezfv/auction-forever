@@ -217,6 +217,7 @@ class MarketData(DashboardData):
         parts, args = [], []
         for house_id in houses:
             parts.append("SELECT region, house_id, auction_id FROM auctions"
+                         " INDEXED BY ix_auctions_open_item"
                          " WHERE region = ? AND house_id = ? AND item_id = ?"
                          " AND ended_at IS NULL")
             args += [self.region, house_id, item_id]

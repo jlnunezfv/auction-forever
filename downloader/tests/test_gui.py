@@ -70,14 +70,32 @@ def test_item_sheet_and_back(window):
     assert page.title_label.text() == "Linen Cloth"
     for i in range(page.tabs.count()):
         page.tabs.setCurrentIndex(i)
+    settle(window)   # the item is read in the background, then the tab shown is filled
+    page.tabs.setCurrentIndex(2)
+    assert [r["auction_id"] for r in page.book_table.rows()] == [5]
+    page.tabs.setCurrentIndex(3)
+    assert page.assist_table.rows()
+    page.tabs.setCurrentIndex(0)
     settle(window)
     assert page.analysis.verdict.text() and page.analysis.house.count() >= 1
-    assert [r["auction_id"] for r in page.book_table.rows()] == [5]
-    assert page.assist_table.rows()
     page.follow.click()
     assert window.shared.data.watched(2589, "") is not None
     window.back()
     assert window.current_page().key == "market"
+
+
+def test_sidebar_from_the_item_sheet_goes_where_clicked(window):
+    """On the item sheet no sidebar row is current: the list must never take
+    the focus and jump to its first row (Home) by itself."""
+    from PySide6.QtCore import Qt
+
+    window.show_item(2589)
+    settle(window)
+    assert window.nav.focusPolicy() == Qt.NoFocus
+    row = next(i for i, (k, _t) in enumerate(SIDEBAR) if k == "auctions")
+    window.nav.itemClicked.emit(window.nav.item(row))
+    assert window.current_page().key == "auctions"
+    settle(window)
 
 
 def test_item_analysis_tab(app, tmp_path):

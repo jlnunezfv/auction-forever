@@ -207,6 +207,10 @@ CREATE TABLE IF NOT EXISTS auctions (
     PRIMARY KEY (region, house_id, auction_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_auctions_active ON auctions (region, house_id, ended_at);
+-- The auctions of one item listed now (order book, item sheet): small, only
+-- the auctions not ended.
+CREATE INDEX IF NOT EXISTS ix_auctions_open_item ON auctions (region, house_id, item_id)
+    WHERE ended_at IS NULL;
 -- Per item, for the selling statistics (kpis.py).
 CREATE INDEX IF NOT EXISTS ix_auctions_item ON auctions (region, house_id, item_id, first_seen);
 -- The auctions listed in one scan (dashboard): last_seen >= scan time, and

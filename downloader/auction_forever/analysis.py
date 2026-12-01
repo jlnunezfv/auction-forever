@@ -537,7 +537,8 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, house_id: int,
     book: dict = {}
     own: dict = {}
     for price, qty, seller in conn.execute(
-            "SELECT a.unit_price, a.quantity, s.seller FROM auctions a LEFT JOIN addon_sellers s"
+            "SELECT a.unit_price, a.quantity, s.seller FROM auctions a"
+            " INDEXED BY ix_auctions_open_item LEFT JOIN addon_sellers s"
             " ON s.region = a.region AND s.house_id = a.house_id AND s.auction_id = a.auction_id"
             " WHERE a.region=? AND a.house_id=? AND a.item_id=? AND COALESCE(a.suffix, '')=?"
             " AND a.ended_at IS NULL AND a.unit_price IS NOT NULL",

@@ -46,23 +46,31 @@ class Page(QWidget):
     # Pages that read a lot load in the background (load_async): the
     # database is read in a thread and only the filling of the widgets runs
     # on the window's thread, so the window never freezes.
-    def load_async(self, params, load, show, what: str = "") -> None:
-        """Run load(params) in a thread, then show(result) here. A newer call
-        wins: the result of an older one is dropped."""
-        self._load_token = getattr(self, "_load_token", 0) + 1
-        token = self._load_token
+    def load_async(self, params, load, show, what: str = "", channel: str = "main") -> None:
+        """Run load(params) in a thread, then show(result) here. In each
+        channel a newer call wins: the result of an older one is dropped.
+        Different channels (the item and its analysis) load side by side."""
+        tokens = self.__dict__.setdefault("_load_tokens", {})
+        tokens[channel] = token = tokens.get(channel, 0) + 1
+        pending = self.__dict__.setdefault("_load_pending", set())
+        pending.add(channel)
         self.loading.setText(f"Loading{' ' + what if what else ''}...")
         self.loading.show()
 
+        def finish() -> bool:
+            if tokens.get(channel) != token:
+                return False
+            pending.discard(channel)
+            if not pending:
+                self.loading.hide()
+            return True
+
         def done(result):
-            if token != self._load_token:
-                return
-            self.loading.hide()
-            show(result)
+            if finish():
+                show(result)
 
         def failed(_message):
-            if token == self._load_token:
-                self.loading.hide()
+            finish()
 
         self.shared.background(lambda: load(params), done, f"Loading {self.title}", failed,
                                pool=True)

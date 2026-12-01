@@ -305,13 +305,24 @@ class ItemPage(Page):
         self.refresh()
 
     def refresh(self) -> None:
+        """Reads the item in the background (a busy item has thousands of
+        auctions in big houses), then fills the cards and the tab shown."""
         if self.item_id is None:
             return
-        ctx = self.shared.ctx
-        self.stats = self.data.kpis(self.item_id, self.suffix or "", ctx.scope)
-        self.velocity = self.data.velocity(self.item_id, ctx, self.suffix)
-        self.book = self.data.book_now(self.item_id, ctx, self.suffix)
+        self._loaded = set()
         self._fill_head()
+        ctx = self.shared.ctx
+        data = self.data
+
+        def load(p):
+            item_id, suffix, ctx = p
+            return (data.kpis(item_id, suffix or "", ctx.scope),
+                    data.velocity(item_id, ctx, suffix), data.book_now(item_id, ctx, suffix))
+
+        self.load_async((self.item_id, self.suffix, ctx), load, self._show_loaded, "item")
+
+    def _show_loaded(self, result) -> None:
+        self.stats, self.velocity, self.book = result
         self._fill_cards()
         self._loaded = set()
         self._fill_tab()
@@ -395,7 +406,7 @@ class ItemPage(Page):
             return
         params = (self.item_id, self.suffix or "", house)
         self.load_async(params, lambda p: self.data.item_analysis(*p),
-                        self.analysis.set_result, "analysis")
+                        self.analysis.set_result, "analysis", channel="analysis")
 
     # -- chart --------------------------------------------------------------
     def _range_changed(self) -> None:
