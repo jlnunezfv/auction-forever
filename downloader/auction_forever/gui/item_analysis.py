@@ -12,13 +12,13 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel,
                                QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 from .. import fmt, markets, sellmodel as sm
 from .theme import colors
-from .widgets import Card, Chart, Col, DataTable, card_row, label
+from .widgets import Card, Chart, Col, DataTable, MoneyEdit, card_row, label
 
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -89,6 +89,8 @@ class AnalysisTab(QWidget):
             Col("horizon", "Sell within"),
             Col("price", "Price per unit", "money", "Highest price with the chance below,"
                 " for the usual stack", 130),
+            Col("interval", "Interval", tip="The price could be anywhere in here: the high"
+                " end may still sell, the low end surely does", width=180),
             Col("prob", "Chance", "pct", "Chance that the whole stack is bought in time"),
             Col("eta", "Expected time", "dur", "Median time until it is bought"),
             Col("listing", "Listing", tip="Listing duration to choose"),
@@ -97,12 +99,12 @@ class AnalysisTab(QWidget):
             Col("total", "Net for the stack", "money", width=130),
             Col("grade", "Confidence"),
             Col("note", "", width=320),
-        ], self.prefs), 3)
+        ], self.prefs), 4)
         add(self.horizons)
         mine = QHBoxLayout()
         mine.addWidget(label("My price"))
-        self.my_price = QDoubleSpinBox(decimals=4, maximum=10_000_000, suffix=" g")
-        self.my_price.valueChanged.connect(self._fill_live)
+        self.my_price = MoneyEdit()
+        self.my_price.changed.connect(lambda _v: self._fill_live())
         mine.addWidget(self.my_price)
         mine.addWidget(label("units"))
         self.my_qty = QSpinBox(minimum=1, maximum=1_000_000, value=1)
@@ -163,8 +165,33 @@ class AnalysisTab(QWidget):
         ], self.prefs), 10)
         add(self.book)
 
-        # 5. Time patterns
-        add(_title("5. Time patterns (your time zone)"))
+        add(label("Sold within 2, 8 and 24 h by price (last 14 days; expired and"
+                  " cancelled auctions count as unknown after they ended, Kaplan-Meier):",
+                  muted=True))
+        self.survival = _fixed(DataTable("analysis_survival", [
+            Col("band", "Price", width=130), Col("auctions", "Auctions", "num"),
+            *[Col(f"s{h}", f"Sold within {h} h", "pct") for h in sm.HORIZONS],
+        ], self.prefs), 4)
+        add(self.survival)
+
+        # 5. Flipping
+        add(_title("5. Flipping"))
+        self.flip_cards = {
+            "fair": Card("Fair value", "Level of the lowest price (Kalman filter), and how"
+                         " far the buying price is from it in standard deviations (z)"),
+            "half": Card("Gaps close in", "Half-life of a gap between the price and its fair"
+                         " value (AR(1))"),
+            "plan": Card("Buy", "How many of the cheapest units to buy, up to which price"),
+            "profit": Card("Expected profit", "After the cut and the deposit, with its return"),
+            "risk": Card("Bad case", "Mean result of the worst cases (CVaR), and the Kelly"
+                         " share of your capital"),
+        }
+        add(card_row(list(self.flip_cards.values())))
+        self.flip_text = label(wrap=True)
+        add(self.flip_text)
+
+        # 6. Time patterns
+        add(_title("6. Time patterns (your time zone)"))
         self.patterns_text = label(wrap=True)
         add(self.patterns_text)
         self.heat = QTableWidget(9, 24)
@@ -178,7 +205,7 @@ class AnalysisTab(QWidget):
         add(self.heat)
 
         # 6. Other auction houses
-        add(_title("6. Other auction houses"))
+        add(_title("7. Other auction houses"))
         self.houses = _fixed(DataTable("analysis_markets", [
             Col("name", "Auction house", width=180),
             Col("min_price_now", "Lowest now", "money", width=120),
@@ -192,7 +219,7 @@ class AnalysisTab(QWidget):
         add(self.houses)
 
         # 7. Data quality and my results
-        add(_title("7. Data quality and my results"))
+        add(_title("8. Data quality and my results"))
         self.quality_cards = {
             "history": Card("History", "Hours of downloads of this auction house"),
             "unknown": Card("Unknown / cancelled", "Share of units whose end is unknown, and"
@@ -201,6 +228,9 @@ class AnalysisTab(QWidget):
                             " the API, and the share of 'sales' that were re-posts"),
             "calib": Card("80 % checked", "How often the 80 % prices really sold in time, on"
                           " the last 28 days replayed (should be about 80 %)"),
+            "own": Card("My results", "Your own auctions (mailbox and Price Broker posts):"
+                        " sold in time against what the model expected, and the correction"
+                        " they apply to the chances (log-odds)"),
         }
         add(card_row(list(self.quality_cards.values())))
         self.results_text = label(wrap=True)
@@ -252,14 +282,18 @@ class AnalysisTab(QWidget):
         rows = []
         for r in a.horizons:
             rows.append(dict(r, horizon=r["horizon"] + (" (wait)" if r["wait"] else "")))
+        if a.evh is not None:
+            rows.append({"horizon": "Most gold / hour", "price": a.evh.price,
+                         "prob": a.evh.prob, "eta": a.evh.hours * 3600,
+                         "listing": f"{a.evh.listing} h",
+                         "note": f"{fmt.format_money(int(a.evh.rate * (a.stack or 1)))} per"
+                                 " hour for the stack, posting again until it sells"})
         self.horizons.set_rows(rows)
         self.my_qty.blockSignals(True)
         self.my_qty.setValue(a.stack or 1)
         self.my_qty.blockSignals(False)
         start = next((r["price"] for r in a.horizons if r["hours"] == 8 and r["price"]), None)
-        self.my_price.blockSignals(True)
-        self.my_price.setValue((start or k.get("p50") or 0) / 10000)
-        self.my_price.blockSignals(False)
+        self.my_price.set_value(start or k.get("p50") or 0)
         self._fill_live()
 
         c = self.price_cards
@@ -299,11 +333,15 @@ class AnalysisTab(QWidget):
                       if k.get("gap_next_pct") is not None else "")
         c["inflow"].set(fmt.kpi_text("rate", k.get("inflow_below_p50_per_h")), "")
         c["undercut"].set(fmt.duration(k["undercut_minutes"] * 60)
-                          if k.get("undercut_minutes") else "", "")
+                          if k.get("undercut_minutes") else "",
+                          f"undercut within 2 h: {_pct(k.get('undercut_2h'))}"
+                          if k.get("undercut_2h") is not None else "")
         c["sellers"].set(fmt.num(k.get("active_sellers")),
                          f"top 3 {_pct(k.get('top3_share'))}  ·  HHI {k['hhi']:.2f}"
                          if k.get("hhi") is not None else "no in-game scan of this auction house")
         self.book.set_rows(a.book)
+        self.survival.set_rows(a.survival)
+        self._fill_flip(k)
 
         self._fill_patterns(a.patterns)
         self.houses.set_rows([dict(m, name=f"{m['name']} auction house") for m in a.markets])
@@ -325,6 +363,18 @@ class AnalysisTab(QWidget):
         c["calib"].set(hits[1].split(" ", 2)[-1] if len(hits) > 1 else (
             hits[0].split(" ", 2)[-1] if hits else ""),
             ("  ·  ".join(hits) + f"  ({cases} cases)") if hits else "not checked yet")
+        o = a.own or {}
+        if o.get("item_cases"):
+            c["own"].set(f"{o['item_sold']:.0f} of {o['item_cases']:.0f} sold",
+                         f"model expected {o['item_expected']:.1f}  ·  correction"
+                         f" {o['offset']:+.2f}",
+                         "red" if o["item_sold"] + 0.5 < o["item_expected"] else (
+                             "green" if o["item_sold"] > o["item_expected"] + 0.5 else None))
+        elif o.get("market_cases"):
+            c["own"].set("auction house only", f"{o['market_cases']:.0f} of your auctions"
+                         f"  ·  correction {o['market_offset']:+.2f}")
+        else:
+            c["own"].set("none yet", "post with Price Broker Forever and open the mailbox")
         s = a.results_summary
         if a.results:
             self.results_text.setText(
@@ -338,12 +388,44 @@ class AnalysisTab(QWidget):
                                       " them when you open the mailbox).")
         self.results.set_rows(a.results)
 
+    def _fill_flip(self, k: dict) -> None:
+        c = self.flip_cards
+        z = k.get("flip_z")
+        c["fair"].set(fmt.format_money(k.get("fair_value")) if k.get("fair_value") else "",
+                      f"buy price z {z:+.1f}" if z is not None else "not enough history",
+                      "green" if z is not None and z <= -2 else None)
+        hl = k.get("half_life_h")
+        c["half"].set(_hours(hl) if hl is not None else "", "half the gap gone"
+                      if hl is not None else "")
+        if k.get("flip_units"):
+            c["plan"].set(f"{k['flip_units']:,} units", f"up to"
+                          f" {fmt.format_money(k.get('flip_max_buy'))}  ·  cost"
+                          f" {fmt.format_money(k.get('flip_cost'))}")
+            c["profit"].set(fmt.format_money(k.get("flip_profit")),
+                            f"return {_pct(k.get('flip_roi'))}  ·  resell at"
+                            f" {fmt.format_money(k.get('flip_resell'))}",
+                            "green" if k.get("flip_ok") else None)
+            c["risk"].set(fmt.format_money(k.get("flip_cvar")) if k.get("flip_cvar") is not None
+                          else "", f"Kelly {_pct(k.get('flip_kelly'))} of capital"
+                          if k.get("flip_kelly") is not None else "")
+        else:
+            for key in ("plan", "profit", "risk"):
+                c[key].set("", "")
+        if k.get("flip_ok"):
+            self.flip_text.setText("<b>A clear flip.</b> Buy the units above and post them"
+                                   " again within 24 h (Opportunities lists every flip).")
+        elif k.get("flip_why"):
+            self.flip_text.setText("No flip now: " + k["flip_why"] + ".")
+        else:
+            self.flip_text.setText("No flip now: the buying price is not far enough under the"
+                                   " fair value.")
+
     def _fill_live(self) -> None:
         a = self.result
         if a is None or a.model is None:
             self.live.setText("")
             return
-        price = int(round(self.my_price.value() * 10000))
+        price = self.my_price.value()
         qty = self.my_qty.value()
         if not price:
             self.live.setText("")

@@ -520,6 +520,21 @@ CREATE TABLE IF NOT EXISTS my_buys (
 CREATE UNIQUE INDEX IF NOT EXISTS ix_my_buys_key
     ON my_buys (region, character, bought_at, item_id, quantity, unit_price, source);
 
+-- Buy list sent to the Buy tab of Price Broker Forever: the most to pay per
+-- unit and how many to buy (added from Opportunities or by hand).
+CREATE TABLE IF NOT EXISTS my_shopping (
+    region      TEXT NOT NULL,
+    market      TEXT NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    max_price   INTEGER NOT NULL,     -- copper per unit
+    units       INTEGER,              -- NULL = no limit
+    resell      INTEGER,              -- planned resale price per unit
+    note        TEXT,
+    added_at    INTEGER NOT NULL,
+    PRIMARY KEY (region, market, item_id, suffix)
+) WITHOUT ROWID;
+
 -- ---------------------------------------------------------------- views
 -- Prices and listings with readable times.
 CREATE VIEW IF NOT EXISTS v_item_prices AS

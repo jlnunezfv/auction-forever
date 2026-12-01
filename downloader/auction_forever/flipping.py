@@ -47,6 +47,7 @@ UNSOLD_VALUE = 0.85
 VENDOR_MIN_PROFIT = 100
 SPREAD_MIN_ROI = 0.15
 EXCLUDE_EVENTS = True
+AUTO_BUY_LIST = True
 
 MAX_LEVELS = 40       # price levels of the book tried in the sweep
 

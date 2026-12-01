@@ -361,6 +361,33 @@ class MarketData(DashboardData):
             " ORDER BY k.flip_profit DESC LIMIT 20", (self.region, scope, min_profit),
             names=True)
 
+    # -- portfolio -----------------------------------------------------------------
+    def portfolio(self, home_market: str, days: int = 30):
+        """Holdings, profit and loss and paper trades (portfolio.py)."""
+        from . import portfolio
+        conn = self._connect()
+        if conn is None:
+            return portfolio.Portfolio()
+        try:
+            return portfolio.load(conn, self.region, home_market, days=days)
+        finally:
+            conn.close()
+
+    def shopping(self) -> list[dict]:
+        return self._query(
+            "SELECT s.market, s.item_id, s.suffix, i.name AS name, w.name AS wowhead_name,"
+            " s.max_price, s.units, s.resell, s.note, s.added_at FROM my_shopping s"
+            " LEFT JOIN items i ON i.item_id = s.item_id WHERE s.region = ?"
+            " ORDER BY s.added_at DESC", (self.region,), names=True)
+
+    def buys(self, limit: int = 500) -> list[dict]:
+        return self._query(
+            "SELECT b.id, b.market, b.character, b.bought_at, b.item_id, b.suffix,"
+            " i.name AS name, w.name AS wowhead_name, b.quantity, b.unit_price, b.source,"
+            " b.paper, b.target_price FROM my_buys b LEFT JOIN items i ON i.item_id = b.item_id"
+            " WHERE b.region = ? ORDER BY b.bought_at DESC LIMIT ?", (self.region, limit),
+            names=True)
+
     # -- watchlist -----------------------------------------------------------------
     def watchlist(self, ctx: Context) -> list[dict]:
         """Followed items with their selling statistics in the context."""
@@ -543,3 +570,31 @@ class WatchlistStore:
         for a in alerts:
             self._write("UPDATE watchlist SET last_alert = ? WHERE item_id = ? AND suffix = ?",
                         (a.data_time, a.item_id, a.suffix))
+
+    # -- buy list, purchases and paper trades (Portfolio) -------------------
+    def add_shopping(self, region: str, market: str, item_id: int, suffix: str,
+                     max_price: int, units: int | None = None, resell: int | None = None,
+                     note: str = "") -> None:
+        """Put an item on the buy list sent to the Buy tab of Price Broker Forever."""
+        self._write("INSERT OR REPLACE INTO my_shopping (region, market, item_id, suffix,"
+                    " max_price, units, resell, note, added_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (region, market, item_id, suffix or "", int(max_price),
+                     units, resell, note, int(time.time())))
+
+    def remove_shopping(self, region: str, market: str, item_id: int, suffix: str = "") -> None:
+        self._write("DELETE FROM my_shopping WHERE region = ? AND market = ? AND item_id = ?"
+                    " AND suffix = ?", (region, market, item_id, suffix or ""))
+
+    def add_buy(self, region: str, market: str, item_id: int, suffix: str, quantity: int,
+                unit_price: int, paper: bool = False, target_price: int | None = None,
+                bought_at: int | None = None, note: str = "") -> None:
+        """Record a purchase typed by hand, or a paper trade (paper=True)."""
+        self._write("INSERT OR IGNORE INTO my_buys (region, market, character, bought_at,"
+                    " item_id, suffix, quantity, unit_price, source, paper, target_price, note)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (region, market, "", int(bought_at or time.time()), item_id, suffix or "",
+                     int(quantity), int(unit_price), "paper" if paper else "manual",
+                     1 if paper else 0, target_price, note))
+
+    def remove_buy(self, buy_id: int) -> None:
+        self._write("DELETE FROM my_buys WHERE id = ?", (buy_id,))

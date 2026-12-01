@@ -124,3 +124,28 @@ def kpi_text(field_kind: str, value, velocity: float | None = None) -> str:
     if field_kind == "int":
         return num(value)
     return "" if value is None else str(value)
+
+
+def parse_money(text: str) -> int | None:
+    """Copper from what a player types: "12g 34s 56c", "12g", "3s50c", "1.5g",
+    "12 34 56" (gold silver copper) or a plain number of copper. None when
+    it cannot be read."""
+    import re
+    t = (text or "").strip().lower().replace(",", ".")
+    if not t:
+        return None
+    parts = re.findall(r"(\d+(?:\.\d+)?)\s*([gsc]?)", t)
+    if not parts or re.sub(r"[\d.\sgsc]", "", t):
+        return None
+    if all(unit == "" for _v, unit in parts):
+        if len(parts) == 1:
+            return int(round(float(parts[0][0])))
+        if len(parts) <= 3:   # gold silver copper
+            values = [float(v) for v, _u in parts]
+            values = [0.0] * (3 - len(values)) + values
+            return int(round(values[0] * 10000 + values[1] * 100 + values[2]))
+        return None
+    total = 0.0
+    for v, unit in parts:
+        total += float(v) * {"g": 10000, "s": 100, "c": 1, "": 1}[unit]
+    return int(round(total))

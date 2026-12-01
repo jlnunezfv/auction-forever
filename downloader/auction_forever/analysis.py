@@ -705,6 +705,10 @@ class ItemAnalysis:
     calibration: dict = field(default_factory=dict)
     results: list = field(default_factory=list)     # my mailbox results of the item
     results_summary: dict = field(default_factory=dict)
+    evh: sm.GoldPerHour | None = None               # 12.9 most gold per hour
+    own: dict = field(default_factory=dict)         # 12.10 own results and corrections
+    recalibrated: bool = False
+    survival: list = field(default_factory=list)    # 12.13 sold within 2/8/24 h by price band
 
     def chance(self, price: int, qty: int, hours: int) -> float | None:
         """Live: chance to sell qty units at price within hours (12.2)."""
@@ -770,6 +774,25 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
         series = sm.Series(_scaled(demand.get(keys[0], {}), k.get("miss_rate")),
                            posts.get(keys[0], {}), covered, now_hour)
         a.model = sm.Model(series, sm.Book.of(competition), p50)
+        from . import ownresults
+        recal = ownresults.recal_points(conn, region, market)
+        offs = ownresults.offsets(conn, region, market)
+        ownresults.apply_to(a.model, recal, offs, keys[0])
+        a.recalibrated = USE_ISOTONIC and bool(recal)
+        a.targets = targets_of(calib, a.recalibrated)
+        market_off = offs.get((-1, ""))
+        item_off = offs.get(keys[0])
+        a.own = {"market_offset": market_off[0] if market_off else None,
+                 "market_cases": market_off[1] / ownresults.OWN_WEIGHT
+                 if market_off and ownresults.OWN_WEIGHT else None,
+                 "item_offset": item_off[0] if item_off else None,
+                 "item_cases": item_off[1] / ownresults.OWN_WEIGHT
+                 if item_off and ownresults.OWN_WEIGHT else None,
+                 "item_sold": item_off[2] / ownresults.OWN_WEIGHT
+                 if item_off and ownresults.OWN_WEIGHT else None,
+                 "item_expected": item_off[3] / ownresults.OWN_WEIGHT
+                 if item_off and ownresults.OWN_WEIGHT else None,
+                 "offset": a.model.offset}
         a.pct = {"p10": None, "p25": k.get("p25"), "p50": p50, "p75": k.get("p75"),
                  "p90": k.get("p90")}
         a.stack = k.get("stack_size") or stack_sizes(conn, region, houses,
@@ -780,8 +803,18 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
             res[h] = sm.sell_prices(a.model, a.stack, a.pct, k.get("floor_price"),
                                     k.get("p90"), a.cut, a.targets[h], a.deposit,
                                     horizons=(h,))[h]
+        dep_h = ownresults.deposit_per_hour(conn, region).get(item_id, a.deposit / 24)
+        if sm.EV_PER_HOUR:
+            cands = [r.price for r in res.values() if r.price] + [
+                int(v) for v in (a.pct.get("p50"), a.pct.get("p75"), a.pct.get("p90")) if v]
+            floor = k.get("floor_price") or 0
+            a.evh = sm.gold_per_hour(a.model, a.stack, [c for c in cands if c >= floor],
+                                     a.cut, dep_h)
         for h, r in res.items():
             a.horizons.append({"horizon": f"{h} h", "hours": h, "price": r.price,
+                               "low": r.low, "high": r.high,
+                               "interval": (f"{_money(r.low)} – {_money(r.high)}"
+                                            if r.low and r.high else ""),
                                "prob": r.prob, "eta": r.eta * 3600 if r.eta else None,
                                "net": r.net, "total": r.net * a.stack if r.net else None,
                                "listing": f"{r.listing} h", "wait": r.wait,
@@ -810,6 +843,7 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
             if row is not None:
                 text = f"{h} h price {_money(r.price)} just below"
                 row["mark"] = f"{row['mark']}, {text}" if row["mark"] else text
+        a.survival = survival_by_band(conn, region, houses, item_id, sfx, k, t_end)
     else:
         a.verdict = "No sales seen in this auction house yet"
         a.reasons.append("The prices for 2, 8 and 24 hours need genuine sales of the item in"
@@ -895,6 +929,42 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
                       if sum(r["quantity"] or 0 for r in sold) else None),
     }
     return a
+
+
+def survival_by_band(conn, region: str, houses, item_id: int, sfx: str, k: dict,
+                     t_end: int) -> list[dict]:
+    """12.13 Kaplan-Meier: share of the auctions of the last 14 days sold
+    within 2, 8 and 24 h, by price band against the sale percentiles.
+    Expired and cancelled auctions are censored at their end."""
+    p25, p50, p75 = k.get("p25"), k.get("p50"), k.get("p75")
+    if not (p25 and p50 and p75):
+        return []
+    bands = (("Below P25", 0, p25), ("P25 – P50", p25, p50), ("P50 – P75", p50, p75),
+             ("Above P75", p75, 10 ** 15))
+    groups: dict = {b[0]: [] for b in bands}
+    try:
+        cur = conn.execute(
+            "SELECT unit_price, first_seen, COALESCE(ended_at, last_seen), outcome,"
+            " COALESCE(cancel_signal, '') FROM auctions WHERE region=? AND house_id"
+            f" {_in(houses)} AND item_id=? AND COALESCE(suffix, '')=? AND first_seen >= ?"
+            " AND unit_price IS NOT NULL AND (ended_at IS NOT NULL OR last_seen < ?)",
+            (region, *houses, item_id, sfx, t_end - 14 * 86400, t_end - 3600))
+        for price, first, end, outcome, signal in cur:
+            hours = max(0.05, (end - first) / 3600)
+            sold = outcome == "sold" and not signal
+            for name, lo, hi in bands:
+                if lo <= price < hi:
+                    groups[name].append((hours, sold, 1.0))
+                    break
+    except sqlite3.OperationalError:
+        return []
+    out = []
+    for name, _lo, _hi in bands:
+        g = groups[name]
+        km = sm.kaplan_meier(g)
+        out.append({"band": name, "auctions": len(g),
+                    **{f"s{h}": km.get(h) if g else None for h in sm.HORIZONS}})
+    return out
 
 
 def _money(copper) -> str:

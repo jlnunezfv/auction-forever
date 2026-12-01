@@ -12,6 +12,7 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from auction_forever import fmt  # noqa: E402
 from auction_forever.config import Config  # noqa: E402
 from auction_forever.gui.core import Shared  # noqa: E402
 from auction_forever.gui.main_window import SIDEBAR, MainWindow  # noqa: E402
@@ -114,9 +115,22 @@ def test_item_analysis_tab(app, tmp_path):
         settle(w)
         tab = w.pages["item"].analysis
         assert tab.verdict.text().startswith("Sell now")
-        assert [r["price"] for r in tab.horizons.rows()] == [100, 100, 100]
-        tab.my_price.setValue(0.0150)   # 150 copper
+        rows = tab.horizons.rows()
+        assert [r["price"] for r in rows[:3]] == [100, 100, 100]
+        assert rows[3]["horizon"] == "Most gold / hour"   # 12.9
+        tab.my_price.set_value(150, emit=True)   # 1s 50c
         assert "Chance to sell all within" in tab.live.text()
+        # the header cards show the same 2 / 8 / 24 h prices (one source of truth)
+        page = w.pages["item"]
+        assert page.cards["p8"].value.text() == fmt.format_money(100)
+        # the Sell tab uses the same model: its 8 h price for the usual stack
+        page.tabs.setCurrentIndex(1)
+        settle(w)
+        sell = page.assist_table.rows()
+        assert [r["horizon"] for r in sell[:3]] == ["2 h", "8 h", "24 h"]
+        page.try_price.set_value(120, emit=True)
+        assert "chance to sell all within" in page.try_text.text()
+        page.tabs.setCurrentIndex(0)
         assert len(tab.houses.rows()) == 2
         assert [w.market.itemText(i) for i in range(w.market.count())] == [
             "PvE Alliance auction house", "PvE Horde auction house"]

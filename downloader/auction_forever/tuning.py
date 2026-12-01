@@ -205,6 +205,10 @@ PARAMS: tuple[Param, ...] = (
     Param("flip_unsold_value", "flip", "Unsold units are worth", 0.85, "pct", 0.1, 1.0,
           "In a bad case the units left are valued at this share of the min price (P25)"
           " after the cut.", ((F, "UNSOLD_VALUE", 1),)),
+    Param("flip_auto_buy_list", "flip", "Send every clear flip to the Buy tab", True, "bool",
+          help="Besides the items you add yourself, the Buy tab of Price Broker Forever gets"
+               " every clear flip with its most to pay and how many.",
+          targets=((F, "AUTO_BUY_LIST", 1),)),
     Param("vendor_min_profit", "flip", "Vendor flips: minimum profit", 100, "money", 0, 1e9,
           "Buying below what a vendor pays: profit per unit needed, in copper.",
           ((F, "VENDOR_MIN_PROFIT", 1),)),

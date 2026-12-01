@@ -12,8 +12,8 @@ from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QPointF, QRectF,
                             Qt, QTimer, Signal)
 from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout,
-                               QLabel, QMenu, QMessageBox, QTableView, QToolTip,
-                               QVBoxLayout, QWidget)
+                               QLabel, QMenu, QMessageBox, QSpinBox, QTableView,
+                               QToolTip, QVBoxLayout, QWidget)
 
 from .. import export, fmt
 from .theme import colors
@@ -628,3 +628,48 @@ class Chart(QWidget):
     def leaveEvent(self, _event):
         self._hover = None
         self.update()
+
+
+class MoneyEdit(QWidget):
+    """A price typed the way players think: gold, silver and copper boxes.
+    Also takes "12g 34s 56c" pasted in the gold box. value() is in copper."""
+    changed = Signal(int)
+
+    def __init__(self, parent=None, copper: int = 0):
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        self.g = QSpinBox(maximum=9_999_999, suffix=" g")
+        self.s = QSpinBox(maximum=99, suffix=" s")
+        self.c = QSpinBox(maximum=99, suffix=" c")
+        for box in (self.g, self.s, self.c):
+            box.setKeyboardTracking(False)
+            box.valueChanged.connect(self._emit)
+            lay.addWidget(box)
+        self.g.lineEdit().textEdited.connect(self._pasted)
+        self.setToolTip("Gold, silver and copper. You can also type or paste 12g 34s 56c in"
+                        " the gold box.")
+        self.set_value(copper)
+
+    def _pasted(self, text: str) -> None:
+        if any(ch in text.lower() for ch in "gsc ") and fmt.parse_money(text) is not None:
+            QTimer.singleShot(0, lambda: self.set_value(fmt.parse_money(text), emit=True))
+
+    def value(self) -> int:
+        return self.g.value() * 10000 + self.s.value() * 100 + self.c.value()
+
+    def set_value(self, copper: int | None, emit: bool = False) -> None:
+        copper = max(0, int(copper or 0))
+        for box in (self.g, self.s, self.c):
+            box.blockSignals(True)
+        self.g.setValue(copper // 10000)
+        self.s.setValue(copper // 100 % 100)
+        self.c.setValue(copper % 100)
+        for box in (self.g, self.s, self.c):
+            box.blockSignals(False)
+        if emit:
+            self.changed.emit(self.value())
+
+    def _emit(self, *_a) -> None:
+        self.changed.emit(self.value())
