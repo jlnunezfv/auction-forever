@@ -73,7 +73,7 @@ def test_item_sheet_and_back(window):
     settle(window)   # the item is read in the background, then the tab shown is filled
     page.tabs.setCurrentIndex(2)
     assert [r["auction_id"] for r in page.book_table.rows()] == [5]
-    page.tabs.setCurrentIndex(3)
+    page.tabs.setCurrentIndex(1)
     assert page.assist_table.rows()
     page.tabs.setCurrentIndex(0)
     settle(window)
@@ -92,8 +92,7 @@ def test_sidebar_from_the_item_sheet_goes_where_clicked(window):
     window.show_item(2589)
     settle(window)
     assert window.nav.focusPolicy() == Qt.NoFocus
-    row = next(i for i, (k, _t) in enumerate(SIDEBAR) if k == "auctions")
-    window.nav.itemClicked.emit(window.nav.item(row))
+    window.nav.itemClicked.emit(window.nav.item(window.nav_row("auctions")))
     assert window.current_page().key == "auctions"
     settle(window)
 
@@ -415,3 +414,33 @@ def test_settings_show_the_data_folder_and_its_size(window, tmp_path):
     # Saving the settings never changes the data folder (only Move data... does).
     assert page.values(window.shared.actions["config"]()).data_dir == \
         window.shared.actions["config"]().data_dir
+
+
+def test_sidebar_sections_and_my_auctions(window):
+    import time
+
+    from PySide6.QtCore import Qt
+
+    from auction_forever.gui.main_window import SECTIONS
+
+    titles = [window.nav.item(i).text() for i in range(window.nav.count())
+              if window.nav.item(i).data(Qt.UserRole) is None]
+    assert titles == [s.upper() for s, _p in SECTIONS]
+    head = next(i for i in range(window.nav.count()) if window.nav.item(i).data(Qt.UserRole)
+                is None)
+    window.go("market")
+    window.nav.itemClicked.emit(window.nav.item(head))   # a title does nothing
+    assert window.current_page().key == "market"
+    assert window.nav_row("myauctions") < window.nav_row("market")   # selling first
+    window.go("myauctions")
+    page = window.pages["myauctions"]
+    end = time.time() + 5
+    while page.result is None and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert page.result is not None and page.listed.rows() == []
+    assert window.shared.my_summary["listed"] == 0
+    assert window.pages["home"].cards["mine"].value.text() == "0 listed"
+    item = window.pages["item"]
+    assert [item.tabs.tabText(i) for i in range(item.tabs.count())][:4] == \
+        ["Analysis", "Sell", "Order book", "Price chart"]

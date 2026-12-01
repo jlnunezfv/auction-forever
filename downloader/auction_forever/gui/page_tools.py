@@ -1,4 +1,4 @@
-"""Tools (database and Wowhead names) and Settings (inside the app)."""
+"""Maintenance (database and Wowhead names) and Settings (inside the app)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from .widgets import Col, DataTable, label
 
 SHORTCUTS = (
     ("Ctrl+F", "Search an item"),
-    ("Ctrl+1 ... Ctrl+0", "Go to a page of the sidebar (Ctrl+0: Log)"),
+    ("Ctrl+1 ... Ctrl+0", "Go to the first ten pages of the sidebar"),
     ("Alt+Left", "Back (from an item sheet)"),
     ("F5", "Read the data again"),
     ("Ctrl+D", "Download now"),
@@ -45,7 +45,7 @@ def _group(title: str, text: str, *buttons) -> QGroupBox:
 
 class ToolsPage(Page):
     key = "tools"
-    title = "Tools"
+    title = "Maintenance"
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)

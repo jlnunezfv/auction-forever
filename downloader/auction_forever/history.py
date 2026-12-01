@@ -1377,7 +1377,7 @@ class HistoryDB:
 
 
 
-# -- Database management (Tools) -------------------------------------------------
+# -- Database management (Maintenance page) -------------------------------------------------
 # Average bytes of one stored row, used when SQLite cannot measure its tables
 # (the dbstat table is not in every SQLite build).
 ITEM_ROW_BYTES = 40

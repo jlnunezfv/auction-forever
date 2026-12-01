@@ -19,14 +19,24 @@ from .page_home import HomePage
 from .page_ingame import InGamePage
 from .page_item import ItemPage
 from .page_log import LogPage
+from .page_myauctions import MyAuctionsPage
 from .page_lists import OpportunitiesPage, WatchlistPage
 from .page_market import MarketPage
 from .page_tools import SHORTCUTS, SettingsPage, ToolsPage
 
-SIDEBAR = (("home", "⌂   Home"), ("market", "▦   Market"), ("opportunities", "★   Opportunities"),
-           ("watchlist", "◉   Watchlist"), ("auctions", "☰   Auctions"),
-           ("ingame", "⌖   In-game scans"), ("downloads", "⇩   Downloads"), ("tools", "⚒   Tools"), ("settings", "⚙   Settings"),
-           ("log", "≡   Log"))
+# The sidebar: sections of pages, what you do most first. Ctrl+1 ... Ctrl+9
+# and Ctrl+0 open the first ten pages.
+SECTIONS = (
+    ("Sell", (("home", "⌂   Home"), ("myauctions", "♦   My auctions"),
+              ("watchlist", "◉   Watchlist"))),
+    ("Buy and market", (("market", "▦   Market"), ("opportunities", "★   Opportunities"))),
+    ("Data", (("auctions", "☰   Auction browser"), ("ingame", "⌖   In-game scans"),
+              ("downloads", "⇩   Download status"))),
+    ("App", (("tools", "⚒   Maintenance"), ("settings", "⚙   Settings"), ("log", "≡   Log"))),
+)
+SIDEBAR = tuple(page for _section, pages in SECTIONS for page in pages)
+SIDEBAR_TEXT = dict(SIDEBAR)
+
 
 class MainWindow(QMainWindow):
     def __init__(self, shared: Shared):
@@ -54,7 +64,8 @@ class MainWindow(QMainWindow):
         root.addLayout(right, 1)
         self.setCentralWidget(central)
 
-        for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, AuctionsPage,
+        for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, MyAuctionsPage,
+                    AuctionsPage,
                     InGamePage, DownloadsPage, ToolsPage, SettingsPage, LogPage, ItemPage):
             page = cls(shared)
             self.pages[cls.key] = page
@@ -85,11 +96,18 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 8)
         layout.addWidget(QLabel("Auction Forever", objectName="AppTitle"))
         self.nav = QListWidget()
-        for i, (key, text) in enumerate(SIDEBAR, 1):
-            item = QListWidgetItem(text)
-            item.setData(Qt.UserRole, key)
-            item.setToolTip(f"Ctrl+{i % 10}")
-            self.nav.addItem(item)
+        number = 0
+        for section, pages in SECTIONS:
+            head = QListWidgetItem(section.upper())
+            head.setFlags(Qt.NoItemFlags)  # a title: not clickable (styled in theme.py)
+            self.nav.addItem(head)
+            for key, text in pages:
+                number += 1
+                item = QListWidgetItem(text)
+                item.setData(Qt.UserRole, key)
+                if number <= 10:
+                    item.setToolTip(f"Ctrl+{number % 10}")
+                self.nav.addItem(item)
         # Clicks only: following the current row would also react when the list
         # gets the focus with no current row (on the item sheet) and Qt makes
         # its first row (Home) current by itself.
@@ -100,6 +118,13 @@ class MainWindow(QMainWindow):
         self.side_foot.setWordWrap(True)
         layout.addWidget(self.side_foot)
         return side
+
+    def nav_row(self, key: str) -> int:
+        """The sidebar row of a page (-1: not in the sidebar, the item sheet)."""
+        for i in range(self.nav.count()):
+            if self.nav.item(i).data(Qt.UserRole) == key:
+                return i
+        return -1
 
     def _context_bar(self) -> QWidget:
         bar = QFrame(objectName="ContextBar")
@@ -182,7 +207,7 @@ class MainWindow(QMainWindow):
         key("Ctrl+L", lambda: self.shared.action("toggle_theme"))
         key("F1", self.show_shortcuts)
         key("Ctrl+Q", lambda: self.shared.action("quit"))
-        for i, (page, _t) in enumerate(SIDEBAR, 1):
+        for i, (page, _t) in enumerate(SIDEBAR[:10], 1):
             key(f"Ctrl+{i % 10}", lambda p=page: self.go(p))  # the 10th is Ctrl+0
 
     # -- context ------------------------------------------------------------
@@ -240,7 +265,9 @@ class MainWindow(QMainWindow):
             self._search_picked(next(iter(self._search_hits)))
 
     # -- pages --------------------------------------------------------------
-    def _nav_clicked(self, key: str) -> None:
+    def _nav_clicked(self, key: str | None) -> None:
+        if key is None:
+            return  # a section title
         if self.stack.currentWidget() is not self.pages.get(key):
             self.go(key)
 
@@ -254,7 +281,7 @@ class MainWindow(QMainWindow):
         if key != "item":
             self.shared.prefs.values["page"] = key  # saved with the next preference
         self.nav.blockSignals(True)
-        row = next((i for i, (k, _t) in enumerate(SIDEBAR) if k == key), -1)
+        row = self.nav_row(key)
         self.nav.setCurrentRow(row)
         if row < 0:
             self.nav.clearSelection()
@@ -285,8 +312,7 @@ class MainWindow(QMainWindow):
             if key in self.pages:
                 self._show_page(self.pages[key])
                 self.nav.blockSignals(True)
-                self.nav.setCurrentRow(next((i for i, (k, _t) in enumerate(SIDEBAR)
-                                             if k == key), -1))
+                self.nav.setCurrentRow(self.nav_row(key))
                 self.nav.blockSignals(False)
                 if key in self.dirty:
                     self.refresh_current()
@@ -429,11 +455,14 @@ class MainWindow(QMainWindow):
 
     def _update_badges(self) -> None:
         alerts = len(self.shared.alerts)
-        item = self.nav.item(next(i for i, (k, _t) in enumerate(SIDEBAR) if k == "watchlist"))
-        item.setText("◉   Watchlist" + (f"  ({alerts})" if alerts else ""))
+        item = self.nav.item(self.nav_row("watchlist"))
+        item.setText(SIDEBAR_TEXT["watchlist"] + (f"  ({alerts})" if alerts else ""))
         new = getattr(self, "_ingame_new", 0)
-        item = self.nav.item(next(i for i, (k, _t) in enumerate(SIDEBAR) if k == "ingame"))
-        item.setText("⌖   In-game scans" + (f"  ({new} new)" if new else ""))
+        item = self.nav.item(self.nav_row("ingame"))
+        item.setText(SIDEBAR_TEXT["ingame"] + (f"  ({new} new)" if new else ""))
+        attention = getattr(self, "my_attention", 0)
+        item = self.nav.item(self.nav_row("myauctions"))
+        item.setText(SIDEBAR_TEXT["myauctions"] + (f"  ({attention})" if attention else ""))
         self.side_foot.setText(f"Showing: {self.shared.context_text()}")
 
     # -- window -------------------------------------------------------------

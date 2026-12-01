@@ -71,6 +71,7 @@ class Shared(QObject):
     alerts_changed = Signal()
     tasks_changed = Signal()     # a long task started, moved on or ended
     log_added = Signal(str)      # a line for the Log page
+    my_auctions_changed = Signal()  # My auctions was analysed again (my_summary)
     _call = Signal(object)
 
     def __init__(self, db_path: Path, prefs: Prefs, actions: dict[str, Callable] | None = None,
@@ -91,6 +92,7 @@ class Shared(QObject):
         self._task_keys = itertools.count(1)
         self._call.connect(lambda fn: fn())
         self.log_lines: deque[str] = deque(maxlen=LOG_LINES)
+        self.my_summary: dict | None = None  # of the last My auctions analysis
         self.heartbeat = QTimer(self, interval=HEARTBEAT_SECONDS * 1000)
         self.heartbeat.timeout.connect(self._heartbeat)
         self.heartbeat.start()
