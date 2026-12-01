@@ -1,11 +1,12 @@
-"""Opportunities (cheap now and sells well) and the watchlist."""
+"""Opportunities (flips, vendor flips, between auction houses) and the watchlist."""
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QPushButton, QSpinBox
+from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QPushButton, QTabWidget
 
 from .page import Page
 from .page_item import AlertDialog
+from .page_portfolio import trade
 from .theme import colors
 from .widgets import Col, DataTable, label
 
@@ -19,19 +20,16 @@ def _named(rows: list[dict]) -> list[dict]:
 class OpportunitiesPage(Page):
     key = "opportunities"
     title = "Opportunities"
-    subtitle = ("Items listed now well below their usual lowest price that also sell: buy at"
-                " the lowest price now and post again up to the max price. Best first (margin"
-                " x what sells in a day). Double-click to open the item sheet.")
+    subtitle = ("Flips: listings well under their fair value that you can post again with a"
+                " net profit after the cut and the deposit. Vendor: listings cheaper than a"
+                " vendor pays. Between auction houses: buy here, sell in another auction house"
+                " of your server type. Right-click a row to add it to the buy list, follow it"
+                " on paper or record a purchase.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
         bar = QHBoxLayout()
-        bar.addWidget(label("At least"))
-        self.discount = QSpinBox(minimum=5, maximum=90, suffix=" % below the usual price")
-        self.discount.setValue(int(round(self.prefs["opportunity_discount"] * 100)))
-        self.discount.valueChanged.connect(self._discount_changed)
-        bar.addWidget(self.discount)
-        bar.addWidget(label("  Confidence:"))
+        bar.addWidget(label("Confidence:"))
         self.grades = {}
         for g, tip in (("A", "reliable"), ("B", "approximate"), ("C", "little data")):
             box = QCheckBox(g)
@@ -40,49 +38,129 @@ class OpportunitiesPage(Page):
             box.toggled.connect(self.refresh)
             self.grades[g] = box
             bar.addWidget(box)
+        self.near = QCheckBox("Show near misses")
+        self.near.setToolTip("Also flips that fail one check (the Why column says which)")
+        self.near.setChecked(bool(self.prefs["flips_near"]))
+        self.near.toggled.connect(self._near_changed)
+        bar.addWidget(self.near)
         bar.addStretch(1)
         self.count = label(muted=True)
         bar.addWidget(self.count)
         self.layout_.addLayout(bar)
-        self.table = DataTable("opportunities", [
+        self.table = DataTable("flips", [
             Col("item_id", "Item ID", "id", hidden=True),
-            Col("name", "Item", width=210), Col("suffix", "Modifier"),
-            Col("min_price_now", "Buy now at", "money", "Lowest unit price listed now", 125),
-            Col("normal_min_price", "Usual lowest", "money", "Usual lowest price listed", 125),
-            Col("price_vs_normal", "vs usual", "signed"),
-            Col("max_price", "Resell up to", "money", "Max price: most likely sells within 8 h",
-                125),
-            Col("margin", "Margin / unit", "money", "Resell price minus buy price (before the"
-                " auction house cut)", 125),
-            Col("margin_pct", "Margin %", "pct"),
+            Col("name", "Item", width=210), Col("suffix", "Modifier", hidden=True),
+            Col("flip_units", "Buy units", "num", "Units to buy: the cheap listings up to the"
+                " last one that still pays, never more than a share of a usual day of sales"),
+            Col("flip_max_buy", "Pay at most", "money", "Highest unit price to pay", 120),
+            Col("flip_cost", "Cost", "money", "Gold the purchase takes", 120),
+            Col("flip_resell", "Resell at", "money", "Price to post them again", 120),
+            Col("flip_prob", "Sells in time", "pct", "Chance the units sell within the"
+                " flip's listing time at that price (calibrated)"),
+            Col("flip_profit", "Net profit", "money", "Expected profit after the cut, the"
+                " deposits and the unsold units", 120),
+            Col("flip_roi", "Return", "signed", "Net profit / cost"),
+            Col("flip_cvar", "Bad case", "money", "Average result of the worst outcomes"
+                " (CVaR): what you lose when it goes wrong", 120),
+            Col("flip_exit_h", "Exit (h)", "hours_dur", "Expected time to sell them all"),
+            Col("flip_z", "Signal (z)", "rate", "How far under fair value, in standard"
+                " deviations: -2 or less is a real gap"),
+            Col("fair_value", "Fair value", "money", "Price the market comes back to (Kalman"
+                " filter of the hourly lowest price)", 120, hidden=True),
+            Col("half_life_h", "Half-life (h)", "rate", "Hours a gap usually takes to close"
+                " half way", hidden=True),
+            Col("flip_kelly", "Stake", "pct", "Share of your flip capital to put in"
+                " (fractional Kelly)", hidden=True),
             Col("velocity_per_hour", "Sales / hour", "rate"),
-            Col("days_of_supply", "Days of stock", "days"),
-            Col("units_below_max", "Units below max", "num"),
             Col("grade", "Confidence"),
+            Col("flip_why", "Why not", width=260),
         ], self.prefs, row_menu=self._menu)
-        self.table.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
-        self.add(self.table, 1)
+        self.table.set_style(self._style)
+        self.vendor = DataTable("vendor_flips", [
+            Col("item_id", "Item ID", "id", hidden=True),
+            Col("name", "Item", width=210),
+            Col("min_price_now", "Lowest now", "money", width=120),
+            Col("sell_price", "Vendor pays", "money", width=120),
+            Col("vendor_units", "Units", "num"),
+            Col("vendor_profit", "Profit", "money", width=120),
+        ], self.prefs, row_menu=self._menu)
+        self.between = DataTable("spreads", [
+            Col("item_id", "Item ID", "id", hidden=True),
+            Col("name", "Item", width=210),
+            Col("buy", "Buy here at", "money", "Average price of the cheap listings here", 120),
+            Col("buy_units", "Units", "num"),
+            Col("market_name", "Sell in"),
+            Col("sell", "24 h price there", "money", width=120),
+            Col("net", "Net there", "money", "After the cut there and the neutral cut to move"
+                " goods between factions", 120),
+            Col("roi", "Return", "signed"), Col("profit", "Profit", "money", width=120),
+            Col("velocity_per_hour", "Sales / hour there", "rate"),
+            Col("grade", "Confidence there"),
+        ], self.prefs, row_menu=self._menu)
+        self.tabs = QTabWidget()
+        for table, title in ((self.table, "Flips"), (self.vendor, "Vendor"),
+                             (self.between, "Between auction houses")):
+            table.activated.connect(lambda r: shared.open_item(r["item_id"], r.get("suffix")))
+            self.tabs.addTab(table, title)
+        self.tabs.currentChanged.connect(lambda _i: self._count())
+        self.add(self.tabs, 1)
+
+    def _style(self, row):
+        if row.get("flip_ok"):
+            return None, None
+        c = colors()
+        return None, c.get("muted")
 
     def _menu(self, row):
-        return [("Open item sheet", lambda r: self.shared.open_item(r["item_id"], r["suffix"])),
-                ("Order book", lambda r: self.shared.open_item(r["item_id"], r["suffix"],
+        open_ = lambda r: self.shared.open_item(r["item_id"], r.get("suffix"))
+        return [("Open item sheet", open_),
+                ("Order book", lambda r: self.shared.open_item(r["item_id"], r.get("suffix"),
                                                                "book")),
+                ("Add to the buy list...", lambda r: self._trade(r, "shopping")),
+                ("Follow on paper...", lambda r: self._trade(r, "paper")),
+                ("Record a purchase...", lambda r: self._trade(r, "buy")),
                 ("Follow (watchlist)", lambda r: self.shared.store.add(r["item_id"],
-                                                                        r["suffix"]))]
+                                                                        r.get("suffix") or ""))]
 
-    def _discount_changed(self) -> None:
-        self.prefs["opportunity_discount"] = self.discount.value() / 100
+    def _trade(self, row, kind) -> None:
+        if trade(self, row, kind):
+            self.shared.mark_dirty("portfolio")
+            self.count.setText({"shopping": "Added to the buy list (Portfolio, Buy list).",
+                                "paper": "Paper trade opened (Portfolio, Paper trades).",
+                                "buy": "Purchase recorded (Portfolio)."}[kind])
+
+    def _near_changed(self) -> None:
+        self.prefs["flips_near"] = self.near.isChecked()
         self.refresh()
 
     def refresh(self) -> None:
         grades = tuple(g for g, box in self.grades.items() if box.isChecked()) or ("A",)
-        rows = _named(self.data.opportunities(self.shared.ctx, self.discount.value() / 100,
-                                              grades=grades))
-        self.table.set_rows(rows)
-        self.count.setText(f"{len(rows):,} items  ·  {self.shared.context_text()}")
+        self.load_async((self.shared.ctx, grades, self.near.isChecked()), self._load,
+                        self._show)
+
+    def _load(self, params):
+        ctx, grades, near = params
+        return (_named(self.data.opportunities(ctx, grades=grades, near=near)),
+                _named(self.data.vendor_flips(ctx)), _named(self.data.spreads(ctx)))
+
+    def _show(self, result) -> None:
+        flips, vendor, between = result
+        self.table.set_rows(flips)
+        self.vendor.set_rows(vendor)
+        self.between.set_rows(between)
+        self._count()
+
+    def _count(self) -> None:
+        table = self.tabs.currentWidget()
+        rows = table.rows() if table is not None else []
+        extra = ""
+        if table is self.table:
+            ok = sum(1 for r in rows if r.get("flip_ok"))
+            extra = f" ({ok} pass every check)"
+        self.count.setText(f"{len(rows):,} items{extra}  ·  {self.shared.context_text()}")
 
     def main_table(self):
-        return self.table
+        return self.tabs.currentWidget()
 
 
 class WatchlistPage(Page):

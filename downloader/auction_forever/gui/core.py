@@ -230,6 +230,11 @@ class Shared(QObject):
         if self.window is not None:
             self.window.go(page)
 
+    def mark_dirty(self, *pages: str) -> None:
+        """These pages read their data again the next time they are shown."""
+        if self.window is not None:
+            self.window.dirty.update(pages)
+
     # -- alerts ------------------------------------------------------------
     def check_flip_notices(self) -> list[dict]:
         """Good flips of my auction house not notified yet (once per item and

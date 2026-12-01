@@ -22,14 +22,16 @@ from .page_log import LogPage
 from .page_myauctions import MyAuctionsPage
 from .page_lists import OpportunitiesPage, WatchlistPage
 from .page_market import MarketPage
+from .page_portfolio import PortfolioPage
 from .page_tools import SHORTCUTS, SettingsPage, ToolsPage
 
 # The sidebar: sections of pages, what you do most first. Ctrl+1 ... Ctrl+9
 # and Ctrl+0 open the first ten pages.
 SECTIONS = (
-    ("Sell", (("home", "⌂   Home"), ("myauctions", "♦   My auctions"),
-              ("watchlist", "◉   Watchlist"))),
-    ("Buy and market", (("market", "▦   Market"), ("opportunities", "★   Opportunities"))),
+    ("Sell", (("home", "⌂   Today"), ("myauctions", "♦   My auctions"),
+              ("portfolio", "$   Portfolio"))),
+    ("Buy and market", (("opportunities", "★   Opportunities"), ("watchlist", "◉   Watchlist"),
+                        ("market", "▦   Market"))),
     ("Data", (("auctions", "☰   Auction browser"), ("ingame", "⌖   In-game scans"),
               ("downloads", "⇩   Download status"))),
     ("App", (("tools", "⚒   Maintenance"), ("settings", "⚙   Settings"), ("log", "≡   Log"))),
@@ -65,6 +67,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, MyAuctionsPage,
+                    PortfolioPage,
                     AuctionsPage,
                     InGamePage, DownloadsPage, ToolsPage, SettingsPage, LogPage, ItemPage):
             page = cls(shared)
@@ -438,7 +441,16 @@ class MainWindow(QMainWindow):
         if usage.last_run_at:
             nxt = max(usage.last_run_at + interval * 60, time.time())
             text += f"  ·  next download ~{fmt.time_text(nxt)[-5:]}"
+        from .. import alerts
+        from .theme import colors
+        stale = alerts.is_stale(data_time)
+        if stale:
+            text = "⚠ Old data  ·  " + text
         self.data_label.setText(text)
+        self.data_label.setStyleSheet(f"color: {colors()['red']};" if stale else "")
+        self.data_label.setToolTip(
+            f"The newest data is older than {alerts.STALE_MINUTES} minutes: prices and chances"
+            " may be out of date (Settings, Advice)." if stale else "")
         self.api_label.setText(f"API: {usage.last_hour:,} requests in the last hour")
         ingame = data.ingame_status()
         self.ingame_label.setVisible(bool(ingame["last_copy_at"] or ingame["last_check_at"]))

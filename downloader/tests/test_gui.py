@@ -458,3 +458,23 @@ def test_sidebar_sections_and_my_auctions(window):
     item = window.pages["item"]
     assert [item.tabs.tabText(i) for i in range(item.tabs.count())][:4] == \
         ["Analysis", "Sell", "Order book", "Price chart"]
+
+
+def test_today_portfolio_and_opportunities_fill(window):
+    window.go("home")
+    settle(window)
+    home = window.pages["home"]
+    assert home.title_label.text() == "Today"
+    assert home.cards["flips"].value.text() != "–"
+    assert home.cards["holdings"].sub.text()
+    window.go("portfolio")
+    settle(window)
+    page = window.pages["portfolio"]
+    assert page.tabs.count() == 6 and page.count.text()
+    window.go("opportunities")
+    settle(window)
+    opp = window.pages["opportunities"]
+    assert opp.tabs.count() == 3 and "items" in opp.count.text()
+    opp.near.setChecked(True)
+    settle(window)
+    assert window.shared.prefs["flips_near"] is True
