@@ -76,10 +76,11 @@ progress bar in the status bar shows how far it got.
 
 ![Home](docs/home.png)
 
-One window with a **sidebar** on the left, in four sections: **Sell** (Home,
-My auctions, Watchlist), **Buy and market** (Market, Opportunities), **Data**
-(Auction browser, In-game scans, Download status) and **App** (Maintenance,
-Settings, Log), and a **bar at the top**
+One window with a **sidebar** on the left, in four sections: **Sell** (Today,
+My auctions, Portfolio), **Buy and market** (Opportunities, Watchlist,
+Market), **Data** (Auction browser, In-game scans, Download status) and
+**App** (Maintenance, Settings, Log, Formulas & methodology), and a **bar at
+the top**
 that every page follows:
 
 - **Auction house:** which auction house the pages show: the **Alliance,
@@ -96,7 +97,9 @@ that every page follows:
   (Wowhead's where known, else Blizzard's).
 - **Download now** (Ctrl+D).
 
-The **status bar** at the bottom shows the last message of the downloader,
+The **status bar** at the bottom shows **⚠ Old data** in red when the newest
+data is older than the "Data is old after" setting (90 minutes by default):
+the prices and chances may then be out of date. It also shows the last message of the downloader,
 the time the in-game addon file was last copied (click it to open In-game
 scans), the time of the latest data and of the next download, the API
 requests of the last hour and, while it runs, how many Wowhead names were
@@ -134,31 +137,57 @@ column widths and the columns you choose are remembered (in `prefs.json`,
 next to `config.json`). **Export to Excel / CSV** (also Ctrl+E) saves the
 rows and columns as shown: an Excel workbook (`.xlsx`) or a CSV file; money
 is written in gold as a number, so Excel can add it up. Right-click a row for
-its actions (open the item sheet, order book, follow).
+its actions (open the item sheet, order book, follow, add to the buy list,
+record a purchase). An empty table says why it is empty and what to do.
 
-### Home
+### Today
 
-What happened at a glance: time of the latest data and of the next
-download, auctions listed, money on the auction house, units sold today
-(estimated) in the chosen faction or house, the latest **in-game scan** and
-how much of it matched the API (click it to open In-game scans), the totals
-of each faction, the
-**price alerts** of your watchlist, the **best sellers** (sales per hour x
-price) and the best **opportunities**. Double-click an item to open its
-sheet. New or vanished auction houses and settings problems are shown at the
-top.
+What to do now. Cards: the time of the latest data and of the next download
+(red when it is old), **My auctions** (how many need attention), what your
+characters hold (**In your bags**, worth after the cut), what you **made in
+7 days** (sales after the cut minus lost deposits minus purchases), the
+**flips** that pass every check now, and the latest **in-game scan**; click a
+card to open its page. Below: **Sell from your bags** (the items worth most
+first; double-click opens the posting assistant), **Flips that pay now**,
+the **price alerts** of your watchlist and the **last days** of profit. Old
+data, new or vanished auction houses and settings problems are shown at the
+top. The market totals and best sellers moved to Market, Overview.
+
+### Portfolio
+
+What you hold and what you made, from Price Broker Forever (it saves your
+bags, bank and mailbox and logs your purchases in its Broker Buy tab) and
+your mailbox results. Cards: holdings worth, not yet made (worth minus cost),
+profit made, cash flow and the result of your paper trades, over 7, 30, 90
+or 365 days. Tabs:
+
+- **Holdings:** units in bags, bank and mail, the 24 h price of their auction
+  house, worth after the cut, cost (first in, first out) and not yet made.
+- **Profit by item** and **Profit by day:** sales after the cut, cost of the
+  units sold, profit and return; deposits lost and purchases per day.
+- **Paper trades:** flips you follow without spending gold (right-click a
+  flip, Follow on paper). Each closes after the flip's listing time and is
+  counted as sold only if the market really bought that many units at the
+  resale price or more.
+- **Buy list:** what is sent to the Broker Buy tab of Price Broker Forever
+  (most to pay, units, resale price). Clear flips are added by themselves
+  (setting "Send clear flips to the buy list").
+- **Purchases:** from the Broker Buy tab or typed with **Record a
+  purchase...**. Right-click to delete one.
 
 ### Market
 
 ![Market](docs/market.png)
 
-Every item listed now in the chosen auction house, with
+**Items:** every item listed now in the chosen auction house, with
 its totals (auctions, units, lowest price, total value) and its **selling
-statistics**. **One row per modifier** gives each suffix ("of the Bear") its
+statistics**. **Overview:** the totals of every auction house (auctions,
+items, value, sold today) and the best sellers here (sales per hour x
+price). **One row per modifier** gives each suffix ("of the Bear") its
 own row. Double-click an item to open its sheet.
 
-**Selling statistics**, as defined in section 11 of
-[docs/price-analysis.md](../docs/price-analysis.md): after every download
+**Selling statistics**, as explained in the **Formulas & methodology** page
+([docs/methodology.md](docs/methodology.md)): after every download
 that saved new data (never after a download skipped because nothing had
 changed), Auction Forever analyses the last 14 days of every **market**: an
 item and its suffix ("of the Bear" gear is its own market), per auction house
@@ -197,10 +226,12 @@ so the time does not grow with the number of auctions.
 Opened from the search, or by double-clicking an item anywhere. **← Back**
 (Alt+Left) returns to the page you came from. At the top: the name (and the
 other name, Blizzard's or Wowhead's), the **modifier** (all modifiers
-together or one of them), **Follow** (adds it to the watchlist), **Alert...**
-and **Open on Wowhead**, and cards with the max price, min price, lowest
-price now (green when well below usual), sales per hour, chance to sell in
-8 hours and the trend. The tabs, in this order: Analysis, Sell, Order book, Price chart,
+together or one of them), **Follow** (adds it to the watchlist), **Alert...**,
+**Buy / track** (add it to the buy list of Price Broker Forever, follow a
+flip on paper or record a purchase, prefilled with its flip) and **Open on
+Wowhead**, and cards with the 2 / 8 / 24 h prices (with their interval), the
+price to buy a few units now against usual, sales per hour and the flip of
+the item when there is one. The tabs, in this order: Analysis, Sell, Order book, Price chart,
 Compare auction houses and All statistics:
 
 - **Analysis** (opens first): the full picture of the item in **one auction
@@ -214,8 +245,13 @@ Compare auction houses and All statistics:
      time, the listing duration to choose, the net gold per unit and for the
      usual stack (after the 5 % cut, 15 % at Blackwater), and the
      confidence. "wait" means only a price under the min price (P25 of the
-     sales) would sell that fast. **My price** gives, live, the chance to
-     sell your own price and quantity within 2, 8 and 24 hours.
+     sales) would sell that fast. Each price has an **interval**: the low end
+     sells almost surely, the high end may still sell (from how many past
+     windows the chance rests on). The row **Most gold / hour** gives the
+     price and listing time that make the most gold per hour when unsold
+     stacks are posted again (after the deposits). **My price** (typed in
+     gold, silver and copper) gives, live, the chance to sell your own price
+     and quantity within 2, 8 and 24 hours and the chance to be undercut.
   2. **Price:** lowest now against usual, the range buyers paid (P25 –
      P90), the normal daily swing, the trend of 7, 30 and 90 days (in % per
      week, a robust slope) and whether the price jumped and stayed; a chart
@@ -237,10 +273,16 @@ Compare auction houses and All statistics:
      need 14 days of history, weekdays 28.
   6. **Other auction houses:** lowest price, median sale, sales per hour, 8 h
      and 24 h prices of the item in every auction house.
-  7. **Data quality and my results:** history, unknown and cancelled shares,
+  7. **Flipping:** fair value, signal, half-life of a gap, units to buy,
+     most to pay, resale price, net profit, bad case and why it is (or is
+     not) a flip.
+  8. **Data quality and my results:** history, unknown and cancelled shares,
      share seen in the game and of "sales" that were re-posts, how often the
-     80 % really sold in time (checked once a day on the last 4 weeks), and
-     your own sales, expiries and net gold from the mailbox.
+     80 % really sold in time (checked on the last 4 weeks), your own
+     auctions used as ground truth (cases, sold, expected by the model, and
+     the correction they apply to the chances), survival of your auctions by
+     price band (Kaplan-Meier) and your sales, expiries and net gold from the
+     mailbox.
 
   ![Item analysis](docs/item-analysis.png)
 
@@ -254,8 +296,11 @@ Compare auction houses and All statistics:
   sold (recent days weigh more). The price shown is the highest one (1
   copper under a listed price, or a usual sale price) that reaches 80 %,
   never above P90 of the sales. Thin auction houses lean on the whole
-  region. Where the daily check finds that the 80 % prices sold in
-  time less than 75 % of the time, that auction house aims at 85 % instead.
+  region. The chances are then corrected with what really sold: an isotonic
+  map fitted on past auctions replayed through the model (yours weigh more),
+  and a correction per auction house and per item fitted on your own
+  auctions (posts of Price Broker Forever paired with their mailbox
+  results). See Formulas & methodology for the details.
 - **Price chart:** lowest and median listed price (lines) and the units sold
   (bars), for the last 24 hours, 7, 30 or 90 days (daily values beyond 7
   days). Hover to read the values.
@@ -271,15 +316,13 @@ Compare auction houses and All statistics:
   row).
 
   ![Order book](docs/item-book.png)
-- **Sell** (posting assistant): type how many units you want to sell and within how
-  long (1, 2, 8, 24 or 48 hours). Buyers take the cheapest units first, so
-  your stack is bought once every cheaper unit has been bought, then yours;
-  with the item's sales per hour the assistant picks the **highest price**
-  (1 copper under an existing price level) at which that happens in time,
-  never above the max price. It shows the price per unit, the stack total,
-  the units ahead of you and the expected time, the same for every time
-  limit, and warns when the price is below the usual minimum or when more
-  units are listed than sell in that time.
+- **Sell** (posting assistant): type how many units you want to sell. For
+  2, 8 and 24 hours it shows the price to type (from the same corrected
+  sell-time model as the Analysis tab), its interval, the chance, the
+  expected time, the listing duration and the net gold, plus the row **Most
+  gold per hour**. **Try a price** (gold / silver / copper or the slider)
+  shows its chance to sell in 2, 8 and 24 hours, and the curve below shows
+  the chance and the gold per hour across prices.
 
   ![Posting assistant](docs/item-assistant.png)
 - **Compare auction houses:** every selling statistic for the Alliance, Horde
@@ -295,11 +338,26 @@ Compare auction houses and All statistics:
 
 ![Opportunities](docs/opportunities.png)
 
-Items listed now at least X % (20 % by default) below their usual lowest
-price that also sell: buy at the lowest price now and post again up to the
-max price. The best first: margin per unit x what sells in a day (at most
-the units listed below the max price). Tick the confidence grades to show
-(A and B by default).
+Three tabs, for the auction house chosen at the top (the sidebar shows how
+many flips pass every check):
+
+- **Flips:** listings well under their **fair value** (a Kalman filter of the
+  lowest price) whose gap usually closes, bought from the cheapest up while
+  the next units still pay, and posted again at the price that sells them
+  all in time. Columns: units to buy, most to pay, cost, resale price,
+  chance to sell in time, **net profit** after the cut, the deposits and the
+  unsold units, return, **bad case** (CVaR), time to exit, signal (z) and
+  sales per hour. **Show near misses** adds the flips that fail one check,
+  greyed, with the reason in "Why not". Tick the confidence grades to show.
+- **Vendor:** listings cheaper than what a vendor pays.
+- **Between auction houses:** buy here, sell in another auction house of the
+  same server type (after its cut, and the neutral cut to move goods between
+  factions).
+
+Right-click a row: **Add to the buy list...** (sent to Price Broker
+Forever's Broker Buy tab), **Follow on paper...**, **Record a purchase...**,
+open the item sheet or its order book, follow it. All thresholds are in
+Settings, Flipping.
 
 ### Watchlist and price alerts
 
@@ -534,8 +592,15 @@ are reported) and how many item names are loaded.
 
 ![Settings](docs/settings.png)
 
-Every setting of `config.json` as a form (hover a setting to see what it
-does), plus the theme and the item names. **Save settings** checks the
+Every setting of `config.json` as a form, in tabs: **General** (API,
+downloads, what to download, Wowhead), **Files and addons** (data folder and
+both addons), **Window** (theme, names, My auction house, shortcuts), then one
+tab per group of **analysis settings**: Sell prices, Market statistics,
+Calibration and my results, Flipping, My auctions and alerts, Patterns and
+events. Every threshold, weight and behaviour the analyses use is there, with
+its default and what it does; **Defaults of this tab** puts them back. Only
+the values you change are saved (`config.json`, `analysis`); downloads use
+them from the next statistics computation. **Save settings** checks the
 values, writes `config.json` (see below) and applies them at once.
 **Open config.json** opens the file itself; after editing it by hand, click
 **Reload config.json**.
@@ -606,6 +671,17 @@ a **Price Broker** tab to the auction house.
   (same GitHub token; artifact `PriceBrokerForever`).
 
 WoW reads the prices only when you log in or type `/reload`.
+
+### Formulas & methodology
+
+The last page of the sidebar explains how every number is computed: market
+statistics, sell prices within 2 / 8 / 24 hours, calibration, your own
+auctions as ground truth, gold per hour, smoothed sales, flipping, the
+advice on your auctions, patterns and the portfolio, with the formulas and
+the **values of the settings in use** (in colour; hover one to see its
+Settings tab). **Save as HTML...** saves it to share. The same text, with the
+default values, is in [docs/methodology.md](docs/methodology.md); a test
+checks that both stay the same, so it is updated with every new analysis.
 
 ### Keyboard shortcuts
 
@@ -696,6 +772,7 @@ bottom right to stop that.
 | `broker_data_path` | Folder for those prices (an addon folder named `PriceBrokerForever_Data`); empty = inside `wow_addons_path` | empty |
 | `addon_export_path` | Optional extra path for the Lua file (for the future addon) | empty |
 | `wowhead_seconds` | Seconds between two requests to Wowhead in **Get all Wowhead names** (at least 2; a change applies at once after saving, even while it runs) | `15` |
+| `analysis` | The analysis settings you changed (thresholds, weights and behaviour of the sell prices, calibration, your own results, flipping, advice and patterns), by name, e.g. `{"flip_min_roi": 0.15}`. Values out of range are brought into range. Edit them in Settings, analysis tabs; Formulas & methodology shows every one with its value | `{}` (all defaults) |
 
 Note: the community reports that all rulesets of a region share the same
 auction houses. The app downloads each house only once even if several
@@ -856,6 +933,13 @@ unit.
 | `kpi_price_daily` | item per house per day | lowest, highest and average lowest price (90 days) |
 | `kpi_calibration` | house and horizon (2, 8, 24 h) | auctions replayed, how often the 80 % prices sold in time, Brier score |
 | `events` | day | your own events (patches, phases) shown on the item chart |
+| `my_posts` | auction posted with Price Broker Forever | character, item, units, price, listing time, deposit, suggested price, market |
+| `my_inventory` | item per character and place | units in bags, bank or mail (Price Broker Forever) |
+| `my_buys` | purchase or paper trade | item, units, price, market, from the Broker Buy tab / typed / paper, planned resale price |
+| `my_shopping` | buy list entry | most to pay, units, resale price (sent to the Broker Buy tab) |
+| `kpi_calib_cases` | replayed auction | the raw chance the model gave and whether it sold in 2 / 8 / 24 h |
+| `kpi_recal` | market and horizon | the isotonic map of the chances |
+| `kpi_own_offsets` | market or item | the correction fitted on your own auctions |
 
 **How sales are estimated.** The API does not report sales, so the app
 compares each snapshot with the previous one:
