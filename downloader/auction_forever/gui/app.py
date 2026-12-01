@@ -118,6 +118,18 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         shared.background(work, lambda text: (status(text), shared.data_changed.emit()),
                           "Clearing the database")
 
+    def delete_downloads(scan_ids: list[int]):
+        status(f"Deleting {len(scan_ids):,} download(s) (waits for a running download to"
+               " finish)...")
+
+        def work():
+            scans, files = scheduler.delete_downloads(db_path, scan_ids, data_dir)
+            return (f"Deleted {scans:,} download(s)"
+                    + (f" and {files:,} raw file(s)." if files else "."))
+
+        shared.background(work, lambda text: (status(text), shared.data_changed.emit()),
+                          "Deleting downloads")
+
     def unify_database():
         status("Unify by faction: checking the stored downloads (waits for a running"
                " download to finish)...")
@@ -294,6 +306,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "data_folder": open_data_folder,
         "open_log": lambda: open_path(base / "auction_forever.log"),
         "clear_db": clear_database,
+        "delete_downloads": delete_downloads,
         "unify": unify_database,
         "theme": set_theme,
         "toggle_theme": toggle_theme,

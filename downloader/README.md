@@ -449,6 +449,17 @@ are reported) and how many item names are loaded.
   selling statistics. New downloads get all of this automatically, so the
   button is only needed for history saved by older versions.
 - **Open data folder**, **Open log**.
+- **Database management:** every download stored in the database, one row
+  per auction house and scan: date and time, house, faction, auctions,
+  items, new and gone auctions, value, how long it took, its estimated size
+  in `history.db`, the size of its raw `.json.gz` file and the total. Filter
+  by faction or house, select rows (Ctrl+click, Shift+click, **Select all
+  shown**, or **Select older than** N days) and **Delete selected...**: it
+  asks twice, then removes their prices from the history (the faction totals
+  of those hours are combined again) and deletes their raw files. The
+  auctions they saw are kept (they were also in the scans before and after),
+  so the selling statistics do not change. If a download is running, it
+  waits for it to finish.
 - **Clear database...** deletes all price, auction and sales history after
   asking twice. Item names, the watchlist and API request counts are kept.
   If a download is running, it waits for it to finish.

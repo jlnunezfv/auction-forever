@@ -92,6 +92,19 @@ class MarketData(DashboardData):
     def events(self) -> list[dict]:
         return self._query("SELECT day, label FROM events ORDER BY day DESC, label")
 
+    def downloads(self) -> list[dict]:
+        """Every stored download, newest first (history.list_downloads)."""
+        from .history import list_downloads
+        conn = self._connect()
+        if conn is None:
+            return []
+        try:
+            return list_downloads(conn, self.db_path.parent)
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
+
     def item_analysis(self, item_id: int, suffix: str | None, house_id: int):
         """Everything the Item analysis section shows (analysis.item_analysis)."""
         from . import analysis

@@ -228,3 +228,31 @@ def test_settings_savedvariables_field(window, tmp_path):
     page._saved_dir_chosen()
     assert "Addon file found" in page.saved_status.text()
     assert window.saved[-1].wow_savedvariables_path == str(source.parent)
+
+
+def test_database_management(window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    deleted = []
+    window.shared.actions["delete_downloads"] = deleted.append
+    window.go("tools")
+    settle(window)
+    tools = window.pages["tools"]
+    rows = tools.downloads.rows()
+    assert len(rows) == 2 and rows[0]["taken_at"] > rows[1]["taken_at"]
+    assert rows[0]["faction_text"] == "Alliance"
+    assert not tools.dl_delete.isEnabled()
+    tools.downloads.view.selectAll()
+    assert len(tools.selected_downloads()) == 2 and tools.dl_delete.isEnabled()
+    assert "Selected: 2" in tools.dl_summary.text()
+    answers = iter([QMessageBox.Yes, QMessageBox.No])
+    asked = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        lambda *args, **kw: asked.append(args[1]) or next(answers))
+    tools._confirm_delete_downloads()
+    assert len(asked) == 2 and deleted == []  # the second question said no
+    answers = iter([QMessageBox.Yes, QMessageBox.Yes])
+    tools._confirm_delete_downloads()
+    assert sorted(deleted[0]) == sorted(r["id"] for r in rows)
+    tools.dl_faction.setCurrentIndex(tools.dl_faction.findData("horde"))
+    assert tools.downloads.rows() == []

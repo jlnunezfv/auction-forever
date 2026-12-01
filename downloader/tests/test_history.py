@@ -214,3 +214,39 @@ def test_upgrade_repairs_auctions_pointing_at_deleted_scans(tmp_path):
     assert rows[2] == int((T0 + timedelta(hours=2)).timestamp())
     ended = db.conn.execute("SELECT ended_at FROM auctions WHERE auction_id=1").fetchone()[0]
     assert ended == int((T0 + timedelta(hours=2)).timestamp())
+
+
+def test_list_and_delete_downloads(tmp_path):
+    from auction_forever.history import list_downloads, raw_file
+    from auction_forever.scheduler import Scheduler
+
+    db = HistoryDB(tmp_path / "history.db")
+    db.conn.execute("INSERT INTO houses VALUES ('eu', 110, 'Alliance Auction House', 'alliance')")
+    db.conn.commit()
+    times = [T0, T0 + timedelta(hours=1), T0 + timedelta(hours=2)]
+    db.record("eu", HOUSE, [a(1, 2589, 1, buyout=500), a(2, 4306, 2, buyout=900)], times[0])
+    db.record("eu", HOUSE, [a(2, 4306, 2, buyout=900), a(3, 2589, 1, buyout=700)], times[1])
+    db.record("eu", HOUSE, [a(3, 2589, 1, buyout=700)], times[2])
+    for t in times[:2]:  # the oldest two still have their raw file
+        path = raw_file(tmp_path, "eu", 110, int(t.timestamp()))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * 1000)
+    rows = list_downloads(db.conn, tmp_path)
+    assert [r["taken_at"] for r in rows] == [int(t.timestamp()) for t in reversed(times)]
+    assert rows[0]["house"] == "Alliance Auction House" and rows[0]["faction"] == "alliance"
+    assert rows[0]["size_raw"] == 0 and rows[1]["size_raw"] == 1000
+    assert rows[2]["items"] == 2 and rows[2]["size_db"] > 0
+    middle = rows[1]["id"]
+    db.close()
+
+    sched = Scheduler(lambda: None, 15)
+    assert sched.delete_downloads(tmp_path / "history.db", [middle, 999], tmp_path) == (1, 1)
+    assert not raw_file(tmp_path, "eu", 110, int(times[1].timestamp())).exists()
+    assert raw_file(tmp_path, "eu", 110, int(times[0].timestamp())).exists()
+    db = HistoryDB(tmp_path / "history.db")
+    left = [r["taken_at"] for r in list_downloads(db.conn, tmp_path)]
+    assert left == [int(times[2].timestamp()), int(times[0].timestamp())]
+    assert _dangling(db) == 0
+    assert db.conn.execute("SELECT COUNT(*) FROM item_snapshots WHERE snapshot_id=?",
+                           (middle,)).fetchone()[0] == 0
+    db.close()

@@ -89,6 +89,30 @@ class Scheduler:
             finally:
                 db.close()
 
+    def delete_downloads(self, db_path, scan_ids: list[int], data_dir=None) -> tuple[int, int]:
+        """Delete stored downloads (scans) and their raw files.
+
+        Returns (downloads deleted, raw files deleted). Blocks while a
+        download runs; call it from a worker thread.
+        """
+        from .history import HistoryDB, delete_raw_files
+
+        with self._run_lock:
+            db = HistoryDB(db_path)
+            try:
+                scans = []
+                for i in range(0, len(scan_ids), 500):
+                    chunk = list(scan_ids[i:i + 500])
+                    scans += db.conn.execute(
+                        "SELECT id, region, house_id, taken_at FROM snapshots"
+                        f" WHERE id IN ({','.join('?' * len(chunk))})", chunk).fetchall()
+                if scans:
+                    db.delete_scans([s[0] for s in scans])
+                files = delete_raw_files(data_dir, [s[1:] for s in scans]) if data_dir else 0
+                return len(scans), files
+            finally:
+                db.close()
+
     def progress_snapshot(self):
         """(RunProgress, requests in this run) of the current or last download,
         or None before the first download started."""

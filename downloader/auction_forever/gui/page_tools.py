@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import dataclasses
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QDate, Qt, QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QFileDialog,
+from PySide6.QtCore import QDate, QItemSelection, QItemSelectionModel, Qt, QTimer
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGroupBox, QHBoxLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSpinBox,
                                QVBoxLayout, QWidget)
 
-from .. import addon_install, ingame, wowhead
+from .. import addon_install, fmt, ingame, wowhead
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .theme import THEMES
-from .widgets import label
+from .widgets import Col, DataTable, label
 
 SHORTCUTS = (
     ("Ctrl+F", "Search an item"),
@@ -98,13 +99,19 @@ class ToolsPage(Page):
         layout.addWidget(_group("Files", "The data folder has history.db, the raw downloads"
                                 " and the files for the addon.", folder, log))
 
+        layout.addWidget(self._downloads_group())
+
         clear = QPushButton("Clear database...", objectName="Danger")
         clear.clicked.connect(self._confirm_clear)
         layout.addWidget(_group(
             "Clear database", "Deletes ALL price, auction and sales history. Item names, the"
             " watchlist and API request counts are kept. Cannot be undone.", clear))
         layout.addStretch(1)
-        self.add(body, 1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidget(body)
+        self.add(scroll, 1)
         self.timer = QTimer(self, interval=1000)
         self.timer.timeout.connect(self._show_crawler)
 
@@ -146,6 +153,162 @@ class ToolsPage(Page):
             return
         self.shared.action("clear_db")
 
+    # -- database management --------------------------------------------------
+    DOWNLOAD_COLS = [
+        Col("taken_at", "Date and time", "time", "When Blizzard published the data (your time)",
+            130),
+        Col("region", "Region", tip="Battle.net region", hidden=True),
+        Col("house", "Auction house", tip="The connected realms of the house", width=220),
+        Col("faction_text", "Faction"),
+        Col("auctions", "Auctions", "num", "Auctions in the download"),
+        Col("items", "Items", "num", "Different items listed"),
+        Col("new_auctions", "New", "num", "Auctions not seen in the download before"),
+        Col("ended_auctions", "Gone", "num", "Auctions of the download before that are gone"),
+        Col("total_value", "Value", "money", "Buyout value of everything listed"),
+        Col("download_seconds", "Took", "dur", "How long downloading the house took"),
+        Col("size_db", "Size in database", "mb",
+            "Estimated space of its price rows in history.db"),
+        Col("size_raw", "Raw file", "mb", "Size of its raw .json.gz file (empty when the file"
+            " was already deleted, see 'Keep raw downloads' in Settings)"),
+        Col("size", "Total size", "mb"),
+    ]
+
+    def _downloads_group(self) -> QGroupBox:
+        box = QGroupBox("Database management")
+        lay = QVBoxLayout(box)
+        lay.addWidget(label(
+            "Every download stored in the database: one row per auction house and scan. Select"
+            " one or several rows (Ctrl+click, Shift+click) and delete them. Deleting a"
+            " download removes its prices from history.db and its raw .json.gz file; the"
+            " auctions it saw stay (they were also in the scans before and after it).",
+            muted=True, wrap=True))
+        row = QHBoxLayout()
+        self.dl_faction = QComboBox()
+        for text, value in (("All factions", ""), ("Alliance", "alliance"), ("Horde", "horde"),
+                            ("Neutral", "neutral")):
+            self.dl_faction.addItem(text, value)
+        self.dl_faction.currentIndexChanged.connect(self._show_downloads)
+        self.dl_house = QComboBox()
+        self.dl_house.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.dl_house.currentIndexChanged.connect(self._show_downloads)
+        self.dl_days = QSpinBox(minimum=1, maximum=3650, value=30, suffix=" days")
+        older = QPushButton("Select older than")
+        older.clicked.connect(self._select_older)
+        select_all = QPushButton("Select all shown")
+        select_all.clicked.connect(lambda: self.downloads.view.selectAll())
+        reload_ = QPushButton("Refresh")
+        reload_.clicked.connect(self._load_downloads)
+        self.dl_delete = QPushButton("Delete selected...", objectName="Danger")
+        self.dl_delete.clicked.connect(self._confirm_delete_downloads)
+        for w in (self.dl_faction, self.dl_house, select_all, older, self.dl_days, reload_):
+            row.addWidget(w)
+        row.addStretch(1)
+        row.addWidget(self.dl_delete)
+        lay.addLayout(row)
+        self.downloads = DataTable("stored_downloads", self.DOWNLOAD_COLS, self.prefs,
+                                   sort=("taken_at", True))
+        self.downloads.view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.downloads.view.selectionModel().selectionChanged.connect(self._show_selection)
+        self.downloads.setMinimumHeight(320)
+        lay.addWidget(self.downloads)
+        self.dl_summary = label(muted=True, wrap=True)
+        lay.addWidget(self.dl_summary)
+        self._all_downloads: list[dict] = []
+        return box
+
+    def _load_downloads(self) -> None:
+        self.load_async(None, lambda _p: self.data.downloads(), self._downloads_loaded,
+                        "downloads", "downloads")
+
+    def _downloads_loaded(self, rows: list[dict]) -> None:
+        for r in rows:
+            r["faction_text"] = (r["faction"] or "neutral").capitalize()
+            r["size"] = (r["size_db"] or 0) + (r["size_raw"] or 0)
+        self._all_downloads = rows
+        keep = self.dl_house.currentData()
+        houses = sorted({(r["house"] or f"House {r['house_id']}", r["house_id"]) for r in rows})
+        self.dl_house.blockSignals(True)
+        self.dl_house.clear()
+        self.dl_house.addItem("All houses", 0)
+        for name, house_id in houses:
+            self.dl_house.addItem(name, house_id)
+        i = self.dl_house.findData(keep) if keep else 0
+        self.dl_house.setCurrentIndex(max(i, 0))
+        self.dl_house.blockSignals(False)
+        self._show_downloads()
+
+    def _shown_downloads(self) -> list[dict]:
+        faction = self.dl_faction.currentData()
+        house = self.dl_house.currentData()
+        return [r for r in self._all_downloads
+                if (not faction or (r["faction"] or "neutral") == faction)
+                and (not house or r["house_id"] == house)]
+
+    def _show_downloads(self) -> None:
+        self.downloads.set_rows(self._shown_downloads())
+        self._show_selection()
+
+    def selected_downloads(self) -> list[dict]:
+        rows = self.downloads.model.rows
+        picked = {i.row() for i in self.downloads.view.selectionModel().selectedRows()}
+        return [rows[i] for i in sorted(picked) if i < len(rows)]
+
+    def _select_older(self) -> None:
+        cutoff = time.time() - self.dl_days.value() * 86400
+        view = self.downloads.view
+        view.clearSelection()
+        model = self.downloads.model
+        selection = view.selectionModel()
+        picked = QItemSelection()
+        for i, r in enumerate(model.rows):
+            if r["taken_at"] < cutoff:
+                picked.select(model.index(i, 0), model.index(i, len(model.cols) - 1))
+        selection.select(picked, QItemSelectionModel.Select | QItemSelectionModel.Rows)
+
+    @staticmethod
+    def _size_text(n: int) -> str:
+        return f"{n / 1_000_000:,.1f} MB"
+
+    def _show_selection(self, *_args) -> None:
+        shown = self.downloads.model.rows
+        total = sum(r["size"] for r in self._all_downloads)
+        text = (f"{len(self._all_downloads):,} download(s) stored, {self._size_text(total)}"
+                f" ({self._size_text(sum(r['size_db'] for r in self._all_downloads))} in the"
+                f" database, {self._size_text(sum(r['size_raw'] for r in self._all_downloads))}"
+                f" raw files).")
+        if len(shown) != len(self._all_downloads):
+            text += f" Shown: {len(shown):,}."
+        picked = self.selected_downloads()
+        if picked:
+            text += (f" Selected: {len(picked):,},"
+                     f" {self._size_text(sum(r['size'] for r in picked))}.")
+        self.dl_summary.setText(text)
+        self.dl_delete.setEnabled(bool(picked))
+
+    def _confirm_delete_downloads(self) -> None:
+        picked = self.selected_downloads()
+        if not picked:
+            return
+        first = min(r["taken_at"] for r in picked)
+        last = max(r["taken_at"] for r in picked)
+        houses = len({(r["region"], r["house_id"]) for r in picked})
+        span = fmt.time_text(first) if first == last else \
+            f"{fmt.time_text(first)} to {fmt.time_text(last)}"
+        if QMessageBox.warning(
+                self, "Delete downloads",
+                f"Delete {len(picked):,} download(s) of {houses:,} auction house(s)?\n\n"
+                f"From {span}, {self._size_text(sum(r['size'] for r in picked))}.\n\n"
+                "Their prices are removed from the history and their raw files are deleted.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        if QMessageBox.warning(
+                self, "Delete downloads: are you sure?",
+                f"This cannot be undone. The {len(picked):,} download(s) will be lost for"
+                " good.\n\nReally delete them?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.shared.action("delete_downloads", [r["id"] for r in picked])
+
     # -- events -------------------------------------------------------------
     def _show_events(self) -> None:
         self.events.clear()
@@ -171,6 +334,7 @@ class ToolsPage(Page):
     def refresh(self) -> None:
         self._show_crawler()
         self._show_events()
+        self._load_downloads()
 
 
 class SettingsPage(Page):

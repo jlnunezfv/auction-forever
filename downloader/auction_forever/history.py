@@ -22,7 +22,7 @@ import hashlib
 import logging
 import sqlite3
 from contextlib import contextmanager, nullcontext
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .suffixes import bonus_ids, modifiers_text, suffix_of
@@ -1284,6 +1284,80 @@ class HistoryDB:
                               (cutoff,))
             self.conn.execute("DELETE FROM api_requests WHERE minute < ?",
                               (int(now.timestamp()) - 90 * 86400,))
+
+
+
+# -- Database management (Tools) -------------------------------------------------
+# Average bytes of one stored row, used when SQLite cannot measure its tables
+# (the dbstat table is not in every SQLite build).
+ITEM_ROW_BYTES = 40
+VARIANT_ROW_BYTES = 55
+
+
+def raw_file(data_dir: Path, region: str, house_id: int, taken_at: int) -> Path:
+    """Where storage.save_snapshot wrote the raw data of a download."""
+    when = datetime.fromtimestamp(taken_at, timezone.utc)
+    return (data_dir / "snapshots" / region / when.strftime("%Y-%m-%d")
+            / f"{when.strftime('%H%M')}_house_{house_id}.json.gz")
+
+
+def _row_bytes(conn, table: str, rows: int, fallback: int) -> float:
+    if rows <= 0:
+        return fallback
+    try:
+        size = conn.execute("SELECT SUM(pgsize) FROM dbstat WHERE name = ?", (table,)).fetchone()[0]
+    except sqlite3.OperationalError:
+        return fallback
+    return size / rows if size else fallback
+
+
+def list_downloads(conn, data_dir: Path | None = None) -> list[dict]:
+    """Every stored download (one scan of one house), newest first.
+
+    size_db is an estimate of the space its rows take in history.db; size_raw
+    is the size of its raw .json.gz file (0 when it was already deleted).
+    """
+    rows = conn.execute(
+        "SELECT s.id, s.region, s.house_id, COALESCE(h.name, '') AS house,"
+        " COALESCE(h.faction, '') AS faction, s.taken_at, s.auctions, s.items,"
+        " s.total_value, s.new_auctions, s.ended_auctions, s.download_seconds"
+        " FROM snapshots s LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id"
+        " ORDER BY s.taken_at DESC, s.region, s.house_id").fetchall()
+    cols = ("id", "region", "house_id", "house", "faction", "taken_at", "auctions", "items",
+            "total_value", "new_auctions", "ended_auctions", "download_seconds")
+    variants = dict(conn.execute(
+        "SELECT snapshot_id, COUNT(*) FROM variant_snapshots GROUP BY snapshot_id").fetchall())
+    item_rows = sum(r[7] or 0 for r in rows)
+    item_bytes = _row_bytes(conn, "item_snapshots", item_rows, ITEM_ROW_BYTES)
+    variant_bytes = _row_bytes(conn, "variant_snapshots", sum(variants.values()),
+                               VARIANT_ROW_BYTES)
+    out = []
+    for r in rows:
+        d = dict(zip(cols, r))
+        d["variants"] = variants.get(d["id"], 0)
+        d["size_db"] = int((d["items"] or 0) * item_bytes + d["variants"] * variant_bytes)
+        d["size_raw"] = 0
+        if data_dir is not None:
+            try:
+                d["size_raw"] = raw_file(data_dir, d["region"], d["house_id"],
+                                         d["taken_at"]).stat().st_size
+            except OSError:
+                pass
+        out.append(d)
+    return out
+
+
+def delete_raw_files(data_dir: Path, scans: list[tuple[str, int, int]]) -> int:
+    """Delete the raw files of (region, house_id, taken_at) downloads; returns
+    how many were deleted."""
+    deleted = 0
+    for region, house_id, taken_at in scans:
+        try:
+            raw_file(data_dir, region, house_id, taken_at).unlink()
+            deleted += 1
+        except OSError:
+            pass
+    return deleted
 
 
 # Tables emptied by "Clear database". Item names and API request counts are
