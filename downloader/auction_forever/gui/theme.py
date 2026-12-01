@@ -81,6 +81,8 @@ QWidget {{ font-size: 10pt; }}
 #Sidebar QListWidget::item {{ padding: 9px 14px; border-radius: 6px; margin: 1px 8px; }}
 #Sidebar QListWidget::item:selected {{ background: {sidebar_sel}; color: {accent}; }}
 #Sidebar QListWidget::item:hover:!selected {{ background: {sidebar_sel}; }}
+#Sidebar QListWidget::item:disabled {{ color: {sidebar_text}; font-size: 8pt; font-weight: 600;
+    padding: 12px 14px 2px; background: transparent; }}
 #AppTitle {{ color: {accent}; font-size: 14pt; font-weight: 600; padding: 14px 16px 10px; }}
 #SidebarFoot {{ color: {sidebar_text}; padding: 8px 16px; font-size: 9pt; }}
 #ContextBar {{ background: {base}; border-bottom: 1px solid {border}; }}

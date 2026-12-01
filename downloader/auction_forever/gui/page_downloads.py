@@ -23,9 +23,9 @@ def clock(ts: float | None) -> str:
 
 class DownloadsPage(Page):
     key = "downloads"
-    title = "Downloads"
+    title = "Download status"
     subtitle = ("The download running now, or the last one, house by house. To see the"
-                " stored downloads and their auctions, open Auctions.")
+                " stored downloads and their auctions, open Auction browser.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)

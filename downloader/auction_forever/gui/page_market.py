@@ -73,7 +73,7 @@ class MarketPage(Page):
 
     def _menu(self, row):
         return [("Open item sheet", lambda r: self.shared.open_item(r["item_id"], r["suffix"])),
-                ("Posting assistant", lambda r: self.shared.open_item(
+                ("Sell (posting assistant)", lambda r: self.shared.open_item(
                     r["item_id"], r["suffix"], "assistant")),
                 ("Follow (watchlist)", lambda r: (self.shared.store.add(r["item_id"],
                                                                          r["suffix"]),

@@ -428,7 +428,7 @@ class BookDialog(QDialog):
 
 class AuctionsPage(Page):
     key = "auctions"
-    title = "Auctions"
+    title = "Auction browser"
     subtitle = ("Pick a download, then the auctions in it. New = first seen in that download,"
                 " Disappeared = gone in it, with the estimated result.")
 
@@ -440,7 +440,7 @@ class AuctionsPage(Page):
         bar = QHBoxLayout()
         # Downloads are shown per auction house (every realm house of a server
         # type and faction added up, per hour); single realm houses are only
-        # shown in Tools > Database management.
+        # shown in Maintenance > Database management.
         self.view = QComboBox()
         self.view.addItem("By auction house", "faction")
         self.view.currentIndexChanged.connect(self._view_changed)

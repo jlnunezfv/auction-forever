@@ -130,9 +130,11 @@ class ItemPage(Page):
         self.add(self.tabs, 1)
         self.analysis = AnalysisTab(self)
         self.tabs.addTab(self.analysis, "Analysis")
-        self.tabs.addTab(self._chart_tab(), "Chart")
+        self.tabs.addTab(self._assistant_tab(), "Sell")
+        self.tabs.setTabToolTip(1, "Posting assistant: the price to post at for the units"
+                                   " and time you choose")
         self.tabs.addTab(self._book_tab(), "Order book")
-        self.tabs.addTab(self._assistant_tab(), "Posting assistant")
+        self.tabs.addTab(self._chart_tab(), "Price chart")
         self.tabs.addTab(self._compare_tab(), "Compare auction houses")
         self.tabs.addTab(self._stats_tab(), "All statistics")
         self.tabs.currentChanged.connect(lambda _i: self._fill_tab())
@@ -263,7 +265,7 @@ class ItemPage(Page):
         self.modifier.setVisible(bool(suffixes))
         self.modifier.blockSignals(False)
         self.suffix = self.modifier.currentData()
-        tabs = {"analysis": 0, "chart": 1, "book": 2, "assistant": 3, "compare": 4, "stats": 5}
+        tabs = {"analysis": 0, "assistant": 1, "book": 2, "chart": 3, "compare": 4, "stats": 5}
         if tab in tabs:
             # filled by refresh() below, once the data of the new item is read
             self.tabs.blockSignals(True)
@@ -385,7 +387,7 @@ class ItemPage(Page):
         if i in getattr(self, "_loaded", set()):
             return
         self._loaded.add(i)
-        [self._fill_analysis, self._fill_chart, self._fill_book, self._fill_assistant,
+        [self._fill_analysis, self._fill_assistant, self._fill_book, self._fill_chart,
          self._fill_compare, self._fill_stats][i]()
 
     # -- analysis -----------------------------------------------------------
@@ -550,6 +552,6 @@ class ItemPage(Page):
             self._fill_head()
 
     def main_table(self):
-        return {2: self.book_table, 3: self.assist_table, 4: self.compare_table,
+        return {1: self.assist_table, 2: self.book_table, 4: self.compare_table,
                 5: self.stats_table}.get(self.tabs.currentIndex())
 

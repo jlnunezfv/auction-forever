@@ -76,8 +76,10 @@ progress bar in the status bar shows how far it got.
 
 ![Home](docs/home.png)
 
-One window with a **sidebar** on the left (Home, Market, Opportunities,
-Watchlist, Auctions, In-game scans, Downloads, Tools, Settings, Log) and a **bar at the top**
+One window with a **sidebar** on the left, in four sections: **Sell** (Home,
+My auctions, Watchlist), **Buy and market** (Market, Opportunities), **Data**
+(Auction browser, In-game scans, Download status) and **App** (Maintenance,
+Settings, Log), and a **bar at the top**
 that every page follows:
 
 - **Auction house:** which auction house the pages show: the **Alliance,
@@ -86,7 +88,7 @@ that every page follows:
   faction trades in the same auction house, so the app adds up all the realm
   houses the API lists for it and analyses them as one. Only auction houses
   with data are offered. The choice is remembered. The separate realm houses
-  only appear in Tools → Database management (and the Downloads page), for
+  only appear in Maintenance → Database management (and Download status), for
   administration.
 - **Search:** type part of an item name (Blizzard's or Wowhead's) or an item
   ID and pick the item to open its sheet (Ctrl+F).
@@ -110,7 +112,7 @@ and forth. If a task must wait for a download to finish, it says so. Hover
 it to see every task running, click it to open the **Log**. Tasks that end in
 less than a second do not show up.
 
-The **Log** page (last in the sidebar, Ctrl+0) lists what the app is doing:
+The **Log** page (last in the sidebar) lists what the app is doing:
 when each task starts and ends, and while a long task runs one line every 5
 seconds with what it is doing, how far it got and for how long (for example
 "Preparing the database: selling statistics: PvE Horde auction house:
@@ -198,7 +200,8 @@ other name, Blizzard's or Wowhead's), the **modifier** (all modifiers
 together or one of them), **Follow** (adds it to the watchlist), **Alert...**
 and **Open on Wowhead**, and cards with the max price, min price, lowest
 price now (green when well below usual), sales per hour, chance to sell in
-8 hours and the trend. The tabs:
+8 hours and the trend. The tabs, in this order: Analysis, Sell, Order book, Price chart,
+Compare auction houses and All statistics:
 
 - **Analysis** (opens first): the full picture of the item in **one auction
   house** (server type and faction, the market a player really buys in). It
@@ -253,7 +256,7 @@ price now (green when well below usual), sales per hour, chance to sell in
   never above P90 of the sales. Thin auction houses lean on the whole
   region. Where the daily check finds that the 80 % prices sold in
   time less than 75 % of the time, that auction house aims at 85 % instead.
-- **Chart:** lowest and median listed price (lines) and the units sold
+- **Price chart:** lowest and median listed price (lines) and the units sold
   (bars), for the last 24 hours, 7, 30 or 90 days (daily values beyond 7
   days). Hover to read the values.
 
@@ -268,7 +271,7 @@ price now (green when well below usual), sales per hour, chance to sell in
   row).
 
   ![Order book](docs/item-book.png)
-- **Posting assistant:** type how many units you want to sell and within how
+- **Sell** (posting assistant): type how many units you want to sell and within how
   long (1, 2, 8, 24 or 48 hours). Buyers take the cheapest units first, so
   your stack is bought once every cheaper unit has been bought, then yours;
   with the item's sales per hour the assistant picks the **highest price**
@@ -342,7 +345,7 @@ mailbox. **Analyse again** reads them again (a task with progress).
   cancelled, share sold, units, average price and net gold. Items that sold
   less than half the time are orange: post them lower or less often.
 
-### Auctions
+### Auction browser
 
 ![Auctions](docs/auctions.png)
 
@@ -466,9 +469,9 @@ sheet; right-click for the order book or the details of the API auction.
 listed, sold, expired).
 
 The seller also shows up in the **Seller** column of the item sheet's order
-book and in the auction details of the Auctions page ("Seen in the game").
+book and in the auction details of the Auction browser ("Seen in the game").
 
-### Downloads
+### Download status
 
 ![Downloads](docs/downloads.png)
 
@@ -482,7 +485,7 @@ if it failed. Houses being downloaded are orange, finished ones green, failed
 ones red. Below: the auction houses the API listed (new or vanished houses
 are reported) and how many item names are loaded.
 
-### Tools
+### Maintenance
 
 - **Get all Wowhead names: Start / Stop** asks Wowhead for the names of all
   items in the background, one item every 15 seconds by default (about 240
@@ -591,7 +594,7 @@ see [In-game scans](#in-game-scans).
 | Keys | Does |
 | --- | --- |
 | Ctrl+F | search an item |
-| Ctrl+1 ... Ctrl+0 | go to a page of the sidebar (Ctrl+0: Log) |
+| Ctrl+1 ... Ctrl+0 | go to the first ten pages of the sidebar, in order |
 | Alt+Left | back (from an item sheet) |
 | F5 | read the data again |
 | Ctrl+D | download now |

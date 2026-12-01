@@ -35,8 +35,10 @@ class HomePage(Page):
         self.notice = label(wrap=True, name="Notice")
         self.add(self.notice)
         self.cards = {
-            "data": Card("Latest data", "Time of the newest auction house data downloaded"),
-            "next": Card("Next download", "Downloads run every few minutes (Settings)"),
+            "data": Card("Latest data", "Time of the newest auction house data downloaded and"
+                         " of the next download (Ctrl+D downloads now)"),
+            "mine": Card("My auctions", "Your auctions listed now and how many need attention"
+                         " (repost lower, priced low). Click to open My auctions."),
             "auctions": Card("Auctions listed", "Latest scan of every auction house"),
             "value": Card("Money on the auction house", "Unit price x units of every auction"),
             "sold": Card("Sold today (estimated)", "Units bought since midnight in the chosen"
@@ -44,6 +46,9 @@ class HomePage(Page):
             "ingame": Card("Latest in-game scan", "Newest scan of the in-game addon and how much"
                            " of it matched the API. Click to open In-game scans."),
         }
+        self.cards["mine"].setCursor(Qt.PointingHandCursor)
+        self.cards["mine"].mousePressEvent = lambda _e: shared.go("myauctions")
+        shared.my_auctions_changed.connect(self._fill_mine)
         self.cards["ingame"].setCursor(Qt.PointingHandCursor)
         self.cards["ingame"].mousePressEvent = lambda _e: shared.go("ingame")
         self.add(card_row(list(self.cards.values())))
@@ -89,6 +94,17 @@ class HomePage(Page):
         self.add(holder, 1)
         shared.alerts_changed.connect(self._fill_alerts)
 
+    def _fill_mine(self) -> None:
+        s = self.shared.my_summary
+        if s is None:
+            self.cards["mine"].set("Open", "to analyse your auctions")
+            return
+        attention = s.get("attention", 0)
+        self.cards["mine"].set(
+            f"{s.get('listed', 0):,} listed",
+            f"{attention} need attention" if attention else "all fine",
+            "red" if s.get("repost") else ("orange" if attention else "green"))
+
     @staticmethod
     def _named(rows: list[dict]) -> list[dict]:
         for r in rows:
@@ -121,17 +137,15 @@ class HomePage(Page):
         usage = d["usage"]
         if data_time:
             ago = fmt.duration(max(0, time.time() - data_time))
-            self.cards["data"].set(fmt.time_text(data_time)[-5:], f"{ago} ago,"
-                                   f" {fmt.time_text(data_time)[:10]}")
+            data_sub = f"{ago} ago, {fmt.time_text(data_time)[:10]}"
         else:
-            self.cards["data"].set("–", "no download yet")
+            data_sub = "no download yet"
         interval = self.shared.actions.get("interval", lambda: 15)()
-        if usage.last_run_at:
-            nxt = usage.last_run_at + interval * 60
-            self.cards["next"].set(fmt.time_text(nxt)[-5:],
-                                   f"every {interval} min  ·  Ctrl+D downloads now")
-        else:
-            self.cards["next"].set("soon", f"every {interval} min")
+        nxt = (fmt.time_text(usage.last_run_at + interval * 60)[-5:] if usage.last_run_at
+               else "soon")
+        self.cards["data"].set(fmt.time_text(data_time)[-5:] if data_time else "–",
+                               f"{data_sub}  ·  next download {nxt}")
+        self._fill_mine()
         self.cards["auctions"].set(fmt.num(auctions), "every auction house")
         self.cards["value"].set(fmt.format_money(value).split(" ")[0] if value else "–",
                                 fmt.format_money(value))

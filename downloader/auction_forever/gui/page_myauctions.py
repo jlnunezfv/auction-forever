@@ -132,6 +132,11 @@ class MyAuctionsPage(Page):
     def _show(self, result) -> None:
         self.result = result
         s = result.summary
+        self.shared.my_summary = s
+        if self.shared.window is not None:
+            self.shared.window.my_attention = s.get("attention", 0)
+            self.shared.window._update_badges()
+        self.shared.my_auctions_changed.emit()
         c = self.cards
         c["listed"].set(fmt.num(s.get("listed", 0)),
                         f"{format_money(s.get('listed_value'))} listed" if s.get("listed")
@@ -193,7 +198,7 @@ class MyAuctionsPage(Page):
 
     def _menu(self, _row):
         return [("Open item sheet", self._open),
-                ("Posting assistant", lambda r: self.shared.open_item(
+                ("Sell (posting assistant)", lambda r: self.shared.open_item(
                     r["item_id"], r.get("suffix") or "", "assistant"))]
 
     def main_table(self):
