@@ -1,9 +1,11 @@
 """Item analysis section of the item sheet (docs/price-analysis.md 12.7).
 
-Top to bottom, for one house (the user's by default, see Settings): the
+Top to bottom, for one auction house (every house of a server type and
+faction added up, markets.py; the one of the top bar by default): the
 verdict with the prices for 2, 8 and 24 hours at 80 % and a live chance for
 your own price; price; demand; competition; time patterns; the same item in
-every house; data quality and your own results from the mailbox.
+the other auction houses; data quality and your own results from the
+mailbox.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, Q
                                QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
-from .. import fmt, sellmodel as sm
+from .. import fmt, markets, sellmodel as sm
 from .theme import colors
 from .widgets import Card, Chart, Col, DataTable, card_row, label
 
@@ -56,12 +58,13 @@ class AnalysisTab(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         bar = QHBoxLayout()
         bar.addWidget(label("Auction house"))
-        self.house = QComboBox()
-        self.house.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-        self.house.setToolTip("Every downloaded house is analysed. Your own house (Settings)"
-                              " is the one shown first.")
-        self.house.activated.connect(lambda _i: self.page._fill_analysis(keep_house=True))
-        bar.addWidget(self.house)
+        self.market = QComboBox()
+        self.market.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.market.setToolTip("Every auction house is analysed: Alliance, Horde and Neutral"
+                               " of each server type, all their realms added up. The one"
+                               " chosen in the top bar is shown first.")
+        self.market.activated.connect(lambda _i: self.page._fill_analysis(keep_market=True))
+        bar.addWidget(self.market)
         self.note = label(muted=True)
         bar.addWidget(self.note, 1)
         outer.addLayout(bar)
@@ -112,7 +115,7 @@ class AnalysisTab(QWidget):
         # 2. Price
         add(_title("2. Price"))
         self.price_cards = {
-            "now": Card("Lowest now", "Lowest unit price listed now in this house"),
+            "now": Card("Lowest now", "Lowest unit price listed now in this auction house"),
             "band": Card("Sales P25 – P90", "Range of the prices buyers paid (genuine sales)"),
             "vol": Card("Daily swing", "Median of (highest - lowest) / centre of the lowest"
                         " price within a day"),
@@ -174,10 +177,10 @@ class AnalysisTab(QWidget):
         self.heat.setMaximumHeight(9 * 22 + 40)
         add(self.heat)
 
-        # 6. Other houses
-        add(_title("6. Other houses"))
-        self.houses = _fixed(DataTable("analysis_houses", [
-            Col("name", "Auction house", width=180), Col("faction", "Faction"),
+        # 6. Other auction houses
+        add(_title("6. Other auction houses"))
+        self.houses = _fixed(DataTable("analysis_markets", [
+            Col("name", "Auction house", width=180),
             Col("min_price_now", "Lowest now", "money", width=120),
             Col("p50", "Median sale", "money", width=120),
             Col("velocity_per_hour", "Sales / hour", "rate"),
@@ -191,7 +194,7 @@ class AnalysisTab(QWidget):
         # 7. Data quality and my results
         add(_title("7. Data quality and my results"))
         self.quality_cards = {
-            "history": Card("History", "Hours of downloads of this house"),
+            "history": Card("History", "Hours of downloads of this auction house"),
             "unknown": Card("Unknown / cancelled", "Share of units whose end is unknown, and"
                             " share of 'sold' that were cancellations"),
             "matched": Card("Seen in the game", "Share of the latest in-game scan matched with"
@@ -218,16 +221,19 @@ class AnalysisTab(QWidget):
         return w
 
     # -- filling ----------------------------------------------------------------
-    def fill_houses(self, houses: list[dict], current: int | None) -> None:
-        self.house.blockSignals(True)
-        self.house.clear()
-        for h in houses:
-            self.house.addItem(f"{h['name']} ({h['faction'] or 'neutral'})", h["house_id"])
-        self.house.setCurrentIndex(max(0, self.house.findData(current)))
-        self.house.blockSignals(False)
+    def fill_markets(self, found: list[dict], current: str) -> None:
+        keys = [m["market"] for m in found]
+        if current not in keys:
+            keys.append(current)
+        self.market.blockSignals(True)
+        self.market.clear()
+        for key in sorted(keys, key=markets.order):
+            self.market.addItem(f"{markets.name(key)} auction house", key)
+        self.market.setCurrentIndex(max(0, self.market.findData(current)))
+        self.market.blockSignals(False)
 
-    def current_house(self) -> int | None:
-        return self.house.currentData()
+    def current_market(self) -> str | None:
+        return self.market.currentData()
 
     def set_result(self, a) -> None:
         self.result = a
@@ -275,7 +281,7 @@ class AnalysisTab(QWidget):
                            "red" if (k.get("trend_7d") or 0) < -0.05 else None))
         self.chart.set_data([("Lowest price", a.prices), ("7-day median", a.trend_line)],
                             ("Units sold", a.sold), 3600,
-                            "No price history in this house yet.", a.markers)
+                            "No price history in this auction house yet.", a.markers)
 
         for h in sm.HORIZONS:
             lo, mid, hi = (k.get(f"demand_{h}h_{q}") for q in ("p10", "p50", "p90"))
@@ -296,13 +302,12 @@ class AnalysisTab(QWidget):
                           if k.get("undercut_minutes") else "", "")
         c["sellers"].set(fmt.num(k.get("active_sellers")),
                          f"top 3 {_pct(k.get('top3_share'))}  ·  HHI {k['hhi']:.2f}"
-                         if k.get("hhi") is not None else "no in-game scan of this house")
+                         if k.get("hhi") is not None else "no in-game scan of this auction house")
         self.book.set_rows(a.book)
 
         self._fill_patterns(a.patterns)
-        self.houses.set_rows([dict(h, faction=(h["faction"] or "neutral").title())
-                              for h in a.houses])
-        self.houses.select(lambda r: r.get("house_id") == a.house_id)
+        self.houses.set_rows([dict(m, name=f"{m['name']} auction house") for m in a.markets])
+        self.houses.select(lambda r: r.get("market") == a.market)
 
         c = self.quality_cards
         c["history"].set(fmt.duration((k.get("history_hours") or 0) * 3600)

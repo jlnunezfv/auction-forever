@@ -1,4 +1,4 @@
-"""The window: sidebar of pages on the left, context bar on top (faction,
+"""The window: sidebar of pages on the left, context bar on top (auction
 house, search, Download now), the page in the middle, status bar below."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QComboBox, QProgressBar, QCompleter, QFrame, QHBo
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                                QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import __version__, fmt
+from .. import __version__, fmt, markets
 from .core import Shared
 from .page_auctions import AuctionsPage
 from .page_downloads import DownloadsPage
@@ -25,9 +25,6 @@ from .page_tools import SHORTCUTS, SettingsPage, ToolsPage
 SIDEBAR = (("home", "⌂   Home"), ("market", "▦   Market"), ("opportunities", "★   Opportunities"),
            ("watchlist", "◉   Watchlist"), ("auctions", "☰   Auctions"),
            ("ingame", "⌖   In-game scans"), ("downloads", "⇩   Downloads"), ("tools", "⚒   Tools"), ("settings", "⚙   Settings"))
-FACTION_CHOICES = (("all", "All factions"), ("alliance", "Alliance"), ("horde", "Horde"),
-                   ("neutral", "Neutral"))
-
 
 class MainWindow(QMainWindow):
     def __init__(self, shared: Shared):
@@ -105,17 +102,12 @@ class MainWindow(QMainWindow):
         bar = QFrame(objectName="ContextBar")
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(16, 8, 16, 8)
-        self.faction = QComboBox()
-        for key, text in FACTION_CHOICES:
-            self.faction.addItem(text, key)
-        self.faction.setToolTip("Faction the pages show")
-        self.house = QComboBox()
-        self.house.setToolTip("One auction house of the faction, or all of them")
-        self.house.setMinimumWidth(190)
-        self.faction.currentIndexChanged.connect(self._faction_picked)
-        self.house.currentIndexChanged.connect(self._house_picked)
-        layout.addWidget(self.faction)
-        layout.addWidget(self.house)
+        self.market = QComboBox()
+        self.market.setToolTip("The auction house the pages show: every auction house of a"
+                               " server type and faction added up (all PvE Horde realms...)")
+        self.market.setMinimumWidth(190)
+        self.market.currentIndexChanged.connect(self._market_picked)
+        layout.addWidget(self.market)
         layout.addSpacing(12)
         self.search = QLineEdit(placeholderText="Search an item by name or ID   (Ctrl+F)")
         self.search.setClearButtonEnabled(True)
@@ -190,30 +182,22 @@ class MainWindow(QMainWindow):
 
     # -- context ------------------------------------------------------------
     def _fill_context(self) -> None:
+        """The auction houses with data: Alliance, Horde and Neutral of each
+        server type downloaded."""
         ctx = self.shared.ctx
-        self.faction.blockSignals(True)
-        self.faction.setCurrentIndex(max(0, self.faction.findData(ctx.faction)))
-        self.faction.blockSignals(False)
-        self._fill_houses()
+        found = self.shared.data.markets()
+        keys = [m["market"] for m in found]
+        if ctx.market not in keys:
+            keys.append(ctx.market)
+        self.market.blockSignals(True)
+        self.market.clear()
+        for key in sorted(keys, key=markets.order):
+            self.market.addItem(f"{markets.name(key)} auction house", key)
+        self.market.setCurrentIndex(max(0, self.market.findData(ctx.market)))
+        self.market.blockSignals(False)
 
-    def _fill_houses(self) -> None:
-        ctx = self.shared.ctx
-        self.house.blockSignals(True)
-        self.house.clear()
-        self.house.addItem("All houses", 0)
-        for h in self.shared.data.houses():
-            if ctx.faction == "all" or h["faction"] == ctx.faction:
-                self.house.addItem(h["name"], h["house_id"])
-        index = self.house.findData(ctx.house_id)
-        self.house.setCurrentIndex(max(0, index))
-        self.house.blockSignals(False)
-
-    def _faction_picked(self) -> None:
-        self.shared.set_context(self.faction.currentData(), 0)
-        self._fill_houses()
-
-    def _house_picked(self) -> None:
-        self.shared.set_context(self.faction.currentData(), self.house.currentData() or 0)
+    def _market_picked(self) -> None:
+        self.shared.set_context(self.market.currentData())
 
     def _context_changed(self) -> None:
         self.dirty = set(self.pages)
@@ -328,6 +312,7 @@ class MainWindow(QMainWindow):
     def data_changed(self) -> None:
         """New data: refresh the page shown now, the others when shown."""
         self.dirty = set(self.pages)
+        self._fill_context()  # a new server type may have been downloaded
         self.refresh_current()
         self.refresh_status()
 
@@ -343,7 +328,6 @@ class MainWindow(QMainWindow):
             self.dirty.add("ingame")
 
     def refresh_all(self) -> None:
-        self._fill_houses()
         self.data_changed()
 
     def export_current(self) -> None:

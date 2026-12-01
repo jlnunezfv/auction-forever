@@ -1,5 +1,5 @@
 """What every page shares: the data, the preferences, the context
-(faction / house) and the actions of the app (download, settings...)."""
+(the auction house shown) and the actions of the app (download, settings...)."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ class Task:
 
 
 class Shared(QObject):
-    context_changed = Signal()   # faction or house changed
+    context_changed = Signal()   # the auction house shown changed
     data_changed = Signal()      # a download saved new data, names were found...
     status = Signal(str)         # text for the status bar
     alerts_changed = Signal()
@@ -54,7 +54,7 @@ class Shared(QObject):
         self.prefs = prefs
         self.actions = actions or {}
         self.data.name_source = prefs["names"]
-        self.ctx = Context(prefs["faction"], int(prefs["house"] or 0))
+        self.ctx = Context(prefs["market"] or self.data.home_market(prefs["home_market"]))
         self.store = WatchlistStore(self.data.db_path)
         self.alerts: list[Alert] = []
         self.wowhead_seconds: float = 15
@@ -151,21 +151,16 @@ class Shared(QObject):
             fn(*args)
 
     # -- context -----------------------------------------------------------
-    def set_context(self, faction: str, house_id: int = 0) -> None:
-        if (faction, house_id) == (self.ctx.faction, self.ctx.house_id):
+    def set_context(self, market: str) -> None:
+        """Show another market (auction house of a server type and faction)."""
+        if not market or market == self.ctx.market:
             return
-        self.ctx = Context(faction, house_id)
-        self.prefs["faction"] = faction
-        self.prefs["house"] = house_id
+        self.ctx = Context(market)
+        self.prefs["market"] = market
         self.context_changed.emit()
 
     def context_text(self) -> str:
-        if self.ctx.house_id:
-            house = next((h for h in self.data.houses() if h["house_id"] == self.ctx.house_id),
-                         None)
-            return house["name"] if house else f"House {self.ctx.house_id}"
-        return {"all": "all factions"}.get(self.ctx.faction,
-                                           f"all {self.ctx.faction} houses")
+        return self.ctx.name + " auction house"
 
     def set_names(self, source: str) -> None:
         if source == self.data.name_source:

@@ -65,7 +65,7 @@ def test_kpis_from_a_simple_market(tmp_path):
     assert db.compute_kpis("eu") > 0
     assert not db.needs_kpis()
     conn = sqlite3.connect(tmp_path / "history.db")
-    k = kpi(conn, "house:110")
+    k = kpi(conn, "pve_alliance")
     # Genuine sales were all at 100c; the 500c "sales" were re-posts.
     assert (k["p25"], k["p50"], k["p90"]) == (100, 100, 100)
     assert k["cancel_share"] > 0.2 and k["cancelled_units"] == 3 * 39
@@ -80,17 +80,17 @@ def test_kpis_from_a_simple_market(tmp_path):
     assert k["median_hours_to_sell"] == 1
     assert k["days_of_supply"] is not None and k["days_of_supply"] < 1
     assert k["trend_3d_vs_14d"] == 0
-    # Factions pool their houses; "all" is the region; usual lowest price
-    # comes from the faction history.
-    f = kpi(conn, "alliance")
+    # Markets (server type + faction) pool their houses; "all" is the region;
+    # usual lowest price comes from the market history.
+    f = kpi(conn, "pve_alliance")
     assert f["p50"] == 100 and f["normal_min_price"] == 100 and f["price_vs_normal"] == 0
-    assert kpi(conn, "horde")["ended_auctions"] == k["ended_auctions"]
+    assert kpi(conn, "pve_horde")["ended_auctions"] == k["ended_auctions"]
     assert kpi(conn, "all")["ended_auctions"] == 2 * k["ended_auctions"]
     conn.close()
     stats = kpis.load_core(db.conn, "eu")
-    assert set(stats) == {"alliance", "horde", "all"}  # houses are not exported
-    assert stats["alliance"][(ORE, "")]["max"] == 100
-    assert stats["alliance"][(ORE, "")]["grade"] == "B"
+    assert set(stats) == {"pve_alliance", "pve_horde", "all"}  # houses are not exported
+    assert stats["pve_alliance"][(ORE, "")]["max"] == 100
+    assert stats["pve_alliance"][(ORE, "")]["grade"] == "B"
     db.close()
     # The re-posts show as such, with the reasoning.
     r = results(tmp_path / "history.db")
@@ -107,7 +107,7 @@ def test_undercut_listing_marks_cancellation(tmp_path):
     db.record("eu", ALLIANCE, [com(1, 5, 100)], T0 + timedelta(hours=1))
     db.compute_kpis("eu")
     conn = sqlite3.connect(tmp_path / "history.db")
-    k = kpi(conn, "house:110")
+    k = kpi(conn, "pve_alliance")
     assert k["cancel_share"] == 1.0
     assert k["p50"] is None and k["max_price"] is None
     assert k["grade"] == "C"
@@ -123,7 +123,7 @@ def test_suffix_is_part_of_the_market(tmp_path):
     db.record("eu", ALLIANCE, [], T0 + timedelta(hours=1))
     db.compute_kpis("eu")
     conn = sqlite3.connect(tmp_path / "history.db")
-    suffixed = conn.execute("SELECT suffix, p50 FROM item_kpis WHERE scope='house:110'"
+    suffixed = conn.execute("SELECT suffix, p50 FROM item_kpis WHERE scope='pve_alliance'"
                             " AND item_id=? ORDER BY suffix", (CLOAK,)).fetchall()
     assert suffixed[0] == ("", 900)
     assert suffixed[1][0] != "" and suffixed[1][1] == 5000
@@ -139,7 +139,7 @@ def test_long_gap_is_left_out(tmp_path):
     db.record("eu", ALLIANCE, [com(2, 5, 100)], T0 + timedelta(hours=5))  # PC was off
     db.compute_kpis("eu")
     conn = sqlite3.connect(tmp_path / "history.db")
-    k = kpi(conn, "house:110")
+    k = kpi(conn, "pve_alliance")
     assert k["ended_auctions"] == 0 and k["sold_units"] == 0
     conn.close()
     db.close()
@@ -157,7 +157,7 @@ def test_queue_limits_max_price(tmp_path):
         db.record("eu", ALLIANCE, listed, T0 + timedelta(hours=h))
     db.compute_kpis("eu")
     conn = sqlite3.connect(tmp_path / "history.db")
-    k = kpi(conn, "house:110")
+    k = kpi(conn, "pve_alliance")
     assert k["p90"] >= 180
     assert k["queue_max"] == 109   # demand (~12 units in 8 h) cannot clear 1000 units
     assert k["max_price"] == 109

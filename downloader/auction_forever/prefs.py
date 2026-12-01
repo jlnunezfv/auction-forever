@@ -14,14 +14,14 @@ log = logging.getLogger(__name__)
 DEFAULTS = {
     "theme": "system",          # system / light / dark
     "names": "blizzard",        # blizzard / wowhead
-    "faction": "alliance",      # context: all / alliance / horde / neutral
-    "house": 0,                 # context: 0 = every house of the faction
+    "market": "",               # context: auction house shown, e.g. pve_horde (markets.py);
+                                # "" = My auction house (home_market)
     "page": "home",
     "ingame_seen": 0,           # start time of the newest in-game scan already seen
     "show_downloads": "latest",  # latest / last / all
     "last_downloads": 3,
     "chart_days": 7,
-    "home_house": 0,            # house the item analysis opens on (0 = of the latest in-game scan)
+    "home_market": "",          # My auction house ("" = of the latest in-game scan, else PvE Horde)
     "assistant_hours": 8,
     "opportunity_discount": 0.2,
     "hidden_columns": {},       # table key -> [column keys]

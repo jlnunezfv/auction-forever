@@ -14,25 +14,30 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from . import kpis
+from . import markets
 from .dashboard_data import DashboardData
 
-FACTIONS = ("alliance", "horde", "neutral")
+FACTIONS = markets.FACTIONS
 
 
 @dataclass
 class Context:
-    """What the window looks at: a faction ("all" = the region) and
-    optionally one house of it (0 = every house of the faction)."""
-    faction: str = "alliance"
-    house_id: int = 0
+    """What the window looks at: one market, every auction house of a server
+    type and faction together (markets.py), e.g. 'pve_horde'."""
+    market: str = markets.DEFAULT_MARKET
 
     @property
     def scope(self) -> str:
         """item_kpis scope of this context."""
-        if self.house_id:
-            return kpis.house_scope(self.house_id)
-        return self.faction if self.faction in FACTIONS else "all"
+        return self.market
+
+    @property
+    def faction(self) -> str:
+        return markets.faction_of(self.market)
+
+    @property
+    def name(self) -> str:
+        return markets.name(self.market)
 
 
 @dataclass
@@ -68,26 +73,40 @@ class MarketData(DashboardData):
 
     # -- context ----------------------------------------------------------
     def houses(self) -> list[dict]:
-        """Houses of the region: house_id, name, faction."""
-        return self._query("SELECT house_id, COALESCE(name, 'House ' || house_id) AS name,"
-                           " COALESCE(faction, '') AS faction FROM houses WHERE region = ?"
-                           " ORDER BY CASE faction WHEN 'alliance' THEN 0 WHEN 'horde' THEN 1"
-                           " ELSE 2 END, name", (self.region,))
+        """Houses of the region (for managing the data only): house_id, name,
+        faction, server_type, market."""
+        return self._query(
+            "SELECT h.house_id, COALESCE(h.name, 'House ' || h.house_id) AS name,"
+            " COALESCE(h.faction, '') AS faction, COALESCE(h.server_type, 'pve') AS server_type,"
+            f" {markets.MARKET_SQL} AS market FROM houses h WHERE h.region = ?"
+            " ORDER BY CASE h.faction WHEN 'alliance' THEN 0 WHEN 'horde' THEN 1"
+            " ELSE 2 END, name", (self.region,))
 
-    def home_house(self, preferred: int = 0) -> int | None:
-        """The house the item analysis opens on: the one chosen in Settings,
-        else the house of the latest in-game scan, else the first Horde one."""
-        houses = self.houses()
-        ids = [h["house_id"] for h in houses]
-        if preferred in ids:
+    def markets(self) -> list[dict]:
+        """The markets of the region with data: market, name, houses."""
+        rows = self._query(
+            f"SELECT {markets.MARKET_SQL} AS market, COUNT(*) AS houses FROM houses h"
+            " WHERE h.region = ? AND EXISTS (SELECT 1 FROM snapshots s WHERE s.region = h.region"
+            " AND s.house_id = h.house_id) GROUP BY 1", (self.region,))
+        for r in rows:
+            r["name"] = markets.name(r["market"])
+        return sorted(rows, key=lambda r: markets.order(r["market"]))
+
+    def home_market(self, preferred: str = "") -> str:
+        """The market the window opens on: the one chosen in Settings, else
+        the market of the latest in-game scan, else PvE Horde, else the first."""
+        keys = [m["market"] for m in self.markets()]
+        if preferred in keys:
             return preferred
-        rows = self._query("SELECT api_house_id AS h FROM addon_scans WHERE region = ?"
-                           " AND api_house_id IS NOT NULL ORDER BY started_at DESC LIMIT 1",
-                           (self.region,))
-        if rows and rows[0]["h"] in ids:
-            return rows[0]["h"]
-        horde = [h["house_id"] for h in houses if h["faction"] == "horde"]
-        return (horde or ids or [None])[0]
+        rows = self._query(
+            f"SELECT {markets.MARKET_SQL} AS m FROM addon_scans s JOIN houses h"
+            " ON h.region = s.region AND h.house_id = s.api_house_id WHERE s.region = ?"
+            " ORDER BY s.started_at DESC LIMIT 1", (self.region,))
+        if rows and rows[0]["m"] in keys:
+            return rows[0]["m"]
+        if markets.DEFAULT_MARKET in keys or not keys:
+            return preferred or markets.DEFAULT_MARKET
+        return keys[0]
 
     def events(self) -> list[dict]:
         return self._query("SELECT day, label FROM events ORDER BY day DESC, label")
@@ -105,24 +124,22 @@ class MarketData(DashboardData):
         finally:
             conn.close()
 
-    def item_analysis(self, item_id: int, suffix: str | None, house_id: int):
+    def item_analysis(self, item_id: int, suffix: str | None, market: str):
         """Everything the Item analysis section shows (analysis.item_analysis)."""
         from . import analysis
         conn = self._connect()
         if conn is None:
             return None
         try:
-            return analysis.item_analysis(conn, self.region, item_id, suffix or "", house_id)
+            return analysis.item_analysis(conn, self.region, item_id, suffix or "", market)
         except sqlite3.OperationalError:
             return None
         finally:
             conn.close()
 
     def house_ids(self, ctx: Context) -> list[int]:
-        if ctx.house_id:
-            return [ctx.house_id]
-        return [h["house_id"] for h in self.houses()
-                if ctx.faction == "all" or h["faction"] == ctx.faction]
+        """The houses of the market of the context."""
+        return [h["house_id"] for h in self.houses() if h["market"] == ctx.market]
 
     # -- search -------------------------------------------------------------
     def search_items(self, text: str, limit: int = 30) -> list[dict]:
@@ -179,32 +196,24 @@ class MarketData(DashboardData):
                            (self.region, scope, item_id, suffix))
         return rows[0] if rows else None
 
-    def kpis_by_faction(self, item_id: int, suffix: str = "") -> dict[str, dict]:
-        """Selling statistics of the item for every faction and the region."""
+    def kpis_by_market(self, item_id: int, suffix: str = "") -> dict[str, dict]:
+        """Selling statistics of the item in every market and the region."""
         rows = self._query("SELECT * FROM item_kpis WHERE region = ? AND item_id = ?"
-                           " AND suffix = ? AND scope IN ('alliance', 'horde', 'neutral', 'all')",
-                           (self.region, item_id, suffix))
-        return {r["scope"]: r for r in rows}
+                           " AND suffix = ?", (self.region, item_id, suffix))
+        return {r["scope"]: r for r in rows
+                if r["scope"] == "all" or markets.is_market(r["scope"])}
 
     # -- history (charts) -------------------------------------------------------
     def price_history(self, item_id: int, ctx: Context, since: int,
                       daily: bool = False) -> list[dict]:
-        """Listed prices over time: t (unix), min_price, median_price, quantity.
-        A faction (or the region) uses faction_item_hourly, a house its scans."""
-        if ctx.house_id:
-            sql = ("SELECT s.taken_at - s.taken_at % 3600 AS t, x.min_price, x.median_price,"
-                   " x.quantity FROM item_snapshots x JOIN snapshots s ON s.id = x.snapshot_id"
-                   " WHERE s.region = ? AND s.house_id = ? AND x.item_id = ? AND s.taken_at >= ?")
-            args = (self.region, ctx.house_id, item_id, since)
-        else:
-            factions = FACTIONS if ctx.faction == "all" else (ctx.faction,)
-            marks = ",".join("?" * len(factions))
-            sql = ("SELECT hour AS t, MIN(min_price) AS min_price,"
-                   " CAST(SUM(median_price * quantity) / MAX(SUM(quantity), 1) AS INTEGER)"
-                   " AS median_price, SUM(quantity) AS quantity FROM faction_item_hourly"
-                   f" WHERE region = ? AND faction IN ({marks}) AND item_id = ? AND hour >= ?"
-                   " GROUP BY hour")
-            args = (self.region, *factions, item_id, since)
+        """Listed prices over time: t (unix), min_price, median_price, quantity,
+        from the houses of the market combined hour by hour (faction_item_hourly)."""
+        sql = ("SELECT hour AS t, MIN(min_price) AS min_price,"
+               " CAST(SUM(median_price * quantity) / MAX(SUM(quantity), 1) AS INTEGER)"
+               " AS median_price, SUM(quantity) AS quantity FROM faction_item_hourly"
+               " WHERE region = ? AND faction = ? AND item_id = ? AND hour >= ?"
+               " GROUP BY hour")
+        args = (self.region, ctx.market, item_id, since)
         if daily:
             sql = ("SELECT t - t % 86400 AS t, MIN(min_price) AS min_price,"
                    " CAST(AVG(median_price) AS INTEGER) AS median_price,"
@@ -326,9 +335,9 @@ class MarketData(DashboardData):
 
     # -- home page -----------------------------------------------------------------
     def sales_since(self, since: int) -> list[dict]:
-        """Estimated units bought and their value per faction since `since`."""
+        """Estimated units bought and their value per market since `since`."""
         return self._query(
-            "SELECT COALESCE(h.faction, '') AS faction, SUM(x.sold) AS sold,"
+            f"SELECT {markets.MARKET_SQL} AS market, SUM(x.sold) AS sold,"
             " SUM(x.sold_value) AS sold_value FROM sales_hourly x LEFT JOIN houses h"
             " ON h.region = x.region AND h.house_id = x.house_id"
             " WHERE x.region = ? AND x.hour >= ? GROUP BY 1", (self.region, since))
@@ -375,7 +384,7 @@ class MarketData(DashboardData):
             "SELECT s.scan_id, s.realm, s.house_label, s.character, s.started_at,"
             " s.finished_at, s.status, s.auction_count, s.rows_stored, s.api_house_id,"
             " s.api_taken_at, s.matched, s.ambiguous, s.unmatched, s.note, s.imported_at,"
-            " h.name AS api_house, h.faction,"
+            " h.name AS api_house, h.faction, h.server_type,"
             " CASE WHEN s.rows_stored > 0 THEN 1.0 * s.matched / s.rows_stored END AS match_pct"
             " FROM addon_scans s LEFT JOIN houses h ON h.region = s.region"
             " AND h.house_id = s.api_house_id WHERE s.region = ?"

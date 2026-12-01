@@ -221,7 +221,7 @@ def test_list_and_delete_downloads(tmp_path):
     from auction_forever.scheduler import Scheduler
 
     db = HistoryDB(tmp_path / "history.db")
-    db.conn.execute("INSERT INTO houses VALUES ('eu', 110, 'Alliance Auction House', 'alliance')")
+    db.conn.execute("INSERT INTO houses VALUES ('eu', 110, 'Alliance Auction House', 'alliance', 'pve')")
     db.conn.commit()
     times = [T0, T0 + timedelta(hours=1), T0 + timedelta(hours=2)]
     db.record("eu", HOUSE, [a(1, 2589, 1, buyout=500), a(2, 4306, 2, buyout=900)], times[0])
@@ -284,3 +284,42 @@ def test_deleting_downloads_reports_its_steps(tmp_path):
     sched.run_lock.release()
     t.join(5)
     assert "removing their prices" in steps
+
+
+def test_upgrade_finds_the_server_type_and_combines_by_market(tmp_path):
+    import gzip
+    import json
+
+    from auction_forever.history import raw_file
+
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", HOUSE, [a(1, 2589, 1, buyout=500)], T0)
+    db.record("eu", House(111, "Horde Auction House", "horde", 2),
+              [a(2, 2589, 1, buyout=500)], T0)
+    db.unify_factions()
+    # A database of the version before markets: no server type, factions only.
+    db.conn.execute("UPDATE houses SET server_type = NULL")
+    db.conn.execute("UPDATE faction_hourly SET faction = substr(faction, 5)")
+    db.conn.execute("UPDATE meta SET value = '12' WHERE key = 'schema_version'")
+    db.conn.commit()
+    db.close()
+    path = raw_file(tmp_path, "eu", 110, int(T0.timestamp()))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as fh:
+        json.dump({"downloaded_at": "x", "region": "eu", "house": {
+            "id": 110, "name": "Alliance Auction House", "faction": "alliance",
+            "rulesets": ["pvp"]}, "auctions": [], "commodities": []}, fh)
+
+    db = HistoryDB(tmp_path / "history.db")
+    types = dict(db.conn.execute("SELECT house_id, server_type FROM houses"))
+    assert types == {110: "pvp", 111: "pve"}  # no raw file left: PvE
+    assert db.needs_unify() and db.needs_kpis()
+    db.unify_factions()
+    assert sorted(r[0] for r in db.conn.execute("SELECT faction FROM faction_hourly")) == [
+        "pve_horde", "pvp_alliance"]
+    assert not db.needs_unify()
+    # A house that moves to another server type: everything is combined again.
+    db.record("eu", House(111, "Horde Auction House", "horde", 1, ["rp"]),
+              [a(3, 2589, 1, buyout=400)], T0 + timedelta(hours=1))
+    assert db.needs_unify()
+    db.close()

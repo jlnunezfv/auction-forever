@@ -1,10 +1,10 @@
 """Per item selling statistics (KPIs): section 11 of docs/price-analysis.md.
 
-A market is (region, scope, item_id, suffix). scope is a faction
-('alliance', 'horde', 'neutral': all its houses together, as in "Unify by
-faction", the official key of the document), one house ('house:<id>', for
-the Items window when a single house scan is selected) or 'all' (the whole
-region). suffix is '' for items without a random suffix.
+A market is (region, scope, item_id, suffix). scope is a market key
+(markets.py: every house of one server type and faction together, e.g.
+'pve_horde') or 'all' (the whole region). suffix is '' for items without a
+random suffix. The rollups below stay per house; houses are only added up
+into their market when the statistics are derived.
 
 Computed after every download that saved new data and stored in item_kpis.
 The work is split so that it stays fast with weeks of real data:
@@ -28,6 +28,7 @@ import time
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
+from . import markets as markets_mod
 from . import sellmodel
 
 log = logging.getLogger(__name__)
@@ -88,8 +89,11 @@ CORE_EXPORT = (("max", "max_price"), ("floor", "floor_price"), ("p8", "sell_prob
                ("min", "min_price_now"), ("vsn", "price_vs_normal"))
 
 
-def house_scope(house_id: int) -> str:
-    return f"house:{house_id}"
+def market_of_house(conn: sqlite3.Connection, region: str, house_id: int) -> str:
+    """The market key (markets.py) of a house: its item_kpis scope."""
+    row = conn.execute(f"SELECT {markets_mod.MARKET_SQL} FROM houses h WHERE h.region = ?"
+                       " AND h.house_id = ?", (region, house_id)).fetchone()
+    return row[0] if row else markets_mod.key(None, None)
 
 
 # ---------------------------------------------------------------- helpers
@@ -188,6 +192,8 @@ class Market:
 
     def merge(self, o: "Market") -> None:
         self.window_hours = max(self.window_hours, o.window_hours)
+        self.history_hours = max(self.history_hours, o.history_hours)
+        self.t_end = max(self.t_end, o.t_end)
         for key, acc in o.items.items():
             self.acc(key).merge(acc)
 
@@ -280,15 +286,15 @@ CREATE TABLE IF NOT EXISTS kpi_price_daily (
     lo INTEGER NOT NULL, hi INTEGER NOT NULL, sum_log REAL NOT NULL, n INTEGER NOT NULL,
     PRIMARY KEY (region, house_id, item_id, suffix, day)
 ) WITHOUT ROWID;
--- 12.3: how often the 80 % prices really sold in time, per house and horizon.
+-- 12.3: how often the 80 % prices really sold in time, per market and horizon.
 CREATE TABLE IF NOT EXISTS kpi_calibration (
-    region TEXT NOT NULL, house_id INTEGER NOT NULL, horizon INTEGER NOT NULL,
+    region TEXT NOT NULL, scope TEXT NOT NULL, horizon INTEGER NOT NULL,
     computed_at INTEGER NOT NULL,
     cases INTEGER NOT NULL,        -- auctions replayed
     cases_80 INTEGER NOT NULL,     -- of them, predicted between 70 % and 90 %
     hit_80 REAL,                   -- share of those that sold in time
     brier REAL,                    -- mean of (P - outcome)^2 over every case
-    PRIMARY KEY (region, house_id, horizon)
+    PRIMARY KEY (region, scope, horizon)
 );
 -- 12.8: patches, content phases... shown on the price chart (weekly resets are automatic).
 CREATE TABLE IF NOT EXISTS events (
@@ -418,7 +424,8 @@ def _rollup_posted(conn: sqlite3.Connection, region: str, house_id: int, posted_
     conn.execute("CREATE TEMP TABLE kpi_refs (item_id INTEGER, suffix TEXT, p50 INTEGER,"
                  " PRIMARY KEY (item_id, suffix))")
     conn.execute("INSERT INTO temp.kpi_refs SELECT item_id, suffix, p50 FROM item_kpis"
-                 " WHERE region=? AND scope=? AND p50 > 0", (region, house_scope(house_id)))
+                 " WHERE region=? AND scope=? AND p50 > 0",
+                 (region, market_of_house(conn, region, house_id)))
     if not conn.execute("SELECT 1 FROM temp.kpi_refs LIMIT 1").fetchone():
         conn.execute("DROP TABLE temp.kpi_refs")
         return posted_to  # no statistics yet: wait for them, nothing is lost
@@ -705,7 +712,7 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
 
     Reading takes a while on a big database; the table is only locked for
     writing at the end, for a moment. Returns the rows written.
-    progress(done, total) is called per house read and per house analysed.
+    progress(done, total) is called per house read and per market analysed.
     """
     from . import analysis
     now = int(now or time.time())
@@ -717,7 +724,11 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
     results: dict[str, list[tuple]] = {}
     total = conn.execute("SELECT COUNT(*) FROM (SELECT DISTINCT region, house_id FROM snapshots"
                          + (" WHERE region = ?)" if region else ")"),
-                         (region,) if region else ()).fetchone()[0] * 2
+                         (region,) if region else ()).fetchone()[0]
+    total += conn.execute(
+        f"SELECT COUNT(DISTINCT s.region || {markets_mod.MARKET_SQL}) FROM snapshots s"
+        " LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id"
+        + (" WHERE s.region = ?" if region else ""), (region,) if region else ()).fetchone()[0]
     step = 0
 
     def tick() -> None:
@@ -728,37 +739,42 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
 
     for reg in regions:
         houses = conn.execute(
-            "SELECT DISTINCT s.house_id, COALESCE(h.faction, 'neutral') FROM snapshots s"
+            f"SELECT DISTINCT s.house_id, {markets_mod.MARKET_SQL} FROM snapshots s"
             " LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id"
             " WHERE s.region = ? ORDER BY s.house_id", (reg,)).fetchall()
         t_end = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region=?",
                              (reg,)).fetchone()[0] or 0
         normals = _faction_normals(conn, reg, t_end - WINDOW_DAYS * 86400)
-        by_faction: dict[str, list[int]] = {}
-        for house_id, faction in houses:
-            by_faction.setdefault(faction, []).append(house_id)
+        by_market: dict[str, list[int]] = {}
+        for house_id, market_key in houses:
+            by_market.setdefault(market_key, []).append(house_id)
         rows: list[tuple] = []
         region_market = Market(normal=normals.get("all", {}))
-        for faction, ids in sorted(by_faction.items()):
-            faction_market = Market(normal=normals.get(faction, {}))
-            markets = {}
+        pooled: dict[str, tuple] = {}
+        # Every house of a market (server type + faction) added up: the app
+        # analyses markets, never single houses (markets.py).
+        for market_key, ids in sorted(by_market.items()):
+            pool = Market(normal=normals.get(market_key, {}))
+            used = []
             for house_id in ids:
-                market = house_market(conn, reg, house_id)
+                one = house_market(conn, reg, house_id)
                 tick()
-                if market is None:
-                    tick()
+                if one is None:
                     continue
-                markets[house_id] = market
-                faction_market.merge(market)
-            faction_k = _finals(faction_market, now)
-            rows += _rows(reg, faction, faction_k)
-            for house_id, market in markets.items():
-                house_k = _finals(market, now)
-                analysis.house_v2(conn, reg, house_id, faction, market, house_k, faction_k)
+                used.append(house_id)
+                pool.merge(one)
+            if not used:
                 tick()
-                rows += _rows(reg, house_scope(house_id), house_k)
-            region_market.merge(faction_market)
-        rows += _rows(reg, "all", _finals(region_market, now))
+                continue
+            pooled[market_key] = (pool, used)
+            region_market.merge(pool)
+        region_k = _finals(region_market, now)
+        for market_key, (pool, used) in pooled.items():
+            market_k = _finals(pool, now)
+            analysis.market_v2(conn, reg, market_key, used, pool, market_k, region_k)
+            tick()
+            rows += _rows(reg, market_key, market_k)
+        rows += _rows(reg, "all", region_k)
         results[reg] = rows
     marks = ",".join("?" * (4 + len(KPI_COLUMNS)))
     newest = conn.execute("SELECT MAX(taken_at) FROM snapshots").fetchone()[0] or 0
@@ -775,8 +791,9 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
 
 
 def load_core(conn: sqlite3.Connection, region: str) -> dict[str, dict]:
-    """{scope: {(item_id, suffix): {short name: value}}} of the factions and the
-    region, for the addon export; markets with genuine sales only."""
+    """{scope: {(item_id, suffix): {short name: value}}} of the markets
+    (server type + faction) and the region, for the addon export; items with
+    genuine sales only."""
     out: dict[str, dict] = {}
     cols = ", ".join(c for _, c in CORE_EXPORT)
     try:

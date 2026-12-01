@@ -7,7 +7,7 @@ import time
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QPushButton, QVBoxLayout, QWidget
 
-from .. import fmt
+from .. import fmt, markets
 from ..market import today_start
 from .page import Page
 from .widgets import Card, Col, DataTable, card_row, label
@@ -37,10 +37,10 @@ class HomePage(Page):
         self.cards = {
             "data": Card("Latest data", "Time of the newest auction house data downloaded"),
             "next": Card("Next download", "Downloads run every few minutes (Settings)"),
-            "auctions": Card("Auctions listed", "Latest scan of every house"),
+            "auctions": Card("Auctions listed", "Latest scan of every auction house"),
             "value": Card("Money on the auction house", "Unit price x units of every auction"),
             "sold": Card("Sold today (estimated)", "Units bought since midnight in the chosen"
-                         " faction or house"),
+                         " auction house"),
             "ingame": Card("Latest in-game scan", "Newest scan of the in-game addon and how much"
                            " of it matched the API. Click to open In-game scans."),
         }
@@ -50,7 +50,7 @@ class HomePage(Page):
         grid = QGridLayout()
         grid.setSpacing(14)
         self.factions = DataTable("home_factions", [
-            Col("faction", "Faction"), Col("houses", "Houses", "num"),
+            Col("faction", "Auction house", width=170),
             Col("auctions", "Auctions", "num"), Col("items", "Items", "num"),
             Col("value", "Total value", "money", width=150),
             Col("sold", "Sold today", "num"), Col("sold_value", "Sold today (money)", "money",
@@ -78,7 +78,7 @@ class HomePage(Page):
         more_deals.clicked.connect(lambda: shared.go("opportunities"))
         watch = QPushButton("Watchlist")
         watch.clicked.connect(lambda: shared.go("watchlist"))
-        grid.addWidget(_box("By faction (latest scan of every house)", self.factions), 0, 0)
+        grid.addWidget(_box("By auction house (latest data)", self.factions), 0, 0)
         grid.addWidget(_box("Price alerts of your watchlist", self.alerts, watch), 0, 1)
         grid.addWidget(_box("Best sellers (sales x price)", self.sellers), 1, 0)
         grid.addWidget(_box("Opportunities: cheap now, sells well", self.deals, more_deals), 1, 1)
@@ -132,10 +132,10 @@ class HomePage(Page):
                                    f"every {interval} min  ·  Ctrl+D downloads now")
         else:
             self.cards["next"].set("soon", f"every {interval} min")
-        self.cards["auctions"].set(fmt.num(auctions), "all houses")
+        self.cards["auctions"].set(fmt.num(auctions), "every auction house")
         self.cards["value"].set(fmt.format_money(value).split(" ")[0] if value else "–",
                                 fmt.format_money(value))
-        sales = {r["faction"]: r for r in d["sales"]}
+        sales = {r["market"]: r for r in d["sales"]}
         sold, money = d["sold"]
         self.cards["sold"].set(fmt.num(sold), f"{fmt.format_money(money)}"
                                f"  ·  {self.shared.context_text()}")
@@ -149,9 +149,10 @@ class HomePage(Page):
         else:
             self.cards["ingame"].set("–", "none yet: scan in the game with the addon")
         rows = []
-        for faction, _t, n_houses, f_auctions, items, f_value in d["factions"]:
-            s = sales.get(faction, {})
-            rows.append({"faction": faction.capitalize(), "houses": n_houses,
+        for market, _t, _houses, f_auctions, items, f_value in sorted(
+                d["factions"], key=lambda r: markets.order(r[0])):
+            s = sales.get(market, {})
+            rows.append({"faction": markets.long_name(market),
                          "auctions": f_auctions, "items": items, "value": f_value,
                          "sold": s.get("sold"), "sold_value": s.get("sold_value")})
         self.factions.set_rows(rows)

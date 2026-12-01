@@ -382,8 +382,11 @@ class Downloader:
         self._last_modified.update(new_last_modified)
         stats = None
         if self.history and result.houses_saved:
-            self.progress.set_phase("unifying by faction")
-            self.history.unify_factions(self.cfg.region, sorted(self._saved_hours))
+            self.progress.set_phase("adding up the auction houses")
+            if self.history.get_meta("markets_changed"):
+                self.history.unify_factions()  # a house changed server type: everything again
+            else:
+                self.history.unify_factions(self.cfg.region, sorted(self._saved_hours))
             self.history.refresh_latest_totals(self.cfg.region)
             self.progress.set_phase("computing selling statistics")
             try:

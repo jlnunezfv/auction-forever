@@ -130,7 +130,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                         lambda text: (status(text), shared.data_changed.emit()))
 
     def unify_database():
-        status("Unify by faction: checking the stored downloads (waits for a running"
+        status("Unify auction houses: checking the stored downloads (waits for a running"
                " download to finish)...")
 
         def find(report):
@@ -143,38 +143,38 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         def ask(result):
             scans, duplicates = result
             if not scans:
-                status("Unify by faction: there are no downloads stored yet.")
-                QMessageBox.information(window, "Unify by faction",
+                status("Unify auction houses: there are no downloads stored yet.")
+                QMessageBox.information(window, "Unify auction houses",
                                         "There are no downloads stored yet.")
                 return
-            text = (f"Combine the {scans:,} stored download(s) by faction?\n\n"
+            text = (f"Combine the {scans:,} stored download(s) into auction houses?\n\n"
                     "For every hour, the latest scan of each house is taken and all houses of"
-                    " the same faction are added up. New downloads are combined automatically."
+                    " the same server type and faction are added up (PvE Horde...). New downloads are combined automatically."
                     "\n\nIt also checks every stored auction again for cancellations and"
                     " recalculates the selling statistics of every item. With a big database"
                     " this can take a few minutes.")
             if duplicates:
                 text += (f"\n\nIt will also delete {len(duplicates):,} duplicate scan(s): newer"
                          " copies identical to the previous scan of the same house.")
-            if QMessageBox.question(window, "Unify by faction", text,
+            if QMessageBox.question(window, "Unify auction houses", text,
                                     QMessageBox.Yes | QMessageBox.No,
                                     QMessageBox.No) != QMessageBox.Yes:
-                status("Unify by faction cancelled.")
+                status("Unify auction houses cancelled.")
                 return
-            status("Unify by faction: combining the stored downloads...")
+            status("Unify auction houses: combining the stored downloads...")
 
             def work(report):
                 deleted, written, updated, rows = scheduler.unify_factions(
                     db_path, duplicates, status=report)
-                return (f"Unify by faction: done, {written:,} faction-hours combined,"
+                return (f"Unify auction houses: done, {written:,} faction-hours combined,"
                         f" {updated:,} auction result(s) updated, statistics for {rows:,}"
                         f" market(s)" + (f", {deleted:,} duplicate scan(s) removed."
                                          if deleted else "."))
 
-            shared.run_task("Unify by faction", work,
+            shared.run_task("Unify auction houses", work,
                             lambda t: (status(t), shared.data_changed.emit()))
 
-        shared.run_task("Unify by faction", find, ask, text="counting the stored downloads")
+        shared.run_task("Unify auction houses", find, ask, text="counting the stored downloads")
 
     # -- in-game scans: the addon file, checked every 5 minutes (ingame.py) --
     watch = {"busy": False, "next": 0.0, "problem": "", "files": True, "step": "",
@@ -373,9 +373,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 report("checking the stored totals")
                 fixed = db.backfill_totals()
                 if db.needs_unify():
-                    shared.post(lambda: status("Combining the stored downloads by faction"
+                    shared.post(lambda: status("Combining the stored downloads into auction houses"
                                                " (first start of this version)..."))
-                    report("combining the stored downloads by faction")
+                    report("combining the stored downloads into auction houses")
                     fixed += db.unify_factions()
                 if db.needs_kpis():
                     shared.post(lambda: status("Computing the selling statistics of every"

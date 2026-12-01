@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QPushButton, QSplitter,
                                QVBoxLayout, QWidget)
 
-from .. import fmt
+from .. import fmt, markets
 from ..ingame import MATCH_TEXT, TIME_LEFT_TEXT
 from ..suffixes import full_name
 from .page import Page
@@ -33,7 +33,8 @@ API_RESULT = {"sold": "sold", "expired": "expired", "unknown": "gone (sold or ex
 def scan_rows(scans: list[dict]) -> list[dict]:
     for s in scans:
         s["duration"] = (s["finished_at"] - s["started_at"]) if s["finished_at"] else None
-        s["api"] = (f"{s['api_house'] or s['api_house_id']}, {fmt.time_text(s['api_taken_at'])}"
+        market = markets.long_name(markets.key(s.get("server_type"), s.get("faction")))
+        s["api"] = (f"{market}, {fmt.time_text(s['api_taken_at'])}"
                     if s["api_house_id"] else (s["note"] or ""))
         s["status_text"] = s["status"] + ("" if s["rows_stored"] or s["status"] != "complete"
                                           else " (summary only)")
@@ -96,7 +97,7 @@ class InGamePage(Page):
         self.scans = DataTable("ingame_scans", [
             Col("started_at", "Scan started", "time", width=130),
             Col("duration", "Took", "dur", "From the start to the end of the scan"),
-            Col("house_label", "House", width=90),
+            Col("house_label", "House (in game)", width=110),
             Col("realm", "Realm", width=110),
             Col("character", "Character", width=110),
             Col("status_text", "Status", width=110),

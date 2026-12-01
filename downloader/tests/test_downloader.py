@@ -440,7 +440,7 @@ def test_unify_by_faction_button_backfills_history(tmp_path):
     assert (deleted, written) == (0, 3)
     conn = sqlite3.connect(db_path)
     rows = conn.execute("SELECT faction, houses FROM faction_hourly ORDER BY faction").fetchall()
-    assert rows == [("alliance", 1), ("horde", 1), ("neutral", 1)]
+    assert rows == [("pvp_alliance", 1), ("pvp_horde", 1), ("pvp_neutral", 1)]
 
 
 def test_downloads_in_a_separate_process(tmp_path):

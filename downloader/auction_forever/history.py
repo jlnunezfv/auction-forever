@@ -25,11 +25,12 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import markets
 from .suffixes import bonus_ids, modifiers_text, suffix_of
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -135,6 +136,7 @@ CREATE TABLE IF NOT EXISTS houses (
     house_id INTEGER NOT NULL,
     name     TEXT,
     faction  TEXT,
+    server_type TEXT,  -- pve, pvp, rp, rp_pvp, other (markets.py)
     PRIMARY KEY (region, house_id)
 );
 
@@ -518,9 +520,10 @@ SELECT region, house_id, item_id, strftime('%Y-%m', day) AS month,
        SUM(unknown) AS unknown, SUM(expired) AS expired
 FROM v_sales_daily GROUP BY region, house_id, item_id, month;
 
--- ------------------------------------------------- per faction (all houses
--- of the same faction together: Alliance, Horde, neutral)
--- Each hour, the latest scan of every house of the faction added up.
+-- ------------------------------------------------- per market (all houses
+-- of the same server type and faction together, e.g. 'pve_horde'; the
+-- column is called faction for history: it holds the market key)
+-- Each hour, the latest scan of every house of the market added up.
 CREATE VIEW IF NOT EXISTS v_faction_item_prices_hourly AS
 SELECT region, faction, item_id, datetime(hour, 'unixepoch') AS hour_utc, houses,
        min_price, median_price AS avg_median_price, quantity, auctions, total_value
@@ -555,18 +558,20 @@ SELECT region, faction, item_id, strftime('%Y-%m', day) AS month,
 FROM v_faction_item_prices_daily GROUP BY region, faction, item_id, month;
 
 CREATE VIEW IF NOT EXISTS v_faction_sales_hourly AS
-SELECT x.region, h.faction, x.item_id, datetime(x.hour, 'unixepoch') AS hour_utc,
+SELECT x.region, COALESCE(h.server_type, 'pve') || '_' || COALESCE(NULLIF(h.faction, ''),
+       'neutral') AS faction, x.item_id, datetime(x.hour, 'unixepoch') AS hour_utc,
        SUM(x.sold) AS sold, SUM(x.sold_value) AS sold_value,
        SUM(x.unknown) AS unknown, SUM(x.expired) AS expired
 FROM sales_hourly x JOIN houses h ON h.region = x.region AND h.house_id = x.house_id
-GROUP BY x.region, h.faction, x.item_id, x.hour;
+GROUP BY 1, 2, x.item_id, x.hour;
 
 CREATE VIEW IF NOT EXISTS v_faction_sales_daily AS
-SELECT x.region, h.faction, x.item_id, date(x.hour, 'unixepoch') AS day,
+SELECT x.region, COALESCE(h.server_type, 'pve') || '_' || COALESCE(NULLIF(h.faction, ''),
+       'neutral') AS faction, x.item_id, date(x.hour, 'unixepoch') AS day,
        SUM(x.sold) AS sold, SUM(x.sold_value) AS sold_value,
        SUM(x.unknown) AS unknown, SUM(x.expired) AS expired
 FROM sales_hourly x JOIN houses h ON h.region = x.region AND h.house_id = x.house_id
-GROUP BY x.region, h.faction, x.item_id, day;
+GROUP BY 1, 2, x.item_id, day;
 
 CREATE VIEW IF NOT EXISTS v_faction_sales_weekly AS
 SELECT region, faction, item_id, strftime('%Y-W%W', day) AS week,
@@ -659,6 +664,9 @@ class HistoryDB:
             self.conn.execute("DROP TABLE IF EXISTS latest_variant_totals")
             self.conn.execute("DELETE FROM latest_totals")  # triggers a refresh
             self.conn.executescript(SCHEMA)
+        house_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(houses)")}
+        if "server_type" not in house_columns:
+            self.conn.execute("ALTER TABLE houses ADD COLUMN server_type TEXT")
         columns = {row[1] for row in self.conn.execute("PRAGMA table_info(snapshots)")}
         for name, kind in (("items", "INTEGER"), ("total_value", "INTEGER"),
                            ("new_auctions", "INTEGER"), ("ended_auctions", "INTEGER"),
@@ -701,6 +709,8 @@ class HistoryDB:
         if "total_value" not in item_columns:
             self.conn.execute("ALTER TABLE item_snapshots ADD COLUMN total_value INTEGER")
         row = self.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        if row and int(row[0]) < 13:
+            self._to_markets()
         if row and int(row[0]) < 3:
             self._remove_repeated_snapshots()
         if row and int(row[0]) < 5:
@@ -711,6 +721,61 @@ class HistoryDB:
                 log.info("Repaired %d auction(s) that pointed at deleted scans", fixed)
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)",
                           (str(SCHEMA_VERSION),))
+
+    def _to_markets(self) -> None:
+        """v13: houses are combined by server type and faction (markets.py).
+        Find the server type of the stored houses in their raw files, then
+        empty what was combined per faction: it is combined again per market
+        at the next start (needs_unify / needs_kpis)."""
+        self.backfill_server_types()
+        for view in ("v_faction_sales_hourly", "v_faction_sales_daily"):
+            self.conn.execute(f"DROP VIEW IF EXISTS {view}")
+        self.conn.executescript(SCHEMA)
+        for table in ("faction_item_hourly", "faction_hourly", "latest_item_totals",
+                      "latest_variant_totals", "latest_faction_totals", "latest_totals"):
+            self.conn.execute(f"DELETE FROM {table}")
+        self.conn.execute("DELETE FROM item_kpis")
+        self.conn.execute("DELETE FROM meta WHERE key = 'kpis_v2_computed_at'")
+        try:
+            self.conn.execute("DROP TABLE IF EXISTS kpi_calibration")
+            from .kpis import ROLLUP_SCHEMA
+            self.conn.executescript(ROLLUP_SCHEMA)
+        except sqlite3.OperationalError:
+            pass
+        self.conn.commit()
+
+    def backfill_server_types(self) -> int:
+        """Server type of the houses saved before it was stored, read from the
+        start of their latest raw file ('rulesets'); PvE when none is left.
+        Returns how many houses were set."""
+        import gzip
+        import json
+        import re
+
+        from . import markets
+
+        done = 0
+        rows = self.conn.execute(
+            "SELECT h.region, h.house_id, (SELECT MAX(taken_at) FROM snapshots s"
+            " WHERE s.region = h.region AND s.house_id = h.house_id) FROM houses h"
+            " WHERE h.server_type IS NULL").fetchall()
+        for region, house_id, taken_at in rows:
+            server_type = None
+            if taken_at:
+                path = raw_file(self.path.parent, region, house_id, taken_at)
+                try:
+                    with gzip.open(path, "rt", encoding="utf-8") as fh:
+                        head = fh.read(4096)
+                    found = re.search(r'"rulesets":\s*(\[[^\]]*\])', head)
+                    if found:
+                        server_type = markets.server_type_of(json.loads(found.group(1)))
+                except (OSError, ValueError, EOFError):
+                    pass
+            self.conn.execute("UPDATE houses SET server_type = ? WHERE region = ?"
+                              " AND house_id = ?",
+                              (server_type or markets.DEFAULT_TYPE, region, house_id))
+            done += 1
+        return done
 
     def _remove_repeated_snapshots(self) -> None:
         """Version 2 stored the same Blizzard data again when it was downloaded
@@ -809,9 +874,16 @@ class HistoryDB:
         gap_hours = (ts - row[0]) / 3600 if row and row[0] else 0.0
         with self._tx():
             c = self.conn
-            c.execute("INSERT INTO houses VALUES (?,?,?,?) ON CONFLICT(region, house_id) "
-                      "DO UPDATE SET name=excluded.name, faction=excluded.faction",
-                      (region, house.id, house.name, house.faction))
+            server_type = markets.server_type_of(getattr(house, "rulesets", None))
+            before = c.execute("SELECT server_type FROM houses WHERE region=? AND house_id=?",
+                               (region, house.id)).fetchone()
+            if before and before[0] and before[0] != server_type:
+                # Its market changed: everything is combined again at the next start.
+                c.execute("INSERT OR REPLACE INTO meta VALUES ('markets_changed', '1')")
+            c.execute("INSERT INTO houses VALUES (?,?,?,?,?) ON CONFLICT(region, house_id) "
+                      "DO UPDATE SET name=excluded.name, faction=excluded.faction,"
+                      " server_type=excluded.server_type",
+                      (region, house.id, house.name, house.faction, server_type))
             cur = c.execute("INSERT INTO snapshots (region, house_id, taken_at, last_modified,"
                             " auctions, content_hash, download_seconds) VALUES (?,?,?,?,?,?,?)",
                             (region, house.id, ts, last_modified, len(auctions), content_hash,
@@ -983,14 +1055,17 @@ class HistoryDB:
 
     def unify_factions(self, region: str | None = None,
                        hours: list[int] | None = None) -> int:
-        """Combine the stored downloads by faction, hour by hour.
+        """Combine the stored downloads by market, hour by hour.
 
         For every hour, the latest scan of each house in that hour is taken
-        and the houses of the same faction are added up into
-        faction_item_hourly and faction_hourly. With `hours` only those hours
-        (unix time of their start) are rebuilt, else everything.
-        Returns the number of (faction, hour) rows written.
+        and the houses of the same market (server type and faction,
+        markets.py) are added up into faction_item_hourly and faction_hourly
+        (their faction column holds the market key). With `hours` only those
+        hours (unix time of their start) are rebuilt, else everything.
+        Returns the number of (market, hour) rows written.
         """
+        if hours is None and region is None:
+            self.conn.execute("DELETE FROM meta WHERE key = 'markets_changed'")
         where, args = ["1=1"], []
         if region:
             where.append("s.region = ?")
@@ -1006,7 +1081,7 @@ class HistoryDB:
             c.execute(
                 "CREATE TEMP TABLE unify_scans AS SELECT id, region, house_id, faction, hour,"
                 " taken_at, auctions, total_value, download_seconds FROM (SELECT s.id, s.region,"
-                " s.house_id, COALESCE(h.faction, 'neutral') AS faction,"
+                f" s.house_id, {markets.MARKET_SQL} AS faction,"
                 " s.taken_at - s.taken_at % 3600 AS hour, s.taken_at, s.auctions,"
                 " s.total_value, s.download_seconds,"
                 " ROW_NUMBER() OVER (PARTITION BY s.region, s.house_id,"
@@ -1064,7 +1139,9 @@ class HistoryDB:
                 and self.conn.execute("SELECT 1 FROM snapshots LIMIT 1").fetchone() is not None)
 
     def needs_unify(self) -> bool:
-        """True when stored scans are not combined by faction yet."""
+        """True when stored scans are not combined by market yet."""
+        if self.get_meta("markets_changed"):
+            return True
         return bool(self.conn.execute(
             "SELECT 1 FROM snapshots s WHERE NOT EXISTS (SELECT 1 FROM faction_hourly f"
             " WHERE f.region = s.region AND f.hour = s.taken_at - s.taken_at % 3600) LIMIT 1"
@@ -1075,7 +1152,7 @@ class HistoryDB:
         regions = [region] if region else [r[0] for r in self.conn.execute(
             "SELECT DISTINCT region FROM snapshots")]
         # The latest scan of every house of the region, with its faction.
-        latest = ("SELECT s.id, COALESCE(h.faction, 'neutral') AS faction, s.taken_at,"
+        latest = (f"SELECT s.id, {markets.MARKET_SQL} AS faction, s.taken_at,"
                   " s.auctions, s.total_value FROM snapshots s"
                   " LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id"
                   " WHERE s.region = ? AND s.taken_at = (SELECT MAX(taken_at) FROM snapshots l"
@@ -1333,11 +1410,12 @@ def list_downloads(conn, data_dir: Path | None = None) -> list[dict]:
     rows = conn.execute(
         "SELECT s.id, s.region, s.house_id, COALESCE(h.name, '') AS house,"
         " COALESCE(h.faction, '') AS faction, s.taken_at, s.auctions, s.items,"
-        " s.total_value, s.new_auctions, s.ended_auctions, s.download_seconds"
+        " s.total_value, s.new_auctions, s.ended_auctions, s.download_seconds,"
+        " COALESCE(h.server_type, 'pve') AS server_type"
         " FROM snapshots s LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id"
         " ORDER BY s.taken_at DESC, s.region, s.house_id").fetchall()
     cols = ("id", "region", "house_id", "house", "faction", "taken_at", "auctions", "items",
-            "total_value", "new_auctions", "ended_auctions", "download_seconds")
+            "total_value", "new_auctions", "ended_auctions", "download_seconds", "server_type")
     variants = dict(conn.execute(
         "SELECT snapshot_id, COUNT(*) FROM variant_snapshots GROUP BY snapshot_id").fetchall())
     item_rows = sum(r[7] or 0 for r in rows)

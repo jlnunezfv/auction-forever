@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, Q
                                QLineEdit, QPushButton, QRadioButton, QSpinBox, QSplitter,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from .. import fmt, wowhead
+from .. import fmt, markets, wowhead
 from ..dashboard_data import (AUCTION_COLUMNS, FactionScan, parse_ids, raw_auction,
                               raw_file_path)
 from ..suffixes import full_name
@@ -41,8 +41,7 @@ OUTCOME_TEXT = {
 SCAN_COLS = {
     "faction": [
         Col("taken_at", "Data time", "time", width=130),
-        Col("faction_name", "Faction", width=90),
-        Col("houses", "Houses", "num"),
+        Col("faction_name", "Auction house", width=170),
         Col("auctions", "Auctions", "num"),
         Col("items", "Items", "num"),
         Col("total_value", "Total value", "money", width=150),
@@ -87,7 +86,7 @@ def scan_row(scan) -> dict:
     d = dict(vars(scan))
     d["scan"] = scan
     d["key"] = str(scan.id)
-    d["faction_name"] = scan.faction.capitalize()
+    d["faction_name"] = markets.long_name(scan.market)
     return d
 
 
@@ -202,8 +201,8 @@ class AuctionDetail(QWidget):
         sec = self._section("Auction house")
         self._add(sec, "Region", a["region"].upper())
         self._add(sec, "House ID", a["house_id"])
-        self._add(sec, "Name", house.get("name") or "")
-        self._add(sec, "Faction", house.get("faction") or "")
+        self._add(sec, "Auction house", markets.long_name(markets.key(
+            house.get("server_type"), house.get("faction") or "neutral")))
 
         sec = self._section("Tracked by Auction Forever")
         self._add(sec, "First seen", fmt.time_text(a["first_seen"]))
@@ -439,12 +438,13 @@ class AuctionsPage(Page):
         self.selected = None
         # downloads list
         bar = QHBoxLayout()
+        # Downloads are shown per auction house (every realm house of a server
+        # type and faction added up, per hour); single realm houses are only
+        # shown in Tools > Database management.
         self.view = QComboBox()
-        self.view.addItem("By faction", "faction")
-        self.view.addItem("By house", "house")
-        self.view.setToolTip("By faction: every house of a faction added up, per hour")
+        self.view.addItem("By auction house", "faction")
         self.view.currentIndexChanged.connect(self._view_changed)
-        bar.addWidget(self.view)
+        self.view.hide()
         bar.addWidget(label("Show:"))
         self.show_group = QButtonGroup(self)
         self.show_radios = {}
@@ -575,10 +575,7 @@ class AuctionsPage(Page):
             scans = self.data.faction_scans(hours=hours)
         else:
             scans = self.data.snapshots(hours=hours)
-            if ctx.house_id:
-                scans = [s for s in scans if s.house_id == ctx.house_id]
-        if ctx.faction != "all":
-            scans = [s for s in scans if s.faction == ctx.faction]
+        scans = [s for s in scans if s.market == ctx.market]
         self._scans = scans
         table = self.scan_tables[self._view()]
         keep = self.selected
@@ -633,8 +630,8 @@ class AuctionsPage(Page):
         if isinstance(scan, FactionScan):
             members = data.faction_members(scan)
             self.compare.setText(
-                f"{scan.faction.capitalize()}: {len(members)} house(s) combined, each at its"
-                " latest scan of that hour. New (green) and Disappeared compare each house with"
+                f"{markets.long_name(scan.market)}: {len(members)} realm house(s) added up,"
+                " each at its latest scan of that hour. New (green) and Disappeared compare each house with"
                 " its previous hour" + (f" (up to {fmt.time_text(previous)})." if previous
                                         else " (none yet: everything counts as new)."))
             prev = {h: (p if p is not None else -1) for _sid, h, _ts, p in members}

@@ -120,7 +120,7 @@ def test_check_copies_imports_and_matches(tmp_path):
     assert len(data.ingame_auctions(scan["scan_id"], name="silk")) == 2
 
     # The seller reaches the order book and the auction details.
-    book = {r["auction_id"]: r["seller"] for r in data.book_now(2589, Context("alliance"))}
+    book = {r["auction_id"]: r["seller"] for r in data.book_now(2589, Context("pve_alliance"))}
     assert book[1] == "José-Forever" and book[2] is None
     detail = data.auction_detail("eu", HOUSE.id, 12)
     assert detail["ingame"][0]["seller"] == "Cid"

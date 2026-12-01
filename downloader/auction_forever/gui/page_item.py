@@ -1,4 +1,4 @@
-"""Item sheet: everything about one item in the chosen faction or house.
+"""Item sheet: everything about one item in the chosen auction house.
 
 Selling statistics, price and sales chart, the order book now with the
 expected sales bands, the posting assistant, the factions side by side and
@@ -15,9 +15,8 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpin
                                QFormLayout, QHBoxLayout, QPushButton, QSpinBox, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from .. import fmt, pricing, wowhead
+from .. import fmt, markets, pricing, wowhead
 from ..dashboard_data import BOOK_HORIZONS, sells_within
-from ..market import FACTIONS
 from .page import Page
 from .theme import colors
 from .item_analysis import AnalysisTab
@@ -25,8 +24,8 @@ from .widgets import Card, Chart, Col, DataTable, card_row, label
 
 CHART_RANGES = (("Last 24 hours", 1), ("Last 7 days", 7), ("Last 30 days", 30),
                 ("Last 90 days", 90))
-SCOPES = (("alliance", "Alliance"), ("horde", "Horde"), ("neutral", "Neutral"),
-          ("all", "Whole region"))
+# Compare: the three auction houses of the server type shown.
+SCOPES = (("alliance", "Alliance"), ("horde", "Horde"), ("neutral", "Neutral"))
 
 
 def band_index(text: str) -> int | None:
@@ -67,7 +66,7 @@ class AlertDialog(QDialog):
                               " lowest price (0 = off)")
         form.addRow("Lowest price at or below", self.price)
         form.addRow("or this much below its usual price", self.below)
-        form.addRow(label("Checked after every download, in the faction or house chosen at"
+        form.addRow(label("Checked after every download, in the auction house chosen at"
                           " the top. The alert shows on Home and as a notification.",
                           muted=True, wrap=True))
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -134,7 +133,7 @@ class ItemPage(Page):
         self.tabs.addTab(self._chart_tab(), "Chart")
         self.tabs.addTab(self._book_tab(), "Order book")
         self.tabs.addTab(self._assistant_tab(), "Posting assistant")
-        self.tabs.addTab(self._compare_tab(), "Compare factions")
+        self.tabs.addTab(self._compare_tab(), "Compare auction houses")
         self.tabs.addTab(self._stats_tab(), "All statistics")
         self.tabs.currentChanged.connect(lambda _i: self._fill_tab())
         shared.data_changed.connect(self._names_maybe_changed)
@@ -165,7 +164,6 @@ class ItemPage(Page):
         self.book_note = label(muted=True, wrap=True)
         layout.addWidget(self.book_note)
         self.book_table = DataTable("book", [
-            Col("house", "Auction house", width=170),
             Col("auction_id", "Auction ID", "num", hidden=True),
             Col("suffix", "Modifier"),
             Col("quantity", "Units", "num"),
@@ -391,20 +389,15 @@ class ItemPage(Page):
          self._fill_compare, self._fill_stats][i]()
 
     # -- analysis -----------------------------------------------------------
-    def _fill_analysis(self, keep_house: bool = False) -> None:
+    def _fill_analysis(self, keep_market: bool = False) -> None:
         if self.item_id is None:
             return
-        houses = self.data.houses()
-        if keep_house and self.analysis.current_house():
-            house = self.analysis.current_house()
+        if keep_market and self.analysis.current_market():
+            market = self.analysis.current_market()
         else:
-            ctx = self.shared.ctx
-            house = ctx.house_id or self.data.home_house(self.prefs["home_house"])
-        self.analysis.fill_houses(houses, house)
-        if house is None:
-            self.analysis.set_result(None)
-            return
-        params = (self.item_id, self.suffix or "", house)
+            market = self.shared.ctx.market
+        self.analysis.fill_markets(self.data.markets(), market)
+        params = (self.item_id, self.suffix or "", market)
         self.load_async(params, lambda p: self.data.item_analysis(*p),
                         self.analysis.set_result, "analysis", channel="analysis")
 
@@ -496,9 +489,11 @@ class ItemPage(Page):
                          "hours": x.hours * 3600 if x.hours is not None else None})
         self.assist_table.set_rows(rows)
 
-    # -- compare factions ---------------------------------------------------
+    # -- compare the Alliance, Horde and Neutral auction houses ----------------
     def _fill_compare(self) -> None:
-        by = self.data.kpis_by_faction(self.item_id, self.suffix or "")
+        server_type = markets.split(self.shared.ctx.market)[0]
+        by_market = self.data.kpis_by_market(self.item_id, self.suffix or "")
+        by = {f: by_market.get(markets.key(server_type, f)) for f, _n in SCOPES}
         rows = []
         for key, title, tip, kind in fmt.KPI_FIELDS:
             row = {"title": title}
@@ -507,10 +502,10 @@ class ItemPage(Page):
                 row[scope] = fmt.kpi_text(kind, k.get(key), k.get("velocity_per_hour"))
             rows.append(row)
         self.compare_table.set_rows(rows)
-        names = dict(SCOPES)
-        lows = {f: by[f]["min_price_now"] for f in FACTIONS
+        names = {f: markets.long_name(markets.key(server_type, f)) for f, _n in SCOPES}
+        lows = {f: by[f]["min_price_now"] for f in names
                 if by.get(f) and by[f].get("min_price_now")}
-        highs = {f: by[f]["max_price"] for f in FACTIONS if by.get(f) and by[f].get("max_price")}
+        highs = {f: by[f]["max_price"] for f in names if by.get(f) and by[f].get("max_price")}
         parts = []
         if lows:
             f = min(lows, key=lows.get)

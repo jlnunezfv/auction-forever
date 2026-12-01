@@ -208,10 +208,11 @@ def test_houses_combined_by_faction(tmp_path):
 
     data = DashboardData(tmp_path / "history.db")
     totals = {r[0]: r[2:] for r in data.faction_totals()}
-    assert totals == {"alliance": (2, 3, 2, 2 * 100 + 50 + 5 * 50), "horde": (1, 1, 1, 70)}
-    rows, _ = data.items(None, faction="alliance", sort="item_id", descending=False)
+    assert totals == {"pve_alliance": (2, 3, 2, 2 * 100 + 50 + 5 * 50),
+                      "pve_horde": (1, 1, 1, 70)}
+    rows, _ = data.items(None, faction="pve_alliance", sort="item_id", descending=False)
     assert [(r[0], r[2], r[3], r[5]) for r in rows] == [(2589, 2, 7, 50), (4306, 1, 1, 50)]
-    rows, _ = data.items(None, faction="horde")
+    rows, _ = data.items(None, faction="pve_horde")
     assert [(r[0], r[3]) for r in rows] == [(2589, 1)]
     rows, _ = data.items(None, sort="item_id", descending=False)  # all factions
     assert [(r[0], r[3]) for r in rows] == [(2589, 8), (4306, 1)]
@@ -220,10 +221,11 @@ def test_houses_combined_by_faction(tmp_path):
     conn = __import__("sqlite3").connect(tmp_path / "history.db")
     daily = conn.execute("SELECT faction, item_id, avg_quantity_listed FROM"
                          " v_faction_item_prices_daily ORDER BY faction, item_id").fetchall()
-    assert daily == [("alliance", 2589, 7), ("alliance", 4306, 1), ("horde", 2589, 1)]
+    assert daily == [("pve_alliance", 2589, 7), ("pve_alliance", 4306, 1),
+                     ("pve_horde", 2589, 1)]
     hourly = conn.execute("SELECT faction, houses, auctions, items FROM v_faction_hourly"
                           " ORDER BY faction").fetchall()
-    assert hourly == [("alliance", 2, 3, 2), ("horde", 1, 1, 1)]
+    assert hourly == [("pve_alliance", 2, 3, 2), ("pve_horde", 1, 1, 1)]
 
     combined = combine_factions({
         110: {"faction": "alliance", "items": {2589: {"min_price": 100, "quantity": 2,
@@ -256,9 +258,10 @@ def test_faction_scans_merge_houses(tmp_path):
     data = DashboardData(tmp_path / "history.db")
     scans = data.faction_scans()
     assert [(s.faction, s.houses, s.auctions) for s in scans] == [
-        ("alliance", 2, 5), ("alliance", 2, 3), ("horde", 1, 1)]
+        ("pve_alliance", 2, 5), ("pve_alliance", 2, 3), ("pve_horde", 1, 1)]
     # Only the downloads asked for are read from the database.
-    assert [(s.faction, s.auctions) for s in data.faction_scans(hours=1)] == [("alliance", 5)]
+    assert [(s.faction, s.auctions) for s in data.faction_scans(hours=1)] == [
+        ("pve_alliance", 5)]
     assert len(data.faction_scans(hours=2)) == len(data.faction_scans(hours=50)) == 3
     assert {s.house_id for s in data.snapshots(hours=1)} == {110, 111}
     assert len(data.snapshots(hours=2)) == len(data.snapshots()) == 5
@@ -293,7 +296,7 @@ def test_items_with_selling_statistics_and_result_reasoning(tmp_path):
     rows, _ = data.items(latest)
     k = dict(zip(ITEM_KPI_COLUMNS, rows[0][7:]))
     assert k["p50"] == 500 and k["grade"] == "C" and k["ended_auctions"] == 2
-    rows, _ = data.items(None, faction="alliance", sort="max_price")
+    rows, _ = data.items(None, faction="pve_alliance", sort="max_price")
     assert dict(zip(ITEM_KPI_COLUMNS, rows[0][7:]))["p50"] == 500
 
     sold = data.auction_detail("eu", HOUSE.id, 1)

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdi
                                QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSpinBox,
                                QVBoxLayout, QWidget)
 
-from .. import addon_install, fmt, ingame, wowhead
+from .. import addon_install, fmt, ingame, markets, wowhead
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .theme import THEMES
@@ -63,11 +63,12 @@ class ToolsPage(Page):
         box.layout().addWidget(self.crawl_status)
         layout.addWidget(box)
 
-        unify = QPushButton("Unify by faction...")
+        unify = QPushButton("Unify auction houses...")
         unify.clicked.connect(lambda: shared.action("unify"))
         layout.addWidget(_group(
-            "Unify by faction",
-            "Combines every stored download by faction (all houses of a faction per hour),"
+            "Unify auction houses",
+            "Combines every stored download into auction houses: the realm houses of the same"
+            " server type and faction added up per hour (PvE Horde, PvE Alliance...),"
             " checks every auction again for cancellations and recalculates the selling"
             " statistics. New downloads are combined automatically.", unify))
 
@@ -160,8 +161,10 @@ class ToolsPage(Page):
         Col("taken_at", "Date and time", "time", "When Blizzard published the data (your time)",
             130),
         Col("region", "Region", tip="Battle.net region", hidden=True),
-        Col("house", "Auction house", tip="The connected realms of the house", width=220),
-        Col("faction_text", "Faction"),
+        Col("faction_text", "Auction house", tip="The auction house (server type and faction)"
+            " this download is added to", width=170),
+        Col("house", "Realm house", tip="The house of one group of connected realms that was"
+            " downloaded (only shown here, to manage the data)", width=220),
         Col("auctions", "Auctions", "num", "Auctions in the download"),
         Col("items", "Items", "num", "Different items listed"),
         Col("new_auctions", "New", "num", "Auctions not seen in the download before"),
@@ -179,16 +182,16 @@ class ToolsPage(Page):
         box = QGroupBox("Database management")
         lay = QVBoxLayout(box)
         lay.addWidget(label(
-            "Every download stored in the database: one row per auction house and scan. Select"
+            "Every download stored in the database: one row per realm house and scan (the app"
+            " adds the realm houses of the same server type and faction up into one auction"
+            " house; they are only shown separately here). Select"
             " one or several rows (Ctrl+click, Shift+click) and delete them. Deleting a"
             " download removes its prices from history.db and its raw .json.gz file; the"
             " auctions it saw stay (they were also in the scans before and after it).",
             muted=True, wrap=True))
         row = QHBoxLayout()
         self.dl_faction = QComboBox()
-        for text, value in (("All factions", ""), ("Alliance", "alliance"), ("Horde", "horde"),
-                            ("Neutral", "neutral")):
-            self.dl_faction.addItem(text, value)
+        self.dl_faction.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.dl_faction.currentIndexChanged.connect(self._show_downloads)
         self.dl_house = QComboBox()
         self.dl_house.setSizeAdjustPolicy(QComboBox.AdjustToContents)
@@ -225,14 +228,23 @@ class ToolsPage(Page):
 
     def _downloads_loaded(self, rows: list[dict]) -> None:
         for r in rows:
-            r["faction_text"] = (r["faction"] or "neutral").capitalize()
+            r["market"] = markets.key(r["server_type"], r["faction"] or "neutral")
+            r["faction_text"] = markets.name(r["market"])
             r["size"] = (r["size_db"] or 0) + (r["size_raw"] or 0)
         self._all_downloads = rows
+        keep_market = self.dl_faction.currentData()
+        self.dl_faction.blockSignals(True)
+        self.dl_faction.clear()
+        self.dl_faction.addItem("All auction houses", "")
+        for key in sorted({r["market"] for r in rows}, key=markets.order):
+            self.dl_faction.addItem(f"{markets.name(key)} auction house", key)
+        self.dl_faction.setCurrentIndex(max(0, self.dl_faction.findData(keep_market or "")))
+        self.dl_faction.blockSignals(False)
         keep = self.dl_house.currentData()
         houses = sorted({(r["house"] or f"House {r['house_id']}", r["house_id"]) for r in rows})
         self.dl_house.blockSignals(True)
         self.dl_house.clear()
-        self.dl_house.addItem("All houses", 0)
+        self.dl_house.addItem("All realm houses", 0)
         for name, house_id in houses:
             self.dl_house.addItem(name, house_id)
         i = self.dl_house.findData(keep) if keep else 0
@@ -241,10 +253,10 @@ class ToolsPage(Page):
         self._show_downloads()
 
     def _shown_downloads(self) -> list[dict]:
-        faction = self.dl_faction.currentData()
+        market = self.dl_faction.currentData()
         house = self.dl_house.currentData()
         return [r for r in self._all_downloads
-                if (not faction or (r["faction"] or "neutral") == faction)
+                if (not market or r["market"] == market)
                 and (not house or r["house_id"] == house)]
 
     def _show_downloads(self) -> None:
@@ -312,7 +324,7 @@ class ToolsPage(Page):
             f"{fmt.time_text(first)} to {fmt.time_text(last)}"
         if QMessageBox.warning(
                 self, "Delete downloads",
-                f"Delete {len(picked):,} download(s) of {houses:,} auction house(s)?\n\n"
+                f"Delete {len(picked):,} download(s) of {houses:,} realm house(s)?\n\n"
                 f"From {span}, {self._size_text(sum(r['size'] for r in picked))}.\n\n"
                 "Their prices are removed from the history and their raw files are deleted.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
@@ -474,12 +486,12 @@ class SettingsPage(Page):
         self.names.currentIndexChanged.connect(
             lambda: shared.set_names(self.names.currentData()))
         form.addRow("Item names", self.names)
-        self.home_house = QComboBox()
-        self.home_house.setToolTip("The house the Item analysis of an item opens on (yours)."
-                                   " Every downloaded house is analysed anyway.")
-        self.home_house.activated.connect(
-            lambda _i: self.prefs.__setitem__("home_house", self.home_house.currentData() or 0))
-        form.addRow("My auction house", self.home_house)
+        self.home_market = QComboBox()
+        self.home_market.setToolTip("The auction house the app opens on (yours). Every auction"
+                                    " house is analysed anyway; the top bar switches between"
+                                    " them.")
+        self.home_market.activated.connect(self._home_market_picked)
+        form.addRow("My auction house", self.home_market)
         keys = label("<br>".join(f"<b>{k}</b>: {t}" for k, t in SHORTCUTS), wrap=True)
         form.addRow("Shortcuts", keys)
         right.addWidget(look)
@@ -786,17 +798,22 @@ class SettingsPage(Page):
             box.setChecked(bool(getattr(cfg, group).get(key)))
         self.theme.setCurrentIndex(max(0, self.theme.findData(self.prefs["theme"])))
         self.names.setCurrentIndex(max(0, self.names.findData(self.prefs["names"])))
-        self._fill_home_house()
+        self._fill_home_market()
         problems = self.shared.actions.get("problems", lambda: [])()
         self._show_message(" ".join(problems), "Bad" if problems else None)
 
-    def _fill_home_house(self) -> None:
-        self.home_house.clear()
-        self.home_house.addItem("Automatic (the house of your latest in-game scan)", 0)
-        for h in self.data.houses():
-            self.home_house.addItem(f"{h['name']} ({h['faction'] or 'neutral'})", h["house_id"])
-        self.home_house.setCurrentIndex(max(0, self.home_house.findData(
-            self.prefs["home_house"])))
+    def _fill_home_market(self) -> None:
+        self.home_market.clear()
+        self.home_market.addItem("Automatic (that of your latest in-game scan)", "")
+        for m in self.data.markets():
+            self.home_market.addItem(f"{m['name']} auction house", m["market"])
+        self.home_market.setCurrentIndex(max(0, self.home_market.findData(
+            self.prefs["home_market"])))
+
+    def _home_market_picked(self, _index=None) -> None:
+        market = self.home_market.currentData() or ""
+        self.prefs["home_market"] = market
+        self.shared.set_context(market or self.data.home_market())
 
     def values(self, cfg):
         """A copy of cfg with the values of the form."""

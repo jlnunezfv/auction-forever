@@ -42,7 +42,7 @@ def item_cols() -> list[Col]:
 class MarketPage(Page):
     key = "market"
     title = "Market"
-    subtitle = ("Every item listed now in the chosen faction or house, with its selling"
+    subtitle = ("Every item listed now in the chosen auction house, with its selling"
                 " statistics. Double-click an item to open its sheet. Right-click a column"
                 " title to choose the columns or export.")
 
@@ -79,13 +79,6 @@ class MarketPage(Page):
                                                                          r["suffix"]),
                                                    self.shared.data_changed.emit()))]
 
-    def _scan(self, ctx):
-        """The latest scan of the chosen house, or None for a faction."""
-        if not ctx.house_id:
-            return None
-        return next((s for s in self.data.snapshots(hours=1) if s.house_id == ctx.house_id),
-                    None)
-
     def refresh(self) -> None:
         ctx = self.shared.ctx
         self.load_async((ctx, self.filter.text(), self.by_suffix.isChecked()), self._load,
@@ -94,18 +87,11 @@ class MarketPage(Page):
     def _load(self, params):
         """In a thread: the rows to show."""
         ctx, name, by_suffix = params
-        scan = self._scan(ctx)
-        if ctx.house_id and scan is None:
-            return None
-        rows, total = self.data.items(scan, name=name, limit=LIMIT, by_suffix=by_suffix,
-                                      faction=None if ctx.faction == "all" else ctx.faction)
+        rows, total = self.data.items(None, name=name, limit=LIMIT, by_suffix=by_suffix,
+                                      faction=ctx.market)
         return item_rows(rows), total
 
     def _show(self, result) -> None:
-        if result is None:
-            self.table.set_rows([])
-            self.count.setText("No download of this house in the latest hour.")
-            return
         rows, total = result
         self.table.set_rows(rows, keep="item_id")
         shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"

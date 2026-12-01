@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import kpis
+from . import kpis, markets
 
 SNAPSHOT_COLUMNS = ("taken_at", "house", "faction", "auctions", "items", "total_value",
                     "new_auctions", "ended_auctions", "download_seconds")
@@ -70,12 +70,19 @@ ITEM_SORT = {**ITEM_COLUMNS, "item_name": "(COALESCE(i.name, '') || ' ' || x.suf
              "base_name": "i.name", "wowhead_name": "w.name"}
 
 
+# The houses of the same market as house ? of region ? (markets.py).
+_SAME_MARKET = (f"SELECT h.house_id FROM houses h WHERE h.region = ? AND {markets.MARKET_SQL} ="
+                f" (SELECT {markets.MARKET_SQL} FROM houses h WHERE h.region = ? AND"
+                " h.house_id = ?)")
+
+
 def kpi_scope(snapshot, faction: str | None = None) -> str:
-    """Which item_kpis scope matches what the Items window shows."""
+    """Which item_kpis scope matches what the Items window shows: the market
+    (markets.py) of the scan, or the market given as `faction`."""
     if isinstance(snapshot, FactionScan):
         return snapshot.faction
     if snapshot is not None:
-        return kpis.house_scope(snapshot.house_id)
+        return snapshot.market
     return faction or "all"
 
 
@@ -113,11 +120,13 @@ class Snapshot:
     new_auctions: int | None
     ended_auctions: int | None
     download_seconds: float | None = None
+    market: str = ""        # the market of the house (markets.py)
 
 
 @dataclass
 class FactionScan:
-    """All houses of one faction combined for one hour (see unify_factions)."""
+    """All houses of one market (server type + faction, markets.py) combined
+    for one hour (see unify_factions). faction holds the market key."""
     region: str
     faction: str
     hour: int
@@ -138,7 +147,11 @@ class FactionScan:
 
     @property
     def house(self) -> str:
-        return f"all {self.faction} houses"
+        return markets.long_name(self.faction)
+
+    @property
+    def market(self) -> str:
+        return self.faction
 
 
 @dataclass
@@ -281,13 +294,14 @@ class DashboardData:
             rows = conn.execute(
                 "SELECT region, faction, hour, data_time, houses, auctions, items, total_value,"
                 f" new_auctions, ended_auctions, download_seconds FROM faction_hourly {where}"
-                " ORDER BY hour DESC, CASE faction WHEN 'alliance' THEN 0 WHEN 'horde' THEN 1"
-                " ELSE 2 END LIMIT ?", (*args, limit or -1)).fetchall()
+                " ORDER BY hour DESC, faction LIMIT ?", (*args, limit or -1)).fetchall()
         except sqlite3.OperationalError:
             return []
         finally:
             conn.close()
-        return [FactionScan(*r) for r in rows]
+        scans = [FactionScan(*r) for r in rows]
+        scans.sort(key=lambda x: (-x.hour, markets.order(x.faction)))
+        return scans
 
     def faction_members(self, scan: FactionScan) -> list[tuple]:
         """The house scans combined in `scan`:
@@ -302,7 +316,7 @@ class DashboardData:
                 "SELECT id, house_id, taken_at FROM (SELECT s.id, s.house_id, s.taken_at,"
                 " ROW_NUMBER() OVER (PARTITION BY s.house_id ORDER BY s.taken_at DESC) AS rn"
                 " FROM snapshots s JOIN houses h ON h.region = s.region"
-                " AND h.house_id = s.house_id WHERE s.region = ? AND h.faction = ?"
+                f" AND h.house_id = s.house_id WHERE s.region = ? AND {markets.MARKET_SQL} = ?"
                 " AND s.taken_at >= ? AND s.taken_at < ?) WHERE rn = 1 ORDER BY house_id",
                 (scan.region, scan.faction, scan.hour, scan.hour + 3600)).fetchall()
             members = []
@@ -333,8 +347,8 @@ class DashboardData:
             rows = conn.execute(
                 "SELECT s.id, s.region, s.house_id, COALESCE(h.name, 'House ' || s.house_id),"
                 " COALESCE(h.faction, ''), s.taken_at, s.auctions, s.items, s.total_value,"
-                " s.new_auctions, s.ended_auctions, s.download_seconds"
-                " FROM snapshots s LEFT JOIN houses h"
+                " s.new_auctions, s.ended_auctions, s.download_seconds,"
+                f" {markets.MARKET_SQL} FROM snapshots s LEFT JOIN houses h"
                 " ON h.region = s.region AND h.house_id = s.house_id"
                 f" WHERE s.id IN ({','.join('?' * len(ids))})", ids).fetchall()
         finally:
@@ -357,8 +371,8 @@ class DashboardData:
             rows = conn.execute(
                 "SELECT s.id, s.region, s.house_id, COALESCE(h.name, 'House ' || s.house_id),"
                 " COALESCE(h.faction, ''), s.taken_at, s.auctions, s.items, s.total_value,"
-                " s.new_auctions, s.ended_auctions, s.download_seconds"
-                " FROM snapshots s LEFT JOIN houses h"
+                " s.new_auctions, s.ended_auctions, s.download_seconds,"
+                f" {markets.MARKET_SQL} FROM snapshots s LEFT JOIN houses h"
                 f" ON h.region = s.region AND h.house_id = s.house_id {where}"
                 " ORDER BY s.taken_at DESC, s.house_id LIMIT ?", (*args, limit or -1)).fetchall()
         except sqlite3.OperationalError:
@@ -618,8 +632,10 @@ class DashboardData:
         return rows, total
 
     def book(self, region: str, house_id: int, item_id: int, ts: int) -> list[tuple]:
-        """The order book of one item: every auction of it (any modifier)
-        listed in the house's scan of `ts`, cheapest first.
+        """The order book of one item in the auction house (market) of a
+        house: every auction of it (any modifier) listed in that house's scan
+        of `ts`, and in the other houses of the market in the same hour,
+        cheapest first.
 
         Rows: (auction_id, item_name, suffix, quantity, unit_price, total,
         time_left, first_seen, last_seen, result, wowhead_name).
@@ -632,25 +648,29 @@ class DashboardData:
                 "SELECT a.auction_id, i.name, COALESCE(a.suffix, ''), a.quantity, a.unit_price,"
                 f" a.unit_price * a.quantity, a.time_left, a.first_seen, a.last_seen,"
                 f" {RESULT_SQL}, w.name FROM auctions a LEFT JOIN items i ON i.item_id = a.item_id"
-                " WHERE a.region = ? AND a.house_id = ? AND a.item_id = ?"
-                " AND a.first_seen <= ? AND a.first_seen > ? AND a.last_seen >= ?"
-                " ORDER BY a.unit_price IS NULL, a.unit_price, a.auction_id"),
-                (region, house_id, item_id, ts, ts - MAX_LISTED_HOURS * 3600, ts)).fetchall()
+                " WHERE a.region = ? AND a.item_id = ?"
+                " AND a.first_seen <= ? AND a.first_seen > ? AND (a.house_id = ? AND"
+                " a.last_seen >= ? OR a.house_id <> ? AND a.last_seen >= ? AND a.house_id IN"
+                f" ({_SAME_MARKET})) ORDER BY a.unit_price IS NULL, a.unit_price, a.auction_id"),
+                (region, item_id, ts, ts - MAX_LISTED_HOURS * 3600, house_id, ts, house_id,
+                 ts - ts % 3600, region, region, house_id)).fetchall()
         except sqlite3.OperationalError:
             return []
         finally:
             conn.close()
 
     def item_velocity(self, region: str, house_id: int, item_id: int) -> float | None:
-        """Units of the item bought per hour in that house (all its modifiers
-        together), from the selling statistics; None if not computed yet."""
+        """Units of the item bought per hour in the auction house (market) of
+        that house (all its modifiers together), from the selling statistics;
+        None if not computed yet."""
         conn = self._connect()
         if conn is None:
             return None
         try:
             row = conn.execute(
                 "SELECT SUM(velocity_per_hour) FROM item_kpis WHERE region=? AND scope=?"
-                " AND item_id=?", (region, kpis.house_scope(house_id), item_id)).fetchone()
+                " AND item_id=?", (region, kpis.market_of_house(conn, region, house_id),
+                                   item_id)).fetchone()
         except sqlite3.OperationalError:
             return None
         finally:
@@ -678,7 +698,7 @@ class DashboardData:
             if row is None:
                 return None
             auction = dict(row)
-            house = conn.execute("SELECT name, faction FROM houses WHERE region=? AND house_id=?",
+            house = conn.execute("SELECT name, faction, server_type FROM houses WHERE region=? AND house_id=?",
                                  (region, house_id)).fetchone()
             item = conn.execute("SELECT name, quality, fetched_at FROM items WHERE item_id=?",
                                 (auction["item_id"],)).fetchone()
@@ -730,8 +750,8 @@ class DashboardData:
             try:
                 stats = conn.execute(
                     "SELECT * FROM item_kpis WHERE region=? AND scope=? AND item_id=?"
-                    " AND suffix=?", (region, kpis.house_scope(house_id), auction["item_id"],
-                                      auction.get("suffix") or "")).fetchone()
+                    " AND suffix=?", (region, kpis.market_of_house(conn, region, house_id),
+                                      auction["item_id"], auction.get("suffix") or "")).fetchone()
                 stats = dict(stats) if stats else None
             except sqlite3.OperationalError:  # older database, not computed yet
                 stats = None

@@ -77,7 +77,7 @@ def test_item_sheet_and_back(window):
     assert page.assist_table.rows()
     page.tabs.setCurrentIndex(0)
     settle(window)
-    assert page.analysis.verdict.text() and page.analysis.house.count() >= 1
+    assert page.analysis.verdict.text() and page.analysis.market.count() >= 1
     page.follow.click()
     assert window.shared.data.watched(2589, "") is not None
     window.back()
@@ -104,6 +104,7 @@ def test_item_analysis_tab(app, tmp_path):
 
     make(tmp_path).close()
     prefs = Prefs(tmp_path / "prefs.json")
+    prefs["market"] = "pve_alliance"
     shared = Shared(tmp_path / "history.db", prefs)
     shared.actions.update({"config": lambda: Config(), "interval": lambda: 15,
                            "progress": lambda: None})
@@ -118,10 +119,12 @@ def test_item_analysis_tab(app, tmp_path):
         tab.my_price.setValue(0.0150)   # 150 copper
         assert "Chance to sell all within" in tab.live.text()
         assert len(tab.houses.rows()) == 2
-        tab.house.setCurrentIndex(tab.house.findData(113))
-        tab.house.activated.emit(tab.house.currentIndex())
+        assert [w.market.itemText(i) for i in range(w.market.count())] == [
+            "PvE Alliance auction house", "PvE Horde auction house"]
+        tab.market.setCurrentIndex(tab.market.findData("pve_horde"))
+        tab.market.activated.emit(tab.market.currentIndex())
         settle(w)
-        assert tab.result.house_id == 113
+        assert tab.result.market == "pve_horde" and tab.result.house_ids == (113,)
         tools = w.pages["tools"]
         tools.event_label.setText("Phase 2")
         tools._add_event()
@@ -134,8 +137,10 @@ def test_item_analysis_tab(app, tmp_path):
 
 
 def test_context_and_search(window):
-    window.faction.setCurrentIndex(window.faction.findData("horde"))
-    assert window.shared.ctx.faction == "horde"
+    assert window.market.currentData() == "pve_alliance"
+    assert window.market.itemText(0) == "PvE Alliance auction house"
+    window.shared.set_context("pve_horde")
+    assert window.shared.ctx.faction == "horde" and window.shared.prefs["market"] == "pve_horde"
     window.go("market")
     settle(window)
     assert window.pages["market"].table.rows() == []  # no horde house in the test data
@@ -240,7 +245,7 @@ def test_database_management(window, monkeypatch):
     tools = window.pages["tools"]
     rows = tools.downloads.rows()
     assert len(rows) == 2 and rows[0]["taken_at"] > rows[1]["taken_at"]
-    assert rows[0]["faction_text"] == "Alliance"
+    assert rows[0]["faction_text"] == "PvE Alliance"
     assert not tools.dl_delete.isEnabled()
     tools.downloads.view.selectAll()
     assert len(tools.selected_downloads()) == 2 and tools.dl_delete.isEnabled()
@@ -254,7 +259,14 @@ def test_database_management(window, monkeypatch):
     answers = iter([QMessageBox.Yes, QMessageBox.Yes])
     tools._confirm_delete_downloads()
     assert sorted(deleted[0]) == sorted(r["id"] for r in rows)
-    tools.dl_faction.setCurrentIndex(tools.dl_faction.findData("horde"))
+    assert tools.dl_faction.findData("pve_horde") == -1  # only auction houses with data
+    tools.dl_house.setCurrentIndex(tools.dl_house.count() - 1)
+    assert tools.downloads.rows()
+    tools.dl_house.setCurrentIndex(0)
+    tools.dl_faction.setCurrentIndex(tools.dl_faction.findData("pve_alliance"))
+    assert len(tools.downloads.rows()) == 2
+    tools._all_downloads = [dict(r, market="pve_horde") for r in tools._all_downloads]
+    tools._show_downloads()
     assert tools.downloads.rows() == []
 
 

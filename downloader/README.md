@@ -66,6 +66,12 @@ window again. To stop the app, right-click the coin → **Quit**. Tip: to start
 it with Windows, press `Win + R`, type `shell:startup` and put a shortcut to
 the .exe there.
 
+**After updating from a version before auction houses were combined by
+server type:** on the first start the app reads the server type of every
+stored realm house from its raw files and combines the whole history again
+by auction house (server type and faction). It can take a few minutes; the
+progress bar in the status bar shows how far it got.
+
 ## The window
 
 ![Home](docs/home.png)
@@ -74,8 +80,14 @@ One window with a **sidebar** on the left (Home, Market, Opportunities,
 Watchlist, Auctions, In-game scans, Downloads, Tools, Settings) and a **bar at the top**
 that every page follows:
 
-- **Faction and house:** what the pages show: all factions, one faction (all
-  its houses added up) or one auction house. The choice is remembered.
+- **Auction house:** which auction house the pages show: the **Alliance,
+  Horde or neutral auction house of one server type** (for example "PvE Horde
+  auction house"). In WoW: Forever every realm of the same server type and
+  faction trades in the same auction house, so the app adds up all the realm
+  houses the API lists for it and analyses them as one. Only auction houses
+  with data are offered. The choice is remembered. The separate realm houses
+  only appear in Tools → Database management (and the Downloads page), for
+  administration.
 - **Search:** type part of an item name (Blizzard's or Wowhead's) or an item
   ID and pick the item to open its sheet (Ctrl+F).
 - **Blizzard names / Wowhead names:** which item names the lists show
@@ -91,7 +103,7 @@ found.
 **Long tasks** show a progress bar on the left of the status bar, with
 what is being done, how far it got (for example "removing their prices (50
 of 120)") and how long it has been running, so you can see the app is
-working: a download, deleting downloads, Clear database, Unify by faction,
+working: a download, deleting downloads, Clear database, Unify auction houses,
 preparing the database after an update, the in-game addon file check and
 installing the addon. When the steps cannot be counted, the bar moves back
 and forth. If a task must wait for a download to finish, it says so. Hover
@@ -129,7 +141,7 @@ top.
 
 ![Market](docs/market.png)
 
-Every item listed now in the chosen faction or house (or all of them), with
+Every item listed now in the chosen auction house, with
 its totals (auctions, units, lowest price, total value) and its **selling
 statistics**. **One row per modifier** gives each suffix ("of the Bear") its
 own row. Double-click an item to open its sheet.
@@ -138,11 +150,11 @@ own row. Double-click an item to open its sheet.
 [docs/price-analysis.md](../docs/price-analysis.md): after every download
 that saved new data (never after a download skipped because nothing had
 changed), Auction Forever analyses the last 14 days of every **market**: an
-item and its suffix ("of the Bear" gear is its own market), per faction (all
-its houses together, the official key), per house and for the whole region.
+item and its suffix ("of the Bear" gear is its own market), per auction house
+(server type and faction, all its realm houses together) and for the whole
+region.
 Cancellations are left out (see **Result** below). The pages show the
-statistics of the faction or house chosen at the top (the whole region for
-"All factions"):
+statistics of the auction house chosen at the top:
 
 | Column | Field in `item_kpis` | Meaning |
 | --- | --- | --- |
@@ -180,10 +192,10 @@ price now (green when well below usual), sales per hour, chance to sell in
 8 hours and the trend. The tabs:
 
 - **Analysis** (opens first): the full picture of the item in **one auction
-  house** (the market a player really buys in). It opens on **your house**
-  (Settings → *My auction house*; automatic = the house of your latest
-  in-game scan) and the list at the top switches to any other downloaded
-  house: every house is analysed after each download. Top to bottom:
+  house** (server type and faction, the market a player really buys in). It
+  opens on the auction house chosen at the top and the list at the top
+  switches to any other one: every auction house is analysed after each
+  download. Top to bottom:
 
   1. **Verdict:** sell now or wait, and the **price to type to sell within
      2, 8 and 24 hours with an 80 % chance**, with the chance, the expected
@@ -211,8 +223,8 @@ price now (green when well below usual), sales per hour, chance to sell in
      buyers by hour. Only effects that repeat (bootstrap 90 % interval) and
      are large enough (3 % price, 15 % buyers) are coloured strongly; hours
      need 14 days of history, weekdays 28.
-  6. **Other houses:** lowest price, median sale, sales per hour, 8 h and
-     24 h prices of the item in every house.
+  6. **Other auction houses:** lowest price, median sale, sales per hour, 8 h
+     and 24 h prices of the item in every auction house.
   7. **Data quality and my results:** history, unknown and cancelled shares,
      share seen in the game and of "sales" that were re-posts, how often the
      80 % really sold in time (checked once a day on the last 4 weeks), and
@@ -229,16 +241,16 @@ price now (green when well below usual), sales per hour, chance to sell in
   the chance is the share of those windows in which your stack would have
   sold (recent days weigh more). The price shown is the highest one (1
   copper under a listed price, or a usual sale price) that reaches 80 %,
-  never above P90 of the sales. Thin houses lean on the other houses of
-  their faction. Where the daily check finds that the 80 % prices sold in
-  time less than 75 % of the time, that house aims at 85 % instead.
+  never above P90 of the sales. Thin auction houses lean on the whole
+  region. Where the daily check finds that the 80 % prices sold in
+  time less than 75 % of the time, that auction house aims at 85 % instead.
 - **Chart:** lowest and median listed price (lines) and the units sold
   (bars), for the last 24 hours, 7, 30 or 90 days (daily values beyond 7
   days). Hover to read the values.
 
   ![Chart](docs/item-chart.png)
-- **Order book:** every auction of the item listed now in the chosen faction
-  or house, cheapest first. **Cheaper units** is how many units are listed at
+- **Order book:** every auction of the item listed now in the chosen auction
+  house (all its realm houses), cheapest first. **Cheaper units** is how many units are listed at
   a lower price (they sell before this one), **Units up to here** adds this
   row. From the item's sales per hour, the page says how many units are
   expected to be bought in the next 1, 2, 8 and 24 hours, and **Sells
@@ -258,12 +270,13 @@ price now (green when well below usual), sales per hour, chance to sell in
   units are listed than sell in that time.
 
   ![Posting assistant](docs/item-assistant.png)
-- **Compare factions:** every selling statistic for Alliance, Horde, neutral
-  and the whole region side by side, with where it is cheapest to buy now,
+- **Compare auction houses:** every selling statistic for the Alliance, Horde
+  and neutral auction house of the chosen server type and the whole region
+  side by side, with where it is cheapest to buy now,
   where it sells best, and what buying in one and selling in another leaves
   per unit (before the auction house cut).
 
-  ![Compare factions](docs/item-compare.png)
+  ![Compare auction houses](docs/item-compare.png)
 - **All statistics:** every selling statistic with what it means.
 
 ### Opportunities
@@ -281,10 +294,10 @@ the units listed below the max price). Tick the confidence grades to show
 ![Watchlist](docs/watchlist.png)
 
 The items you follow (**Follow** in the item sheet, or right-click an item
-in any list), with their prices now in the chosen faction or house.
+in any list), with their prices now in the chosen auction house.
 **Alert...** sets a price ("lowest price at or below 12g") and / or a
 percentage below the usual price ("30 % below usual"). After every download
-the app checks the alerts in the faction or house chosen at the top; an
+the app checks the alerts in the auction house chosen at the top; an
 alert reached shows on Home, as a number next to Watchlist in the sidebar
 and as a Windows notification (click it to open the watchlist). Each alert
 is shown once per download. Rows whose alert is reached are green. The
@@ -295,11 +308,11 @@ database**.
 
 ![Auctions](docs/auctions.png)
 
-- **Downloads list** (top): **By faction** (the default) is one row per
-  faction per hour: all houses of the faction combined, each at its latest
-  scan of that hour, with houses, auctions, items, total value, new and
-  disappeared auctions (each house compared with its previous hour, added
-  up) and the longest download time. **By house** is one row per house scan.
+- **Downloads list** (top): one row per auction house (server type and
+  faction) per hour: all its realm houses combined, each at its latest scan
+  of that hour, with realm houses, auctions, items, total value, new and
+  disappeared auctions (each realm house compared with its previous hour,
+  added up) and the longest download time.
   **Show: Latest download / Last X downloads / All:** by default only the
   latest download is shown, and only the downloads shown are read from
   `history.db` and kept in memory (the rest stay on disk and are only read
@@ -450,23 +463,24 @@ are reported) and how many item names are loaded.
   analysis, next to the weekly resets (Wednesday in Europe, Tuesday in the
   Americas), so you can see what moved a price. **Remove selected** deletes
   one.
-- **Unify by faction...** combines all downloads already stored by faction:
-  for every hour, the latest scan of each house is taken and all houses of
-  the same faction are added up into `faction_item_hourly` and
-  `faction_hourly`. It asks for confirmation first. It also removes duplicate
+- **Unify auction houses...** combines all downloads already stored by
+  auction house (server type and faction): for every hour, the latest scan of
+  each realm house is taken and all realm houses of the same auction house
+  are added up into `faction_item_hourly` and `faction_hourly` (their
+  `faction` column holds the auction house key, such as `pve_horde`). It asks for confirmation first. It also removes duplicate
   scans (newer copies identical to the previous scan of the same house),
   checks every stored auction again for cancellations and recalculates the
   selling statistics. New downloads get all of this automatically, so the
   button is only needed for history saved by older versions.
 - **Open data folder**, **Open log**.
 - **Database management:** every download stored in the database, one row
-  per auction house and scan: date and time, house, faction, auctions,
+  per realm house and scan: date and time, auction house, realm house, auctions,
   items, new and gone auctions, value, how long it took, its estimated size
   in `history.db`, the size of its raw `.json.gz` file and the total. Filter
-  by faction or house, select rows (Ctrl+click, Shift+click, **Select all
+  by auction house or realm house, select rows (Ctrl+click, Shift+click, **Select all
   shown**, or **Select older than** N days) and **Delete selected...**: it
-  asks twice, then removes their prices from the history (the faction totals
-  of those hours are combined again) and deletes their raw files. The
+  asks twice, then removes their prices from the history (the auction house
+  totals of those hours are combined again) and deletes their raw files. The
   auctions they saw are kept (they were also in the scans before and after),
   so the selling statistics do not change. If a download is running, it
   waits for it to finish. The status bar shows how far it got; the delete
@@ -484,6 +498,10 @@ does), plus the theme and the item names. **Save settings** checks the
 values, writes `config.json` (see below) and applies them at once.
 **Open config.json** opens the file itself; after editing it by hand, click
 **Reload config.json**.
+
+**My auction house:** the auction house (for example PvE Horde) the app
+opens on. Choosing one also switches the bar at the top to it. Automatic =
+the auction house of your latest in-game scan.
 
 **WoW: Forever addon (Auction Forever Scanner):** installs or updates the
 in-game addon with one click.
@@ -636,17 +654,17 @@ AUCTION_FOREVER_DATA = {
     },
   },
   factions = { ... },  -- the same, all houses of a faction together
-  -- Selling statistics (see above), per faction, for the region, and per
-  -- suffix for gear with random suffixes:
+  -- Selling statistics (see above), per auction house (server type and
+  -- faction), for the region, and per suffix for gear with random suffixes:
   stats = {
     factions = {
-      ["alliance"] = {
+      ["pve_alliance"] = {
         [3858] = {max = 1363, floor = 1170, p8 = 0.79, p24 = 0.99, grade = "C",
                   vel = 3393.4, dos = 0.3, below = 16186, min = 1000, vsn = -0.07},
       },
     },
     region = { ... },
-    variants = { ["alliance"] = { [15000] = { ["of the Bear"] = {...} } } },
+    variants = { ["pve_alliance"] = { [15000] = { ["of the Bear"] = {...} } } },
   },
 }
 ```

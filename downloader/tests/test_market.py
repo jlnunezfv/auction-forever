@@ -66,31 +66,33 @@ def test_search_and_item_sheet(tmp_path):
     assert data.display_name(data.item_info(1)) == "Item 1"
     assert [h["house_id"] for h in data.houses()] == [HOUSE.id]
 
-    ctx = Context("alliance")
+    ctx = Context("pve_alliance")
     book = data.book_now(2589, ctx)
     assert [(r["auction_id"], r["unit_price"]) for r in book] == [(5, 600)]
-    house_ctx = Context("alliance", HOUSE.id)
-    assert data.house_ids(house_ctx) == [HOUSE.id]
-    assert [r["min_price"] for r in data.price_history(4306, house_ctx, 0)] == [20, 20]
+    house_ctx = ctx
+    assert data.house_ids(ctx) == [HOUSE.id]
+    assert [m["market"] for m in data.markets()] == ["pve_alliance"]
+    assert data.home_market() == "pve_alliance"
+    assert [r["min_price"] for r in data.price_history(4306, ctx, 0)] == [20, 20]
     assert data.price_history(4306, ctx, 0, daily=True)
     assert data.sales_history(2589, house_ctx, 0) is not None
-    assert "alliance" in data.kpis_by_faction(2589)
+    assert "pve_alliance" in data.kpis_by_market(2589)
 
 
 def test_watchlist_and_alerts(tmp_path):
     data = make_db(tmp_path)
     store = WatchlistStore(data.db_path)
     store.add(2589)
-    rows = data.watchlist(Context("alliance"))
+    rows = data.watchlist(Context("pve_alliance"))
     assert [(r["item_id"], r["name"]) for r in rows] == [(2589, "Linen Cloth")]
-    assert data.check_alerts(Context("alliance")) == []
+    assert data.check_alerts(Context("pve_alliance")) == []
     store.set_alert(2589, "", 700, None)
-    alerts = data.check_alerts(Context("alliance"))
+    alerts = data.check_alerts(Context("pve_alliance"))
     assert [(x.item_id, x.price) for x in alerts] == [(2589, 600)]
     store.alerted(alerts)
-    assert data.check_alerts(Context("alliance")) == []  # once per download
+    assert data.check_alerts(Context("pve_alliance")) == []  # once per download
     store.remove(2589)
-    assert data.watchlist(Context("alliance")) == []
+    assert data.watchlist(Context("pve_alliance")) == []
 
 
 def test_export_files(tmp_path):
