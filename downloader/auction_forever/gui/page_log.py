@@ -6,7 +6,7 @@ from __future__ import annotations
 from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import QCheckBox, QPlainTextEdit, QPushButton
 
-from .core import HEARTBEAT_SECONDS, LOG_LINES
+from .core import LOG_LINES
 from .page import Page
 from .widgets import label
 
@@ -15,9 +15,10 @@ class LogPage(Page):
     key = "log"
     title = "Log"
     subtitle = ("What the app is doing: downloads, statistics, deleting, the in-game file..."
-                f" While a long task runs it adds a line every {HEARTBEAT_SECONDS} seconds"
-                " with what it is doing and for how long, so you can see it has not"
-                " stopped. The full log is in auction_forever.log.")
+                " While a long task runs it adds a line every few seconds (Settings >"
+                " Background work) with what it is doing and for how long, so you can see it"
+                " has not stopped. The download, the statistics and the addon import run side"
+                " by side. The full log is in auction_forever.log.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)

@@ -270,8 +270,16 @@ def test_deleting_downloads_reports_its_steps(tmp_path):
     assert texts[-1] == "deleting the raw files"
     # A download running: it says it is waiting first.
     steps.clear()
-    sched.run_lock.acquire()
     import threading
+    running, release = threading.Event(), threading.Event()
+
+    def download():
+        with sched.gate.shared("download"):
+            running.set()
+            release.wait(10)
+
+    threading.Thread(target=download, daemon=True).start()
+    running.wait(5)
     t = threading.Thread(target=sched.delete_downloads, args=(
         tmp_path / "history.db", ids[2:], None,
         lambda text, done=None, total=None: steps.append(text)))
@@ -281,7 +289,7 @@ def test_deleting_downloads_reports_its_steps(tmp_path):
     while not steps and time.time() < end:
         time.sleep(0.01)
     assert steps == ["waiting for the running download to finish"]
-    sched.run_lock.release()
+    release.set()
     t.join(5)
     assert "removing their prices" in steps
 

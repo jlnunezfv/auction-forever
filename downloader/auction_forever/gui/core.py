@@ -19,7 +19,6 @@ from ..prefs import Prefs
 
 log = logging.getLogger(__name__)
 
-HEARTBEAT_SECONDS = 5   # a running task writes a line to the Log page this often
 LOG_LINES = 2000        # lines kept for the Log page
 
 
@@ -93,7 +92,8 @@ class Shared(QObject):
         self._call.connect(lambda fn: fn())
         self.log_lines: deque[str] = deque(maxlen=LOG_LINES)
         self.my_summary: dict | None = None  # of the last My auctions analysis
-        self.heartbeat = QTimer(self, interval=HEARTBEAT_SECONDS * 1000)
+        from .. import background
+        self.heartbeat = QTimer(self, interval=int(background.LOG_SECONDS * 1000))
         self.heartbeat.timeout.connect(self._heartbeat)
         self.heartbeat.start()
 
@@ -140,8 +140,9 @@ class Shared(QObject):
         """Every few seconds, one line per running task: what it is doing
         and for how long, so a long task is seen to be alive."""
         now = time.monotonic()
+        every = self.heartbeat.interval() / 1000
         for task in list(self.tasks.values()):
-            if now - task.started >= HEARTBEAT_SECONDS - 0.5:
+            if now - task.started >= every - 0.5:
                 self.add_log(f"{_clock()}  {task.line(now)}")
 
     # -- long tasks ----------------------------------------------------------
@@ -175,6 +176,25 @@ class Shared(QObject):
 
         report.end = end
         return report
+
+    def thread_task(self, title: str, text: str = "") -> Callable:
+        """start_task for a background thread: report(text, done=None,
+        total=None) and report.end() can both be called from any thread."""
+        box: dict = {}
+
+        def begin() -> None:
+            box["report"] = self.start_task(title, text)
+
+        self.post(begin)
+
+        def report(text: str, done: int | None = None, total: int | None = None) -> None:
+            self.post(lambda: box["report"](text, done, total) if "report" in box else None)
+
+        report.end = lambda: self.post(lambda: box["report"].end() if "report" in box else None)
+        return report
+
+    def set_log_seconds(self, seconds: float) -> None:
+        self.heartbeat.setInterval(int(max(1.0, seconds) * 1000))
 
     def run_task(self, title: str, work: Callable, done: Callable | None = None,
                  failed: Callable | None = None, text: str = "starting") -> None:

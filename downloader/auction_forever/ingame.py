@@ -41,7 +41,6 @@ from .suffixes import BONUS_SUFFIXES
 log = logging.getLogger(__name__)
 
 FILE_NAME = "AuctionForeverScanner.lua"
-CHECK_MINUTES = 5
 MAX_API_GAP = 3 * 3600      # an API download at most 3 hours from the scan
 REMATCH_SECONDS = 12 * 3600  # scans this recent are matched again at every check
 HOUSE_FACTION = {"alliance": "alliance", "horde": "horde", "blackwater": "neutral",

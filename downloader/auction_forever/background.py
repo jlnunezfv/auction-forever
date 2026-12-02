@@ -1,0 +1,354 @@
+"""How the app's background work runs side by side.
+
+Three kinds of work run independently, each in its own process (Python
+runs one thread at a time per process, so a heavy job in the window's
+process would make the window stutter):
+
+* the API download (worker.ProcessDownloader, driven by scheduler.py): it
+  downloads the auction houses and saves the new scans, nothing more;
+* the statistics (statsjob.py): combines the new scans by market and
+  recomputes the selling statistics, aside, then publishes them at once;
+* the addon import (addonjob.py): reads the in-game scanner and Price Broker
+  files every few minutes.
+
+None waits for another: they only share the database file. SQLite lets
+any number of readers work while one process writes (WAL mode), and the
+writers take turns: every write transaction takes the write lock at its
+start (BEGIN IMMEDIATE) and waits up to BUSY_SECONDS for another process's
+write to end. Each job keeps its writes short; long work (downloading,
+reading, computing) runs outside write transactions.
+
+Maintenance (clear the database, delete downloads, unify, move the data)
+needs everything else stopped: it takes the WorkGate exclusively, which
+waits for the running jobs to end and holds new ones back meanwhile.
+"""
+
+from __future__ import annotations
+
+import importlib
+import logging
+import multiprocessing as mp
+import queue
+import threading
+import time
+from contextlib import contextmanager
+from typing import Any, Callable
+
+log = logging.getLogger(__name__)
+
+# -- settings (tuning.py, group "work") ----------------------------------------
+BUSY_SECONDS = 600          # a writer waits this long for another process's write
+ADDON_CHECK_MINUTES = 5     # the addon files are checked this often
+LOG_SECONDS = 5             # a running task writes a line to the Log page this often
+STATS_MIN_GAP_MINUTES = 0   # at least this long between two statistics runs
+
+LABELS = {"download": "download", "stats": "statistics", "addon": "addon import"}
+
+
+class Cancelled(Exception):
+    """A job was asked to stop; nothing it computed was published."""
+
+
+# -- who may run -----------------------------------------------------------------
+class WorkGate:
+    """Background jobs run together (shared); maintenance runs alone
+    (exclusive). A maintenance task waiting holds new jobs back, so it is
+    never starved by jobs starting again and again."""
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._running: dict[str, int] = {}
+        self._exclusive = False
+        self._waiting = 0
+
+    def running(self) -> list[str]:
+        with self._cond:
+            return [name for name, n in self._running.items() if n]
+
+    def busy(self, name: str | None = None) -> bool:
+        with self._cond:
+            if name is None:
+                return any(self._running.values()) or self._exclusive
+            return bool(self._running.get(name))
+
+    @contextmanager
+    def shared(self, name: str):
+        with self._cond:
+            while self._exclusive or self._waiting:
+                self._cond.wait()
+            self._running[name] = self._running.get(name, 0) + 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._running[name] -= 1
+                self._cond.notify_all()
+
+    @contextmanager
+    def exclusive(self, progress: Callable | None = None):
+        with self._cond:
+            self._waiting += 1
+            try:
+                busy = [n for n, k in self._running.items() if k]
+                if (busy or self._exclusive) and progress:
+                    names = ", ".join(LABELS.get(n, n) for n in busy) or "maintenance task"
+                    progress(f"waiting for the running {names} to finish", None, None)
+                while self._exclusive or any(self._running.values()):
+                    self._cond.wait()
+            finally:
+                self._waiting -= 1
+            self._exclusive = True
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._exclusive = False
+                self._cond.notify_all()
+
+
+# -- a job in its own process -----------------------------------------------------
+class _PipeLogHandler(logging.Handler):
+    def __init__(self, send):
+        super().__init__(logging.INFO)
+        self.send = send
+
+    def emit(self, record):
+        try:
+            self.send(("log", record.levelno, record.name, self.format(record)))
+        except Exception:  # the parent is gone: nothing to tell
+            pass
+
+
+def _resolve(target: str) -> Callable:
+    module, _, name = target.partition(":")
+    return getattr(importlib.import_module(module), name)
+
+
+def _job_main(conn, target: str) -> None:
+    """The child process: runs target(progress, cancelled, **kwargs) when asked."""
+    lock = threading.Lock()
+
+    def send(message) -> None:
+        with lock:
+            conn.send(message)
+
+    handler = _PipeLogHandler(send)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    root = logging.getLogger()
+    root.handlers[:] = [handler]
+    root.setLevel(logging.INFO)
+    commands: queue.Queue = queue.Queue()
+    cancel = threading.Event()
+
+    def reader() -> None:  # a cancel must arrive while a job runs
+        while True:
+            try:
+                command = conn.recv()
+            except (EOFError, OSError):
+                commands.put(("close",))
+                return
+            if command[0] == "cancel":
+                cancel.set()
+            else:
+                commands.put(command)
+                if command[0] == "close":
+                    return
+
+    threading.Thread(target=reader, daemon=True).start()
+    fn = _resolve(target)
+    while True:
+        command = commands.get()
+        if command[0] == "close":
+            break
+        if command[0] != "run":
+            continue
+        cancel.clear()
+
+        def progress(text, done=None, total=None):
+            send(("progress", str(text), done, total))
+
+        try:
+            result = fn(progress, cancel.is_set, **command[1])
+            send(("result", result))
+        except Cancelled:
+            send(("cancelled",))
+        except Exception as exc:  # reported to the window, the process goes on
+            logging.getLogger(__name__).exception("%s failed", target)
+            send(("error", f"{type(exc).__name__}: {exc}"))
+
+
+class JobProcess:
+    """Runs a function in a child process kept between runs.
+
+    target is "module:function"; the function is called as
+    fn(progress, cancelled, **kwargs): progress(text, done=None, total=None)
+    reports what it is doing, cancelled() tells whether it should stop
+    (then it raises Cancelled). Its log records come to this process's log.
+    """
+
+    def __init__(self, name: str, target: str):
+        self.name = name
+        self.target = target
+        self._process = None
+        self._conn = None
+        self._lock = threading.Lock()
+
+    def _start(self) -> None:
+        ctx = mp.get_context("spawn")  # the same on Windows and elsewhere
+        self._conn, child = ctx.Pipe()
+        self._process = ctx.Process(target=_job_main, name=f"auction-forever-{self.name}",
+                                    args=(child, self.target), daemon=True)
+        self._process.start()
+        child.close()
+
+    def run(self, kwargs: dict | None = None, progress: Callable | None = None,
+            cancel: threading.Event | None = None) -> Any:
+        """Blocks until the job ends: its result, Cancelled, or RuntimeError."""
+        with self._lock:
+            if self._process is None or not self._process.is_alive():
+                self._start()
+            process, conn = self._process, self._conn
+        conn.send(("run", kwargs or {}))
+        cancel_sent = False
+        while True:
+            if cancel is not None and cancel.is_set() and not cancel_sent:
+                try:
+                    conn.send(("cancel",))
+                except (OSError, ValueError):
+                    pass
+                cancel_sent = True
+            try:
+                ready = conn.poll(0.25)
+                message = conn.recv() if ready else None
+            except (EOFError, OSError) as exc:
+                self._forget(process)
+                raise RuntimeError(f"the {self.name} process stopped unexpectedly"
+                                   " (see the log)") from exc
+            if message is None:
+                if not process.is_alive():
+                    self._forget(process)
+                    raise RuntimeError(f"the {self.name} process stopped unexpectedly"
+                                       " (see the log)")
+                continue
+            kind = message[0]
+            if kind == "progress":
+                if progress is not None:
+                    progress(message[1], message[2], message[3])
+            elif kind == "log":
+                level, name, text = message[1:]
+                logging.getLogger(name).log(level, text)
+            elif kind == "result":
+                return message[1]
+            elif kind == "cancelled":
+                raise Cancelled(f"{self.name} stopped")
+            elif kind == "error":
+                raise RuntimeError(message[1])
+
+    def _forget(self, process) -> None:
+        with self._lock:
+            if self._process is process:
+                self._process = None
+
+    def stop(self, timeout: float = 3) -> None:
+        """End the process now (a running job is abandoned: jobs publish
+        their results in one transaction, so nothing is half saved)."""
+        with self._lock:
+            process, conn = self._process, self._conn
+            self._process = None
+        if process is None:
+            return
+        try:
+            conn.send(("close",))
+        except (OSError, ValueError):
+            pass
+        process.join(timeout=timeout)
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=timeout)
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+
+# -- a job run again and again ---------------------------------------------------
+class Runner:
+    """Runs one kind of job in its own thread: when asked (request()) and
+    every interval() seconds when that gives a number. Requests made while it
+    runs are merged into one more run. It holds the gate's shared side while
+    running, so maintenance waits for it.
+
+    work(cancel) does the job (cancel: a threading.Event set by stop() /
+    cancel()); on_start() and on_done(result, error) are called in
+    the runner's thread (error "" when it worked, result None when it did
+    not)."""
+
+    def __init__(self, name: str, gate: WorkGate, work: Callable,
+                 on_done: Callable | None = None, interval: Callable | None = None,
+                 min_gap: Callable | None = None, on_start: Callable | None = None):
+        self.name = name
+        self.gate = gate
+        self.work = work
+        self.on_done = on_done or (lambda _result, _error: None)
+        self.on_start = on_start or (lambda: None)
+        self.interval = interval or (lambda: None)
+        self.min_gap = min_gap or (lambda: 0)
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._cancel = threading.Event()
+        self._running = threading.Event()
+        self._last_start = 0.0
+        self._thread = threading.Thread(target=self._loop, name=f"runner-{name}", daemon=True)
+
+    def start(self) -> None:
+        if not self._thread.is_alive() and not self._stop.is_set():
+            self._thread.start()
+
+    def request(self) -> None:
+        self._wake.set()
+
+    def cancel(self) -> None:
+        """Stop the run going on now (if any); the runner goes on."""
+        if self._running.is_set():
+            self._cancel.set()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._cancel.set()
+        self._wake.set()
+
+    def is_running(self) -> bool:
+        return self._running.is_set()
+
+    def run_once(self) -> None:
+        """One run now, in the calling thread (also used by tests)."""
+        with self.gate.shared(self.name):
+            self._cancel.clear()
+            self._running.set()
+            self._last_start = time.monotonic()
+            try:
+                self.on_start()
+                result = self.work(self._cancel)
+            except Cancelled as exc:
+                self._running.clear()
+                self.on_done(None, str(exc) or "stopped")
+                return
+            except Exception as exc:  # the runner goes on whatever happens
+                log.exception("%s failed", LABELS.get(self.name, self.name))
+                self._running.clear()
+                self.on_done(None, str(exc) or type(exc).__name__)
+                return
+            self._running.clear()
+        self.on_done(result, "")
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            every = self.interval()
+            self._wake.wait(timeout=every if every else None)
+            self._wake.clear()
+            if self._stop.is_set():
+                break
+            gap = self.min_gap() - (time.monotonic() - self._last_start)
+            if self._last_start and gap > 0 and self._stop.wait(gap):
+                break
+            self.run_once()

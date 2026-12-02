@@ -66,7 +66,25 @@ def run_console(base: Path, cfg_file: Path, once: bool) -> int:
     if problems:
         print(f"Please edit {cfg_file} and run again.")
         return 2
-    scheduler = Scheduler(lambda: Downloader(cfg, base_dir=base), cfg.interval_minutes)
+    from . import statsjob
+
+    db_path = cfg.data_path(base) / "history.db"
+
+    def statistics() -> None:
+        """The console has no separate processes: the statistics run here."""
+        try:
+            statsjob.run(lambda text, done=None, total=None: log.info("Statistics: %s", text),
+                         lambda: False, str(db_path), cfg, str(base))
+        except Exception:
+            log.exception("Statistics failed")
+
+    def after(text: str) -> None:
+        if text.startswith("Last run ") and scheduler.last_result is not None \
+                and scheduler.last_result.houses_saved:
+            statistics()
+
+    scheduler = Scheduler(lambda: Downloader(cfg, base_dir=base), cfg.interval_minutes,
+                          on_status=after)
     if once:
         result = scheduler.run_once()
         return 0 if result and not result.errors else 1

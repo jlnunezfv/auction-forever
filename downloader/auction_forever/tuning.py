@@ -63,9 +63,14 @@ GROUPS = (
      "The advice on your listed auctions, the data age warning and the notices."),
     ("patterns", "Patterns and events",
      "Hour and weekday patterns, undercuts and the gold per hour comparison."),
+    ("work", "Background work",
+     "The download, the statistics and the addon import run side by side, each in its own"
+     " process: how often, how long a write waits for another one, and how often the Log"
+     " shows a running task."),
 )
 GROUP_NAMES = {k: name for k, name, _ in GROUPS}
 
+W = "auction_forever.background"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -250,6 +255,22 @@ PARAMS: tuple[Param, ...] = (
           help="Days marked as events (Maintenance > Events) and the next 2 days are left"
                " out of the usual price and the fair value.",
           targets=((F, "EXCLUDE_EVENTS", 1),)),
+    # -- background work (background.py) ----------------------------------------------
+    Param("addon_check_minutes", "work", "Check the addon files every (minutes)", 5, "int",
+          1, 120, "How often the in-game scanner and Price Broker files are read. They are"
+          " also read after every saved download.", ((W, "ADDON_CHECK_MINUTES", 1),)),
+    Param("stats_min_gap_minutes", "work", "Pause between two statistics runs (minutes)", 0,
+          "int", 0, 240, "The statistics start as soon as a download is saved. A pause"
+          " saves computer time when downloads come often; downloads saved meanwhile are"
+          " computed together in the next run.", ((W, "STATS_MIN_GAP_MINUTES", 1),)),
+    Param("busy_seconds", "work", "A write waits for another one up to (seconds)", 600,
+          "int", 10, 3600, "The download, the statistics and the addon import write to the"
+          " same database, one at a time. A write waits this long for the one going on;"
+          " after that it fails and is tried again at the next run. Used by new"
+          " connections (restart to apply everywhere).", ((W, "BUSY_SECONDS", 1),)),
+    Param("log_seconds", "work", "Log line of a running task every (seconds)", 5, "int", 1,
+          120, "While a long task runs, the Log page gets a line this often with what it is"
+          " doing and for how long.", ((W, "LOG_SECONDS", 1),)),
 )
 BY_KEY = {p.key: p for p in PARAMS}
 

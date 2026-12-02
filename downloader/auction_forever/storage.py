@@ -44,6 +44,15 @@ def save_snapshot(data_dir: Path, region: str, house, auctions: list, commoditie
     return (path, final) if temporary else path
 
 
+def load_snapshot(path: Path) -> dict:
+    """Read a raw file written by save_snapshot (also a temporary one)."""
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        payload = json.load(fh)
+    payload.setdefault("auctions", [])
+    payload.setdefault("commodities", [])
+    return payload
+
+
 def summarize(house, auctions: list, commodities: list) -> dict:
     """Per item: lowest unit price, total quantity and number of auctions."""
     items: dict[int, dict] = {}

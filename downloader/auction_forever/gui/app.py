@@ -12,8 +12,9 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from .. import broker_export, fmt, ingame
-from .. import ownresults, tuning
+from .. import addonjob, background, fmt, statsjob
+from .. import tuning
+from ..background import JobProcess, Runner, WorkGate
 from ..config import save_config
 from ..worker import ProcessDownloader
 from ..prefs import Prefs
@@ -57,7 +58,23 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     state = {}
     state["cfg"], state["problems"] = load_valid_config(cfg_file)
     cfg = state["cfg"]
-    scheduler = Scheduler(lambda c=cfg: ProcessDownloader(c, base_dir=base), cfg.interval_minutes)
+    # Three independent background jobs, each in its own process
+    # (background.py): downloads, statistics, addon import.
+    gate = WorkGate()
+    # Named, not passed: the processes import them (imported here too, so the
+    # .exe build includes them).
+    stats_job = JobProcess("statistics", f"{statsjob.__name__}:run")
+    addon_job = JobProcess("addon import", f"{addonjob.__name__}:run")
+    runners: dict[str, Runner] = {}
+
+    def stats_wanted() -> None:  # a download was saved (called in the scheduler's thread)
+        if "stats" in runners:
+            runners["stats"].request()
+
+    def make_downloader(c):
+        return lambda: ProcessDownloader(c, base_dir=base, on_saved=stats_wanted)
+
+    scheduler = Scheduler(make_downloader(cfg), cfg.interval_minutes, gate=gate)
     data_dir = cfg.data_path(base)
     db_path = data_dir / "history.db"
     prefs = Prefs(base / "prefs.json")
@@ -83,8 +100,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         state["cfg"] = new_cfg
         state["problems"] = []
         tuning.apply(new_cfg.analysis)
-        scheduler.reload(lambda c=new_cfg: ProcessDownloader(c, base_dir=base),
-                         new_cfg.interval_minutes)
+        shared.set_log_seconds(background.LOG_SECONDS)
+        scheduler.reload(make_downloader(new_cfg), new_cfg.interval_minutes)
         shared.wowhead_seconds = new_cfg.wowhead_seconds
         shared.data.region = new_cfg.region
         scheduler.start()
@@ -180,9 +197,46 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
         shared.run_task("Unify auction houses", find, ask, text="counting the stored downloads")
 
-    # -- in-game scans: the addon file, checked every 5 minutes (ingame.py) --
+    # -- statistics: their own process, after every saved download (statsjob.py) --
+    stats_state = {"report": None}
+
+    def stats_start() -> None:
+        stats_state["report"] = shared.thread_task("Statistics", "starting")
+
+    def stats_progress(text, done=None, total=None) -> None:
+        report = stats_state["report"]
+        if report is not None:
+            report(text, done, total)
+
+    def stats_work(cancel):
+        return stats_job.run({"db_path": str(db_path), "cfg": state["cfg"],
+                              "base_dir": str(base)}, progress=stats_progress, cancel=cancel)
+
+    def stats_done(result, error: str) -> None:
+        report = stats_state["report"]
+        if report is not None:
+            report.end()
+        shared.post(lambda: stats_finished(result, error))
+
+    def stats_finished(result, error: str) -> None:
+        if error:
+            status(f"Statistics: {error}. They are computed again after the next download.")
+            return
+        if not result.ran:
+            return
+        status(result.text())
+        if result.more_pending:
+            runners["stats"].request()
+        shared.data_changed.emit()  # the new statistics are published: read them again
+        notify_flips_and_alerts()
+
+    runners["stats"] = Runner("stats", gate, stats_work, stats_done,
+                              min_gap=lambda: background.STATS_MIN_GAP_MINUTES * 60,
+                              on_start=stats_start)
+
+    # -- in-game scans: the addon files, their own process (addonjob.py) -----------
     watch = {"busy": False, "next": 0.0, "problem": "", "files": True, "step": "",
-             "pending": False}
+             "pending": False, "manual": False}
 
     def broker_imported() -> None:
         """New holdings, posts or purchases: Portfolio and Today read them again."""
@@ -191,10 +245,11 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                                                              window.pages.get("home")):
             window.refresh_current()
 
+    def addon_folders():
+        return state["cfg"].wow_addons_path, state["cfg"].wow_savedvariables_path
+
     def check_ingame(manual: bool = False, after_download: bool = False) -> None:
-        folder = state["cfg"].wow_addons_path
-        saved = state["cfg"].wow_savedvariables_path
-        watch["next"] = time.time() + ingame.CHECK_MINUTES * 60
+        folder, saved = addon_folders()
         if not (folder or saved):
             if manual:
                 status("In-game scans: choose the AddOns or the SavedVariables folder in"
@@ -205,88 +260,76 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 status("In-game scans: a check is already running"
                        + (f" ({watch['step']})." if watch["step"] else "."))
             return
-        watch["busy"] = True
-        watch["step"] = "looking for a new addon file"
+        watch["manual"] = watch["manual"] or manual
         if manual:
             status("In-game scans: looking for a new addon file...")
-        region = state["cfg"].region
-        if window is not None:
-            window.ingame_busy_changed()
-        report = shared.start_task("In-game scans", watch["step"])
+        runners["addon"].request()
 
-        def set_step(text: str) -> None:
-            watch["step"] = text
-            report(text)
-            shared.post(lambda: (status(f"In-game scans: {text}..."),
-                                 window is not None and window.ingame_busy_changed()))
+    addon_state = {"report": None}
 
-        def work():
-            # Never wait for a running download (it can take minutes): the
-            # check runs again as soon as the download ends.
-            if not scheduler.run_lock.acquire(blocking=False):
-                return None
-            try:
-                result = ingame.check(folder, data_dir, db_path, region, saved_path=saved,
-                                      log_step=set_step)
-                set_step("reading the Price Broker Forever file")
-                try:
-                    line = ownresults.check(folder, saved, db_path, region)
-                except Exception as exc:  # never stop the in-game check for it
-                    line = f"Price Broker file could not be read: {exc}"
-                if line:
-                    shared.post(lambda: (shared.add_log(f"{time.strftime('%H:%M:%S')}  {line}"),
-                                         broker_imported()))
-                return result
-            finally:
-                scheduler.run_lock.release()
+    def addon_start() -> None:
+        watch["busy"] = True
+        watch["step"] = "looking for a new addon file"
+        addon_state["report"] = shared.thread_task("In-game scans", watch["step"])
+        shared.post(lambda: window is not None and window.ingame_busy_changed())
 
-        def finished(result, error: str = "") -> None:
+    def addon_progress(text, done=None, total=None) -> None:
+        watch["step"] = text
+        report = addon_state["report"]
+        if report is not None:
+            report(text, done, total)
+        shared.post(lambda: window is not None and window.ingame_busy_changed())
+
+    def addon_work(cancel):
+        folder, saved = addon_folders()
+        if not (folder or saved):
+            return None
+        return addon_job.run({"addons_path": folder, "saved_path": saved,
+                              "data_dir": str(data_dir), "db_path": str(db_path),
+                              "region": state["cfg"].region,
+                              "analysis": state["cfg"].analysis},
+                             progress=addon_progress, cancel=cancel)
+
+    def addon_done(result, error: str) -> None:
+        watch["next"] = time.time() + background.ADDON_CHECK_MINUTES * 60
+        report = addon_state["report"]
+        if report is not None:
             report.end()
-            watch["busy"] = False
-            watch["step"] = ""
-            if error:
-                watch["problem"] = error
-                status(f"In-game scans failed: {error}")
-            elif result is None:
-                watch["pending"] = True
-                if manual:
-                    status("In-game scans: a download is running; checked when it ends.")
-            if result is None:
-                if window is not None:
-                    window.ingame_busy_changed()
-                return
-            done(result)
+        shared.post(lambda: addon_finished(result, error))
 
-        def done(result) -> None:
-            watch["problem"] = result.problem
-            watch["files"] = bool(result.files) or bool(shared.data.ingame_status()["last_copy_at"])
-            if manual or result.copied or result.problem:
-                status(result.text())
-            if result.new_scans or result.rematched:
-                shared.data_changed.emit()
-            elif window is not None:
-                if result.copied:
-                    window.refresh_ingame()  # the time of the last copy
+    def addon_finished(result, error: str) -> None:
+        manual = watch["manual"]
+        watch.update(busy=False, step="", manual=False, pending=False)
+        if error:
+            watch["problem"] = error
+            status(f"In-game scans failed: {error}")
+        if result is None or result.check is None:
+            if window is not None:
                 window.ingame_busy_changed()
-            if result.new_scans and tray is not None:
-                tray.showMessage("Auction Forever: in-game scan",
-                                 f"{result.new_scans} new in-game scan(s) read from the addon"
-                                 " file and matched with the API.",
-                                 QSystemTrayIcon.Information, 10000)
+            return
+        if result.broker_line:
+            shared.add_log(f"{time.strftime('%H:%M:%S')}  {result.broker_line}")
+            broker_imported()
+        check = result.check
+        watch["problem"] = check.problem
+        watch["files"] = bool(check.files) or bool(shared.data.ingame_status()["last_copy_at"])
+        if manual or check.copied or check.problem:
+            status(check.text())
+        if check.new_scans or check.rematched:
+            shared.data_changed.emit()
+        elif window is not None:
+            if check.copied:
+                window.refresh_ingame()  # the time of the last copy
+            window.ingame_busy_changed()
+        if check.new_scans and tray is not None:
+            tray.showMessage("Auction Forever: in-game scan",
+                             f"{check.new_scans} new in-game scan(s) read from the addon"
+                             " file and matched with the API.",
+                             QSystemTrayIcon.Information, 10000)
 
-        def run():
-            try:
-                result = work()
-            except Exception as exc:  # shown, and the button never stays on "Checking..."
-                log.exception("In-game scans failed")
-                message = str(exc) or type(exc).__name__
-                shared.post(lambda: finished(None, message))
-                return
-            shared.post(lambda: finished(result))
-
-        import threading
-
-        threading.Thread(target=run, name="in-game scans", daemon=True).start()
+    runners["addon"] = Runner("addon", gate, addon_work, addon_done,
+                              interval=lambda: background.ADDON_CHECK_MINUTES * 60,
+                              on_start=addon_start)
 
     def open_ingame_folder():
         folder = data_dir / "addon-files"
@@ -333,15 +376,14 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 " you delete it.\n\nMove the data now?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
-        ingame_timer.stop()  # nothing writes to the data while it is copied
-
         def work(report):
+            # Alone: the download, the statistics and the addon import wait.
             with scheduler.locked(report):
                 result = datamove.move_data(data_dir, target, report)
                 new_cfg = dataclasses.replace(state["cfg"], data_dir=str(target))
                 save_config(new_cfg, cfg_file)
                 state["cfg"] = new_cfg
-                scheduler.stop()  # no download into the old folder before the restart
+                stop_background()  # nothing into the old folder before the restart
             return result
 
         def done(result):
@@ -356,7 +398,6 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             restart()
 
         def failed(message):
-            ingame_timer.start()
             QMessageBox.warning(window, "Move data",
                                 f"The data was not moved; the app goes on with the current"
                                 f" folder.\n\n{message}")
@@ -395,8 +436,17 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             QProcess.startDetached(sys.executable, ["-m", "auction_forever", *sys.argv[1:]])
         quit_app()
 
-    def quit_app():
+    def stop_background() -> None:
+        """End the download, the statistics and the addon import (their
+        processes too). A job stopped half way published nothing."""
         scheduler.stop()
+        for runner in runners.values():
+            runner.stop()
+        for job in (stats_job, addon_job):
+            job.stop()
+
+    def quit_app():
+        stop_background()
         if shared.crawler is not None:
             shared.crawler.stop()
         if window is not None:
@@ -447,8 +497,11 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             shared.data_changed.emit()  # new data: the pages read it again
         elif window is not None:
             window.refresh_status()  # nothing new: no page is read again
-        watch["pending"] = False
-        check_ingame(after_download=True)  # match the in-game scans with the new data
+        if result is not None and result.houses_saved:
+            check_ingame(after_download=True)  # match the in-game scans with the new data
+
+    def notify_flips_and_alerts() -> None:
+        """After new statistics: the flips and the watchlist price alerts."""
         flips = shared.check_flip_notices()
         if flips and tray is not None:
             lines = [f"{f['name']}: buy {f['units']:,} up to {fmt.format_money(f['max_buy'])},"
@@ -482,10 +535,11 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         tray.show()
     else:
         app.setQuitOnLastWindowClosed(True)
-        app.aboutToQuit.connect(scheduler.stop)
+        app.aboutToQuit.connect(stop_background)
 
     def backfill(report):
-        """Complete what scans saved by older versions miss (in the background)."""
+        """Complete what scans saved by older versions miss (in the background).
+        Statistics never computed are left to the statistics job."""
         from ..history import HistoryDB
 
         if not db_path.exists():
@@ -500,24 +554,20 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                                                " (first start of this version)..."))
                     report("combining the stored downloads into auction houses")
                     fixed += db.unify_factions()
-                if db.needs_kpis():
-                    shared.post(lambda: status("Computing the selling statistics of every"
-                                               " item (first start of this version)..."))
-                    fixed += db.compute_kpis(progress=lambda done, total, text=None: report(
-                        "selling statistics" + (f": {text}" if text else ""), done, total))
-                    # New statistics: send them to Price Broker Forever at once.
-                    report("sending prices to Price Broker Forever")
-                    broker_export.export_after_download(db.conn, state["cfg"], base,
-                                                        db_path.parent)
             finally:
                 db.close()
         return fixed
 
-    shared.run_task("Preparing the database", backfill,
-                    lambda fixed: fixed and shared.data_changed.emit())
-    ingame_timer = QTimer(app, interval=ingame.CHECK_MINUTES * 60 * 1000)
-    ingame_timer.timeout.connect(check_ingame)
-    ingame_timer.start()
+    def backfilled(fixed) -> None:
+        if fixed:
+            shared.data_changed.emit()
+        # Statistics left by a download that was stopped, or never computed.
+        runners["stats"].request()
+
+    shared.run_task("Preparing the database", backfill, backfilled,
+                    lambda _message: runners["stats"].request())
+    for runner in runners.values():
+        runner.start()
     QTimer.singleShot(3000, check_ingame)
     window.show()
     if state["problems"]:

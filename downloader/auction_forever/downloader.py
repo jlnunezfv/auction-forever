@@ -7,7 +7,6 @@ import logging
 import time
 from contextlib import nullcontext
 import queue
-import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -16,7 +15,7 @@ from email.utils import parsedate_to_datetime
 
 from .api import ApiError, BattleNetClient, BudgetError
 from .config import Config, parallel_workers
-from . import broker_export, kpis, storage
+from . import kpis, storage
 from .history import HistoryDB
 from . import progress as P
 
@@ -126,10 +125,32 @@ class RunResult:
         return text
 
 
+@dataclass
+class Staged:
+    """A downloaded house written to a temporary raw file, waiting to be saved."""
+    tmp: object             # Path of the temporary .json.gz.tmp file
+    final: object           # its name once the download is saved
+    last_modified: str | None
+    taken_at: datetime
+    count: int              # auctions + commodities
+    broken: int             # auctions without id or item
+    summary: dict           # storage.summarize(), for the latest/ files
+
+
 class Downloader:
-    def __init__(self, cfg: Config, client: BattleNetClient | None = None, base_dir=None):
+    """Downloads the selected auction houses and saves the new scans.
+
+    It computes no statistics: once a download is saved it marks its hours
+    as waiting for the statistics job (statsjob.py, its own process) and
+    calls on_saved(), so the statistics start while this process goes on
+    with the files and the item names.
+    """
+
+    def __init__(self, cfg: Config, client: BattleNetClient | None = None, base_dir=None,
+                 on_saved=None):
         from . import tuning
-        tuning.apply(cfg.analysis)  # the download process computes with the user's settings
+        tuning.apply(cfg.analysis)  # the download process uses the user's settings
+        self.on_saved = on_saved
         self.cfg = cfg
         self.client = client or BattleNetClient(cfg.client_id, cfg.client_secret,
                                                 cfg.region, cfg.locale)
@@ -355,6 +376,7 @@ class Downloader:
         saved (no partial scans); the next scheduled download tries again.
         """
         self._saved_hours: set[int] = set()
+        self._unavailable = result.houses_unavailable
         houses = self.find_houses()
         if not getattr(self, "catalog", None) and not houses:
             # Never true for the real API: treat it as an API problem.
@@ -368,14 +390,28 @@ class Downloader:
             return result
         self.progress.set_houses(houses)
         exported = {}
-        raw_files = []          # (temporary path, final path)
+        raw_files = []          # (temporary path, final path) of the saved houses
+        staged_files = []       # every temporary file written (deleted unless saved)
         new_last_modified = {}  # applied only once the download is saved
         try:
+            staged = self._download_all(houses, now, staged_files)
+            # Everything is downloaded and on disk: only now take the write
+            # lock, for the saving alone (not for the network time).
+            self.progress.set_phase("saving the new scans")
             with (self.history.run_transaction() if self.history else nullcontext()):
-                self._download_all(houses, now, result, exported, raw_files,
-                                   new_last_modified)
+                for house, data in staged:
+                    try:
+                        self._save_house(house, data, result, exported, raw_files,
+                                         new_last_modified)
+                    except DownloadIncomplete as exc:
+                        self.progress.update(house.id, stage=P.FAILED, error=str(exc))
+                        raise
+                if self.history and self._saved_hours:
+                    # Saved with the scans: the statistics job picks them up
+                    # even if this process stops right after.
+                    self.history.mark_stats_pending(self.cfg.region, sorted(self._saved_hours))
         except DownloadIncomplete as exc:
-            for tmp, _ in raw_files:
+            for tmp in staged_files:
                 tmp.unlink(missing_ok=True)
             result.aborted = True
             result.houses_saved = 0
@@ -384,32 +420,30 @@ class Downloader:
             log.warning("Download incomplete, nothing was saved: %s", exc)
             return result
         except BaseException:
-            for tmp, _ in raw_files:
+            for tmp in staged_files:
                 tmp.unlink(missing_ok=True)
             raise
 
         # Saved: now publish the files and update the in-memory state.
+        if result.houses_saved and self.on_saved is not None:
+            try:
+                self.on_saved()
+            except Exception:  # telling is optional: the job also runs later
+                log.exception("Could not start the statistics")
         self.progress.set_phase("writing files and totals")
+        published = set()
         for tmp, final in raw_files:
             tmp.replace(final)
+            published.add(tmp)
+        for tmp in staged_files:
+            if tmp not in published:
+                tmp.unlink(missing_ok=True)  # unchanged data: not kept
         self._last_modified.update(new_last_modified)
         stats = None
         if self.history and result.houses_saved:
-            self.progress.set_phase("adding up the auction houses")
-            if self.history.get_meta("markets_changed"):
-                self.history.unify_factions()  # a house changed server type: everything again
-            else:
-                self.history.unify_factions(self.cfg.region, sorted(self._saved_hours))
-            self.history.refresh_latest_totals(self.cfg.region)
-            self.progress.set_phase("computing selling statistics")
-            try:
-                self.history.compute_kpis(self.cfg.region)
-            except sqlite3.Error as exc:  # statistics are optional: keep the download
-                log.warning("Could not compute the selling statistics: %s", exc)
+            # The statistics published last (the new ones follow from the
+            # statistics job, which also sends them to Price Broker Forever).
             stats = kpis.load_core(self.history.conn, self.cfg.region)
-            self.progress.set_phase("sending prices to Price Broker Forever")
-            broker_export.export_after_download(self.history.conn, self.cfg, self.base_dir,
-                                                self.data_dir)
         if exported:
             storage.write_latest(self.data_dir, self.cfg.region, exported, now,
                                  self.cfg.addon_export_path, stats)
@@ -420,22 +454,22 @@ class Downloader:
             self._lookup_names(now)
         return result
 
-    def _download_all(self, houses: list[House], now: datetime, result: RunResult,
-                      exported: dict, raw_files: list, new_last_modified: dict) -> None:
+    def _download_all(self, houses: list[House], now: datetime,
+                      staged_files: list) -> list[tuple[House, Staged | None]]:
         """Fetch up to `parallel_downloads` houses at the same time.
 
-        Downloading runs in worker threads; saving runs here, one house at a
-        time, in the same database transaction. A house only starts
-        downloading when there is a free slot, and a slot is freed once its
-        house was saved, so at most `parallel_downloads` houses are held in
-        memory (each can be hundreds of MB).
+        Each worker thread downloads a house and writes it to a temporary
+        raw file (then frees its memory), so nothing big is held and no
+        database lock is taken while downloading. Returns (house, Staged or
+        None when unchanged) in house order; raises DownloadIncomplete when
+        a house failed (nothing is saved then).
         """
         workers = parallel_workers(self.cfg.parallel_downloads, len(houses)) or 1
         self.progress.set_parallel(workers)
         # Read the database here, not in the worker threads.
         since = {h.id: self._known_last_modified(h.id) for h in houses}
-        slots = threading.Semaphore(workers)
         stop = threading.Event()
+        files_lock = threading.Lock()
 
         results: queue.Queue = queue.Queue()
         todo: queue.Queue = queue.Queue()
@@ -448,17 +482,20 @@ class Downloader:
                     house = todo.get_nowait()
                 except queue.Empty:
                     return
-                slots.acquire()
-                if stop.is_set():
-                    return
                 try:
                     data = self.fetch_house(house, since[house.id])
                     if data is None:
                         self.progress.update(house.id, stage=P.UNCHANGED)
-                    else:
-                        self.progress.update(house.id, stage=P.DOWNLOADED,
-                                             auctions=len(data[0]) + len(data[1]))
-                    results.put((house, data, None))
+                        results.put((house, None, None))
+                        continue
+                    staged = self._stage(house, data, now)
+                    data = None  # free the memory before the next house
+                    with files_lock:
+                        staged_files.append(staged.tmp)
+                    if stop.is_set():
+                        return
+                    self.progress.update(house.id, stage=P.DOWNLOADED, auctions=staged.count)
+                    results.put((house, staged, None))
                 except ApiError as exc:
                     results.put((house, None, exc))
                 except Exception as exc:  # unexpected: still report it
@@ -468,52 +505,58 @@ class Downloader:
                    for i in range(workers)]
         for t in threads:
             t.start()
+        staged: dict[int, Staged | None] = {}
         try:
             for _ in houses:
                 house, data, error = results.get()
-                try:
-                    if error is not None and self._not_open_yet(house, error):
-                        # Listed but its auctions are not published (yet): a
-                        # house that never had data does not block the others.
-                        log.warning("House %s (%s) is listed but has no auction data yet: %s",
-                                    house.id, house.name, error)
-                        result.houses_unavailable.append(f"{house.id} {house.name}")
-                        self.progress.update(house.id, stage=P.EMPTY,
-                                             error="listed, but no auction data yet (404)")
-                        continue
-                    if error is not None:
-                        self.progress.update(house.id, stage=P.FAILED, error=str(error))
-                        raise DownloadIncomplete(
-                            f"house {house.id} ({house.name}): {error}") from error
-                    try:
-                        self._save_house(house, data, now, result, exported, raw_files,
-                                         new_last_modified)
-                    except DownloadIncomplete as exc:
-                        self.progress.update(house.id, stage=P.FAILED, error=str(exc))
-                        raise
-                finally:
-                    data = None  # free the memory before the next house starts
-                    slots.release()
+                if error is not None and self._not_open_yet(house, error):
+                    # Listed but its auctions are not published (yet): a
+                    # house that never had data does not block the others.
+                    log.warning("House %s (%s) is listed but has no auction data yet: %s",
+                                house.id, house.name, error)
+                    self._unavailable.append(f"{house.id} {house.name}")
+                    self.progress.update(house.id, stage=P.EMPTY,
+                                         error="listed, but no auction data yet (404)")
+                    continue
+                if error is not None:
+                    self.progress.update(house.id, stage=P.FAILED, error=str(error))
+                    raise DownloadIncomplete(
+                        f"house {house.id} ({house.name}): {error}") from error
+                staged[house.id] = data
         finally:
             stop.set()
-            for _ in threads:  # wake workers still waiting for a slot
-                slots.release()
             for t in threads:
                 t.join(timeout=1)  # a fetch still in flight finishes on its own
+        return [(h, staged[h.id]) for h in houses if h.id in staged]
 
-    def _save_house(self, house: House, data, now: datetime, result: RunResult,
+    def _stage(self, house: House, data, now: datetime) -> Staged:
+        """Write a downloaded house to its temporary raw file."""
+        auctions, commodities, last_modified = data
+        taken_at = now
+        if last_modified:
+            try:
+                taken_at = parsedate_to_datetime(last_modified)
+            except (TypeError, ValueError):
+                pass
+        everything = auctions + commodities
+        broken = sum(1 for a in everything
+                     if "id" not in a or not isinstance(a.get("item"), dict))
+        tmp, final = storage.save_snapshot(self.data_dir, self.cfg.region, house, auctions,
+                                           commodities, taken_at, temporary=True)
+        return Staged(tmp, final, last_modified, taken_at, len(everything), broken,
+                      storage.summarize(house, auctions, commodities))
+
+    def _save_house(self, house: House, staged: Staged | None, result: RunResult,
                     exported: dict, raw_files: list, new_last_modified: dict) -> None:
-        if data is None:  # 304 Not Modified
+        if staged is None:  # 304 Not Modified
             result.houses_unchanged += 1
             return
         self.progress.update(house.id, stage=P.SAVING)
-        auctions, commodities, last_modified = data
-        everything = auctions + commodities
         log.info("House %s (%s): %d auctions, Last-Modified: %s", house.id, house.name,
-                 len(everything), last_modified or "not sent")
-        if last_modified:
-            new_last_modified[house.id] = last_modified
-        if not everything:
+                 staged.count, staged.last_modified or "not sent")
+        if staged.last_modified:
+            new_last_modified[house.id] = staged.last_modified
+        if not staged.count:
             before = self.history.last_auction_count(self.cfg.region, house.id) \
                 if self.history else None
             if before:
@@ -523,31 +566,27 @@ class Downloader:
             result.houses_empty += 1  # a house without auctions: nothing to store
             self.progress.update(house.id, stage=P.EMPTY)
             return
-        broken = sum(1 for a in everything if "id" not in a or not isinstance(a.get("item"), dict))
-        if broken > len(everything) * 0.01:
-            raise DownloadIncomplete(f"house {house.id}: {broken:,} malformed auctions")
-        taken_at = now
-        if last_modified:
-            try:
-                taken_at = parsedate_to_datetime(last_modified)
-            except (TypeError, ValueError):
-                pass
-        if self.history and not self.history.record(
-                self.cfg.region, house, everything, taken_at, last_modified,
-                self.progress.download_seconds(house.id)):
-            # Same data as the previous download (Blizzard has not published
-            # a new data set yet), or already stored before a restart.
-            log.info("House %s: no new data since the last download", house.id)
-            result.houses_unchanged += 1
-            self.progress.update(house.id, stage=P.UNCHANGED)
-            return
-        ts = int(taken_at.timestamp())
+        if staged.broken > staged.count * 0.01:
+            raise DownloadIncomplete(f"house {house.id}: {staged.broken:,} malformed auctions")
+        if self.history:
+            payload = storage.load_snapshot(staged.tmp)
+            everything = payload["auctions"] + payload["commodities"]
+            payload = None
+            if not self.history.record(self.cfg.region, house, everything, staged.taken_at,
+                                       staged.last_modified,
+                                       self.progress.download_seconds(house.id)):
+                # Same data as the previous download (Blizzard has not published
+                # a new data set yet), or already stored before a restart.
+                log.info("House %s: no new data since the last download", house.id)
+                result.houses_unchanged += 1
+                self.progress.update(house.id, stage=P.UNCHANGED)
+                return
+        ts = int(staged.taken_at.timestamp())
         self._saved_hours.add(ts - ts % 3600)
-        raw_files.append(storage.save_snapshot(self.data_dir, self.cfg.region, house,
-                                               auctions, commodities, taken_at, temporary=True))
-        exported[house.id] = storage.summarize(house, auctions, commodities)
+        raw_files.append((staged.tmp, staged.final))
+        exported[house.id] = staged.summary
         result.houses_saved += 1
-        result.auctions += len(everything)
+        result.auctions += staged.count
         self.progress.update(house.id, stage=P.SAVED)
 
     def _lookup_names(self, now: datetime) -> None:
