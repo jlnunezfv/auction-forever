@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 class AddonResult:
     check: object = None   # ingame.CheckResult
     broker_line: str = ""  # a line for the Log when the Price Broker file was read
+    own_results: int = 0   # new results of your own auctions waiting for a recalibration
 
 
 def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
@@ -45,4 +46,14 @@ def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
     except Exception as exc:  # never stop the in-game check for it
         log.warning("Price Broker file could not be read: %s", exc)
         result.broker_line = f"Price Broker file could not be read: {exc}"
+    from . import dbfiles
+    from .history import own_results_new
+    try:
+        conn = dbfiles.connect_ro(db_path)
+        try:
+            result.own_results = own_results_new(conn)
+        finally:
+            conn.close()
+    except Exception:  # no database yet
+        pass
     return result

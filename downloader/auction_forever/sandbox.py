@@ -32,7 +32,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import background, dbfiles
+from . import background, dbfiles, perflog
 
 log = logging.getLogger(__name__)
 
@@ -141,7 +141,9 @@ def publish(sandbox: SandboxConnection, db_path: Path, before_commit=None) -> di
         if dbfiles.is_split(conn):
             dbfiles.attach(conn, db_path)
         conn.execute("ATTACH DATABASE ? AS s", (uri(sandbox.scratch_path, "ro"),))
+        waiting = time.monotonic()
         conn.execute("BEGIN IMMEDIATE")
+        perflog.waited(time.monotonic() - waiting)
         try:
             for table in sandbox.sandbox_tables:
                 target = dbfiles.schema_of(conn, table)

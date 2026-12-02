@@ -72,6 +72,8 @@ GROUP_NAMES = {k: name for k, name, _ in GROUPS}
 
 W = "auction_forever.background"
 B = "auction_forever.backup"
+SJ = "auction_forever.statsjob"
+PL = "auction_forever.perflog"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -288,6 +290,22 @@ PARAMS: tuple[Param, ...] = (
           " job is writing, the window waits this long; after that the change is saved in"
           " the background as soon as the database is free, so the window never freezes.",
           ((W, "WINDOW_WRITE_SECONDS", 1),)),
+    Param("recalibrate_on_own_results", "work", "Recalibrate after new sales of yours", True,
+          "bool", help="When the addon import finds new results of your own auctions (Price"
+          " Broker posts, mailbox sales and expiries), the statistics run again at once, so"
+          " the calibration (section 10) learns from them without waiting for the next"
+          " download.", targets=((SJ, "RECALIBRATE_ON_OWN_RESULTS", 1),)),
+    Param("house_cache", "work", "Keep unchanged realm houses between statistics runs", True,
+          "bool", help="The statistics read each realm house's daily sums and order book."
+          " A house without a new scan since the last run is taken from a cache"
+          " (data/work/house-cache) instead of being read again: the same numbers, sooner.",
+          targets=((K, "HOUSE_CACHE", 1),)),
+    Param("perf_keep", "work", "Job runs kept in the performance history", 2000, "int", 100,
+          100000, "Download status shows how long each background job took and how long it"
+          " waited for the database, from this many latest runs.", ((PL, "PERF_KEEP", 1),)),
+    Param("perf_slow_wait", "work", "Database wait shown as slow (seconds)", 30, "int", 1, 3600,
+          "A job that waited this long at once for another one's write is marked SLOW in"
+          " Download status.", ((PL, "PERF_SLOW_WAIT", 1),)),
 )
 BY_KEY = {p.key: p for p in PARAMS}
 

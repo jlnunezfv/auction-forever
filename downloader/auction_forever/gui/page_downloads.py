@@ -9,7 +9,7 @@ from datetime import datetime
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QPushButton
 
-from .. import fmt
+from .. import fmt, perflog
 from .. import progress as P
 from ..ratelimit import BLIZZARD_PER_HOUR, BLIZZARD_PER_SECOND
 from .page import Page
@@ -57,6 +57,11 @@ class DownloadsPage(Page):
         self.add(self.houses)
         self.names = label(muted=True, wrap=True)
         self.add(self.names)
+        self.perf = label(muted=True, wrap=True)
+        self.perf.setToolTip("How long each background job took and how long it waited for"
+                             " the database (data/work/job-runs.jsonl). Settings > Background"
+                             " work: how many runs are kept.")
+        self.add(self.perf)
         self.timer = QTimer(self, interval=1000)
         self.timer.timeout.connect(self.refresh_progress)
 
@@ -109,6 +114,7 @@ class DownloadsPage(Page):
                 text += f", {unknown:,} unknown to Blizzard (retried weekly)"
             text += "."
         self.names.setText(text)
+        self.perf.setText(perflog.summary_text(self.data.db_path.parent))
 
     def refresh_progress(self) -> None:
         get = self.shared.actions.get("progress")

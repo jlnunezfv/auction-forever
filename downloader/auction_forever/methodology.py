@@ -237,8 +237,18 @@ computed in the next run, which starts right after. Stopped half way, nothing is
 changed.</li>
 <li><b>Addon import</b> (every {v("addon_check_minutes")} minutes and after each saved download):
 reads the in-game scanner and Price Broker files and matches the in-game scans with the
-API data.</li>
+API data. When it finds new results of your own auctions (Price Broker posts, mailbox
+sales and expiries), the statistics run again at once, so the calibration of section 10
+learns from them without waiting for the next download (recalibrate after new sales of
+yours: {v("recalibrate_on_own_results")}).</li>
 </ul>
+<p>A realm house without a new scan since the last statistics run, and whose daily sums did
+not change, is not read again: what was read of it last time is kept in data/work/house-cache
+(keep unchanged realm houses: {v("house_cache")}). The numbers are the same; only the reading is
+skipped. A changed setting reads every house again.</p>
+<p>Download status shows, per job, how many runs the last 24 hours had, how long they usually
+took and how long they waited for another job's write (from the {v("perf_keep")} latest runs; a
+wait of {v("perf_slow_wait")} seconds or more at once is marked SLOW).</p>
 <p>The database is two files: <b>history.db</b> keeps what was downloaded or imported (scans,
 auctions, sales, addon scans, your own results) and <b>stats.db</b> what is computed from it
 (the selling statistics, their daily sums, the calibration and the latest totals). Each

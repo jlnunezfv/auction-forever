@@ -63,9 +63,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     gate = WorkGate()
     # Named, not passed: the processes import them (imported here too, so the
     # .exe build includes them).
-    stats_job = JobProcess("statistics", f"{statsjob.__name__}:run")
-    addon_job = JobProcess("addon import", f"{addonjob.__name__}:run")
-    backup_job = JobProcess("backup", f"{backup.__name__}:run")
+    perf_dir = cfg.data_path(base)  # performance history (perflog.py)
+    stats_job = JobProcess("statistics", f"{statsjob.__name__}:run", perf_dir)
+    addon_job = JobProcess("addon import", f"{addonjob.__name__}:run", perf_dir)
+    backup_job = JobProcess("backup", f"{backup.__name__}:run", perf_dir)
     runners: dict[str, Runner] = {}
 
     def stats_wanted() -> None:  # a download was saved (called in the scheduler's thread)
@@ -311,6 +312,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         if result.broker_line:
             shared.add_log(f"{time.strftime('%H:%M:%S')}  {result.broker_line}")
             broker_imported()
+        if getattr(result, "own_results", 0) and statsjob.RECALIBRATE_ON_OWN_RESULTS:
+            runners["stats"].request()  # recalibrate with the new results of your auctions
         check = result.check
         watch["problem"] = check.problem
         watch["files"] = bool(check.files) or bool(shared.data.ingame_status()["last_copy_at"])

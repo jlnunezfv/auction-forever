@@ -201,6 +201,10 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
             db.set_meta(f"broker_file_mtime:{f}", mtime)
             db.conn.commit()
         db.set_meta(STATUS_KEY, json.dumps(status))
+        if posts:
+            from .history import mark_own_results, write_tx
+            with write_tx(db.conn):
+                mark_own_results(db.conn, posts)
         if not read:
             return ""
         return (f"Price Broker file: {posts} new post(s) of yours, {inv} item(s) in your"

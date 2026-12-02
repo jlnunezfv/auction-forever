@@ -17,7 +17,10 @@ from __future__ import annotations
 import logging
 import multiprocessing as mp
 import threading
+import time
 from pathlib import Path
+
+from . import perflog
 
 log = logging.getLogger(__name__)
 
@@ -84,16 +87,17 @@ def _worker_main(conn, cfg, base_dir, client_factory=None) -> None:
 
             reporter = threading.Thread(target=report, daemon=True)
             reporter.start()
+            perflog.take_lock_wait()
             try:
                 result = downloader.run_once()
             finally:
                 done.set()
                 reporter.join()
             send(("progress", downloader.progress.snapshot()))
-            send(("result", result))
+            send(("result", result, perflog.take_lock_wait()))
         except Exception as exc:  # reported to the window, the process goes on
             logging.getLogger(__name__).exception("Download failed")
-            send(("error", f"{type(exc).__name__}: {exc}"))
+            send(("error", f"{type(exc).__name__}: {exc}", perflog.take_lock_wait()))
     if downloader is not None:
         downloader.close()
 
@@ -121,6 +125,33 @@ class ProcessDownloader:
         child.close()
 
     def run_once(self):
+        """One download in the child process; the run is added to the
+        performance history (perflog.py)."""
+        started = time.monotonic()
+        state = {"outcome": "failed", "wait": 0.0, "result": None, "detail": ""}
+        try:
+            return self._run_once(state)
+        except RuntimeError as exc:
+            state["detail"] = str(exc)
+            raise
+        finally:
+            result = state["result"]
+            outcome = state["outcome"]
+            if result is not None and outcome == "ok":
+                if getattr(result, "aborted", False):
+                    outcome = "failed"
+                    state["detail"] = (result.errors or [""])[-1]
+                elif not getattr(result, "houses_saved", 0):
+                    outcome = "nothing"
+            try:
+                perflog.record(self.cfg.data_path(self.base_dir), "download",
+                               time.monotonic() - started, outcome,
+                               getattr(result, "auctions", 0) or 0, state["wait"],
+                               state["detail"])
+            except Exception:  # the history is optional
+                log.exception("Could not record the download run")
+
+    def _run_once(self, state):
         if self._process is None or not self._process.is_alive():
             self._start()
         self._conn.send(("run",))
@@ -149,8 +180,10 @@ class ProcessDownloader:
                     except Exception:  # telling is optional
                         log.exception("on_saved failed")
             elif kind == "result":
+                state.update(outcome="ok", result=message[1], wait=message[2])
                 return message[1]
             elif kind == "error":
+                state["wait"] = message[2]
                 raise RuntimeError(message[1])
 
     def close(self) -> None:

@@ -513,6 +513,10 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
         if new_mails:
             step("storing the mailbox results")
             result.new_mails = import_mails(conn, new_mails, region, now)
+            if result.new_mails:
+                from .history import mark_own_results, write_tx
+                with write_tx(conn):
+                    mark_own_results(conn, result.new_mails)
     finally:
         db.close()
     return result
