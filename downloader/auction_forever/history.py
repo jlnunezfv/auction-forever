@@ -25,7 +25,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import markets
+from . import background, markets
 from .suffixes import bonus_ids, modifiers_text, suffix_of
 
 log = logging.getLogger(__name__)
@@ -708,11 +708,84 @@ def _weighted_median(prices: list[tuple[int, int]]) -> int | None:
     return prices[-1][0]
 
 
+@contextmanager
+def write_tx(conn: sqlite3.Connection):
+    """One write transaction that takes the database write lock at its
+    start (BEGIN IMMEDIATE), waiting for another process's write to end.
+
+    Read-then-write work inside it sees no other writer's changes between
+    its reads and its writes. Not nestable: a transaction left open on the
+    connection (an implicit one) is committed first.
+    """
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+
+
+STATS_PENDING_KEY = "stats_pending"
+
+
+def stats_pending(conn: sqlite3.Connection) -> dict | None:
+    """{"gen": n, "hours": {region: [hour, ...]}} of the saved scans whose
+    statistics were not computed yet, or None."""
+    import json
+
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (STATS_PENDING_KEY,)).fetchone()
+    if not row:
+        return None
+    try:
+        value = json.loads(row[0])
+        return {"gen": int(value.get("gen", 0)),
+                "hours": {str(r): sorted({int(h) for h in hs})
+                          for r, hs in (value.get("hours") or {}).items()}}
+    except (ValueError, TypeError, AttributeError):
+        return {"gen": 0, "hours": {}}
+
+
+def mark_stats_pending(conn: sqlite3.Connection, region: str, hours) -> None:
+    """Add hours to the pending statistics (in the caller's transaction)."""
+    import json
+
+    pending = stats_pending(conn) or {"gen": 0, "hours": {}}
+    known = set(pending["hours"].get(region, []))
+    known.update(int(h) for h in hours)
+    pending["hours"][region] = sorted(known)
+    pending["gen"] += 1
+    conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                 (STATS_PENDING_KEY, json.dumps(pending)))
+
+
+def consume_stats_pending(conn: sqlite3.Connection, done: dict) -> dict | None:
+    """Clear the pending statistics after a run that computed `done` (as
+    read when it started), in the caller's transaction. When a download
+    marked more hours meanwhile (another generation), everything pending
+    stays for the next run: an hour can get a newer scan, and combining an
+    hour again is cheap. Returns what is still pending (or None)."""
+    now = stats_pending(conn)
+    if now is None or now["gen"] == done["gen"]:
+        conn.execute("DELETE FROM meta WHERE key=?", (STATS_PENDING_KEY,))
+        return None
+    return now
+
+
 class HistoryDB:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
-        self.conn = sqlite3.connect(path, check_same_thread=False)
+        # Several processes write to this file (downloads, statistics, addon
+        # imports): a writer waits up to BUSY_SECONDS for another one's write
+        # to end, and every write transaction takes the write lock at its
+        # start (IMMEDIATE), so it never fails half way because another
+        # process wrote in between (background.py).
+        self.conn = sqlite3.connect(path, check_same_thread=False,
+                                    timeout=background.BUSY_SECONDS,
+                                    isolation_level="IMMEDIATE")
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.execute("PRAGMA cache_size=-131072")  # 128 MB: big downloads and statistics
@@ -882,7 +955,13 @@ class HistoryDB:
     # -- one download = one transaction ---------------------------------------
     @contextmanager
     def run_transaction(self):
-        """Everything written inside is saved together at the end, or not at all."""
+        """Everything written inside is saved together at the end, or not at all.
+
+        The write lock is taken at the start: keep what runs inside short
+        (no network, no heavy work that does not need the database)."""
+        if self.conn.in_transaction:
+            self.conn.commit()
+        self.conn.execute("BEGIN IMMEDIATE")
         self._in_run = True
         try:
             yield
@@ -895,7 +974,16 @@ class HistoryDB:
 
     def _tx(self):
         # Inside run_transaction the outer block commits; otherwise commit now.
-        return nullcontext() if getattr(self, "_in_run", False) else self.conn
+        return nullcontext() if getattr(self, "_in_run", False) else write_tx(self.conn)
+
+    # -- statistics waiting to be computed (statsjob.py) ----------------------
+    def mark_stats_pending(self, region: str, hours) -> None:
+        """New scans of these hours wait for the statistics job. Written in
+        the caller's transaction, so it is saved together with the scans."""
+        mark_stats_pending(self.conn, region, hours)
+
+    def stats_pending(self) -> dict | None:
+        return stats_pending(self.conn)
 
     def last_auction_count(self, region: str, house_id: int) -> int | None:
         row = self.conn.execute(
@@ -1146,8 +1234,6 @@ class HistoryDB:
         hours (unix time of their start) are rebuilt, else everything.
         Returns the number of (market, hour) rows written.
         """
-        if hours is None and region is None:
-            self.conn.execute("DELETE FROM meta WHERE key = 'markets_changed'")
         where, args = ["1=1"], []
         if region:
             where.append("s.region = ?")
@@ -1159,6 +1245,8 @@ class HistoryDB:
             args += list(hours)
         c = self.conn
         with self._tx():
+            if hours is None and region is None:
+                c.execute("DELETE FROM meta WHERE key = 'markets_changed'")
             c.execute("DROP TABLE IF EXISTS temp.unify_scans")
             c.execute(
                 "CREATE TEMP TABLE unify_scans AS SELECT id, region, house_id, faction, hour,"
@@ -1426,7 +1514,7 @@ class HistoryDB:
         return row[0] if row else None
 
     def set_meta(self, key: str, value: str) -> None:
-        with self.conn:
+        with self._tx():
             self.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
 
     def set_last_run_requests(self, count: int, when: datetime) -> None:

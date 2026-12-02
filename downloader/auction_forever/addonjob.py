@@ -1,0 +1,48 @@
+"""The addon import job: the in-game scanner file and the Price Broker file.
+
+It runs in its own process (background.JobProcess) every few minutes, and
+after each saved download (to match the in-game scans with the new API
+data). It does not wait for the downloads or the statistics: reading and
+parsing the files (the heavy part) needs no database lock, and its writes
+are short transactions that take their turn with the other writers.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+from .background import Cancelled
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class AddonResult:
+    check: object = None   # ingame.CheckResult
+    broker_line: str = ""  # a line for the Log when the Price Broker file was read
+
+
+def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
+        db_path: str, region: str, analysis: dict | None = None) -> AddonResult:
+    from . import ingame, ownresults, tuning
+
+    tuning.apply(analysis)
+    result = AddonResult()
+
+    def step(text: str) -> None:
+        progress(text)
+        if cancelled():
+            raise Cancelled("addon import stopped")
+
+    step("looking for a new addon file")
+    result.check = ingame.check(addons_path, Path(data_dir), Path(db_path), region,
+                                saved_path=saved_path, log_step=step)
+    step("reading the Price Broker Forever file")
+    try:
+        result.broker_line = ownresults.check(addons_path, saved_path, Path(db_path), region)
+    except Exception as exc:  # never stop the in-game check for it
+        log.warning("Price Broker file could not be read: %s", exc)
+        result.broker_line = f"Price Broker file could not be read: {exc}"
+    return result

@@ -1,4 +1,10 @@
-"""Runs the downloader in a background thread every N minutes."""
+"""Runs the downloader in a background thread every N minutes.
+
+The download runs side by side with the statistics and the addon import
+(background.py): it holds the WorkGate's shared side while it runs, and the
+maintenance tasks below take the gate exclusively (they wait for every
+background job, not only the download).
+"""
 
 from __future__ import annotations
 
@@ -8,6 +14,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Callable
 
+from .background import WorkGate
 from .downloader import Downloader, RunResult
 
 log = logging.getLogger(__name__)
@@ -15,7 +22,8 @@ log = logging.getLogger(__name__)
 
 class Scheduler:
     def __init__(self, make_downloader: Callable[[], Downloader], interval_minutes: int,
-                 on_status: Callable[[str], None] | None = None):
+                 on_status: Callable[[str], None] | None = None,
+                 gate: WorkGate | None = None):
         self.make_downloader = make_downloader
         self.interval_minutes = interval_minutes
         self.on_status = on_status or (lambda text: None)
@@ -23,8 +31,8 @@ class Scheduler:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._lock = threading.Lock()
-        self._run_lock = threading.Lock()  # held while a download is running
-        self.run_lock = self._run_lock  # for other database writers (backfill)
+        self._run_lock = threading.Lock()  # one download at a time
+        self.gate = gate or WorkGate()      # shared with the other background jobs
         self._stale = False  # settings changed: make a new downloader before the next run
         self._thread = threading.Thread(target=self._loop, name="downloader", daemon=True)
         self.last_status = "Starting..."
@@ -55,15 +63,10 @@ class Scheduler:
 
     @contextmanager
     def locked(self, progress=None):
-        """Hold the download lock, saying so while waiting for a download."""
-        if not self._run_lock.acquire(blocking=False):
-            if progress:
-                progress("waiting for the running download to finish", None, None)
-            self._run_lock.acquire()
-        try:
+        """Run alone: wait for the download, the statistics and the addon
+        import to finish (saying so) and hold new ones back meanwhile."""
+        with self.gate.exclusive(progress):
             yield
-        finally:
-            self._run_lock.release()
 
     def clear_history(self, db_path, progress=None) -> None:
         """Wait for a running download to finish, then empty the history database.
@@ -94,7 +97,7 @@ class Scheduler:
     def delete_scans(self, db_path, scan_ids: list[int]) -> None:
         from .history import HistoryDB
 
-        with self._run_lock:
+        with self.locked():
             db = HistoryDB(db_path)
             try:
                 # Re-check under the lock: only delete scans still duplicates.
@@ -141,6 +144,10 @@ class Scheduler:
     def is_running(self) -> bool:
         return self._run_lock.locked()
 
+    def busy(self) -> bool:
+        """A download or maintenance task is running."""
+        return self._run_lock.locked() or self.gate.busy()
+
     def unify_factions(self, db_path, duplicate_ids: list[int],
                        status=None) -> tuple[int, int, int, int]:
         """Remove the given duplicate scans (if still duplicates), combine all
@@ -153,7 +160,7 @@ class Scheduler:
         download runs; call it from a worker thread.
         """
         from . import kpis
-        from .history import HistoryDB
+        from .history import STATS_PENDING_KEY, HistoryDB, write_tx
 
         status = status or (lambda _text, _done=None, _total=None: None)
         with self.locked(status):
@@ -175,6 +182,8 @@ class Scheduler:
                 kpis.reset_rollups(db.conn, scans_too=True)  # add everything up again
                 rows = db.compute_kpis(progress=lambda done, total, text=None: status(
                     "selling statistics" + (f": {text}" if text else ""), done, total))
+                with write_tx(db.conn):  # everything is computed: nothing waits
+                    db.conn.execute("DELETE FROM meta WHERE key=?", (STATS_PENDING_KEY,))
                 return len(ids), written, updated, rows
             finally:
                 db.close()
@@ -195,7 +204,7 @@ class Scheduler:
         self.on_status(text)
 
     def run_once(self) -> RunResult | None:
-        with self._run_lock:
+        with self._run_lock, self.gate.shared("download"):
             return self._run_once_locked()
 
     def _run_once_locked(self) -> RunResult | None:

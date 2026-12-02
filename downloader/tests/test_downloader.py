@@ -93,25 +93,37 @@ def test_run_once_filters_and_saves(tmp_path):
     assert "[2589] = {150, 26, 3}," in lua
     assert "[4306] = {nil, 1, 1}," in lua
 
+    # The download computes nothing: its hours wait for the statistics job.
+    from auction_forever import statsjob
     from auction_forever.dashboard_data import DashboardData
+    from auction_forever.history import HistoryDB
+    db = HistoryDB(tmp_path / "history.db")
+    assert db.stats_pending()["hours"]["eu"]
+    db.close()
+    assert statsjob.run(lambda *a: None, lambda: False, str(tmp_path / "history.db"),
+                        cfg).ran
     _, auctions, _ = DashboardData(tmp_path / "history.db").latest_totals()
     assert auctions == 4 + 3  # alliance: 3 + 1 commodity; neutral has no commodities
 
 
 def test_second_run_skips_unchanged(tmp_path):
+    from auction_forever import statsjob
+
     cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
-    downloader = Downloader(cfg, client=FakeClient())
-    calls = []
-    compute = downloader.history.compute_kpis
-    downloader.history.compute_kpis = lambda *a: calls.append(a) or compute(*a)
+    saved = []
+    downloader = Downloader(cfg, client=FakeClient(), on_saved=lambda: saved.append(1))
     downloader.run_once()
-    assert len(calls) == 1  # selling statistics computed for the saved download
-    lua = (tmp_path / "latest" / "AuctionForeverData.lua").read_text()
-    assert "stats = {" in lua
+    assert saved == [1]  # the statistics job is told at once
+    db = str(tmp_path / "history.db")
+    first = statsjob.run(lambda *a: None, lambda: False, db, cfg)
+    assert first.ran and first.rows > 0 and not first.more_pending
+    assert not statsjob.run(lambda *a: None, lambda: False, db, cfg).ran  # nothing new
     second = downloader.run_once()
     assert second.houses_saved == 0
     assert second.houses_unchanged == 3
-    assert len(calls) == 1  # nothing new saved: not computed again
+    assert saved == [1]  # nothing new saved: no statistics wanted
+    assert not statsjob.run(lambda *a: None, lambda: False, db, cfg).ran
+    downloader.close()
 
 
 def test_config_created_with_defaults(tmp_path):
@@ -423,9 +435,12 @@ def test_unify_by_faction_button_backfills_history(tmp_path):
 
     from auction_forever.scheduler import Scheduler
 
+    from auction_forever import statsjob
+
     cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
     Downloader(cfg, client=FakeClient()).run_once()
     db_path = tmp_path / "history.db"
+    statsjob.run(lambda *a: None, lambda: False, str(db_path), cfg)
     conn = sqlite3.connect(db_path)
     assert conn.execute("SELECT COUNT(*) FROM faction_hourly").fetchone()[0] == 3
     conn.execute("DELETE FROM faction_hourly")  # history saved before this version

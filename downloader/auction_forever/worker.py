@@ -7,7 +7,9 @@ interface the Scheduler uses (run_once, progress.snapshot, close) and does
 the work in a child process that keeps one Downloader between runs.
 
 The child sends back progress snapshots (twice a second), its log records
-(written to the app's log by this process) and the result of each run.
+(written to the app's log by this process), "saved" as soon as a download
+is saved (the statistics start then, in their own process, while this one
+writes the files and looks up item names) and the result of each run.
 """
 
 from __future__ import annotations
@@ -72,7 +74,8 @@ def _worker_main(conn, cfg, base_dir, client_factory=None) -> None:
         try:
             if downloader is None:
                 client = client_factory() if client_factory else None
-                downloader = Downloader(cfg, client=client, base_dir=base_dir)
+                downloader = Downloader(cfg, client=client, base_dir=base_dir,
+                                        on_saved=lambda: send(("saved",)))
             done = threading.Event()
 
             def report(d=downloader):
@@ -98,8 +101,10 @@ def _worker_main(conn, cfg, base_dir, client_factory=None) -> None:
 class ProcessDownloader:
     """A Downloader that runs in its own process (see the module text)."""
 
-    def __init__(self, cfg, base_dir: Path | None = None, client_factory=None):
+    def __init__(self, cfg, base_dir: Path | None = None, client_factory=None,
+                 on_saved=None):
         self.cfg = cfg
+        self.on_saved = on_saved  # called (in the scheduler's thread) once a download is saved
         self.base_dir = base_dir
         self.client_factory = client_factory
         self.progress = _ProgressProxy()
@@ -137,6 +142,12 @@ class ProcessDownloader:
             elif kind == "log":
                 _level, name, text = message[1:]
                 logging.getLogger(name).log(_level, text)
+            elif kind == "saved":
+                if self.on_saved is not None:
+                    try:
+                        self.on_saved()
+                    except Exception:  # telling is optional
+                        log.exception("on_saved failed")
             elif kind == "result":
                 return message[1]
             elif kind == "error":

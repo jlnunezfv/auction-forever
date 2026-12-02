@@ -847,10 +847,28 @@ an empty `Data.lua`, and `addon_export_path` will point at it.
 
 The window stays responsive while it works:
 
-- **Downloads run in a separate process** (`worker.py`): reading and saving
-  hundreds of thousands of auctions is heavy Python work that would
-  otherwise make the window stutter for minutes. Task Manager shows a second
-  AuctionForever process while the app runs; it ends with the app.
+- **Three background jobs, each in its own process, side by side**
+  (`background.py`): the API download (`worker.py`), the statistics
+  (`statsjob.py`) and the addon import (`addonjob.py`). None waits for
+  another: the addon file is read even while a download or the statistics
+  run, and the statistics start as soon as a download is saved (while the
+  download process goes on with the files and the item names). Heavy Python
+  work never runs in the window's process. Task Manager shows up to four
+  AuctionForever processes while the app runs; they end with the app.
+- **Statistics are computed aside and published at once** (`sandbox.py`):
+  they are computed from one consistent picture of the database into a
+  scratch copy (`data/work/stats-work.db`), then replace the old statistics
+  in one short transaction. The pages show the previous statistics until
+  then, never a mix; a stopped run changes nothing.
+- **Writers take turns safely**: SQLite in WAL mode lets the window read
+  while a job writes. Every write takes the write lock at its start and waits
+  for the one going on (up to "A write waits for another one", Settings >
+  Background work), so a job never fails half way because another one wrote.
+  Long work (downloading, parsing, computing) runs outside write
+  transactions; the download is written to temporary files first and only
+  then saved, so the database is never locked while waiting for the network.
+- **Maintenance runs alone**: Clear, Delete downloads, Unify and Move data
+  wait for the three jobs (the Log says so) and hold them back meanwhile.
 - **Pages load in the background**: Home, Market, Auctions, In-game scans
   and the item sheet (the item and its Analysis, side by side) read the
   database in a thread ("Loading..." next to the page title) and
@@ -868,8 +886,10 @@ The window stays responsive while it works:
 ## Reliable downloads
 
 A download is saved **all or nothing**. All selected houses are downloaded
-and written in one database transaction; the raw files are written under a
-temporary name and only renamed at the end. If any house fails (network or
+to temporary raw files first, then written in one database transaction; the
+raw files are only renamed at the end. The hours it saved are marked, in
+the same transaction, as waiting for the statistics job, so they are
+computed even if the app stops right after. If any house fails (network or
 API error) or looks wrong, nothing from that download is saved and the next
 scheduled download tries again. The status line then says "Download
 incomplete, nothing was saved" and why. A house counts as looking wrong when:

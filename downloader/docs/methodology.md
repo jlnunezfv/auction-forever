@@ -240,3 +240,33 @@ auctions - purchases.
 listing time (at most 48 h): counted as sold when the market really bought at least that
 many units at the resale price or more in that time, else valued at the lowest price
 then.
+
+## 12. When the numbers are updated (background work)
+
+Three jobs run side by side, each in its own process, so none waits for another and the
+window never waits for them:
+
+- **Download** (every few minutes, General settings): downloads every selected auction
+house to a temporary file first, and only then saves the new scans to the database, all
+houses in one transaction (all or nothing). It computes nothing: the hours it saved are
+marked as waiting for the statistics, in the same transaction.
+
+- **Statistics** (as soon as a download is saved, at least
+0 minutes apart): combines the waiting hours by market, brings the daily
+sums up to date and then computes every statistic of sections 2 to 10 **aside**: from one
+consistent picture of the database, into a scratch copy of the statistics tables. When it
+is complete, the copy replaces the statistics at once. Until then every page shows the
+previous statistics; it never shows half of each. Downloads saved while it computes are
+computed in the next run, which starts right after. Stopped half way, nothing is
+changed.
+
+- **Addon import** (every 5 minutes and after each saved download):
+reads the in-game scanner and Price Broker files and matches the in-game scans with the
+API data.
+
+They write to the same database one at a time: a write waits up to
+600 seconds for the one going on. The latest prices therefore appear a few seconds
+after a download is saved, and the selling statistics, flips and calibration when the
+statistics job ends (the Log shows each running job every 5 seconds).
+Maintenance (Clear, Delete downloads, Unify, Move data) waits for the three jobs and holds
+them back while it runs.
