@@ -82,6 +82,13 @@ Without `-Branch`, the newest build from any branch is used.
 
 ## Troubleshooting
 
+- **It looks stuck**: while downloading it shows the MB done, the percent and
+  the speed, refreshed twice a second. If a download sends nothing for 60
+  seconds it is retried (up to 3 times) and then stops with an error. The
+  updater also turns off the console's "QuickEdit" while it runs: with it on,
+  a click inside the window starts a selection (the title starts with
+  "Select") and pauses the script until you press Esc.
+
 - **"GitHub did not accept the token"**: it is wrong, expired, or lacks
   *Actions: Read-only* on `auction-forever`. Paste a new one when asked.
 - **"No build was found"**: GitHub deletes builds after 90 days. Run the

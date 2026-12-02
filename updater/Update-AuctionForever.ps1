@@ -44,6 +44,9 @@ $OldPath   = "$ExePath.old"
 $TokenFile = Join-Path $Here "updater-token.dat"
 $StateFile = Join-Path $Here "updater-state.json"
 
+$StallSeconds     = 60   # give up on a download that sends nothing for this long
+$DownloadAttempts = 3
+
 # Windows PowerShell 5.1 does not enable TLS 1.2 by default.
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.Net.Http
@@ -106,9 +109,13 @@ function Invoke-GitHubApi([string]$token, [string]$path) {
     } finally { $client.Dispose() }
 }
 
-function Save-Url([string]$token, [string]$url, [string]$outFile) {
+function Format-MB([double]$bytes) { return "{0:N1}" -f ($bytes / 1MB) }
+
+function Save-UrlOnce([string]$token, [string]$url, [string]$outFile, [double]$expectedBytes) {
     # First request carries the token; the redirect target does not.
     $client = New-HttpClient $token
+    $stream = $null
+    $file = $null
     try {
         $response = $client.GetAsync($url).GetAwaiter().GetResult()
         $status = [int]$response.StatusCode
@@ -120,10 +127,104 @@ function Save-Url([string]$token, [string]$url, [string]$outFile) {
             $status = [int]$response.StatusCode
         }
         if ($status -ne 200) { throw "Download failed (HTTP $status)." }
+
+        $total = $response.Content.Headers.ContentLength
+        if (-not $total) { $total = $expectedBytes }
+
         $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
         $file = [IO.File]::Create($outFile)
-        try { $stream.CopyTo($file) } finally { $file.Dispose(); $stream.Dispose() }
-    } finally { $client.Dispose() }
+        $buffer = New-Object byte[] 262144
+        $done = 0
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $lastShown = -1000
+        while ($true) {
+            $read = $stream.ReadAsync($buffer, 0, $buffer.Length)
+            if (-not $read.Wait([TimeSpan]::FromSeconds($StallSeconds))) {
+                throw "The download stalled (no data for $StallSeconds seconds)."
+            }
+            $n = $read.Result
+            if ($n -le 0) { break }
+            $file.Write($buffer, 0, $n)
+            $done += $n
+            $ms = $clock.ElapsedMilliseconds
+            if ($ms - $lastShown -ge 500) {
+                $lastShown = $ms
+                $speed = if ($ms -gt 0) { Format-MB ($done * 1000.0 / $ms) } else { "0.0" }
+                if ($total) {
+                    $pct = [Math]::Min(100, [int](100.0 * $done / $total))
+                    $line = "    $(Format-MB $done) / $(Format-MB $total) MB  ($pct%)  $speed MB/s"
+                } else {
+                    $line = "    $(Format-MB $done) MB  $speed MB/s"
+                }
+                Write-Host ("`r" + $line.PadRight(60)) -NoNewline
+            }
+        }
+        $secs = [Math]::Max(1, [int]$clock.Elapsed.TotalSeconds)
+        Write-Host ("`r" + "    $(Format-MB $done) MB downloaded in $secs s.".PadRight(60))
+        if ($total -and $done -lt $total -and $response.Content.Headers.ContentLength) {
+            throw "The download was cut off ($(Format-MB $done) of $(Format-MB $total) MB)."
+        }
+    } catch {
+        Write-Host ""
+        throw
+    } finally {
+        if ($file) { $file.Dispose() }
+        if ($stream) { $stream.Dispose() }
+        $client.Dispose()
+    }
+}
+
+function Save-Url([string]$token, [string]$url, [string]$outFile, [double]$expectedBytes) {
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Save-UrlOnce $token $url $outFile $expectedBytes
+            return
+        } catch {
+            $err = $_.Exception
+            while ($err.InnerException) { $err = $err.InnerException }
+            if ($attempt -ge $DownloadAttempts) {
+                throw "$($err.Message) Gave up after $DownloadAttempts attempts; check your internet connection and try again."
+            }
+            Write-Host "    $($err.Message) Retrying ($($attempt + 1) of $DownloadAttempts)..." -ForegroundColor Yellow
+            Start-Sleep -Seconds 3
+        }
+    }
+}
+
+# --------------------------------------------------------------- console ---
+
+# Clicking inside a console window with "QuickEdit" on starts a text
+# selection (the title then begins with "Select") and freezes the script
+# until Esc is pressed. Turn QuickEdit off while the updater runs.
+$ConsoleModeSaved = $null
+function Disable-QuickEdit {
+    try {
+        Add-Type -Namespace AuctionForever -Name ConsoleMode -MemberDefinition @"
+[DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr GetStdHandle(int nStdHandle);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+"@
+        $handle = [AuctionForever.ConsoleMode]::GetStdHandle(-10)  # STD_INPUT_HANDLE
+        $mode = [uint32]0
+        if ([AuctionForever.ConsoleMode]::GetConsoleMode($handle, [ref]$mode)) {
+            $script:ConsoleModeSaved = $mode
+            # Clear ENABLE_QUICK_EDIT_MODE (0x40); ENABLE_EXTENDED_FLAGS (0x80) is needed for that to apply.
+            $newMode = [uint32]$mode
+            if ($newMode -band 0x40) { $newMode = [uint32]($newMode - 0x40) }
+            $newMode = [uint32]($newMode -bor 0x80)
+            [void][AuctionForever.ConsoleMode]::SetConsoleMode($handle, $newMode)
+        }
+    } catch {
+        # Not a real console (for example when run from another program): nothing to do.
+    }
+}
+
+function Restore-QuickEdit {
+    if ($null -eq $script:ConsoleModeSaved) { return }
+    try {
+        $handle = [AuctionForever.ConsoleMode]::GetStdHandle(-10)
+        [void][AuctionForever.ConsoleMode]::SetConsoleMode($handle, $script:ConsoleModeSaved)
+    } catch { }
 }
 
 # ------------------------------------------------------- find the build ---
@@ -187,7 +288,7 @@ function Main {
     try {
         Write-Step "Downloading ($([Math]::Round($artifact.size_in_bytes / 1MB, 1)) MB)"
         $zip = Join-Path $temp "build.zip"
-        Save-Url $token $artifact.archive_download_url $zip
+        Save-Url $token $artifact.archive_download_url $zip $artifact.size_in_bytes
 
         Write-Step "Unpacking"
         $unzipped = Join-Path $temp "unzipped"
@@ -251,10 +352,13 @@ function Main {
     }
 }
 
+Disable-QuickEdit
 try {
     Main
 } catch {
     Write-Host ""
     Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    Restore-QuickEdit
     exit 1
 }
+Restore-QuickEdit
