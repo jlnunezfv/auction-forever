@@ -161,6 +161,19 @@ def _value(short: str, value):
     return value
 
 
+def item_names(conn: sqlite3.Connection) -> dict[int, str]:
+    """Every item name the app knows: Blizzard's (items), else Wowhead's,
+    else the one Price Broker Forever saw in the game (game_items)."""
+    names: dict[int, str] = {}
+    for table in ("game_items", "wowhead_names", "items"):   # later ones win
+        try:
+            names.update({i: n for i, n in conn.execute(
+                f"SELECT item_id, name FROM {table} WHERE name IS NOT NULL AND name != ''")})
+        except sqlite3.Error:
+            pass
+    return names
+
+
 def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
     """The buy list: what you added (my_shopping), when the setting is on
     every clear flip (flipping.py) of every market, and the auction house
@@ -187,10 +200,7 @@ def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
                                         "resell": resell, "source": "list"}
     except sqlite3.Error:
         return []
-    try:
-        names = {i: n for i, n in conn.execute("SELECT item_id, name FROM items")}
-    except sqlite3.Error:
-        names = {}
+    names = item_names(conn)
     try:
         from . import crafting
         for e in crafting.shopping_entries(conn, region)[0]:

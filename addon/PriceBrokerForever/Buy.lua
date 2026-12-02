@@ -23,6 +23,47 @@ Buy.MAX_LOG = 500
 Buy.current = nil    -- { entry, itemKey, state, isCommodity, auctions }
 Buy.pending = nil    -- { entry, quantity, unitPrice, total, state }
 
+-- Item names ------------------------------------------------------------------------
+
+local pendingNames = {}     -- item IDs whose name the game is still loading
+local namesQueued = false
+
+-- The name to show: the app's, else the game's (GetItemInfo), else
+-- "Item <id>" while the game loads it (the list is drawn again when it has).
+function Buy.Name(e)
+    if e.name and e.name ~= "" then
+        return e.name
+    end
+    local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local name = getInfo and getInfo(e.itemID) or nil
+    if name and name ~= "" then
+        e.name = name
+        return name
+    end
+    if not pendingNames[e.itemID] then
+        pendingNames[e.itemID] = true
+        if C_Item and C_Item.RequestLoadItemDataByID then
+            C_Item.RequestLoadItemDataByID(e.itemID)
+        end
+    end
+    return "Item " .. e.itemID
+end
+
+ns.RegisterEvent("GET_ITEM_INFO_RECEIVED", function(_, itemID)
+    if not (itemID and pendingNames[itemID]) then
+        return
+    end
+    pendingNames[itemID] = nil
+    if namesQueued then
+        return
+    end
+    namesQueued = true
+    C_Timer.After(0.2, function()   -- many names arrive together: draw once
+        namesQueued = false
+        ns.Fire("BUY_UPDATED")
+    end)
+end)
+
 -- The buy list for a market (default: the one in use).
 function Buy.List(market)
     local app = ns.Data:App()
@@ -37,7 +78,7 @@ function Buy.List(market)
         if (a.source == "list") ~= (b.source == "list") then
             return a.source == "list"
         end
-        return (a.name or "") < (b.name or "")
+        return Buy.Name(a) < Buy.Name(b)
     end)
     return out
 end
@@ -145,7 +186,7 @@ function Buy.Log(entry, quantity, unitPrice)
     local log = db.buyLog
     log[#log + 1] = {
         at = time(), itemID = entry.itemID, suffix = entry.suffix ~= "" and entry.suffix or nil,
-        name = entry.name, quantity = quantity, unitPrice = unitPrice,
+        name = Buy.Name(entry), quantity = quantity, unitPrice = unitPrice,
         resell = entry.resell, source = entry.source,
         market = (ns.Data:CurrentMarket()), realm = GetRealmName and GetRealmName() or nil,
         character = UnitName and UnitName("player") or nil,
@@ -253,7 +294,7 @@ ns.RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED", function()
         return
     end
     Buy.Log(p.entry, p.quantity, p.unitPrice)
-    Buy.lastMessage = string.format("Bought %d x %s at %s each.", p.quantity, p.entry.name or "?",
+    Buy.lastMessage = string.format("Bought %d x %s at %s each.", p.quantity, Buy.Name(p.entry),
         ns.MoneyText(p.unitPrice))
     ns.Print(Buy.lastMessage)
     Buy.pending = nil
@@ -319,7 +360,7 @@ function BuyUI:Build()
         row.entry = e
         local tag = (e.source == "flip" and "|cff9d9d9d(flip)|r ")
             or (e.source == "craft" and "|cff66bbff(craft)|r ") or ""
-        row.name:SetText(tag .. (e.name ~= "" and e.name or ("Item " .. e.itemID)) ..
+        row.name:SetText(tag .. Buy.Name(e) ..
             (e.suffix and e.suffix ~= "" and (" " .. e.suffix) or ""))
         row.price:SetText("<= " .. ns.MoneyString(e.maxPrice))
         row.selected:SetShown(Buy.current ~= nil and Buy.current.entry == e)
@@ -442,7 +483,7 @@ function BuyUI:Refresh()
         return
     end
     local e = s.entry
-    d.name:SetText((e.name ~= "" and e.name or ("Item " .. e.itemID)) ..
+    d.name:SetText(Buy.Name(e) ..
         (e.suffix and e.suffix ~= "" and (" " .. e.suffix) or ""))
     local resell = e.resell and ("  ·  resell at " .. ns.MoneyString(e.resell)) or ""
     d.limits:SetText("Pay at most " .. ns.MoneyString(e.maxPrice) .. " each" ..

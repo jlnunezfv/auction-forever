@@ -80,7 +80,7 @@ class CraftingTest(BrokerTestCase):
         text = (Path(__file__).resolve().parents[1] / "PriceBrokerForever"
                 / "PriceBrokerForever.toc").read_text()
         self.assertIn("Crafting.lua", text)
-        self.assertIn("## Version: 1.2.0", text)
+        self.assertIn("## Version: 1.2.1", text)
 
     def test_load_message_reports_crafting(self):
         printed = list(self.mock.printed.values())
@@ -196,6 +196,25 @@ PriceBrokerForever_AppData.shopping = {
         """)
         left = self.lua.eval("function(ns) return ns.Buy.Remaining(PriceBrokerForever_AppData.shopping[1]) end")(self.ns)
         self.assertEqual(left, 25)
+
+    def test_names_missing_in_the_app_data(self):
+        self.lua.execute("""
+            Mock.loaded = {}
+            Mock.names = {}
+            C_Item.RequestLoadItemDataByID = function(id) table.insert(Mock.loaded, id) end
+            function GetItemInfo(id) return Mock.names[id] end
+            Mock.events = {}
+        """)
+        name = self.lua.eval("function(ns, e) return ns.Buy.Name(e) end")
+        entry = self.lua.eval('{ itemID = 867, name = "" }')
+        self.assertEqual(name(self.ns, entry), "Item 867")  # not loaded yet: asked for
+        self.assertEqual(list(self.lua.globals().Mock.loaded.values()), [867])
+        name(self.ns, entry)
+        self.assertEqual(len(self.lua.globals().Mock.loaded), 1)  # asked once
+        self.lua.execute('Mock.names[867] = "Gloom Reaper";'
+                         ' Mock.FireEvent("GET_ITEM_INFO_RECEIVED", 867, true); Mock.RunTimers()')
+        self.assertEqual(name(self.ns, entry), "Gloom Reaper")
+        self.assertEqual(name(self.ns, self.lua.eval('{ itemID = 1, name = "Kept" }')), "Kept")
 
 
 if __name__ == "__main__":

@@ -383,3 +383,14 @@ def test_deposit_and_profit_filter(tmp_path):
     assert crafting.passes(row, "")
     assert not crafting.passes({"profit": -1, "margin": -0.1}, "gold")
     assert not crafting.passes({"profit": None, "margin": None}, "pct")
+
+
+def test_buy_list_names_fall_back_to_wowhead_and_game(tmp_path):
+    db = make_db(tmp_path)
+    c = db.conn
+    c.execute("INSERT INTO wowhead_names VALUES (867, 'Gloom Reaper', 1)")
+    c.execute("INSERT OR REPLACE INTO game_items (item_id, name, seen_at) VALUES (868, 'Ritual', 1)")
+    c.commit()
+    names = be.item_names(c)
+    assert names[867] == "Gloom Reaper" and names[868] == "Ritual"
+    assert names[2589] == "Linen Cloth"   # Blizzard's name wins when there is one
