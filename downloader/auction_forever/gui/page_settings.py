@@ -100,6 +100,14 @@ class SettingsPage(Page):
         form.addRow(label('Create a client at <a href="https://develop.battle.net/access/clients">'
                           "develop.battle.net</a> (free) and paste its ID and secret.",
                           muted=True, wrap=True))
+        self.recipes_button = QPushButton("Download recipes from Battle.net")
+        self.recipes_button.setToolTip("Reads every recipe of every profession from the"
+                                       " Battle.net API for the Crafting page (in the"
+                                       " background; recipes seen in the game are kept)")
+        self.recipes_button.clicked.connect(self._download_recipes)
+        self.recipes_status = label(muted=True, wrap=True)
+        form.addRow("Recipes", self.recipes_button)
+        form.addRow(self.recipes_status)
         left.addWidget(api)
 
         dl = QGroupBox("Downloads")
@@ -393,13 +401,57 @@ class SettingsPage(Page):
         last = broker_export.status_text(broker_export.load_status(self.data.db_path.parent))
         self.broker_status.setText(" ".join(t for t in (problem, installed, last) if t))
 
-    def send_broker_prices(self) -> None:
+    def _download_recipes(self) -> None:
+        get = self.shared.actions.get("config")
+        cfg = get() if get else None
+        if cfg is None or not cfg.client_id or not cfg.client_secret:
+            self.recipes_status.setText("Save the Battle.net API client ID and secret first.")
+            return
+        self.recipes_button.setEnabled(False)
+        self.recipes_status.setText("Downloading the recipes from Battle.net (see the status bar)...")
+        report = self.shared.thread_task("Recipes from Battle.net", "starting")
+        db_path = self.data.db_path
+
+        def work():
+            from .. import crafting_api
+            from ..api import BattleNetClient
+            from ..history import HistoryDB
+
+            client = BattleNetClient(cfg.client_id, cfg.client_secret, cfg.region, cfg.locale)
+            db = HistoryDB(db_path)
+            try:
+                return crafting_api.fetch(client, db.conn, cfg.region,
+                                          progress=lambda text, done=None, total=None:
+                                          report(text, done, total))
+            finally:
+                db.close()
+                report.end()
+
+        def done(result) -> None:
+            self.recipes_button.setEnabled(True)
+            self.shared.add_log(result.text())
+            self.recipes_status.setText(result.text())
+            self.shared.mark_dirty("crafting")
+
+        def failed(message) -> None:
+            self.recipes_button.setEnabled(True)
+            self.recipes_status.setText(f"Recipes from Battle.net failed: {message}")
+
+        self.shared.background(work, done, "Recipes from Battle.net", failed)
+
+    def send_broker_prices(self, on_done=None) -> None:
+        """Write the prices and the buy and craft lists for Price Broker Forever;
+        on_done(ok, text) when it ends (or cannot start)."""
+        tell = on_done or (lambda _ok, _text: None)
         folder = self._broker_folder()
         problem = broker_export.check_folder(folder)
         if problem:
             self.broker_status.setText(problem)
+            tell(False, problem)
             return
         if self.shared.busy("Preparing the database"):
+            tell(False, "the app is still preparing the database; the addon gets the data by"
+                        " itself when it finishes.")
             self.broker_status.setText(
                 "The app is still preparing the database (see the status bar): the selling"
                 " statistics are being computed. The prices are sent to the addon by"
@@ -430,9 +482,13 @@ class SettingsPage(Page):
             ok, text = result
             if not ok:
                 self.broker_status.setText("Not sent: " + text)
+            tell(ok, text)
 
-        self.shared.run_task("Sending prices to Price Broker Forever", work, done,
-                             lambda message: self.broker_status.setText(message),
+        def broke(message):
+            self.broker_status.setText(message)
+            tell(False, message)
+
+        self.shared.run_task("Sending prices to Price Broker Forever", work, done, broke,
                              text="writing the prices")
 
     def check_broker(self) -> None:

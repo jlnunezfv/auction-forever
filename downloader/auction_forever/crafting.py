@@ -613,6 +613,20 @@ def passes(row: dict, rule: str) -> bool:
     return row.get("margin") is not None and row["margin"] >= MIN_MARGIN
 
 
+def craft_entries(conn: sqlite3.Connection, region: str) -> list[dict]:
+    """What to craft, for Data.lua: one entry per recipe of every market's
+    craft list (the addon names them when the profession window opens)."""
+    try:
+        rows = conn.execute(
+            "SELECT q.market, q.recipe_id, q.crafts, r.name, r.profession, r.item_id"
+            " FROM craft_queue q LEFT JOIN recipes r ON r.recipe_id = q.recipe_id"
+            " WHERE q.region = ? ORDER BY q.market, r.profession, r.name", (region,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [{"market": m, "recipeID": rid, "crafts": int(n), "name": name or "",
+             "profession": prof or "", "itemID": item} for m, rid, n, name, prof, item in rows]
+
+
 def professions(conn: sqlite3.Connection) -> list[str]:
     try:
         return [p for (p,) in conn.execute("SELECT DISTINCT profession FROM recipes"

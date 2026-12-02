@@ -238,7 +238,18 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "markets": by_market,
         "shopping": shopping(conn, region),
         "craftVendor": craft_vendor(conn, region),
+        "craftList": craft_list(conn, region),
     }
+
+
+def craft_list(conn: sqlite3.Connection, region: str) -> list[dict]:
+    """What to craft (the craft list), named by the addon at the profession window."""
+    try:
+        from . import crafting
+        return crafting.craft_entries(conn, region)
+    except sqlite3.Error as exc:
+        log.warning("The craft list could not be read: %s", exc)
+        return []
 
 
 def craft_vendor(conn: sqlite3.Connection, region: str) -> list[dict]:
@@ -320,6 +331,14 @@ def to_lua(data: dict) -> str:
             f"    {{ market = {_lua_string(r['market'])}, itemID = {int(r['itemID'])},"
             f" units = {int(r['units'])}, price = {_lua_scalar(r.get('price'))},"
             f" name = {_lua_string(r.get('name') or '')} }},")
+    lines.append("  },")
+    lines.append("  craftList = {")
+    for r in data.get("craftList", []):
+        lines.append(
+            f"    {{ market = {_lua_string(r['market'])}, recipeID = {int(r['recipeID'])},"
+            f" crafts = {int(r['crafts'])}, itemID = {_lua_scalar(r.get('itemID'))},"
+            f" name = {_lua_string(r.get('name') or '')},"
+            f" profession = {_lua_string(r.get('profession') or '')} }},")
     lines.append("  },")
     lines.append("}")
     return "\n".join(lines) + "\n"

@@ -225,7 +225,7 @@ every recipe of each profession window you open (learned or not), its required r
 how many items it makes, which of your characters learned it, the prices of the vendors you
 talk to and the details of the items (vendor sell price, quality, item level, class, bind
 type). The app imports them with the rest of the addon's file. "Download recipes from
-Battle.net" (Crafting page) also reads every profession's recipes from the Battle.net
+Battle.net" (Settings, Battle.net API) also reads every profession's recipes from the Battle.net
 Profession API when it offers them for WoW: Forever; a recipe seen in the game is never
 replaced by the API's. Disenchanting tables and a
 list of vendor prices are read from your own TradeSkillMaster install (Settings, Price Broker
@@ -259,7 +259,8 @@ use: {v("craft_count_disenchant")}.</p>
 <p><b>Only profitable</b> (a choice on the page): "Profit in gold" shows the recipes whose
 profit per craft is more than 0 and at least {v("craft_min_profit")}; "Margin %" those whose
 margin is at least {v("craft_min_margin")}. Both use the profit after the cut and the
-deposit.</p>
+deposit. The page also filters by material cost per craft (from / to) and by a minimum
+profit per craft typed there; empty means no limit.</p>
 <p><b>The craft list and the buy list.</b> The reagents of every recipe of the craft list
 are added up per market; what your characters hold (bags, bank, mail) is subtracted:
 {v("craft_subtract_held")}. Reagents cheaper at a vendor go to a vendor list: the addon

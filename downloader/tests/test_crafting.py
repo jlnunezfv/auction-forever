@@ -252,6 +252,15 @@ def test_craft_list_to_broker_buy(tmp_path):
     lua = be.to_lua(data)
     assert 'source = "craft", since = 1767225100' in lua
     assert "craftVendor = {" in lua and "itemID = 2320, units = 2" in lua
+    craft = {e["recipeID"]: e for e in crafting.craft_entries(c, "eu")}
+    assert craft[2963]["crafts"] == 4 and craft[2963]["profession"] == "Tailoring"
+    assert craft[2963]["itemID"] == 2996 and craft[2963]["market"] == "pve_horde"
+    assert [e["recipeID"] for e in data["craftList"]] == sorted(craft, key=lambda r: (
+        craft[r]["profession"], craft[r]["name"]))
+    assert ('{ market = "pve_horde", recipeID = 2963, crafts = 4, itemID = 2996,'
+            ' name = "Bolt of Linen Cloth", profession = "Tailoring" }') in lua
+    assert lua.index("craftList = {") > lua.index("craftVendor = {")
+    assert crafting.craft_entries(c, "us") == []
     crafting.set_queue(c, "eu", "pve_horde", 2963, 0)
     assert [q["recipe_id"] for q in crafting.queue(c, "eu")] == [2385]
 

@@ -142,6 +142,34 @@ class CraftingTest(BrokerTestCase):
         last = list(self.mock.printed.values())[-1]
         self.assertIn("6 x Coarse Thread", last)
 
+    def test_craft_list_printed_when_the_profession_opens(self):
+        self.lua.execute('PriceBrokerForever_AppData.craftList = {'
+                         ' { market = "pve_horde", recipeID = 2963, crafts = 4, name = "",'
+                         '   profession = "Tailoring" },'
+                         ' { market = "pvp_horde", recipeID = 2963, crafts = 2, name = "",'
+                         '   profession = "Tailoring" },'
+                         ' { market = "pve_horde", recipeID = 7418, crafts = 3,'
+                         '   name = "Enchant Bracer - Minor Health", profession = "Enchanting" } }')
+        self.open_profession()
+        printed = list(self.mock.printed.values())
+        lines = [p for p in printed if "Craft list" in p]
+        # merged by recipe, named from the recorded recipe, other professions left out
+        self.assertEqual(len(lines), 1, printed)
+        self.assertTrue(lines[0].endswith("Craft list (Tailoring): 6 x Bolt of Linen Cloth."))
+        self.open_profession()  # once per opening of the window
+        self.assertEqual(sum("Craft list" in p for p in self.mock.printed.values()), 1)
+        self.lua.execute('Mock.FireEvent("TRADE_SKILL_CLOSE")')
+        self.open_profession()
+        self.assertEqual(sum("Craft list" in p for p in self.mock.printed.values()), 2)
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("crafting")')
+        last = [p for p in self.mock.printed.values() if "Craft list: " in p]
+        self.assertIn("3 x Enchant Bracer - Minor Health", last[-1])
+        self.assertIn("6 x Bolt of Linen Cloth", last[-1])
+
+    def test_slash_crafting_empty_craft_list(self):
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("crafting")')
+        self.assertTrue(any("Craft list: empty" in p for p in self.mock.printed.values()))
+
     def test_slash_crafting(self):
         self.open_profession()
         self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("crafting")')

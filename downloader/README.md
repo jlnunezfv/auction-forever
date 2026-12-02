@@ -379,7 +379,9 @@ and the **Margin**. Filter by **Profession**, **Only recipes I know** (learned
 by one of your characters) and **Only profitable**: *Profit in gold* (profit
 per craft at least the minimum of Settings, Crafting) or *Margin %* (profit /
 material cost at least the minimum %); both count the auction house cut and
-the deposit. Double-click opens the
+the deposit. Below them, **Material cost from / to** and **Profit at least**
+take amounts like `12g 50s` (empty = no limit): material cost per craft and
+profit per craft after the cut and the deposit. Double-click opens the
 item sheet. Green rows make a profit; grey rows miss a price.
 
 Pick a recipe and set **Crafts**: the reagents below are priced by walking
@@ -390,10 +392,12 @@ adds up the reagents of every recipe of the list, subtracts what your
 characters hold and splits them into vendor reagents and auction house
 reagents. The auction house ones go to the **Broker Buy** tab of Price
 Broker Forever, with the units to buy and a price limit (last unit + the
-slack in Settings, Crafting); **Send to Broker Buy now** writes it at once
-(it is also written after every download), then `/reload` in the game. When
-you talk to a vendor that sells a reagent of the list, the addon names it in
-chat.
+slack in Settings, Crafting). **Send to addon** (at the top of the page and
+on the Craft list tab) writes the whole craft list for the addon at once (it
+is also written after every download), then `/reload` in the game: Broker
+Buy shows the auction house reagents to buy, the chat names the vendor
+reagents when you talk to a vendor that sells them, and opening a profession
+window prints what to craft with it (`/pbf crafting` prints the whole list).
 
 Where the data comes from:
 
@@ -403,7 +407,7 @@ Where the data comes from:
   window of each profession of each character once (again after learning
   new recipes); the app reads the file within 5 minutes after `/reload` or
   log out. Professions none of your characters has are not seen.
-* **Download recipes from Battle.net** (button at the top) reads every
+* **Download recipes from Battle.net** (Settings, Battle.net API) reads every
   recipe of every profession from the Battle.net Profession API, in the
   background with its progress in the status bar, if Blizzard offers that
   data for WoW: Forever (it is documented for retail; the app says so when
