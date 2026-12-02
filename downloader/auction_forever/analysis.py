@@ -312,6 +312,18 @@ def shrink_kpis(k: dict, f: dict | None, n: float) -> None:
         k["max_price"] = min(k["max_price"], k["p90"])
 
 
+def price_note(r: sm.HorizonResult) -> str:
+    """The note of a 2 / 8 / 24 h price in the tables."""
+    if r.below_floor:
+        return f"wait: needs {_money(r.below_floor)}, under the min price"
+    if r.wait:
+        return "wait: too many units ahead"
+    if r.queue_top:
+        return (f"first in the queue ({_money(r.price)}): no price above the cheapest"
+                " listing reaches the chance aimed at")
+    return ""
+
+
 def percentiles_of(acc) -> dict:
     from .kpis import weighted_percentiles
     qs = (0.1, 0.25, 0.5, 0.75, 0.9)
@@ -333,6 +345,8 @@ def engine_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
         out[f"eta_{h}h"] = res.eta
         out[f"net_{h}h"] = res.net
         out[f"low_{h}h"], out[f"high_{h}h"] = res.low, res.high
+        out[f"queue_top_{h}h"] = int(res.queue_top)
+        out["market_low"] = res.market_low
         if res.price:
             prices.append(res.price)
         for q, v in zip(("p10", "p50", "p90"), model.demand_quantiles(h)):
@@ -341,8 +355,7 @@ def engine_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
     out["inflow_below_p50_per_h"] = model.inflow_below(0)
     if sm.EV_PER_HOUR:
         extra = [int(v) for v in (pct.get("p50"), pct.get("p75"), pct.get("p90")) if v]
-        floor = k.get("floor_price") or 0
-        cands = [p for p in prices + extra if p >= floor]
+        cands = sm.allowed(prices + extra, k.get("floor_price"), sm.market_low(model))
         dep_h = deposit_h if deposit_h is not None else (deposit or 0.0) / 24
         best = sm.gold_per_hour(model, qty, cands, cut, dep_h)
         if best is not None:
@@ -807,9 +820,8 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
         if sm.EV_PER_HOUR:
             cands = [r.price for r in res.values() if r.price] + [
                 int(v) for v in (a.pct.get("p50"), a.pct.get("p75"), a.pct.get("p90")) if v]
-            floor = k.get("floor_price") or 0
-            a.evh = sm.gold_per_hour(a.model, a.stack, [c for c in cands if c >= floor],
-                                     a.cut, dep_h)
+            a.evh = sm.gold_per_hour(a.model, a.stack, sm.allowed(
+                cands, k.get("floor_price"), sm.market_low(a.model)), a.cut, dep_h)
         for h, r in res.items():
             a.horizons.append({"horizon": f"{h} h", "hours": h, "price": r.price,
                                "low": r.low, "high": r.high,
@@ -818,9 +830,7 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
                                "prob": r.prob, "eta": r.eta * 3600 if r.eta else None,
                                "net": r.net, "total": r.net * a.stack if r.net else None,
                                "listing": f"{r.listing} h", "wait": r.wait,
-                               "note": (f"wait: needs {_money(r.below_floor)},"
-                                        " under the min price" if r.below_floor else
-                                        "wait: too many units ahead" if r.wait else ""),
+                               "note": price_note(r),
                                "grade": "C" if r.fallback else (k.get("grade") or "")})
         _verdict(a, res)
         lo = min(x for x in (k.get("p25"), k.get("min_price_now"), p50) if x)
@@ -997,6 +1007,13 @@ def _verdict(a: ItemAnalysis, res: dict) -> None:
     if waiting:
         a.reasons.append("Within " + " and ".join(f"{h} h" for h in waiting) + " it only"
                          " sells under the min price: better give it more time.")
+    top = [h for h, r in res.items() if r.queue_top]
+    if top:
+        r = res[top[0]]
+        a.reasons.append("Within " + " and ".join(f"{h} h" for h in top) + " no price above"
+                         f" the cheapest listing reaches the chance aimed at, so the price is"
+                         f" {_money(r.price)}: first in the queue, never far below the market"
+                         " (Settings > Price algorithm).")
     best = max(sellable, key=lambda h: res[h].net or 0)
     a.reasons.append(f"Best net gold per unit: within {best} h at"
                      f" {_money(res[best].price)}.")

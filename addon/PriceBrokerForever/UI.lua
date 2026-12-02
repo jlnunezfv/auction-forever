@@ -298,7 +298,8 @@ function UI:CreateSettingsBar(panel)
     for _, b in ipairs(mode.buttons) do
         b:SetScript("OnEnter", function(self)
             local help = {
-                smart = "The app's price, but undercut the cheapest other auction when it is cheaper.",
+                smart = "The app's price, but never far from the cheapest other auction: undercut it"
+                    .. " when it is cheaper or dearer than the app's price (at most +50 %).",
                 app = "Always the app's recommended price.",
                 undercut = "Always undercut the cheapest other auction.",
             }

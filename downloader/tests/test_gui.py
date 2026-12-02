@@ -198,6 +198,38 @@ def test_export_and_settings(window, tmp_path):
     assert window.saved[0].analysis == {"flip_min_roi": 0.25, "flip_min_profit": 12345}
     flip.defaults()
     assert page.analysis_values() == {}
+    # Price algorithm: every factor with its range, recommended value and reset
+    pricing = next(t for t in page.analysis_tabs if t.group == "sell")
+    assert set(pricing.rows) == {p.key for p in tuning.PARAMS if p.group == "sell"}
+    assert all(p.section for p in tuning.PARAMS if p.group == "sell")
+    row = pricing.rows["max_undercut"]
+    from auction_forever.gui.settings_pricing import tooltip
+    assert "Range: 0 % – 50 %. Recommended: 0 %." in tooltip(row.p)
+    assert not row.reset.isEnabled()
+    row.slider.setValue(100)            # a tenth of the range: 5 %
+    assert row.value() == 0.05 and row.reset.isEnabled()
+    assert "1 of" in pricing.summary.text()
+    assert page.analysis_values() == {"max_undercut": 0.05}
+    row.reset.click()
+    assert row.value() == 0.0 and page.analysis_values() == {}
+    pricing.rows["sell_target"].editor.setValue(90.0)
+    assert pricing.rows["sell_target"].slider.value() == round((0.9 - 0.5) / 0.49 * 1000)
+    pricing.defaults()
+    assert page.analysis_values() == {}
+    # Try it on an item: recommended and edited values side by side
+    pricing.rows["max_undercut"].set_value(0.2)
+    pricing.item_box.setText("Linen Cloth")
+    pricing.preview()
+    import time
+    end = time.time() + 10
+    while not pricing.preview_table.rowCount() and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert pricing.preview_table.rowCount() == 3
+    assert "Linen Cloth" in pricing.preview_note.text()
+    from auction_forever import sellmodel as sm
+    assert sm.MAX_UNDERCUT == 0.0      # the trial values were put back
+    pricing.defaults()
 
 
 def test_book_bands():

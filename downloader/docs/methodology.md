@@ -19,7 +19,7 @@ shrinkage weight (12.1):
 x = (n x_house + K x_market) / (n + K)
 ```
 
-K = 20 (Sell prices tab). Units are always **unit prices in copper**;
+K = 20 (Price algorithm tab). Units are always **unit prices in copper**;
 the cut of the auction house is 5 % on a faction house and
 15 % on the neutral one.
 
@@ -30,7 +30,8 @@ Computed over the last 14 days of ended auctions:
 - **Sales per hour** v = units sold / hours of the window. **Days of stock** =
 units listed now / (24 v).
 
-- **Min price** = P25 and **median** = P50 of the prices paid (weighted by units).
+- **Min price** (floor) = the 25 % percentile and **median** = P50 of the
+prices paid (weighted by units).
 
 - **Sell chance 8 h / 24 h** = 1 - exp(-h t), with h = units sold / unit-hours on sale
 (a constant hazard).
@@ -72,6 +73,27 @@ stack would have sold; at least 20 windows are needed.
 The **2 / 8 / 24 h price** is the highest price whose chance (after the corrections of
 sections 4 and 5) is at least 80 %. Posted prices are stored relative to the
 P50 of the moment, so the model follows a market whose price moved.
+
+**Market floor** (12.2c): the live order book bounds the price from below. Every
+price under the cheapest competing listing is first in the queue already, so going lower
+only buys protection against later undercuts, at a large cost (before this rule the search
+could fall to a sale percentile at half the market price). The anchor A is the price of the
+first unit listed after the cheapest 10 % of a usual day of sales (P50 of the 24 h
+demand), so a few bait units do not set the market (they still count in the queue). Then
+
+```
+L = A - 1 copper when u = 0, else A x (1 - u)
+price = highest p >= L with P(p, q, H) >= target
+```
+
+with u = 0 % (rule on: on). When the cheapest listing is
+dearer than P90 of recent sales the price may follow it up (on);
+otherwise P90 stays the ceiling. When no price at or above L reaches the chance, the price is
+L itself, first in the queue, shown with its real lower chance (on; off =
+"wait"). A price under the min price (floor) is still "wait". In the game, Price Broker
+Forever's Smart mode also undercuts the cheapest auction it sees when that one is dearer
+than the app's price (cheaper auctions sold since the download), raising the price by at
+most 50 %.
 
 **Interval** (12.2b): with n_eff = (sum w)^2 / sum w^2 windows, the chance has a
 standard error se = sqrt(t (1 - t) / n_eff). The low price is the price at t + z se (sells

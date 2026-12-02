@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import importlib
 import logging
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 log = logging.getLogger(__name__)
@@ -34,6 +36,8 @@ class Param:
     # (module, attribute, factor): module.attribute = value * factor (int when
     # the default is an int). Several targets when two modules share a value.
     targets: tuple = field(default_factory=tuple)
+    # Price algorithm tab only: the heading the factor is listed under.
+    section: str = ""
 
     def clean(self, value):
         """The value in range and of the right type (the default when unusable)."""
@@ -50,13 +54,15 @@ class Param:
 
 
 GROUPS = (
-    ("sell", "Sell prices",
-     "The sell-time model that gives the prices to sell within 2, 8 and 24 hours."),
+    ("sell", "Price algorithm",
+     "Every factor that decides the prices to sell within 2, 8 and 24 hours, with its"
+     " recommended value."),
     ("classic", "Market statistics",
      "The classic statistics of every item: max and min price, sell chance, trends."),
     ("own", "Calibration and my results",
-     "How the chances are checked against what really sold, and how much your own"
-     " auctions (mailbox results) weigh."),
+     "How the chances are checked against what really sold, and how your own auctions"
+     " (mailbox results) are matched and spread (their weight is on the Price algorithm"
+     " tab)."),
     ("flip", "Flipping",
      "When a cheap listing is a clear chance to buy and post again, and how much to buy."),
     ("advice", "My auctions and alerts",
@@ -83,45 +89,90 @@ S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.flipping", "auction_forever.ownresults",
                        "auction_forever.alerts")
 
+# Headings of the Price algorithm tab, in order.
+SEC_AIM = "What you aim for"
+SEC_LIVE = "Live order book (protects you from underpricing)"
+SEC_LIMITS = "Limits from past sales"
+SEC_HISTORY = "How the history is weighted"
+SEC_LEARN = "Learning from what really sold"
+SEC_COSTS = "Costs"
+SECTIONS = (SEC_AIM, SEC_LIVE, SEC_LIMITS, SEC_HISTORY, SEC_LEARN, SEC_COSTS)
+
 PARAMS: tuple[Param, ...] = (
-    # -- sell prices (sellmodel.py) ------------------------------------------------
+    # -- price algorithm (sellmodel.py and the prices it uses) ---------------------------
     Param("sell_target", "sell", "Chance to sell aimed at", 0.80, "pct", 0.5, 0.99,
           "The 2 / 8 / 24 h prices are the highest prices that sell in time with at least"
-          " this chance (after calibration).", ((S, "TARGET", 1),)),
-    Param("engine_days", "sell", "History used by the model", 28, "days", 7, 28,
-          "Days of hourly demand and new listings the sell-time model looks at.",
-          ((S, "ENGINE_DAYS", 1),)),
-    Param("half_life_days", "sell", "Weight halves every", 7.0, "days", 1, 28,
-          "Older windows weigh less: the weight of a window halves every this many days.",
-          ((S, "HALF_LIFE_H", 24),)),
-    Param("min_windows", "sell", "Windows needed", 20, "int", 5, 200,
-          "Past windows at the same hour of the day needed; with fewer, windows of every"
-          " hour are used and the confidence is C.", ((S, "MIN_WINDOWS", 1),)),
-    Param("hour_spread", "sell", "Same hour of the day +-", 1, "hours", 0, 6,
-          "Past windows start within this many hours of the current hour of the day.",
-          ((S, "HOUR_SPREAD", 1),)),
-    Param("min_coverage", "sell", "Scans needed in a window", 0.8, "pct", 0.3, 1.0,
-          "Share of the hours of a window that must have a scan for it to count.",
-          ((S, "MIN_COVERAGE", 1),)),
-    Param("k_shrink", "sell", "Pull toward the region (K)", 20.0, "float", 0, 500,
-          "Thin markets lean on the whole region: weight n / (n + K) on their own data.",
-          ((S, "K_SHRINK", 1),)),
-    Param("cut_faction", "sell", "Auction house cut (faction)", 0.05, "pct", 0, 0.5,
-          "Cut taken from a sale in the Alliance and Horde auction houses.",
-          ((S, "CUT_FACTION", 1),)),
-    Param("cut_neutral", "sell", "Auction house cut (neutral)", 0.15, "pct", 0, 0.5,
-          "Cut taken from a sale in the neutral (Blackwater) auction house.",
-          ((S, "CUT_NEUTRAL", 1),)),
-    Param("min_engine_units", "sell", "Sales needed to run the model", 5, "int", 1, 500,
-          "Genuine units sold in 14 days needed before the 2 / 8 / 24 h prices are given.",
-          ((A, "MIN_ENGINE_UNITS", 1),)),
+          " this chance (after calibration).", ((S, "TARGET", 1),), section=SEC_AIM),
     Param("interval_z", "sell", "Price interval width (z)", 1.28, "float", 0.5, 3.0,
           "Width of the interval shown around a price: 1.28 = 80 % interval, 1.96 = 95 %.",
-          ((S, "INTERVAL_Z", 1),)),
+          ((S, "INTERVAL_Z", 1),), section=SEC_AIM),
     Param("ev_per_hour", "sell", "Also give the most gold per hour", True, "bool",
           help="Besides the 80 % prices, find the price and listing time that give the most"
                " gold per hour counting a re-post when it does not sell.",
-          targets=((S, "EV_PER_HOUR", 1),)),
+          targets=((S, "EV_PER_HOUR", 1),), section=SEC_AIM),
+    Param("market_floor", "sell", "Never price far below the cheapest listing", True, "bool",
+          help="The 2 / 8 / 24 h prices never go under the cheapest competing listing minus the"
+               " undercut below. Below that listing every price is first in the queue anyway,"
+               " so a lower price only loses gold.",
+          targets=((S, "MARKET_FLOOR", 1),), section=SEC_LIVE),
+    Param("max_undercut", "sell", "Undercut the cheapest listing by at most", 0.0, "pct", 0,
+          0.5, "How far under the cheapest competing listing a price may go. 0 = 1 copper"
+          " under it (first in the queue, the usual choice). Raise it only for items that are"
+          " undercut very fast.", ((S, "MAX_UNDERCUT", 1),), section=SEC_LIVE),
+    Param("bait_skip", "sell", "Ignore bait: cheapest share of a day of sales", 0.10, "pct", 0,
+          1, "A few very cheap units (bait) do not set the market: the cheapest units up to"
+          " this share of a usual day of sales are skipped when the cheapest listing is found."
+          " They still count in the queue. 0 = the single lowest price.",
+          ((S, "BAIT_SKIP", 1),), section=SEC_LIVE),
+    Param("follow_market_up", "sell", "Follow the market above recent sales", True, "bool",
+          help="When the cheapest listing is dearer than 90 % of the recent sales (P90), the"
+               " price may follow it up (1 copper under it) instead of staying at P90, which"
+               " would undercut everyone.",
+          targets=((S, "FOLLOW_MARKET_UP", 1),), section=SEC_LIVE),
+    Param("top_of_queue", "sell", "Post first in the queue when the chance is not reached",
+          True, "bool",
+          help="When no price at or above the market floor reaches the chance aimed at, give"
+               " that floor price anyway (first in the queue) with its real, lower chance."
+               " Off = show 'wait' instead.",
+          targets=((S, "TOP_OF_QUEUE", 1),), section=SEC_LIVE),
+    Param("floor_q", "sell", "Never below this percentile of recent sales", 0.25, "pct", 0,
+          0.5, "The min price (floor) is this percentile of the genuine sale prices of the"
+          " statistics window (25 % = P25). A price under it is shown as 'wait'. 0 = no floor."
+          " Applies from the next statistics run.", ((K, "FLOOR_Q", 1),), section=SEC_LIMITS),
+    Param("engine_days", "sell", "History used by the model", 28, "days", 7, 28,
+          "Days of hourly demand and new listings the sell-time model looks at.",
+          ((S, "ENGINE_DAYS", 1),), section=SEC_HISTORY),
+    Param("half_life_days", "sell", "Weight halves every", 7.0, "days", 1, 28,
+          "Older windows weigh less: the weight of a window halves every this many days.",
+          ((S, "HALF_LIFE_H", 24),), section=SEC_HISTORY),
+    Param("hour_spread", "sell", "Same hour of the day +-", 1, "hours", 0, 6,
+          "Past windows start within this many hours of the current hour of the day.",
+          ((S, "HOUR_SPREAD", 1),), section=SEC_HISTORY),
+    Param("min_windows", "sell", "Windows needed", 20, "int", 5, 200,
+          "Past windows at the same hour of the day needed; with fewer, windows of every"
+          " hour are used and the confidence is C.", ((S, "MIN_WINDOWS", 1),), section=SEC_HISTORY),
+    Param("min_coverage", "sell", "Scans needed in a window", 0.8, "pct", 0.3, 1.0,
+          "Share of the hours of a window that must have a scan for it to count.",
+          ((S, "MIN_COVERAGE", 1),), section=SEC_HISTORY),
+    Param("k_shrink", "sell", "Pull toward the region (K)", 20.0, "float", 0, 500,
+          "Thin markets lean on the whole region: weight n / (n + K) on their own data.",
+          ((S, "K_SHRINK", 1),), section=SEC_HISTORY),
+    Param("min_engine_units", "sell", "Sales needed to run the model", 5, "int", 1, 500,
+          "Genuine units sold in 14 days needed before the 2 / 8 / 24 h prices are given.",
+          ((A, "MIN_ENGINE_UNITS", 1),), section=SEC_HISTORY),
+    Param("isotonic", "sell", "Recalibrate the chances", True, "bool",
+          help="Correct the chances of the model with what really sold (isotonic"
+               " regression per auction house and listing time).",
+          targets=((A, "USE_ISOTONIC", 1),), section=SEC_LEARN),
+    Param("own_weight", "sell", "Weight of my results", 5.0, "float", 0, 50,
+          "One of your own auctions (its mailbox result) counts as this many auctions seen"
+          " through the API when the chances are corrected.", ((O, "OWN_WEIGHT", 1),), section=SEC_LEARN),
+    Param("cut_faction", "sell", "Auction house cut (faction)", 0.05, "pct", 0, 0.5,
+          "Cut taken from a sale in the Alliance and Horde auction houses.",
+          ((S, "CUT_FACTION", 1),), section=SEC_COSTS),
+    Param("cut_neutral", "sell", "Auction house cut (neutral)", 0.15, "pct", 0, 0.5,
+          "Cut taken from a sale in the neutral (Blackwater) auction house.",
+          ((S, "CUT_NEUTRAL", 1),), section=SEC_COSTS),
     # -- classic statistics (kpis.py) -----------------------------------------------
     Param("window_days", "classic", "Statistics window", 14, "days", 3, 30,
           "Days of ended auctions the market statistics use.", ((K, "WINDOW_DAYS", 1),)),
@@ -152,10 +203,6 @@ PARAMS: tuple[Param, ...] = (
           " does not look like a deal. 0 = the single lowest price.",
           ((K, "BAIT_SHARE", 1),)),
     # -- calibration and own results ---------------------------------------------------
-    Param("isotonic", "own", "Recalibrate the chances", True, "bool",
-          help="Correct the chances of the model with what really sold (isotonic"
-               " regression per auction house and listing time).",
-          targets=((A, "USE_ISOTONIC", 1),)),
     Param("isotonic_min_cases", "own", "Cases needed to recalibrate", 60, "int", 10, 5000,
           "Checked auctions needed before the correction is used.",
           ((A, "ISOTONIC_MIN_CASES", 1),)),
@@ -165,9 +212,6 @@ PARAMS: tuple[Param, ...] = (
     Param("calibration_hours", "own", "Check every", 20, "hours", 1, 168,
           "Hours between two checks of the chances of an auction house.",
           ((A, "CALIBRATION_HOURS", 1),)),
-    Param("own_weight", "own", "Weight of my results", 5.0, "float", 0, 50,
-          "One of your own auctions (its mailbox result) counts as this many auctions seen"
-          " through the API when the chances are corrected.", ((O, "OWN_WEIGHT", 1),)),
     Param("own_sigma_market", "own", "My results: auction house spread", 1.0, "float", 0.05,
           5, "How far your results may move the chances of a whole auction house (log-odds,"
           " the prior's standard deviation). Smaller = more data needed.",
@@ -379,6 +423,22 @@ def apply(values: dict | None) -> dict:
     _current.clear()
     _current.update(vals)
     return vals
+
+
+_TRIAL = threading.Lock()
+
+
+@contextmanager
+def trial(values: dict):
+    """Computes with other values for a moment (the Settings preview), then
+    puts back the values in use. Only one trial at a time."""
+    with _TRIAL:
+        saved = current()
+        apply(values)
+        try:
+            yield
+        finally:
+            apply(saved)
 
 
 def current() -> dict:

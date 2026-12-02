@@ -59,7 +59,7 @@ for that item.
 | **Market** | Which prices to use. *Auto* = this realm's server type (learnt by the app from the Auction Forever Scanner's scans; otherwise the server type of the app's "My auction house") and the auctioneer's faction (goblin auctioneers = Neutral). Click to pick another market. |
 | **Sell within** | Use the app's price that sells within 2, 8 or 24 hours with an 80 % chance. |
 | **Duration** | Auction duration. *Auto* = the shortest one that covers "Sell within". |
-| **Price** | *Smart*: the app's price, but undercut the cheapest other auction when it is cheaper. *App*: always the app's price. *Undercut*: always undercut the cheapest other auction. Your own auctions are never undercut. |
+| **Price** | *Smart*: the app's price, but never far from the cheapest other auction: it is undercut when it is cheaper than the app's price, and also when it is dearer (cheaper auctions sold since the app's last download), raising the app's price by at most 50 % (`maxRaisePercent` in the saved settings). *App*: always the app's price. *Undercut*: always undercut the cheapest other auction. Your own auctions are never undercut. |
 | **Undercut %** | How much cheaper than the cheapest auction (0 = by the smallest step, 1 copper or 1 silver). |
 | **Never below floor** | The suggested price is never under the app's floor price (the 25th percentile of real sales). |
 | **Only items with app price** | Hide bag items the app has no price for. |

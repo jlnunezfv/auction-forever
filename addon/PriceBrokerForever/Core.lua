@@ -34,11 +34,17 @@ ns.DEFAULTS = {
     -- How the suggested price is chosen:
     --   "app"      the app's recommended price as it is;
     --   "smart"    the app's price, but undercut the cheapest competing
-    --              auction when it is cheaper (never below the floor);
+    --              auction when it is cheaper (never below the floor), and
+    --              follow it up (undercut it) when it is dearer, so you never
+    --              sell far below everybody else;
     --   "undercut" always undercut the cheapest competing auction.
     priceMode = "smart",
     -- Undercut by this percentage (0 = by the smallest coin step only).
     undercutPercent = 0,
+    -- Smart mode: when the cheapest competing auction is dearer than the app's
+    -- price (cheaper ones sold since the last download), undercut it instead,
+    -- but raise the app's price by at most this percentage.
+    maxRaisePercent = 50,
     -- Never suggest less than the app's floor price (P25 of real sales).
     respectFloor = true,
     -- Market to read prices from: "auto" (this realm and auction house) or a

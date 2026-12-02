@@ -15,6 +15,7 @@ from .. import addon_install, broker_export, datamove, dbfiles, ingame, tuning
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .settings_analysis import AnalysisTab
+from .settings_pricing import PricingTab
 from .theme import THEMES
 from .widgets import label
 
@@ -71,9 +72,9 @@ class SettingsPage(Page):
         left = pages["general"].layout()
         files_tab = pages["files"].layout()
         right = pages["window"].layout()
-        self.analysis_tabs: list[AnalysisTab] = []
+        self.analysis_tabs: list[AnalysisTab | PricingTab] = []
         for key, title, text in tuning.GROUPS:
-            tab = AnalysisTab(key, text)
+            tab = PricingTab(key, text, self) if key == "sell" else AnalysisTab(key, text)
             self.analysis_tabs.append(tab)
             self.tabs.addTab(tab, title)
 

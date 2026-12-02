@@ -81,6 +81,59 @@ def test_sell_prices_wait_below_floor_and_net():
     assert math.isclose(r.net, r.prob * 130 * 0.95)
 
 
+def test_price_never_far_below_the_cheapest_listing():
+    """The real case that started 12.2c: cheapest listing 800, P25 411. New
+    posts at 0.85 x P50 keep jumping the queue, so the old search fell to the
+    411 percentile, half the market price."""
+    rb = sm.r_bucket(765, 900)
+    book = sm.Book.of({800: 3, 850: 4})
+    pct = {"p25": 411, "p50": 900, "p75": 950, "p90": 990}
+    model = sm.Model(series(1.0, {rb: 2.0}), book, p50=900)
+    sm.MARKET_FLOOR = False
+    try:
+        old = sm.sell_prices(model, 1, pct, floor=411, cap=990, cut=0.05)
+    finally:
+        sm.MARKET_FLOOR = True
+    assert old[8].price == 411          # the bug: far under the cheapest listing
+    res = sm.sell_prices(model, 1, pct, floor=411, cap=990, cut=0.05)
+    r = res[8]
+    assert r.market_low == 799 and r.price == 799 and r.queue_top
+    assert r.prob < 0.8 and r.low is None
+    sm.TOP_OF_QUEUE = False
+    try:
+        assert sm.sell_prices(model, 1, pct, floor=411, cap=990, cut=0.05)[8].wait
+    finally:
+        sm.TOP_OF_QUEUE = True
+    sm.MAX_UNDERCUT = 0.05
+    try:
+        assert sm.sell_prices(model, 1, pct, floor=411, cap=990, cut=0.05)[8].price >= 760
+    finally:
+        sm.MAX_UNDERCUT = 0.0
+
+
+def test_market_floor_skips_bait_and_follows_the_market_up():
+    # 1 bait unit at 50; 100 units a day are sold, so 10 % = 10 units are skipped.
+    book = sm.Book.of({50: 1, 200: 40, 210: 40})
+    model = sm.Model(series(100 / 24), book, p50=150)
+    assert sm.market_anchor(book, 100) == 200
+    assert sm.market_anchor(book, 0) == 50
+    assert sm.market_low(model) == 199
+    # P90 of recent sales (160) is under the whole market: follow it up.
+    res = sm.sell_prices(model, 1, {"p50": 150, "p90": 160}, floor=120, cap=160, cut=0.05)
+    assert res[24].price is not None and res[24].price >= 199
+    sm.FOLLOW_MARKET_UP = False
+    try:
+        res = sm.sell_prices(model, 1, {"p50": 150, "p90": 160}, floor=120, cap=160, cut=0.05)
+        assert res[24].price is None and res[24].wait
+    finally:
+        sm.FOLLOW_MARKET_UP = True
+    # An empty book: no market floor, the percentiles are used as before.
+    empty = sm.Model(series(10.0), sm.Book.of({}), p50=100)
+    assert sm.market_low(empty) is None
+    assert sm.allowed([90, 100, 130, None], 95, None) == [100, 130]
+    assert sm.allowed([90, 100, 130], 95, 120) == [130]
+
+
 def test_shrinkage():
     assert sm.shrink(0.5, 20, 0.7) == 0.6
     assert sm.shrink(None, 0, 0.7) == 0.7

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QVBoxLayout, QWidget)
 
 from .. import fmt, markets, wowhead
+from ..analysis import price_note
 from ..dashboard_data import BOOK_HORIZONS, sells_within
 from .page import Page
 from .theme import colors
@@ -532,13 +533,12 @@ class ItemPage(Page):
                          "prob": r.prob, "eta": r.eta * 3600 if r.eta else None,
                          "listing": f"{r.listing} h",
                          "net": r.net * qty if r.net is not None else None,
-                         "note": ("wait: only sells under the min price" if r.below_floor
-                                  else "wait: too many units ahead" if r.wait else "")})
+                         "note": price_note(r)})
         floor = k.get("floor_price") or 0
         cands = [r.price for r in res.values() if r.price] + [
             int(v) for v in (a.pct.get("p50"), a.pct.get("p75"), a.pct.get("p90")) if v]
-        best = sm.gold_per_hour(a.model, qty, [c for c in cands if c >= floor], a.cut,
-                                a.deposit / 24) if sm.EV_PER_HOUR else None
+        best = sm.gold_per_hour(a.model, qty, sm.allowed(cands, floor, sm.market_low(a.model)),
+                                a.cut, a.deposit / 24) if sm.EV_PER_HOUR else None
         if best is not None:
             rows.append({"horizon": "Most gold per hour", "price": best.price,
                          "prob": best.prob, "eta": best.hours * 3600,
