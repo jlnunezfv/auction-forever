@@ -91,7 +91,7 @@ class CraftingPage(Page):
         self.table.current_changed.connect(lambda _r: self._show_detail())
         self.table.activated.connect(lambda r: r.get("item_id") and shared.open_item(r["item_id"]))
 
-    # -- the selected recipe -------------------------------------------------------
+        # -- the selected recipe -------------------------------------------------------
         detail = QWidget()
         dl = QVBoxLayout(detail)
         dl.setContentsMargins(0, 6, 0, 0)
