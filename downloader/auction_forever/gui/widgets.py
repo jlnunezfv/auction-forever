@@ -27,7 +27,9 @@ NUMERIC = {"id", "int", "money", "pct", "signed", "trend", "rate", "days", "hour
 class Col:
     key: str
     title: str
-    kind: str = "text"      # text, time, dur, mb, num or a fmt.kpi_text kind
+    kind: str = "text"      # text, time, dur, mb, num, dot or a fmt.kpi_text kind
+                            # dot: a green (true) or red (false) circle; its tooltip
+                            # is the row's "<key>_tip"
     tip: str = ""
     width: int = 0
     hidden: bool = False    # hidden until chosen in the header menu
@@ -55,6 +57,8 @@ def cell_text(col: Col, row: dict) -> str:
         return fmt.num(value)
     if kind == "id":
         return "" if value is None else str(value)
+    if kind == "dot":
+        return "" if value is None else "\u25cf"
     return fmt.kpi_text(kind, value, row.get("velocity_per_hour"))
 
 
@@ -109,15 +113,23 @@ class TableModel(QAbstractTableModel):
         r, c = index.row(), index.column()
         if role == Qt.DisplayRole:
             return self._texts(r)[c]
+        col = self.cols[c]
         if role == Qt.TextAlignmentRole:
-            return self._right if self.cols[c].kind in NUMERIC else self._left
+            if col.kind == "dot":
+                return int(Qt.AlignCenter)
+            return self._right if col.kind in NUMERIC else self._left
         if role == Qt.BackgroundRole:
             return self._row_colors(r)[0] if self.style else None
         if role == Qt.ForegroundRole:
+            if col.kind == "dot":
+                value = self.rows[r].get(col.key)
+                return None if value is None else QColor(colors()["green" if value else "red"])
             return self._row_colors(r)[1] if self.style else None
         if role == SORT_ROLE:
             return self.rows[r].get(self.cols[c].key)
-        if role == Qt.ToolTipRole and self.cols[c].kind == "text":
+        if role == Qt.ToolTipRole and col.kind == "dot":
+            return self.rows[r].get(col.key + "_tip") or None
+        if role == Qt.ToolTipRole and col.kind == "text":
             text = self._texts(r)[c]
             return text if len(text) > 25 else None
         return None

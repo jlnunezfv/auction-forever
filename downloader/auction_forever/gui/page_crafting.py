@@ -4,7 +4,7 @@ becomes the Broker Buy list (crafting.py)."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QPushButton,
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QPushButton,
                                QSpinBox, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import crafting, dbfiles, fmt, tsm_data
@@ -13,6 +13,7 @@ from .theme import colors
 from .widgets import Col, DataTable, label
 
 ALL = "All professions"
+KNOWN_ANY, KNOWN_NONE = "\x00any", "\x00none"   # Known by filter choices (not character names)
 
 
 class CraftingPage(Page):
@@ -35,10 +36,13 @@ class CraftingPage(Page):
         self.profession.currentTextChanged.connect(lambda _t: self._filter())
         bar.addWidget(label("Profession:"))
         bar.addWidget(self.profession)
-        self.known = QCheckBox("Only recipes I know")
-        self.known.setToolTip("Recipes one of your characters learned (seen by the addon)")
-        self.known.toggled.connect(lambda _v: self._filter())
-        bar.addWidget(self.known)
+        self.character = QComboBox()
+        self.character.setToolTip("Show the recipes one of your characters knows (as Price"
+                                  " Broker Forever saw them in the profession window)")
+        self._fill_characters([])
+        self.character.currentIndexChanged.connect(lambda _i: self._filter())
+        bar.addWidget(label("Known by:"))
+        bar.addWidget(self.character)
         self.profitable = QComboBox()
         for text, rule in (("All recipes", ""), ("Profit in gold", "gold"),
                            ("Margin %", "pct")):
@@ -87,6 +91,8 @@ class CraftingPage(Page):
         self.table = DataTable("crafting", [
             Col("recipe_id", "Recipe ID", "id", hidden=True),
             Col("item_id", "Item ID", "id", hidden=True),
+            Col("known", "Known", "dot", "Green: one of your characters knows the recipe;"
+                " red: none does. Point at the dot to see who.", 54),
             Col("name", "Recipe", width=220),
             Col("profession", "Profession", width=110),
             Col("category", "Category", hidden=True),
@@ -111,7 +117,7 @@ class CraftingPage(Page):
                 " approximate, C little data"),
             Col("listed", "Listed now", "num", hidden=True),
             Col("item_level", "Item level", "num", hidden=True),
-            Col("known_by", "Known by", width=140),
+            Col("known_by", "Known by", width=140, hidden=True),
             Col("price_how", "AH price used", hidden=True),
         ], self.prefs, row_menu=self._menu)
         self.table.set_style(self._style)
@@ -248,6 +254,7 @@ class CraftingPage(Page):
         self.profession.addItems([ALL] + names)
         self.profession.setCurrentText(current if current in names else ALL)
         self.profession.blockSignals(False)
+        self._fill_characters(crafting.characters(self.all_rows))
         if not status["recipes"]:
             self.info.setText(
                 "No recipe yet. Install Price Broker Forever 1.2.0 or newer (Settings), then in"
@@ -270,8 +277,13 @@ class CraftingPage(Page):
         rows = [r for r in self.all_rows if r.get("item_id")]
         if prof and prof != ALL:
             rows = [r for r in rows if r["profession"] == prof]
-        if self.known.isChecked():
+        who = self.character.currentData()
+        if who == KNOWN_ANY:
             rows = [r for r in rows if r["known"]]
+        elif who == KNOWN_NONE:
+            rows = [r for r in rows if not r["known"]]
+        elif who:
+            rows = [r for r in rows if who in r["known_chars"]]
         rule = self.profitable.currentData() or ""
         rows = [r for r in rows if crafting.passes(r, rule)]
         bad = []
@@ -293,6 +305,21 @@ class CraftingPage(Page):
         else:
             self.table.set_empty("No recipe matches the filters.")
         self._show_detail()
+
+    def _fill_characters(self, chars: list[str]) -> None:
+        """Choices of the Known by filter: anyone, any of mine, nobody, each character."""
+        current = self.character.currentData()
+        self.character.blockSignals(True)
+        self.character.clear()
+        self.character.addItem("Anyone or no one", "")
+        self.character.addItem("Any of my characters", KNOWN_ANY)
+        self.character.addItem("None of my characters", KNOWN_NONE)
+        for c in chars:
+            name, _, realm = c.partition("-")
+            self.character.addItem(f"{name} ({realm})" if realm else name, c)
+        i = self.character.findData(current) if current else 0
+        self.character.setCurrentIndex(max(i, 0))
+        self.character.blockSignals(False)
 
     def _money_filter(self, kind: str, tip: str) -> QLineEdit:
         box = QLineEdit(placeholderText="any")

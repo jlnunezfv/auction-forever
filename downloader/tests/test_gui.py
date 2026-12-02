@@ -527,6 +527,7 @@ def test_price_broker_check_for_new_version(window, tmp_path, monkeypatch):
 
 
 def test_crafting_page(window, tmp_path):
+    from PySide6.QtCore import Qt
     from auction_forever import crafting
     from auction_forever.history import HistoryDB
 
@@ -546,12 +547,23 @@ def test_crafting_page(window, tmp_path):
     assert names == {"Bolt of Linen Cloth", "Something"}
     page.profession.setCurrentText("Tailoring")
     assert [r["name"] for r in page.table.rows()] == ["Bolt of Linen Cloth"]
-    page.known.setChecked(True)
+    page.character.setCurrentIndex(page.character.findData("Tester-Realm"))
     assert len(page.table.rows()) == 1
+    row = page.table.rows()[0]
+    assert row["known"] is True and "Tester (Realm)" in row["known_tip"]
+    col = [c.key for c in page.table.model.cols].index("known")
+    model = page.table.model
+    assert model.data(model.index(0, col)) == "\u25cf"
+    assert "Tester (Realm)" in model.data(model.index(0, col), Qt.ToolTipRole)
+    assert [page.character.itemData(i) for i in range(page.character.count())][3:] \
+        == ["Tester-Realm"]
     assert not hasattr(page, "api_button")   # the download is in Settings now
     assert hasattr(window.pages["settings"], "recipes_button")
     page.profession.setCurrentIndex(0)
-    page.known.setChecked(False)
+    page.character.setCurrentIndex(2)   # none of my characters
+    assert [r["name"] for r in page.table.rows()] == ["Something"]
+    assert "None of your characters" in page.table.rows()[0]["known_tip"]
+    page.character.setCurrentIndex(0)
     page.cost_max.setText("1c")
     page._filter()
     assert page.table.rows() == []
@@ -566,7 +578,7 @@ def test_crafting_page(window, tmp_path):
     page._filter()
     assert len(page.table.rows()) == 2
     page.profession.setCurrentText("Tailoring")
-    page.known.setChecked(True)
+    page.character.setCurrentIndex(1)   # any of my characters
     page.table.view.selectRow(0)
     page.crafts.setValue(3)
     assert page.mats.rows()[0]["need"] == 6

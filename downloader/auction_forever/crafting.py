@@ -334,6 +334,7 @@ class Prices:
     recipes: list = field(default_factory=list)
     reagents: dict = field(default_factory=dict)   # recipe_id -> [(item, qty)]
     known: dict = field(default_factory=dict)      # recipe_id -> [character]
+    skills: dict = field(default_factory=dict)     # (character, profession) -> (skill, max)
 
     def net(self, item: int) -> float | None:
         s = self.stats.get(item)
@@ -354,9 +355,12 @@ def load(conn: sqlite3.Connection, region: str, market: str) -> Prices:
                                        " recipe_reagents"):
         reagents.setdefault(rid, []).append((item, qty))
     known: dict[int, list] = {}
-    for char, rid in conn.execute("SELECT character, recipe_id FROM recipe_known"
-                                  " ORDER BY character"):
+    skills: dict[tuple, tuple] = {}
+    for char, rid, prof, skill, top in conn.execute(
+            "SELECT character, recipe_id, profession, skill, max_skill FROM recipe_known"
+            " ORDER BY character"):
         known.setdefault(rid, []).append(char)
+        skills[(char, prof)] = (skill, top)
     rules = disenchant_rules(conn)
     outputs = {r["item_id"] for r in recipes if r["item_id"]}
     mats = {i for rows in reagents.values() for i, _ in rows}
@@ -370,7 +374,8 @@ def load(conn: sqlite3.Connection, region: str, market: str) -> Prices:
                   details=item_details(conn, outputs | mats | de_mats),
                   rules=rules, blocked=not_disenchantable(conn),
                   deposits=_deposits(conn, region),
-                  recipes=recipes, reagents=reagents, known=known)
+                  recipes=recipes, reagents=reagents, known=known,
+                  skills=skills)
 
 
 def _deposits(conn: sqlite3.Connection, region: str) -> dict:
@@ -462,6 +467,26 @@ def value(p: Prices, recipe: dict) -> dict:
     return out
 
 
+def known_tip(p: Prices, r: dict) -> str:
+    """Who knows a recipe, with their skill, for the tooltip of the dot."""
+    chars = p.known.get(r["recipe_id"], [])
+    if not chars:
+        return ("None of your characters knows this recipe (as last seen by Price Broker"
+                " Forever in the profession window).")
+    lines = ["Known by:"]
+    for c in chars:
+        name, _, realm = c.partition("-")
+        skill, top = p.skills.get((c, r.get("profession")), (None, None))
+        lines.append(f"  {name}" + (f" ({realm})" if realm else "")
+                     + (f", {r.get('profession')} {skill}/{top}" if skill is not None else ""))
+    return "\n".join(lines)
+
+
+def characters(rows: list[dict]) -> list[str]:
+    """Every character that knows at least one of the recipes, sorted."""
+    return sorted({c for r in rows for c in r.get("known_chars") or []})
+
+
 def analyze(p: Prices, crafts: int = 1) -> list[dict]:
     """One row per recipe that makes an item: value, cost and profit of
     `crafts` crafts (the book walked for that many)."""
@@ -485,7 +510,9 @@ def analyze(p: Prices, crafts: int = 1) -> list[dict]:
             vendor_reagents=sum(1 for m in mats if m["source"] == "vendor"),
             short=sum(m["short"] for m in mats if m["source"] != "vendor"),
             known_by=", ".join(c.split("-")[0] for c in p.known.get(r["recipe_id"], [])),
-            known=bool(p.known.get(r["recipe_id"])))
+            known_chars=list(p.known.get(r["recipe_id"], [])),
+            known=bool(p.known.get(r["recipe_id"])),
+            known_tip=known_tip(p, r))
         if row["best"] is not None and mats and not missing:
             row["profit"] = row["best"] - cost
             row["margin"] = row["profit"] / cost if cost else None

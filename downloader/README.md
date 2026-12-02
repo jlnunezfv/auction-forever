@@ -375,8 +375,10 @@ hours set in Settings, Crafting, after the cut and the deposit you lose when
 it does not sell), at a vendor and disenchanted,
 the cost of its reagents (the cheapest units of the order book now, or a
 vendor when it sells the reagent for less), the **Profit** of the best use
-and the **Margin**. Filter by **Profession**, **Only recipes I know** (learned
-by one of your characters) and **Only profitable**: *Profit in gold* (profit
+and the **Margin**. The **Known** column shows a green dot when one
+of your characters knows the recipe and a red one when none does; point at
+the dot to see who knows it and their skill. Filter by **Profession**,
+**Known by** (any of your characters, none of them, or one character) and **Only profitable**: *Profit in gold* (profit
 per craft at least the minimum of Settings, Crafting) or *Margin %* (profit /
 material cost at least the minimum %); both count the auction house cut and
 the deposit. Below them, **Material cost from / to** and **Profit at least**
