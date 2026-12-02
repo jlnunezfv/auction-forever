@@ -1,0 +1,174 @@
+"""Tests for the recipe and vendor price recorder of Price Broker Forever
+(Crafting.lua). Needs `pip install lupa`."""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_price_broker import BrokerTestCase  # noqa: E402
+
+GAME = """
+Mock.itemInfo = {
+  [2996] = { "Bolt of Linen Cloth", 1, 10, 7, 5, 40, 0, "" },
+  [2589] = { "Linen Cloth", 1, 5, 7, 5, 13, 0, "" },
+  [2320] = { "Coarse Thread", 1, 5, 7, 5, 2, 0, "" },
+  [2568] = { "Brown Linen Vest", 2, 10, 4, 1, 15, 2, "INVTYPE_CHEST" },
+}
+Mock.loadRequests = {}
+function GetItemInfo(id)
+  local i = Mock.itemInfo[id]
+  if not i then return nil end
+  return i[1], "link", i[2], i[3], 1, "c", "s", 20, i[8], 1, i[6], i[4], i[5], i[7]
+end
+C_Item.RequestLoadItemDataByID = function(id) table.insert(Mock.loadRequests, id) end
+Mock.ready = true
+Mock.linked = false
+Mock.recipes = {
+  [2963] = { info = { name = "Bolt of Linen Cloth", learned = true, categoryID = 1 },
+             schematic = { outputItemID = 2996, quantityMin = 1, quantityMax = 1,
+               reagentSlotSchematics = { { reagentType = 1, quantityRequired = 2, reagents = { { itemID = 2589 } } } } } },
+  [2385] = { info = { name = "Brown Linen Vest", learned = false, categoryID = 2 },
+             schematic = { outputItemID = 2568, quantityMin = 1, quantityMax = 1,
+               reagentSlotSchematics = {
+                 { reagentType = 1, quantityRequired = 1, reagents = { { itemID = 2996 } } },
+                 { reagentType = 1, quantityRequired = 1, reagents = { { itemID = 2320 } } },
+                 { reagentType = 0, quantityRequired = 1, reagents = { { itemID = 9999 } } } } } },
+  [7418] = { info = { name = "Enchant Bracer - Minor Health", learned = true, categoryID = 3 },
+             schematic = { quantityMin = 1, quantityMax = 1,
+               reagentSlotSchematics = { { reagentType = 1, quantityRequired = 1, reagents = { { itemID = 10940 } } } } } },
+}
+C_TradeSkillUI = {
+  IsTradeSkillReady = function() return Mock.ready end,
+  IsDataSourceChanging = function() return false end,
+  IsTradeSkillLinked = function() return Mock.linked end,
+  GetBaseProfessionInfo = function() return { professionName = "Tailoring", professionID = 197, skillLevel = 50, maxSkillLevel = 75 } end,
+  GetAllRecipeIDs = function() local ids = {} for id in pairs(Mock.recipes) do ids[#ids + 1] = id end table.sort(ids) return ids end,
+  GetRecipeInfo = function(id) return Mock.recipes[id].info end,
+  GetRecipeSchematic = function(id) return Mock.recipes[id].schematic end,
+  GetCategoryInfo = function(id) return { name = ({ "Materials", "Armor", "Enchant" })[id] } end,
+}
+Mock.merchant = {
+  { itemID = 2320, price = 10, stack = 1, available = -1 },
+  { itemID = 2678, price = 40, stack = 5, available = -1 },
+  { itemID = 3000, price = 500, stack = 1, available = 3 },
+  { itemID = 3001, price = 0, stack = 1, available = -1, extended = true },
+}
+function GetMerchantNumItems() return #Mock.merchant end
+function GetMerchantItemID(i) return Mock.merchant[i].itemID end
+function GetMerchantItemInfo(i)
+  local m = Mock.merchant[i]
+  return "n", 1, m.price, m.stack, m.available, true, true, m.extended or false
+end
+"""
+
+
+class CraftingTest(BrokerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.lua.execute(GAME)
+
+    def db(self):
+        return self.lua.globals().PriceBrokerForeverDB
+
+    def open_profession(self):
+        self.lua.execute('Mock.FireEvent("TRADE_SKILL_SHOW"); Mock.FireEvent("TRADE_SKILL_LIST_UPDATE");'
+                         ' Mock.RunTimers()')
+
+    def test_toc_lists_crafting_and_version(self):
+        text = (Path(__file__).resolve().parents[1] / "PriceBrokerForever"
+                / "PriceBrokerForever.toc").read_text()
+        self.assertIn("Crafting.lua", text)
+        self.assertIn("## Version: 1.2.0", text)
+
+    def test_load_message_reports_crafting(self):
+        printed = list(self.mock.printed.values())
+        self.assertTrue(any("Crafting: no recipe recorded yet" in p for p in printed), printed)
+
+    def test_records_every_recipe_with_reagents(self):
+        self.open_profession()
+        recipes = self.db().recipes
+        bolt = recipes[2963]
+        self.assertEqual(bolt.profession, "Tailoring")
+        self.assertEqual(bolt.professionID, 197)
+        self.assertEqual(bolt.item, 2996)
+        self.assertEqual(bolt.category, "Materials")
+        self.assertEqual((bolt.reagents[1][1], bolt.reagents[1][2]), (2589, 2))
+        vest = recipes[2385]
+        # the optional (modifying) reagent is left out
+        self.assertEqual(len(vest.reagents), 2)
+        self.assertIsNone(recipes[7418].item)  # an enchantment makes no item
+        known = self.db().known["Tester-Testrealm"]["Tailoring"]
+        self.assertTrue(known.recipes[2963])
+        self.assertIsNone(known.recipes[2385])
+        self.assertEqual(known.rank, 50)
+        self.assertTrue(any("Tailoring: 3 recipes recorded" in p for p in self.mock.printed.values()))
+
+    def test_item_details_and_pending_items(self):
+        self.open_profession()
+        items = self.db()["items"]
+        vest = items[2568]
+        self.assertEqual((vest.quality, vest.level, vest.classID, vest.sellPrice, vest.bind),
+                         (2, 10, 4, 15, 2))
+        self.assertEqual(vest.equipLoc, "INVTYPE_CHEST")
+        self.assertIsNone(items[10940])
+        self.assertIn(10940, list(self.mock.loadRequests.values()))
+        self.lua.execute('Mock.itemInfo[10940] = { "Strange Dust", 1, 10, 7, 12, 25, 0, "" };'
+                         ' Mock.FireEvent("GET_ITEM_INFO_RECEIVED", 10940, true)')
+        self.assertEqual(self.db()["items"][10940].name, "Strange Dust")
+
+    def test_not_ready_and_linked_professions(self):
+        self.lua.execute("Mock.ready = false")
+        self.open_profession()
+        self.assertIsNone(self.db().recipes[2963])
+        self.lua.execute("Mock.ready = true; Mock.linked = true")
+        self.open_profession()
+        self.assertIsNotNone(self.db().recipes[2963])  # recipes are kept
+        self.assertIsNone(self.db().known["Tester-Testrealm"])  # but not as learned
+
+    def test_vendor_prices(self):
+        self.lua.execute('Mock.FireEvent("MERCHANT_SHOW"); Mock.RunTimers()')
+        prices = self.db().vendorPrices
+        self.assertEqual(prices[2320].price, 10)
+        self.assertEqual(prices[2678].price, 8)  # 40 for a stack of 5
+        self.assertIsNone(prices[3000])  # limited supply
+        self.assertIsNone(prices[3001])  # paid with something else
+
+    def test_vendor_reminder_for_craft_list(self):
+        self.lua.execute('PriceBrokerForever_AppData.craftVendor = { { itemID = 2320,'
+                         ' name = "Coarse Thread", units = 6 } }')
+        self.lua.execute('Mock.FireEvent("MERCHANT_SHOW"); Mock.RunTimers()')
+        last = list(self.mock.printed.values())[-1]
+        self.assertIn("6 x Coarse Thread", last)
+
+    def test_slash_crafting(self):
+        self.open_profession()
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("crafting")')
+        printed = list(self.mock.printed.values())
+        self.assertTrue(any("Crafting: 3 recipes recorded (Tailoring)" in p for p in printed))
+
+
+class CraftBuyListTest(BrokerTestCase):
+    app_data = BrokerTestCase.app_data + """
+PriceBrokerForever_AppData.shopping = {
+  { market = "pve_horde", itemID = 2589, suffix = "", name = "Linen Cloth", maxPrice = 120,
+    units = 40, source = "craft", since = 1767225600 - 100 },
+}
+"""
+
+    def test_remaining_units_after_purchases(self):
+        self.lua.execute("""
+            local e = PriceBrokerForever_AppData.shopping[1]
+            PriceBrokerForeverDB.buyLog = {
+              { at = 1767225600 - 50, itemID = 2589, quantity = 15, source = "craft" },
+              { at = 1767225600 - 500, itemID = 2589, quantity = 30, source = "craft" },
+              { at = 1767225600 - 10, itemID = 2589, quantity = 5, source = "flip" },
+            }
+        """)
+        left = self.lua.eval("function(ns) return ns.Buy.Remaining(PriceBrokerForever_AppData.shopping[1]) end")(self.ns)
+        self.assertEqual(left, 25)
+
+
+if __name__ == "__main__":
+    unittest.main()

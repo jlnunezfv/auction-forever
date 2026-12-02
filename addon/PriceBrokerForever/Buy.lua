@@ -155,6 +155,22 @@ function Buy.Log(entry, quantity, unitPrice)
     end
 end
 
+-- Units still to buy of an entry with a unit limit: its units minus what was
+-- bought of it in this tab since the app made the entry (e.since; entries
+-- without it keep their units). nil = no limit.
+function Buy.Remaining(e)
+    if not e.units or not e.since then
+        return e.units
+    end
+    local bought = 0
+    for _, b in ipairs(ns.db and ns.db.buyLog or {}) do
+        if b.itemID == e.itemID and b.source == e.source and (b.at or 0) >= (e.since or 0) then
+            bought = bought + (b.quantity or 0)
+        end
+    end
+    return math.max(0, e.units - bought)
+end
+
 -- Units bought in the log, for the load report.
 function Buy.Summary()
     local n, spent = 0, 0
@@ -301,7 +317,8 @@ function BuyUI:Build()
         return row
     end, function(row, e)
         row.entry = e
-        local tag = e.source == "flip" and "|cff9d9d9d(flip)|r " or ""
+        local tag = (e.source == "flip" and "|cff9d9d9d(flip)|r ")
+            or (e.source == "craft" and "|cff66bbff(craft)|r ") or ""
         row.name:SetText(tag .. (e.name ~= "" and e.name or ("Item " .. e.itemID)) ..
             (e.suffix and e.suffix ~= "" and (" " .. e.suffix) or ""))
         row.price:SetText("<= " .. ns.MoneyString(e.maxPrice))
@@ -429,7 +446,7 @@ function BuyUI:Refresh()
         (e.suffix and e.suffix ~= "" and (" " .. e.suffix) or ""))
     local resell = e.resell and ("  ·  resell at " .. ns.MoneyString(e.resell)) or ""
     d.limits:SetText("Pay at most " .. ns.MoneyString(e.maxPrice) .. " each" ..
-        (e.units and ("  ·  up to " .. e.units .. " units") or "") .. resell)
+        (e.units and ("  ·  up to " .. Buy.Remaining(e) .. " units") or "") .. resell)
     if s.state ~= "done" then
         d.market:SetText("Searching the auction house...")
     else
@@ -438,7 +455,7 @@ function BuyUI:Refresh()
         d.market:SetText(string.format("Listed at or under the limit: %d units (%s)  ·  cheapest %s",
             units, ns.MoneyString(cost), cheapest and ns.MoneyString(cheapest) or "-"))
         if d.qty:GetText() == "" or self.qtyFor ~= e then
-            local want = e.units and math.min(e.units, units) or units
+            local want = e.units and math.min(Buy.Remaining(e), units) or units
             d.qty:SetText(tostring(want))
             self.qtyFor = e
         end

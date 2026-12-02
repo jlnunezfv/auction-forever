@@ -1,0 +1,328 @@
+-- Price Broker Forever: records recipes, vendor prices and item details for
+-- the Crafting page of the Auction Forever app.
+--
+-- Saved in PriceBrokerForeverDB (the app only reads it):
+--   recipes[recipeID] = { profession, professionID, name, category, item,
+--                         min, max, reagents = { { itemID, quantity }, ... },
+--                         seenAt }
+--       every recipe of a profession window you open, learned or not
+--       (C_TradeSkillUI.GetAllRecipeIDs). `item` is nil for recipes that
+--       make no item (enchantments). Only the required reagents are kept.
+--   known["Name-Realm"][profession] = { rank, maxRank, scannedAt,
+--                                       recipes = { [recipeID] = true } }
+--       the recipes each of your characters has learned.
+--   vendorPrices[itemID] = { price, stack, at, npc }
+--       what a vendor asks for one unit (price / stack), recorded when you
+--       talk to a vendor. Only items with an unlimited supply and paid in
+--       gold are kept.
+--   items[itemID] = { name, quality, level, classID, subclassID, sellPrice,
+--                     bind, equipLoc, at }
+--       details of the recipe items and reagents (GetItemInfo): vendor sell
+--       price, item level and class (disenchanting), bind type (bind on
+--       pickup items cannot be sold at the auction house).
+local _, ns = ...
+
+local Crafting = {}
+ns.Crafting = Crafting
+
+-- Layout of the crafting part of PriceBrokerForeverDB.
+Crafting.FORMAT = 1
+Crafting.SCAN_DELAY = 1     -- seconds to wait for the profession window to settle
+Crafting.lastScan = nil     -- { profession, recipes, new } of the last scan
+
+local pendingItems = {}     -- item IDs whose details the game is still loading
+local scanQueued = false
+local merchantQueued = false
+
+local function CharKey()
+    return ns.Inventory and ns.Inventory.CharKey() or "?"
+end
+
+function Crafting.InitDB(db)
+    db.craftingFormat = Crafting.FORMAT
+    db.recipes = db.recipes or {}
+    db.known = db.known or {}
+    db.vendorPrices = db.vendorPrices or {}
+    db.items = db.items or {}
+end
+
+local function GetItemInfoAny(itemID)
+    if C_Item and C_Item.GetItemInfo then
+        return C_Item.GetItemInfo(itemID)
+    end
+    if GetItemInfo then
+        return GetItemInfo(itemID)
+    end
+    return nil
+end
+
+-- Saves the details of an item, or asks the game to load them (they arrive
+-- with GET_ITEM_INFO_RECEIVED).
+function Crafting.RecordItem(itemID)
+    if not itemID or not ns.db then
+        return false
+    end
+    local name, _, quality, level, _, _, _, _, equipLoc, _, sellPrice, classID, subclassID, bind =
+        GetItemInfoAny(itemID)
+    if not name then
+        pendingItems[itemID] = true
+        if C_Item and C_Item.RequestLoadItemDataByID then
+            C_Item.RequestLoadItemDataByID(itemID)
+        end
+        return false
+    end
+    pendingItems[itemID] = nil
+    ns.db.items[itemID] = {
+        name = name, quality = quality, level = level, classID = classID,
+        subclassID = subclassID, sellPrice = sellPrice, bind = bind,
+        equipLoc = equipLoc ~= "" and equipLoc or nil, at = time(),
+    }
+    return true
+end
+
+local function ProfessionInfo()
+    local ui = C_TradeSkillUI
+    if ui.GetBaseProfessionInfo then
+        local info = ui.GetBaseProfessionInfo()
+        if info and info.professionName and info.professionName ~= "" then
+            return info.professionName, info.professionID, info.skillLevel, info.maxSkillLevel
+        end
+    end
+    if ui.GetTradeSkillLine then
+        local id, name, rank, maxRank = ui.GetTradeSkillLine()
+        return name, id, rank, maxRank
+    end
+    return nil
+end
+
+local function CategoryName(categoryID)
+    if not (categoryID and C_TradeSkillUI.GetCategoryInfo) then
+        return nil
+    end
+    local ok, info = pcall(C_TradeSkillUI.GetCategoryInfo, categoryID)
+    if ok and type(info) == "table" then
+        return info.name
+    end
+    return nil
+end
+
+-- The required reagents of a recipe schematic: { { itemID, quantity }, ... }.
+function Crafting.Reagents(schematic)
+    local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
+    local out = {}
+    for _, slot in ipairs(schematic and schematic.reagentSlotSchematics or {}) do
+        local required = slot.required
+        if required == nil then
+            required = slot.reagentType == basic
+        end
+        local first = slot.reagents and slot.reagents[1]
+        if required and first and first.itemID and (slot.quantityRequired or 0) > 0 then
+            out[#out + 1] = { first.itemID, slot.quantityRequired }
+        end
+    end
+    return out
+end
+
+local function IsOwnProfession()
+    local ui = C_TradeSkillUI
+    if ui.IsTradeSkillLinked and ui.IsTradeSkillLinked() then
+        return false
+    end
+    if ui.IsTradeSkillGuild and ui.IsTradeSkillGuild() then
+        return false
+    end
+    if ui.IsNPCCrafting and ui.IsNPCCrafting() then
+        return false
+    end
+    return true
+end
+
+-- Reads every recipe of the open profession window. Returns the number of
+-- recipes read (nil when the window is not ready).
+function Crafting:Scan()
+    local ui = C_TradeSkillUI
+    if not (ns.db and ui and ui.GetAllRecipeIDs and ui.GetRecipeSchematic) then
+        return nil
+    end
+    if ui.IsTradeSkillReady and not ui.IsTradeSkillReady() then
+        return nil
+    end
+    if ui.IsDataSourceChanging and ui.IsDataSourceChanging() then
+        return nil
+    end
+    local profession, professionID, rank, maxRank = ProfessionInfo()
+    if not profession then
+        return nil
+    end
+    local own = IsOwnProfession()
+    local learned = {}
+    local count, new = 0, 0
+    for _, recipeID in ipairs(ui.GetAllRecipeIDs() or {}) do
+        local info = ui.GetRecipeInfo and ui.GetRecipeInfo(recipeID) or {}
+        local ok, schematic = pcall(ui.GetRecipeSchematic, recipeID, false)
+        if ok and schematic then
+            local reagents = Crafting.Reagents(schematic)
+            local item = schematic.outputItemID
+            if item == 0 then
+                item = nil
+            end
+            if not ns.db.recipes[recipeID] then
+                new = new + 1
+            end
+            ns.db.recipes[recipeID] = {
+                profession = profession, professionID = professionID,
+                name = info.name or schematic.name, category = CategoryName(info.categoryID),
+                item = item, min = schematic.quantityMin or 1,
+                max = schematic.quantityMax or schematic.quantityMin or 1,
+                reagents = reagents, seenAt = time(),
+            }
+            if item then
+                Crafting.RecordItem(item)
+            end
+            for _, r in ipairs(reagents) do
+                Crafting.RecordItem(r[1])
+            end
+            if info.learned then
+                learned[recipeID] = true
+            end
+            count = count + 1
+        end
+    end
+    if own and count > 0 then
+        local char = CharKey()
+        ns.db.known[char] = ns.db.known[char] or {}
+        ns.db.known[char][profession] = { rank = rank, maxRank = maxRank, scannedAt = time(),
+                                          recipes = learned }
+    end
+    self.lastScan = { profession = profession, recipes = count, new = new }
+    if count > 0 then
+        local n = 0
+        for _ in pairs(learned) do
+            n = n + 1
+        end
+        ns.Print(string.format("%s: %d recipes recorded for the app (%d new, %d learned by %s).",
+            profession, count, new, n, own and CharKey() or "another player"))
+    end
+    return count
+end
+
+local function QueueScan()
+    if scanQueued then
+        return
+    end
+    scanQueued = true
+    C_Timer.After(Crafting.SCAN_DELAY, function()
+        scanQueued = false
+        Crafting:Scan()
+    end)
+end
+
+-- Vendors ---------------------------------------------------------------------------
+
+-- price, stack, unlimited, paid in gold only
+local function MerchantItem(index)
+    if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+        local info = C_MerchantFrame.GetItemInfo(index)
+        if not info then
+            return nil
+        end
+        return info.price, info.stackCount, info.numAvailable == -1, not info.hasExtendedCost
+    end
+    if GetMerchantItemInfo then
+        local _, _, price, stack, available, _, _, extendedCost = GetMerchantItemInfo(index)
+        return price, stack, available == -1, not extendedCost
+    end
+    return nil
+end
+
+-- Reads what the open vendor sells. Returns the number of prices recorded.
+function Crafting:ScanMerchant()
+    if not (ns.db and GetMerchantNumItems and GetMerchantItemID) then
+        return 0
+    end
+    local npc = UnitName and UnitName("npc") or nil
+    local n = 0
+    local here = {}
+    for i = 1, GetMerchantNumItems() or 0 do
+        local itemID = GetMerchantItemID(i)
+        local price, stack, unlimited, gold = MerchantItem(i)
+        if itemID and price and price > 0 and unlimited and gold then
+            stack = math.max(1, stack or 1)
+            ns.db.vendorPrices[itemID] = { price = price / stack, stack = stack, at = time(), npc = npc }
+            here[itemID] = price / stack
+            n = n + 1
+        end
+    end
+    self:RemindVendorList(here)
+    return n
+end
+
+-- Prints the reagents of the app's craft list this vendor sells.
+function Crafting:RemindVendorList(here)
+    local app = ns.Data and ns.Data:App()
+    local parts = {}
+    for _, e in ipairs(app and app.craftVendor or {}) do
+        if here[e.itemID] and (e.units or 0) > 0 then
+            parts[#parts + 1] = string.format("%d x %s (%s each)", e.units,
+                e.name ~= "" and e.name or ("item " .. e.itemID), ns.MoneyText(here[e.itemID]))
+        end
+    end
+    if #parts > 0 then
+        ns.Print("For your craft list, this vendor sells: " .. table.concat(parts, ", ") .. ".")
+    end
+    return parts
+end
+
+local function QueueMerchant()
+    if merchantQueued then
+        return
+    end
+    merchantQueued = true
+    C_Timer.After(0.5, function()
+        merchantQueued = false
+        Crafting:ScanMerchant()
+    end)
+end
+
+-- Report ------------------------------------------------------------------------------
+
+function Crafting.Report()
+    local db = ns.db or {}
+    local recipes, professions, prices = 0, {}, 0
+    for _, r in pairs(db.recipes or {}) do
+        recipes = recipes + 1
+        professions[r.profession or "?"] = true
+    end
+    local names = {}
+    for p in pairs(professions) do
+        names[#names + 1] = p
+    end
+    table.sort(names)
+    for _ in pairs(db.vendorPrices or {}) do
+        prices = prices + 1
+    end
+    if recipes == 0 then
+        return string.format("Crafting: no recipe recorded yet (open a profession window to record its recipes for the app); %d vendor prices.", prices)
+    end
+    return string.format("Crafting: %d recipes recorded (%s), %d vendor prices.", recipes,
+        table.concat(names, ", "), prices)
+end
+
+-- Events -------------------------------------------------------------------------------
+
+ns.On("DB_READY", function()
+    Crafting.InitDB(ns.db)
+end)
+
+for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED" }) do
+    ns.RegisterEvent(event, QueueScan)
+end
+
+ns.RegisterEvent("MERCHANT_SHOW", QueueMerchant)
+ns.RegisterEvent("MERCHANT_UPDATE", QueueMerchant)
+
+ns.RegisterEvent("GET_ITEM_INFO_RECEIVED", function(_, itemID, success)
+    if itemID and pendingItems[itemID] and success ~= false then
+        Crafting.RecordItem(itemID)
+    end
+end)

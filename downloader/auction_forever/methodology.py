@@ -219,7 +219,50 @@ many units at the resale price or more in that time, else valued at the lowest p
 then.</li>
 </ul>
 """),
-        ("timing", "12. When the numbers are updated (background work)", f"""
+        ("crafting", "12. Crafting", f"""
+<p><b>Where the data comes from.</b> The Price Broker Forever addon records, in the game,
+every recipe of each profession window you open (learned or not), its required reagents and
+how many items it makes, which of your characters learned it, the prices of the vendors you
+talk to and the details of the items (vendor sell price, quality, item level, class, bind
+type). The app imports them with the rest of the addon's file. "Download recipes from
+Battle.net" (Crafting page) also reads every profession's recipes from the Battle.net
+Profession API when it offers them for WoW: Forever; a recipe seen in the game is never
+replaced by the API's. Disenchanting tables and a
+list of vendor prices are read from your own TradeSkillMaster install (Settings, Price Broker
+Forever addon, TradeSkillMaster folder); nothing of TradeSkillMaster is copied or shipped. Vendor prices
+seen in the game win over TradeSkillMaster's.</p>
+<p><b>Material cost</b> of N crafts, for each reagent r needed q<sub>r</sub> times per
+craft:</p>
+{f("need = N q_r\ncost_r = vendor price x need   (a vendor sells it and it is cheaper)\n"
+   "       = sum of the cheapest listed units, walked unit by unit up to need\n"
+   "cost = sum over reagents of cost_r")}
+<p>Vendor reagents: {v("craft_use_vendor")}. The order book is the open auctions of the
+latest download of every auction house of the market. When the book has fewer units than
+needed, the missing ones are priced at the item's sell price; a reagent with no price at all
+leaves the profit empty.</p>
+<p><b>Value</b> of what one craft makes (u = average units made):</p>
+{f("AH         = u x price that sells within H hours x (1 - cut)\n"
+   "vendor     = u x what a vendor pays\n"
+   "disenchant = u x sum over materials (average units given x material price x (1 - cut))\n"
+   "best use   = the highest of the three\n"
+   "profit     = best use - material cost,   margin = profit / material cost")}
+<p>H = {v("craft_sell_hours")} (the usual sale price P50, then the lowest price listed now,
+when the item has no such price). Items bound on pickup have no AH value. An item can be
+disenchanted when it is armor, a weapon or a profession item of quality uncommon to epic,
+not a shirt or a tabard and not in TradeSkillMaster's list of exceptions; the average
+units come from its table for its class, quality and item level. Disenchanting counts as a
+use: {v("craft_count_disenchant")}. "Only profitable" shows the recipes whose profit per
+craft is at least {v("craft_min_profit")}.</p>
+<p><b>The craft list and the buy list.</b> The reagents of every recipe of the craft list
+are added up per market; what your characters hold (bags, bank, mail) is subtracted:
+{v("craft_subtract_held")}. Reagents cheaper at a vendor go to a vendor list: the addon
+names them when you talk to a vendor that sells them. The others go to the Broker Buy tab
+with the units to buy and a price limit:</p>
+{f("limit = price of the last unit needed in the book x (1 + slack)")}
+<p>slack = {v("craft_buy_slack")}. Broker Buy counts what you buy from the moment the craft
+list last changed and shows the units still to buy.</p>
+"""),
+        ("timing", "13. When the numbers are updated (background work)", f"""
 <p>Three jobs run side by side, each in its own process, so none waits for another and the
 window never waits for them:</p>
 <ul>

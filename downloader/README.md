@@ -367,6 +367,55 @@ Forever's Broker Buy tab), **Follow on paper...**, **Record a purchase...**,
 open the item sheet or its order book, follow it. All thresholds are in
 Settings, Flipping.
 
+### Crafting
+
+Which recipes pay at the current prices. One row per recipe: what one craft
+is worth at the auction house (after the cut, at the app's price that sells
+within the hours set in Settings, Crafting), at a vendor and disenchanted,
+the cost of its reagents (the cheapest units of the order book now, or a
+vendor when it sells the reagent for less), the **Profit** of the best use
+and the **Margin**. Filter by **Profession**, **Only recipes I know** (learned
+by one of your characters) and **Only profitable**; double-click opens the
+item sheet. Green rows make a profit; grey rows miss a price.
+
+Pick a recipe and set **Crafts**: the reagents below are priced by walking
+the order book unit by unit for that many crafts (the **Last unit** column is
+the dearest unit you would buy; **Missing in the book** the units nobody
+sells now). **Add to craft list** puts it on the **Craft list** tab, which
+adds up the reagents of every recipe of the list, subtracts what your
+characters hold and splits them into vendor reagents and auction house
+reagents. The auction house ones go to the **Broker Buy** tab of Price
+Broker Forever, with the units to buy and a price limit (last unit + the
+slack in Settings, Crafting); **Send to Broker Buy now** writes it at once
+(it is also written after every download), then `/reload` in the game. When
+you talk to a vendor that sells a reagent of the list, the addon names it in
+chat.
+
+Where the data comes from:
+
+* **Recipes**: Price Broker Forever (1.2.0 or newer) records every recipe of
+  a profession window you open in the game, learned or not, with its reagents
+  and how many items it makes, and which character learned it. Open the
+  window of each profession of each character once (again after learning
+  new recipes); the app reads the file within 5 minutes after `/reload` or
+  log out. Professions none of your characters has are not seen.
+* **Download recipes from Battle.net** (button at the top) reads every
+  recipe of every profession from the Battle.net Profession API, in the
+  background with its progress in the status bar, if Blizzard offers that
+  data for WoW: Forever (it is documented for retail; the app says so when
+  Forever has none). Recipes seen in the game are kept as they are.
+* **Vendor prices and item details**: the addon records what a vendor asks
+  when you talk to it, and each recipe item's vendor sell price, quality,
+  item level and bind type.
+* **Disenchanting**: TradeSkillMaster's tables, read from **your own**
+  TradeSkillMaster folder (Settings, Price Broker Forever addon,
+  TradeSkillMaster folder; empty = `AddOns\TradeSkillMaster`). TSM's license
+  does not allow copying its data, so nothing of it is in this app: without
+  TSM installed there is no disenchanting value. Its list of vendor prices is
+  read too; prices seen in the game win.
+
+The formulas are in Formulas & methodology, section 12.
+
 ### Watchlist and price alerts
 
 ![Watchlist](docs/watchlist.png)
@@ -780,6 +829,7 @@ bottom right to stop that.
 | `keep_auction_days` | Delete single ended auctions from the history after this many days (summaries are kept forever, 0 = never) | `30` |
 | `broker_enabled` | Send the recommended prices to the Price Broker Forever addon after every download | `true` |
 | `broker_data_path` | Folder for those prices (an addon folder named `PriceBrokerForever_Data`); empty = inside `wow_addons_path` | empty |
+| `tsm_path` | TradeSkillMaster's addon folder, read (never changed) for its disenchanting and vendor tables on the Crafting page; empty = `wow_addons_path\TradeSkillMaster` | empty |
 | `addon_export_path` | Optional extra path for the Lua file (for the future addon) | empty |
 | `wowhead_seconds` | Seconds between two requests to Wowhead in **Get all Wowhead names** (at least 2; a change applies at once after saving, even while it runs) | `15` |
 | `analysis` | The analysis settings you changed (thresholds, weights and behaviour of the sell prices, calibration, your own results, flipping, advice and patterns), by name, e.g. `{"flip_min_roi": 0.15}`. Values out of range are brought into range. Edit them in Settings, analysis tabs; Formulas & methodology shows every one with its value | `{}` (all defaults) |

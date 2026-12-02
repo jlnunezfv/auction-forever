@@ -1,0 +1,588 @@
+"""Crafting: which recipes pay at the current auction house prices.
+
+Where the data comes from:
+* recipes, reagents, who knows each recipe, vendor prices seen at vendors and
+  item details: the Price Broker Forever addon records them in the game
+  (Crafting.lua) and the app imports them with the rest of its file
+  (import_game, called by ownresults.check);
+* disenchanting tables and a list of vendor prices: your own TradeSkillMaster
+  install, read at run time (tsm_data.py); nothing of TSM is shipped;
+* prices: the order book of the latest download (open auctions of every
+  auction house of the market) and the selling statistics (item_kpis).
+
+For each recipe (section "Crafting" of Formulas & methodology):
+  cost        = sum over reagents of the cheapest way to get them: the vendor
+                price when a vendor sells it (and it is cheaper), else the
+                cheapest units of the order book (walked unit by unit for the
+                quantity needed);
+  AH          = units made x the app's price that sells within SELL_HOURS
+                with the target chance (P50 of sales, then the lowest price
+                now when there is none) x (1 - auction house cut);
+  vendor      = units made x what a vendor pays;
+  disenchant  = sum over materials of (average units an item of its class,
+                quality and item level gives) x the material's AH value
+                (same price and cut);
+  best        = the highest of the three (AH only when the item can be sold
+                there: not bind on pickup);
+  profit      = best - cost, margin = profit / cost.
+
+Every number is per craft in the table; materials() walks the book for any
+number of crafts, and the craft list (craft_queue) turns into the buy list
+of the Broker Buy tab (shopping_entries).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import sqlite3
+import time
+from dataclasses import dataclass, field
+
+from . import markets
+
+log = logging.getLogger(__name__)
+
+# -- settings (tuning.py, group "craft") --------------------------------------------------
+SELL_HOURS = 8          # value crafted items at the price that sells within 2, 8 or 24 h
+BUY_SLACK = 0.05        # buy list limit = price of the last unit needed x (1 + this)
+USE_VENDOR = True       # buy reagents from a vendor when it is cheaper
+SUBTRACT_HELD = True    # craft list: buy only what your characters do not hold
+MIN_PROFIT = 0          # "Only profitable": profit per craft at least this (copper)
+COUNT_DISENCHANT = True  # include the disenchanting value in "best use"
+
+QUALITY_NUMBERS = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4,
+                   "LEGENDARY": 5, "ARTIFACT": 6, "HEIRLOOM": 7}
+NOT_DISENCHANTABLE_SLOTS = {"INVTYPE_BODY", "INVTYPE_TABARD"}
+BIND_ON_PICKUP = 1
+
+
+# -- import from the Price Broker Forever file --------------------------------------------
+def _num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _list(v) -> list:
+    if isinstance(v, list):
+        return v
+    if isinstance(v, dict):
+        return [v[k] for k in sorted(k for k in v if isinstance(k, int))]
+    return []
+
+
+def import_game(conn: sqlite3.Connection, db: dict, now: float | None = None) -> int:
+    """Stores the recipes, learned recipes, vendor prices and item details of
+    a PriceBrokerForeverDB table. Returns the number of recipes in it."""
+    now = int(now or time.time())
+    recipes = db.get("recipes") if isinstance(db.get("recipes"), dict) else {}
+    rrows, reagents, ids = [], [], []
+    for rid, r in recipes.items():
+        if not isinstance(rid, int) or not isinstance(r, dict) or not r.get("profession"):
+            continue
+        item = _num(r.get("item"))
+        rrows.append((rid, str(r["profession"]), _num(r.get("professionID")), r.get("name"),
+                      r.get("category"), int(item) if item else None,
+                      int(_num(r.get("min")) or 1), int(_num(r.get("max")) or _num(r.get("min"))
+                                                        or 1),
+                      "game", int(_num(r.get("seenAt")) or now)))
+        ids.append(rid)
+        for pair in _list(r.get("reagents")):
+            pair = _list(pair)
+            if len(pair) >= 2 and _num(pair[0]) and _num(pair[1]):
+                reagents.append((rid, int(pair[0]), int(pair[1])))
+    known = []
+    for char, profs in (db.get("known") or {}).items() if isinstance(db.get("known"), dict) \
+            else []:
+        if not isinstance(profs, dict):
+            continue
+        for prof, info in profs.items():
+            if not isinstance(info, dict):
+                continue
+            learned = info.get("recipes") if isinstance(info.get("recipes"), dict) else {}
+            for rid, yes in learned.items():
+                if isinstance(rid, int) and yes:
+                    known.append((str(char), str(prof), rid, _num(info.get("rank")),
+                                  _num(info.get("maxRank")),
+                                  int(_num(info.get("scannedAt")) or now)))
+    vendor = []
+    for item, v in (db.get("vendorPrices") or {}).items() if isinstance(
+            db.get("vendorPrices"), dict) else []:
+        if isinstance(item, int) and isinstance(v, dict) and _num(v.get("price")):
+            vendor.append((item, float(v["price"]), int(_num(v.get("at")) or now)))
+    items = []
+    for item, v in (db.get("items") or {}).items() if isinstance(db.get("items"), dict) else []:
+        if isinstance(item, int) and isinstance(v, dict):
+            items.append((item, v.get("name"), _num(v.get("quality")), _num(v.get("level")),
+                          _num(v.get("classID")), _num(v.get("subclassID")),
+                          _num(v.get("sellPrice")), _num(v.get("bind")), v.get("equipLoc"),
+                          int(_num(v.get("at")) or now)))
+    if not (rrows or vendor or items):
+        return 0
+    from .history import write_tx
+    with write_tx(conn):
+        conn.executemany("INSERT OR REPLACE INTO recipes VALUES (?,?,?,?,?,?,?,?,?,?)", rrows)
+        if ids:
+            marks = ",".join("?" * len(ids))
+            conn.execute(f"DELETE FROM recipe_reagents WHERE recipe_id IN ({marks})", ids)
+        conn.executemany("INSERT OR REPLACE INTO recipe_reagents VALUES (?,?,?)", reagents)
+        chars = {k[0] for k in known}
+        for char in chars:  # the file holds each character's whole list
+            profs = {k[1] for k in known if k[0] == char}
+            for prof in profs:
+                conn.execute("DELETE FROM recipe_known WHERE character = ? AND profession = ?",
+                             (char, prof))
+        conn.executemany("INSERT OR REPLACE INTO recipe_known VALUES (?,?,?,?,?,?)", known)
+        conn.executemany("INSERT OR REPLACE INTO vendor_prices VALUES (?, 'game', ?, ?)", vendor)
+        conn.executemany("INSERT OR REPLACE INTO game_items VALUES (?,?,?,?,?,?,?,?,?,?)", items)
+    return len(rrows)
+
+
+# -- prices ---------------------------------------------------------------------------------
+def house_ids(conn: sqlite3.Connection, region: str, market: str) -> list[int]:
+    return [h for (h,) in conn.execute(
+        f"SELECT h.house_id FROM houses h WHERE h.region = ? AND {markets.MARKET_SQL} = ?",
+        (region, market))]
+
+
+def books(conn: sqlite3.Connection, region: str, houses: list[int],
+          item_ids) -> dict[int, list[tuple[int, int]]]:
+    """{item_id: [(unit_price, quantity), ...] cheapest first}: the open
+    auctions of the latest download of every house of the market."""
+    out: dict[int, list[tuple[int, int]]] = {}
+    ids = sorted({int(i) for i in item_ids if i})
+    if not ids or not houses:
+        return out
+    for start in range(0, len(ids), 400):
+        chunk = ids[start:start + 400]
+        marks = ",".join("?" * len(chunk))
+        for house in houses:
+            for item, price, qty in conn.execute(
+                    "SELECT item_id, unit_price, quantity FROM auctions"
+                    " INDEXED BY ix_auctions_open_item WHERE region = ? AND house_id = ?"
+                    f" AND item_id IN ({marks}) AND ended_at IS NULL AND unit_price > 0",
+                    (region, house, *chunk)):
+                out.setdefault(item, []).append((int(price), int(qty or 1)))
+    for rows in out.values():
+        rows.sort()
+    return out
+
+
+@dataclass
+class Walk:
+    units: int = 0          # units bought from the book
+    cost: int = 0           # their cost
+    last: int | None = None  # price of the last unit bought
+    short: int = 0          # units the book could not give
+
+    @property
+    def average(self) -> float | None:
+        return self.cost / self.units if self.units else None
+
+
+def walk(book: list[tuple[int, int]], need: int) -> Walk:
+    """Buys `need` units from the cheapest auctions up."""
+    w = Walk()
+    left = max(0, int(need))
+    for price, qty in book or []:
+        if left <= 0:
+            break
+        take = min(qty, left)
+        w.units += take
+        w.cost += take * price
+        w.last = price
+        left -= take
+    w.short = left
+    return w
+
+
+def vendor_prices(conn: sqlite3.Connection, item_ids=None) -> dict[int, float]:
+    """What a vendor asks per unit (game prices win over TSM's)."""
+    out: dict[int, float] = {}
+    for item, source, price in conn.execute(
+            "SELECT item_id, source, price FROM vendor_prices ORDER BY source = 'game'"):
+        out[item] = price  # 'game' rows come last and win
+    if item_ids is not None:
+        keep = set(item_ids)
+        out = {k: v for k, v in out.items() if k in keep}
+    return out
+
+
+def sell_hours() -> int:
+    """SELL_HOURS snapped to the horizons the app prices: 2, 8 or 24."""
+    return min((2, 8, 24), key=lambda h: abs(h - float(SELL_HOURS)))
+
+
+def _price_column() -> str:
+    return f"price_{sell_hours()}h_80"
+
+
+def sell_stats(conn: sqlite3.Connection, region: str, market: str,
+               item_ids) -> dict[int, dict]:
+    """{item_id: {price, how, vel, grade, min_now, listed}} from item_kpis
+    (all modifiers of the item: the plain one when there is one)."""
+    ids = sorted({int(i) for i in item_ids if i})
+    out: dict[int, dict] = {}
+    col = _price_column()
+    for start in range(0, len(ids), 400):
+        chunk = ids[start:start + 400]
+        marks = ",".join("?" * len(chunk))
+        try:
+            rows = conn.execute(
+                f"SELECT item_id, suffix, {col}, p50, min_price_now, velocity_per_hour, grade,"
+                " listed_units FROM item_kpis WHERE region = ? AND scope = ?"
+                f" AND item_id IN ({marks}) ORDER BY suffix != ''", (region, market, *chunk))
+            rows = rows.fetchall()
+        except sqlite3.OperationalError:  # older statistics without the 2/8/24 h prices
+            rows = [(i, s, None, p, m, v, g, l) for i, s, p, m, v, g, l in conn.execute(
+                "SELECT item_id, suffix, p50, min_price_now, velocity_per_hour, grade,"
+                " listed_units FROM item_kpis WHERE region = ? AND scope = ?"
+                f" AND item_id IN ({marks}) ORDER BY suffix != ''", (region, market, *chunk))]
+        for item, _sfx, p_h, p50, min_now, vel, grade, listed in rows:
+            if item in out:
+                continue
+            if p_h:
+                price, how = p_h, f"sells in {sell_hours()} h"
+            elif p50:
+                price, how = p50, "usual sale price"
+            elif min_now:
+                price, how = min_now, "lowest listed"
+            else:
+                price, how = None, ""
+            out[item] = {"price": price, "how": how, "vel": vel, "grade": grade,
+                         "min_now": min_now, "listed": listed}
+    return out
+
+
+def item_details(conn: sqlite3.Connection, item_ids) -> dict[int, dict]:
+    """{item_id: {name, quality, level, klass, sub, sell_price, bind, equip}}
+    from the game (addon) first, then the Battle.net item data."""
+    ids = sorted({int(i) for i in item_ids if i})
+    out: dict[int, dict] = {}
+    for start in range(0, len(ids), 400):
+        chunk = ids[start:start + 400]
+        marks = ",".join("?" * len(chunk))
+        for row in conn.execute(
+                "SELECT item_id, name, quality, item_level, item_class, item_subclass,"
+                f" sell_price, bind_type, equip_loc FROM game_items WHERE item_id IN ({marks})",
+                chunk):
+            out[row[0]] = dict(zip(("item_id", "name", "quality", "level", "klass", "sub",
+                                    "sell_price", "bind", "equip"), row))
+        try:
+            api = conn.execute(
+                "SELECT i.item_id, i.name, i.quality, i.item_level, i.item_class,"
+                " i.item_subclass, i.sell_price, w.name FROM items i LEFT JOIN wowhead_names w"
+                f" ON w.item_id = i.item_id WHERE i.item_id IN ({marks})", chunk).fetchall()
+        except sqlite3.OperationalError:
+            api = []
+        for item, name, quality, level, klass, sub, sell, wname in api:
+            d = out.setdefault(item, {"item_id": item})
+            if not d.get("name"):
+                d["name"] = name or wname
+            if d.get("quality") is None and quality is not None:
+                d["quality"] = QUALITY_NUMBERS.get(str(quality).upper())
+            for key, value in (("level", level), ("klass", klass), ("sub", sub),
+                               ("sell_price", sell)):
+                if d.get(key) is None and value is not None:
+                    d[key] = value
+    return out
+
+
+def disenchant_rules(conn: sqlite3.Connection) -> list[tuple]:
+    try:
+        return conn.execute("SELECT mat_item_id, item_class, quality, min_level, max_level,"
+                            " amount FROM disenchant_rules").fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+
+def not_disenchantable(conn: sqlite3.Connection) -> set[int]:
+    try:
+        return {i for (i,) in conn.execute("SELECT item_id FROM tsm_not_disenchantable")}
+    except sqlite3.OperationalError:
+        return set()
+
+
+def disenchant_yield(info: dict, rules: list[tuple], blocked: set[int]) -> list[tuple[int, float]]:
+    """[(material, average units)] one item gives, [] when it cannot be disenchanted."""
+    if not info or info.get("item_id") in blocked or info.get("equip") in \
+            NOT_DISENCHANTABLE_SLOTS:
+        return []
+    q, lvl, klass = info.get("quality"), info.get("level"), info.get("klass")
+    if q is None or lvl is None or klass is None or q < 2 or q > 4:
+        return []
+    return [(mat, amount) for mat, k, rq, lo, hi, amount in rules
+            if k == klass and rq == q and lo <= lvl <= hi]
+
+
+# -- the analysis -------------------------------------------------------------------------------
+@dataclass
+class Prices:
+    """Everything a crafting analysis of a market needs, read once."""
+    region: str
+    market: str
+    cut: float
+    books: dict
+    vendor: dict
+    stats: dict
+    details: dict
+    rules: list
+    blocked: set
+    recipes: list = field(default_factory=list)
+    reagents: dict = field(default_factory=dict)   # recipe_id -> [(item, qty)]
+    known: dict = field(default_factory=dict)      # recipe_id -> [character]
+
+    def net(self, item: int) -> float | None:
+        s = self.stats.get(item)
+        if not s or not s.get("price"):
+            return None
+        return s["price"] * (1 - self.cut)
+
+
+def load(conn: sqlite3.Connection, region: str, market: str) -> Prices:
+    from . import sellmodel
+
+    recipes = [dict(zip(("recipe_id", "profession", "name", "category", "item_id", "out_min",
+                         "out_max", "seen_at"), r))
+               for r in conn.execute("SELECT recipe_id, profession, name, category, item_id,"
+                                     " out_min, out_max, seen_at FROM recipes")]
+    reagents: dict[int, list] = {}
+    for rid, item, qty in conn.execute("SELECT recipe_id, item_id, quantity FROM"
+                                       " recipe_reagents"):
+        reagents.setdefault(rid, []).append((item, qty))
+    known: dict[int, list] = {}
+    for char, rid in conn.execute("SELECT character, recipe_id FROM recipe_known"
+                                  " ORDER BY character"):
+        known.setdefault(rid, []).append(char)
+    rules = disenchant_rules(conn)
+    outputs = {r["item_id"] for r in recipes if r["item_id"]}
+    mats = {i for rows in reagents.values() for i, _ in rows}
+    de_mats = {r[0] for r in rules}
+    houses = house_ids(conn, region, market)
+    return Prices(region=region, market=market,
+                  cut=sellmodel.cut_of(markets.faction_of(market)),
+                  books=books(conn, region, houses, mats),
+                  vendor=vendor_prices(conn, mats),
+                  stats=sell_stats(conn, region, market, outputs | de_mats | mats),
+                  details=item_details(conn, outputs | mats | de_mats),
+                  rules=rules, blocked=not_disenchantable(conn),
+                  recipes=recipes, reagents=reagents, known=known)
+
+
+def reagent_cost(p: Prices, item: int, need: int) -> dict:
+    """The cheapest way to get `need` units of a reagent."""
+    w = walk(p.books.get(item, []), need)
+    vendor = p.vendor.get(item)
+    ah_avg = w.average
+    use_vendor = USE_VENDOR and vendor is not None and (
+        ah_avg is None or w.short > 0 or vendor <= ah_avg)
+    row = {"item_id": item, "need": need, "vendor_price": vendor, "ah_units": w.units,
+           "ah_average": ah_avg, "ah_last": w.last, "short": w.short}
+    if use_vendor:
+        row.update(source="vendor", unit_price=vendor, cost=vendor * need, short=0)
+    elif w.units:
+        missing = w.short
+        fallback = (p.stats.get(item) or {}).get("price") or w.last or 0
+        row.update(source="auction house", unit_price=(w.cost + missing * fallback) / need,
+                   cost=w.cost + missing * fallback)
+    else:
+        fallback = (p.stats.get(item) or {}).get("price")
+        row.update(source="no price" if not fallback else "not listed now",
+                   unit_price=fallback, cost=(fallback or 0) * need)
+    return row
+
+
+def value(p: Prices, recipe: dict) -> dict:
+    """What one craft is worth: AH, vendor, disenchant and the best of them."""
+    item = recipe.get("item_id")
+    made = ((recipe.get("out_min") or 1) + (recipe.get("out_max") or recipe.get("out_min")
+                                             or 1)) / 2
+    info = p.details.get(item) or {}
+    stats = p.stats.get(item) or {}
+    out = {"made": made, "ah_unit": stats.get("price"), "price_how": stats.get("how", ""),
+           "ah": None, "vendor": None, "disenchant": None, "bop": info.get("bind") ==
+           BIND_ON_PICKUP, "velocity": stats.get("vel"), "grade": stats.get("grade"),
+           "listed": stats.get("listed"), "quality": info.get("quality"),
+           "item_level": info.get("level")}
+    if not item:
+        out["best"], out["best_use"] = None, "no item"
+        return out
+    if stats.get("price") and not out["bop"]:
+        out["ah"] = stats["price"] * (1 - p.cut) * made
+    if info.get("sell_price"):
+        out["vendor"] = info["sell_price"] * made
+    de = disenchant_yield(info, p.rules, p.blocked)
+    if de:
+        mats_value = [p.net(mat) for mat, _ in de]
+        if any(v is not None for v in mats_value):
+            out["disenchant"] = sum((v or 0) * amount for v, (_m, amount) in
+                                    zip(mats_value, de)) * made
+    choices = [("auction house", out["ah"]), ("vendor", out["vendor"])]
+    if COUNT_DISENCHANT:
+        choices.append(("disenchant", out["disenchant"]))
+    choices = [(k, v) for k, v in choices if v is not None]
+    if choices:
+        out["best_use"], out["best"] = max(choices, key=lambda kv: kv[1])
+    else:
+        out["best_use"], out["best"] = "no price", None
+    return out
+
+
+def analyze(p: Prices, crafts: int = 1) -> list[dict]:
+    """One row per recipe that makes an item: value, cost and profit of
+    `crafts` crafts (the book walked for that many)."""
+    rows = []
+    for r in p.recipes:
+        mats = [reagent_cost(p, item, qty * crafts) for item, qty in p.reagents.get(
+            r["recipe_id"], [])]
+        cost = sum(m["cost"] for m in mats)
+        missing = [m for m in mats if m["source"] == "no price"]
+        v = value(p, r)
+        info = p.details.get(r["item_id"]) or {}
+        row = dict(r)
+        row.update({k: (x * crafts if isinstance(x, (int, float)) and k in
+                        ("ah", "vendor", "disenchant", "best") else x) for k, x in v.items()})
+        row.update(
+            name=r.get("name") or info.get("name") or f"Recipe {r['recipe_id']}",
+            item_name=info.get("name") or (f"Item {r['item_id']}" if r["item_id"] else ""),
+            crafts=crafts, cost=cost if mats else None,
+            cost_complete=not missing, reagents=len(mats),
+            vendor_reagents=sum(1 for m in mats if m["source"] == "vendor"),
+            short=sum(m["short"] for m in mats if m["source"] != "vendor"),
+            known_by=", ".join(c.split("-")[0] for c in p.known.get(r["recipe_id"], [])),
+            known=bool(p.known.get(r["recipe_id"])))
+        if row["best"] is not None and mats and not missing:
+            row["profit"] = row["best"] - cost
+            row["margin"] = row["profit"] / cost if cost else None
+        else:
+            row["profit"] = row["margin"] = None
+        rows.append(row)
+    rows.sort(key=lambda x: (x["profit"] is None, -(x["profit"] or 0)))
+    return rows
+
+
+def materials(p: Prices, recipe_id: int, crafts: int) -> list[dict]:
+    """The reagents of `crafts` crafts of a recipe, priced with the book."""
+    out = []
+    for item, qty in p.reagents.get(recipe_id, []):
+        row = reagent_cost(p, item, qty * crafts)
+        row["per_craft"] = qty
+        info = p.details.get(item) or {}
+        row["name"] = info.get("name") or f"Item {item}"
+        out.append(row)
+    return out
+
+
+# -- the craft list -----------------------------------------------------------------------------
+def queue(conn: sqlite3.Connection, region: str, market: str | None = None) -> list[dict]:
+    sql = "SELECT market, recipe_id, crafts, added_at FROM craft_queue WHERE region = ?"
+    args: list = [region]
+    if market:
+        sql += " AND market = ?"
+        args.append(market)
+    return [dict(zip(("market", "recipe_id", "crafts", "added_at"), r))
+            for r in conn.execute(sql, args)]
+
+
+def set_queue(conn: sqlite3.Connection, region: str, market: str, recipe_id: int,
+              crafts: int, now: float | None = None) -> None:
+    from .history import write_tx
+    with write_tx(conn):
+        if crafts <= 0:
+            conn.execute("DELETE FROM craft_queue WHERE region = ? AND market = ? AND"
+                         " recipe_id = ?", (region, market, recipe_id))
+        else:
+            conn.execute("INSERT OR REPLACE INTO craft_queue VALUES (?,?,?,?,?)",
+                         (region, market, recipe_id, int(crafts), int(now or time.time())))
+
+
+def held(conn: sqlite3.Connection, region: str) -> dict[int, int]:
+    """Units of each item your characters hold (bags, bank, mail)."""
+    try:
+        return {i: int(n) for i, n in conn.execute(
+            "SELECT item_id, SUM(count) FROM my_inventory WHERE region = ? GROUP BY item_id",
+            (region,))}
+    except sqlite3.OperationalError:
+        return {}
+
+
+def list_materials(conn: sqlite3.Connection, region: str, market: str,
+                   prices: Prices | None = None) -> list[dict]:
+    """The reagents of the whole craft list of a market, after what you hold:
+    need, held, to_buy, source, unit_price, cost and max_price (the buy limit)."""
+    rows = queue(conn, region, market)
+    if not rows:
+        return []
+    p = prices or load(conn, region, market)
+    need: dict[int, int] = {}
+    for q in rows:
+        for item, qty in p.reagents.get(q["recipe_id"], []):
+            need[item] = need.get(item, 0) + qty * q["crafts"]
+    have = held(conn, region) if SUBTRACT_HELD else {}
+    out = []
+    for item, n in sorted(need.items()):
+        buy = max(0, n - have.get(item, 0))
+        row = reagent_cost(p, item, buy) if buy else {
+            "item_id": item, "need": 0, "source": "held", "unit_price": None, "cost": 0,
+            "short": 0, "ah_last": None, "vendor_price": p.vendor.get(item)}
+        info = p.details.get(item) or {}
+        row.update(item_id=item, name=info.get("name") or f"Item {item}", total=n,
+                   held=min(n, have.get(item, 0)), to_buy=buy)
+        last = row.get("ah_last")
+        if row["source"] == "auction house" and last:
+            row["max_price"] = int(math.ceil(last * (1 + BUY_SLACK)))
+        else:
+            row["max_price"] = None
+        out.append(row)
+    return out
+
+
+def shopping_entries(conn: sqlite3.Connection, region: str) -> tuple[list[dict], list[dict]]:
+    """(buy list entries, vendor list) of every market's craft list, for
+    Data.lua: AH reagents become entries with source "craft" (units to buy,
+    most to pay, `since` = when the list last changed, so the addon counts
+    what you bought since); vendor reagents go to the vendor list."""
+    entries, vendor = [], []
+    try:
+        mkts = [m for (m,) in conn.execute("SELECT DISTINCT market FROM craft_queue WHERE"
+                                           " region = ?", (region,))]
+    except sqlite3.OperationalError:
+        return [], []
+    for market in mkts:
+        since = conn.execute("SELECT MAX(added_at) FROM craft_queue WHERE region = ? AND"
+                             " market = ?", (region, market)).fetchone()[0] or 0
+        for m in list_materials(conn, region, market):
+            if not m["to_buy"]:
+                continue
+            if m["source"] == "vendor":
+                vendor.append({"market": market, "itemID": m["item_id"], "name": m["name"],
+                               "units": m["to_buy"], "price": round(m["unit_price"] or 0)})
+            elif m.get("max_price"):
+                entries.append({"market": market, "itemID": m["item_id"], "suffix": "",
+                                "name": m["name"], "maxPrice": m["max_price"],
+                                "units": m["to_buy"], "resell": None, "source": "craft",
+                                "since": int(since)})
+    return entries, vendor
+
+
+def professions(conn: sqlite3.Connection) -> list[str]:
+    try:
+        return [p for (p,) in conn.execute("SELECT DISTINCT profession FROM recipes"
+                                           " ORDER BY profession")]
+    except sqlite3.OperationalError:
+        return []
+
+
+def status(conn: sqlite3.Connection) -> dict:
+    """Counts for the page header."""
+    def one(sql):
+        try:
+            return conn.execute(sql).fetchone()[0] or 0
+        except sqlite3.OperationalError:
+            return 0
+    return {"recipes": one("SELECT COUNT(*) FROM recipes"),
+            "professions": one("SELECT COUNT(DISTINCT profession) FROM recipes"),
+            "known": one("SELECT COUNT(DISTINCT recipe_id) FROM recipe_known"),
+            "characters": one("SELECT COUNT(DISTINCT character) FROM recipe_known"),
+            "vendor_game": one("SELECT COUNT(*) FROM vendor_prices WHERE source = 'game'"),
+            "vendor_tsm": one("SELECT COUNT(*) FROM vendor_prices WHERE source = 'tsm'"),
+            "rules": one("SELECT COUNT(*) FROM disenchant_rules")}

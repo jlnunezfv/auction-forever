@@ -23,10 +23,12 @@ class AddonResult:
     check: object = None   # ingame.CheckResult
     broker_line: str = ""  # a line for the Log when the Price Broker file was read
     own_results: int = 0   # new results of your own auctions waiting for a recalibration
+    tsm_line: str = ""     # a line for the Log when TradeSkillMaster's tables were read
 
 
 def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
-        db_path: str, region: str, analysis: dict | None = None) -> AddonResult:
+        db_path: str, region: str, analysis: dict | None = None,
+        tsm_path: str = "") -> AddonResult:
     from . import ingame, ownresults, tuning
 
     tuning.apply(analysis)
@@ -46,6 +48,17 @@ def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
     except Exception as exc:  # never stop the in-game check for it
         log.warning("Price Broker file could not be read: %s", exc)
         result.broker_line = f"Price Broker file could not be read: {exc}"
+    step("reading the TradeSkillMaster tables")
+    try:
+        from . import tsm_data
+        from .history import HistoryDB
+        hdb = HistoryDB(Path(db_path))
+        try:
+            result.tsm_line = tsm_data.refresh(hdb.conn, addons_path, tsm_path)
+        finally:
+            hdb.close()
+    except Exception as exc:  # never stop the in-game check for it
+        log.warning("TradeSkillMaster tables could not be read: %s", exc)
     from . import dbfiles
     from .history import own_results_new
     try:

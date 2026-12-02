@@ -409,6 +409,83 @@ CREATE TABLE IF NOT EXISTS my_shopping (
     PRIMARY KEY (region, market, item_id, suffix)
 ) WITHOUT ROWID;
 
+-- Crafting (crafting.py). Recipes seen in the game by Price Broker Forever
+-- (source 'game'): what each makes and its required reagents.
+CREATE TABLE IF NOT EXISTS recipes (
+    recipe_id     INTEGER PRIMARY KEY,
+    profession    TEXT NOT NULL,
+    profession_id INTEGER,
+    name          TEXT,
+    category      TEXT,
+    item_id       INTEGER,          -- NULL: makes no item (enchantments)
+    out_min       INTEGER NOT NULL DEFAULT 1,
+    out_max       INTEGER NOT NULL DEFAULT 1,
+    source        TEXT NOT NULL,
+    seen_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_recipes_item ON recipes (item_id);
+CREATE TABLE IF NOT EXISTS recipe_reagents (
+    recipe_id INTEGER NOT NULL,
+    item_id   INTEGER NOT NULL,
+    quantity  INTEGER NOT NULL,
+    PRIMARY KEY (recipe_id, item_id)
+) WITHOUT ROWID;
+-- Which of your characters learned each recipe ("Name-Realm").
+CREATE TABLE IF NOT EXISTS recipe_known (
+    character  TEXT NOT NULL,
+    profession TEXT NOT NULL,
+    recipe_id  INTEGER NOT NULL,
+    skill      INTEGER,
+    max_skill  INTEGER,
+    scanned_at INTEGER NOT NULL,
+    PRIMARY KEY (character, recipe_id)
+) WITHOUT ROWID;
+-- What a vendor asks for one unit: source 'game' (seen by the addon at a
+-- vendor) or 'tsm' (TradeSkillMaster's table, tsm_data.py). 'game' wins.
+CREATE TABLE IF NOT EXISTS vendor_prices (
+    item_id INTEGER NOT NULL,
+    source  TEXT NOT NULL,
+    price   REAL NOT NULL,
+    seen_at INTEGER NOT NULL,
+    PRIMARY KEY (item_id, source)
+) WITHOUT ROWID;
+-- Item details read in the game (GetItemInfo) for recipe items and reagents.
+CREATE TABLE IF NOT EXISTS game_items (
+    item_id       INTEGER PRIMARY KEY,
+    name          TEXT,
+    quality       INTEGER,          -- 0 poor ... 4 epic
+    item_level    INTEGER,
+    item_class    INTEGER,
+    item_subclass INTEGER,
+    sell_price    INTEGER,          -- what a vendor pays, copper
+    bind_type     INTEGER,          -- 1 = bind on pickup (cannot be sold at the AH)
+    equip_loc     TEXT,
+    seen_at       INTEGER NOT NULL
+);
+-- Disenchanting: an item of this class, quality and item level range gives
+-- `amount` units of the material on average (tsm_data.py).
+CREATE TABLE IF NOT EXISTS disenchant_rules (
+    mat_item_id INTEGER NOT NULL,
+    item_class  INTEGER NOT NULL,
+    quality     INTEGER NOT NULL,
+    min_level   INTEGER NOT NULL,
+    max_level   INTEGER NOT NULL,
+    amount      REAL NOT NULL,
+    source      TEXT NOT NULL,
+    PRIMARY KEY (mat_item_id, item_class, quality, min_level)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS tsm_not_disenchantable (item_id INTEGER PRIMARY KEY);
+-- The craft list: how many times to craft each recipe, per market. Its
+-- reagents go to the Buy tab of Price Broker Forever (broker_export.py).
+CREATE TABLE IF NOT EXISTS craft_queue (
+    region    TEXT NOT NULL,
+    market    TEXT NOT NULL,
+    recipe_id INTEGER NOT NULL,
+    crafts    INTEGER NOT NULL,
+    added_at  INTEGER NOT NULL,
+    PRIMARY KEY (region, market, recipe_id)
+) WITHOUT ROWID;
+
 -- ---------------------------------------------------------------- views
 -- Prices and listings with readable times.
 CREATE VIEW IF NOT EXISTS v_item_prices AS

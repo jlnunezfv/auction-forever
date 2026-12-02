@@ -5,10 +5,13 @@ Buy, Sell and Auctions:
 
 * **Price Broker** helps you sell what is in your bags at the prices the
   Auction Forever desktop app recommends;
-* **Broker Buy** shows the app's buy list (clear flips and the items you
-  added in the app) and buys them only at or under their price limit.
+* **Broker Buy** shows the app's buy list (clear flips, the items you
+  added in the app and the reagents of your craft list) and buys them only
+  at or under their price limit.
 
-It also saves what your characters hold (bags, bank, mail) and what you buy,
+It also records the recipes of the professions you open and the prices of
+the vendors you visit, for the app's Crafting page (see Crafting data for the
+app below), and saves what your characters hold (bags, bank, mail) and what you buy,
 so the app's Portfolio page can show what your stock is worth and what you
 made.
 
@@ -91,9 +94,30 @@ items it shows the listings, to be bought in the game's Buy tab. Every
 purchase is logged for the app.
 
 Chat commands: `/pbf` shows whether the app's prices are loaded and how old
-they are; `/pbf inventory` reads your bags now and says how many items it
+they are; `/pbf crafting` shows the recipes and vendor prices recorded; `/pbf inventory` reads your bags now and says how many items it
 found for the app (the same line is printed a few seconds after login);
 `/pbf reset` puts the settings back to their defaults.
+
+## Crafting data for the app
+
+The app's **Crafting** page shows which recipes pay at the current prices.
+Price Broker Forever records what it needs while you play:
+
+* **Recipes**: when you open a profession window, every recipe of that
+  profession (learned or not), what it makes and its required reagents,
+  and which recipes this character learned. Open each profession of each
+  character once, and again after learning new recipes. Recipes of another
+  player's profession link are kept, but not as learned.
+* **Vendor prices**: when you talk to a vendor, what it asks for one unit of
+  each item it sells without limit for gold.
+* **Item details**: vendor sell price, quality, item level, class and bind
+  type of the recipe items and reagents.
+
+The chat prints how many recipes were recorded. `/pbf crafting` shows what is
+recorded. The app's craft list sends its auction house reagents to **Broker
+Buy** (marked *(craft)*, with the units still to buy: what you bought there
+since the list last changed is subtracted), and its vendor reagents are named
+in chat when you talk to a vendor that sells them.
 
 ## Where the data is
 
@@ -101,7 +125,7 @@ There are two separate files, so neither side can overwrite the other:
 
 | | Written by | Holds |
 | --- | --- | --- |
-| `WTF\Account\<ACCOUNT>\SavedVariables\PriceBrokerForever.lua` (`PriceBrokerForeverDB`) | WoW, for this addon | the settings above, the last price per item, the log of your last 500 posts (time, item, quantity, price, duration, deposit, market, suggested price), the log of your last 500 purchases in Broker Buy (`buyLog`) and what each character holds (`inventory`, by "Name-Realm": bags at every bag change and logout, the bank while it is open, the mailbox while it is open; soulbound items left out; a reading with no item at all, as while logging out, is ignored so the last one is kept) |
+| `WTF\Account\<ACCOUNT>\SavedVariables\PriceBrokerForever.lua` (`PriceBrokerForeverDB`) | WoW, for this addon | the settings above, the recipes, learned recipes, vendor prices and item details seen in the game (`recipes`, `known`, `vendorPrices`, `items`, see Crafting data above), the last price per item, the log of your last 500 posts (time, item, quantity, price, duration, deposit, market, suggested price), the log of your last 500 purchases in Broker Buy (`buyLog`) and what each character holds (`inventory`, by "Name-Realm": bags at every bag change and logout, the bank while it is open, the mailbox while it is open; soulbound items left out; a reading with no item at all, as while logging out, is ignored so the last one is kept) |
 | `Interface\AddOns\PriceBrokerForever_Data\Data.lua` (`PriceBrokerForever_AppData`) | the desktop app | the recommended prices, per market, and the buy list |
 
 WoW addons cannot read files while the game runs; WoW loads both files when
@@ -131,6 +155,11 @@ PriceBrokerForever_AppData = {
   shopping = {                              -- the buy list (Broker Buy)
     { market = "pve_horde", itemID = 2589, suffix = "", maxPrice = 900, units = 30,
       resell = 1200, name = "Linen Cloth", source = "flip" },   -- or "list"
+    { market = "pve_horde", itemID = 2589, suffix = "", maxPrice = 105, units = 40,
+      name = "Linen Cloth", source = "craft", since = <unix time> },  -- craft list reagent
+  },
+  craftVendor = {                           -- craft list reagents to buy from vendors
+    { market = "pve_horde", itemID = 2320, units = 6, price = 10, name = "Coarse Thread" },
   },
 }
 ```

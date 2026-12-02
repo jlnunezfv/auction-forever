@@ -100,6 +100,9 @@ class Config:
     broker_enabled: bool = True
     # Folder of the price data addon. Empty = <wow_addons_path>/PriceBrokerForever_Data.
     broker_data_path: str = ""
+    # TradeSkillMaster's addon folder, read for its disenchanting and vendor
+    # tables (tsm_data.py). Empty = <wow_addons_path>/TradeSkillMaster.
+    tsm_path: str = ""
     # Every behaviour setting and threshold of the analyses (tuning.py):
     # the Settings page edits them; missing ones use their default.
     analysis: dict = field(default_factory=dict)
@@ -168,6 +171,8 @@ HELP = {
                       " every download",
     "broker_data_path": "Folder for the Price Broker Forever prices (an addon folder named"
                         " PriceBrokerForever_Data); empty = inside the AddOns folder",
+    "tsm_path": "TradeSkillMaster's addon folder, read (never changed) for its disenchanting and"
+                " vendor tables on the Crafting page; empty = inside the AddOns folder",
     "addon_export_path": "Optional full path of an extra .lua file with the prices, for the addon;"
                          ' empty = none',
     "analysis": "Settings and thresholds of the analyses (Settings page, analysis tabs);"

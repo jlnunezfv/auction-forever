@@ -312,7 +312,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         return addon_job.run({"addons_path": folder, "saved_path": saved,
                               "data_dir": str(data_dir), "db_path": str(db_path),
                               "region": state["cfg"].region,
-                              "analysis": state["cfg"].analysis},
+                              "analysis": state["cfg"].analysis,
+                              "tsm_path": state["cfg"].tsm_path},
                              progress=addon_progress, cancel=cancel)
 
     def addon_done(result, error: str) -> None:
@@ -335,6 +336,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         if result.broker_line:
             shared.add_log(f"{time.strftime('%H:%M:%S')}  {result.broker_line}")
             broker_imported()
+            shared.mark_dirty("crafting")
+        if getattr(result, "tsm_line", ""):
+            shared.add_log(f"{time.strftime('%H:%M:%S')}  {result.tsm_line}")
+            shared.mark_dirty("crafting")
         if getattr(result, "own_results", 0) and statsjob.RECALIBRATE_ON_OWN_RESULTS:
             runners["stats"].request()  # recalibrate with the new results of your auctions
         check = result.check

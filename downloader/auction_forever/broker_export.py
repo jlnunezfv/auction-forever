@@ -162,8 +162,10 @@ def _value(short: str, value):
 
 
 def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
-    """The buy list: what you added (my_shopping) and, when the setting is on,
-    every clear flip (flipping.py) of every market."""
+    """The buy list: what you added (my_shopping), when the setting is on
+    every clear flip (flipping.py) of every market, and the auction house
+    reagents of the craft list (crafting.py, source "craft"; a craft entry
+    is added next to a list or flip entry of the same item)."""
     from . import flipping
     out: dict = {}
     try:
@@ -189,9 +191,15 @@ def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
         names = {i: n for i, n in conn.execute("SELECT item_id, name FROM items")}
     except sqlite3.Error:
         names = {}
+    try:
+        from . import crafting
+        for e in crafting.shopping_entries(conn, region)[0]:
+            out[(e["market"], e["itemID"], "craft")] = e
+    except sqlite3.Error as exc:
+        log.warning("The craft list could not be read: %s", exc)
     rows = sorted(out.values(), key=lambda r: (r["market"], names.get(r["itemID"]) or ""))
     for r in rows:
-        r["name"] = names.get(r["itemID"]) or ""
+        r["name"] = names.get(r["itemID"]) or r.get("name") or ""
     return rows
 
 
@@ -229,7 +237,19 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "fields": [short for short, _ in FIELDS],
         "markets": by_market,
         "shopping": shopping(conn, region),
+        "craftVendor": craft_vendor(conn, region),
     }
+
+
+def craft_vendor(conn: sqlite3.Connection, region: str) -> list[dict]:
+    """Reagents of the craft list to buy from a vendor (the addon reminds you
+    of them when you talk to a vendor that sells them)."""
+    try:
+        from . import crafting
+        return crafting.shopping_entries(conn, region)[1]
+    except sqlite3.Error as exc:
+        log.warning("The craft list could not be read: %s", exc)
+        return []
 
 
 # -- Lua -----------------------------------------------------------------------
@@ -291,7 +311,15 @@ def to_lua(data: dict) -> str:
             f" suffix = {_lua_string(r.get('suffix') or '')},"
             f" maxPrice = {int(r['maxPrice'])}, units = {_lua_scalar(r.get('units'))},"
             f" resell = {_lua_scalar(r.get('resell'))}, name = {_lua_string(r.get('name') or '')},"
-            f" source = {_lua_string(r.get('source') or 'list')} }},")
+            f" source = {_lua_string(r.get('source') or 'list')}"
+            + (f", since = {int(r['since'])}" if r.get("since") else "") + " },")
+    lines.append("  },")
+    lines.append("  craftVendor = {")
+    for r in data.get("craftVendor", []):
+        lines.append(
+            f"    {{ market = {_lua_string(r['market'])}, itemID = {int(r['itemID'])},"
+            f" units = {int(r['units'])}, price = {_lua_scalar(r.get('price'))},"
+            f" name = {_lua_string(r.get('name') or '')} }},")
     lines.append("  },")
     lines.append("}")
     return "\n".join(lines) + "\n"
