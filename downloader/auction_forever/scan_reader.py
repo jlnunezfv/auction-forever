@@ -1,6 +1,7 @@
 """Read the scans saved by the Auction Forever Scanner addon.
 
-Copied unchanged from addon/reader/scan_reader.py (keep the two in step).
+The only copy: addon/reader/scan_reader.py loads this file (the addon tests
+and the command line use it from there).
 
 The game writes the addon's data to
 ``<WoW>/_forever_/WTF/Account/<ACCOUNT>/SavedVariables/AuctionForeverScanner.lua``
@@ -395,12 +396,17 @@ def find_saved_variables(wow_folder: str | Path) -> Iterator[Path]:
     yield from sorted(accounts.glob("*/SavedVariables/AuctionForeverScanner.lua"))
 
 
-if __name__ == "__main__":
-    import sys
-
-    for file_path in sys.argv[1:]:
+def main(paths: list[str]) -> None:
+    """Prints a summary of each file (python scan_reader.py <file> ...)."""
+    for file_path in paths:
         for scan in load_scans(file_path):
             rows = "summary only" if scan.auctions is None else f"{len(scan.auctions)} rows"
             print(f"{scan.id}: {scan.status}, {scan.house}, {scan.auction_count} auctions ({rows})")
         for mail in load_mail_results(file_path):
             print(f"mail {mail.outcome}: {mail.item_name} x{mail.quantity} gross={mail.gross} net={mail.net}")
+
+
+if __name__ == "__main__":
+    import sys
+
+    main(sys.argv[1:])

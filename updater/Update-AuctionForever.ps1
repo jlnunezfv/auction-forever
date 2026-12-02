@@ -229,6 +229,15 @@ function Restore-QuickEdit {
 
 # ------------------------------------------------------- find the build ---
 
+function Get-ExpectedHash([string]$folder) {
+    # "<sha256>  AuctionForever.exe" written by the build, or $null when absent.
+    $file = Get-ChildItem -Path $folder -Filter "$ExeName.sha256" -Recurse | Select-Object -First 1
+    if (-not $file) { return $null }
+    $text = (Get-Content $file.FullName -Raw).Trim()
+    if ($text -notmatch '^([0-9a-fA-F]{64})') { throw "The checksum file of the download is not valid." }
+    return $Matches[1].ToLower()
+}
+
 function Get-LatestArtifact([string]$token) {
     $result = Invoke-GitHubApi $token "/repos/$Repo/actions/artifacts?name=$ArtifactName&per_page=100"
     if ($result.Status -in 401, 403, 404) { return "unauthorized" }
@@ -296,6 +305,19 @@ function Main {
         $newExe = Get-ChildItem -Path $unzipped -Filter $ExeName -Recurse | Select-Object -First 1
         if (-not $newExe) { throw "The download does not contain $ExeName." }
 
+        # The build writes the SHA-256 of the exe next to it: a damaged or
+        # incomplete download is never installed.
+        $expectedHash = Get-ExpectedHash $unzipped
+        if ($expectedHash) {
+            Write-Step "Checking the download (SHA-256)"
+            $actual = (Get-FileHash $newExe.FullName -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $expectedHash) {
+                throw "The downloaded $ExeName is damaged (SHA-256 $actual, expected $expectedHash). Nothing was changed; run the updater again."
+            }
+        } else {
+            Write-Host "This build has no checksum (built before checksums were added): not checked." -ForegroundColor Yellow
+        }
+
         # Close the app if it is running from this folder.
         $running = @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($ExeName)) -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -and ([IO.Path]::GetFullPath($_.Path) -eq [IO.Path]::GetFullPath($ExePath)) })
@@ -329,6 +351,14 @@ function Main {
             } catch {
                 if ($try -eq 10) { throw "Could not replace $ExeName (is it still open?). $($_.Exception.Message)" }
                 Start-Sleep -Seconds 1
+            }
+        }
+
+        if ($expectedHash) {
+            $installed = (Get-FileHash $ExePath -Algorithm SHA256).Hash.ToLower()
+            if ($installed -ne $expectedHash) {
+                if (Test-Path $OldPath) { Move-Item $OldPath $ExePath -Force }
+                throw "The copied $ExeName does not match its checksum; the previous version was put back."
             }
         }
 

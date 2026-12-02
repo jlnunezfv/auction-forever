@@ -1,0 +1,33 @@
+# Settings of the checks the build runs (.github/workflows/build-downloader.yml).
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# Errors and likely bugs (pyflakes, pycodestyle, bugbear). Style rules that
+# would only reformat working code are left out.
+select = ["E", "F", "W", "B"]
+ignore = ["E501", "E731", "E741", "B007", "B008", "B905"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+follow_imports = "silent"
+# Type-checked modules. Add a module here once `mypy` finds nothing in it;
+# the others are checked as they get fixed.
+files = [
+    "auction_forever/addonjob.py", "auction_forever/api.py", "auction_forever/app.py",
+    "auction_forever/background.py", "auction_forever/backup.py",
+    "auction_forever/cancellations.py", "auction_forever/dbtx.py",
+    "auction_forever/schema.py", "auction_forever/settings.py",
+    "auction_forever/dbfiles.py", "auction_forever/export.py", "auction_forever/fmt.py",
+    "auction_forever/ingame.py", "auction_forever/markets.py",
+    "auction_forever/methodology.py", "auction_forever/migrations.py",
+    "auction_forever/ownresults.py", "auction_forever/perflog.py",
+    "auction_forever/portfolio.py", "auction_forever/prefs.py",
+    "auction_forever/progress.py", "auction_forever/ratelimit.py",
+    "auction_forever/sandbox.py", "auction_forever/scheduler.py",
+    "auction_forever/statsjob.py", "auction_forever/storage.py",
+    "auction_forever/suffixes.py", "auction_forever/tuning.py", "auction_forever/worker.py",
+]

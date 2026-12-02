@@ -357,5 +357,5 @@ def load_config(path: Path) -> tuple[Config, bool]:
 
 
 def save_config(cfg: Config, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_config(asdict(cfg)), encoding="utf-8")
+    from .settings import write_atomic
+    write_atomic(path, render_config(asdict(cfg)))  # never half a file (settings.py)

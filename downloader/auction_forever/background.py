@@ -197,8 +197,8 @@ class JobProcess:
         self.name = name
         self.target = target
         self.perf_dir = perf_dir
-        self._process = None
-        self._conn = None
+        self._process: Any = None
+        self._conn: Any = None
         self._lock = threading.Lock()
 
     def _start(self) -> None:
@@ -213,7 +213,8 @@ class JobProcess:
             cancel: threading.Event | None = None) -> Any:
         """Blocks until the job ends: its result, Cancelled, or RuntimeError."""
         started = time.monotonic()
-        state = {"outcome": "failed", "wait": 0.0, "detail": "", "result": None}
+        state: dict[str, Any] = {"outcome": "failed", "wait": 0.0, "detail": "",
+                                 "result": None}
         try:
             result = self._run(kwargs, progress, cancel, state)
         except Cancelled:

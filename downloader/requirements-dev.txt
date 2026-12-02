@@ -2,3 +2,5 @@
 pytest==8.4.1
 lupa==2.8
 pyinstaller==6.15.0
+ruff==0.16.9
+mypy==2.3.1

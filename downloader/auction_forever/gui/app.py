@@ -13,6 +13,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from .. import addonjob, background, backup, dbfiles, fmt, statsjob
+from .. import settings as settings_paths
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
 from ..config import save_config
@@ -79,7 +80,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     scheduler = Scheduler(make_downloader(cfg), cfg.interval_minutes, gate=gate)
     data_dir = cfg.data_path(base)
     db_path = data_dir / "history.db"
-    prefs = Prefs(base / "prefs.json")
+    prefs = Prefs(settings_paths.prefs_path(base))
     apply_theme(app, prefs["theme"])
 
     tray_ok = QSystemTrayIcon.isSystemTrayAvailable()
@@ -129,6 +130,28 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                                     "The new data folder is used after you restart the app.")
         apply_config(new_cfg)
         status("Settings saved.")
+        return ""
+
+    def export_settings(path: str) -> str:
+        """Both settings files into one file (settings.py). Returns a problem or ""."""
+        from .. import settings
+        try:
+            settings.save_bundle(base, path)
+        except OSError as exc:
+            return str(exc)
+        status(f"Settings exported to {path} (without the API client secret).")
+        return ""
+
+    def import_settings(path: str) -> str:
+        from .. import settings
+        try:
+            written = settings.restore_bundle(base, path)
+        except (settings.BundleError, OSError) as exc:
+            return str(exc)
+        prefs.reload()  # the window keeps saving its preferences: from the new ones
+        reload_settings()
+        status(f"Settings imported ({', '.join(written)}; the previous ones are kept as .bak)."
+               " Restart the app to see every window setting.")
         return ""
 
     def clear_database():
@@ -347,7 +370,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             return None
         backup_state["report"] = shared.thread_task("Backup", "starting")
         return backup_job.run({"db_path": str(db_path), "folder": str(backup_dir()),
-                               "force": True, "analysis": state["cfg"].analysis},
+                               "force": True, "analysis": state["cfg"].analysis,
+                               "settings_base": str(base)},
                               progress=lambda *a: backup_state["report"](*a), cancel=cancel)
 
     def backup_done(result, error: str) -> None:
@@ -506,6 +530,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "save_config": save_settings,
         "reload": reload_settings,
         "edit_config": lambda: open_path(cfg_file),
+        "export_settings": export_settings,
+        "import_settings": import_settings,
         "base": lambda: base,
         "data_folder": open_data_folder,
         "open_log": lambda: open_path(base / "auction_forever.log"),
