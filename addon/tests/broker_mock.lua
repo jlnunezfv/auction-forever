@@ -40,14 +40,30 @@ function Frame:Click() if self.scripts.OnClick then self.scripts.OnClick(self, "
 local FrameMeta = { __index = function(t, k) return Frame[k] or noop end }
 
 function Mock.NewFrame(kind, parent)
-    local f = setmetatable({ kind = kind, scripts = {}, shown = true, parent = parent, enabled = true }, FrameMeta)
+    local f = setmetatable({ kind = kind, scripts = {}, shown = true, parent = parent, enabled = true,
+                             children = {}, points = {} }, FrameMeta)
+    if parent and type(rawget(parent, "children")) == "table" then
+        table.insert(parent.children, f)
+    end
     return f
 end
+-- Geometry: tests set f.cx, f.cy (centre), f.w, f.h; nil = not laid out yet.
+function Frame:GetChildren() return unpack(self.children) end
+function Frame:GetName() return self.name end
+function Frame:IsObjectType(t) return self.kind == t end
+function Frame:GetCenter() return self.cx, self.cy end
+function Frame:GetRight() return self.cx and self.cx + (self.w or 0) / 2 or nil end
+function Frame:GetLeft() return self.cx and self.cx - (self.w or 0) / 2 or nil end
+function Frame:GetHeight() return self.h or 0 end
+function Frame:GetWidth() return self.w or 0 end
+function Frame:ClearAllPoints() self.points = {} end
+function Frame:SetPoint(...) table.insert(self.points, { ... }) end
 
 Mock.named = {}
 function CreateFrame(kind, name, parent, template)
     local f = Mock.NewFrame(kind, parent)
     f.template = template
+    f.name = name
     if kind == "Frame" and not parent then f.shown = true end
     if name then _G[name] = f; Mock.named[name] = f end
     if template == "AuctionHouseFrameTabTemplate" and parent then
@@ -151,7 +167,12 @@ function GetInboxItemLink() return nil end
 -- The auction house frame (Blizzard_AuctionHouseUI).
 function Mock.CreateAuctionHouseFrame()
     local ah = Mock.NewFrame("Frame")
-    ah.Tabs = { Mock.NewFrame("Button"), Mock.NewFrame("Button"), Mock.NewFrame("Button") }
+    ah.Tabs = {}
+    for i = 1, 3 do
+        local tab = Mock.NewFrame("Button", ah)
+        tab.cx, tab.cy, tab.w, tab.h = 40 + (i - 1) * 75, 100, 90, 32
+        ah.Tabs[i] = tab
+    end
     ah.modes = {}
     function ah:SetDisplayMode(mode) self.displayMode = mode; table.insert(self.modes, mode) end
     AuctionHouseFrame = ah
