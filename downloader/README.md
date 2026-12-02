@@ -159,7 +159,15 @@ What you hold and what you made, from Price Broker Forever (it saves your
 bags, bank and mailbox and logs your purchases in its Broker Buy tab) and
 your mailbox results. Cards: holdings worth, not yet made (worth minus cost),
 profit made, cash flow and the result of your paper trades, over 7, 30, 90
-or 365 days. Tabs:
+or 365 days.
+
+A line under the period says what the app last found in the Price Broker
+Forever file (when it was read, how many posts and purchases, and how many
+characters have an inventory). The page stays empty until Price Broker Forever
+1.1.0 or newer is installed and WoW has written its file: type `/reload` or log
+out, and the app reads it at the next check (every 5 minutes, or **Check
+now** on the In-game page). Sales need the mailbox results of the scanner
+addon. Tabs:
 
 - **Holdings:** units in bags, bank and mail, the 24 h price of their auction
   house, worth after the cut, cost (first in, first out) and not yet made.

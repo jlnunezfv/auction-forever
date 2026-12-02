@@ -96,6 +96,8 @@ class PortfolioPage(Page):
         self.count = label(muted=True)
         bar.addWidget(self.count)
         self.layout_.addLayout(bar)
+        self.broker = label(muted=True, wrap=True)
+        self.layout_.addWidget(self.broker)
         self.cards = {
             "value": Card("Holdings worth", "Units held x the 24 h price after the auction house"
                           " cut"),
@@ -198,10 +200,11 @@ class PortfolioPage(Page):
     def _load(self, params):
         market, days = params
         return (self.data.portfolio(market, days), named(self.data.shopping()),
-                named(self.data.buys()))
+                named(self.data.buys()), self.data.broker_status())
 
     def _show(self, result) -> None:
-        pf, shopping, buys = result
+        pf, shopping, buys, broker = result
+        self.broker.setText(broker)
         s = pf.summary
         money = fmt.format_money
         self.cards["value"].set(money(s.get("value")) if s.get("value") else "–",

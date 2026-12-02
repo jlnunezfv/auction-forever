@@ -172,7 +172,7 @@ def load(conn, region: str, home_market: str, now: float | None = None,
     out.paper = paper_trades(conn, region, now)
     sales_total = sum(d["sales"] for d in out.days)
     out.summary = {
-        "value": total_value, "cost": total_cost, "unrealized": total_value - total_cost,
+        "value": total_value, "cost": total_cost, "unrealized": sum(h["unrealized"] or 0 for h in out.holdings),
         "sales": sales_total, "deposits": sum(d["deposits"] for d in out.days),
         "bought": sum(d["bought"] for d in out.days),
         "cash": sum(d["cash"] for d in out.days),
