@@ -11,16 +11,17 @@ import sqlite3
 import time
 import webbrowser
 
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-                               QFormLayout, QHBoxLayout, QPushButton, QSpinBox, QTabWidget,
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+                               QHBoxLayout, QMenu, QPushButton, QSlider, QSpinBox, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from .. import fmt, markets, pricing, wowhead
+from .. import fmt, markets, wowhead
 from ..dashboard_data import BOOK_HORIZONS, sells_within
 from .page import Page
 from .theme import colors
 from .item_analysis import AnalysisTab
-from .widgets import Card, Chart, Col, DataTable, card_row, label
+from .widgets import Card, Chart, Col, DataTable, MoneyEdit, card_row, label
 
 CHART_RANGES = (("Last 24 hours", 1), ("Last 7 days", 7), ("Last 30 days", 30),
                 ("Last 90 days", 90))
@@ -55,9 +56,7 @@ class AlertDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"Price alert: {name}")
         form = QFormLayout(self)
-        self.price = QDoubleSpinBox(decimals=4, maximum=10_000_000, suffix=" g")
-        self.price.setValue((price or 0) / 10000)
-        self.price.setSpecialValueText("off")
+        self.price = MoneyEdit(copper=price or 0)
         self.price.setToolTip("Alert when the lowest price listed is this or less (0 = off)")
         self.below = QSpinBox(maximum=95, suffix=" %")
         self.below.setValue(int(round((below or 0) * 100)))
@@ -75,7 +74,7 @@ class AlertDialog(QDialog):
         form.addRow(buttons)
 
     def values(self) -> tuple[int | None, float | None]:
-        price = int(round(self.price.value() * 10000)) or None
+        price = self.price.value() or None
         below = self.below.value() / 100 or None
         return price, below
 
@@ -109,20 +108,32 @@ class ItemPage(Page):
         wh = QPushButton("Open on Wowhead")
         wh.clicked.connect(lambda: self.item_id and webbrowser.open(
             wowhead.item_url(self.item_id)))
-        for w in (self.modifier, self.follow, self.alert_button, wh):
+        trade = QPushButton("Buy / track ▾")
+        trade.setToolTip("Add the item to the buy list of Price Broker Forever, follow a flip on"
+                         " paper or record a purchase (Portfolio)")
+        menu = QMenu(trade)
+        for text, kind in (("Add to the buy list...", "shopping"),
+                           ("Follow on paper...", "paper"),
+                           ("Record a purchase...", "buy")):
+            menu.addAction(text, lambda k=kind: self._trade(k))
+        trade.setMenu(menu)
+        for w in (self.modifier, self.follow, self.alert_button, trade, wh):
             self.head_right.addWidget(w)
         self.sub = label(muted=True)
         self.add(self.sub)
 
         self.cards = {
-            "max_price": Card("Max price", "The most to ask so it most likely sells in 8 hours"),
-            "floor_price": Card("Min price", "Below this you sell cheaper than 3 of 4 buyers"
-                                " paid"),
-            "min_price_now": Card("Lowest now", "Lowest unit price listed now"),
-            "velocity_per_hour": Card("Sales / hour", "Units bought per hour"),
-            "sell_prob_8h": Card("Sells in 8 h", "Chance that a unit at the max price sells"
-                                 " within 8 hours"),
-            "trend_3d_vs_14d": Card("Trend", "Median sale price of 3 days against 14 days"),
+            "p2": Card("Sell in 2 h", "Highest price that sells the usual stack within 2 hours"
+                       " with the chance aimed at (80 % by default), and its interval"),
+            "p8": Card("Sell in 8 h", "Highest price that sells the usual stack within 8 hours"
+                       " with the chance aimed at, and its interval"),
+            "p24": Card("Sell in 24 h", "Highest price that sells the usual stack within 24"
+                        " hours with the chance aimed at, and its interval"),
+            "now": Card("Buy now", "Average price of the few cheapest units listed now (no"
+                        " single bait unit), against the usual lowest price"),
+            "vel": Card("Sales / hour", "Units bought per hour, and days of stock listed"),
+            "flip": Card("Flip", "Buy the cheap units and post them again: expected net profit"
+                         " after the cut and the deposit (Opportunities page)"),
         }
         self.add(card_row(list(self.cards.values())))
 
@@ -187,44 +198,58 @@ class ItemPage(Page):
         return w
 
     def _assistant_tab(self) -> QWidget:
+        """Sell: the prices of the sell-time model for the units you want to
+        sell, and a simulator: type or slide a price, see its chances."""
         w = QWidget()
         layout = QVBoxLayout(w)
         form = QHBoxLayout()
         form.addWidget(label("I want to sell"))
         self.qty = QSpinBox(minimum=1, maximum=1_000_000, value=1, suffix=" units")
+        self.qty.setKeyboardTracking(False)
         self.qty.valueChanged.connect(self._fill_assistant)
         form.addWidget(self.qty)
-        form.addWidget(label("within"))
-        self.horizon = QComboBox()
-        for h in pricing.HORIZONS:
-            self.horizon.addItem(f"{h} hours" if h > 1 else "1 hour", h)
-        hours = self.prefs["assistant_hours"]
-        self.horizon.setCurrentIndex(pricing.HORIZONS.index(hours)
-                                     if hours in pricing.HORIZONS else 2)
-        self.horizon.currentIndexChanged.connect(self._horizon_changed)
-        form.addWidget(self.horizon)
-        form.addStretch(1)
+        self.sell_note = label(muted=True, wrap=True)
+        form.addWidget(self.sell_note, 1)
         layout.addLayout(form)
-        self.suggest_price = label(name="Big")
-        layout.addWidget(self.suggest_price)
-        self.suggest_text = label(wrap=True)
-        layout.addWidget(self.suggest_text)
-        self.suggest_notes = label(wrap=True, name="Notice")
-        layout.addWidget(self.suggest_notes)
-        layout.addWidget(label("For every time limit:", muted=True))
-        self.assist_table = DataTable("assistant", [
-            Col("horizon", "Sell within"),
-            Col("price", "Price per unit", "money", width=140),
-            Col("total", "Stack total", "money", width=140),
-            Col("ahead", "Units cheaper", "num"),
-            Col("hours", "Expected time", "dur"),
+        self.assist_table = DataTable("assistant2", [
+            Col("horizon", "Sell within", width=150),
+            Col("price", "Price per unit", "money", "Highest price that sells all the units in"
+                " time with the chance aimed at", 130),
+            Col("interval", "Interval", tip="The price could be anywhere in here: the high end"
+                " may still sell, the low end surely does", width=190),
+            Col("prob", "Chance", "pct"),
+            Col("eta", "Expected time", "dur"),
+            Col("listing", "Listing"),
+            Col("net", "Net for all", "money", "Expected gold after the cut, counting the"
+                " deposit lost when it does not sell", 130),
+            Col("note", "", width=300),
         ], self.prefs)
-        layout.addWidget(self.assist_table, 1)
-        layout.addWidget(label("Buyers take the cheapest units first. With the sales per hour"
-                               " of the item, the assistant picks the highest price (1 copper"
-                               " under an existing price) at which the units listed cheaper"
-                               " plus yours are bought in time, never above the max price.",
-                               muted=True, wrap=True))
+        self.assist_table.setMinimumHeight(60 + 26 * 4)
+        self.assist_table.setMaximumHeight(60 + 26 * 4)
+        layout.addWidget(self.assist_table)
+        sim = QHBoxLayout()
+        sim.addWidget(label("Try a price"))
+        self.try_price = MoneyEdit()
+        self.try_price.changed.connect(lambda _v: self._fill_try(from_box=True))
+        sim.addWidget(self.try_price)
+        self.try_slider = QSlider(Qt.Horizontal)
+        self.try_slider.setRange(0, 1000)
+        self.try_slider.valueChanged.connect(lambda _v: self._fill_try(from_slider=True))
+        sim.addWidget(self.try_slider, 1)
+        layout.addLayout(sim)
+        self.try_text = label(wrap=True)
+        layout.addWidget(self.try_text)
+        layout.addWidget(label("Chance that all the units sell in time at each price:",
+                               muted=True))
+        self.sell_curve = DataTable("sell_curve", [
+            Col("price", "Price per unit", "money", width=130),
+            Col("ahead", "Units bought first", "num"),
+            *[Col(f"p{h}", f"Within {h} h", "pct") for h in (2, 8, 24)],
+            Col("rate", "Gold per hour", "money", "Expected net gold per hour, posting again"
+                " each time it does not sell", 130),
+        ], self.prefs)
+        layout.addWidget(self.sell_curve, 1)
+        self._try_range = (1, 2)
         return w
 
     def _compare_tab(self) -> QWidget:
@@ -352,33 +377,39 @@ class ItemPage(Page):
     def _fill_cards(self) -> None:
         k = self.stats or {}
         c = self.cards
-        c["max_price"].set(fmt.format_money(k.get("max_price")),
-                           f"confidence {k['grade']}" if k.get("grade") else "no statistics yet")
-        c["floor_price"].set(fmt.format_money(k.get("floor_price")),
-                             f"median sale {fmt.format_money(k.get('p50'))}" if k.get("p50")
-                             else "")
+        for h in (2, 8, 24):
+            price = k.get(f"price_{h}h_80")
+            lo, hi = k.get(f"low_{h}h"), k.get(f"high_{h}h")
+            if price:
+                sub = (f"{fmt.format_money(lo)} – {fmt.format_money(hi)}" if lo and hi
+                       else f"chance {fmt.pct(k.get(f'prob_{h}h'))}")
+                c[f"p{h}"].set(fmt.format_money(price), sub)
+            else:
+                c[f"p{h}"].set("Wait" if k.get("engine") == "ok" else "–",
+                               "too many units ahead" if k.get("engine") == "ok"
+                               else "not enough sales yet", None)
         vs = k.get("price_vs_normal")
         tone = "green" if vs is not None and vs <= -0.15 else (
             "red" if vs is not None and vs >= 0.25 else None)
-        low = k.get("min_price_now") or (min((r["unit_price"] for r in self.book
-                                              if r["unit_price"]), default=None))
-        c["min_price_now"].set(fmt.format_money(low),
-                               f"{fmt.pct(vs, signed=True)} vs usual" if vs is not None else "",
-                               tone)
+        buy = k.get("buy_vwap") or k.get("min_price_now") or (min(
+            (r["unit_price"] for r in self.book if r["unit_price"]), default=None))
+        c["now"].set(fmt.format_money(buy),
+                     f"{fmt.pct(vs, signed=True)} vs usual" if vs is not None else "", tone)
         v = self.velocity
         days = k.get("days_of_supply")
-        c["velocity_per_hour"].set(
-            fmt.kpi_text("rate", v) if v is not None else "",
-            f"{fmt.kpi_text('days', days, v)} days of stock" if days is not None else "")
-        prob = k.get("sell_prob_8h")
-        c["sell_prob_8h"].set(fmt.pct(prob), f"in 24 h: {fmt.pct(k.get('sell_prob_24h'))}"
-                              if k.get("sell_prob_24h") is not None else "",
-                              "green" if prob and prob >= 0.6 else None)
-        trend = k.get("trend_3d_vs_14d")
-        c["trend_3d_vs_14d"].set(fmt.trend(trend), "price going up" if trend and trend > 0.15
-                                 else "price going down" if trend and trend < -0.15 else "",
-                                 "green" if trend and trend > 0.15 else (
-                                     "red" if trend and trend < -0.15 else None))
+        c["vel"].set(fmt.kpi_text("rate", v) if v is not None else "",
+                     f"{fmt.kpi_text('days', days, v)} days of stock" if days is not None
+                     else "")
+        if k.get("flip_ok"):
+            c["flip"].set(fmt.format_money(k.get("flip_profit")),
+                          f"buy {k.get('flip_units') or 0:,} up to"
+                          f" {fmt.format_money(k.get('flip_max_buy'))}", "green")
+        elif k.get("fair_value"):
+            z = k.get("flip_z")
+            c["flip"].set("No deal", f"fair value {fmt.format_money(k.get('fair_value'))}"
+                          + (f" · z {z:+.1f}" if z is not None else ""))
+        else:
+            c["flip"].set("–", "no fair value yet")
 
     def _fill_tab(self) -> None:
         if self.item_id is None:
@@ -391,7 +422,7 @@ class ItemPage(Page):
          self._fill_compare, self._fill_stats][i]()
 
     # -- analysis -----------------------------------------------------------
-    def _fill_analysis(self, keep_market: bool = False) -> None:
+    def _fill_analysis(self, keep_market: bool = False, for_sell: bool = False) -> None:
         if self.item_id is None:
             return
         if keep_market and self.analysis.current_market():
@@ -400,8 +431,16 @@ class ItemPage(Page):
             market = self.shared.ctx.market
         self.analysis.fill_markets(self.data.markets(), market)
         params = (self.item_id, self.suffix or "", market)
-        self.load_async(params, lambda p: self.data.item_analysis(*p),
-                        self.analysis.set_result, "analysis", channel="analysis")
+
+        def got(a, params=params):
+            self.analysis.set_result(a)
+            if params[2] == self.shared.ctx.market:
+                self._ana, self._ana_key = a, params
+                if self.tabs.currentIndex() == 1 or for_sell:
+                    self._fill_assistant()
+
+        self.load_async(params, lambda p: self.data.item_analysis(*p), got, "analysis",
+                        channel="analysis")
 
     # -- chart --------------------------------------------------------------
     def _range_changed(self) -> None:
@@ -454,44 +493,111 @@ class ItemPage(Page):
                     " so the time to sell is unknown.")
         self.book_note.setText(text)
 
-    # -- assistant ----------------------------------------------------------
-    def _horizon_changed(self) -> None:
-        self.prefs["assistant_hours"] = self.horizon.currentData()
-        self._fill_assistant()
-
-    def _suggest(self, hours: float) -> pricing.Suggestion:
-        k = self.stats or {}
-        book = [(r["unit_price"], r["quantity"] or 0) for r in self.book]
-        return pricing.suggest_price(book, self.qty.value(), self.velocity, hours,
-                                     k.get("max_price"), k.get("floor_price"))
+    # -- sell (simulator) ----------------------------------------------------
+    def _sell_analysis(self):
+        """The item analysis of the auction house shown, when already read."""
+        a = getattr(self, "_ana", None)
+        if a is None or getattr(self, "_ana_key", None) != (self.item_id, self.suffix or "",
+                                                           self.shared.ctx.market):
+            return None
+        return a
 
     def _fill_assistant(self) -> None:
         if self.item_id is None:
             return
+        a = self._sell_analysis()
+        if a is None:
+            self._fill_analysis(for_sell=True)
+            return
+        from .. import sellmodel as sm
         qty = self.qty.value()
-        hours = self.horizon.currentData()
-        s = self._suggest(hours)
-        if s.price is None:
-            self.suggest_price.setText("–")
-            self.suggest_text.setText("")
-        else:
-            self.suggest_price.setText(f"{fmt.format_money(s.price)} per unit")
-            text = (f"Stack total {fmt.format_money(s.price * qty)}. {s.ahead:,} units are"
-                    f" listed cheaper and will be bought first.")
-            if s.hours is not None:
-                text += f" Expected to be bought in about {fmt.duration(s.hours * 3600)}."
-            self.suggest_text.setText(text)
-        self.suggest_notes.setText("  ".join(s.notes))
-        self.suggest_notes.setVisible(bool(s.notes))
+        k = a.k or {}
+        if a.model is None:
+            self.sell_note.setText(a.verdict or "No sales seen yet: the chances cannot be"
+                                   " estimated.")
+            self.assist_table.set_rows([])
+            self.sell_curve.set_rows([])
+            return
+        target = a.targets.get(24, sm.TARGET)
+        self.sell_note.setText(
+            f"Aiming at {target:.0%} chance{' (corrected with what really sold)' if a.recalibrated else ''}."
+            f" Cut {a.cut:.0%}. Your own auctions are left out of the queue.")
+        res = sm.sell_prices(a.model, qty, a.pct, k.get("floor_price"), k.get("p90"), a.cut,
+                             target, a.deposit)
         rows = []
-        for h in pricing.HORIZONS:
-            x = self._suggest(h)
-            rows.append({"horizon": f"{h} h", "price": x.price,
-                         "total": x.price * qty if x.price else None, "ahead": x.ahead,
-                         "hours": x.hours * 3600 if x.hours is not None else None})
+        for h, r in res.items():
+            rows.append({"horizon": f"{h} h", "price": r.price,
+                         "interval": (f"{fmt.format_money(r.low)} – {fmt.format_money(r.high)}"
+                                      if r.low and r.high else ""),
+                         "prob": r.prob, "eta": r.eta * 3600 if r.eta else None,
+                         "listing": f"{r.listing} h",
+                         "net": r.net * qty if r.net is not None else None,
+                         "note": ("wait: only sells under the min price" if r.below_floor
+                                  else "wait: too many units ahead" if r.wait else "")})
+        floor = k.get("floor_price") or 0
+        cands = [r.price for r in res.values() if r.price] + [
+            int(v) for v in (a.pct.get("p50"), a.pct.get("p75"), a.pct.get("p90")) if v]
+        best = sm.gold_per_hour(a.model, qty, [c for c in cands if c >= floor], a.cut,
+                                a.deposit / 24) if sm.EV_PER_HOUR else None
+        if best is not None:
+            rows.append({"horizon": "Most gold per hour", "price": best.price,
+                         "prob": best.prob, "eta": best.hours * 3600,
+                         "listing": f"{best.listing} h",
+                         "net": None,
+                         "note": f"{fmt.format_money(int(best.rate * qty))} per hour,"
+                                 " posting again until sold"})
         self.assist_table.set_rows(rows)
+        lo = int(min(x for x in (floor * 0.8 if floor else None, k.get("min_price_now"),
+                                 a.pct.get("p50")) if x))
+        hi = int(max(x for x in (k.get("p90"), a.pct.get("p50")) if x) * 1.25)
+        self._try_range = (max(1, lo), max(lo + 1, hi))
+        start = res[8].price or res[24].price or a.pct.get("p50") or lo
+        self.try_price.set_value(start)
+        self._fill_try(from_box=True)
+        curve = []
+        steps = 14
+        for i in range(steps):
+            price = int(self._try_range[0] * (self._try_range[1] / self._try_range[0])
+                        ** (i / (steps - 1)))
+            p = {h: a.model.prob(price, qty, h) for h in (2, 8, 24)}
+            gph = sm.gold_per_hour(a.model, qty, [price], a.cut, a.deposit / 24)
+            curve.append({"price": price, "ahead": a.model.book.ahead(price),
+                          **{f"p{h}": v for h, v in p.items()},
+                          "rate": int(gph.rate * qty) if gph else None})
+        self.sell_curve.set_rows(curve)
 
-    # -- compare the Alliance, Horde and Neutral auction houses ----------------
+    def _fill_try(self, from_box: bool = False, from_slider: bool = False) -> None:
+        import math as _m
+        a = self._sell_analysis()
+        lo, hi = self._try_range
+        if from_slider:
+            price = int(lo * (hi / lo) ** (self.try_slider.value() / 1000))
+            self.try_price.set_value(price)
+        else:
+            price = self.try_price.value()
+            if price > 0 and hi > lo:
+                pos = _m.log(max(lo, min(hi, price)) / lo) / _m.log(hi / lo)
+                self.try_slider.blockSignals(True)
+                self.try_slider.setValue(int(round(pos * 1000)))
+                self.try_slider.blockSignals(False)
+        if a is None or a.model is None or not price:
+            self.try_text.setText("")
+            return
+        from .. import sellmodel as sm
+        qty = self.qty.value()
+        parts = [f"{h} h: <b>{fmt.pct(a.model.prob(price, qty, h))}</b>" for h in (2, 8, 24)]
+        p24 = a.model.prob(price, qty, 24)
+        net = sm.net_per_unit(p24, price, a.cut, a.deposit) * qty
+        ahead = int(a.model.book.ahead(price))
+        k = a.k or {}
+        under = k.get("undercut_2h")
+        self.try_text.setText(
+            f"At {fmt.format_money(price)}: chance to sell all within " + "  ·  ".join(parts)
+            + f".  {ahead:,} units of others are cheaper.  Expected net within 24 h"
+            f" {fmt.format_money(int(net))}."
+            + (f"  Chance a cheaper listing appears within 2 h: {fmt.pct(under)}."
+               if under is not None else ""))
+
     def _fill_compare(self) -> None:
         server_type = markets.split(self.shared.ctx.market)[0]
         by_market = self.data.kpis_by_market(self.item_id, self.suffix or "")
@@ -531,6 +637,17 @@ class ItemPage(Page):
              "tip": tip} for key, title, tip, kind in fmt.KPI_FIELDS])
 
     # -- watchlist ----------------------------------------------------------
+    def _trade(self, kind: str) -> None:
+        """Buy list / paper trade / purchase for this item, prefilled with its flip."""
+        from .page_portfolio import trade
+        if not self.item_id:
+            return
+        row = dict(self.data.kpis(self.item_id, self.suffix or "", self.shared.ctx.scope) or {})
+        row.update(item_id=self.item_id, suffix=self.suffix or "",
+                   name=self.title_label.text())
+        if trade(self, row, kind):
+            self.shared.mark_dirty("portfolio", "home")
+
     def _toggle_follow(self) -> None:
         if self.item_id is None:
             return

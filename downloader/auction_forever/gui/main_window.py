@@ -22,17 +22,21 @@ from .page_log import LogPage
 from .page_myauctions import MyAuctionsPage
 from .page_lists import OpportunitiesPage, WatchlistPage
 from .page_market import MarketPage
+from .page_methodology import MethodologyPage
+from .page_portfolio import PortfolioPage
 from .page_tools import SHORTCUTS, SettingsPage, ToolsPage
 
 # The sidebar: sections of pages, what you do most first. Ctrl+1 ... Ctrl+9
 # and Ctrl+0 open the first ten pages.
 SECTIONS = (
-    ("Sell", (("home", "⌂   Home"), ("myauctions", "♦   My auctions"),
-              ("watchlist", "◉   Watchlist"))),
-    ("Buy and market", (("market", "▦   Market"), ("opportunities", "★   Opportunities"))),
+    ("Sell", (("home", "⌂   Today"), ("myauctions", "♦   My auctions"),
+              ("portfolio", "$   Portfolio"))),
+    ("Buy and market", (("opportunities", "★   Opportunities"), ("watchlist", "◉   Watchlist"),
+                        ("market", "▦   Market"))),
     ("Data", (("auctions", "☰   Auction browser"), ("ingame", "⌖   In-game scans"),
               ("downloads", "⇩   Download status"))),
-    ("App", (("tools", "⚒   Maintenance"), ("settings", "⚙   Settings"), ("log", "≡   Log"))),
+    ("App", (("tools", "⚒   Maintenance"), ("settings", "⚙   Settings"), ("log", "≡   Log"),
+             ("methodology", "∑   Formulas & methodology"))),
 )
 SIDEBAR = tuple(page for _section, pages in SECTIONS for page in pages)
 SIDEBAR_TEXT = dict(SIDEBAR)
@@ -65,8 +69,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, MyAuctionsPage,
+                    PortfolioPage,
                     AuctionsPage,
-                    InGamePage, DownloadsPage, ToolsPage, SettingsPage, LogPage, ItemPage):
+                    InGamePage, DownloadsPage, ToolsPage, SettingsPage, LogPage, MethodologyPage,
+                    ItemPage):
             page = cls(shared)
             self.pages[cls.key] = page
             self.stack.addWidget(page)
@@ -232,6 +238,7 @@ class MainWindow(QMainWindow):
     def _context_changed(self) -> None:
         self.dirty = set(self.pages)
         self.refresh_current()
+        self.refresh_status()   # the badges count the new auction house
 
     # -- search -------------------------------------------------------------
     def _search_typed(self, text: str) -> None:
@@ -438,7 +445,16 @@ class MainWindow(QMainWindow):
         if usage.last_run_at:
             nxt = max(usage.last_run_at + interval * 60, time.time())
             text += f"  ·  next download ~{fmt.time_text(nxt)[-5:]}"
+        from .. import alerts
+        from .theme import colors
+        stale = alerts.is_stale(data_time)
+        if stale:
+            text = "⚠ Old data  ·  " + text
         self.data_label.setText(text)
+        self.data_label.setStyleSheet(f"color: {colors()['red']};" if stale else "")
+        self.data_label.setToolTip(
+            f"The newest data is older than {alerts.STALE_MINUTES} minutes: prices and chances"
+            " may be out of date (Settings, Advice)." if stale else "")
         self.api_label.setText(f"API: {usage.last_hour:,} requests in the last hour")
         ingame = data.ingame_status()
         self.ingame_label.setVisible(bool(ingame["last_copy_at"] or ingame["last_check_at"]))
@@ -446,6 +462,7 @@ class MainWindow(QMainWindow):
             f"In-game file: {fmt.time_text(ingame['last_copy_at'])[-5:]}"
             if ingame["last_copy_at"] else "In-game file: none yet")
         self._ingame_new = data.ingame_new_scans(self.shared.prefs["ingame_seen"])
+        self._flips = data.flip_count(self.shared.ctx.scope)
         crawler = self.shared.crawler
         running = crawler is not None and crawler.running
         self.wowhead_label.setVisible(running)
@@ -460,6 +477,9 @@ class MainWindow(QMainWindow):
         new = getattr(self, "_ingame_new", 0)
         item = self.nav.item(self.nav_row("ingame"))
         item.setText(SIDEBAR_TEXT["ingame"] + (f"  ({new} new)" if new else ""))
+        flips = getattr(self, "_flips", 0)
+        item = self.nav.item(self.nav_row("opportunities"))
+        item.setText(SIDEBAR_TEXT["opportunities"] + (f"  ({flips})" if flips else ""))
         attention = getattr(self, "my_attention", 0)
         item = self.nav.item(self.nav_row("myauctions"))
         item.setText(SIDEBAR_TEXT["myauctions"] + (f"  ({attention})" if attention else ""))

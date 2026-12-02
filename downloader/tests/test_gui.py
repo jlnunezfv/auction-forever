@@ -12,6 +12,7 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from auction_forever import fmt  # noqa: E402
 from auction_forever.config import Config  # noqa: E402
 from auction_forever.gui.core import Shared  # noqa: E402
 from auction_forever.gui.main_window import SIDEBAR, MainWindow  # noqa: E402
@@ -114,9 +115,22 @@ def test_item_analysis_tab(app, tmp_path):
         settle(w)
         tab = w.pages["item"].analysis
         assert tab.verdict.text().startswith("Sell now")
-        assert [r["price"] for r in tab.horizons.rows()] == [100, 100, 100]
-        tab.my_price.setValue(0.0150)   # 150 copper
+        rows = tab.horizons.rows()
+        assert [r["price"] for r in rows[:3]] == [100, 100, 100]
+        assert rows[3]["horizon"] == "Most gold / hour"   # 12.9
+        tab.my_price.set_value(150, emit=True)   # 1s 50c
         assert "Chance to sell all within" in tab.live.text()
+        # the header cards show the same 2 / 8 / 24 h prices (one source of truth)
+        page = w.pages["item"]
+        assert page.cards["p8"].value.text() == fmt.format_money(100)
+        # the Sell tab uses the same model: its 8 h price for the usual stack
+        page.tabs.setCurrentIndex(1)
+        settle(w)
+        sell = page.assist_table.rows()
+        assert [r["horizon"] for r in sell[:3]] == ["2 h", "8 h", "24 h"]
+        page.try_price.set_value(120, emit=True)
+        assert "chance to sell all within" in page.try_text.text()
+        page.tabs.setCurrentIndex(0)
         assert len(tab.houses.rows()) == 2
         assert [w.market.itemText(i) for i in range(w.market.count())] == [
             "PvE Alliance auction house", "PvE Horde auction house"]
@@ -171,8 +185,19 @@ def test_export_and_settings(window, tmp_path):
     window.go("settings")
     page = window.pages["settings"]
     page.fields["interval_minutes"].setValue(30)
+    # the analysis tabs come from the registry; only changed values are saved
+    from auction_forever import tuning
+    titles = [page.tabs.tabText(i) for i in range(page.tabs.count())]
+    assert titles[:3] == ["General", "Files and addons", "Window"]
+    assert titles[3:] == [name for _k, name, _t in tuning.GROUPS]
+    flip = next(t for t in page.analysis_tabs if t.group == "flip")
+    flip.editors["flip_min_roi"].setValue(25.0)
+    flip.editors["flip_min_profit"].set_value(12345)
     page.save()
     assert window.saved and window.saved[0].interval_minutes == 30
+    assert window.saved[0].analysis == {"flip_min_roi": 0.25, "flip_min_profit": 12345}
+    flip.defaults()
+    assert page.analysis_values() == {}
 
 
 def test_book_bands():
@@ -444,3 +469,37 @@ def test_sidebar_sections_and_my_auctions(window):
     item = window.pages["item"]
     assert [item.tabs.tabText(i) for i in range(item.tabs.count())][:4] == \
         ["Analysis", "Sell", "Order book", "Price chart"]
+
+
+def test_today_portfolio_and_opportunities_fill(window):
+    window.go("home")
+    settle(window)
+    home = window.pages["home"]
+    assert home.title_label.text() == "Today"
+    assert home.cards["flips"].value.text() != "–"
+    assert home.cards["holdings"].sub.text()
+    window.go("portfolio")
+    settle(window)
+    page = window.pages["portfolio"]
+    assert page.tabs.count() == 6 and page.count.text()
+    window.go("opportunities")
+    settle(window)
+    opp = window.pages["opportunities"]
+    assert opp.tabs.count() == 3 and "items" in opp.count.text()
+    opp.near.setChecked(True)
+    settle(window)
+    assert window.shared.prefs["flips_near"] is True
+
+
+def test_market_overview_and_empty_states(window):
+    window.go("market")
+    settle(window)
+    page = window.pages["market"]
+    page.tabs.setCurrentIndex(1)
+    settle(window)
+    assert page.factions.rows() and "auction houses" in page.count.text()
+    window.go("watchlist")
+    settle(window)
+    wl = window.pages["watchlist"].table
+    assert not wl.rows() and "follow no item" in wl.empty.text()
+    assert not wl.empty.isHidden()

@@ -97,6 +97,9 @@ class Config:
     broker_enabled: bool = True
     # Folder of the price data addon. Empty = <wow_addons_path>/PriceBrokerForever_Data.
     broker_data_path: str = ""
+    # Every behaviour setting and threshold of the analyses (tuning.py):
+    # the Settings page edits them; missing ones use their default.
+    analysis: dict = field(default_factory=dict)
 
     def validate(self) -> list[str]:
         """Return a list of human-readable problems (empty when valid)."""
@@ -164,6 +167,8 @@ HELP = {
                         " PriceBrokerForever_Data); empty = inside the AddOns folder",
     "addon_export_path": "Optional full path of an extra .lua file with the prices, for the addon;"
                          ' empty = none',
+    "analysis": "Settings and thresholds of the analyses (Settings page, analysis tabs);"
+                " a missing one uses its default",
 }
 NESTED_HELP = {
     "rulesets": {
@@ -179,6 +184,14 @@ NESTED_HELP = {
         "neutral": "Neutral (Blackwater) auction houses",
     },
 }
+
+
+def _analysis_help() -> dict:
+    from .tuning import PARAMS
+    return {p.key: f"{p.label}: {p.help}" for p in PARAMS}
+
+
+NESTED_HELP["analysis"] = _analysis_help()
 
 
 class ConfigError(ValueError):
@@ -335,6 +348,8 @@ def load_config(path: Path) -> tuple[Config, bool]:
         tmp.replace(path)
     cfg = Config(**values)
     cfg.region = str(cfg.region).lower()
+    from . import tuning
+    tuning.apply(cfg.analysis)
     return cfg, created
 
 

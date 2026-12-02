@@ -1,4 +1,4 @@
-"""Methodology v2 (docs/price-analysis.md section 12) on top of kpis.py.
+"""Methodology v2 (Formulas & methodology (methodology.py) section 12) on top of kpis.py.
 
 * market_v2(): per market (every house of one server type and faction
   added up, markets.py), after the classic KPIs of kpis.finalize: shrinkage
@@ -30,6 +30,9 @@ CALIBRATION_CASES = 300     # auctions replayed per house
 CALIB_MIN_CASES = 30        # 80 % cases needed to trust the hit rate
 CALIB_LOW = 0.75            # below this the house uses the 85 % quantile
 MISS_K = 20                 # prior strength of the house rate for an item's miss rate
+USE_ISOTONIC = True         # correct the chances with what sold (12.3, settings)
+ISOTONIC_MIN_CASES = 60     # weighted cases needed for the correction
+SMOOTH_HOURS = 72.0         # 12.11: prior strength (hours) of the class rate of sales
 
 
 # ---------------------------------------------------------------- loading
@@ -214,7 +217,8 @@ def sellers(conn, scan_id: str | None, keys=None) -> dict:
         total = sum(by.values())
         shares = sorted((u / total for u in by.values()), reverse=True) if total else []
         out[key] = (len(by), sum(shares[:3]) if shares else None,
-                    sum(x * x for x in shares) if shares else None, m / n if n else None)
+                    sum(x * x for x in shares) if shares else None, m / n if n else None,
+                    shares[0] if shares else None)
     return out
 
 
@@ -265,9 +269,13 @@ def calibration(conn, region: str, scope: str) -> dict:
         return {}
 
 
-def targets_of(calib: dict) -> dict:
-    """The chance to aim at per horizon: 85 % where the 80 % proved optimistic."""
+def targets_of(calib: dict, recalibrated: bool = False) -> dict:
+    """The chance to aim at per horizon. With the isotonic correction the
+    chances are already true to what sold: the target as set. Without it,
+    85 % where the 80 % proved optimistic (the first version of 12.3)."""
     out = {}
+    if recalibrated:
+        return {h: sm.TARGET for h in sm.HORIZONS}
     for h in sm.HORIZONS:
         hit, c80, _b, _n = calib.get(h, (None, 0, None, 0))
         out[h] = sm.STRICT_TARGET if (hit is not None and c80 >= CALIB_MIN_CASES
@@ -311,10 +319,11 @@ def percentiles_of(acc) -> dict:
 
 
 def engine_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
-                  targets: dict, deposit: float = 0.0) -> dict:
-    """The 12.2 / 12.6 fields of one item from its model."""
+                  targets: dict, deposit: float = 0.0, deposit_h: float | None = None) -> dict:
+    """The 12.2 / 12.6 / 12.9 fields of one item from its model."""
     out: dict = {"stack_size": qty, "sell_target": targets.get(8, sm.TARGET)}
     few = False
+    prices = []
     for h in sm.HORIZONS:
         res = sm.sell_prices(model, qty, pct, k.get("floor_price"), pct.get("p90"), cut,
                              targets[h], deposit, horizons=(h,))[h]
@@ -323,11 +332,101 @@ def engine_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
         out[f"prob_{h}h"] = res.prob
         out[f"eta_{h}h"] = res.eta
         out[f"net_{h}h"] = res.net
+        out[f"low_{h}h"], out[f"high_{h}h"] = res.low, res.high
+        if res.price:
+            prices.append(res.price)
         for q, v in zip(("p10", "p50", "p90"), model.demand_quantiles(h)):
             out[f"demand_{h}h_{q}"] = v
     out["engine"] = "few windows" if few else "ok"
     out["inflow_below_p50_per_h"] = model.inflow_below(0)
+    if sm.EV_PER_HOUR:
+        extra = [int(v) for v in (pct.get("p50"), pct.get("p75"), pct.get("p90")) if v]
+        floor = k.get("floor_price") or 0
+        cands = [p for p in prices + extra if p >= floor]
+        dep_h = deposit_h if deposit_h is not None else (deposit or 0.0) / 24
+        best = sm.gold_per_hour(model, qty, cands, cut, dep_h)
+        if best is not None:
+            out.update(evh_price=best.price, evh_listing=best.listing, evh_prob=best.prob,
+                       evh_rate=best.rate)
     return out
+
+
+def class_rates(conn, k_all: dict) -> dict:
+    """12.11: mean sales per hour of the items of each item class and subclass
+    (the prior of the smoothed rate)."""
+    try:
+        cls = {i: (c, sc) for i, c, sc in conn.execute(
+            "SELECT item_id, item_class, item_subclass FROM items WHERE item_class IS NOT NULL")}
+    except sqlite3.OperationalError:
+        return {}
+    acc: dict = {}
+    for (item, _sfx), k in k_all.items():
+        c = cls.get(item)
+        if c is None or k.get("velocity_per_hour") is None:
+            continue
+        a = acc.setdefault(c, [0.0, 0])
+        a[0] += k["velocity_per_hour"]
+        a[1] += 1
+    return {"_items": cls, **{c: v / n for c, (v, n) in acc.items() if n >= 3}}
+
+
+def smoothed_velocity(k: dict, rates: dict, item: int, window_hours: float) -> float | None:
+    """Gamma-Poisson: (units sold + H x class rate) / (hours + H)."""
+    v = k.get("velocity_per_hour")
+    if v is None:
+        return None
+    c = rates.get("_items", {}).get(item)
+    prior = rates.get(c) if c is not None else None
+    if prior is None or not window_hours:
+        return v
+    units = v * window_hours
+    return (units + SMOOTH_HOURS * prior) / (window_hours + SMOOTH_HOURS)
+
+
+def hourly_lowest(conn, region: str, market: str, item_id: int, since: int) -> list:
+    """(hour, lowest price) of the market's houses together, oldest first."""
+    try:
+        return [(h // 3600, p) for h, p in conn.execute(
+            "SELECT hour, min_price FROM faction_item_hourly WHERE item_id=? AND region=?"
+            " AND faction=? AND hour >= ? AND min_price > 0 ORDER BY hour",
+            (item_id, region, market, since))]
+    except sqlite3.OperationalError:
+        return []
+
+
+def event_days(conn) -> set:
+    """Days (days since 1970) of the marked events and the 2 days after."""
+    from datetime import date
+    out: set = set()
+    try:
+        for (day,) in conn.execute("SELECT day FROM events"):
+            try:
+                d = date.fromisoformat(day).toordinal() - date(1970, 1, 1).toordinal()
+            except ValueError:
+                continue
+            out |= {d, d + 1, d + 2}
+    except sqlite3.OperationalError:
+        pass
+    return out
+
+
+def fair_of(conn, region: str, market: str, key, days: dict, t_end: int,
+            skip_days: set):
+    """The fair value of an item (flipping.py): hourly lowest prices of the
+    market for plain items, daily ones for items with a suffix."""
+    from . import flipping
+    item, sfx = key
+    since = t_end - flipping.FAIR_DAYS * 86400
+    if not sfx:
+        pts = hourly_lowest(conn, region, market, item, since)
+        if flipping.EXCLUDE_EVENTS and skip_days:
+            pts = [(h, p) for h, p in pts if h // 24 not in skip_days]
+        if len(pts) >= 24:
+            return flipping.fair_value(pts, 1.0)
+    first_day = t_end // 86400 - flipping.FAIR_DAYS
+    pts = [(d, v[2]) for d, v in sorted(days.items()) if d > first_day and v[2]
+           and not (flipping.EXCLUDE_EVENTS and d in skip_days)]
+    return flipping.fair_value(pts, 24.0)
 
 
 def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
@@ -375,11 +474,13 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         if key not in active:
             k["engine"] = "no sales" if not k.get("sold_units") else "few sales"
     seller_stats = sellers(conn, latest_addon_scan(conn, region, houses))
-    for key, (n_sellers, top3, hhi, matched) in seller_stats.items():
+    top1: dict = {}
+    for key, (n_sellers, top3, hhi, matched, first) in seller_stats.items():
         if key in house_k:
             k = house_k[key]
             k["active_sellers"], k["top3_share"], k["hhi"] = n_sellers, top3, hhi
             k["matched_share"] = matched
+            top1[key] = first
     if not active:
         return
     stage(f"reading the sales history of {len(active):,} items")
@@ -393,6 +494,8 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
     stage("reading how often prices are undercut")
     undercuts = undercut_minutes(conn, region, houses, t_end - 7 * 86400)
     deposits = my_deposits(conn, region, houses)
+    from . import flipping, ownresults
+    dep_hour = ownresults.deposit_per_hour(conn, region)
     cut = sm.cut_of(markets.faction_of(scope))
     first_hour = min(covered) if covered else None
     models = {}
@@ -406,17 +509,58 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         acc = market.items[key]
         series = sm.Series(_scaled(demand.get(key, {}), k.get("miss_rate")),
                            posts.get(key, {}), covered, now_hour, first_hour)
-        model = sm.Model(series, sm.Book.of(acc.book), k["p50"])
-        models[key] = model
-        pct = percentiles_of(acc)
-        pct.update({c: k.get(c) for c in ("p25", "p50", "p75", "p90")})
-        k.update(engine_fields(model, k, pct, stacks.get(key) or 1, cut, targets,
-                               deposits.get(key) or 0.0))
-        k["undercut_minutes"] = undercuts.get(key)
-        k.update(trend_fields(days.get(key, {}), t_end // 86400))
+        models[key] = sm.Model(series, sm.Book.of(acc.book), k["p50"])
     conn.execute("DROP TABLE IF EXISTS temp.kpi_active")
     stage("checking past prices against what really sold")
     calibrate(conn, region, scope, houses, models, t_end)
+    stage("learning from your own auctions")
+    own = ownresults.correct(conn, region, scope, houses, models, t_end)
+    recalibrated = USE_ISOTONIC and bool(ownresults.recal_points(conn, region, scope))
+    targets = targets_of(calib, recalibrated)
+    rates = class_rates(conn, house_k)
+    skip_days = event_days(conn)
+    items_vendor = {}
+    try:
+        items_vendor = {i: v for i, v in conn.execute(
+            "SELECT item_id, sell_price FROM items WHERE sell_price > 0")}
+    except sqlite3.OperationalError:
+        pass
+    stage(f"prices and flips, 0 of {len(active):,} items")
+    last_note = time.monotonic()
+    for n, key in enumerate(active, 1):
+        if note and time.monotonic() - last_note >= 2:
+            last_note = time.monotonic()
+            note(f"prices and flips, {n:,} of {len(active):,} items")
+        k = house_k[key]
+        acc = market.items[key]
+        model = models[key]
+        pct = percentiles_of(acc)
+        pct.update({c: k.get(c) for c in ("p25", "p50", "p75", "p90")})
+        stack = stacks.get(key) or 1
+        k.update(engine_fields(model, k, pct, stack, cut, targets, deposits.get(key) or 0.0,
+                               dep_hour.get(key[0])))
+        k["undercut_minutes"] = undercuts.get(key)
+        k["undercut_2h"] = sm.undercut_chance(undercuts.get(key), 2)
+        k.update(trend_fields(days.get(key, {}), t_end // 86400))
+        k["velocity_smoothed"] = smoothed_velocity(k, rates, key[0], market.window_hours)
+        cases, sold, expected, offset = own.get(key, (None, None, None, model.offset or None))
+        k.update(own_cases=cases, own_sold=sold, own_expected=expected, own_offset=offset)
+        units, profit = flipping.vendor(acc.book, items_vendor.get(key[0]))
+        k["vendor_units"], k["vendor_profit"] = units or None, profit or None
+        fair = fair_of(conn, region, scope, key, days.get(key, {}), t_end, skip_days)
+        buy = k.get("buy_vwap") or k.get("min_price_now")
+        z = fair.z(buy) if fair and buy else None
+        if flipping.is_candidate(k, fair):
+            f = flipping.analyse(model, acc.book, pct, k, cut, targets.get(24, sm.TARGET), fair,
+                                 top1.get(key),
+                                 dep_hour.get(key[0], (deposits.get(key) or 0.0) / 24))
+            k.update(flipping.to_fields(f, fair, z))
+        else:
+            k.update(fair_value=fair.price if fair else None,
+                     fair_sigma=fair.sigma if fair else None, flip_z=z,
+                     half_life_h=(fair.half_life_h if fair and fair.half_life_h is not None
+                                  and fair.half_life_h != float("inf") else None),
+                     flip_ok=0)
     log.info("Market %s: sell-time model for %d items in %.1f s", scope, len(active),
              time.monotonic() - started)
 
@@ -468,6 +612,7 @@ def calibrate(conn, region: str, scope: str, houses, models: dict, t_end: int,
     if len(rows) > cases:
         rows = rng.sample(rows, cases)
     stats = {h: [0, 0, 0, 0.0] for h in sm.HORIZONS}  # cases, cases_80, hits_80, brier sum
+    replay = []
     for item, sfx, first_seen, last_seen, ended, outcome, signal, price, qty, sold in rows:
         model = models[(item, sfx)]
         hour = first_seen // 3600
@@ -486,8 +631,9 @@ def calibrate(conn, region: str, scope: str, houses, models: dict, t_end: int,
             resolved = sold_in_time or ended is not None or last_seen - first_seen >= h * 3600
             if not resolved or outcome == "unknown":
                 continue
-            p = past.prob(price, qty, h)
+            p = past.prob(price, qty, h, raw=True)
             y = 1.0 if sold_in_time else 0.0
+            replay.append((region, scope, h, p, y))
             st = stats[h]
             st[0] += 1
             st[3] += (p - y) ** 2
@@ -495,6 +641,8 @@ def calibrate(conn, region: str, scope: str, houses, models: dict, t_end: int,
                 st[1] += 1
                 st[2] += y
     with conn:
+        conn.execute("DELETE FROM kpi_calib_cases WHERE region=? AND scope=?", (region, scope))
+        conn.executemany("INSERT INTO kpi_calib_cases VALUES (?,?,?,?,?)", replay)
         for h, (n, n80, hits, brier) in stats.items():
             conn.execute("INSERT OR REPLACE INTO kpi_calibration VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                          (region, scope, h, t_end, n, n80, hits / n80 if n80 else None,
@@ -557,6 +705,10 @@ class ItemAnalysis:
     calibration: dict = field(default_factory=dict)
     results: list = field(default_factory=list)     # my mailbox results of the item
     results_summary: dict = field(default_factory=dict)
+    evh: sm.GoldPerHour | None = None               # 12.9 most gold per hour
+    own: dict = field(default_factory=dict)         # 12.10 own results and corrections
+    recalibrated: bool = False
+    survival: list = field(default_factory=list)    # 12.13 sold within 2/8/24 h by price band
 
     def chance(self, price: int, qty: int, hours: int) -> float | None:
         """Live: chance to sell qty units at price within hours (12.2)."""
@@ -622,6 +774,25 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
         series = sm.Series(_scaled(demand.get(keys[0], {}), k.get("miss_rate")),
                            posts.get(keys[0], {}), covered, now_hour)
         a.model = sm.Model(series, sm.Book.of(competition), p50)
+        from . import ownresults
+        recal = ownresults.recal_points(conn, region, market)
+        offs = ownresults.offsets(conn, region, market)
+        ownresults.apply_to(a.model, recal, offs, keys[0])
+        a.recalibrated = USE_ISOTONIC and bool(recal)
+        a.targets = targets_of(calib, a.recalibrated)
+        market_off = offs.get((-1, ""))
+        item_off = offs.get(keys[0])
+        a.own = {"market_offset": market_off[0] if market_off else None,
+                 "market_cases": market_off[1] / ownresults.OWN_WEIGHT
+                 if market_off and ownresults.OWN_WEIGHT else None,
+                 "item_offset": item_off[0] if item_off else None,
+                 "item_cases": item_off[1] / ownresults.OWN_WEIGHT
+                 if item_off and ownresults.OWN_WEIGHT else None,
+                 "item_sold": item_off[2] / ownresults.OWN_WEIGHT
+                 if item_off and ownresults.OWN_WEIGHT else None,
+                 "item_expected": item_off[3] / ownresults.OWN_WEIGHT
+                 if item_off and ownresults.OWN_WEIGHT else None,
+                 "offset": a.model.offset}
         a.pct = {"p10": None, "p25": k.get("p25"), "p50": p50, "p75": k.get("p75"),
                  "p90": k.get("p90")}
         a.stack = k.get("stack_size") or stack_sizes(conn, region, houses,
@@ -632,8 +803,18 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
             res[h] = sm.sell_prices(a.model, a.stack, a.pct, k.get("floor_price"),
                                     k.get("p90"), a.cut, a.targets[h], a.deposit,
                                     horizons=(h,))[h]
+        dep_h = ownresults.deposit_per_hour(conn, region).get(item_id, a.deposit / 24)
+        if sm.EV_PER_HOUR:
+            cands = [r.price for r in res.values() if r.price] + [
+                int(v) for v in (a.pct.get("p50"), a.pct.get("p75"), a.pct.get("p90")) if v]
+            floor = k.get("floor_price") or 0
+            a.evh = sm.gold_per_hour(a.model, a.stack, [c for c in cands if c >= floor],
+                                     a.cut, dep_h)
         for h, r in res.items():
             a.horizons.append({"horizon": f"{h} h", "hours": h, "price": r.price,
+                               "low": r.low, "high": r.high,
+                               "interval": (f"{_money(r.low)} – {_money(r.high)}"
+                                            if r.low and r.high else ""),
                                "prob": r.prob, "eta": r.eta * 3600 if r.eta else None,
                                "net": r.net, "total": r.net * a.stack if r.net else None,
                                "listing": f"{r.listing} h", "wait": r.wait,
@@ -662,6 +843,7 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
             if row is not None:
                 text = f"{h} h price {_money(r.price)} just below"
                 row["mark"] = f"{row['mark']}, {text}" if row["mark"] else text
+        a.survival = survival_by_band(conn, region, houses, item_id, sfx, k, t_end)
     else:
         a.verdict = "No sales seen in this auction house yet"
         a.reasons.append("The prices for 2, 8 and 24 hours need genuine sales of the item in"
@@ -747,6 +929,42 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
                       if sum(r["quantity"] or 0 for r in sold) else None),
     }
     return a
+
+
+def survival_by_band(conn, region: str, houses, item_id: int, sfx: str, k: dict,
+                     t_end: int) -> list[dict]:
+    """12.13 Kaplan-Meier: share of the auctions of the last 14 days sold
+    within 2, 8 and 24 h, by price band against the sale percentiles.
+    Expired and cancelled auctions are censored at their end."""
+    p25, p50, p75 = k.get("p25"), k.get("p50"), k.get("p75")
+    if not (p25 and p50 and p75):
+        return []
+    bands = (("Below P25", 0, p25), ("P25 – P50", p25, p50), ("P50 – P75", p50, p75),
+             ("Above P75", p75, 10 ** 15))
+    groups: dict = {b[0]: [] for b in bands}
+    try:
+        cur = conn.execute(
+            "SELECT unit_price, first_seen, COALESCE(ended_at, last_seen), outcome,"
+            " COALESCE(cancel_signal, '') FROM auctions WHERE region=? AND house_id"
+            f" {_in(houses)} AND item_id=? AND COALESCE(suffix, '')=? AND first_seen >= ?"
+            " AND unit_price IS NOT NULL AND (ended_at IS NOT NULL OR last_seen < ?)",
+            (region, *houses, item_id, sfx, t_end - 14 * 86400, t_end - 3600))
+        for price, first, end, outcome, signal in cur:
+            hours = max(0.05, (end - first) / 3600)
+            sold = outcome == "sold" and not signal
+            for name, lo, hi in bands:
+                if lo <= price < hi:
+                    groups[name].append((hours, sold, 1.0))
+                    break
+    except sqlite3.OperationalError:
+        return []
+    out = []
+    for name, _lo, _hi in bands:
+        g = groups[name]
+        km = sm.kaplan_meier(g)
+        out.append({"band": name, "auctions": len(g),
+                    **{f"s{h}": km.get(h) if g else None for h in sm.HORIZONS}})
+    return out
 
 
 def _money(copper) -> str:

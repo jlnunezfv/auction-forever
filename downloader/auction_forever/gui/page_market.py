@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLineEdit, QPushButton
+from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLineEdit, QPushButton, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 from .. import fmt
 from ..dashboard_data import ITEM_COLUMNS
@@ -69,18 +70,57 @@ class MarketPage(Page):
         self.table = DataTable("market", item_cols(), self.prefs, sort=("total_value", True),
                                row_menu=self._menu)
         self.table.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
-        self.add(self.table, 1)
+        # Overview: the totals of every auction house and the best sellers here.
+        self.factions = DataTable("home_factions", [
+            Col("faction", "Auction house", width=170),
+            Col("auctions", "Auctions", "num"), Col("items", "Items", "num"),
+            Col("value", "Total value", "money", width=150),
+            Col("sold", "Sold today", "num"), Col("sold_value", "Sold today (money)", "money",
+                                                  width=150),
+        ], self.prefs)
+        self.sellers = DataTable("home_sellers", [
+            Col("name", "Item", width=220), Col("velocity_per_hour", "Sales / hour", "rate"),
+            Col("p50", "Median sale", "money", width=120),
+            Col("min_price_now", "Lowest now", "money", width=120),
+            Col("grade", "Confidence"),
+        ], self.prefs)
+        self.sellers.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
+        overview = QWidget()
+        lay = QVBoxLayout(overview)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.addWidget(label("Every auction house (latest data)"))
+        lay.addWidget(self.factions, 1)
+        lay.addWidget(label("Best sellers here (sales x price)"))
+        lay.addWidget(self.sellers, 2)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.table, "Items")
+        self.tabs.addTab(overview, "Overview")
+        self.tabs.currentChanged.connect(lambda _i: self.refresh())
+        self.add(self.tabs, 1)
 
     def _menu(self, row):
         return [("Open item sheet", lambda r: self.shared.open_item(r["item_id"], r["suffix"])),
                 ("Sell (posting assistant)", lambda r: self.shared.open_item(
                     r["item_id"], r["suffix"], "assistant")),
+                ("Add to the buy list...", lambda r: self._trade(r, "shopping")),
+                ("Record a purchase...", lambda r: self._trade(r, "buy")),
                 ("Follow (watchlist)", lambda r: (self.shared.store.add(r["item_id"],
                                                                          r["suffix"]),
                                                    self.shared.data_changed.emit()))]
 
+    def _trade(self, row, kind) -> None:
+        from .page_portfolio import trade
+        r = dict(row, name=row.get("full_name") or row.get("base_name"),
+                 min_price_now=row.get("min_price"))
+        if trade(self, r, kind):
+            self.shared.mark_dirty("portfolio", "home")
+
     def refresh(self) -> None:
         ctx = self.shared.ctx
+        if self.tabs.currentIndex() == 1:
+            self.load_async(ctx, self._load_overview, self._show_overview, "overview",
+                            channel="overview")
+            return
         self.load_async((ctx, self.filter.text(), self.by_suffix.isChecked()), self._load,
                         self._show, "items")
 
@@ -97,5 +137,30 @@ class MarketPage(Page):
         shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
         self.count.setText(f"{shown} items  ·  {self.shared.context_text()}")
 
+    def _load_overview(self, ctx):
+        from ..market import today_start
+        data = self.data
+        start = today_start()
+        sellers = data.top_sellers(ctx, 30)
+        for r in sellers:
+            name = r.get("name") or r.get("wowhead_name") or f"Item {r['item_id']}"
+            r["name"] = f"{name} {r['suffix']}" if r.get("suffix") else name
+        return data.faction_totals(), data.sales_since(start), sellers
+
+    def _show_overview(self, result) -> None:
+        from .. import markets
+        factions, sales, sellers = result
+        sales = {r["market"]: r for r in sales}
+        rows = []
+        for market, _t, _houses, f_auctions, items, f_value in sorted(
+                factions, key=lambda r: markets.order(r[0])):
+            s = sales.get(market, {})
+            rows.append({"faction": markets.long_name(market), "auctions": f_auctions,
+                         "items": items, "value": f_value, "sold": s.get("sold"),
+                         "sold_value": s.get("sold_value")})
+        self.factions.set_rows(rows)
+        self.sellers.set_rows(sellers)
+        self.count.setText(f"{len(rows)} auction houses  ·  {self.shared.context_text()}")
+
     def main_table(self):
-        return self.table
+        return self.table if self.tabs.currentIndex() == 0 else self.sellers

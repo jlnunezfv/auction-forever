@@ -1,4 +1,4 @@
-"""Home: what happened since the last time, at a glance."""
+"""Today: what to do now (the home page)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,7 @@ import time
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QPushButton, QVBoxLayout, QWidget
 
-from .. import fmt, markets
-from ..market import today_start
+from .. import alerts, fmt
 from .page import Page
 from .widgets import Card, Col, DataTable, card_row, label
 
@@ -28,7 +27,9 @@ def _box(title: str, widget, button: QPushButton | None = None) -> QWidget:
 
 class HomePage(Page):
     key = "home"
-    title = "Home"
+    title = "Today"
+    subtitle = ("What to do now: auctions to post again, items in your bags worth selling,"
+                " flips that pay and your price alerts. Market totals are on the Market page.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
@@ -39,56 +40,74 @@ class HomePage(Page):
                          " of the next download (Ctrl+D downloads now)"),
             "mine": Card("My auctions", "Your auctions listed now and how many need attention"
                          " (repost lower, priced low). Click to open My auctions."),
-            "auctions": Card("Auctions listed", "Latest scan of every auction house"),
-            "value": Card("Money on the auction house", "Unit price x units of every auction"),
-            "sold": Card("Sold today (estimated)", "Units bought since midnight in the chosen"
-                         " auction house"),
+            "holdings": Card("In your bags", "What your characters hold, worth after the cut"
+                             " (Price Broker Forever saves it). Click to open Portfolio."),
+            "profit": Card("Made in 7 days", "Sales after the cut minus lost deposits minus"
+                           " purchases, last 7 days. Click to open Portfolio."),
+            "flips": Card("Flips", "Flips that pass every check now. Click to open"
+                          " Opportunities."),
             "ingame": Card("Latest in-game scan", "Newest scan of the in-game addon and how much"
                            " of it matched the API. Click to open In-game scans."),
         }
-        self.cards["mine"].setCursor(Qt.PointingHandCursor)
-        self.cards["mine"].mousePressEvent = lambda _e: shared.go("myauctions")
+        for key, page in (("mine", "myauctions"), ("holdings", "portfolio"),
+                          ("profit", "portfolio"), ("flips", "opportunities"),
+                          ("ingame", "ingame")):
+            self.cards[key].setCursor(Qt.PointingHandCursor)
+            self.cards[key].mousePressEvent = lambda _e, p=page: shared.go(p)
         shared.my_auctions_changed.connect(self._fill_mine)
-        self.cards["ingame"].setCursor(Qt.PointingHandCursor)
-        self.cards["ingame"].mousePressEvent = lambda _e: shared.go("ingame")
         self.add(card_row(list(self.cards.values())))
         grid = QGridLayout()
         grid.setSpacing(14)
-        self.factions = DataTable("home_factions", [
-            Col("faction", "Auction house", width=170),
-            Col("auctions", "Auctions", "num"), Col("items", "Items", "num"),
-            Col("value", "Total value", "money", width=150),
-            Col("sold", "Sold today", "num"), Col("sold_value", "Sold today (money)", "money",
-                                                  width=150),
-        ], self.prefs)
+        self.bags = DataTable("today_bags", [
+            Col("name", "Item", width=200), Col("units", "Units", "num"),
+            Col("price", "24 h price", "money", width=120),
+            Col("value", "Worth (after cut)", "money", width=130),
+            Col("market_name", "Sell in"),
+        ], self.prefs, row_menu=lambda _r: [
+            ("Sell (posting assistant)", lambda r: shared.open_item(r["item_id"], r["suffix"],
+                                                                     "assistant"))])
+        self.bags.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"],
+                                                               "assistant"))
         self.alerts = DataTable("home_alerts", [
             Col("name", "Item", width=200), Col("price", "Lowest now", "money", width=130),
             Col("reason", "Why", width=220), Col("time", "Download", "time"),
         ], self.prefs)
         self.alerts.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
-        self.sellers = DataTable("home_sellers", [
-            Col("name", "Item", width=200), Col("velocity_per_hour", "Sales / hour", "rate"),
-            Col("p50", "Median sale", "money", width=120),
-            Col("min_price_now", "Lowest now", "money", width=120),
-            Col("grade", "Confidence"),
-        ], self.prefs)
-        self.sellers.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
-        self.deals = DataTable("home_deals", [
-            Col("name", "Item", width=200), Col("min_price_now", "Buy now", "money", width=120),
-            Col("price_vs_normal", "vs usual", "signed"),
-            Col("max_price", "Resell up to", "money", width=120),
+        self.deals = DataTable("today_flips", [
+            Col("name", "Item", width=200), Col("flip_units", "Units", "num"),
+            Col("flip_max_buy", "Pay at most", "money", width=120),
+            Col("flip_resell", "Resell at", "money", width=120),
+            Col("flip_profit", "Net profit", "money", width=120),
         ], self.prefs)
         self.deals.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
-        more_deals = QPushButton("All opportunities")
-        more_deals.clicked.connect(lambda: shared.go("opportunities"))
-        watch = QPushButton("Watchlist")
-        watch.clicked.connect(lambda: shared.go("watchlist"))
-        grid.addWidget(_box("By auction house (latest data)", self.factions), 0, 0)
-        grid.addWidget(_box("Price alerts of your watchlist", self.alerts, watch), 0, 1)
-        grid.addWidget(_box("Best sellers (sales x price)", self.sellers), 1, 0)
-        grid.addWidget(_box("Opportunities: cheap now, sells well", self.deals, more_deals), 1, 1)
-        grid.setRowStretch(0, 1)
-        grid.setRowStretch(1, 2)
+        self.days = DataTable("today_days", [
+            Col("day", "Day"), Col("sales", "Sales (after cut)", "money", width=140),
+            Col("deposits", "Lost deposits", "money", width=120),
+            Col("bought", "Purchases", "money", width=120),
+            Col("cash", "Result", "money", width=120),
+        ], self.prefs)
+        buttons = {}
+        for key, text, page in (("bags", "Portfolio", "portfolio"),
+                                ("deals", "All opportunities", "opportunities"),
+                                ("alerts", "Watchlist", "watchlist"),
+                                ("days", "Profit by item", "portfolio")):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _c=False, p=page: shared.go(p))
+            buttons[key] = b
+        grid.addWidget(_box("Sell from your bags (most worth first)", self.bags,
+                            buttons["bags"]), 0, 0)
+        grid.addWidget(_box("Flips that pay now", self.deals, buttons["deals"]), 0, 1)
+        grid.addWidget(_box("Price alerts of your watchlist", self.alerts, buttons["alerts"]),
+                       1, 0)
+        grid.addWidget(_box("Last days", self.days, buttons["days"]), 1, 1)
+        self.bags.set_empty("Nothing saved yet. Install Price Broker Forever (Settings, Files and"
+                            " addons) and log in: it saves your bags, bank and mail.")
+        self.deals.set_empty("No flip passes every check now. Opportunities shows the near"
+                             " misses.")
+        self.alerts.set_empty("No price alert. Follow items (right-click any list) and set an"
+                              " alert in the Watchlist.")
+        self.days.set_empty("No sales, deposits or purchases in the last 7 days. Your mailbox"
+                            " results come from the scanner addon.")
         holder = QWidget()
         holder.setLayout(grid)
         self.add(holder, 1)
@@ -113,28 +132,24 @@ class HomePage(Page):
         return rows
 
     def refresh(self) -> None:
-        self.load_async((self.shared.ctx, self.prefs["opportunity_discount"]), self._load,
-                        self._show)
+        self.load_async(self.shared.ctx, self._load, self._show)
 
-    def _load(self, params) -> dict:
+    def _load(self, ctx) -> dict:
         """In a thread: everything the page shows."""
-        ctx, discount = params
         data = self.data
-        start = today_start()
         return {
             "totals": data.latest_totals(), "usage": data.api_usage(),
-            "sales": data.sales_since(start), "sold": data.sold_since(ctx, start),
             "ingame": next((x for x in data.ingame_scans(20) if x["status"] == "complete"),
                            None),
-            "factions": data.faction_totals(),
-            "sellers": self._named(data.top_sellers(ctx, 10)),
-            "deals": self._named(data.opportunities(ctx, discount, limit=10)),
+            "deals": self._named(data.opportunities(ctx, limit=10)),
+            "portfolio": data.portfolio(ctx.market, 7),
             "houses": data.house_status(),
         }
 
     def _show(self, d: dict) -> None:
-        data_time, auctions, value = d["totals"]
+        data_time, _auctions, _value = d["totals"]
         usage = d["usage"]
+        stale = alerts.is_stale(data_time)
         if data_time:
             ago = fmt.duration(max(0, time.time() - data_time))
             data_sub = f"{ago} ago, {fmt.time_text(data_time)[:10]}"
@@ -144,15 +159,26 @@ class HomePage(Page):
         nxt = (fmt.time_text(usage.last_run_at + interval * 60)[-5:] if usage.last_run_at
                else "soon")
         self.cards["data"].set(fmt.time_text(data_time)[-5:] if data_time else "–",
-                               f"{data_sub}  ·  next download {nxt}")
+                               f"{data_sub}  ·  next download {nxt}",
+                               "red" if stale and data_time else None)
         self._fill_mine()
-        self.cards["auctions"].set(fmt.num(auctions), "every auction house")
-        self.cards["value"].set(fmt.format_money(value).split(" ")[0] if value else "–",
-                                fmt.format_money(value))
-        sales = {r["market"]: r for r in d["sales"]}
-        sold, money = d["sold"]
-        self.cards["sold"].set(fmt.num(sold), f"{fmt.format_money(money)}"
-                               f"  ·  {self.shared.context_text()}")
+        pf = d["portfolio"]
+        s = pf.summary
+        held = [h for h in pf.holdings if h.get("value")]
+        self.cards["holdings"].set(fmt.format_money(s.get("value")) if s.get("value") else "–",
+                                   f"{len(held)} items worth selling" if held else
+                                   "no inventory saved yet by the addon")
+        cash = s.get("cash")
+        self.cards["profit"].set(fmt.format_money(cash) if cash else "–",
+                                 f"sales {fmt.format_money(s.get('sales'))}" if s.get("sales")
+                                 else "no sales in 7 days",
+                                 "green" if (cash or 0) > 0 else ("red" if (cash or 0) < 0
+                                                                  else None))
+        deals = [r for r in d["deals"] if r.get("flip_ok")]
+        best = max((r.get("flip_profit") or 0 for r in deals), default=0)
+        self.cards["flips"].set(str(len(deals)) if deals else "0",
+                                f"best {fmt.format_money(best)} net" if deals else
+                                "none pass every check now")
         scan = d["ingame"]
         if scan:
             stored = scan["rows_stored"] or 0
@@ -162,26 +188,23 @@ class HomePage(Page):
                                      f" auctions  ·  {matched}")
         else:
             self.cards["ingame"].set("–", "none yet: scan in the game with the addon")
-        rows = []
-        for market, _t, _houses, f_auctions, items, f_value in sorted(
-                d["factions"], key=lambda r: markets.order(r[0])):
-            s = sales.get(market, {})
-            rows.append({"faction": markets.long_name(market),
-                         "auctions": f_auctions, "items": items, "value": f_value,
-                         "sold": s.get("sold"), "sold_value": s.get("sold_value")})
-        self.factions.set_rows(rows)
-        self.sellers.set_rows(d["sellers"])
-        self.deals.set_rows(d["deals"])
+        self.bags.set_rows(held[:30])
+        self.deals.set_rows(deals)
+        self.days.set_rows(pf.days)
         self._fill_alerts()
-        self._fill_notice(d["houses"], bool(data_time))
+        self._fill_notice(d["houses"], data_time)
 
     def _fill_alerts(self) -> None:
         self.alerts.set_rows([{"item_id": a.item_id, "suffix": a.suffix, "name": a.name,
                                "price": a.price, "reason": a.reason, "time": a.data_time}
                               for a in self.shared.alerts])
 
-    def _fill_notice(self, houses, has_data: bool) -> None:
+    def _fill_notice(self, houses, data_time) -> None:
+        has_data = bool(data_time)
         parts = []
+        if has_data and alerts.is_stale(data_time):
+            parts.append(f"The newest data is {fmt.duration(time.time() - data_time)} old:"
+                         " prices and chances may be out of date. Download now (Ctrl+D).")
         problems = self.shared.actions.get("problems", lambda: [])()
         if problems:
             parts.append("Settings problem: " + " ".join(problems) + " Open Settings to fix it.")

@@ -1,0 +1,242 @@
+# Formulas & methodology
+
+Generated from `auction_forever/methodology.py` (the app's last page, which also shows the values in use). Values below are the defaults.
+
+## 1. Data and markets
+
+Every few minutes the app downloads the auctions of every auction house of the region
+from the Battle.net API (one snapshot per house each hour). An auction that disappears
+between two snapshots either **sold**, **expired** or was **cancelled**: it is
+counted as sold when it vanished before its time left could run out, and as cancelled when
+its seller posted the same item again or it vanished while a listing at least 5 % cheaper
+stayed (a reset, not a sale).
+
+The analyses work per **market**: every auction house of one server type and faction
+together (for example PvE Horde). Thin houses borrow strength from their market with a
+shrinkage weight (12.1):
+
+```
+x = (n x_house + K x_market) / (n + K)
+```
+
+K = 20 (Sell prices tab). Units are always **unit prices in copper**;
+the cut of the auction house is 5 % on a faction house and
+15 % on the neutral one.
+
+## 2. Market statistics (every item)
+
+Computed over the last 14 days of ended auctions:
+
+- **Sales per hour** v = units sold / hours of the window. **Days of stock** =
+units listed now / (24 v).
+
+- **Min price** = P25 and **median** = P50 of the prices paid (weighted by units).
+
+- **Sell chance 8 h / 24 h** = 1 - exp(-h t), with h = units sold / unit-hours on sale
+(a constant hazard).
+
+- **Max price** = the lowest of three ceilings: P90 of the prices paid; the highest
+price band that still sells at least 50 % of what is posted there (price
+curve with a Beta prior of 5 units and an isotonic fit); and the queue
+ceiling, the highest price whose cheaper units fit in 60 % x the sales of 8 hours.
+Listings above 3 x P50 are never counted as competition.
+
+- **Now vs usual** = the average price of the cheapest 10 % of a day of
+sales listed now against its usual lowest price (so one bait listing does not count).
+
+- **Trend** = P50 of the last 3 days / P50 of the window - 1; an alert above
+15 %.
+
+- **Confidence** A / B / C: A needs 100 ended auctions, 30 with a sale, a full week
+and a narrow sell rate (Wilson interval at most 15 points wide); B needs 30 and 10 and a
+day; C is the rest.
+
+## 3. Sell prices within 2, 8 and 24 hours (12.2)
+
+With a commodity auction house a stack of q units posted at price p is bought once the
+buyers have taken every unit listed cheaper, plus the stack. Others keep posting while it
+waits, and units posted below p jump the queue. For a horizon of H hours:
+
+```
+sold within H    D_H - C_H(p) >= A(p) + q
+```
+
+A(p) = units listed now below p, D_H = genuine units bought in the next H hours,
+C_H(p) = units posted below p in those hours. D and C come together from past windows of H
+hours of the last 28 days that started within 1 h of the
+current hour (busy hours bring both buyers and sellers). A window counts only when
+80 % of its hours have a scan, and its weight halves every
+7 days. The chance P(p, q, H) is the weighted share of windows where the
+stack would have sold; at least 20 windows are needed.
+
+The **2 / 8 / 24 h price** is the highest price whose chance (after the corrections of
+sections 4 and 5) is at least 80 %. Posted prices are stored relative to the
+P50 of the moment, so the model follows a market whose price moved.
+
+**Interval** (12.2b): with n_eff = (sum w)^2 / sum w^2 windows, the chance has a
+standard error se = sqrt(t (1 - t) / n_eff). The low price is the price at t + z se (sells
+almost surely), the high price the one at t - z se (may still sell), z = 1.28.
+
+## 4. Calibration against what really sold (12.3)
+
+Every 20 h the model is replayed on 300 auctions
+posted in the market during the last weeks: the chance it would have given when each was posted (only
+data from before that moment) against whether it sold in time. Two corrections come out:
+
+- **Isotonic map** per horizon (on): the pool-adjacent-violators fit of
+"sold" on the raw chance gives a monotone map raw chance -> real chance (needs
+60 cases). When the model says 80 % and 70 % of those auctions sold,
+the map moves 80 % to 70 %, so the 80 % price goes down.
+
+- Where no map can be fitted, a stricter target of 85 % is used when the hit rate of the
+80 % prices was clearly too low.
+
+## 5. My auctions as ground truth (12.10)
+
+Your own results are the most valuable data: the mailbox results the scanner addon reads
+(sold / expired / cancelled) and the posts made with Price Broker Forever (price, stack,
+listing time and moment of posting). A post and its mail are paired (same character, item
+and stack; the mail within the listing time plus 2 h). Each pair is a
+case: the raw chance the model gave when you posted, and whether it sold within 2, 8 and 24
+hours. An auction that expired before a horizon, or that you cancelled, is **censored**
+there (not counted as a failure).
+
+Cases of the last 60 days weigh w = 2^(-age / 21 days). They are
+used twice:
+
+- In the isotonic map of section 4, each of your cases counts 5 times an
+API case.
+
+- Alone, to fit a **log-odds offset**: one for the market and one per item on top of
+it. Each is the maximum a posteriori of
+
+```
+sum_i w_i [ y_i ln s(l_i + d) + (1 - y_i) ln(1 - s(l_i + d)) ] - d^2 / (2 sigma^2)
+```
+
+s = logistic, l_i = logit of the chance, y_i = sold. sigma = 1
+for the market and 0.7 for an item: with few cases the offset stays near
+0, with many it follows your results. The corrected chance is s(logit(map(p)) + d_market +
+d_item), and the 2 / 8 / 24 h prices are found with it. The item sheet shows your cases,
+how many sold and how many the model expected.
+
+## 6. Most gold per hour (12.9)
+
+Re-posting an unsold stack is a renewal process: every listing is a cycle. The long-run
+gold per hour of price p and listing time L is the expected net of a cycle over its
+expected length:
+
+```
+rate(p, L) = [P p (1 - cut) - (1 - P) d L] / [P t_sold + (1 - P) L]
+```
+
+P = chance to sell within L, t_sold = expected hours to sell when it sells, d = deposit
+per unit and hour (lost when it does not sell, from your mailbox results). The assistant
+shows the price and listing time with the highest rate (on) next to the
+2 / 8 / 24 h prices: often a slightly higher price posted again pays more per hour.
+
+**Chance of being undercut** within H hours, from the median minutes m between two
+drops of the lowest price: 1 - exp(-ln 2 / m x 60 H) (exponential waiting times).
+
+**Survival** of your auctions by price band: Kaplan-Meier, S(t) = product over the
+sale times t_i <= t of (1 - d_i / n_i), with expired and cancelled auctions censored.
+
+## 7. Smoothed sales rate (12.11)
+
+Rare items have noisy sales rates. The smoothed rate is a Gamma-Poisson estimate that
+starts from the mean rate of the items of the same class and subclass:
+
+```
+v_smooth = (units sold + H0 x class rate) / (hours + H0)
+```
+
+with H0 = 72 h of prior weight (Market statistics tab).
+
+## 8. Flipping (12.12)
+
+A flip buys listings below their fair value and posts them again. For each item:
+
+- **Fair value**: a local-level Kalman filter on the log of the lowest price per hour
+(per day for items with a modifier) over 30 days. The measurement noise R is
+the robust variance (1.4826 MAD)^2 around a rolling median; the level noise is Q = R x
+step / 168, so the level drifts at most about one R per week. It gives the level mu and its
+spread sigma.
+
+- **Signal**: z = (ln buy price - mu) / sigma, buy price = average of the few cheapest
+units. A flip needs z <= -2.
+
+- **Mean reversion**: an AR(1) on the gaps to the fair value gives the half-life of a
+gap, -ln 2 / ln phi. Gaps that take more than 48 h to close, or a
+falling market (regime change down), are no deal. Days of marked events are left out
+(on).
+
+- **Book sweep**: buy the cheapest price levels one by one while the next level still
+pays: price < resale x (1 - cut) / (1 + 10 %). Never more than
+30 % of a usual day of sales. The resale price is the price that sells
+the whole lot within 24 h with the target chance, computed with the bought
+units removed from the queue.
+
+- **Net profit** = P x units x resale x (1 - cut) + (1 - P) x units x
+85 % x resale x (1 - cut) - deposits - cost. A flip needs at least
+1g 00s 00c and a return of 10 %.
+
+- **Risk**: the past windows of the model are the scenarios; the bad case (CVaR) is
+the mean result of the worst 10 % of them. The stake is a fraction
+25 % of the Kelly bet f = (p g - (1 - p) l) / (g l), capped at
+25 % of the flip capital (0 (none), 0 = no limit).
+
+- **Score** = expected profit per hour of exit, halved when one seller holds more than
+50 % of the units listed (walls get reset).
+
+**Vendor flips**: listings cheaper than what a vendor pays, with at least
+1s 00c profit. **Between auction houses**: buy here, sell in another
+auction house of the same server type; the net there is the 24 h price x (1 - its cut),
+times (1 - neutral cut) to move goods between factions, and needs a return of
+15 %.
+
+Flips that pass every check go to the buy list of Price Broker Forever
+(on) and, after a download, to a Windows notice when they make at
+least 5g 00s 00c (on).
+
+## 9. Advice on my auctions
+
+For each of your auctions listed now: **repost lower** when its chance to sell before
+it ends is low and posting again at the suggested price pays more after the deposit:
+
+```
+gain of a repost = p_new q (1 - cut) P_new - (1 - P_new) deposit q
+```
+
+**Priced low** when it is under 85 % of the 24 h price. An auction that
+ends within 2 h is left to run (cancelling it loses the deposit). The data is
+**old** after 90: the status bar and the Today page then warn that the
+prices may be out of date.
+
+## 10. Patterns and events (12.8)
+
+The hour of day and weekday effects on price and demand are shown only when they are
+large: a price effect of at least 3 % or a demand effect of at least
+15 %, with at least 14 days days of data for hours and
+28 days for weekdays. Events (patches, phases) are marked on the charts
+and can be left out of the flip statistics.
+
+## 11. Portfolio and profit (12.14)
+
+- **Holdings**: what your characters carry (bags, bank and mail, saved by Price Broker
+Forever), valued at the 24 h price of their auction house after the cut (mark to
+market).
+
+- **Cost**: your purchases (the Buy tab of Price Broker Forever, typed by hand, or
+recorded from Opportunities) matched first in, first out with the units sold. Units with no
+purchase (farmed, crafted) have no cost, so their profit is not shown.
+
+- **Profit by item** = sales after the cut - FIFO cost of the units sold; return =
+profit / cost.
+
+- **Cash flow by day** = sales after the cut - deposits lost on expired and cancelled
+auctions - purchases.
+
+- **Paper trades**: a flip followed without spending gold. It closes after the flip's
+listing time (at most 48 h): counted as sold when the market really bought at least that
+many units at the resale price or more in that time, else valued at the lowest price
+then.

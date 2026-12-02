@@ -128,6 +128,8 @@ class RunResult:
 
 class Downloader:
     def __init__(self, cfg: Config, client: BattleNetClient | None = None, base_dir=None):
+        from . import tuning
+        tuning.apply(cfg.analysis)  # the download process computes with the user's settings
         self.cfg = cfg
         self.client = client or BattleNetClient(cfg.client_id, cfg.client_secret,
                                                 cfg.region, cfg.locale)
@@ -299,10 +301,20 @@ class Downloader:
                 return item_id, "", None  # unknown item: do not ask again
             self._name_error = f"item {item_id}: {exc}"
             return None  # try again next run
-        quality = doc.get("quality") if doc else None
+        doc = doc or {}
+        quality = doc.get("quality")
         if isinstance(quality, dict):
             quality = quality.get("type")
-        return item_id, _name((doc or {}).get("name")), quality
+        klass = (doc.get("item_class") or {}).get("id") if isinstance(
+            doc.get("item_class"), dict) else None
+        sub = (doc.get("item_subclass") or {}).get("id") if isinstance(
+            doc.get("item_subclass"), dict) else None
+        sell = doc.get("sell_price")
+        if isinstance(sell, dict):  # some namespaces nest it
+            sell = sell.get("value")
+        sell = int(sell) if isinstance(sell, (int, float)) else 0
+        level = doc.get("level") if isinstance(doc.get("level"), int) else None
+        return item_id, _name(doc.get("name")), quality, sell, klass, sub, level
 
     def fetch_item_names(self, now: datetime) -> int:
         """Look up names of items that are not in the cache yet."""

@@ -1,5 +1,5 @@
 """Sell-time model: the best price to sell within 2, 8 and 24 hours at 80 %
-(docs/price-analysis.md section 12), and the time patterns of an item (12.8).
+(Formulas & methodology (methodology.py) section 12), and the time patterns of an item (12.8).
 
 With a commodity auction house a stack of q units posted at price p is
 bought once buyers have taken every unit listed cheaper, plus the stack.
@@ -41,6 +41,8 @@ R_MAX = 2.0              # posts above 2 x P50 never compete
 LISTINGS = (2, 8, 24)    # listing durations seen on WoW: Forever (hours)
 CUT_FACTION = 0.05
 CUT_NEUTRAL = 0.15
+INTERVAL_Z = 1.28        # width of the price interval (1.28 = 80 %)
+EV_PER_HOUR = True       # also find the price with the most gold per hour (12.9)
 
 
 def r_bucket(price: float, p50: float) -> int:
@@ -61,8 +63,9 @@ def cut_of(faction: str | None) -> float:
     return CUT_NEUTRAL if (faction or "") in ("neutral", "") else CUT_FACTION
 
 
-def shrink(x_house, n: float, x_faction, k: float = K_SHRINK):
+def shrink(x_house, n: float, x_faction, k: float | None = None):
     """12.1: (n x_house + K x_faction) / (n + K); either may be missing."""
+    k = K_SHRINK if k is None else k
     if x_house is None:
         return x_faction if n == 0 else None
     if x_faction is None:
@@ -70,8 +73,9 @@ def shrink(x_house, n: float, x_faction, k: float = K_SHRINK):
     return (n * x_house + k * x_faction) / (n + k)
 
 
-def shrink_price(x_house, n: float, x_faction, k: float = K_SHRINK):
+def shrink_price(x_house, n: float, x_faction, k: float | None = None):
     """Same on log price, for percentiles."""
+    k = K_SHRINK if k is None else k
     if not x_house or not x_faction:
         return x_house
     w = n / (n + k)
@@ -90,6 +94,71 @@ def weighted_quantile(pairs: list[tuple[float, float]], q: float) -> float | Non
         if cum >= q * total - 1e-12:
             return v
     return pairs[-1][0]
+
+
+def logit(p: float) -> float:
+    p = min(max(p, 1e-4), 1 - 1e-4)
+    return math.log(p / (1 - p))
+
+
+def logistic(x: float) -> float:
+    if x >= 0:
+        return 1 / (1 + math.exp(-x))
+    e = math.exp(x)
+    return e / (1 + e)
+
+
+class Recal:
+    """A non-decreasing map of chances fitted by isotonic regression (12.3):
+    points (raw chance, real share sold), linear in between."""
+    __slots__ = ("xs", "ys")
+
+    def __init__(self, points: list[tuple[float, float]]):
+        pts = sorted(points)
+        self.xs = [x for x, _ in pts]
+        self.ys = [y for _, y in pts]
+
+    def __call__(self, p: float) -> float:
+        xs, ys = self.xs, self.ys
+        if not xs:
+            return p
+        if p <= xs[0]:
+            return ys[0] if xs[0] <= 0 else ys[0] * p / xs[0] if xs[0] else ys[0]
+        if p >= xs[-1]:
+            return ys[-1] if xs[-1] >= 1 else ys[-1] + (1 - ys[-1]) * (p - xs[-1]) / (1 - xs[-1])
+        i = bisect_right(xs, p)
+        x0, x1, y0, y1 = xs[i - 1], xs[i], ys[i - 1], ys[i]
+        return y0 + (y1 - y0) * (p - x0) / (x1 - x0) if x1 > x0 else y1
+
+
+def isotonic_fit(cases: list[tuple[float, float, float]], bins: int = 20
+                 ) -> list[tuple[float, float]]:
+    """Pool-adjacent-violators on (raw chance, outcome 0/1, weight), first
+    grouped into `bins` equal-weight bins. Returns the points of a Recal."""
+    cases = sorted(c for c in cases if c[2] > 0)
+    if not cases:
+        return []
+    total = sum(w for _, _, w in cases)
+    groups = []   # [sum w x, sum w y, sum w]
+    step = total / bins
+    acc = [0.0, 0.0, 0.0]
+    for x, y, w in cases:
+        acc[0] += w * x
+        acc[1] += w * y
+        acc[2] += w
+        if acc[2] >= step:
+            groups.append(acc)
+            acc = [0.0, 0.0, 0.0]
+    if acc[2] > 0:
+        groups.append(acc)
+    blocks: list = []  # [sum wx, sum wy, sum w]
+    for g in groups:
+        blocks.append(list(g))
+        while len(blocks) > 1 and blocks[-2][1] / blocks[-2][2] > blocks[-1][1] / blocks[-1][2]:
+            b = blocks.pop()
+            for j in range(3):
+                blocks[-1][j] += b[j]
+    return [(b[0] / b[2], b[1] / b[2]) for b in blocks]
 
 
 # ---------------------------------------------------------------- the data of one item
@@ -212,6 +281,11 @@ class Model:
         self.p50 = p50
         self._windows: dict = {}
         self.grade_c: dict = {}   # horizon -> True when too few windows
+        # 12.3 / 12.10: corrections from what really sold. recal: {horizon:
+        # Recal} (isotonic map of the raw chance), offset: log-odds added
+        # after it (from the user's own results, market + item).
+        self.recal: dict = {}
+        self.offset: float = 0.0
 
     def windows(self, hours: int) -> list[Window]:
         ws = self._windows.get(hours)
@@ -227,7 +301,9 @@ class Model:
         self.windows(hours)
         return not self.grade_c[hours]
 
-    def prob(self, price: float, qty: float, hours: int, exclude: dict | None = None) -> float:
+    def raw_prob(self, price: float, qty: float, hours: int,
+                 exclude: dict | None = None) -> float:
+        """The share of past windows (weighted) where the stack would have sold."""
         ws = self.windows(hours)
         total = sum(w.weight for w in ws)
         if not total:
@@ -237,6 +313,42 @@ class Model:
         ok = sum(w.weight for w in ws if w.demand >= need and
                  w.demand - w.posted_below(rb) >= need)
         return ok / total
+
+    def adjust(self, p: float, hours: int) -> float:
+        """The raw chance corrected by calibration (isotonic) and own results."""
+        rc = self.recal.get(hours)
+        if rc is not None:
+            p = rc(p)
+        if self.offset:
+            p = logistic(logit(p) + self.offset)
+        return p
+
+    def prob(self, price: float, qty: float, hours: int, exclude: dict | None = None,
+             raw: bool = False) -> float:
+        p = self.raw_prob(price, qty, hours, exclude)
+        return p if raw else self.adjust(p, hours)
+
+    def n_eff(self, hours: int) -> float:
+        """Effective number of windows: (sum w)^2 / sum w^2."""
+        ws = self.windows(hours)
+        s1 = sum(w.weight for w in ws)
+        s2 = sum(w.weight ** 2 for w in ws)
+        return s1 * s1 / s2 if s2 else 0.0
+
+    def price_band(self, qty: float, hours: int, candidates: list[int], target: float,
+                   exclude: dict | None = None) -> tuple[int | None, int | None]:
+        """(low, high) prices around the price at `target`: the prices at the
+        chance target +- z standard errors of a share of n_eff windows. The
+        high end is what may still sell, the low end what surely sells."""
+        n = self.n_eff(hours)
+        if n <= 0:
+            return None, None
+        se = math.sqrt(max(target * (1 - target), 0.01) / n)
+        lo_t = min(0.999, target + INTERVAL_Z * se)
+        hi_t = max(0.01, target - INTERVAL_Z * se)
+        lo = self.best_price(qty, hours, candidates, lo_t, exclude)[0]
+        hi = self.best_price(qty, hours, candidates, hi_t, exclude)[0]
+        return lo, hi
 
     def best_price(self, qty: float, hours: int, candidates: list[int], target: float,
                    exclude: dict | None = None) -> tuple[int | None, float]:
@@ -324,12 +436,15 @@ class HorizonResult:
     wait: bool = False
     fallback: bool = False        # too few windows: grade C
     below_floor: int | None = None  # the price that would reach the chance, under the floor
+    low: int | None = None        # interval around the price (INTERVAL_Z)
+    high: int | None = None
 
 
 def sell_prices(model: Model, qty: float, percentiles: dict, floor: int | None,
-                cap: int | None, cut: float, target: float = TARGET,
+                cap: int | None, cut: float, target: float | None = None,
                 deposit: float = 0.0, horizons=HORIZONS) -> dict[int, HorizonResult]:
-    """The price to type for each horizon (12.2)."""
+    """The price to type for each horizon (12.2), with its interval."""
+    target = TARGET if target is None else target
     cands = candidates(model.book, list(percentiles.values()), cap)
     out = {}
     for h in horizons:
@@ -343,9 +458,94 @@ def sell_prices(model: Model, qty: float, percentiles: dict, floor: int | None,
             r.price, r.prob = price, prob
             r.eta = model.eta(price, qty, h)
             r.net = net_per_unit(prob, price, cut, deposit)
+            r.low, r.high = model.price_band(qty, h, cands, target)
+            if r.low is not None and floor:
+                r.low = max(r.low, floor)
         else:
             r.wait = True
         out[h] = r
+    return out
+
+
+@dataclass
+class GoldPerHour:
+    price: int
+    listing: int        # hours
+    prob: float         # chance to sell in one listing
+    hours: float        # expected hours of one listing (sold earlier or the whole time)
+    rate: float         # expected net copper per hour per unit, re-posting until sold
+
+
+def gold_per_hour(model: Model, qty: float, prices: list[int], cut: float,
+                  deposit_per_hour: float = 0.0) -> GoldPerHour | None:
+    """12.9: the price and listing time with the most net gold per hour when
+    the stack is posted again each time it does not sell (renewal-reward:
+    every listing is a cycle, the long-run rate is the expected net of a cycle
+    over its expected length):
+
+        rate(p, L) = [P p (1 - cut) - (1 - P) d L] / [P t_sold + (1 - P) L]
+
+    P = chance to sell within L, t_sold = expected hours to sell when it
+    sells, d = deposit per unit and hour (lost when it does not sell)."""
+    best = None
+    for L in LISTINGS:
+        for p in sorted(set(x for x in prices if x and x > 0)):
+            prob = model.prob(p, qty, L)
+            if prob <= 0.02:
+                continue
+            eta = model.eta(p, qty, L)
+            t_sold = eta if eta is not None else L * 0.75
+            hours = prob * t_sold + (1 - prob) * L
+            net = prob * p * (1 - cut) - (1 - prob) * deposit_per_hour * L
+            rate = net / max(hours, 0.25)
+            if best is None or rate > best.rate:
+                best = GoldPerHour(p, L, prob, hours, rate)
+    return best
+
+
+def undercut_chance(undercut_minutes: float | None, hours: float) -> float | None:
+    """Chance that a cheaper listing appears within `hours`, from the median
+    minutes m between two drops of the lowest price (exponential waiting
+    times with rate ln 2 / m)."""
+    if not undercut_minutes or undercut_minutes <= 0:
+        return None
+    return 1 - math.exp(-math.log(2) / undercut_minutes * 60 * hours)
+
+
+def kaplan_meier(durations: list[tuple[float, bool, float]], at: tuple = (2, 8, 24)
+                 ) -> dict[float, float | None]:
+    """Share sold within each time of `at` (hours) from (hours listed, sold?,
+    weight): auctions that expired or were cancelled are censored, not
+    failures (Kaplan-Meier: S(t) = prod over sale times t_i <= t of
+    (1 - d_i / n_i))."""
+    if not durations:
+        return {t: None for t in at}
+    events = sorted(durations)
+    total = sum(w for _, _, w in events)
+    at_risk = total
+    surv = 1.0
+    out = {}
+    i = 0
+    targets = sorted(at)
+    ti = 0
+    while i < len(events):
+        t = events[i][0]
+        while ti < len(targets) and targets[ti] < t:
+            out[targets[ti]] = 1 - surv
+            ti += 1
+        d = c = 0.0
+        while i < len(events) and events[i][0] == t:
+            if events[i][1]:
+                d += events[i][2]
+            else:
+                c += events[i][2]
+            i += 1
+        if at_risk > 0 and d:
+            surv *= 1 - d / at_risk
+        at_risk -= d + c
+    while ti < len(targets):
+        out[targets[ti]] = 1 - surv
+        ti += 1
     return out
 
 

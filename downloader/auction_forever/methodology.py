@@ -1,0 +1,279 @@
+"""Formulas & methodology: how every number of the app is computed.
+
+The app shows this text on its last page (App, Formulas & methodology) with
+the values of the settings in use (tuning.py), so it always matches what the
+analyses do. Keep it updated whenever an analysis is added or changed: the
+section numbers (12.x) are referenced from the code.
+
+html() gives the page; markdown() the same text for docs/methodology.md.
+"""
+
+from __future__ import annotations
+
+import html as _html
+import re
+
+from . import tuning
+
+
+def _v(key: str) -> str:
+    """The value in use of a setting, with its name and tab."""
+    p = next(p for p in tuning.PARAMS if p.key == key)
+    value = tuning.current().get(key, p.default)
+    return (f'<span class="set" title="Settings, {tuning.GROUP_NAMES[p.group]}: {p.label}">'
+            f"{_html.escape(tuning.show(p, value))}</span>")
+
+
+def _f(text: str) -> str:
+    """A formula on its own line."""
+    return f'<pre class="f">{_html.escape(text)}</pre>'
+
+
+def sections() -> list[tuple[str, str, str]]:
+    """(anchor, title, HTML body) of every section, in order."""
+    v = _v
+    f = _f
+    return [
+        ("basics", "1. Data and markets", f"""
+<p>Every few minutes the app downloads the auctions of every auction house of the region
+from the Battle.net API (one snapshot per house each hour). An auction that disappears
+between two snapshots either <b>sold</b>, <b>expired</b> or was <b>cancelled</b>: it is
+counted as sold when it vanished before its time left could run out, and as cancelled when
+its seller posted the same item again or it vanished while a listing at least 5 % cheaper
+stayed (a reset, not a sale).</p>
+<p>The analyses work per <b>market</b>: every auction house of one server type and faction
+together (for example PvE Horde). Thin houses borrow strength from their market with a
+shrinkage weight (12.1):</p>
+{f("x = (n x_house + K x_market) / (n + K)")}
+<p>K = {v("k_shrink")} (Sell prices tab). Units are always <b>unit prices in copper</b>;
+the cut of the auction house is {v("cut_faction")} on a faction house and
+{v("cut_neutral")} on the neutral one.</p>
+"""),
+        ("classic", "2. Market statistics (every item)", f"""
+<p>Computed over the last {v("window_days")} of ended auctions:</p>
+<ul>
+<li><b>Sales per hour</b> v = units sold / hours of the window. <b>Days of stock</b> =
+units listed now / (24 v).</li>
+<li><b>Min price</b> = P25 and <b>median</b> = P50 of the prices paid (weighted by units).</li>
+<li><b>Sell chance 8 h / 24 h</b> = 1 - exp(-h t), with h = units sold / unit-hours on sale
+(a constant hazard).</li>
+<li><b>Max price</b> = the lowest of three ceilings: P90 of the prices paid; the highest
+price band that still sells at least {v("target_str")} of what is posted there (price
+curve with a Beta prior of {v("prior_k")} units and an isotonic fit); and the queue
+ceiling, the highest price whose cheaper units fit in {v("k_queue")} x the sales of 8 hours.
+Listings above {v("outlier_factor")} x P50 are never counted as competition.</li>
+<li><b>Now vs usual</b> = the average price of the cheapest {v("bait_share")} of a day of
+sales listed now against its usual lowest price (so one bait listing does not count).</li>
+<li><b>Trend</b> = P50 of the last 3 days / P50 of the window - 1; an alert above
+{v("trend_alert")}.</li>
+<li><b>Confidence</b> A / B / C: A needs 100 ended auctions, 30 with a sale, a full week
+and a narrow sell rate (Wilson interval at most 15 points wide); B needs 30 and 10 and a
+day; C is the rest.</li>
+</ul>
+"""),
+        ("sell", "3. Sell prices within 2, 8 and 24 hours (12.2)", f"""
+<p>With a commodity auction house a stack of q units posted at price p is bought once the
+buyers have taken every unit listed cheaper, plus the stack. Others keep posting while it
+waits, and units posted below p jump the queue. For a horizon of H hours:</p>
+{f("sold within H  <=>  D_H - C_H(p) >= A(p) + q")}
+<p>A(p) = units listed now below p, D_H = genuine units bought in the next H hours,
+C_H(p) = units posted below p in those hours. D and C come together from past windows of H
+hours of the last {v("engine_days")} that started within {v("hour_spread")} of the
+current hour (busy hours bring both buyers and sellers). A window counts only when
+{v("min_coverage")} of its hours have a scan, and its weight halves every
+{v("half_life_days")}. The chance P(p, q, H) is the weighted share of windows where the
+stack would have sold; at least {v("min_windows")} windows are needed.</p>
+<p>The <b>2 / 8 / 24 h price</b> is the highest price whose chance (after the corrections of
+sections 4 and 5) is at least {v("sell_target")}. Posted prices are stored relative to the
+P50 of the moment, so the model follows a market whose price moved.</p>
+<p><b>Interval</b> (12.2b): with n_eff = (sum w)^2 / sum w^2 windows, the chance has a
+standard error se = sqrt(t (1 - t) / n_eff). The low price is the price at t + z se (sells
+almost surely), the high price the one at t - z se (may still sell), z = {v("interval_z")}.
+</p>
+"""),
+        ("calibration", "4. Calibration against what really sold (12.3)", f"""
+<p>Every {v("calibration_hours")} the model is replayed on {v("calibration_cases")} auctions
+posted in the market during the last weeks: the chance it would have given when each was posted (only
+data from before that moment) against whether it sold in time. Two corrections come out:</p>
+<ul>
+<li><b>Isotonic map</b> per horizon ({v("isotonic")}): the pool-adjacent-violators fit of
+"sold" on the raw chance gives a monotone map raw chance -> real chance (needs
+{v("isotonic_min_cases")} cases). When the model says 80 % and 70 % of those auctions sold,
+the map moves 80 % to 70 %, so the 80 % price goes down.</li>
+<li>Where no map can be fitted, a stricter target of 85 % is used when the hit rate of the
+80 % prices was clearly too low.</li>
+</ul>
+"""),
+        ("own", "5. My auctions as ground truth (12.10)", f"""
+<p>Your own results are the most valuable data: the mailbox results the scanner addon reads
+(sold / expired / cancelled) and the posts made with Price Broker Forever (price, stack,
+listing time and moment of posting). A post and its mail are paired (same character, item
+and stack; the mail within the listing time plus {v("own_match_hours")}). Each pair is a
+case: the raw chance the model gave when you posted, and whether it sold within 2, 8 and 24
+hours. An auction that expired before a horizon, or that you cancelled, is <b>censored</b>
+there (not counted as a failure).</p>
+<p>Cases of the last {v("own_days")} weigh w = 2^(-age / {v("own_half_life")}). They are
+used twice:</p>
+<ol>
+<li>In the isotonic map of section 4, each of your cases counts {v("own_weight")} times an
+API case.</li>
+<li>Alone, to fit a <b>log-odds offset</b>: one for the market and one per item on top of
+it. Each is the maximum a posteriori of</li>
+</ol>
+{f("sum_i w_i [ y_i ln s(l_i + d) + (1 - y_i) ln(1 - s(l_i + d)) ] - d^2 / (2 sigma^2)")}
+<p>s = logistic, l_i = logit of the chance, y_i = sold. sigma = {v("own_sigma_market")}
+for the market and {v("own_sigma_item")} for an item: with few cases the offset stays near
+0, with many it follows your results. The corrected chance is s(logit(map(p)) + d_market +
+d_item), and the 2 / 8 / 24 h prices are found with it. The item sheet shows your cases,
+how many sold and how many the model expected.</p>
+"""),
+        ("gph", "6. Most gold per hour (12.9)", f"""
+<p>Re-posting an unsold stack is a renewal process: every listing is a cycle. The long-run
+gold per hour of price p and listing time L is the expected net of a cycle over its
+expected length:</p>
+{f("rate(p, L) = [P p (1 - cut) - (1 - P) d L] / [P t_sold + (1 - P) L]")}
+<p>P = chance to sell within L, t_sold = expected hours to sell when it sells, d = deposit
+per unit and hour (lost when it does not sell, from your mailbox results). The assistant
+shows the price and listing time with the highest rate ({v("ev_per_hour")}) next to the
+2 / 8 / 24 h prices: often a slightly higher price posted again pays more per hour.</p>
+<p><b>Chance of being undercut</b> within H hours, from the median minutes m between two
+drops of the lowest price: 1 - exp(-ln 2 / m x 60 H) (exponential waiting times).</p>
+<p><b>Survival</b> of your auctions by price band: Kaplan-Meier, S(t) = product over the
+sale times t_i &lt;= t of (1 - d_i / n_i), with expired and cancelled auctions censored.</p>
+"""),
+        ("velocity", "7. Smoothed sales rate (12.11)", f"""
+<p>Rare items have noisy sales rates. The smoothed rate is a Gamma-Poisson estimate that
+starts from the mean rate of the items of the same class and subclass:</p>
+{f("v_smooth = (units sold + H0 x class rate) / (hours + H0)")}
+<p>with H0 = {v("smooth_hours")} of prior weight (Market statistics tab).</p>
+"""),
+        ("flip", "8. Flipping (12.12)", f"""
+<p>A flip buys listings below their fair value and posts them again. For each item:</p>
+<ol>
+<li><b>Fair value</b>: a local-level Kalman filter on the log of the lowest price per hour
+(per day for items with a modifier) over {v("flip_fair_days")}. The measurement noise R is
+the robust variance (1.4826 MAD)^2 around a rolling median; the level noise is Q = R x
+step / 168, so the level drifts at most about one R per week. It gives the level mu and its
+spread sigma.</li>
+<li><b>Signal</b>: z = (ln buy price - mu) / sigma, buy price = average of the few cheapest
+units. A flip needs z &lt;= -{v("flip_z")}.</li>
+<li><b>Mean reversion</b>: an AR(1) on the gaps to the fair value gives the half-life of a
+gap, -ln 2 / ln phi. Gaps that take more than {v("flip_max_half_life")} to close, or a
+falling market (regime change down), are no deal. Days of marked events are left out
+({v("exclude_events")}).</li>
+<li><b>Book sweep</b>: buy the cheapest price levels one by one while the next level still
+pays: price &lt; resale x (1 - cut) / (1 + {v("flip_min_roi")}). Never more than
+{v("flip_demand_share")} of a usual day of sales. The resale price is the price that sells
+the whole lot within {v("flip_horizon")} with the target chance, computed with the bought
+units removed from the queue.</li>
+<li><b>Net profit</b> = P x units x resale x (1 - cut) + (1 - P) x units x
+{v("flip_unsold_value")} x resale x (1 - cut) - deposits - cost. A flip needs at least
+{v("flip_min_profit")} and a return of {v("flip_min_roi")}.</li>
+<li><b>Risk</b>: the past windows of the model are the scenarios; the bad case (CVaR) is
+the mean result of the worst {v("flip_cvar_q")} of them. The stake is a fraction
+{v("flip_kelly")} of the Kelly bet f = (p g - (1 - p) l) / (g l), capped at
+{v("flip_item_share")} of the flip capital ({v("flip_capital")}, 0 = no limit).</li>
+<li><b>Score</b> = expected profit per hour of exit, halved when one seller holds more than
+{v("flip_concentration")} of the units listed (walls get reset).</li>
+</ol>
+<p><b>Vendor flips</b>: listings cheaper than what a vendor pays, with at least
+{v("vendor_min_profit")} profit. <b>Between auction houses</b>: buy here, sell in another
+auction house of the same server type; the net there is the 24 h price x (1 - its cut),
+times (1 - neutral cut) to move goods between factions, and needs a return of
+{v("spread_min_roi")}.</p>
+<p>Flips that pass every check go to the buy list of Price Broker Forever
+({v("flip_auto_buy_list")}) and, after a download, to a Windows notice when they make at
+least {v("notify_min_profit")} ({v("notify_flips")}).</p>
+"""),
+        ("advice", "9. Advice on my auctions", f"""
+<p>For each of your auctions listed now: <b>repost lower</b> when its chance to sell before
+it ends is low and posting again at the suggested price pays more after the deposit:</p>
+{f("gain of a repost = p_new q (1 - cut) P_new - (1 - P_new) deposit q")}
+<p><b>Priced low</b> when it is under {v("cheap_factor")} of the 24 h price. An auction that
+ends within {v("ending_hours")} is left to run (cancelling it loses the deposit). The data is
+<b>old</b> after {v("stale_minutes")}: the status bar and the Today page then warn that the
+prices may be out of date.</p>
+"""),
+        ("patterns", "10. Patterns and events (12.8)", f"""
+<p>The hour of day and weekday effects on price and demand are shown only when they are
+large: a price effect of at least {v("price_effect")} or a demand effect of at least
+{v("demand_effect")}, with at least {v("min_days_hours")} days of data for hours and
+{v("min_days_weekdays")} for weekdays. Events (patches, phases) are marked on the charts
+and can be left out of the flip statistics.</p>
+"""),
+        ("portfolio", "11. Portfolio and profit (12.14)", """
+<ul>
+<li><b>Holdings</b>: what your characters carry (bags, bank and mail, saved by Price Broker
+Forever), valued at the 24 h price of their auction house after the cut (mark to
+market).</li>
+<li><b>Cost</b>: your purchases (the Buy tab of Price Broker Forever, typed by hand, or
+recorded from Opportunities) matched first in, first out with the units sold. Units with no
+purchase (farmed, crafted) have no cost, so their profit is not shown.</li>
+<li><b>Profit by item</b> = sales after the cut - FIFO cost of the units sold; return =
+profit / cost.</li>
+<li><b>Cash flow by day</b> = sales after the cut - deposits lost on expired and cancelled
+auctions - purchases.</li>
+<li><b>Paper trades</b>: a flip followed without spending gold. It closes after the flip's
+listing time (at most 48 h): counted as sold when the market really bought at least that
+many units at the resale price or more in that time, else valued at the lowest price
+then.</li>
+</ul>
+"""),
+    ]
+
+
+STYLE = """
+<style>
+body { font-size: 10.5pt; }
+h2 { margin-top: 18px; }
+pre.f { font-family: Consolas, 'DejaVu Sans Mono', monospace; padding: 6px 10px;
+        background: rgba(127, 127, 127, 0.12); }
+span.set { font-weight: 600; color: #c8922a; }
+</style>
+"""
+
+
+def html() -> str:
+    parts = [STYLE, "<p>How every number of the app is computed. The values in "
+             "<span class='set'>colour</span> are the settings in use; change them in "
+             "Settings (hover one to see its tab).</p><p>"]
+    secs = sections()
+    parts.append(" · ".join(f"<a href='#{a}'>{_html.escape(t)}</a>" for a, t, _ in secs))
+    parts.append("</p>")
+    for anchor, title, body in secs:
+        parts.append(f"<h2><a name='{anchor}'></a>{_html.escape(title)}</h2>{body}")
+    parts.append("<h2>Settings in use</h2><table cellpadding='3'>")
+    cur = tuning.current()
+    for key, name, _text in tuning.GROUPS:
+        parts.append(f"<tr><td colspan='3'><b>{_html.escape(name)}</b></td></tr>")
+        for p in tuning.PARAMS:
+            if p.group == key:
+                parts.append(f"<tr><td>{_html.escape(p.label)}</td>"
+                             f"<td>{_html.escape(tuning.show(p, cur.get(p.key, p.default)))}"
+                             f"</td><td>{_html.escape(p.help)}</td></tr>")
+    parts.append("</table>")
+    return "\n".join(parts)
+
+
+def markdown() -> str:
+    """The same text as Markdown (default values), for docs/methodology.md."""
+    out = ["# Formulas & methodology", "",
+           "Generated from `auction_forever/methodology.py` (the app's last page, which also"
+           " shows the values in use). Values below are the defaults.", ""]
+    for _a, title, body in sections():
+        out.append(f"## {title}")
+        out.append("")
+        text = body
+        text = re.sub(r'<pre class="f">(.*?)</pre>',
+                      lambda m: "\n```\n" + _html.unescape(m.group(1)) + "\n```\n", text,
+                      flags=re.S)
+        text = re.sub(r"<li>", "\n- ", text)
+        text = re.sub(r"</?(b)>", "**", text)
+        text = re.sub(r"</p>", "\n\n", text)
+        text = re.sub(r"<[^>]+>", "", text)
+        text = _html.unescape(text)
+        text = re.sub(r"[ \t]*\n[ \t]*(?!-)", "\n", text)
+        lines = [ln.rstrip() for ln in text.strip().splitlines()]
+        out.append("\n".join(lines))
+        out.append("")
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip() + "\n"

@@ -25,6 +25,9 @@ DEFAULTS = {
     "old_data_dir": "",         # data folder left behind by Move data..., until deleted
     "assistant_hours": 8,
     "opportunity_discount": 0.2,
+    "flips_notified": {},       # item:suffix -> computed_at of the last flip notice
+    "flips_near": False,        # Opportunities: also show the near misses
+    "settings_tab": 0,
     "hidden_columns": {},       # table key -> [column keys]
     "column_widths": {},        # table key -> {column key: width}
     "window": None,             # saved geometry (base64)

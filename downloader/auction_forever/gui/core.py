@@ -230,7 +230,39 @@ class Shared(QObject):
         if self.window is not None:
             self.window.go(page)
 
+    def mark_dirty(self, *pages: str) -> None:
+        """These pages read their data again the next time they are shown."""
+        if self.window is not None:
+            self.window.dirty.update(pages)
+
     # -- alerts ------------------------------------------------------------
+    def check_flip_notices(self) -> list[dict]:
+        """Good flips of my auction house not notified yet (once per item and
+        computation)."""
+        from .. import alerts
+        if not alerts.NOTIFY_FLIPS:
+            return []
+        try:
+            rows = self.data.flip_notices(self.data.home_market(), int(alerts.NOTIFY_MIN_PROFIT))
+        except Exception:
+            log.exception("Checking the flips failed")
+            return []
+        seen = dict(self.prefs["flips_notified"] or {})
+        new = []
+        for r in rows:
+            key = f"{r['item_id']}:{r['suffix']}"
+            if seen.get(key) == r.get("computed_at"):
+                continue
+            seen[key] = r.get("computed_at")
+            r["name"] = self.data.display_name(r) if hasattr(self.data, "display_name") \
+                else (r.get("name") or f"Item {r['item_id']}")
+            r["units"], r["profit"] = r.get("flip_units") or 0, r.get("flip_profit") or 0
+            r["max_buy"] = r.get("flip_max_buy") or 0
+            new.append(r)
+        if new:
+            self.prefs["flips_notified"] = dict(list(seen.items())[-500:])
+        return new
+
     def check_alerts(self) -> list[Alert]:
         """New price alerts of the watchlist (once per download)."""
         try:

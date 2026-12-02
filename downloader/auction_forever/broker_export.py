@@ -16,7 +16,7 @@ PriceBrokerForever) never deletes the prices. Each side owns one file.
 
 The data is one table per market ("pve_horde"...: every auction house of a
 server type and faction, markets.py) with, per item, the 2 / 8 / 24 h prices
-at 80 % and a few statistics from item_kpis (docs/price-analysis.md).
+at 80 % and a few statistics from item_kpis (Formulas & methodology (methodology.py)).
 """
 
 from __future__ import annotations
@@ -161,6 +161,40 @@ def _value(short: str, value):
     return value
 
 
+def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
+    """The buy list: what you added (my_shopping) and, when the setting is on,
+    every clear flip (flipping.py) of every market."""
+    from . import flipping
+    out: dict = {}
+    try:
+        if flipping.AUTO_BUY_LIST:
+            for market, item, sfx, max_buy, units, resell in conn.execute(
+                    "SELECT scope, item_id, suffix, flip_max_buy, flip_units, flip_resell"
+                    " FROM item_kpis WHERE region = ? AND flip_ok = 1 AND flip_max_buy > 0",
+                    (region,)):
+                if markets.is_market(market):
+                    out[(market, item, sfx)] = {"market": market, "itemID": item,
+                                                "suffix": sfx, "maxPrice": int(max_buy),
+                                                "units": units, "resell": resell,
+                                                "source": "flip"}
+        for market, item, sfx, max_price, units, resell in conn.execute(
+                "SELECT market, item_id, suffix, max_price, units, resell FROM my_shopping"
+                " WHERE region = ?", (region,)):
+            out[(market, item, sfx)] = {"market": market, "itemID": item, "suffix": sfx,
+                                        "maxPrice": int(max_price), "units": units,
+                                        "resell": resell, "source": "list"}
+    except sqlite3.Error:
+        return []
+    try:
+        names = {i: n for i, n in conn.execute("SELECT item_id, name FROM items")}
+    except sqlite3.Error:
+        names = {}
+    rows = sorted(out.values(), key=lambda r: (r["market"], names.get(r["itemID"]) or ""))
+    for r in rows:
+        r["name"] = names.get(r["itemID"]) or ""
+    return rows
+
+
 def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
             now: float | None = None) -> dict:
     """Everything Data.lua holds, as a dict."""
@@ -194,6 +228,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "suffixes": dict(BONUS_SUFFIXES),
         "fields": [short for short, _ in FIELDS],
         "markets": by_market,
+        "shopping": shopping(conn, region),
     }
 
 
@@ -248,6 +283,15 @@ def to_lua(data: dict) -> str:
                               for s, e in sorted(by_suffix.items()))
             lines.append(f"      [{item_id}] = {{ {inner} }},")
         lines.append("    } },")
+    lines.append("  },")
+    lines.append("  shopping = {")
+    for r in data.get("shopping", []):
+        lines.append(
+            f"    {{ market = {_lua_string(r['market'])}, itemID = {int(r['itemID'])},"
+            f" suffix = {_lua_string(r.get('suffix') or '')},"
+            f" maxPrice = {int(r['maxPrice'])}, units = {_lua_scalar(r.get('units'))},"
+            f" resell = {_lua_scalar(r.get('resell'))}, name = {_lua_string(r.get('name') or '')},"
+            f" source = {_lua_string(r.get('source') or 'list')} }},")
     lines.append("  },")
     lines.append("}")
     return "\n".join(lines) + "\n"

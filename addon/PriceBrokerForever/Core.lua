@@ -3,9 +3,12 @@
 -- Two kinds of data, in two different places, so neither can overwrite the
 -- other:
 --   * PriceBrokerForeverDB (SavedVariables, written by WoW): this addon's own
---     settings, the last price used per item and the log of posted auctions.
+--     settings, the last price used per item, the log of posted auctions
+--     (with their deposit), the log of purchases and each character's
+--     inventory (bags, bank, mail). The app only reads it.
 --   * PriceBrokerForever_AppData (the addon folder PriceBrokerForever_Data,
---     written by the Auction Forever desktop app): recommended prices.
+--     written by the Auction Forever desktop app): recommended prices and
+--     the buy list.
 -- WoW reads both only when you log in or type /reload.
 local addonName, ns = ...
 
@@ -90,6 +93,10 @@ function ns.InitDB()
     db.lastPrices = db.lastPrices or {}
     -- Posted auctions, newest last.
     db.postLog = db.postLog or {}
+    -- Purchases made in the Broker Buy tab, newest last (Buy.lua).
+    db.buyLog = db.buyLog or {}
+    -- What each character holds (Inventory.lua), by "Name-Realm".
+    db.inventory = db.inventory or {}
     ns.db = db
     ns.settings = db.settings
 end
@@ -214,7 +221,7 @@ ns.RegisterEvent("ADDON_LOADED", function(_, loaded)
     if loaded == addonName then
         ns.InitDB()
         ns.Fire("DB_READY")
-        ns.Print(string.format("v%s loaded (settings: sell within %d h, %s prices, market %s). Open the auction house and click the \"Price Broker\" tab; /pbf for help.",
+        ns.Print(string.format("v%s loaded (settings: sell within %d h, %s prices, market %s). Open the auction house and click the \"Price Broker\" or \"Broker Buy\" tab; /pbf for help.",
             ns.VERSION, ns.settings.sellWithin, ns.settings.priceMode, ns.settings.market))
         for _, line in ipairs(ns.Data:LoadReport()) do
             ns.Print(line)

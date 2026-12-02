@@ -1,0 +1,312 @@
+"""Every behaviour setting and threshold of the analyses, in one place.
+
+Each parameter lives as a constant in the module that uses it (sellmodel.py,
+kpis.py, analysis.py, ...). This registry gives each one a name, a group, a
+range and an explanation, keeps the user's values in config.json ("analysis")
+and writes them into those modules with apply(). The Settings page builds its
+analysis tabs from GROUPS / PARAMS, and the Formulas & methodology page shows
+the values in use.
+
+apply() is called when the app starts, after the settings are saved and in
+the download process, so the GUI and the downloads always compute with the
+same values.
+"""
+
+from __future__ import annotations
+
+import importlib
+import logging
+from dataclasses import dataclass, field
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Param:
+    key: str
+    group: str
+    label: str
+    default: float | int | bool
+    kind: str = "float"        # float / int / pct / money / bool / hours / days
+    lo: float = 0
+    hi: float = 1e9
+    help: str = ""
+    # (module, attribute, factor): module.attribute = value * factor (int when
+    # the default is an int). Several targets when two modules share a value.
+    targets: tuple = field(default_factory=tuple)
+
+    def clean(self, value):
+        """The value in range and of the right type (the default when unusable)."""
+        if self.kind == "bool":
+            return bool(value) if isinstance(value, (bool, int)) else self.default
+        try:
+            v = float(value)
+        except (TypeError, ValueError):
+            return self.default
+        if v != v:  # NaN
+            return self.default
+        v = min(max(v, self.lo), self.hi)
+        return int(round(v)) if isinstance(self.default, int) else v
+
+
+GROUPS = (
+    ("sell", "Sell prices",
+     "The sell-time model that gives the prices to sell within 2, 8 and 24 hours."),
+    ("classic", "Market statistics",
+     "The classic statistics of every item: max and min price, sell chance, trends."),
+    ("own", "Calibration and my results",
+     "How the chances are checked against what really sold, and how much your own"
+     " auctions (mailbox results) weigh."),
+    ("flip", "Flipping",
+     "When a cheap listing is a clear chance to buy and post again, and how much to buy."),
+    ("advice", "My auctions and alerts",
+     "The advice on your listed auctions, the data age warning and the notices."),
+    ("patterns", "Patterns and events",
+     "Hour and weekday patterns, undercuts and the gold per hour comparison."),
+)
+GROUP_NAMES = {k: name for k, name, _ in GROUPS}
+
+S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
+                       "auction_forever.analysis", "auction_forever.myauctions",
+                       "auction_forever.flipping", "auction_forever.ownresults",
+                       "auction_forever.alerts")
+
+PARAMS: tuple[Param, ...] = (
+    # -- sell prices (sellmodel.py) ------------------------------------------------
+    Param("sell_target", "sell", "Chance to sell aimed at", 0.80, "pct", 0.5, 0.99,
+          "The 2 / 8 / 24 h prices are the highest prices that sell in time with at least"
+          " this chance (after calibration).", ((S, "TARGET", 1),)),
+    Param("engine_days", "sell", "History used by the model", 28, "days", 7, 28,
+          "Days of hourly demand and new listings the sell-time model looks at.",
+          ((S, "ENGINE_DAYS", 1),)),
+    Param("half_life_days", "sell", "Weight halves every", 7.0, "days", 1, 28,
+          "Older windows weigh less: the weight of a window halves every this many days.",
+          ((S, "HALF_LIFE_H", 24),)),
+    Param("min_windows", "sell", "Windows needed", 20, "int", 5, 200,
+          "Past windows at the same hour of the day needed; with fewer, windows of every"
+          " hour are used and the confidence is C.", ((S, "MIN_WINDOWS", 1),)),
+    Param("hour_spread", "sell", "Same hour of the day +-", 1, "hours", 0, 6,
+          "Past windows start within this many hours of the current hour of the day.",
+          ((S, "HOUR_SPREAD", 1),)),
+    Param("min_coverage", "sell", "Scans needed in a window", 0.8, "pct", 0.3, 1.0,
+          "Share of the hours of a window that must have a scan for it to count.",
+          ((S, "MIN_COVERAGE", 1),)),
+    Param("k_shrink", "sell", "Pull toward the region (K)", 20.0, "float", 0, 500,
+          "Thin markets lean on the whole region: weight n / (n + K) on their own data.",
+          ((S, "K_SHRINK", 1),)),
+    Param("cut_faction", "sell", "Auction house cut (faction)", 0.05, "pct", 0, 0.5,
+          "Cut taken from a sale in the Alliance and Horde auction houses.",
+          ((S, "CUT_FACTION", 1),)),
+    Param("cut_neutral", "sell", "Auction house cut (neutral)", 0.15, "pct", 0, 0.5,
+          "Cut taken from a sale in the neutral (Blackwater) auction house.",
+          ((S, "CUT_NEUTRAL", 1),)),
+    Param("min_engine_units", "sell", "Sales needed to run the model", 5, "int", 1, 500,
+          "Genuine units sold in 14 days needed before the 2 / 8 / 24 h prices are given.",
+          ((A, "MIN_ENGINE_UNITS", 1),)),
+    Param("interval_z", "sell", "Price interval width (z)", 1.28, "float", 0.5, 3.0,
+          "Width of the interval shown around a price: 1.28 = 80 % interval, 1.96 = 95 %.",
+          ((S, "INTERVAL_Z", 1),)),
+    Param("ev_per_hour", "sell", "Also give the most gold per hour", True, "bool",
+          help="Besides the 80 % prices, find the price and listing time that give the most"
+               " gold per hour counting a re-post when it does not sell.",
+          targets=((S, "EV_PER_HOUR", 1),)),
+    # -- classic statistics (kpis.py) -----------------------------------------------
+    Param("window_days", "classic", "Statistics window", 14, "days", 3, 30,
+          "Days of ended auctions the market statistics use.", ((K, "WINDOW_DAYS", 1),)),
+    Param("target_str", "classic", "Max price: sell chance", 0.50, "pct", 0.1, 0.95,
+          "The price curve gives the highest price that still sells with this chance.",
+          ((K, "TARGET_STR", 1),)),
+    Param("k_queue", "classic", "Max price: share of demand", 0.6, "pct", 0.1, 2.0,
+          "Units cheaper than you that 8 h of demand can still buy (queue limit).",
+          ((K, "K_QUEUE", 1),)),
+    Param("prior_k", "classic", "Price curve prior (units)", 5, "int", 0, 100,
+          "Strength of the prior of the price curve, in units.", ((K, "PRIOR_K", 1),)),
+    Param("outlier_factor", "classic", "Ignore listings above x P50", 3.0, "float", 1.5, 20,
+          "Listings dearer than this many times the median sale never compete.",
+          ((K, "OUTLIER_FACTOR", 1),)),
+    Param("trend_alert", "classic", "Trend arrow beyond", 0.15, "pct", 0.01, 1.0,
+          "3-day median against the 14-day median: an arrow beyond this change.",
+          ((K, "TREND_ALERT", 1),)),
+    Param("undercut", "classic", "Cancellation: cheaper listing", 0.95, "pct", 0.5, 1.0,
+          "An auction that vanished while a listing this much cheaper stayed was cancelled,"
+          " not sold.", ((K, "UNDERCUT", 1),)),
+    Param("smooth_hours", "classic", "Smoothed sales: prior weight", 72.0, "hours", 0, 2000,
+          "Sales per hour of rare items are pulled toward the rate of their item class with"
+          " the weight of this many hours of data (Gamma-Poisson).",
+          ((A, "SMOOTH_HOURS", 1),)),
+    Param("bait_share", "classic", "Usual price: units to buy", 0.10, "pct", 0.0, 1.0,
+          "\"Now vs usual\" and the buy price use the average price of the cheapest units"
+          " up to this share of a day of sales (at least 1 unit), so one cheap bait unit"
+          " does not look like a deal. 0 = the single lowest price.",
+          ((K, "BAIT_SHARE", 1),)),
+    # -- calibration and own results ---------------------------------------------------
+    Param("isotonic", "own", "Recalibrate the chances", True, "bool",
+          help="Correct the chances of the model with what really sold (isotonic"
+               " regression per auction house and listing time).",
+          targets=((A, "USE_ISOTONIC", 1),)),
+    Param("isotonic_min_cases", "own", "Cases needed to recalibrate", 60, "int", 10, 5000,
+          "Checked auctions needed before the correction is used.",
+          ((A, "ISOTONIC_MIN_CASES", 1),)),
+    Param("calibration_cases", "own", "Auctions checked per day", 300, "int", 50, 5000,
+          "Past auctions replayed once a day per auction house to check the chances.",
+          ((A, "CALIBRATION_CASES", 1),)),
+    Param("calibration_hours", "own", "Check every", 20, "hours", 1, 168,
+          "Hours between two checks of the chances of an auction house.",
+          ((A, "CALIBRATION_HOURS", 1),)),
+    Param("own_weight", "own", "Weight of my results", 5.0, "float", 0, 50,
+          "One of your own auctions (its mailbox result) counts as this many auctions seen"
+          " through the API when the chances are corrected.", ((O, "OWN_WEIGHT", 1),)),
+    Param("own_sigma_market", "own", "My results: auction house spread", 1.0, "float", 0.05,
+          5, "How far your results may move the chances of a whole auction house (log-odds,"
+          " the prior's standard deviation). Smaller = more data needed.",
+          ((O, "SIGMA_MARKET", 1),)),
+    Param("own_sigma_item", "own", "My results: item spread", 0.7, "float", 0.05, 5,
+          "How far your results of one item may move its chances beyond the auction house"
+          " correction (log-odds).", ((O, "SIGMA_ITEM", 1),)),
+    Param("own_days", "own", "My results: history", 60, "days", 7, 365,
+          "Days of your mailbox results used.", ((O, "OWN_DAYS", 1),)),
+    Param("own_half_life", "own", "My results: weight halves every", 21.0, "days", 1, 365,
+          "Older results of yours weigh less.", ((O, "OWN_HALF_LIFE_D", 1),)),
+    Param("own_match_hours", "own", "Post and mail: time slack", 2.0, "hours", 0, 12,
+          "A posted auction and its mail belong together when the mail arrives at most the"
+          " listing time plus this many hours after posting.", ((O, "MATCH_SLACK_H", 1),)),
+    # -- flipping ----------------------------------------------------------------------
+    Param("flip_z", "flip", "Cheaper than fair value by (z)", 2.0, "float", 0.5, 6,
+          "A buy is a deal when its price is this many standard deviations below the fair"
+          " value (z <= -this).", ((F, "Z_MIN", 1),)),
+    Param("flip_min_roi", "flip", "Minimum return", 0.10, "pct", 0, 5,
+          "Expected net profit / money spent needed.", ((F, "MIN_ROI", 1),)),
+    Param("flip_min_profit", "flip", "Minimum profit", 10000, "money", 0, 1e10,
+          "Expected net profit a flip must make.",
+          ((F, "MIN_PROFIT", 1),)),
+    Param("flip_max_half_life", "flip", "Price must come back within", 48.0, "hours", 1, 720,
+          "Half-life of a price gap (how fast prices return to fair value) allowed.",
+          ((F, "MAX_HALF_LIFE_H", 1),)),
+    Param("flip_horizon", "flip", "Sell again within", 24, "hours", 2, 48,
+          "Listing time used to post the bought units again (2, 8 or 24 h).",
+          ((F, "HORIZON", 1),)),
+    Param("flip_demand_share", "flip", "Buy at most (share of a day)", 0.30, "pct", 0.01, 3,
+          "Never buy more than this share of the units sold in a usual day (P50 of 24 h"
+          " demand): more would sink your own price.", ((F, "DEMAND_SHARE", 1),)),
+    Param("flip_capital", "flip", "Capital for flipping", 0, "money", 0, 1e12,
+          "Gold you are ready to keep in flips (0 = no limit).",
+          ((F, "CAPITAL", 1),)),
+    Param("flip_kelly", "flip", "Kelly fraction", 0.25, "pct", 0.05, 1,
+          "Share of the Kelly size to use (0.25 = a quarter): bets a share of the capital"
+          " that grows with the edge and shrinks with the risk.", ((F, "KELLY_FRACTION", 1),)),
+    Param("flip_item_share", "flip", "At most per item (share of capital)", 0.25, "pct", 0.01,
+          1, "Never put more than this share of the capital in one item.",
+          ((F, "MAX_ITEM_SHARE", 1),)),
+    Param("flip_cvar_q", "flip", "Bad case = worst", 0.10, "pct", 0.01, 0.5,
+          "The risk column is the average result of this share of the worst cases.",
+          ((F, "CVAR_Q", 1),)),
+    Param("flip_concentration", "flip", "Wall: one seller owns more than", 0.50, "pct", 0.1, 1,
+          "Penalise items where one seller holds more of the units listed: they reset"
+          " the price.", ((F, "CONCENTRATION", 1),)),
+    Param("flip_fair_days", "flip", "Fair value history", 30, "days", 7, 90,
+          "Days of prices the fair value (Kalman filter) is computed from.",
+          ((F, "FAIR_DAYS", 1),)),
+    Param("flip_unsold_value", "flip", "Unsold units are worth", 0.85, "pct", 0.1, 1.0,
+          "In a bad case the units left are valued at this share of the min price (P25)"
+          " after the cut.", ((F, "UNSOLD_VALUE", 1),)),
+    Param("flip_auto_buy_list", "flip", "Send every clear flip to the Buy tab", True, "bool",
+          help="Besides the items you add yourself, the Buy tab of Price Broker Forever gets"
+               " every clear flip with its most to pay and how many.",
+          targets=((F, "AUTO_BUY_LIST", 1),)),
+    Param("vendor_min_profit", "flip", "Vendor flips: minimum profit", 100, "money", 0, 1e9,
+          "Buying below what a vendor pays: profit per unit needed.",
+          ((F, "VENDOR_MIN_PROFIT", 1),)),
+    Param("spread_min_roi", "flip", "Between auction houses: minimum return", 0.15, "pct", 0,
+          5, "Price gap between two auction houses (after the cut) needed.",
+          ((F, "SPREAD_MIN_ROI", 1),)),
+    # -- my auctions and alerts ----------------------------------------------------------
+    Param("cheap_factor", "advice", "Priced low below", 0.85, "pct", 0.3, 1.0,
+          "An auction priced under this share of the 24 h price is flagged as too cheap.",
+          ((M, "CHEAP_FACTOR", 1),)),
+    Param("ending_hours", "advice", "Let it run when it ends within", 2.0, "hours", 0, 24,
+          "Auctions that end this soon are not worth cancelling (the deposit is lost).",
+          ((M, "ENDING_HOURS", 1),)),
+    Param("stale_minutes", "advice", "Data is old after", 90, "int", 15, 1440,
+          "Minutes after which the prices are shown as based on old data.",
+          ((P, "STALE_MINUTES", 1),)),
+    Param("notify_flips", "advice", "Notify good flips", True, "bool",
+          help="A Windows notice after a download when a flip with at least the profit"
+               " below appears.", targets=((P, "NOTIFY_FLIPS", 1),)),
+    Param("notify_min_profit", "advice", "Notify flips from", 50000, "money", 0, 1e12,
+          "Expected net profit of a flip needed for a notice.",
+          ((P, "NOTIFY_MIN_PROFIT", 1),)),
+    # -- patterns ---------------------------------------------------------------------
+    Param("price_effect", "patterns", "Hour/weekday price effect shown from", 0.03, "pct",
+          0.005, 0.5, "Smallest price effect of an hour or weekday worth showing.",
+          ((S, "PRICE_EFFECT", 1),)),
+    Param("demand_effect", "patterns", "Hour demand effect shown from", 0.15, "pct", 0.01, 2,
+          "Smallest demand effect of an hour worth showing.", ((S, "DEMAND_EFFECT", 1),)),
+    Param("min_days_hours", "patterns", "Days for hour patterns", 14, "days", 3, 90,
+          "History needed before hour patterns are shown.", ((S, "MIN_DAYS_HOURS", 1),)),
+    Param("min_days_weekdays", "patterns", "Days for weekday patterns", 28, "days", 7, 180,
+          "History needed before weekday patterns are shown.",
+          ((S, "MIN_DAYS_WEEKDAYS", 1),)),
+    Param("exclude_events", "patterns", "Leave event days out of usual prices", True, "bool",
+          help="Days marked as events (Maintenance > Events) and the next 2 days are left"
+               " out of the usual price and the fair value.",
+          targets=((F, "EXCLUDE_EVENTS", 1),)),
+)
+BY_KEY = {p.key: p for p in PARAMS}
+
+_current: dict = {}
+
+
+def defaults() -> dict:
+    return {p.key: p.default for p in PARAMS}
+
+
+def clean(values: dict | None) -> dict:
+    """Every parameter with a usable value (defaults for missing ones)."""
+    values = values or {}
+    return {p.key: p.clean(values.get(p.key, p.default)) for p in PARAMS}
+
+
+def apply(values: dict | None) -> dict:
+    """Writes the values into the modules that use them. Returns them cleaned."""
+    vals = clean(values)
+    for p in PARAMS:
+        for module, attr, factor in p.targets:
+            try:
+                mod = importlib.import_module(module)
+            except ImportError:  # pragma: no cover - every module ships with the app
+                log.warning("Setting %s: module %s missing", p.key, module)
+                continue
+            v = vals[p.key]
+            if p.kind != "bool" and factor != 1:
+                v = v * factor
+            if isinstance(getattr(mod, attr, None), int) and not isinstance(v, bool):
+                v = int(round(v))
+            setattr(mod, attr, v)
+    _current.clear()
+    _current.update(vals)
+    return vals
+
+
+def current() -> dict:
+    """The values in use now (defaults until apply() runs)."""
+    return dict(_current) if _current else defaults()
+
+
+def value(key: str):
+    return current()[key]
+
+
+def show(p: Param, v) -> str:
+    """A value as the Settings and Methodology pages write it."""
+    if p.kind == "bool":
+        return "on" if v else "off"
+    if p.kind == "pct":
+        return f"{v * 100:g} %"
+    if p.kind == "money":
+        from .fmt import format_money
+        return format_money(int(v)) if v else "0 (none)"
+    if p.kind == "hours":
+        return f"{v:g} h"
+    if p.kind == "days":
+        return f"{v:g} days"
+    return f"{v:g}"

@@ -95,6 +95,18 @@ function Data:LoadReport()
     lines[#lines + 1] = string.format("Realm %s: %s server (%s); %d realm(s) known. Home market: %s.",
         realm, self.SERVER_TYPE_NAMES[serverType] or serverType, source[how] or how, realms,
         self.MarketName(app.homeMarket or "?"))
+    local toBuy = ns.Buy and #ns.Buy.List(self:CurrentMarket()) or 0
+    local allToBuy = type(app.shopping) == "table" and #app.shopping or 0
+    local bought, spent = 0, 0
+    if ns.Buy then
+        bought, spent = ns.Buy.Summary()
+    end
+    local chars, held = 0, 0
+    if ns.Inventory then
+        chars, held = ns.Inventory.Summary()
+    end
+    lines[#lines + 1] = string.format("Buy list: %d here (%d in every market). Purchases logged: %d (%s). Inventory saved for %d character(s), %d items.",
+        toBuy, allToBuy, bought, ns.MoneyText(spent), chars, held)
     if time() - (app.generatedAt or 0) > 86400 then
         lines[#lines + 1] = "|cffff8040The prices are more than a day old: run the app, then /reload.|r"
     end
