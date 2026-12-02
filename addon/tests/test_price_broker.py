@@ -184,6 +184,20 @@ class DataTest(BrokerTestCase):
         self.assertIn("50 %", reason)
         price, _ = self.suggest(e, "{ { unitPrice = 1100, quantity = 5 } }", maxRaisePercent=0)
         self.assertEqual(price, 1000)
+        price, _ = self.suggest(e, "{ { unitPrice = 1100, quantity = 5 } }",
+                                neverBelowCheapest=False)
+        self.assertEqual(price, 1000)
+
+    def test_suggest_never_below_cheapest_in_app_mode(self):
+        # The reported case: app 8 h price 5g99s99c (its download still saw a
+        # 6g auction), cheapest auction on sale now 7g.
+        e = "{ p8 = 59999, p24 = 69999, floor = 59997 }"
+        now = "{ { unitPrice = 70000, quantity = 1 }, { unitPrice = 78800, quantity = 1 } }"
+        price, reason = self.suggest(e, now, priceMode="app")
+        self.assertEqual(price, 69999)
+        self.assertIn("never below the cheapest", reason)
+        price, _ = self.suggest(e, now, priceMode="app", neverBelowCheapest=False)
+        self.assertEqual(price, 59999)
 
     def test_suggest_respects_floor(self):
         e = "{ p8 = 1000, floor = 800 }"
@@ -451,7 +465,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 2 here (3 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.3.0")
+        self.assertEqual(meta["Version"], "1.3.1")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
