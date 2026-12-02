@@ -379,6 +379,12 @@ class MarketData(DashboardData):
         finally:
             conn.close()
 
+    def broker_status(self) -> str:
+        """One sentence on the Price Broker Forever file (ownresults.status_text)."""
+        from . import ownresults
+        rows = self._query("SELECT value FROM meta WHERE key = ?", (ownresults.STATUS_KEY,))
+        return ownresults.status_text(rows[0]["value"] if rows else None)
+
     def shopping(self) -> list[dict]:
         return self._query(
             "SELECT s.market, s.item_id, s.suffix, i.name AS name, w.name AS wowhead_name,"

@@ -184,6 +184,13 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     watch = {"busy": False, "next": 0.0, "problem": "", "files": True, "step": "",
              "pending": False}
 
+    def broker_imported() -> None:
+        """New holdings, posts or purchases: Portfolio and Today read them again."""
+        shared.mark_dirty("portfolio", "home")
+        if window is not None and window.current_page() in (window.pages.get("portfolio"),
+                                                             window.pages.get("home")):
+            window.refresh_current()
+
     def check_ingame(manual: bool = False, after_download: bool = False) -> None:
         folder = state["cfg"].wow_addons_path
         saved = state["cfg"].wow_savedvariables_path
@@ -227,7 +234,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 except Exception as exc:  # never stop the in-game check for it
                     line = f"Price Broker file could not be read: {exc}"
                 if line:
-                    shared.post(lambda: shared.add_log(f"{time.strftime('%H:%M:%S')}  {line}"))
+                    shared.post(lambda: (shared.add_log(f"{time.strftime('%H:%M:%S')}  {line}"),
+                                         broker_imported()))
                 return result
             finally:
                 scheduler.run_lock.release()

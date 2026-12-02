@@ -157,16 +157,20 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
     return new, len(inv_rows)
 
 
+STATUS_KEY = "broker_file_status"
+
+
 def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
     """Reads every PriceBrokerForever.lua that changed (by modification time)
-    and imports it. Returns a line for the log ("" when nothing changed)."""
+    and imports it. Returns a line for the log ("" when nothing changed).
+    What it found is kept in meta (STATUS_KEY) for the Portfolio page."""
     from .history import HistoryDB
 
     files = broker_files(addons_path, saved_path)
-    if not files:
-        return ""
     db = HistoryDB(db_path)
     try:
+        status = _load_status(db.get_meta(STATUS_KEY))
+        status.update(checked_at=int(time.time()), files=[str(f) for f in files])
         posts = inv = 0
         read = 0
         for f in files:
@@ -179,21 +183,65 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                 log.info("Could not read %s: %s", f, exc)
                 continue
             try:
-                p, i = import_broker(db.conn, read_broker(data), region)
+                raw = read_broker(data)
+                p, i = import_broker(db.conn, raw, region)
             except Exception as exc:  # a bad file must not stop the app
                 log.warning("Could not import %s: %s", f, exc)
+                status["error"] = f"{f.name}: {exc}"
                 continue
             posts += p
             inv += i
             read += 1
+            status.update(imported_at=int(time.time()), file=str(f), error="",
+                          posts=len(_list(raw.get("postLog"))),
+                          buys=len(_list(raw.get("buyLog"))),
+                          characters=len(raw.get("inventory") or {})
+                          if isinstance(raw.get("inventory"), dict) else 0,
+                          has_inventory=isinstance(raw.get("inventory"), dict))
             db.set_meta(f"broker_file_mtime:{f}", mtime)
             db.conn.commit()
+        db.set_meta(STATUS_KEY, json.dumps(status))
         if not read:
             return ""
         return (f"Price Broker file: {posts} new post(s) of yours, {inv} item(s) in your"
                 " bags, bank and mail.")
     finally:
         db.close()
+
+
+def _load_status(text: str | None) -> dict:
+    try:
+        value = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def status_text(text: str | None, now: float | None = None) -> str:
+    """What the app knows about the Price Broker Forever file, in one sentence
+    (shown on the Portfolio page)."""
+    from .fmt import duration
+    st = _load_status(text)
+    now = now or time.time()
+    if not st:
+        return ("The Price Broker Forever file has not been looked for yet: set the AddOns folder"
+                " in Settings, Files and addons (it is checked every 5 minutes).")
+    if not st.get("files"):
+        return ("No PriceBrokerForever.lua found in WoW's SavedVariables yet. Install Price"
+                " Broker Forever (Settings, Files and addons), log in and type /reload: WoW"
+                " writes the file then.")
+    if st.get("error"):
+        return f"The Price Broker Forever file could not be read: {st['error']}"
+    if not st.get("imported_at"):
+        return "Price Broker Forever file found; it is read at the next check (every 5 minutes)."
+    parts = [f"Price Broker Forever file read {duration(now - st['imported_at'])} ago:"
+             f" {st.get('posts', 0)} posts, {st.get('buys', 0)} purchases"]
+    if st.get("has_inventory"):
+        parts.append(f"inventory of {st.get('characters', 0)} character(s)")
+    else:
+        parts.append("no inventory yet (needs Price Broker Forever 1.1.1 or newer, then"
+                     " /reload)")
+    return ", ".join(parts) + ". WoW writes the file only on /reload or logout."
 
 
 # ---------------------------------------------------------------- cases

@@ -42,3 +42,30 @@ def test_import_posts_buys_and_inventory(tmp_path):
     # importing the same file again adds nothing
     assert ownresults.import_broker(db.conn, data, "eu")[0] == 0
     assert db.conn.execute("SELECT COUNT(*) FROM my_buys").fetchone()[0] == 1
+
+
+def test_check_records_status_for_the_portfolio(tmp_path):
+    db_path = tmp_path / "history.db"
+    HistoryDB(db_path).close()
+    addons = tmp_path / "Interface" / "AddOns"
+    addons.mkdir(parents=True)
+    saved = tmp_path / "WTF" / "Account" / "ACC" / "SavedVariables"
+    saved.mkdir(parents=True)
+
+    def status():
+        db = HistoryDB(db_path)
+        try:
+            return ownresults.status_text(db.get_meta(ownresults.STATUS_KEY), now=2e9)
+        finally:
+            db.close()
+
+    assert "not been looked for" in ownresults.status_text(None)
+    assert ownresults.check(str(addons), "", db_path, "eu") == ""
+    assert "No PriceBrokerForever.lua found" in status()
+    (saved / "PriceBrokerForever.lua").write_bytes(SAVED)
+    assert "Price Broker file" in ownresults.check(str(addons), "", db_path, "eu")
+    text = status()
+    assert "inventory of 1 character(s)" in text and "/reload" in text
+    (saved / "PriceBrokerForever.lua").write_bytes(b"PriceBrokerForeverDB = { postLog = {} }")
+    ownresults.check(str(addons), "", db_path, "eu")
+    assert "no inventory yet" in status()

@@ -91,7 +91,9 @@ items it shows the listings, to be bought in the game's Buy tab. Every
 purchase is logged for the app.
 
 Chat commands: `/pbf` shows whether the app's prices are loaded and how old
-they are; `/pbf reset` puts the settings back to their defaults.
+they are; `/pbf inventory` reads your bags now and says how many items it
+found for the app (the same line is printed a few seconds after login);
+`/pbf reset` puts the settings back to their defaults.
 
 ## Where the data is
 
@@ -99,7 +101,7 @@ There are two separate files, so neither side can overwrite the other:
 
 | | Written by | Holds |
 | --- | --- | --- |
-| `WTF\Account\<ACCOUNT>\SavedVariables\PriceBrokerForever.lua` (`PriceBrokerForeverDB`) | WoW, for this addon | the settings above, the last price per item, the log of your last 500 posts (time, item, quantity, price, duration, deposit, market, suggested price), the log of your last 500 purchases in Broker Buy (`buyLog`) and what each character holds (`inventory`, by "Name-Realm": bags at every bag change and logout, the bank while it is open, the mailbox while it is open; soulbound items left out) |
+| `WTF\Account\<ACCOUNT>\SavedVariables\PriceBrokerForever.lua` (`PriceBrokerForeverDB`) | WoW, for this addon | the settings above, the last price per item, the log of your last 500 posts (time, item, quantity, price, duration, deposit, market, suggested price), the log of your last 500 purchases in Broker Buy (`buyLog`) and what each character holds (`inventory`, by "Name-Realm": bags at every bag change and logout, the bank while it is open, the mailbox while it is open; soulbound items left out; a reading with no item at all, as while logging out, is ignored so the last one is kept) |
 | `Interface\AddOns\PriceBrokerForever_Data\Data.lua` (`PriceBrokerForever_AppData`) | the desktop app | the recommended prices, per market, and the buy list |
 
 WoW addons cannot read files while the game runs; WoW loads both files when
