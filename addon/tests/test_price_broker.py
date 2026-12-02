@@ -413,7 +413,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 2 here (3 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.1.0")
+        self.assertEqual(meta["Version"], "1.1.1")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
@@ -468,6 +468,19 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.lua.execute('Mock.FireEvent("PLAYER_LOGOUT")')
         inv = self.lua.globals().PriceBrokerForeverDB.inventory["Tester-Testrealm"]
         self.assertIn(("bank", 2592), {(it.location, it.itemID) for it in inv["items"].values()})
+
+    def test_unreadable_bags_keep_the_last_reading(self):
+        self.mock.RunTimers()   # the login reading, with its chat line
+        printed = "\n".join(self.mock.printed.values())
+        self.assertIn("Inventory: 1 item(s) that can be sold in your bags (20 units", printed)
+        self.lua.execute("Mock.bags = {}")   # logging out: nothing can be read
+        self.lua.execute('Mock.FireEvent("PLAYER_LOGOUT")')
+        inv = self.lua.globals().PriceBrokerForeverDB.inventory["Tester-Testrealm"]
+        self.assertEqual([(it.location, it.itemID, it.count) for it in inv["items"].values()],
+                         [("bags", 2589, 20)])
+        self.lua.globals().SlashCmdList.PRICEBROKERFOREVER("inventory")
+        printed = "\n".join(self.mock.printed.values())
+        self.assertIn("the bags could not be read now", printed)
 
 
 if __name__ == "__main__":

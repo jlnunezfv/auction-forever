@@ -38,21 +38,29 @@ local function Add(part, itemID, suffix, name, count)
 end
 
 -- Reads the given bags into a part: { key = { itemID, suffix, name, count } }.
+-- Also returns what was seen: { slots, items (any item, bound or not), bound }.
 function Inventory.ReadBags(bags)
-    local part = {}
+    local part, seen = {}, { slots = 0, items = 0, bound = 0 }
     if not (C_Container and C_Container.GetContainerItemInfo) then
-        return part
+        return part, seen
     end
     for _, bag in ipairs(bags) do
-        for slot = 1, NumSlots(bag) do
+        local slots = NumSlots(bag)
+        seen.slots = seen.slots + slots
+        for slot = 1, slots do
             local info = C_Container.GetContainerItemInfo(bag, slot)
-            if info and info.itemID and not info.isBound then
-                Add(part, info.itemID, ns.Data:SuffixOf(info.hyperlink) or "",
-                    info.itemName, info.stackCount or 1)
+            if info and info.itemID then
+                seen.items = seen.items + 1
+                if info.isBound then
+                    seen.bound = seen.bound + 1
+                else
+                    Add(part, info.itemID, ns.Data:SuffixOf(info.hyperlink) or "",
+                        info.itemName, info.stackCount or 1)
+                end
             end
         end
     end
-    return part
+    return part, seen
 end
 
 local function BagIDs()
@@ -135,12 +143,40 @@ function Inventory:Save(location, part)
     e.items = items
 end
 
+-- A reading with no item at all (not even a bound one) means the bags or the
+-- bank cannot be read now (loading screen, logging out): the last reading is
+-- kept. Returns the reading.
 function Inventory:SaveBags()
-    self:Save("bags", Inventory.ReadBags(BagIDs()))
+    local part, seen = Inventory.ReadBags(BagIDs())
+    if seen.items > 0 then
+        self:Save("bags", part)
+    end
+    return part, seen
 end
 
 function Inventory:SaveBank()
-    self:Save("bank", Inventory.ReadBags(BankIDs()))
+    local part, seen = Inventory.ReadBags(BankIDs())
+    if seen.items > 0 then
+        self:Save("bank", part)
+    end
+    return part, seen
+end
+
+-- One chat line on what the bags hold now (on login and with /pbf inventory).
+function Inventory:Report()
+    local part, seen = self:SaveBags()
+    local stacks, units = 0, 0
+    for _, e in pairs(part) do
+        stacks = stacks + 1
+        units = units + e.count
+    end
+    if seen.items == 0 then
+        return string.format("Inventory: the bags could not be read now (%d slots, no item)."
+            .. " The last reading is kept; /pbf inventory tries again.", seen.slots)
+    end
+    return string.format("Inventory: %d item(s) that can be sold in your bags (%d units; %d of"
+        .. " %d slots used, %d soulbound). Saved for the app on /reload or logout.",
+        stacks, units, seen.items, seen.slots, seen.bound)
 end
 
 function Inventory:SaveMail()
@@ -162,7 +198,7 @@ end
 local bankOpen, bagsPending = false, false
 
 ns.On("DB_READY", function()
-    C_Timer.After(5, function() Inventory:SaveBags() end)
+    C_Timer.After(5, function() ns.Print(Inventory:Report()) end)
 end)
 
 ns.RegisterEvent("BAG_UPDATE_DELAYED", function()
@@ -179,6 +215,7 @@ ns.RegisterEvent("BAG_UPDATE_DELAYED", function()
     end)
 end)
 
+-- Read again on logout (and /reload); an empty reading is ignored (SaveBags).
 ns.RegisterEvent("PLAYER_LOGOUT", function()
     Inventory:SaveBags()
 end)

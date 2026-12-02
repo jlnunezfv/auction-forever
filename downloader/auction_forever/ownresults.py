@@ -239,7 +239,7 @@ def status_text(text: str | None, now: float | None = None) -> str:
     if st.get("has_inventory"):
         parts.append(f"inventory of {st.get('characters', 0)} character(s)")
     else:
-        parts.append("no inventory yet (needs Price Broker Forever 1.1.0 or newer, then"
+        parts.append("no inventory yet (needs Price Broker Forever 1.1.1 or newer, then"
                      " /reload)")
     return ", ".join(parts) + ". WoW writes the file only on /reload or logout."
 

@@ -254,12 +254,14 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
             ns.Print(line)
         end
         ns.Print("Open the auction house and click the \"Price Broker\" tab. /pbf reset puts the settings back to their defaults.")
+    elseif text == "inventory" or text == "inv" then
+        ns.Print(ns.Inventory:Report())
     elseif text == "reset" then
         ns.db.settings = {}
         ns.InitDB()
         ns.Fire("SETTINGS_CHANGED")
         ns.Print("Settings reset.")
     else
-        ns.Print("Commands: /pbf (status), /pbf reset")
+        ns.Print("Commands: /pbf (status), /pbf inventory (read your bags now), /pbf reset")
     end
 end

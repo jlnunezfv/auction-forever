@@ -164,7 +164,7 @@ or 365 days.
 A line under the period says what the app last found in the Price Broker
 Forever file (when it was read, how many posts and purchases, and how many
 characters have an inventory). The page stays empty until Price Broker Forever
-1.1.0 or newer is installed and WoW has written its file: type `/reload` or log
+1.1.1 or newer is installed and WoW has written its file: type `/reload` or log
 out, and the app reads it at the next check (every 5 minutes, or **Check
 now** on the In-game page). Sales need the mailbox results of the scanner
 addon. Tabs:
