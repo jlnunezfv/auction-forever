@@ -185,6 +185,8 @@ def test_analyze(tmp_path):
     assert bolt["disenchant"] is None                 # trade goods
     assert bolt["profit"] == pytest.approx(474.2 - 200)
     assert bolt["known"] and bolt["known_by"] == "Tester"
+    assert bolt["known_tip"] == "Known by:\n  Tester (Firemaw), Tailoring 50/75"
+    assert crafting.characters(list(rows.values())) == ["Tester-Firemaw"]
     vest = rows[2385]
     # Bolt from the book (400), thread from the vendor (10 < 30)
     assert vest["cost"] == 410
@@ -193,7 +195,8 @@ def test_analyze(tmp_path):
     # disenchanting: 1.2 Strange Dust x 250 x 0.95 (the essence has no price)
     assert vest["disenchant"] == pytest.approx(1.2 * 250 * 0.95)
     assert vest["best_use"] == "auction house"
-    assert not vest["known"]
+    assert not vest["known"] and vest["known_chars"] == []
+    assert vest["known_tip"].startswith("None of your characters")
 
 
 def test_settings_change_the_analysis(tmp_path):
