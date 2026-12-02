@@ -33,6 +33,9 @@ from .background import Cancelled
 
 log = logging.getLogger(__name__)
 
+# -- settings (tuning.py, group "work") ----------------------------------------
+RECALIBRATE_ON_OWN_RESULTS = True  # new results of your own auctions start a run
+
 
 @dataclass
 class StatsResult:
@@ -42,6 +45,7 @@ class StatsResult:
     rows: int = 0               # statistics rows published
     seconds: float = 0.0
     more_pending: bool = False  # a download saved more meanwhile: run again
+    own_results: int = 0        # new results of your own auctions calibrated with
     broker: str = ""            # what the Price Broker export said
 
     def text(self) -> str:
@@ -49,6 +53,8 @@ class StatsResult:
             return "Statistics: nothing new to compute."
         text = (f"Statistics updated in {self.seconds:.0f} s: {self.rows:,} market rows"
                 f" from {self.hours:,} new hour(s) of scans")
+        if self.own_results:
+            text += f", recalibrated with {self.own_results:,} new result(s) of your auctions"
         if self.more_pending:
             text += "; newer downloads are waiting, computing again"
         return text + "."
@@ -59,7 +65,7 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
     """The job (see the module text). progress(text, done, total) reports
     each step; cancelled() true stops it at the next step (Cancelled)."""
     from . import broker_export, kpis, sandbox, tuning
-    from .history import HistoryDB, consume_stats_pending
+    from .history import OWN_RESULTS_KEY, HistoryDB, consume_stats_pending, own_results_new
 
     tuning.apply(analysis if analysis is not None else
                  (getattr(cfg, "analysis", None) if cfg is not None else None))
@@ -77,8 +83,11 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
     try:
         pending = db.stats_pending()
         markets_changed = bool(db.get_meta("markets_changed"))
-        if pending is None and not markets_changed and not force and not db.needs_kpis():
+        own = own_results_new(db.conn)
+        if pending is None and not markets_changed and not force and not db.needs_kpis() \
+                and not (own and RECALIBRATE_ON_OWN_RESULTS):
             return result
+        result.own_results = own
         pending = pending or {"gen": 0, "hours": {}}
         result.ran = True
         regions = sorted(pending["hours"]) or [r[0] for r in db.conn.execute(
@@ -113,6 +122,7 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
         with sandbox.open_sandbox(db_path, data_dir / "work") as box:
             result.rows = kpis.compute_kpis(
                 box, region, prepare=False, cancelled=cancelled,
+                cache_dir=data_dir / "work" / "house-cache",
                 progress=lambda d, t, x=None: step(d, t, x))
             check()
             progress("publishing the new statistics")
@@ -120,6 +130,9 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
 
             def finish(conn) -> None:
                 left["pending"] = consume_stats_pending(conn, pending)
+                # calibrated with them; results imported meanwhile stay waiting
+                conn.execute("DELETE FROM meta WHERE key=? AND value=?", (OWN_RESULTS_KEY,
+                                                                          str(own)))
                 conn.execute("INSERT OR REPLACE INTO meta VALUES ('kpis_v2_computed_at', ?)",
                              (str(int(datetime.now().timestamp())),))
 

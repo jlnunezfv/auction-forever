@@ -262,7 +262,19 @@ changed.
 
 - **Addon import** (every 5 minutes and after each saved download):
 reads the in-game scanner and Price Broker files and matches the in-game scans with the
-API data.
+API data. When it finds new results of your own auctions (Price Broker posts, mailbox
+sales and expiries), the statistics run again at once, so the calibration of section 10
+learns from them without waiting for the next download (recalibrate after new sales of
+yours: on).
+
+A realm house without a new scan since the last statistics run, and whose daily sums did
+not change, is not read again: what was read of it last time is kept in data/work/house-cache
+(keep unchanged realm houses: on). The numbers are the same; only the reading is
+skipped. A changed setting reads every house again.
+
+Download status shows, per job, how many runs the last 24 hours had, how long they usually
+took and how long they waited for another job's write (from the 2000 latest runs; a
+wait of 30 seconds or more at once is marked SLOW).
 
 The database is two files: **history.db** keeps what was downloaded or imported (scans,
 auctions, sales, addon scans, your own results) and **stats.db** what is computed from it

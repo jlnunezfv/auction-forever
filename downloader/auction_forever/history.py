@@ -21,17 +21,18 @@ from __future__ import annotations
 import hashlib
 import logging
 import sqlite3
+import time
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import background, dbfiles, markets
+from . import background, dbfiles, markets, migrations, perflog
 from .suffixes import bonus_ids, modifiers_text, suffix_of
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = migrations.latest()  # versions: migrations.py
 
 # Remaining time (min, max) in hours for each time_left value of the API.
 TIME_LEFT_HOURS = {
@@ -769,15 +770,17 @@ def begin_write(conn: sqlite3.Connection) -> None:
     with stats.db attached (dbfiles.py) a download would wait for the
     statistics job. Instead a write that changes nothing takes history.db's
     lock alone; stats.db's is taken only if the transaction writes there."""
+    started = time.monotonic()
     if not dbfiles.attached(conn):
         conn.execute("BEGIN IMMEDIATE")
-        return
-    conn.execute("BEGIN")
-    try:
-        conn.execute("DELETE FROM main.meta WHERE key = ' takes the write lock'")
-    except BaseException:
-        conn.rollback()
-        raise
+    else:
+        conn.execute("BEGIN")
+        try:
+            conn.execute("DELETE FROM main.meta WHERE key = ' takes the write lock'")
+        except BaseException:
+            conn.rollback()
+            raise
+    perflog.waited(time.monotonic() - started)  # the job's lock wait (Download status)
 
 
 @contextmanager
@@ -826,6 +829,20 @@ def stats_tx(conn: sqlite3.Connection):
 
 
 STATS_PENDING_KEY = "stats_pending"
+OWN_RESULTS_KEY = "own_results_new"  # new results of your own auctions to calibrate with
+
+
+def mark_own_results(conn: sqlite3.Connection, count: int) -> None:
+    """New results of the user's own auctions were imported (in the
+    caller's transaction): the statistics job recalibrates with them."""
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (OWN_RESULTS_KEY,)).fetchone()
+    total = (int(row[0]) if row and str(row[0]).isdigit() else 0) + int(count)
+    conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (OWN_RESULTS_KEY, str(total)))
+
+
+def own_results_new(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (OWN_RESULTS_KEY,)).fetchone()
+    return int(row[0]) if row and str(row[0]).isdigit() else 0
 
 
 def stats_pending(conn: sqlite3.Connection) -> dict | None:
@@ -905,6 +922,7 @@ class HistoryDB:
         migrate_rollups(self.conn)
         self._migrate()
         self.conn.commit()
+        migrations.apply(self.conn)
 
     def _schema(self, script: str) -> None:
         """Create the missing tables, indexes and views (computed tables in
@@ -981,8 +999,10 @@ class HistoryDB:
             fixed = self.repair_scan_references()
             if fixed:
                 log.info("Repaired %d auction(s) that pointed at deleted scans", fixed)
+        # New database: made current, no step to run (migrations.py).
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)",
-                          (str(SCHEMA_VERSION),))
+                          (str(migrations.latest() if row is None
+                               else max(int(row[0]), migrations.BASELINE)),))
 
     def _to_markets(self) -> None:
         """v13: houses are combined by server type and faction (markets.py).

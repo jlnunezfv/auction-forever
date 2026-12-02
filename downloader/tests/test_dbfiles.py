@@ -153,6 +153,7 @@ def test_statistics_job_gives_the_same_results_in_both_layouts(tmp_path, monkeyp
         for table in ("item_kpis", "kpi_calibration", "kpi_calib_cases", "kpi_recal",
                       "kpi_own_offsets"):  # computed_at differs
             snap.pop(table)
+        snap["kpi_rollup_state"] = [r[:-1] for r in snap["kpi_rollup_state"]]  # changed_at
         results.append(snap)
     assert results[0] == results[1]
 

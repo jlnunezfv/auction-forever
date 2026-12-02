@@ -1,0 +1,96 @@
+"""Versioned changes of the database (schema_version in meta).
+
+A new database is made with the current SCHEMA (history.py) and starts at
+the latest version: no step runs. An existing one runs, in order, every
+step newer than its version, each in its own write transaction together
+with the new version number, so a step is done completely or not at all
+and never twice. Stopped half way, the next start goes on from the last
+step done.
+
+Versions up to BASELINE are the older, column-by-column checks of
+HistoryDB._migrate (they run first). A change of the database from now on
+is a new step here:
+
+    @step(15, "what it does")
+    def _v15(conn):
+        conn.execute("ALTER TABLE ... ADD COLUMN ...")
+
+and a test in tests/test_migrations.py that opens a database of the version
+before and checks the result. Computed tables live in stats.db (dbfiles.py);
+their plain names reach them.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+log = logging.getLogger(__name__)
+
+BASELINE = 13  # the last version of the column-by-column checks (HistoryDB._migrate)
+
+
+@dataclass(frozen=True)
+class Step:
+    version: int
+    text: str
+    run: Callable[[sqlite3.Connection], None]
+
+
+STEPS: list[Step] = []
+
+
+def step(version: int, text: str):
+    def register(fn):
+        if any(s.version == version for s in STEPS) or version <= BASELINE:
+            raise ValueError(f"migration version {version} is taken or too low")
+        STEPS.append(Step(version, text, fn))
+        STEPS.sort(key=lambda s: s.version)
+        return fn
+    return register
+
+
+def latest() -> int:
+    return max([BASELINE] + [s.version for s in STEPS])
+
+
+def version(conn: sqlite3.Connection) -> int | None:
+    row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    return int(row[0]) if row else None
+
+
+def apply(conn: sqlite3.Connection, progress=None) -> list[int]:
+    """Run the steps newer than the database's version. Returns those run."""
+    from .history import write_tx
+
+    progress = progress or (lambda *_a: None)
+    current = version(conn) or 0
+    done = []
+    for s in STEPS:
+        if s.version <= current:
+            continue
+        progress(f"updating the database: {s.text}")
+        started = time.monotonic()
+        with write_tx(conn):
+            s.run(conn)
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)",
+                         (str(s.version),))
+        log.info("Database updated to version %d (%s) in %.1f s", s.version, s.text,
+                 time.monotonic() - started)
+        done.append(s.version)
+    return done
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+# -- the steps ---------------------------------------------------------------------------
+@step(14, "when each realm house's daily sums last changed (statistics cache)")
+def _v14(conn: sqlite3.Connection) -> None:
+    if "changed_at" not in _columns(conn, "kpi_rollup_state"):
+        conn.execute("ALTER TABLE kpi_rollup_state ADD COLUMN changed_at INTEGER NOT NULL"
+                     " DEFAULT 0")

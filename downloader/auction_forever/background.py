@@ -34,6 +34,8 @@ import time
 from contextlib import contextmanager
 from typing import Any, Callable
 
+from . import perflog
+
 log = logging.getLogger(__name__)
 
 # -- settings (tuning.py, group "work") ----------------------------------------
@@ -169,14 +171,15 @@ def _job_main(conn, target: str) -> None:
         def progress(text, done=None, total=None):
             send(("progress", str(text), done, total))
 
+        perflog.take_lock_wait()
         try:
             result = fn(progress, cancel.is_set, **command[1])
-            send(("result", result))
+            send(("result", result, perflog.take_lock_wait()))
         except Cancelled:
-            send(("cancelled",))
+            send(("cancelled", perflog.take_lock_wait()))
         except Exception as exc:  # reported to the window, the process goes on
             logging.getLogger(__name__).exception("%s failed", target)
-            send(("error", f"{type(exc).__name__}: {exc}"))
+            send(("error", f"{type(exc).__name__}: {exc}", perflog.take_lock_wait()))
 
 
 class JobProcess:
@@ -186,11 +189,14 @@ class JobProcess:
     fn(progress, cancelled, **kwargs): progress(text, done=None, total=None)
     reports what it is doing, cancelled() tells whether it should stop
     (then it raises Cancelled). Its log records come to this process's log.
+    With perf_dir (the data folder) every run is added to the performance
+    history (perflog.py).
     """
 
-    def __init__(self, name: str, target: str):
+    def __init__(self, name: str, target: str, perf_dir=None):
         self.name = name
         self.target = target
+        self.perf_dir = perf_dir
         self._process = None
         self._conn = None
         self._lock = threading.Lock()
@@ -206,6 +212,29 @@ class JobProcess:
     def run(self, kwargs: dict | None = None, progress: Callable | None = None,
             cancel: threading.Event | None = None) -> Any:
         """Blocks until the job ends: its result, Cancelled, or RuntimeError."""
+        started = time.monotonic()
+        state = {"outcome": "failed", "wait": 0.0, "detail": "", "result": None}
+        try:
+            result = self._run(kwargs, progress, cancel, state)
+        except Cancelled:
+            state["outcome"] = "stopped"
+            raise
+        except RuntimeError as exc:
+            state["detail"] = str(exc)
+            raise
+        finally:
+            if self.perf_dir is not None:
+                result_ = state["result"]
+                outcome = state["outcome"]
+                if outcome == "ok" and (result_ is None or getattr(result_, "ran", True) is False
+                                        or getattr(result_, "skipped", "")):
+                    outcome = "nothing"
+                perflog.record(self.perf_dir, self.name, time.monotonic() - started, outcome,
+                               getattr(result_, "rows", 0) or 0, state["wait"],
+                               state["detail"])
+        return result
+
+    def _run(self, kwargs, progress, cancel, state) -> Any:
         with self._lock:
             if self._process is None or not self._process.is_alive():
                 self._start()
@@ -240,10 +269,13 @@ class JobProcess:
                 level, name, text = message[1:]
                 logging.getLogger(name).log(level, text)
             elif kind == "result":
+                state.update(outcome="ok", result=message[1], wait=message[2])
                 return message[1]
             elif kind == "cancelled":
+                state["wait"] = message[1]
                 raise Cancelled(f"{self.name} stopped")
             elif kind == "error":
+                state["wait"] = message[2]
                 raise RuntimeError(message[1])
 
     def _forget(self, process) -> None:

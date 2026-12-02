@@ -877,6 +877,18 @@ The window stays responsive while it works:
   Long work (downloading, parsing, computing) runs outside write
   transactions; the download is written to temporary files first and only
   then saved, so the database is never locked while waiting for the network.
+- **Unchanged realm houses are not read again** (`kpis.HouseCache`): what
+  the statistics read of a realm house is kept in `data/work/house-cache`
+  and reused while the house has no new scan and its daily sums did not
+  change. A new result of your own auctions (Price Broker posts, mailbox
+  sales) starts a statistics run at once, to recalibrate with it.
+- **Performance history** (`perflog.py`): every run of a background job
+  (time, rows, outcome, time waited for the database write lock) is added
+  to `data/work/job-runs.jsonl`; Download status sums up the last 24 hours.
+- **Versioned database changes** (`migrations.py`): each change of the
+  database is a numbered step, run once, in its own transaction together
+  with the new version number, and tested from a database of the version
+  before (`tests/test_migrations.py`).
 - **Automatic backups** (`backup.py`): every 24 h (Settings > Background
   work) a compact copy of `history.db` and `stats.db` (`history-<time>.db`
   and `stats-<time>.db`) is made with `VACUUM INTO` into

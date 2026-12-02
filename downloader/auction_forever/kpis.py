@@ -258,6 +258,9 @@ CREATE TABLE IF NOT EXISTS kpi_rollup_state (
     region TEXT NOT NULL, house_id INTEGER NOT NULL,
     ended_to INTEGER NOT NULL DEFAULT 0,   -- ended auctions added up to this time
     scans_to INTEGER NOT NULL DEFAULT 0,   -- scans added up to this time
+    posted_to INTEGER NOT NULL DEFAULT 0,
+    prices_to INTEGER NOT NULL DEFAULT 0,
+    changed_at INTEGER NOT NULL DEFAULT 0, -- when anything was last added (house cache)
     PRIMARY KEY (region, house_id)
 );
 -- Ended auctions per day and price step (cleaned as in Formulas & methodology (methodology.py) 9.1).
@@ -368,7 +371,8 @@ def reset_rollups(conn: sqlite3.Connection, scans_too: bool = False) -> None:
             for table in ("kpi_listed", "kpi_posted", "kpi_price_daily", "kpi_rollup_state"):
                 conn.execute(f"DELETE FROM {table}")
         else:
-            conn.execute("UPDATE kpi_rollup_state SET ended_to = 0")
+            conn.execute("UPDATE kpi_rollup_state SET ended_to = 0, changed_at = ?",
+                         (time.time_ns(),))
 
 
 def update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> None:
@@ -390,9 +394,11 @@ def _update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> Non
     conn.create_function("kpi_rb", 2, sellmodel.r_bucket, deterministic=True)
     conn.create_function("kpi_ln", 1, lambda v: math.log(v) if v and v > 0 else 0.0,
                          deterministic=True)
-    row = conn.execute("SELECT ended_to, scans_to, posted_to, prices_to FROM kpi_rollup_state"
-                       " WHERE region=? AND house_id=?", (region, house_id)).fetchone()
-    ended_to, scans_to, posted_to, prices_to = row if row else (0, 0, 0, 0)
+    row = conn.execute("SELECT ended_to, scans_to, posted_to, prices_to, changed_at"
+                       " FROM kpi_rollup_state WHERE region=? AND house_id=?",
+                       (region, house_id)).fetchone()
+    ended_to, scans_to, posted_to, prices_to, changed_at = row if row else (0, 0, 0, 0, 0)
+    before = (ended_to, scans_to, posted_to, prices_to)
     new_ended = conn.execute("SELECT MAX(ended_at) FROM auctions WHERE region=? AND house_id=?"
                              " AND ended_at > ?", (region, house_id, ended_to)).fetchone()[0]
     args = (region, house_id, ended_to)
@@ -460,9 +466,11 @@ def _update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> Non
         scans_to = pairs[-1][1]
     posted_to = _rollup_posted(conn, region, house_id, posted_to)
     prices_to = _rollup_prices(conn, region, house_id, prices_to)
+    if (ended_to, scans_to, posted_to, prices_to) != before or row is None:
+        changed_at = time.time_ns()  # what house_market reads changed: no cached copy
     conn.execute("INSERT OR REPLACE INTO kpi_rollup_state (region, house_id, ended_to,"
-                 " scans_to, posted_to, prices_to) VALUES (?, ?, ?, ?, ?, ?)",
-                 (region, house_id, ended_to, scans_to, posted_to, prices_to))
+                 " scans_to, posted_to, prices_to, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                 (region, house_id, ended_to, scans_to, posted_to, prices_to, changed_at))
 
 
 def _rollup_posted(conn: sqlite3.Connection, region: str, house_id: int, posted_to: int) -> int:
@@ -808,9 +816,69 @@ def prepare_kpis(conn: sqlite3.Connection, region: str | None = None,
     prune_rollups(conn, newest // 86400)
 
 
+class HouseCache:
+    """What house_market read of each realm house, kept between statistics
+    runs (data/work/house-cache): a house without a new scan and whose daily
+    sums did not change (kpi_rollup_state.changed_at) is not read again.
+    The key also holds every setting the reading uses, so a changed setting
+    reads again. Only the statistics job uses it (one process)."""
+
+    VERSION = 1  # bump when house_market or Market change
+
+    def __init__(self, folder):
+        from pathlib import Path
+        self.folder = Path(folder)
+        self.hits = 0
+
+    def key(self, conn, region: str, house_id: int):
+        state = conn.execute("SELECT changed_at FROM kpi_rollup_state WHERE region=?"
+                             " AND house_id=?", (region, house_id)).fetchone()
+        if not state or not state[0]:
+            return None
+        span = conn.execute("SELECT MIN(taken_at), MAX(taken_at), COUNT(*) FROM snapshots"
+                            " WHERE region=? AND house_id=?", (region, house_id)).fetchone()
+        return (self.VERSION, region, house_id, state[0], *span, WINDOW_DAYS, SHORT_DAYS)
+
+    def _file(self, region: str, house_id: int):
+        return self.folder / f"{region}-{house_id}.pickle"
+
+    def get(self, key):
+        import pickle
+        if key is None:
+            return None
+        try:
+            with self._file(key[1], key[2]).open("rb") as f:
+                stored_key, market = pickle.load(f)
+        except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ValueError,
+                TypeError):
+            return None
+        if stored_key != key:
+            return None
+        self.hits += 1
+        return market
+
+    def put(self, key, market) -> None:
+        import pickle
+        if key is None:
+            return
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            file = self._file(key[1], key[2])
+            tmp = file.with_name(file.name + ".tmp")
+            with tmp.open("wb") as f:
+                pickle.dump((key, market), f, protocol=pickle.HIGHEST_PROTOCOL)
+            tmp.replace(file)
+        except OSError as exc:  # only slower next time
+            log.info("Could not keep the house statistics in the cache: %s", exc)
+
+
+# -- settings (tuning.py, group "work") ----------------------------------------
+HOUSE_CACHE = True  # keep what was read of unchanged realm houses between runs
+
+
 def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
                  now: int | None = None, progress=None, prepare: bool = True,
-                 cancelled=None) -> int:
+                 cancelled=None, cache_dir=None) -> int:
     """Recompute item_kpis for every house, faction and the region.
 
     With prepare=True the rollups are brought up to date first
@@ -819,7 +887,8 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
     reads, and writes item_kpis and the calibration tables. Returns the
     rows written. progress(done, total, text) is called per house read, per
     market analysed and every few seconds in between (text: what is being
-    done). cancelled() true stops it (background.Cancelled).
+    done). cancelled() true stops it (background.Cancelled). With cache_dir
+    (and HOUSE_CACHE) unchanged realm houses come from HouseCache.
     """
     from . import analysis
     from .background import Cancelled
@@ -839,6 +908,7 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
         " LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id"
         + (" WHERE s.region = ?" if region else ""), (region,) if region else ()).fetchone()[0]
     step = 0
+    cache = HouseCache(cache_dir) if cache_dir is not None and HOUSE_CACHE else None
 
     def tick(text: str | None = None, advance: bool = True) -> None:
         nonlocal step
@@ -872,9 +942,14 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
                 tick(f"{markets_mod.long_name(market_key)}: reading realm house"
                      f" {i} of {len(ids)}", advance=False)
                 t0 = time.monotonic()
-                one = house_market(conn, reg, house_id, update=False)
-                log.info("Statistics: realm house %s read in %.1f s", house_id,
-                         time.monotonic() - t0)
+                key = cache.key(conn, reg, house_id) if cache else None
+                one = cache.get(key) if cache else None
+                if one is None:
+                    one = house_market(conn, reg, house_id, update=False)
+                    if cache and one is not None:
+                        cache.put(key, one)
+                    log.info("Statistics: realm house %s read in %.1f s", house_id,
+                             time.monotonic() - t0)
                 tick()
                 if one is None:
                     continue
@@ -907,7 +982,8 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
             conn.executemany(f"INSERT INTO item_kpis (region, scope, item_id, suffix,"
                              f" {', '.join(KPI_COLUMNS)}) VALUES ({marks})", rows)
             written += len(rows)
-    log.info("Item statistics: %d rows in %.1f s", written, time.monotonic() - started)
+    log.info("Item statistics: %d rows in %.1f s%s", written, time.monotonic() - started,
+             f" ({cache.hits} unchanged realm house(s) from the cache)" if cache else "")
     return written
 
 
