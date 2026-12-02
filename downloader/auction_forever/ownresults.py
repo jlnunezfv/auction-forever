@@ -185,6 +185,8 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
             try:
                 raw = read_broker(data)
                 p, i = import_broker(db.conn, raw, region)
+                from . import crafting
+                status["recipes"] = crafting.import_game(db.conn, raw)
             except Exception as exc:  # a bad file must not stop the app
                 log.warning("Could not import %s: %s", f, exc)
                 status["error"] = f"{f.name}: {exc}"

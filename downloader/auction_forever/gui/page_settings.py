@@ -323,6 +323,16 @@ class SettingsPage(Page):
         row.addWidget(path)
         row.addWidget(browse)
         form.addRow("Price data folder", row)
+        tsm = QLineEdit(placeholderText=r"empty = <AddOns folder>\TradeSkillMaster")
+        tsm.setToolTip("TradeSkillMaster's addon folder. The Crafting page reads its"
+                       " disenchanting and vendor tables from it (never changes it).")
+        self.fields["tsm_path"] = tsm
+        browse_tsm = QPushButton("Browse...")
+        browse_tsm.clicked.connect(self._browse_tsm_dir)
+        row = QHBoxLayout()
+        row.addWidget(tsm)
+        row.addWidget(browse_tsm)
+        form.addRow("TradeSkillMaster folder", row)
         self.broker_status = label(muted=True, wrap=True)
         form.addRow(self.broker_status)
         send = QPushButton("Send prices now")
@@ -365,6 +375,12 @@ class SettingsPage(Page):
                 path = str(Path(path) / broker_export.DATA_ADDON)
             self.fields["broker_data_path"].setText(path)
             self._show_broker()
+
+    def _browse_tsm_dir(self) -> None:
+        start = self.fields["tsm_path"].text() or self.fields["wow_addons_path"].text()
+        path = QFileDialog.getExistingDirectory(self, "TradeSkillMaster's addon folder", start)
+        if path:
+            self.fields["tsm_path"].setText(path)
 
     def _show_broker(self) -> None:
         folder = self._broker_folder()

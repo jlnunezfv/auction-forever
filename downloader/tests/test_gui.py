@@ -524,3 +524,35 @@ def test_price_broker_check_for_new_version(window, tmp_path, monkeypatch):
         time.sleep(0.01)
     assert asked == ["PriceBrokerForever"]
     assert "Newest on GitHub" in page.broker_status.text()
+
+
+def test_crafting_page(window, tmp_path):
+    from auction_forever import crafting
+    from auction_forever.history import HistoryDB
+
+    db = HistoryDB(window.shared.data.db_path)
+    crafting.import_game(db.conn, {
+        "recipes": {2963: {"profession": "Tailoring", "name": "Bolt of Linen Cloth",
+                           "item": 2996, "min": 1, "max": 1, "reagents": [[2589, 2]]},
+                    3001: {"profession": "Cooking", "name": "Something", "item": 4000,
+                           "reagents": [[2589, 1]]}},
+        "known": {"Tester-Realm": {"Tailoring": {"recipes": {2963: True}}}},
+        "items": {2996: {"name": "Bolt of Linen Cloth", "quality": 1, "sellPrice": 40}}})
+    db.close()
+    window.go("crafting")
+    settle(window)
+    page = window.pages["crafting"]
+    names = {r["name"] for r in page.table.rows()}
+    assert names == {"Bolt of Linen Cloth", "Something"}
+    page.profession.setCurrentText("Tailoring")
+    assert [r["name"] for r in page.table.rows()] == ["Bolt of Linen Cloth"]
+    page.known.setChecked(True)
+    assert len(page.table.rows()) == 1
+    page.table.view.selectRow(0)
+    page.crafts.setValue(3)
+    assert page.mats.rows()[0]["need"] == 6
+    assert "3 craft(s)" in page.summary.text()
+    page._add_to_list()
+    settle(window)
+    assert [r["crafts"] for r in page.plan.rows()] == [3]
+    assert page.plan_mats.rows()[0]["total"] == 6

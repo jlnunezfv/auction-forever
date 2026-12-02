@@ -1,0 +1,278 @@
+from pathlib import Path
+
+import pytest
+
+from auction_forever import broker_export as be
+from auction_forever import crafting, ownresults, tsm_data, tuning
+from auction_forever.history import HistoryDB
+from auction_forever.scan_reader import parse_saved_variables
+
+# What Price Broker Forever writes (Crafting.lua), as WoW saves it.
+BROKER_FILE = """
+PriceBrokerForeverDB = {
+  ["version"] = 1,
+  ["recipes"] = {
+    [2963] = { ["profession"] = "Tailoring", ["professionID"] = 197, ["name"] = "Bolt of Linen Cloth",
+               ["category"] = "Materials", ["item"] = 2996, ["min"] = 1, ["max"] = 1,
+               ["reagents"] = { { 2589, 2 } }, ["seenAt"] = 1767220000 },
+    [2385] = { ["profession"] = "Tailoring", ["name"] = "Brown Linen Vest", ["item"] = 2568,
+               ["min"] = 1, ["max"] = 1, ["reagents"] = { { 2996, 1 }, { 2320, 1 } } },
+    [7418] = { ["profession"] = "Enchanting", ["name"] = "Enchant Bracer", ["min"] = 1,
+               ["max"] = 1, ["reagents"] = { { 10940, 1 } } },
+  },
+  ["known"] = {
+    ["Tester-Firemaw"] = { ["Tailoring"] = { ["rank"] = 50, ["maxRank"] = 75,
+                                             ["scannedAt"] = 1767220000,
+                                             ["recipes"] = { [2963] = true } } },
+  },
+  ["vendorPrices"] = { [2320] = { ["price"] = 10, ["stack"] = 1, ["at"] = 1767220000 } },
+  ["items"] = {
+    [2568] = { ["name"] = "Brown Linen Vest", ["quality"] = 2, ["level"] = 10, ["classID"] = 4,
+               ["subclassID"] = 1, ["sellPrice"] = 15, ["bind"] = 2,
+               ["equipLoc"] = "INVTYPE_CHEST" },
+    [2996] = { ["name"] = "Bolt of Linen Cloth", ["quality"] = 1, ["level"] = 10,
+               ["classID"] = 7, ["sellPrice"] = 40, ["bind"] = 0 },
+    [2589] = { ["name"] = "Linen Cloth", ["quality"] = 1, ["level"] = 5, ["classID"] = 7,
+               ["sellPrice"] = 13, ["bind"] = 0 },
+    [2320] = { ["name"] = "Coarse Thread", ["quality"] = 1, ["level"] = 5, ["classID"] = 7,
+               ["sellPrice"] = 2, ["bind"] = 0 },
+  },
+}
+"""
+
+DISENCHANT = '''
+local Disenchant = LibTSMData:Init("Disenchant")
+DATA.Vanilla = {
+	["i:10940"] = { sourceInfo = {
+		{class = Disenchant.ITEM_CLASSES.ARMOR, quality = 2, minItemLevel = 5, maxItemLevel = 15, matRate = 0.8, minAmount = 1, maxAmount = 2, amountOfMats = 9.0},
+	} },
+}
+DATA.Forever = {
+	-- Dust
+	["i:10940"] = { -- Strange Dust
+		minLevel = 1,
+		sourceInfo = {
+			{class = Disenchant.ITEM_CLASSES.ARMOR, quality = 2, minItemLevel = 5, maxItemLevel = 15, matRate = 0.800, minAmount = 1, maxAmount = 2, amountOfMats = 1.200},
+			{class = Disenchant.ITEM_CLASSES.WEAPON, quality = 2, minItemLevel = 5, maxItemLevel = 15, matRate = 0.200, minAmount = 1, maxAmount = 2, amountOfMats = 0.300},
+		},
+	},
+	["i:10938"] = { -- Lesser Magic Essence
+		sourceInfo = {
+			{class = Disenchant.ITEM_CLASSES.ARMOR, quality = 2, minItemLevel = 5, maxItemLevel = 15, matRate = 0.200, minAmount = 1, maxAmount = 2, amountOfMats = 0.300},
+		},
+	},
+}
+DATA.BCC = {}
+'''
+VENDOR = '''
+VendorSell.Classic = {
+	["i:2320"] = 99,
+}
+VendorSell.Retail = {
+	["i:2320"] = 12, -- Coarse Thread
+	["i:2678"] = 10, -- Mild Spices
+}
+'''
+NOT_DE = '''
+NonDisenchantable.All = {
+	["i:38"] = true,
+}
+'''
+
+
+def make_db(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    c = db.conn
+    c.executemany("INSERT INTO houses (region, house_id, name, faction, server_type)"
+                  " VALUES ('eu', ?, ?, ?, ?)", [(1, "Horde", "horde", "pve"),
+                                                  (2, "Horde2", "horde", "pve"),
+                                                  (3, "Horde", "horde", "pvp")])
+    auctions = [  # house, id, item, unit price, quantity, ended
+        (1, 1, 2589, 100, 5, None), (2, 2, 2589, 120, 10, None), (1, 3, 2589, 50, 50, 1),
+        (3, 4, 2589, 10, 100, None),   # other market
+        (1, 5, 2996, 400, 3, None), (1, 6, 2320, 30, 100, None),
+        (1, 7, 10940, 200, 20, None),
+    ]
+    c.executemany("INSERT INTO auctions (region, house_id, auction_id, item_id, unit_price,"
+                  " start_quantity, quantity, first_seen, last_seen, ended_at)"
+                  " VALUES ('eu', ?, ?, ?, ?, ?, ?, 1, 1, ?)",
+                  [(h, a, i, p, q, q, e) for h, a, i, p, q, e in auctions])
+    kpis = [  # item, p8, p50, min_now, vel, grade
+        (2996, 500, 450, 400, 3.0, "A"), (2568, 3000, 2800, 2500, 0.5, "B"),
+        (10940, 250, 240, 200, 5.0, "A"), (2589, 110, 100, 100, 20.0, "A"),
+    ]
+    c.executemany("INSERT INTO item_kpis (region, scope, item_id, suffix, computed_at,"
+                  " window_hours, price_8h_80, p50, min_price_now, velocity_per_hour, grade)"
+                  " VALUES ('eu', 'pve_horde', ?, '', 1, 336, ?, ?, ?, ?, ?)", kpis)
+    c.commit()
+    db.close()
+    db = HistoryDB(tmp_path / "history.db")
+    crafting.import_game(db.conn, parse_saved_variables(BROKER_FILE)["PriceBrokerForeverDB"],
+                         now=1767225600)
+    return db
+
+
+@pytest.fixture(autouse=True)
+def defaults():
+    tuning.apply({})
+    yield
+    tuning.apply({})
+
+
+def tsm_folder(tmp_path):
+    base = tmp_path / "AddOns" / "TradeSkillMaster" / "LibTSMData"
+    (base / "Destroy").mkdir(parents=True)
+    (base / "Item").mkdir(parents=True)
+    (base / "Destroy" / "Disenchant.lua").write_text(DISENCHANT)
+    (base / "Item" / "VendorSell.lua").write_text(VENDOR)
+    (base / "Item" / "NonDisenchantable.lua").write_text(NOT_DE)
+    return tmp_path / "AddOns"
+
+
+def test_import_game(tmp_path):
+    db = make_db(tmp_path)
+    c = db.conn
+    assert c.execute("SELECT COUNT(*) FROM recipes").fetchone()[0] == 3
+    assert c.execute("SELECT item_id FROM recipes WHERE recipe_id = 7418").fetchone()[0] is None
+    assert c.execute("SELECT item_id, quantity FROM recipe_reagents WHERE recipe_id = 2963"
+                     ).fetchall() == [(2589, 2)]
+    assert c.execute("SELECT character, recipe_id, skill FROM recipe_known").fetchall() == [
+        ("Tester-Firemaw", 2963, 50)]
+    assert crafting.vendor_prices(c) == {2320: 10}
+    assert crafting.professions(c) == ["Enchanting", "Tailoring"]
+
+
+def test_tsm_tables(tmp_path):
+    db = make_db(tmp_path)
+    addons = tsm_folder(tmp_path)
+    line = tsm_data.refresh(db.conn, str(addons))
+    assert "3 disenchanting rules" in line
+    assert tsm_data.refresh(db.conn, str(addons)) == ""  # unchanged files: not read again
+    rules = sorted(crafting.disenchant_rules(db.conn))
+    assert (10940, 4, 2, 5, 15, 1.2) in rules and (10940, 2, 2, 5, 15, 0.3) in rules
+    assert all(r[5] != 9.0 for r in rules)  # the Vanilla table is not used
+    # game prices win over TSM's
+    assert crafting.vendor_prices(db.conn) == {2320: 10, 2678: 10}
+    assert crafting.not_disenchantable(db.conn) == {38}
+    assert "3 disenchanting rules" in tsm_data.status_text(db.conn)
+
+
+def test_tsm_missing(tmp_path):
+    db = make_db(tmp_path)
+    assert tsm_data.refresh(db.conn, str(tmp_path / "nothing")) == ""
+    assert "not found" in tsm_data.status_text(db.conn)
+
+
+def test_walk():
+    w = crafting.walk([(100, 5), (120, 10)], 8)
+    assert (w.units, w.cost, w.last, w.short) == (8, 860, 120, 0)
+    w = crafting.walk([(100, 5)], 8)
+    assert (w.units, w.short) == (5, 3)
+
+
+def test_analyze(tmp_path):
+    db = make_db(tmp_path)
+    tsm_data.refresh(db.conn, str(tsm_folder(tmp_path)))
+    p = crafting.load(db.conn, "eu", "pve_horde")
+    # the book of the market: both pve horde houses, open auctions only
+    assert p.books[2589] == [(100, 5), (120, 10)]
+    rows = {r["recipe_id"]: r for r in crafting.analyze(p)}
+    assert 7418 in rows and rows[7418]["best_use"] == "no item"
+    bolt = rows[2963]
+    assert bolt["cost"] == 200                        # 2 x 100
+    assert bolt["ah"] == pytest.approx(500 * 0.95)    # 8 h price after the 5 % cut
+    assert bolt["vendor"] == 40
+    assert bolt["disenchant"] is None                 # trade goods
+    assert bolt["profit"] == pytest.approx(475 - 200)
+    assert bolt["known"] and bolt["known_by"] == "Tester"
+    vest = rows[2385]
+    # Bolt from the book (400), thread from the vendor (10 < 30)
+    assert vest["cost"] == 410
+    assert vest["vendor_reagents"] == 1
+    assert vest["ah"] == pytest.approx(3000 * 0.95)
+    # disenchanting: 1.2 Strange Dust x 250 x 0.95 (the essence has no price)
+    assert vest["disenchant"] == pytest.approx(1.2 * 250 * 0.95)
+    assert vest["best_use"] == "auction house"
+    assert not vest["known"]
+
+
+def test_settings_change_the_analysis(tmp_path):
+    db = make_db(tmp_path)
+    tsm_data.refresh(db.conn, str(tsm_folder(tmp_path)))
+    tuning.apply({"craft_use_vendor": False, "craft_sell_hours": 30})
+    p = crafting.load(db.conn, "eu", "pve_horde")
+    vest = next(r for r in crafting.analyze(p) if r["recipe_id"] == 2385)
+    assert vest["cost"] == 430                       # thread from the auction house
+    assert vest["ah"] == pytest.approx(2800 * 0.95)  # no 24 h price: the usual price (P50)
+    assert vest["price_how"] == "usual sale price"
+
+
+def test_bind_on_pickup_has_no_ah_value(tmp_path):
+    db = make_db(tmp_path)
+    db.conn.execute("UPDATE game_items SET bind_type = 1 WHERE item_id = 2568")
+    db.conn.commit()
+    p = crafting.load(db.conn, "eu", "pve_horde")
+    vest = next(r for r in crafting.analyze(p) if r["recipe_id"] == 2385)
+    assert vest["ah"] is None and vest["bop"]
+    assert vest["best_use"] == "vendor"
+
+
+def test_materials_walk_the_book(tmp_path):
+    db = make_db(tmp_path)
+    p = crafting.load(db.conn, "eu", "pve_horde")
+    mats = crafting.materials(p, 2963, 4)   # 8 linen: 5 at 100, 3 at 120
+    assert mats[0]["need"] == 8 and mats[0]["cost"] == 860 and mats[0]["ah_last"] == 120
+    mats = crafting.materials(p, 2963, 10)  # 20 linen, only 15 listed
+    assert mats[0]["short"] == 5
+    assert mats[0]["cost"] == 500 + 1200 + 5 * 110  # the missing ones at the 8 h price
+
+
+def test_craft_list_to_broker_buy(tmp_path):
+    db = make_db(tmp_path)
+    c = db.conn
+    crafting.set_queue(c, "eu", "pve_horde", 2963, 4, now=1767225000)
+    crafting.set_queue(c, "eu", "pve_horde", 2385, 2, now=1767225100)
+    c.execute("INSERT INTO my_inventory (region, character, item_id, suffix, location, count,"
+              " updated_at) VALUES ('eu', 'Tester', 2589, '', 'bags', 3, 1)")
+    c.commit()
+    mats = {m["item_id"]: m for m in crafting.list_materials(c, "eu", "pve_horde")}
+    linen = mats[2589]
+    assert (linen["total"], linen["held"], linen["to_buy"]) == (8, 3, 5)
+    assert linen["max_price"] == 105                 # last unit 100 + 5 %
+    assert mats[2320]["source"] == "vendor" and mats[2320]["max_price"] is None
+    entries, vendor = crafting.shopping_entries(c, "eu")
+    by_item = {e["itemID"]: e for e in entries}
+    assert by_item[2589]["units"] == 5 and by_item[2589]["source"] == "craft"
+    assert by_item[2589]["since"] == 1767225100
+    assert by_item[2996]["units"] == 2
+    assert vendor == [{"market": "pve_horde", "itemID": 2320, "name": "Coarse Thread",
+                       "units": 2, "price": 10}]
+    data = be.collect(c, "eu", now=1767225600)
+    assert any(s["source"] == "craft" and s["itemID"] == 2589 for s in data["shopping"])
+    lua = be.to_lua(data)
+    assert 'source = "craft", since = 1767225100' in lua
+    assert "craftVendor = {" in lua and "itemID = 2320, units = 2" in lua
+    crafting.set_queue(c, "eu", "pve_horde", 2963, 0)
+    assert [q["recipe_id"] for q in crafting.queue(c, "eu")] == [2385]
+
+
+def test_ownresults_imports_recipes(tmp_path):
+    db = make_db(tmp_path)
+    db.close()
+    saved = tmp_path / "SavedVariables"
+    saved.mkdir()
+    text = BROKER_FILE.replace('["name"] = "Bolt of Linen Cloth"', '["name"] = "Bolt"', 1)
+    (saved / "PriceBrokerForever.lua").write_text(text)
+    ownresults.check("", str(saved), tmp_path / "history.db", "eu")
+    db = HistoryDB(tmp_path / "history.db")
+    assert db.conn.execute("SELECT name FROM recipes WHERE recipe_id = 2963").fetchone()[0] \
+        == "Bolt"
+
+
+def test_crafting_lua_matches_the_importer():
+    """The fields Crafting.lua writes are the ones import_game reads."""
+    lua = (Path(__file__).resolve().parents[2] / "addon" / "PriceBrokerForever"
+           / "Crafting.lua").read_text()
+    for name in ("profession", "professionID", "category", "reagents", "seenAt", "sellPrice",
+                 "classID", "subclassID", "equipLoc", "maxRank", "scannedAt"):
+        assert name in lua

@@ -241,7 +241,64 @@ listing time (at most 48 h): counted as sold when the market really bought at le
 many units at the resale price or more in that time, else valued at the lowest price
 then.
 
-## 12. When the numbers are updated (background work)
+## 12. Crafting
+
+**Where the data comes from.** The Price Broker Forever addon records, in the game,
+every recipe of each profession window you open (learned or not), its required reagents and
+how many items it makes, which of your characters learned it, the prices of the vendors you
+talk to and the details of the items (vendor sell price, quality, item level, class, bind
+type). The app imports them with the rest of the addon's file. Disenchanting tables and a
+list of vendor prices are read from your own TradeSkillMaster install (Settings, Price Broker
+Forever addon, TradeSkillMaster folder); nothing of TradeSkillMaster is copied or shipped. Vendor prices
+seen in the game win over TradeSkillMaster's.
+
+**Material cost** of N crafts, for each reagent r needed qr times per
+craft:
+
+```
+need = N q_r
+cost_r = vendor price x need   (a vendor sells it and it is cheaper)
+= sum of the cheapest listed units, walked unit by unit up to need
+cost = sum over reagents of cost_r
+```
+
+Vendor reagents: on. The order book is the open auctions of the
+latest download of every auction house of the market. When the book has fewer units than
+needed, the missing ones are priced at the item's sell price; a reagent with no price at all
+leaves the profit empty.
+
+**Value** of what one craft makes (u = average units made):
+
+```
+AH         = u x price that sells within H hours x (1 - cut)
+vendor     = u x what a vendor pays
+disenchant = u x sum over materials (average units given x material price x (1 - cut))
+best use   = the highest of the three
+profit     = best use - material cost,   margin = profit / material cost
+```
+
+H = 8 h (the usual sale price P50, then the lowest price listed now,
+when the item has no such price). Items bound on pickup have no AH value. An item can be
+disenchanted when it is armor, a weapon or a profession item of quality uncommon to epic,
+not a shirt or a tabard and not in TradeSkillMaster's list of exceptions; the average
+units come from its table for its class, quality and item level. Disenchanting counts as a
+use: on. "Only profitable" shows the recipes whose profit per
+craft is at least 0 (none).
+
+**The craft list and the buy list.** The reagents of every recipe of the craft list
+are added up per market; what your characters hold (bags, bank, mail) is subtracted:
+on. Reagents cheaper at a vendor go to a vendor list: the addon
+names them when you talk to a vendor that sells them. The others go to the Broker Buy tab
+with the units to buy and a price limit:
+
+```
+limit = price of the last unit needed in the book x (1 + slack)
+```
+
+slack = 5 %. Broker Buy counts what you buy from the moment the craft
+list last changed and shows the units still to buy.
+
+## 13. When the numbers are updated (background work)
 
 Three jobs run side by side, each in its own process, so none waits for another and the
 window never waits for them:

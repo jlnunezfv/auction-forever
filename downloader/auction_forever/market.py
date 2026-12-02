@@ -622,5 +622,19 @@ class WatchlistStore:
                      int(quantity), int(unit_price), "paper" if paper else "manual",
                      1 if paper else 0, target_price, note))
 
+    # -- craft list (crafting.py) ---------------------------------------------
+    def set_craft(self, region: str, market: str, recipe_id: int, crafts: int) -> None:
+        """Craft a recipe this many times (0 = take it off the craft list)."""
+        if crafts <= 0:
+            self._write("DELETE FROM craft_queue WHERE region = ? AND market = ? AND"
+                        " recipe_id = ?", (region, market, recipe_id))
+        else:
+            self._write("INSERT OR REPLACE INTO craft_queue (region, market, recipe_id, crafts,"
+                        " added_at) VALUES (?,?,?,?,?)",
+                        (region, market, recipe_id, int(crafts), int(time.time())))
+
+    def clear_crafts(self, region: str, market: str) -> None:
+        self._write("DELETE FROM craft_queue WHERE region = ? AND market = ?", (region, market))
+
     def remove_buy(self, buy_id: int) -> None:
         self._write("DELETE FROM my_buys WHERE id = ?", (buy_id,))

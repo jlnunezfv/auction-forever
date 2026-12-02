@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QComboBox, QProgressBar, QCompleter, QFrame, QHBo
 from .. import __version__, fmt, markets
 from .core import Shared
 from .page_auctions import AuctionsPage
+from .page_crafting import CraftingPage
 from .page_downloads import DownloadsPage
 from .page_home import HomePage
 from .page_ingame import InGamePage
@@ -33,7 +34,7 @@ SECTIONS = (
     ("Sell", (("home", "⌂   Today"), ("myauctions", "♦   My auctions"),
               ("portfolio", "$   Portfolio"))),
     ("Buy and market", (("opportunities", "★   Opportunities"), ("watchlist", "◉   Watchlist"),
-                        ("market", "▦   Market"))),
+                        ("crafting", "⚗   Crafting"), ("market", "▦   Market"))),
     ("Data", (("auctions", "☰   Auction browser"), ("ingame", "⌖   In-game scans"),
               ("downloads", "⇩   Download status"))),
     ("App", (("tools", "⚒   Maintenance"), ("settings", "⚙   Settings"), ("log", "≡   Log"),
@@ -69,7 +70,8 @@ class MainWindow(QMainWindow):
         root.addLayout(right, 1)
         self.setCentralWidget(central)
 
-        for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, MyAuctionsPage,
+        for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, CraftingPage,
+                    MyAuctionsPage,
                     PortfolioPage,
                     AuctionsPage,
                     InGamePage, DownloadsPage, ToolsPage, SettingsPage, LogPage, MethodologyPage,

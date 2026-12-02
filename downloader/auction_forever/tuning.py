@@ -63,6 +63,9 @@ GROUPS = (
      "The advice on your listed auctions, the data age warning and the notices."),
     ("patterns", "Patterns and events",
      "Hour and weekday patterns, undercuts and the gold per hour comparison."),
+    ("craft", "Crafting",
+     "How the Crafting page values what you make and prices the reagents, and how the craft"
+     " list becomes the Broker Buy list."),
     ("work", "Background work",
      "The download, the statistics and the addon import run side by side, each in its own"
      " process: how often, how long a write waits for another one, and how often the Log"
@@ -70,6 +73,7 @@ GROUPS = (
 )
 GROUP_NAMES = {k: name for k, name, _ in GROUPS}
 
+CR = "auction_forever.crafting"
 W = "auction_forever.background"
 B = "auction_forever.backup"
 SJ = "auction_forever.statsjob"
@@ -300,6 +304,31 @@ PARAMS: tuple[Param, ...] = (
           " A house without a new scan since the last run is taken from a cache"
           " (data/work/house-cache) instead of being read again: the same numbers, sooner.",
           targets=((K, "HOUSE_CACHE", 1),)),
+    # -- crafting (crafting.py) -------------------------------------------------------
+    Param("craft_sell_hours", "craft", "Value crafted items at the price that sells within",
+          8, "hours", 2, 24,
+          "Which of the app's prices values what you craft: 2, 8 or 24 hours (other values"
+          " use the nearest one). Without it the usual sale price (P50), then the lowest"
+          " price listed now.", ((CR, "SELL_HOURS", 1),)),
+    Param("craft_buy_slack", "craft", "Buy list: pay up to the book price plus", 0.05, "pct",
+          0, 1, "The Broker Buy limit of a reagent is the price of the last unit you need in"
+          " the order book plus this share, so a small new listing does not block you.",
+          ((CR, "BUY_SLACK", 1),)),
+    Param("craft_use_vendor", "craft", "Buy reagents from vendors when cheaper", True, "bool",
+          help="Use the vendor price of a reagent a vendor sells (seen in the game, else"
+               " TradeSkillMaster's list) when it is cheaper than the auction house.",
+          targets=((CR, "USE_VENDOR", 1),)),
+    Param("craft_subtract_held", "craft", "Craft list: buy only what I do not hold", True,
+          "bool", help="Subtract what your characters hold in bags, bank and mail (Price"
+                       " Broker Forever's inventory) from the reagents to buy.",
+          targets=((CR, "SUBTRACT_HELD", 1),)),
+    Param("craft_count_disenchant", "craft", "Count disenchanting as a use", True, "bool",
+          help="Best use can be disenchanting: the materials an item gives on average"
+               " (TradeSkillMaster's table) valued at their auction house price after the"
+               " cut.", targets=((CR, "COUNT_DISENCHANT", 1),)),
+    Param("craft_min_profit", "craft", "\"Only profitable\": at least", 0, "money", 0, 1e10,
+          "Profit per craft a recipe needs to show with \"Only profitable\" ticked.",
+          ((CR, "MIN_PROFIT", 1),)),
     Param("perf_keep", "work", "Job runs kept in the performance history", 2000, "int", 100,
           100000, "Download status shows how long each background job took and how long it"
           " waited for the database, from this many latest runs.", ((PL, "PERF_KEEP", 1),)),

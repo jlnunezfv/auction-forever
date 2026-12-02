@@ -1,0 +1,369 @@
+"""Crafting: which recipes pay at the current prices, and the craft list that
+becomes the Broker Buy list (crafting.py)."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QPushButton,
+                               QSpinBox, QSplitter, QTabWidget, QVBoxLayout, QWidget)
+
+from .. import crafting, dbfiles, fmt, tsm_data
+from .page import Page
+from .theme import colors
+from .widgets import Col, DataTable, label
+
+ALL = "All professions"
+
+
+class CraftingPage(Page):
+    key = "crafting"
+    title = "Crafting"
+    subtitle = ("Which recipes pay at the current prices: what one craft is worth at the"
+                " auction house, at a vendor and disenchanted, against the cost of its reagents"
+                " bought from the order book (or a vendor). Pick a recipe, choose how many to"
+                " craft and add it to the craft list: its reagents go to the Broker Buy tab of"
+                " Price Broker Forever. Recipes are recorded by the addon when you open a"
+                " profession window in the game.")
+
+    def __init__(self, shared, parent=None):
+        super().__init__(shared, parent)
+        self.prices = None
+        self.all_rows: list[dict] = []
+        bar = QHBoxLayout()
+        self.profession = QComboBox()
+        self.profession.addItem(ALL)
+        self.profession.currentTextChanged.connect(lambda _t: self._filter())
+        bar.addWidget(label("Profession:"))
+        bar.addWidget(self.profession)
+        self.known = QCheckBox("Only recipes I know")
+        self.known.setToolTip("Recipes one of your characters learned (seen by the addon)")
+        self.known.toggled.connect(lambda _v: self._filter())
+        bar.addWidget(self.known)
+        self.profitable = QCheckBox("Only profitable")
+        self.profitable.setToolTip("Profit per craft at least the minimum in Settings, Crafting")
+        self.profitable.toggled.connect(lambda _v: self._filter())
+        bar.addWidget(self.profitable)
+        self.search = QLineEdit(placeholderText="Search recipe or item")
+        self.search.textChanged.connect(lambda _t: self._filter())
+        bar.addWidget(self.search, 1)
+        refresh = QPushButton("Refresh")
+        refresh.setToolTip("Read the prices and recipes again")
+        refresh.clicked.connect(self.refresh)
+        bar.addWidget(refresh)
+        self.layout_.addLayout(bar)
+        self.info = label(muted=True, wrap=True)
+        self.add(self.info)
+
+        self.table = DataTable("crafting", [
+            Col("recipe_id", "Recipe ID", "id", hidden=True),
+            Col("item_id", "Item ID", "id", hidden=True),
+            Col("name", "Recipe", width=220),
+            Col("profession", "Profession", width=110),
+            Col("category", "Category", hidden=True),
+            Col("made", "Makes", "rate", "Items one craft makes (average)"),
+            Col("ah", "AH value", "money", "What one craft sells for at the auction house"
+                " after the cut (price that sells within the hours set in Settings, Crafting)",
+                120),
+            Col("vendor", "Vendor value", "money", "What a vendor pays for one craft", 110),
+            Col("disenchant", "Disenchant value", "money", "Average materials one craft gives"
+                " when disenchanted, at their auction house value after the cut", 120),
+            Col("cost", "Material cost", "money", "Reagents of one craft: the cheapest of the"
+                " order book now, or a vendor when cheaper", 120),
+            Col("profit", "Profit", "money", "Best use minus material cost", 120),
+            Col("margin", "Margin", "signed", "Profit / material cost"),
+            Col("best_use", "Best use", width=100),
+            Col("velocity", "Sales / hour", "rate", "Units of the item sold per hour in this"
+                " market"),
+            Col("grade", "Confidence", tip="Of the item's sell price: A reliable, B"
+                " approximate, C little data"),
+            Col("listed", "Listed now", "num", hidden=True),
+            Col("item_level", "Item level", "num", hidden=True),
+            Col("known_by", "Known by", width=140),
+            Col("price_how", "AH price used", hidden=True),
+        ], self.prefs, row_menu=self._menu)
+        self.table.set_style(self._style)
+        self.table.current_changed.connect(lambda _r: self._show_detail())
+        self.table.activated.connect(lambda r: r.get("item_id") and shared.open_item(r["item_id"]))
+
+        # -- the selected recipe -------------------------------------------------------
+        detail = QWidget()
+        dl = QVBoxLayout(detail)
+        dl.setContentsMargins(0, 6, 0, 0)
+        row = QHBoxLayout()
+        self.detail_title = label("Pick a recipe above.")
+        row.addWidget(self.detail_title, 1)
+        row.addWidget(label("Crafts:"))
+        self.crafts = QSpinBox(minimum=1, maximum=10000, value=1)
+        self.crafts.setToolTip("How many times to craft it: the reagents are priced by walking"
+                               " the order book for that many")
+        self.crafts.valueChanged.connect(lambda _v: self._show_detail())
+        row.addWidget(self.crafts)
+        self.add_button = QPushButton("Add to craft list")
+        self.add_button.setToolTip("Put this many crafts on the craft list (replaces the number"
+                                   " already there)")
+        self.add_button.clicked.connect(self._add_to_list)
+        row.addWidget(self.add_button)
+        dl.addLayout(row)
+        self.summary = label(wrap=True)
+        dl.addWidget(self.summary)
+        self.mats = DataTable("crafting_reagents", self._mat_cols(per_craft=True), self.prefs)
+        self.mats.activated.connect(lambda r: shared.open_item(r["item_id"]))
+        dl.addWidget(self.mats, 1)
+
+        # -- the craft list --------------------------------------------------------------
+        plan = QWidget()
+        pl = QVBoxLayout(plan)
+        pl.setContentsMargins(0, 6, 0, 0)
+        row = QHBoxLayout()
+        for text, fn, tip in (
+                ("Remove", self._remove, "Take the selected recipe off the craft list"),
+                ("Clear", self._clear, "Empty the craft list of this market"),
+                ("Send to Broker Buy now", self._send, "Write the buy list for Price Broker"
+                 " Forever now (it is also sent after every download); /reload in the game")):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch(1)
+        self.plan_info = label(muted=True)
+        row.addWidget(self.plan_info)
+        pl.addLayout(row)
+        split = QSplitter(Qt.Horizontal)
+        self.plan = DataTable("craft_list", [
+            Col("recipe_id", "Recipe ID", "id", hidden=True),
+            Col("name", "Recipe", width=200),
+            Col("crafts", "Crafts", "num"),
+            Col("cost", "Material cost", "money", width=120),
+            Col("best", "Value", "money", "Best use of what they make", 120),
+            Col("profit", "Profit", "money", width=120),
+        ], self.prefs)
+        self.plan.set_empty("The craft list is empty: pick a recipe, choose how many crafts and"
+                            " click Add to craft list.")
+        self.plan.current_changed.connect(self._plan_selected)
+        self.plan_mats = DataTable("craft_list_reagents", self._mat_cols(per_craft=False),
+                                   self.prefs)
+        self.plan_mats.activated.connect(lambda r: shared.open_item(r["item_id"]))
+        split.addWidget(self.plan)
+        split.addWidget(self.plan_mats)
+        split.setSizes([400, 700])
+        pl.addWidget(split, 1)
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(detail, "Selected recipe")
+        self.tabs.addTab(plan, "Craft list")
+        main = QSplitter(Qt.Vertical)
+        main.addWidget(self.table)
+        main.addWidget(self.tabs)
+        main.setSizes([520, 330])
+        self.add(main, 1)
+
+    @staticmethod
+    def _mat_cols(per_craft: bool) -> list[Col]:
+        cols = [Col("item_id", "Item ID", "id", hidden=True), Col("name", "Reagent", width=200)]
+        if per_craft:
+            cols += [Col("per_craft", "Per craft", "num"), Col("need", "Needed", "num")]
+        else:
+            cols += [Col("total", "Needed", "num"), Col("held", "You hold", "num",
+                                                       "In your characters' bags, bank and"
+                                                       " mail"),
+                     Col("to_buy", "To buy", "num")]
+        cols += [
+            Col("source", "Buy from", width=110),
+            Col("unit_price", "Unit price", "money", "Average price of the units needed",
+                110),
+            Col("cost", "Cost", "money", width=110),
+            Col("ah_last", "Last unit", "money", "Price of the last unit needed in the order"
+                " book", 110),
+            Col("vendor_price", "Vendor price", "money", width=110),
+            Col("ah_units", "Listed (up to need)", "num", hidden=per_craft),
+            Col("short", "Missing in the book", "num", "Units the order book cannot give now"),
+        ]
+        if not per_craft:
+            cols.append(Col("max_price", "Broker Buy limit", "money", "Most to pay per unit in"
+                            " the Broker Buy tab", 120))
+        return cols
+
+    # -- loading ------------------------------------------------------------------------------
+    def refresh(self) -> None:
+        get = self.shared.actions.get("config")
+        cfg = get() if get else None
+        self.load_async((self.shared.ctx.market, self.data.region,
+                         cfg.wow_addons_path if cfg else "", cfg.tsm_path if cfg else ""),
+                        self._load, self._show, "recipes and prices")
+
+    def _load(self, params):
+        market, region, addons, tsm_path = params
+        conn = dbfiles.connect_ro(self.data.db_path)
+        try:
+            prices = crafting.load(conn, region, market)
+            rows = crafting.analyze(prices)
+            status = crafting.status(conn)
+            status["tsm"] = tsm_data.status_text(conn)
+            plan = crafting.queue(conn, region, market)
+            plan_mats = crafting.list_materials(conn, region, market, prices)
+        finally:
+            conn.close()
+        status["tsm_folder"] = str(tsm_data.folder(addons, tsm_path) or "")
+        return prices, rows, status, plan, plan_mats
+
+    def _show(self, result) -> None:
+        self.prices, self.all_rows, status, plan, plan_mats = result
+        current = self.profession.currentText()
+        self.profession.blockSignals(True)
+        self.profession.clear()
+        names = sorted({r["profession"] for r in self.all_rows})
+        self.profession.addItems([ALL] + names)
+        self.profession.setCurrentText(current if current in names else ALL)
+        self.profession.blockSignals(False)
+        if not status["recipes"]:
+            self.info.setText(
+                "No recipe yet. Install Price Broker Forever 1.2.0 or newer (Settings), then in"
+                " the game open the window of each profession of your characters: the addon"
+                " records every recipe of it. Log out or type /reload so WoW saves the file;"
+                " the app reads it within 5 minutes. " + status["tsm"])
+        else:
+            self.info.setText(
+                f"{status['recipes']:,} recipes of {status['professions']} professions;"
+                f" {status['known']:,} learned by {status['characters']} character(s)."
+                f" Vendor prices: {status['vendor_game']:,} seen in the game,"
+                f" {status['vendor_tsm']:,} from TradeSkillMaster. {status['tsm']}"
+                f"  ·  {self.shared.context_text()}")
+        self._filter()
+        self._show_plan(plan, plan_mats)
+
+    def _filter(self) -> None:
+        prof = self.profession.currentText()
+        text = self.search.text().strip().lower()
+        rows = [r for r in self.all_rows if r.get("item_id")]
+        if prof and prof != ALL:
+            rows = [r for r in rows if r["profession"] == prof]
+        if self.known.isChecked():
+            rows = [r for r in rows if r["known"]]
+        if self.profitable.isChecked():
+            rows = [r for r in rows if r["profit"] is not None
+                    and r["profit"] >= max(crafting.MIN_PROFIT, 1)]
+        if text:
+            rows = [r for r in rows if text in (r["name"] or "").lower()
+                    or text in (r["item_name"] or "").lower()]
+        self.table.set_rows(rows, keep="recipe_id")
+        if not self.all_rows:
+            self.table.set_empty("No recipe recorded yet (see above).")
+        else:
+            self.table.set_empty("No recipe matches the filters.")
+        self._show_detail()
+
+    def _style(self, row):
+        c = colors()
+        if row.get("profit") is None:
+            return None, c.get("muted")
+        if row["profit"] > 0:
+            return None, c.get("green")
+        return None, None
+
+    # -- the selected recipe ------------------------------------------------------------
+    def _show_detail(self) -> None:
+        row = self.table.current()
+        if not row or self.prices is None:
+            self.detail_title.setText("Pick a recipe above.")
+            self.summary.setText("")
+            self.mats.set_rows([])
+            self.add_button.setEnabled(False)
+            return
+        n = self.crafts.value()
+        mats = crafting.materials(self.prices, row["recipe_id"], n)
+        value = crafting.value(self.prices, row)
+        cost = sum(m["cost"] for m in mats)
+        self.add_button.setEnabled(True)
+        self.detail_title.setText(f"<b>{row['name']}</b>  ({row['profession']})"
+                                  + (f"  ·  known by {row['known_by']}" if row["known_by"]
+                                     else "  ·  none of your characters knows it"))
+        parts = [f"{n} craft(s) make {value['made'] * n:g} x {row['item_name']}."]
+        for key, text in (("ah", "Auction house"), ("vendor", "Vendor"),
+                          ("disenchant", "Disenchant")):
+            if value[key] is not None:
+                parts.append(f"{text}: {fmt.format_money(value[key] * n)}.")
+        if value["bop"]:
+            parts.append("Bind on pickup: cannot be sold at the auction house.")
+        parts.append(f"Material cost: {fmt.format_money(cost)}.")
+        if value["best"] is not None and not any(m["source"] == "no price" for m in mats):
+            profit = value["best"] * n - cost
+            parts.append(f"<b>Profit ({value['best_use']}): {fmt.format_money(profit)}</b>"
+                         + (f" ({profit / cost:+.0%})." if cost else "."))
+        short = sum(m["short"] for m in mats if m["source"] != "vendor")
+        if short:
+            parts.append(f"The order book is short of {short:,} reagent unit(s): priced at"
+                         " their usual price.")
+        if value.get("velocity") is not None:
+            parts.append(f"The item sells {value['velocity']:,.1f} per hour in this market.")
+        self.summary.setText(" ".join(parts))
+        self.mats.set_rows(mats)
+
+    def _menu(self, row):
+        items = [("Add to craft list", lambda r: self._add_to_list())]
+        if row.get("item_id"):
+            items.append(("Open item sheet", lambda r: self.shared.open_item(r["item_id"])))
+            items.append(("Order book", lambda r: self.shared.open_item(r["item_id"], None,
+                                                                        "book")))
+        return items
+
+    def _add_to_list(self) -> None:
+        row = self.table.current()
+        if not row:
+            return
+        self.shared.store.set_craft(self.data.region, self.shared.ctx.market, row["recipe_id"],
+                                    self.crafts.value())
+        self.plan_info.setText(f"Added: {self.crafts.value()} x {row['name']}. Send it to"
+                               " Broker Buy, then /reload in the game.")
+        self.tabs.setCurrentIndex(1)
+        self.refresh()
+
+    # -- the craft list ---------------------------------------------------------------------
+    def _show_plan(self, plan: list[dict], mats: list[dict]) -> None:
+        rows = []
+        for q in plan:
+            r = next((x for x in self.all_rows if x["recipe_id"] == q["recipe_id"]), None)
+            name = r["name"] if r else f"Recipe {q['recipe_id']}"
+            out = {"recipe_id": q["recipe_id"], "name": name, "crafts": q["crafts"],
+                   "cost": None, "best": None, "profit": None}
+            if r and self.prices is not None:
+                m = crafting.materials(self.prices, q["recipe_id"], q["crafts"])
+                v = crafting.value(self.prices, r)
+                out["cost"] = sum(x["cost"] for x in m)
+                if v["best"] is not None:
+                    out["best"] = v["best"] * q["crafts"]
+                    out["profit"] = out["best"] - out["cost"]
+            rows.append(out)
+        self.plan.set_rows(rows, keep="recipe_id")
+        self.plan_mats.set_rows(mats)
+        buy = sum(m["cost"] or 0 for m in mats)
+        self.plan_info.setText(f"{len(rows)} recipe(s), reagents to buy: {fmt.format_money(buy)}"
+                               f"  ·  {self.shared.context_text()}")
+
+    def _plan_selected(self, row) -> None:
+        if row:
+            self.crafts.blockSignals(True)
+            self.crafts.setValue(int(row["crafts"]))
+            self.crafts.blockSignals(False)
+
+    def _remove(self) -> None:
+        row = self.plan.current()
+        if row:
+            self.shared.store.set_craft(self.data.region, self.shared.ctx.market,
+                                        row["recipe_id"], 0)
+            self.refresh()
+
+    def _clear(self) -> None:
+        self.shared.store.clear_crafts(self.data.region, self.shared.ctx.market)
+        self.refresh()
+
+    def _send(self) -> None:
+        window = self.shared.window
+        settings = window.pages.get("settings") if window is not None else None
+        if settings is None:
+            return
+        settings.send_broker_prices()
+        self.plan_info.setText("Sending the buy list to Price Broker Forever (see Settings for"
+                               " the result); type /reload in the game to load it.")
+
+    def main_table(self):
+        return self.table

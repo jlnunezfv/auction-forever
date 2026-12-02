@@ -5,10 +5,11 @@
 --   * PriceBrokerForeverDB (SavedVariables, written by WoW): this addon's own
 --     settings, the last price used per item, the log of posted auctions
 --     (with their deposit), the log of purchases and each character's
---     inventory (bags, bank, mail). The app only reads it.
+--     inventory (bags, bank, mail), and the recipes and vendor prices seen
+--     in the game (Crafting.lua). The app only reads it.
 --   * PriceBrokerForever_AppData (the addon folder PriceBrokerForever_Data,
 --     written by the Auction Forever desktop app): recommended prices and
---     the buy list.
+--     the buy list (with the materials of the app's craft list).
 -- WoW reads both only when you log in or type /reload.
 local addonName, ns = ...
 
@@ -226,6 +227,9 @@ ns.RegisterEvent("ADDON_LOADED", function(_, loaded)
         for _, line in ipairs(ns.Data:LoadReport()) do
             ns.Print(line)
         end
+        if ns.Crafting then
+            ns.Print(ns.Crafting.Report())
+        end
     elseif loaded == "Blizzard_AuctionHouseUI" then
         ns.Fire("AH_UI_LOADED")
     end
@@ -253,15 +257,23 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         for _, line in ipairs(ns.Data:LoadReport()) do
             ns.Print(line)
         end
+        if ns.Crafting then
+            ns.Print(ns.Crafting.Report())
+        end
         ns.Print("Open the auction house and click the \"Price Broker\" tab. /pbf reset puts the settings back to their defaults.")
     elseif text == "inventory" or text == "inv" then
         ns.Print(ns.Inventory:Report())
+    elseif text == "crafting" or text == "craft" then
+        ns.Print(ns.Crafting.Report())
+        if ns.Crafting:Scan() == nil then
+            ns.Print("Open a profession window to record its recipes; talk to a vendor to record its prices.")
+        end
     elseif text == "reset" then
         ns.db.settings = {}
         ns.InitDB()
         ns.Fire("SETTINGS_CHANGED")
         ns.Print("Settings reset.")
     else
-        ns.Print("Commands: /pbf (status), /pbf inventory (read your bags now), /pbf reset")
+        ns.Print("Commands: /pbf (status), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf reset")
     end
 end
