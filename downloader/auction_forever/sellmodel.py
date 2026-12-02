@@ -43,6 +43,14 @@ CUT_FACTION = 0.05
 CUT_NEUTRAL = 0.15
 INTERVAL_Z = 1.28        # width of the price interval (1.28 = 80 %)
 EV_PER_HOUR = True       # also find the price with the most gold per hour (12.9)
+# 12.2c: the live order book bounds the price from below. Below the cheapest
+# competing listing every price has the same place in the queue (first), so a
+# lower price only buys protection against later undercuts, at a large cost.
+MARKET_FLOOR = True      # never price far below the cheapest competing listing
+MAX_UNDERCUT = 0.0       # at most this share below it (0 = 1 copper below)
+BAIT_SKIP = 0.10         # cheapest units ignored as bait: this share of a day of sales
+FOLLOW_MARKET_UP = True  # allow prices above P90 when the cheapest listing is dearer
+TOP_OF_QUEUE = True      # nothing reaches the chance: post first in the queue anyway
 
 
 def r_bucket(price: float, p50: float) -> int:
@@ -410,6 +418,30 @@ class Model:
         return units / hours if hours else None
 
 
+def market_anchor(book: Book, daily_units: float | None) -> int | None:
+    """12.2c: the cheapest competing price that is not bait: the price of the
+    first unit after the cheapest BAIT_SKIP x (a usual day of sales) units."""
+    skip = int(max(0.0, BAIT_SKIP) * (daily_units or 0.0))
+    for i, price in enumerate(book.prices):
+        if book.below[i + 1] > skip:
+            return price
+    return None
+
+
+def market_low(model: "Model") -> int | None:
+    """12.2c: the lowest price the model may give: the market anchor minus
+    MAX_UNDERCUT (1 copper below it when 0). None when the rule is off or
+    nothing is listed."""
+    if not MARKET_FLOOR or not model.book.prices:
+        return None
+    daily = model.demand_quantiles(24, (0.5,))[0] if model.windows(24) else None
+    anchor = market_anchor(model.book, daily)
+    if anchor is None:
+        return None
+    low = int(anchor * (1 - MAX_UNDERCUT)) if MAX_UNDERCUT > 0 else anchor - 1
+    return max(1, min(low, anchor - 1)) if anchor > 1 else 1
+
+
 def candidates(book: Book, percentiles: list, cap: int | None) -> list[int]:
     """Prices a seller would type: every price level minus 1 copper (to be
     the cheapest at that level) and the genuine sale percentiles."""
@@ -438,33 +470,56 @@ class HorizonResult:
     below_floor: int | None = None  # the price that would reach the chance, under the floor
     low: int | None = None        # interval around the price (INTERVAL_Z)
     high: int | None = None
+    queue_top: bool = False       # 12.2c: nothing reached the chance above the market
+    #                               floor, so the price is first in the queue (prob lower)
+    market_low: int | None = None  # 12.2c: lowest price allowed by the live order book
 
 
 def sell_prices(model: Model, qty: float, percentiles: dict, floor: int | None,
                 cap: int | None, cut: float, target: float | None = None,
                 deposit: float = 0.0, horizons=HORIZONS) -> dict[int, HorizonResult]:
-    """The price to type for each horizon (12.2), with its interval."""
+    """The price to type for each horizon (12.2), with its interval. The live
+    order book bounds it from below (12.2c): never under market_low()."""
     target = TARGET if target is None else target
+    low_ok = market_low(model)
+    if low_ok and cap and cap < low_ok and FOLLOW_MARKET_UP:
+        cap = low_ok   # the market is dearer than every recent sale: follow it
     cands = candidates(model.book, list(percentiles.values()), cap)
+    if low_ok:
+        cands = [c for c in cands if c >= low_ok]
+        if not cap or low_ok <= cap:
+            cands.append(low_ok)
     out = {}
     for h in horizons:
-        r = HorizonResult(h, listing=listing_hours(h))
+        r = HorizonResult(h, listing=listing_hours(h), market_low=low_ok)
         if not model.enough(h):
             r.fallback = True
         price, prob = model.best_price(qty, h, cands, target)
+        if price is None and low_ok and TOP_OF_QUEUE and (not cap or low_ok <= cap):
+            price, prob = low_ok, model.prob(low_ok, qty, h)
+            r.queue_top = True
         if price is not None and floor and price < floor:
             r.wait, r.below_floor = True, price
+            r.queue_top = False
         elif price is not None:
             r.price, r.prob = price, prob
             r.eta = model.eta(price, qty, h)
             r.net = net_per_unit(prob, price, cut, deposit)
-            r.low, r.high = model.price_band(qty, h, cands, target)
-            if r.low is not None and floor:
-                r.low = max(r.low, floor)
+            if not r.queue_top:
+                r.low, r.high = model.price_band(qty, h, cands, target)
+            for bound in (floor, low_ok):
+                if r.low is not None and bound:
+                    r.low = max(r.low, bound)
         else:
             r.wait = True
         out[h] = r
     return out
+
+
+def allowed(prices: list, floor: int | None, low_ok: int | None) -> list[int]:
+    """The prices of a list that respect the floor (P25) and the market floor (12.2c)."""
+    bound = max(floor or 0, low_ok or 0)
+    return [int(p) for p in prices if p and p >= bound]
 
 
 @dataclass

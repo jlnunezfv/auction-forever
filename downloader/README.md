@@ -662,10 +662,26 @@ are reported) and how many item names are loaded.
 Every setting of `config.json` as a form, in tabs: **General** (API,
 downloads, what to download, Wowhead), **Files and addons** (data folder and
 both addons), **Window** (theme, names, My auction house, shortcuts), then one
-tab per group of **analysis settings**: Sell prices, Market statistics,
+tab per group of **analysis settings**: Price algorithm, Market statistics,
 Calibration and my results, Flipping, My auctions and alerts, Patterns and
-events. Every threshold, weight and behaviour the analyses use is there, with
-its default and what it does; **Defaults of this tab** puts them back. Only
+events, Crafting, Background work. Every threshold, weight and behaviour the
+analyses use is there, with its default and what it does; **Defaults of this
+tab** puts them back.
+
+**Price algorithm** lists every factor of the 2 / 8 / 24 h sell prices,
+grouped by what it does (what you aim for, the live order book, limits from
+past sales, how the history is weighted, learning from what really sold,
+costs). Each row has the factor's name with an **ⓘ** (hover it: what the
+factor does, its range and its recommended value), a slider and a box for the
+value, the possible range, the recommended value and **↺** to put the
+recommended value back. Changed factors turn orange and the top of the tab
+counts them; **Reset all to recommended** puts every one back. **Try it on an
+item** recomputes one item's prices in your auction house with the recommended
+values and with the values on the tab, side by side, before you save.
+
+![Price algorithm](docs/settings-pricing.png)
+
+Only
 the values you change are saved (`config.json`, `analysis`); downloads use
 them from the next statistics computation. **Save settings** checks the
 values, writes `config.json` (see below) and applies them at once.

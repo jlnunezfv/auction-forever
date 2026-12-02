@@ -354,8 +354,19 @@ function Data.Suggest(entry, auctions, settings)
             price, reason = appPrice, "no other auctions: " .. appReason
         end
     else -- smart
+        local raise = settings.maxRaisePercent or 50
+        local limit = appPrice and math.floor(appPrice * (1 + raise / 100)) or nil
         if appPrice and undercut and undercut < appPrice then
             price, reason = undercut, "the cheapest auction is below the app price: undercut it"
+        elseif appPrice and undercut and undercut > appPrice and raise > 0 then
+            -- Cheaper auctions sold since the app's download: never sell far
+            -- below everybody else.
+            if undercut <= limit then
+                price, reason = undercut, "the cheapest auction is above the app price: undercut it"
+            else
+                price, reason = limit, string.format("the cheapest auction is far above the app"
+                    .. " price: raised by %d %% (the most allowed)", raise)
+            end
         elseif appPrice then
             price, reason = appPrice, appReason
             if lowest then

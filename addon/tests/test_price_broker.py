@@ -174,7 +174,15 @@ class DataTest(BrokerTestCase):
         price, reason = self.suggest(e, "{ { unitPrice = 950, quantity = 5 }, { unitPrice = 900, quantity = 2, mine = true } }")
         self.assertEqual(price, 949)   # own auctions are ignored
         self.assertIn("undercut", reason)
-        price, _ = self.suggest(e, "{ { unitPrice = 1100, quantity = 5 } }")
+        # Cheaper auctions sold since the download: follow the market up.
+        price, reason = self.suggest(e, "{ { unitPrice = 1100, quantity = 5 } }")
+        self.assertEqual(price, 1099)
+        self.assertIn("above the app price", reason)
+        # ... by at most maxRaisePercent (a lone dear listing).
+        price, reason = self.suggest(e, "{ { unitPrice = 5000, quantity = 1 } }")
+        self.assertEqual(price, 1500)
+        self.assertIn("50 %", reason)
+        price, _ = self.suggest(e, "{ { unitPrice = 1100, quantity = 5 } }", maxRaisePercent=0)
         self.assertEqual(price, 1000)
 
     def test_suggest_respects_floor(self):
@@ -443,7 +451,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 2 here (3 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.2.1")
+        self.assertEqual(meta["Version"], "1.3.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")

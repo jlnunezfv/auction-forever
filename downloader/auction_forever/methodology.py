@@ -45,7 +45,7 @@ stayed (a reset, not a sale).</p>
 together (for example PvE Horde). Thin houses borrow strength from their market with a
 shrinkage weight (12.1):</p>
 {f("x = (n x_house + K x_market) / (n + K)")}
-<p>K = {v("k_shrink")} (Sell prices tab). Units are always <b>unit prices in copper</b>;
+<p>K = {v("k_shrink")} (Price algorithm tab). Units are always <b>unit prices in copper</b>;
 the cut of the auction house is {v("cut_faction")} on a faction house and
 {v("cut_neutral")} on the neutral one.</p>
 """),
@@ -54,7 +54,8 @@ the cut of the auction house is {v("cut_faction")} on a faction house and
 <ul>
 <li><b>Sales per hour</b> v = units sold / hours of the window. <b>Days of stock</b> =
 units listed now / (24 v).</li>
-<li><b>Min price</b> = P25 and <b>median</b> = P50 of the prices paid (weighted by units).</li>
+<li><b>Min price</b> (floor) = the {v("floor_q")} percentile and <b>median</b> = P50 of the
+prices paid (weighted by units).</li>
 <li><b>Sell chance 8 h / 24 h</b> = 1 - exp(-h t), with h = units sold / unit-hours on sale
 (a constant hazard).</li>
 <li><b>Max price</b> = the lowest of three ceilings: P90 of the prices paid; the highest
@@ -86,6 +87,22 @@ stack would have sold; at least {v("min_windows")} windows are needed.</p>
 <p>The <b>2 / 8 / 24 h price</b> is the highest price whose chance (after the corrections of
 sections 4 and 5) is at least {v("sell_target")}. Posted prices are stored relative to the
 P50 of the moment, so the model follows a market whose price moved.</p>
+<p><b>Market floor</b> (12.2c): the live order book bounds the price from below. Every
+price under the cheapest competing listing is first in the queue already, so going lower
+only buys protection against later undercuts, at a large cost (before this rule the search
+could fall to a sale percentile at half the market price). The anchor A is the price of the
+first unit listed after the cheapest {v("bait_skip")} of a usual day of sales (P50 of the 24 h
+demand), so a few bait units do not set the market (they still count in the queue). Then</p>
+{f("L = A - 1 copper when u = 0, else A x (1 - u)" + chr(10) +
+   "price = highest p >= L with P(p, q, H) >= target")}
+<p>with u = {v("max_undercut")} (rule on: {v("market_floor")}). When the cheapest listing is
+dearer than P90 of recent sales the price may follow it up ({v("follow_market_up")});
+otherwise P90 stays the ceiling. When no price at or above L reaches the chance, the price is
+L itself, first in the queue, shown with its real lower chance ({v("top_of_queue")}; off =
+"wait"). A price under the min price (floor) is still "wait". In the game, Price Broker
+Forever's Smart mode also undercuts the cheapest auction it sees when that one is dearer
+than the app's price (cheaper auctions sold since the download), raising the price by at
+most 50 %.</p>
 <p><b>Interval</b> (12.2b): with n_eff = (sum w)^2 / sum w^2 windows, the chance has a
 standard error se = sqrt(t (1 - t) / n_eff). The low price is the price at t + z se (sells
 almost surely), the high price the one at t - z se (may still sell), z = {v("interval_z")}.

@@ -43,6 +43,7 @@ PRIOR_K = 5          # Beta prior strength (units) for the price curve (6.2)
 OUTLIER_FACTOR = 3   # order book: listings above 3 x P50 never compete (4.4)
 TREND_ALERT = 0.15
 UNDERCUT = 0.95
+FLOOR_Q = 0.25       # min price (floor) = this percentile of genuine sale prices; 0 = none
 BAIT_SHARE = 0.10    # "now vs usual" uses the cheapest units up to this share of a day of sales
 BUCKETS = [0, .85, .90, .95, 1.00, 1.05, 1.10, 1.20, 1.35, 1.50, 2.00]
 
@@ -67,6 +68,10 @@ V2_TYPES = {
     # quick wins (2026-12): buying price of a few units, price intervals
     "buy_vwap": "INTEGER", "buy_units": "INTEGER",
     **{f"{k}_{h}h": "INTEGER" for h in sellmodel.HORIZONS for k in ("low", "high")},
+    # 12.2c: lowest price the live order book allows; 1 = first in the queue
+    # because no price above it reached the chance aimed at
+    "market_low": "INTEGER",
+    **{f"queue_top_{h}h": "INTEGER" for h in sellmodel.HORIZONS},
     # 12.9 most gold per hour with re-posts
     "evh_price": "INTEGER", "evh_listing": "INTEGER", "evh_prob": "REAL", "evh_rate": "REAL",
     # 12.10 own results
@@ -727,7 +732,9 @@ def finalize(acc: Acc, window_hours: float, normal: float | None, now: int) -> d
         "computed_at": now,
         "window_hours": window_hours,
         "max_price": max_price,
-        "floor_price": p25,
+        "floor_price": (p25 if FLOOR_Q == 0.25 else
+                        weighted_percentiles(acc.prices, [FLOOR_Q])[0] if FLOOR_Q > 0
+                        else None),
         "sell_prob_8h": 1 - math.exp(-h * 8) if h is not None else None,
         "sell_prob_24h": 1 - math.exp(-h * 24) if h is not None else None,
         "grade": _grade(acc.ended, acc.with_sale, str_low, str_high, window_hours),
