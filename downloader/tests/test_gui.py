@@ -503,3 +503,24 @@ def test_market_overview_and_empty_states(window):
     wl = window.pages["watchlist"].table
     assert not wl.rows() and "follow no item" in wl.empty.text()
     assert not wl.empty.isHidden()
+
+
+def test_price_broker_check_for_new_version(window, tmp_path, monkeypatch):
+    import time
+
+    from auction_forever import addon_install
+    asked = []
+
+    def fake_latest(token, branch="", opener=None, artifact=addon_install.ARTIFACT):
+        asked.append(artifact)
+        return addon_install.Build(1, "2026-12-02T05:46:00Z", "main", "cbfe8eb", "")
+    monkeypatch.setattr(addon_install, "latest_build", fake_latest)
+    window.go("settings")
+    page = window.pages["settings"]
+    page.broker_check.click()
+    end = time.time() + 10
+    while "Newest on GitHub" not in page.broker_status.text() and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert asked == ["PriceBrokerForever"]
+    assert "Newest on GitHub" in page.broker_status.text()
