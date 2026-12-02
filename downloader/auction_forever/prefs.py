@@ -27,6 +27,7 @@ DEFAULTS = {
     "opportunity_discount": 0.2,
     "flips_notified": {},       # item:suffix -> computed_at of the last flip notice
     "flips_near": False,        # Opportunities: also show the near misses
+    "craft_profit_rule": "",    # Crafting: profit filter ("", "gold" or "pct")
     "settings_tab": 0,
     "hidden_columns": {},       # table key -> [column keys]
     "column_widths": {},        # table key -> {column key: width}

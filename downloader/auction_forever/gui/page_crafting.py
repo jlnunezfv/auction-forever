@@ -39,9 +39,17 @@ class CraftingPage(Page):
         self.known.setToolTip("Recipes one of your characters learned (seen by the addon)")
         self.known.toggled.connect(lambda _v: self._filter())
         bar.addWidget(self.known)
-        self.profitable = QCheckBox("Only profitable")
-        self.profitable.setToolTip("Profit per craft at least the minimum in Settings, Crafting")
-        self.profitable.toggled.connect(lambda _v: self._filter())
+        self.profitable = QComboBox()
+        for text, rule in (("All recipes", ""), ("Profit in gold", "gold"),
+                           ("Margin %", "pct")):
+            self.profitable.addItem(text, rule)
+        self.profitable.setToolTip("Only profitable: profit per craft or margin at least the"
+                                   " minimum of Settings, Crafting (after the auction house"
+                                   " cut and the deposit)")
+        rule = self.prefs["craft_profit_rule"]
+        self.profitable.setCurrentIndex(max(0, self.profitable.findData(rule or "")))
+        self.profitable.currentIndexChanged.connect(lambda _i: self._rule_changed())
+        bar.addWidget(label("Only profitable:"))
         bar.addWidget(self.profitable)
         self.search = QLineEdit(placeholderText="Search recipe or item")
         self.search.textChanged.connect(lambda _t: self._filter())
@@ -68,8 +76,11 @@ class CraftingPage(Page):
             Col("category", "Category", hidden=True),
             Col("made", "Makes", "rate", "Items one craft makes (average)"),
             Col("ah", "AH value", "money", "What one craft sells for at the auction house"
-                " after the cut (price that sells within the hours set in Settings, Crafting)",
+                " after the cut and the expected deposit loss (price that sells within the"
+                " hours set in Settings, Crafting)",
                 120),
+            Col("ah_fees", "AH costs", "money", "Auction house cut plus the deposit you lose"
+                " when it does not sell (expected), per craft", 110, hidden=True),
             Col("vendor", "Vendor value", "money", "What a vendor pays for one craft", 110),
             Col("disenchant", "Disenchant value", "money", "Average materials one craft gives"
                 " when disenchanted, at their auction house value after the cut", 120),
@@ -283,9 +294,8 @@ class CraftingPage(Page):
             rows = [r for r in rows if r["profession"] == prof]
         if self.known.isChecked():
             rows = [r for r in rows if r["known"]]
-        if self.profitable.isChecked():
-            rows = [r for r in rows if r["profit"] is not None
-                    and r["profit"] >= max(crafting.MIN_PROFIT, 1)]
+        rule = self.profitable.currentData() or ""
+        rows = [r for r in rows if crafting.passes(r, rule)]
         if text:
             rows = [r for r in rows if text in (r["name"] or "").lower()
                     or text in (r["item_name"] or "").lower()]
@@ -295,6 +305,10 @@ class CraftingPage(Page):
         else:
             self.table.set_empty("No recipe matches the filters.")
         self._show_detail()
+
+    def _rule_changed(self) -> None:
+        self.prefs["craft_profit_rule"] = self.profitable.currentData() or ""
+        self._filter()
 
     def _style(self, row):
         c = colors()

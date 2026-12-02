@@ -180,16 +180,16 @@ def test_analyze(tmp_path):
     assert 7418 in rows and rows[7418]["best_use"] == "no item"
     bolt = rows[2963]
     assert bolt["cost"] == 200                        # 2 x 100
-    assert bolt["ah"] == pytest.approx(500 * 0.95)    # 8 h price after the 5 % cut
+    assert bolt["ah"] == pytest.approx(500 * 0.95 - 0.2 * 4)  # cut, expected deposit loss
     assert bolt["vendor"] == 40
     assert bolt["disenchant"] is None                 # trade goods
-    assert bolt["profit"] == pytest.approx(475 - 200)
+    assert bolt["profit"] == pytest.approx(474.2 - 200)
     assert bolt["known"] and bolt["known_by"] == "Tester"
     vest = rows[2385]
     # Bolt from the book (400), thread from the vendor (10 < 30)
     assert vest["cost"] == 410
     assert vest["vendor_reagents"] == 1
-    assert vest["ah"] == pytest.approx(3000 * 0.95)
+    assert vest["ah"] == pytest.approx(3000 * 0.95 - 0.2 * 1.5)
     # disenchanting: 1.2 Strange Dust x 250 x 0.95 (the essence has no price)
     assert vest["disenchant"] == pytest.approx(1.2 * 250 * 0.95)
     assert vest["best_use"] == "auction house"
@@ -203,7 +203,7 @@ def test_settings_change_the_analysis(tmp_path):
     p = crafting.load(db.conn, "eu", "pve_horde")
     vest = next(r for r in crafting.analyze(p) if r["recipe_id"] == 2385)
     assert vest["cost"] == 430                       # thread from the auction house
-    assert vest["ah"] == pytest.approx(2800 * 0.95)  # no 24 h price: the usual price (P50)
+    assert vest["ah"] == pytest.approx(2800 * 0.95 - 0.2 * 4.5)  # no 24 h price: P50
     assert vest["price_how"] == "usual sale price"
 
 
@@ -348,3 +348,29 @@ def test_parse_recipe_quantity_range():
                                    "horde_crafted_item": {"id": 7},
                                    "crafted_quantity": {"minimum": 2, "maximum": 4}})
     assert (r["name"], r["item"], r["min"], r["max"]) == ("X", 7, 2, 4)
+
+
+def test_deposit_and_profit_filter(tmp_path):
+    from auction_forever import sellmodel
+
+    db = make_db(tmp_path)
+    p = crafting.load(db.conn, "eu", "pve_horde")
+    vest = next(r for r in crafting.analyze(p) if r["recipe_id"] == 2385)
+    # no post of yours: deposit = 15 % of the vendor price (15) per 12 h, 8 h listing
+    dep = 15 * 0.15 * sellmodel.listing_hours(8) / 12
+    assert vest["deposit"] == pytest.approx(dep)
+    assert vest["ah"] == pytest.approx(3000 - 3000 * 0.05 - (1 - sellmodel.TARGET) * dep)
+    # deposits you really paid win
+    db.conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, quantity,"
+                    " unit_price, duration_h, deposit, imported_at) VALUES"
+                    " ('eu', 'T', 1, 2568, 2, 3000, 8, 160, 1)")
+    db.conn.commit()
+    p = crafting.load(db.conn, "eu", "pve_horde")
+    vest = next(r for r in crafting.analyze(p) if r["recipe_id"] == 2385)
+    assert vest["deposit"] == pytest.approx(80) and vest["deposit_how"] == "your posts"
+    row = {"profit": 500, "margin": 0.05}
+    tuning.apply({"craft_min_profit": 400, "craft_min_margin": 0.10})
+    assert crafting.passes(row, "gold") and not crafting.passes(row, "pct")
+    assert crafting.passes(row, "")
+    assert not crafting.passes({"profit": -1, "margin": -0.1}, "gold")
+    assert not crafting.passes({"profit": None, "margin": None}, "pct")

@@ -370,12 +370,16 @@ Settings, Flipping.
 ### Crafting
 
 Which recipes pay at the current prices. One row per recipe: what one craft
-is worth at the auction house (after the cut, at the app's price that sells
-within the hours set in Settings, Crafting), at a vendor and disenchanted,
+is worth at the auction house (at the app's price that sells within the
+hours set in Settings, Crafting, after the cut and the deposit you lose when
+it does not sell), at a vendor and disenchanted,
 the cost of its reagents (the cheapest units of the order book now, or a
 vendor when it sells the reagent for less), the **Profit** of the best use
 and the **Margin**. Filter by **Profession**, **Only recipes I know** (learned
-by one of your characters) and **Only profitable**; double-click opens the
+by one of your characters) and **Only profitable**: *Profit in gold* (profit
+per craft at least the minimum of Settings, Crafting) or *Margin %* (profit /
+material cost at least the minimum %); both count the auction house cut and
+the deposit. Double-click opens the
 item sheet. Green rows make a profit; grey rows miss a price.
 
 Pick a recipe and set **Crafts**: the reagents below are priced by walking
