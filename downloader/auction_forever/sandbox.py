@@ -50,6 +50,8 @@ class SandboxConnection(sqlite3.Connection):
     transaction: the whole computation sees the same picture of history.db."""
 
     hold = False
+    sandbox_tables: tuple = ()
+    scratch_path: Path = Path()
 
     def commit(self):
         if not self.hold:
@@ -95,7 +97,7 @@ def open_sandbox(db_path: Path, work_dir: Path, tables=SHADOW_TABLES):
             schemas.append("hs")
         conn.execute("BEGIN")  # one read transaction: one picture of the database
         conn.hold = True
-        where = {}  # table -> the schema it is read from (h when in both)
+        where: dict[str, str] = {}  # table -> the schema it is read from (h when in both)
         ddl = []
         for schema in schemas:
             for kind, name, tbl, sql in conn.execute(

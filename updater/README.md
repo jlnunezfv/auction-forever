@@ -9,7 +9,11 @@ download the zip by hand every time.
 1. Asks GitHub for the newest **AuctionForever-windows** build of the
    **Build downloader** workflow.
 2. If you already have that build, it stops ("Nothing to do").
-3. Otherwise it downloads and unzips it.
+3. Otherwise it downloads and unzips it, and checks the exe against the
+   SHA-256 checksum the build put next to it (`AuctionForever.exe.sha256`).
+   A damaged or incomplete download is never installed: nothing changes and
+   it says so. (Builds made before checksums existed are installed without
+   the check, with a note.)
 4. If Auction Forever is running from that folder, it asks whether to close
    it.
 5. It renames your current exe to `AuctionForever.exe.old` and puts the new

@@ -1,0 +1,538 @@
+"""The tables, indexes and views of history.db (created by HistoryDB; the
+computed tables go to stats.db, dbfiles.schema_script). A change of an
+existing database is a step of migrations.py."""
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+
+CREATE TABLE IF NOT EXISTS houses (
+    region   TEXT    NOT NULL,
+    house_id INTEGER NOT NULL,
+    name     TEXT,
+    faction  TEXT,
+    server_type TEXT,  -- pve, pvp, rp, rp_pvp, other (markets.py)
+    PRIMARY KEY (region, house_id)
+);
+
+-- One row per new data set published by Blizzard for a house.
+CREATE TABLE IF NOT EXISTS snapshots (
+    id            INTEGER PRIMARY KEY,
+    region        TEXT    NOT NULL,
+    house_id      INTEGER NOT NULL,
+    taken_at      INTEGER NOT NULL,  -- unix time (UTC) of the data
+    last_modified TEXT,              -- API Last-Modified header
+    auctions      INTEGER NOT NULL,
+    items         INTEGER,  -- distinct items listed
+    total_value   INTEGER,  -- copper, sum of unit price x quantity of priced auctions
+    new_auctions  INTEGER,  -- auctions not seen in the previous snapshot
+    ended_auctions INTEGER, -- auctions of the previous snapshot that are gone
+    content_hash  TEXT,     -- fingerprint of the data, to skip repeated downloads
+    download_seconds REAL,  -- how long downloading this house took
+    UNIQUE (region, house_id, taken_at)
+);
+CREATE INDEX IF NOT EXISTS ix_snapshots_house ON snapshots (region, house_id, taken_at);
+
+-- What was listed per item in each snapshot. Prices are copper per unit.
+CREATE TABLE IF NOT EXISTS item_snapshots (
+    snapshot_id  INTEGER NOT NULL REFERENCES snapshots(id),
+    item_id      INTEGER NOT NULL,
+    min_price    INTEGER,
+    median_price INTEGER,  -- quantity-weighted median of buyout prices
+    quantity     INTEGER NOT NULL,
+    auctions     INTEGER NOT NULL,
+    total_value  INTEGER,  -- copper, unit price x quantity of priced auctions
+    PRIMARY KEY (snapshot_id, item_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_item_snapshots_item ON item_snapshots (item_id, snapshot_id);
+
+-- Like item_snapshots, split by suffix ("of the Bear"...). Only items with at
+-- least one suffixed auction in the scan; suffix '' is the plain item.
+CREATE TABLE IF NOT EXISTS variant_snapshots (
+    snapshot_id  INTEGER NOT NULL REFERENCES snapshots(id),
+    item_id      INTEGER NOT NULL,
+    suffix       TEXT    NOT NULL,
+    min_price    INTEGER,
+    median_price INTEGER,
+    quantity     INTEGER NOT NULL,
+    auctions     INTEGER NOT NULL,
+    total_value  INTEGER,
+    PRIMARY KEY (snapshot_id, item_id, suffix)
+) WITHOUT ROWID;
+
+-- Individual auctions, used to estimate sales.
+CREATE TABLE IF NOT EXISTS auctions (
+    region         TEXT    NOT NULL,
+    house_id       INTEGER NOT NULL,
+    auction_id     INTEGER NOT NULL,
+    item_id        INTEGER NOT NULL,
+    unit_price     INTEGER,
+    start_quantity INTEGER NOT NULL,
+    quantity       INTEGER NOT NULL,       -- quantity left the last time seen
+    sold_quantity  INTEGER NOT NULL DEFAULT 0,
+    time_left      TEXT,
+    first_seen     INTEGER NOT NULL,
+    last_seen      INTEGER NOT NULL,
+    ended_at       INTEGER,                -- NULL while still listed
+    outcome        TEXT,                   -- sold / expired / unknown
+    suffix         TEXT,                   -- e.g. "of the Bear" ('' = none)
+    bonus_lists    TEXT,                   -- item bonus IDs from the API, "12722,1485"
+    modifiers      TEXT,                   -- other item fields from the API (JSON)
+    outcome_reason TEXT,                   -- why the outcome was chosen (one step per line)
+    cancel_signal  TEXT,                   -- for 'sold': 'relist' / 'undercut' = really a
+                                           -- cancellation, '' = genuine sale, NULL = not checked
+    PRIMARY KEY (region, house_id, auction_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_auctions_active ON auctions (region, house_id, ended_at);
+-- The auctions of one item listed now (order book, item sheet): small, only
+-- the auctions not ended.
+CREATE INDEX IF NOT EXISTS ix_auctions_open_item ON auctions (region, house_id, item_id)
+    WHERE ended_at IS NULL;
+-- Per item, for the selling statistics (kpis.py).
+CREATE INDEX IF NOT EXISTS ix_auctions_item ON auctions (region, house_id, item_id, first_seen);
+-- The auctions listed in one scan (dashboard): last_seen >= scan time, and
+-- first_seen <= scan time read from the index itself.
+CREATE INDEX IF NOT EXISTS ix_auctions_seen ON auctions (region, house_id, last_seen, first_seen);
+
+-- Estimated sales per item per hour.
+CREATE TABLE IF NOT EXISTS sales_hourly (
+    region    TEXT    NOT NULL,
+    house_id  INTEGER NOT NULL,
+    item_id   INTEGER NOT NULL,
+    hour      INTEGER NOT NULL,  -- unix time of the start of the hour (UTC)
+    sold      INTEGER NOT NULL DEFAULT 0,  -- units, likely bought
+    sold_value INTEGER NOT NULL DEFAULT 0, -- copper, for units with a known price
+    unknown   INTEGER NOT NULL DEFAULT 0,  -- units that vanished near expiry
+    expired   INTEGER NOT NULL DEFAULT 0,  -- units that most likely expired
+    PRIMARY KEY (region, house_id, item_id, hour)
+) WITHOUT ROWID;
+
+-- Item names from the Battle.net item API (cached; name is '' if unknown).
+CREATE TABLE IF NOT EXISTS items (
+    item_id    INTEGER PRIMARY KEY,
+    name       TEXT,
+    quality    TEXT,
+    fetched_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_items_name ON items (name COLLATE NOCASE);
+-- Item names from Wowhead (WoW Forever section), imported from a file the
+-- user provides (see import_wowhead_names); shown next to Blizzard's names.
+CREATE TABLE IF NOT EXISTS wowhead_names (
+    item_id     INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    imported_at INTEGER NOT NULL
+);
+
+-- Pre-computed totals for the dashboard, refreshed after every download.
+-- Per faction and item, added up over the latest scan of every house of
+-- that faction (all Alliance houses together, all Horde, all neutral).
+-- The whole region is the sum of its factions.
+CREATE TABLE IF NOT EXISTS latest_item_totals (
+    region      TEXT    NOT NULL,
+    faction     TEXT    NOT NULL,
+    item_id     INTEGER NOT NULL,
+    auctions    INTEGER NOT NULL,
+    quantity    INTEGER NOT NULL,
+    total_value INTEGER,
+    min_price   INTEGER,
+    PRIMARY KEY (region, faction, item_id)
+) WITHOUT ROWID;
+
+-- Same per item and suffix (items with suffixes only).
+CREATE TABLE IF NOT EXISTS latest_variant_totals (
+    region      TEXT    NOT NULL,
+    faction     TEXT    NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT    NOT NULL,
+    auctions    INTEGER NOT NULL,
+    quantity    INTEGER NOT NULL,
+    total_value INTEGER,
+    min_price   INTEGER,
+    PRIMARY KEY (region, faction, item_id, suffix)
+) WITHOUT ROWID;
+
+-- Per faction, the latest scan of each of its houses added up.
+CREATE TABLE IF NOT EXISTS latest_faction_totals (
+    region      TEXT    NOT NULL,
+    faction     TEXT    NOT NULL,
+    data_time   INTEGER,
+    houses      INTEGER NOT NULL,
+    auctions    INTEGER NOT NULL,
+    items       INTEGER NOT NULL,
+    total_value INTEGER,
+    PRIMARY KEY (region, faction)
+);
+
+-- Per region, the latest scan of every house added up.
+CREATE TABLE IF NOT EXISTS latest_totals (
+    region      TEXT PRIMARY KEY,
+    data_time   INTEGER,
+    houses      INTEGER NOT NULL,
+    auctions    INTEGER NOT NULL,
+    items       INTEGER NOT NULL,
+    total_value INTEGER
+);
+
+-- Downloads unified by faction: per hour, the latest scan of every house of
+-- the faction added up (all Alliance houses together, all Horde, all
+-- neutral). Filled after every download; "Unify by faction" rebuilds it
+-- for all stored downloads.
+CREATE TABLE IF NOT EXISTS faction_item_hourly (
+    region       TEXT    NOT NULL,
+    faction      TEXT    NOT NULL,
+    hour         INTEGER NOT NULL,  -- unix time (UTC) of the start of the hour
+    item_id      INTEGER NOT NULL,
+    houses       INTEGER NOT NULL,  -- houses of the faction listing the item
+    min_price    INTEGER,           -- lowest unit price in any of them
+    median_price INTEGER,           -- quantity-weighted average of their medians
+    quantity     INTEGER NOT NULL,
+    auctions     INTEGER NOT NULL,
+    total_value  INTEGER,
+    PRIMARY KEY (region, faction, hour, item_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_faction_item_hourly_item
+    ON faction_item_hourly (item_id, region, faction, hour);
+
+CREATE TABLE IF NOT EXISTS faction_hourly (
+    region      TEXT    NOT NULL,
+    faction     TEXT    NOT NULL,
+    hour        INTEGER NOT NULL,
+    data_time   INTEGER NOT NULL,  -- newest scan used
+    houses      INTEGER NOT NULL,  -- houses of the faction scanned in that hour
+    auctions    INTEGER NOT NULL,
+    items       INTEGER NOT NULL,  -- distinct items over all those houses
+    total_value INTEGER,
+    new_auctions   INTEGER,        -- vs. the previous unified hour of each house
+    ended_auctions INTEGER,
+    download_seconds REAL,         -- longest house download
+    PRIMARY KEY (region, faction, hour)
+) WITHOUT ROWID;
+
+-- Selling statistics per market, refreshed after every download that saved
+-- new data (kpis.py; section 11 of Formulas & methodology (methodology.py)). A market is
+-- (region, scope, item_id, suffix): scope = a faction ('alliance', 'horde',
+-- 'neutral': all its houses together), 'house:<id>' or 'all' (the region).
+-- Prices in copper, chances 0..1, velocity in units per hour.
+CREATE TABLE IF NOT EXISTS item_kpis (
+    region TEXT NOT NULL, scope TEXT NOT NULL,
+    item_id INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT '',
+    computed_at INTEGER NOT NULL, window_hours REAL NOT NULL,
+    -- core: exported to the addon
+    max_price INTEGER,          -- recommended maximum sell price
+    floor_price INTEGER,        -- minimum price (P25 of genuine sales)
+    sell_prob_8h REAL, sell_prob_24h REAL,  -- chance a unit sells in 8 / 24 h
+    grade TEXT NOT NULL,        -- confidence A / B / C
+    velocity_per_hour REAL,     -- genuine units sold per hour
+    days_of_supply REAL,        -- units listed now / (velocity x 24)
+    units_below_max INTEGER,    -- units listed now below max_price
+    min_price_now INTEGER,      -- lowest unit price listed now
+    price_vs_normal REAL,       -- min_price_now / normal_min_price - 1
+    -- analysis: shown in the app
+    p25 INTEGER, p50 INTEGER, p75 INTEGER, p90 INTEGER,  -- genuine sale prices
+    cancel_share REAL,          -- share of units stored as sold that were cancelled
+    trend_3d_vs_14d REAL, trend_alert INTEGER,           -- 3-day P50 / 14-day P50 - 1
+    best_hours_utc TEXT,        -- the 3 UTC hours with most sales ("18,19,20")
+    median_hours_to_sell REAL,
+    -- supporting
+    ended_auctions INTEGER, auctions_with_sale INTEGER,
+    sold_units REAL, expired_units REAL, cancelled_units INTEGER,
+    str_low REAL, str_high REAL, listed_units INTEGER, normal_min_price INTEGER,
+    curve_max INTEGER, queue_max INTEGER,
+    PRIMARY KEY (region, scope, item_id, suffix)
+) WITHOUT ROWID;
+
+-- 12.5: real results of the user's auctions, from the mailbox (read by the addon).
+CREATE TABLE IF NOT EXISTS my_auction_results (
+    region      TEXT NOT NULL,
+    house_id    INTEGER,          -- from the character's in-game scans, when known
+    house_label TEXT,             -- Alliance / Horde / Blackwater (the addon's name)
+    realm       TEXT,
+    character   TEXT NOT NULL,
+    mail_key    TEXT NOT NULL,    -- the addon's de-duplication key
+    received_at INTEGER NOT NULL, -- unix time the mail arrived (estimated from days left)
+    outcome     TEXT NOT NULL,    -- sold / expired / cancelled
+    item_id     INTEGER, item_name TEXT, quantity INTEGER,
+    unit_price  INTEGER,          -- copper; gross / quantity for sales
+    gross       INTEGER, cut INTEGER, deposit INTEGER, net INTEGER,
+    buyer       TEXT,
+    auction_id  INTEGER,          -- API auction matched to it, when found
+    imported_at INTEGER NOT NULL,
+    PRIMARY KEY (region, character, mail_key)
+);
+CREATE INDEX IF NOT EXISTS ix_my_results_item ON my_auction_results (item_id, received_at);
+
+-- Items you follow in the window (Watchlist), with optional price alerts:
+-- a tray notice when the lowest price listed is at or below alert_price, or
+-- at least alert_below_normal (0.2 = 20 %) under its usual lowest price.
+CREATE TABLE IF NOT EXISTS watchlist (
+    item_id            INTEGER NOT NULL,
+    suffix             TEXT    NOT NULL DEFAULT '',
+    added_at           INTEGER NOT NULL,
+    alert_price        INTEGER,
+    alert_below_normal REAL,
+    last_alert         INTEGER,   -- data time of the last notice (one per download)
+    PRIMARY KEY (item_id, suffix)
+);
+
+-- Battle.net API requests made by this app, per minute (UTC unix time).
+CREATE TABLE IF NOT EXISTS api_requests (
+    minute INTEGER PRIMARY KEY,
+    count  INTEGER NOT NULL
+);
+
+-- In-game scans read from the Auction Forever Scanner addon (ingame.py),
+-- each matched against the API download of the same house closest in time.
+CREATE TABLE IF NOT EXISTS addon_scans (
+    scan_id       TEXT PRIMARY KEY,   -- the addon's id, "1767225600-Alliance"
+    region        TEXT,
+    realm         TEXT,
+    house_label   TEXT,               -- Alliance / Horde / Blackwater (the addon's name)
+    character     TEXT,
+    started_at    INTEGER,            -- unix time (UTC)
+    finished_at   INTEGER,
+    status        TEXT,               -- complete / failed / aborted
+    auction_count INTEGER,            -- auctions the addon counted
+    rows_stored   INTEGER,            -- auctions kept in the file (newest scans only)
+    source_file   TEXT,
+    imported_at   INTEGER,
+    api_house_id  INTEGER,            -- API house the scan was matched against
+    api_taken_at  INTEGER,            -- time of the API download used
+    matched       INTEGER NOT NULL DEFAULT 0,
+    ambiguous     INTEGER NOT NULL DEFAULT 0,
+    unmatched     INTEGER NOT NULL DEFAULT 0,
+    note          TEXT,               -- why nothing was matched, if so
+    api_final     INTEGER NOT NULL DEFAULT 0,  -- 1 = API downloads before and after it used
+    api_checked_at INTEGER            -- newest API download when it was last matched
+);
+
+-- Every auction of an in-game scan and how it matched the API.
+-- match: matched (one API auction fits) / ambiguous (several identical ones fit)
+--        / not_found / no_api (no API download close enough in time yet)
+CREATE TABLE IF NOT EXISTS addon_auctions (
+    scan_id     TEXT    NOT NULL,
+    row_no      INTEGER NOT NULL,
+    item_id     INTEGER NOT NULL,
+    item_string TEXT,
+    suffix      TEXT    NOT NULL DEFAULT '',
+    quantity    INTEGER NOT NULL,
+    min_bid     INTEGER,
+    bid         INTEGER,
+    buyout      INTEGER,               -- whole stack, 0 = bid only
+    unit_price  INTEGER,               -- buyout / quantity
+    time_left   INTEGER,               -- 0 short, 1 medium, 2 long, 3 very long
+    seller      TEXT,
+    match       TEXT    NOT NULL DEFAULT 'no_api',
+    auction_id  INTEGER,               -- API auction, when matched
+    candidates  INTEGER NOT NULL DEFAULT 0,  -- API auctions that fit
+    PRIMARY KEY (scan_id, row_no)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_addon_auctions_api ON addon_auctions (auction_id);
+
+-- Sellers learnt from matched in-game scans (the API has no seller).
+CREATE TABLE IF NOT EXISTS addon_sellers (
+    region     TEXT    NOT NULL,
+    house_id   INTEGER NOT NULL,
+    auction_id INTEGER NOT NULL,
+    seller     TEXT    NOT NULL,
+    seen_at    INTEGER NOT NULL,
+    PRIMARY KEY (region, house_id, auction_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_addon_sellers_seller ON addon_sellers (region, house_id, seller);
+
+-- Auctions posted with Price Broker Forever (its postLog, read from its
+-- SavedVariables): price, stack and listing time of your own posts, matched
+-- with their mailbox results to correct the chances (ownresults.py).
+CREATE TABLE IF NOT EXISTS my_posts (
+    region      TEXT NOT NULL,
+    character   TEXT NOT NULL,
+    posted_at   INTEGER NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    name        TEXT,
+    quantity    INTEGER NOT NULL,
+    unit_price  INTEGER NOT NULL,
+    duration_h  INTEGER,          -- 2 / 8 / 24
+    deposit     INTEGER,          -- copper, the whole stack, when the addon knew it
+    suggested   INTEGER,
+    market      TEXT,             -- market key the addon used, e.g. pve_horde
+    realm       TEXT,
+    imported_at INTEGER NOT NULL,
+    PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price)
+) WITHOUT ROWID;
+-- What your characters carry (bags, bank, mail), saved by Price Broker Forever.
+CREATE TABLE IF NOT EXISTS my_inventory (
+    region      TEXT NOT NULL,
+    character   TEXT NOT NULL,
+    realm       TEXT,
+    market      TEXT,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    name        TEXT,
+    location    TEXT NOT NULL,    -- bags / bank / mail
+    count       INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (region, character, item_id, suffix, location)
+) WITHOUT ROWID;
+-- Purchases: bought with the Buy tab of Price Broker Forever, typed by hand
+-- or simulated (paper = 1: a flip followed without spending gold).
+CREATE TABLE IF NOT EXISTS my_buys (
+    id          INTEGER PRIMARY KEY,
+    region      TEXT NOT NULL,
+    market      TEXT,
+    character   TEXT,
+    bought_at   INTEGER NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    quantity    INTEGER NOT NULL,
+    unit_price  INTEGER NOT NULL,
+    source      TEXT NOT NULL,    -- buy tab / manual / paper
+    paper       INTEGER NOT NULL DEFAULT 0,
+    target_price INTEGER,         -- resale price planned when bought
+    note        TEXT,
+    closed_at   INTEGER,          -- paper trades: when the simulation ended
+    paper_result INTEGER          -- paper trades: simulated net copper
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_my_buys_key
+    ON my_buys (region, character, bought_at, item_id, quantity, unit_price, source);
+
+-- Buy list sent to the Buy tab of Price Broker Forever: the most to pay per
+-- unit and how many to buy (added from Opportunities or by hand).
+CREATE TABLE IF NOT EXISTS my_shopping (
+    region      TEXT NOT NULL,
+    market      TEXT NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    max_price   INTEGER NOT NULL,     -- copper per unit
+    units       INTEGER,              -- NULL = no limit
+    resell      INTEGER,              -- planned resale price per unit
+    note        TEXT,
+    added_at    INTEGER NOT NULL,
+    PRIMARY KEY (region, market, item_id, suffix)
+) WITHOUT ROWID;
+
+-- ---------------------------------------------------------------- views
+-- Prices and listings with readable times.
+CREATE VIEW IF NOT EXISTS v_item_prices AS
+SELECT s.region, s.house_id, h.faction, i.item_id,
+       datetime(s.taken_at, 'unixepoch') AS taken_at_utc,
+       i.min_price, i.median_price, i.quantity, i.auctions
+FROM item_snapshots i
+JOIN snapshots s ON s.id = i.snapshot_id
+LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id;
+
+CREATE VIEW IF NOT EXISTS v_item_prices_daily AS
+SELECT region, house_id, faction, item_id, date(taken_at_utc) AS day,
+       MIN(min_price) AS lowest_price, MAX(min_price) AS highest_min_price,
+       CAST(AVG(min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(quantity) AS INTEGER) AS avg_quantity_listed,
+       MAX(quantity) AS max_quantity_listed, COUNT(*) AS snapshots
+FROM v_item_prices GROUP BY region, house_id, item_id, day;
+
+CREATE VIEW IF NOT EXISTS v_item_prices_weekly AS
+SELECT region, house_id, faction, item_id, strftime('%Y-W%W', day) AS week,
+       MIN(lowest_price) AS lowest_price, CAST(AVG(avg_min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(avg_median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(avg_quantity_listed) AS INTEGER) AS avg_quantity_listed
+FROM v_item_prices_daily GROUP BY region, house_id, item_id, week;
+
+CREATE VIEW IF NOT EXISTS v_item_prices_monthly AS
+SELECT region, house_id, faction, item_id, strftime('%Y-%m', day) AS month,
+       MIN(lowest_price) AS lowest_price, CAST(AVG(avg_min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(avg_median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(avg_quantity_listed) AS INTEGER) AS avg_quantity_listed
+FROM v_item_prices_daily GROUP BY region, house_id, item_id, month;
+
+CREATE VIEW IF NOT EXISTS v_sales_hourly AS
+SELECT region, house_id, item_id, datetime(hour, 'unixepoch') AS hour_utc,
+       sold, sold_value, unknown, expired
+FROM sales_hourly;
+
+CREATE VIEW IF NOT EXISTS v_sales_daily AS
+SELECT region, house_id, item_id, date(hour, 'unixepoch') AS day,
+       SUM(sold) AS sold, SUM(sold_value) AS sold_value,
+       SUM(unknown) AS unknown, SUM(expired) AS expired
+FROM sales_hourly GROUP BY region, house_id, item_id, day;
+
+CREATE VIEW IF NOT EXISTS v_sales_weekly AS
+SELECT region, house_id, item_id, strftime('%Y-W%W', day) AS week,
+       SUM(sold) AS sold, SUM(sold_value) AS sold_value,
+       SUM(unknown) AS unknown, SUM(expired) AS expired
+FROM v_sales_daily GROUP BY region, house_id, item_id, week;
+
+CREATE VIEW IF NOT EXISTS v_sales_monthly AS
+SELECT region, house_id, item_id, strftime('%Y-%m', day) AS month,
+       SUM(sold) AS sold, SUM(sold_value) AS sold_value,
+       SUM(unknown) AS unknown, SUM(expired) AS expired
+FROM v_sales_daily GROUP BY region, house_id, item_id, month;
+
+-- ------------------------------------------------- per market (all houses
+-- of the same server type and faction together, e.g. 'pve_horde'; the
+-- column is called faction for history: it holds the market key)
+-- Each hour, the latest scan of every house of the market added up.
+CREATE VIEW IF NOT EXISTS v_faction_item_prices_hourly AS
+SELECT region, faction, item_id, datetime(hour, 'unixepoch') AS hour_utc, houses,
+       min_price, median_price AS avg_median_price, quantity, auctions, total_value
+FROM faction_item_hourly;
+
+CREATE VIEW IF NOT EXISTS v_faction_hourly AS
+SELECT region, faction, datetime(hour, 'unixepoch') AS hour_utc, houses, auctions, items,
+       total_value, new_auctions, ended_auctions
+FROM faction_hourly;
+
+CREATE VIEW IF NOT EXISTS v_faction_item_prices_daily AS
+SELECT region, faction, item_id, date(hour_utc) AS day,
+       MIN(min_price) AS lowest_price, MAX(min_price) AS highest_min_price,
+       CAST(AVG(min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(avg_median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(quantity) AS INTEGER) AS avg_quantity_listed,
+       MAX(quantity) AS max_quantity_listed, COUNT(*) AS hours
+FROM v_faction_item_prices_hourly GROUP BY region, faction, item_id, day;
+
+CREATE VIEW IF NOT EXISTS v_faction_item_prices_weekly AS
+SELECT region, faction, item_id, strftime('%Y-W%W', day) AS week,
+       MIN(lowest_price) AS lowest_price, CAST(AVG(avg_min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(avg_median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(avg_quantity_listed) AS INTEGER) AS avg_quantity_listed
+FROM v_faction_item_prices_daily GROUP BY region, faction, item_id, week;
+
+CREATE VIEW IF NOT EXISTS v_faction_item_prices_monthly AS
+SELECT region, faction, item_id, strftime('%Y-%m', day) AS month,
+       MIN(lowest_price) AS lowest_price, CAST(AVG(avg_min_price) AS INTEGER) AS avg_min_price,
+       CAST(AVG(avg_median_price) AS INTEGER) AS avg_median_price,
+       CAST(AVG(avg_quantity_listed) AS INTEGER) AS avg_quantity_listed
+FROM v_faction_item_prices_daily GROUP BY region, faction, item_id, month;
+
+CREATE VIEW IF NOT EXISTS v_faction_sales_hourly AS
+SELECT x.region, COALESCE(h.server_type, 'pve') || '_' || COALESCE(NULLIF(h.faction, ''),
+       'neutral') AS faction, x.item_id, datetime(x.hour, 'unixepoch') AS hour_utc,
+       SUM(x.sold) AS sold, SUM(x.sold_value) AS sold_value,
+       SUM(x.unknown) AS unknown, SUM(x.expired) AS expired
+FROM sales_hourly x JOIN houses h ON h.region = x.region AND h.house_id = x.house_id
+GROUP BY 1, 2, x.item_id, x.hour;
+
+CREATE VIEW IF NOT EXISTS v_faction_sales_daily AS
+SELECT x.region, COALESCE(h.server_type, 'pve') || '_' || COALESCE(NULLIF(h.faction, ''),
+       'neutral') AS faction, x.item_id, date(x.hour, 'unixepoch') AS day,
+       SUM(x.sold) AS sold, SUM(x.sold_value) AS sold_value,
+       SUM(x.unknown) AS unknown, SUM(x.expired) AS expired
+FROM sales_hourly x JOIN houses h ON h.region = x.region AND h.house_id = x.house_id
+GROUP BY 1, 2, x.item_id, day;
+
+CREATE VIEW IF NOT EXISTS v_faction_sales_weekly AS
+SELECT region, faction, item_id, strftime('%Y-W%W', day) AS week,
+       SUM(sold) AS sold, SUM(sold_value) AS sold_value,
+       SUM(unknown) AS unknown, SUM(expired) AS expired
+FROM v_faction_sales_daily GROUP BY region, faction, item_id, week;
+
+CREATE VIEW IF NOT EXISTS v_faction_sales_monthly AS
+SELECT region, faction, item_id, strftime('%Y-%m', day) AS month,
+       SUM(sold) AS sold, SUM(sold_value) AS sold_value,
+       SUM(unknown) AS unknown, SUM(expired) AS expired
+FROM v_faction_sales_daily GROUP BY region, faction, item_id, month;
+
+-- Sales by hour of the day (0-23 UTC), to see when things sell.
+CREATE VIEW IF NOT EXISTS v_sales_by_hour_of_day AS
+SELECT region, house_id, item_id, CAST(strftime('%H', hour, 'unixepoch') AS INTEGER) AS hour_of_day,
+       SUM(sold) AS sold, COUNT(DISTINCT date(hour, 'unixepoch')) AS days
+FROM sales_hourly GROUP BY region, house_id, item_id, hour_of_day;
+"""

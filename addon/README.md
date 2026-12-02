@@ -162,8 +162,9 @@ mailbox again under new keys.
 
 ## Reading the file from Python
 
-`addon/reader/scan_reader.py` has no dependencies and can be copied into the
-desktop app:
+The reader is `downloader/auction_forever/scan_reader.py` (no dependencies;
+the desktop app uses it). `addon/reader/scan_reader.py` loads that file, so
+there is only one copy to keep up to date:
 
 ```python
 from scan_reader import load_scans, find_saved_variables

@@ -24,7 +24,8 @@ from .page_lists import OpportunitiesPage, WatchlistPage
 from .page_market import MarketPage
 from .page_methodology import MethodologyPage
 from .page_portfolio import PortfolioPage
-from .page_tools import SHORTCUTS, SettingsPage, ToolsPage
+from .page_settings import SHORTCUTS, SettingsPage
+from .page_tools import ToolsPage
 
 # The sidebar: sections of pages, what you do most first. Ctrl+1 ... Ctrl+9
 # and Ctrl+0 open the first ten pages.

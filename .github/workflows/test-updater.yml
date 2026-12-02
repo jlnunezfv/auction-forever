@@ -47,6 +47,23 @@ jobs:
           if ((Get-Item (Join-Path $dir "AuctionForever.exe")).Length -lt 1MB) { throw "exe too small" }
           if (-not (Test-Path (Join-Path $dir "updater-state.json"))) { throw "state missing" }
 
+      - name: A wrong checksum is refused
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "check"
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          Set-Content (Join-Path $dir "AuctionForever.exe.sha256") ("0" * 64 + "  AuctionForever.exe")
+          $script = Get-Content updater\Update-AuctionForever.ps1 -Raw
+          # Load the script's functions without running it (cut before its last
+          # lines), from a file so that $PSScriptRoot is set.
+          $functions = Join-Path $dir "functions.ps1"
+          Set-Content $functions $script.Substring(0, $script.LastIndexOf("Disable-QuickEdit"))
+          . $functions
+          if ((Get-ExpectedHash $dir) -ne ("0" * 64)) { throw "checksum not read" }
+          Set-Content (Join-Path $dir "AuctionForever.exe.sha256") "not a checksum"
+          $failed = $false
+          try { Get-ExpectedHash $dir | Out-Null } catch { $failed = $true }
+          if (-not $failed) { throw "an invalid checksum file was accepted" }
+
       - name: Second run has nothing to do
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "app"

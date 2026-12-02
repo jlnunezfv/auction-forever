@@ -352,14 +352,8 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
 
 def preferred_home(base: Path | None) -> str:
     """The "My auction house" chosen in the window (prefs.json), or ""."""
-    if base is None:
-        return ""
-    try:
-        prefs = json.loads((Path(base) / "prefs.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-    value = prefs.get("home_market") if isinstance(prefs, dict) else ""
-    return value if isinstance(value, str) else ""
+    from .settings import home_market
+    return home_market(base)
 
 
 def status_path(data_dir: Path) -> Path:

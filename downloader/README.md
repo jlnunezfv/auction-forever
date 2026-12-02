@@ -889,6 +889,12 @@ The window stays responsive while it works:
   database is a numbered step, run once, in its own transaction together
   with the new version number, and tested from a database of the version
   before (`tests/test_migrations.py`).
+- **Settings in one place** (`settings.py`): `config.json` (what the
+  downloads, the jobs and the formulas use) and `prefs.json` (what the
+  window remembers) are always written whole, never half a file. Settings >
+  Files > Export settings / Import settings saves or puts back both in one
+  file (without the API client secret), and every backup keeps a copy
+  (`settings-<time>.json`). The database holds no settings.
 - **Automatic backups** (`backup.py`): every 24 h (Settings > Background
   work) a compact copy of `history.db` and `stats.db` (`history-<time>.db`
   and `stats-<time>.db`) is made with `VACUUM INTO` into
@@ -1109,4 +1115,11 @@ requirements.txt` (PySide6, the Qt library the window is built with), then
 ```bat
 python -m pip install -r requirements-dev.txt
 python -m pytest -q tests
+ruff check auction_forever tests run.py
+mypy
 ```
+
+The build runs the same checks (`.github/workflows/build-downloader.yml`):
+the tests on Linux and on Windows, `ruff` (likely bugs, settings in
+`pyproject.toml`) and `mypy` on the modules listed in `pyproject.toml` (add
+a module there once `mypy` finds nothing in it).

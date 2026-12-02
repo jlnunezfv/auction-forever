@@ -194,6 +194,8 @@ _KEPT = threading.local()
 class _KeptConnection(sqlite3.Connection):
     """close() keeps it open for the next query of the same thread."""
 
+    stats_attached = False  # stats.db attached (dbfiles.py)
+
     def close(self):
         if self.in_transaction:
             self.rollback()

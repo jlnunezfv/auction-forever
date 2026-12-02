@@ -291,7 +291,8 @@ Maintenance (Clear, Delete downloads, Unify, Move data) waits for the three jobs
 them back while it runs.
 
 **Backups**: every 24 hours a compact copy of both files
-(history-... and stats-... of the same time) is made in the background (Settings > Files, Back up now), from one consistent picture of it,
+(history-... and stats-... of the same time, plus your settings in settings-..., without
+the API secret) is made in the background (Settings > Files, Back up now), from one consistent picture of it,
 without stopping the other jobs; 3 are kept. Check every backup:
 on. A change you make in the window (watchlist, buy list, events) waits at
 most 0.5 seconds when a job is writing; then it is saved in the

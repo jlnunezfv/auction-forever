@@ -263,7 +263,8 @@ statistics job ends (the Log shows each running job every {v("log_seconds")} sec
 Maintenance (Clear, Delete downloads, Unify, Move data) waits for the three jobs and holds
 them back while it runs.</p>
 <p><b>Backups</b>: every {v("backup_every_hours")} hours a compact copy of both files
-(history-... and stats-... of the same time) is made in the background (Settings > Files, Back up now), from one consistent picture of it,
+(history-... and stats-... of the same time, plus your settings in settings-..., without
+the API secret) is made in the background (Settings > Files, Back up now), from one consistent picture of it,
 without stopping the other jobs; {v("backup_keep")} are kept. Check every backup:
 {v("backup_check")}. A change you make in the window (watchlist, buy list, events) waits at
 most {v("window_write_seconds")} seconds when a job is writing; then it is saved in the

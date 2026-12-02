@@ -1,12 +1,12 @@
 """Window preferences (theme, names, columns, layout...) kept in prefs.json
 next to config.json. Separate from config.json: these change while you use
-the window and are not download settings."""
+the window and are not download settings (settings.py: where each setting
+lives)."""
 
 from __future__ import annotations
 
 import json
 import logging
-import os
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -55,11 +55,14 @@ class Prefs:
         self.values[key] = value
         self.save()
 
+    def reload(self) -> None:
+        """Read the file again (after Import settings)."""
+        self.values = Prefs(self.path).values
+
     def save(self) -> None:
-        tmp = self.path.with_suffix(".tmp")
+        from .settings import write_atomic
         try:
-            tmp.write_text(json.dumps(self.values, indent=2), encoding="utf-8")
-            os.replace(tmp, self.path)
+            write_atomic(self.path, json.dumps(self.values, indent=2))
         except OSError as exc:
             log.warning("Could not save %s: %s", self.path, exc)
 

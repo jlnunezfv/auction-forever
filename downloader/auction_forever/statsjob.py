@@ -69,7 +69,7 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
 
     tuning.apply(analysis if analysis is not None else
                  (getattr(cfg, "analysis", None) if cfg is not None else None))
-    db_path = Path(db_path)
+    db_file = Path(db_path)
     started = time.monotonic()
     result = StatsResult()
 
@@ -77,9 +77,9 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
         if cancelled():
             raise Cancelled("statistics stopped")
 
-    if not db_path.exists():
+    if not db_file.exists():
         return result
-    db = HistoryDB(db_path)
+    db = HistoryDB(db_file)
     try:
         pending = db.stats_pending()
         markets_changed = bool(db.get_meta("markets_changed"))
@@ -118,8 +118,8 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
 
         # 3. The statistics, computed aside.
         progress("computing the selling statistics (aside)")
-        data_dir = db_path.parent
-        with sandbox.open_sandbox(db_path, data_dir / "work") as box:
+        data_dir = db_file.parent
+        with sandbox.open_sandbox(db_file, data_dir / "work") as box:
             result.rows = kpis.compute_kpis(
                 box, region, prepare=False, cancelled=cancelled,
                 cache_dir=data_dir / "work" / "house-cache",
@@ -136,7 +136,7 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
                 conn.execute("INSERT OR REPLACE INTO meta VALUES ('kpis_v2_computed_at', ?)",
                              (str(int(datetime.now().timestamp())),))
 
-            sandbox.publish(box, db_path, before_commit=finish)
+            sandbox.publish(box, db_file, before_commit=finish)
         result.more_pending = left.get("pending") is not None
 
         # 5. Price Broker Forever reads the new prices.

@@ -19,6 +19,7 @@ import multiprocessing as mp
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from . import perflog
 
@@ -81,7 +82,7 @@ def _worker_main(conn, cfg, base_dir, client_factory=None) -> None:
                                         on_saved=lambda: send(("saved",)))
             done = threading.Event()
 
-            def report(d=downloader):
+            def report(d=downloader, done=done):
                 while not done.wait(PROGRESS_SECONDS):
                     send(("progress", d.progress.snapshot()))
 
@@ -112,8 +113,8 @@ class ProcessDownloader:
         self.base_dir = base_dir
         self.client_factory = client_factory
         self.progress = _ProgressProxy()
-        self._process = None
-        self._conn = None
+        self._process: Any = None
+        self._conn: Any = None
 
     def _start(self) -> None:
         ctx = mp.get_context("spawn")  # the same on Windows and elsewhere

@@ -15,7 +15,9 @@ database). To restore: quit the app, replace history.db with a backup
 (renamed to history.db) and stats.db with the stats-... file of the same time
 (renamed to stats.db), and delete the -wal and -shm files of both. The
 computed data can always be rebuilt: without a stats-... file, delete
-stats.db and the app computes the statistics again.
+stats.db and the app computes the statistics again. The settings of the
+same time are in settings-<time>.json (config.json and prefs.json without
+the API secret): Settings > Files > Import settings puts them back.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ BACKUP_CHECK = True         # check every new backup (quick_check)
 
 PREFIX = "history-"
 STATS_PREFIX = "stats-"
+SETTINGS_PREFIX = "settings-"
 STATUS_FILE = "status.json"
 
 
@@ -126,7 +129,7 @@ def status_text(folder: Path, now: float | None = None) -> str:
 
 def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
                 keep: int | None = None, check: bool | None = None,
-                now: float | None = None) -> BackupResult:
+                now: float | None = None, settings_base=None) -> BackupResult:
     """Copy the database to folder/history-YYYYmmdd-HHMMSS.db (see the module)."""
     progress = progress or (lambda *_a: None)
     cancelled = cancelled or (lambda: False)
@@ -167,6 +170,12 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
             done += sizes[schema]
     finally:
         conn.close()
+    if settings_base is not None:  # config.json + prefs.json (settings.py), no API secret
+        from .settings import save_bundle
+        try:
+            save_bundle(settings_base, folder / f"{SETTINGS_PREFIX}{stamp}.json")
+        except OSError as exc:
+            log.warning("Could not keep the settings with the backup: %s", exc)
     final = finals["main"]
     result.path = str(final)
     result.bytes = sum(finals[s].stat().st_size for s in sizes)
@@ -190,11 +199,13 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
             result.deleted += 1
         except OSError as exc:
             log.warning("Could not delete the old backup %s: %s", old, exc)
-        pair = old.with_name(STATS_PREFIX + old.name[len(PREFIX):])
-        try:
-            pair.unlink(missing_ok=True)
-        except OSError as exc:
-            log.warning("Could not delete the old backup %s: %s", pair, exc)
+        stamp_of = old.name[len(PREFIX):-len(".db")]
+        for pair in (folder / f"{STATS_PREFIX}{stamp_of}.db",
+                     folder / f"{SETTINGS_PREFIX}{stamp_of}.json"):
+            try:
+                pair.unlink(missing_ok=True)
+            except OSError as exc:
+                log.warning("Could not delete the old backup %s: %s", pair, exc)
     result.seconds = time.monotonic() - started
     _save_status(folder, result)
     log.info(result.text())
@@ -270,7 +281,7 @@ def split_database(db_path: Path, folder: Path, progress=None) -> str:
 
 
 def run(progress, cancelled, db_path: str, folder: str, force: bool = False,
-        analysis: dict | None = None) -> BackupResult | None:
+        analysis: dict | None = None, settings_base: str | None = None) -> BackupResult | None:
     """The backup job (background.JobProcess): a backup when due or forced."""
     from . import tuning
 
@@ -278,4 +289,5 @@ def run(progress, cancelled, db_path: str, folder: str, force: bool = False,
     folder_path = Path(folder)
     if not force and not due(folder_path):
         return None
-    return make_backup(Path(db_path), folder_path, progress, cancelled)
+    return make_backup(Path(db_path), folder_path, progress, cancelled,
+                       settings_base=settings_base)

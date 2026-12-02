@@ -2,10 +2,15 @@ name: Build addon
 
 # Packs the WoW: Forever addons so the desktop app (Settings > Install / update
 # addon) can download their newest version: one artifact per addon,
-# "AuctionForeverScanner" and "PriceBrokerForever".
+# "AuctionForeverScanner" and "PriceBrokerForever". Pull requests only run the
+# tests (no artifact: the app takes the newest one).
 on:
   push:
-    paths: ["addon/**", ".github/workflows/build-addon.yml"]
+    paths: ["addon/**", "downloader/auction_forever/scan_reader.py",
+            ".github/workflows/build-addon.yml"]
+  pull_request:
+    paths: ["addon/**", "downloader/auction_forever/scan_reader.py",
+            ".github/workflows/build-addon.yml"]
   workflow_dispatch:
 
 jobs:
@@ -29,14 +34,14 @@ jobs:
             echo "::notice::No Price Broker Forever in this branch, not packed."
           fi
       - uses: actions/upload-artifact@v4
-        if: hashFiles('addon/AuctionForeverScanner/AuctionForeverScanner.toc') != ''
+        if: github.event_name != 'pull_request' && hashFiles('addon/AuctionForeverScanner/AuctionForeverScanner.toc') != ''
         with:
           name: AuctionForeverScanner
           path: addon/AuctionForeverScanner/
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
-        if: hashFiles('addon/PriceBrokerForever/PriceBrokerForever.toc') != ''
+        if: github.event_name != 'pull_request' && hashFiles('addon/PriceBrokerForever/PriceBrokerForever.toc') != ''
         with:
           name: PriceBrokerForever
           path: addon/PriceBrokerForever/
