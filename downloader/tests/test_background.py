@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from auction_forever import background, kpis, sandbox, statsjob
+from auction_forever import background, dbfiles, kpis, sandbox, statsjob
 from auction_forever.background import Cancelled, JobProcess, Runner, WorkGate
 from auction_forever.history import HistoryDB, write_tx
 from auction_forever.downloader import House
@@ -29,7 +29,7 @@ def _db_with_market(path, pending=True):
 
 
 def _kpis(path):
-    conn = sqlite3.connect(path)
+    conn = dbfiles.connect(path)
     try:
         cols = [r[1] for r in conn.execute("PRAGMA table_info(item_kpis)")
                 if r[1] != "computed_at"]

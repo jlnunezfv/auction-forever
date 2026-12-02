@@ -12,7 +12,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from .. import addonjob, background, backup, fmt, statsjob
+from .. import addonjob, background, backup, dbfiles, fmt, statsjob
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
 from ..config import save_config
@@ -581,6 +581,14 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         if not db_path.exists():
             return 0
         with scheduler.locked(report):
+            # First start of the version with stats.db: split the database
+            # (after a checked backup), alone. Takes a while on a big one.
+            if dbfiles.needs_split(db_path):
+                shared.post(lambda: status("Splitting the database into raw and computed data"
+                                           " (first start of this version, backup first)..."))
+                text = backup.split_database(db_path, backup_dir(), report)
+                log.info(text)
+                shared.post(lambda: status(text))
             db = HistoryDB(db_path)
             try:
                 report("checking the stored totals")

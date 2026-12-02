@@ -2,7 +2,7 @@ import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
-from auction_forever import kpis, storage
+from auction_forever import dbfiles, kpis, storage
 from auction_forever.downloader import House
 from auction_forever.history import HistoryDB
 
@@ -28,7 +28,7 @@ def kpi(conn, scope, item=ORE, suffix=""):
 
 
 def results(path):
-    conn = sqlite3.connect(path)
+    conn = dbfiles.connect(path)
     try:
         return {r[0]: r[1:] for r in conn.execute(
             "SELECT auction_id, outcome, cancel_signal, outcome_reason FROM auctions")}
@@ -74,7 +74,7 @@ def test_kpis_from_a_simple_market(tmp_path):
     assert texts[-1] == "saving the statistics"
     counted = [d for d, n, _t in steps if n]
     assert counted == sorted(counted) and counted[-1] == steps[-1][1]
-    conn = sqlite3.connect(tmp_path / "history.db")
+    conn = dbfiles.connect(tmp_path / "history.db")
     k = kpi(conn, "pve_alliance")
     # Genuine sales were all at 100c; the 500c "sales" were re-posts.
     assert (k["p25"], k["p50"], k["p90"]) == (100, 100, 100)
@@ -120,7 +120,7 @@ def test_undercut_listing_marks_cancellation(tmp_path):
     db.record("eu", ALLIANCE, [com(1, 5, 100), com(2, 5, 300)], T0)
     db.record("eu", ALLIANCE, [com(1, 5, 100)], T0 + timedelta(hours=1))
     db.compute_kpis("eu")
-    conn = sqlite3.connect(tmp_path / "history.db")
+    conn = dbfiles.connect(tmp_path / "history.db")
     k = kpi(conn, "pve_alliance")
     assert k["cancel_share"] == 1.0
     assert k["p50"] is None and k["max_price"] is None
@@ -136,7 +136,7 @@ def test_suffix_is_part_of_the_market(tmp_path):
                                com(2, 1, 900, item=CLOAK)], T0)
     db.record("eu", ALLIANCE, [], T0 + timedelta(hours=1))
     db.compute_kpis("eu")
-    conn = sqlite3.connect(tmp_path / "history.db")
+    conn = dbfiles.connect(tmp_path / "history.db")
     suffixed = conn.execute("SELECT suffix, p50 FROM item_kpis WHERE scope='pve_alliance'"
                             " AND item_id=? ORDER BY suffix", (CLOAK,)).fetchall()
     assert suffixed[0] == ("", 900)
@@ -152,7 +152,7 @@ def test_long_gap_is_left_out(tmp_path):
     db.record("eu", ALLIANCE, [com(1, 5, 100), com(2, 5, 100)], T0)
     db.record("eu", ALLIANCE, [com(2, 5, 100)], T0 + timedelta(hours=5))  # PC was off
     db.compute_kpis("eu")
-    conn = sqlite3.connect(tmp_path / "history.db")
+    conn = dbfiles.connect(tmp_path / "history.db")
     k = kpi(conn, "pve_alliance")
     assert k["ended_auctions"] == 0 and k["sold_units"] == 0
     conn.close()
@@ -170,7 +170,7 @@ def test_queue_limits_max_price(tmp_path):
             listed += [com(5, 1000, 110), com(6, 10, 130)]
         db.record("eu", ALLIANCE, listed, T0 + timedelta(hours=h))
     db.compute_kpis("eu")
-    conn = sqlite3.connect(tmp_path / "history.db")
+    conn = dbfiles.connect(tmp_path / "history.db")
     k = kpi(conn, "pve_alliance")
     assert k["p90"] >= 180
     assert k["queue_max"] == 109   # demand (~12 units in 8 h) cannot clear 1000 units

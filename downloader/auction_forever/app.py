@@ -69,6 +69,13 @@ def run_console(base: Path, cfg_file: Path, once: bool) -> int:
     from . import statsjob
 
     db_path = cfg.data_path(base) / "history.db"
+    from . import backup
+
+    text = backup.split_database(  # first start of the version with stats.db
+        db_path, backup.backup_folder(cfg.data_path(base), cfg.backup_dir),
+        lambda text, done=None, total=None: log.info("Database: %s", text))
+    if text:
+        print(text)
 
     def statistics() -> None:
         """The console has no separate processes: the statistics run here."""

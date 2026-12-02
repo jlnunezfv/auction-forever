@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdi
                                QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSpinBox,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from .. import addon_install, broker_export, datamove, fmt, ingame, markets, tuning, wowhead
+from .. import addon_install, broker_export, datamove, dbfiles, fmt, ingame, markets, tuning, wowhead
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .settings_analysis import AnalysisTab
@@ -719,7 +719,7 @@ class SettingsPage(Page):
         def work(_report):
             import sqlite3
             try:
-                conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30)
+                conn = dbfiles.connect_ro(db_path, timeout=30)
                 try:
                     result = broker_export.export(conn, region, folder, home)
                 finally:

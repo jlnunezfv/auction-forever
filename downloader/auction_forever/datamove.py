@@ -5,7 +5,7 @@ Moving copies everything to the new folder, checks the copy, and only then
 switches config.json to it; the old folder is kept until the user deletes it
 (Delete old copy...) after the app was restarted on the new one. The
 database is copied while holding its write lock, so the copy is exactly
-the database at that moment (history.db and its journal, history.db-wal).
+the database at that moment (history.db, stats.db and their journals).
 """
 
 from __future__ import annotations
@@ -17,7 +17,10 @@ import time
 from pathlib import Path
 from typing import Callable
 
-DB_FILES = ("history.db", "history.db-wal")
+from . import dbfiles
+
+DB_FILES = ("history.db", "history.db-wal", "stats.db", "stats.db-wal")  # dbfiles.py
+_DB_PREFIXES = ("history.db", "stats.db")  # copied under the write lock, checked apart
 CHUNK = 8 * 1024 * 1024
 MB = 1024 * 1024
 
@@ -42,7 +45,7 @@ def folder_usage(folder: Path) -> dict:
         return out
     for path, size in _walk(folder):
         rel = path.relative_to(folder)
-        if len(rel.parts) == 1 and rel.name.startswith("history.db"):
+        if len(rel.parts) == 1 and rel.name.startswith(_DB_PREFIXES):
             out["database"] += size
         elif rel.parts[0] == "snapshots":
             out["raw"] += size
@@ -144,7 +147,7 @@ def move_data(source: Path, target: Path,
         # 1. Everything but the database (raw downloads, addon files...).
         for path, _size in _walk(source):
             rel = path.relative_to(source)
-            if len(rel.parts) == 1 and rel.name.startswith("history.db"):
+            if len(rel.parts) == 1 and rel.name.startswith(_DB_PREFIXES):
                 continue
             what = "the raw downloads" if rel.parts[0] == "snapshots" else rel.parts[0]
             _copy_file(path, target / rel, lambda n, w=what: step(n, w))
@@ -154,8 +157,10 @@ def move_data(source: Path, target: Path,
             progress("waiting for the database", copied[0] // MB, total // MB)
             conn = sqlite3.connect(db, timeout=120, isolation_level=None)
             try:
+                if dbfiles.stats_path(db).exists():
+                    dbfiles.attach(conn, db)  # its write lock too
                 try:
-                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # smaller journal
+                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # smaller journals
                 except sqlite3.OperationalError:
                     pass
                 conn.execute("BEGIN IMMEDIATE")
@@ -174,21 +179,23 @@ def move_data(source: Path, target: Path,
         progress("checking the copy", None, None)
         for path, size in _walk(source):
             rel = path.relative_to(source)
-            if rel.name == "history.db-shm" or (len(rel.parts) == 1 and rel.name.startswith(
-                    "history.db")):
+            if len(rel.parts) == 1 and rel.name.startswith(_DB_PREFIXES):
                 continue
             new = target / rel
             if not new.exists() or new.stat().st_size != size:
                 raise RuntimeError(f"The copy of {rel} is not complete.")
         if db.exists():
             _check_database(db, target / "history.db", progress)
+            if dbfiles.stats_path(db).exists():
+                _check_database(dbfiles.stats_path(db), target / dbfiles.STATS_FILE, progress,
+                                count_rows=False)
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)
         raise
     return {"files": files, "bytes": copied[0], "seconds": time.monotonic() - started}
 
 
-def _check_database(old: Path, new: Path, progress: Callable) -> None:
+def _check_database(old: Path, new: Path, progress: Callable, count_rows: bool = True) -> None:
     def count(path: Path) -> tuple:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=60)
         try:
@@ -210,7 +217,7 @@ def _check_database(old: Path, new: Path, progress: Callable) -> None:
         conn.close()
     if result != "ok":
         raise RuntimeError(f"The copied database is damaged ({result}).")
-    if count(new) != count(old):
+    if count_rows and count(new) != count(old):
         raise RuntimeError("The copied database does not hold the same downloads.")
 
 

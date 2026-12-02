@@ -104,7 +104,9 @@ NOT_FOUND = ""           # saved for items Wowhead does not know (not asked agai
 def pending_items(db_path: Path) -> list[int]:
     """Items without a Wowhead name yet: first the ones without a Blizzard
     name (unknown to Blizzard or not looked up yet), then the rest."""
-    conn = sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True, timeout=10)
+    from . import dbfiles
+
+    conn = dbfiles.connect_ro(db_path, timeout=10)
     try:
         rows = conn.execute(
             "SELECT x.item_id FROM (SELECT item_id FROM items UNION"
