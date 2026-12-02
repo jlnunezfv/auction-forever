@@ -637,8 +637,13 @@ class SettingsPage(Page):
                                        " and copies it into the AddOns folder (uses the GitHub"
                                        " token above)")
         self.broker_install.clicked.connect(self.install_broker)
+        self.broker_check = QPushButton("Check for a new version")
+        self.broker_check.setToolTip("Shows the installed version of Price Broker Forever and"
+                                     " the newest build on GitHub, without installing")
+        self.broker_check.clicked.connect(self.check_broker)
         row = QHBoxLayout()
         row.addWidget(send)
+        row.addWidget(self.broker_check)
         row.addWidget(self.broker_install)
         row.addStretch(1)
         form.addRow(row)
@@ -717,6 +722,26 @@ class SettingsPage(Page):
         self.shared.run_task("Sending prices to Price Broker Forever", work, done,
                              lambda message: self.broker_status.setText(message),
                              text="writing the prices")
+
+    def check_broker(self) -> None:
+        """Like the scanner's button: installed version and newest build on GitHub."""
+        token = self._token()
+        self.broker_status.setText("Asking GitHub...")
+
+        def done(result):
+            ok, value = result
+            if not ok:
+                self.broker_status.setText(value)
+                return
+            self._show_broker()
+            self.broker_status.setText(self.broker_status.text() + " " +
+                                       self._build_text(value))
+
+        self.shared.run_task(
+            "Checking Price Broker Forever",
+            lambda _report: self._call(
+                lambda: addon_install.latest_build(token, artifact=broker_export.ADDON)),
+            done, text="asking GitHub")
 
     def install_broker(self) -> None:
         path = self.fields["wow_addons_path"].text().strip()

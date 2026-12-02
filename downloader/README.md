@@ -667,6 +667,8 @@ a **Price Broker** tab to the auction house.
   be called `PriceBrokerForever_Data`, because WoW loads it as an addon.
 - **Send prices now** writes them at once; the line above the buttons says
   when they were last sent, or why it failed.
+- **Check for a new version** shows the installed version of Price Broker
+  Forever and the newest build on GitHub, without installing.
 - **Install / update Price Broker Forever** works like the scanner's button
   (same GitHub token; artifact `PriceBrokerForever`).
 
