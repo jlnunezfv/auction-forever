@@ -84,7 +84,9 @@ def fetch_name(item_id: int, get=_get) -> str | None:
 
 
 def save_name(db_path: Path, item_id: int, name: str) -> None:
-    conn = sqlite3.connect(db_path, timeout=10)
+    from . import background
+
+    conn = sqlite3.connect(db_path, timeout=background.BUSY_SECONDS)
     try:
         with conn:
             conn.execute("INSERT OR REPLACE INTO wowhead_names VALUES (?,?,?)",

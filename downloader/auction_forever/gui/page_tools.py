@@ -481,6 +481,23 @@ class SettingsPage(Page):
         moves.addStretch(1)
         form.addRow("", moves)
         form.addRow("", self.old_data)
+        self.fields["backup_dir"] = QLineEdit()
+        self.fields["backup_dir"].setPlaceholderText("empty = the backups folder inside the"
+                                                     " data folder")
+        browse_backup = QPushButton("Browse...")
+        browse_backup.clicked.connect(self._browse_backup)
+        self.backup_button = QPushButton("Back up now")
+        self.backup_button.setToolTip("A compact, checked copy of the database, made in the"
+                                      " background (how often and how many: Background work"
+                                      " tab)")
+        self.backup_button.clicked.connect(lambda: self.shared.action("backup_now"))
+        backup_row = QHBoxLayout()
+        backup_row.addWidget(self.fields["backup_dir"])
+        backup_row.addWidget(browse_backup)
+        backup_row.addWidget(self.backup_button)
+        form.addRow("Backup folder", backup_row)
+        self.backup_status = label("", muted=True, wrap=True)
+        form.addRow("", self.backup_status)
         form.addRow("Extra .lua file for the addon", row)
         files_tab.addWidget(files)
         shared.tasks_changed.connect(self._show_moving)
@@ -1016,6 +1033,17 @@ class SettingsPage(Page):
     def _delete_old_data(self) -> None:
         self.shared.action("delete_old_data")
 
+    def _browse_backup(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Backup folder",
+                                                self.fields["backup_dir"].text())
+        if path:
+            self.fields["backup_dir"].setText(path)
+
+    def _show_backup(self) -> None:
+        get = self.shared.actions.get("backup_status")
+        if get is not None:
+            self.backup_status.setText(get())
+
     def _browse_addon(self) -> None:
         path, _f = QFileDialog.getSaveFileName(self, "Extra .lua file for the addon",
                                                self.fields["addon_export_path"].text(),
@@ -1040,6 +1068,8 @@ class SettingsPage(Page):
         f["history_enabled"].setChecked(bool(cfg.history_enabled))
         f["keep_auction_days"].setValue(int(cfg.keep_auction_days))
         f["data_dir"].setText(cfg.data_dir)
+        f["backup_dir"].setText(cfg.backup_dir)
+        self._show_backup()
         self._show_usage()
         f["addon_export_path"].setText(cfg.addon_export_path)
         f["wowhead_seconds"].setValue(float(cfg.wowhead_seconds))
@@ -1087,6 +1117,7 @@ class SettingsPage(Page):
             history_enabled=f["history_enabled"].isChecked(),
             keep_auction_days=f["keep_auction_days"].value(),
             data_dir=cfg.data_dir,  # changed only by Move data...
+            backup_dir=f["backup_dir"].text().strip(),
             addon_export_path=f["addon_export_path"].text().strip(),
             wow_addons_path=f["wow_addons_path"].text().strip(),
             wow_savedvariables_path=f["wow_savedvariables_path"].text().strip(),

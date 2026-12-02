@@ -547,14 +547,28 @@ def today_start() -> int:
 class WatchlistStore:
     """Adds, changes and removes watched items (the window's only writes)."""
 
-    def __init__(self, db_path: Path):
+    def __init__(self, db_path: Path, late=None):
+        from .background import LateWrites
+
         self.db_path = Path(db_path)
+        # Writes that would make the window wait (a job is writing) are
+        # made in the background instead (background.LateWrites).
+        self.late = late or LateWrites()
 
     def _write(self, sql: str, args=()) -> None:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        from . import background
+
+        if self.late.pending():  # keep the order of the changes
+            self.late.put(self.db_path, sql, args)
+            return
+        conn = sqlite3.connect(self.db_path, timeout=background.WINDOW_WRITE_SECONDS)
         try:
             with conn:
                 conn.execute(sql, args)
+        except sqlite3.OperationalError as exc:
+            if not background.is_busy_error(exc):
+                raise
+            self.late.put(self.db_path, sql, args)
         finally:
             conn.close()
 

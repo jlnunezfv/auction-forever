@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import pickle
 import time
 from contextlib import nullcontext
 import queue
@@ -16,7 +17,7 @@ from email.utils import parsedate_to_datetime
 from .api import ApiError, BattleNetClient, BudgetError
 from .config import Config, parallel_workers
 from . import kpis, storage
-from .history import HistoryDB
+from .history import HistoryDB, prepare_scan
 from . import progress as P
 
 log = logging.getLogger(__name__)
@@ -135,6 +136,7 @@ class Staged:
     count: int              # auctions + commodities
     broken: int             # auctions without id or item
     summary: dict           # storage.summarize(), for the latest/ files
+    prepared: object = None  # Path of the pickled history.PreparedScan (or None)
 
 
 class Downloader:
@@ -492,6 +494,8 @@ class Downloader:
                     data = None  # free the memory before the next house
                     with files_lock:
                         staged_files.append(staged.tmp)
+                        if staged.prepared is not None:
+                            staged_files.append(staged.prepared)
                     if stop.is_set():
                         return
                     self.progress.update(house.id, stage=P.DOWNLOADED, auctions=staged.count)
@@ -543,8 +547,15 @@ class Downloader:
                      if "id" not in a or not isinstance(a.get("item"), dict))
         tmp, final = storage.save_snapshot(self.data_dir, self.cfg.region, house, auctions,
                                            commodities, taken_at, temporary=True)
-        return Staged(tmp, final, last_modified, taken_at, len(everything), broken,
-                      storage.summarize(house, auctions, commodities))
+        staged = Staged(tmp, final, last_modified, taken_at, len(everything), broken,
+                        storage.summarize(house, auctions, commodities))
+        if self.history and everything:
+            # The per item summaries and the auction details, computed here
+            # (in this download thread, no database): saving only writes them.
+            staged.prepared = tmp.with_name(tmp.name[:-len(".tmp")] + ".prep.tmp")
+            with open(staged.prepared, "wb") as fh:
+                pickle.dump(prepare_scan(everything), fh, protocol=pickle.HIGHEST_PROTOCOL)
+        return staged
 
     def _save_house(self, house: House, staged: Staged | None, result: RunResult,
                     exported: dict, raw_files: list, new_last_modified: dict) -> None:
@@ -569,12 +580,14 @@ class Downloader:
         if staged.broken > staged.count * 0.01:
             raise DownloadIncomplete(f"house {house.id}: {staged.broken:,} malformed auctions")
         if self.history:
-            payload = storage.load_snapshot(staged.tmp)
-            everything = payload["auctions"] + payload["commodities"]
-            payload = None
-            if not self.history.record(self.cfg.region, house, everything, staged.taken_at,
-                                       staged.last_modified,
-                                       self.progress.download_seconds(house.id)):
+            with open(staged.prepared, "rb") as fh:
+                prepared = pickle.load(fh)  # our own file, written by _stage
+            saved = self.history.record(self.cfg.region, house, None, staged.taken_at,
+                                        staged.last_modified,
+                                        self.progress.download_seconds(house.id),
+                                        prepared=prepared)
+            prepared = None
+            if not saved:
                 # Same data as the previous download (Blizzard has not published
                 # a new data set yet), or already stored before a restart.
                 log.info("House %s: no new data since the last download", house.id)

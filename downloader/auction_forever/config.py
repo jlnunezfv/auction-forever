@@ -72,6 +72,9 @@ class Config:
     )
     # Where to save data. Relative paths are relative to the app folder.
     data_dir: str = "data"
+    # Where the automatic database backups go (backup.py). Empty = <data>/backups.
+    # Another drive is safer (and needed when the data drive is nearly full).
+    backup_dir: str = ""
     # Raw snapshots (.json.gz) older than this are deleted. 0 keeps everything.
     keep_snapshots_days: int = 3
     # Price/sales history in data/history.db (SQLite).

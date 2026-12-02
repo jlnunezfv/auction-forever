@@ -22,6 +22,7 @@ import hashlib
 import logging
 import sqlite3
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -708,6 +709,59 @@ def _weighted_median(prices: list[tuple[int, int]]) -> int | None:
     return prices[-1][0]
 
 
+@dataclass
+class PreparedScan:
+    """What record() needs of a scan, computed from the auctions alone (no
+    database): done before the write transaction, so the database is locked
+    only for the reads and writes themselves."""
+    content_hash: str
+    count: int
+    item_rows: list          # (item_id, min, median, quantity, auctions, total_value)
+    variant_rows: list       # (item_id, suffix, min, median, quantity, auctions, value)
+    current: dict            # auction id -> (item_id, unit price, quantity, time_left)
+    details: dict            # auction id -> (suffix, bonus_lists, modifiers)
+
+
+def prepare_scan(auctions: list) -> PreparedScan:
+    per_item: dict[int, dict] = {}
+    per_variant: dict[tuple[int, str], dict] = {}
+    suffixed_items: set[int] = set()
+    current: dict[int, tuple] = {}
+    details: dict[int, tuple] = {}
+    for a in auctions:
+        item_id = item_id_of(a)
+        if item_id is None or "id" not in a:
+            continue
+        qty = int(a.get("quantity") or 1)
+        price = unit_price(a)
+        suffix = suffix_of(a)
+        for e in (per_item.setdefault(item_id, {"prices": [], "qty": 0, "n": 0}),
+                  per_variant.setdefault((item_id, suffix), {"prices": [], "qty": 0, "n": 0})):
+            e["qty"] += qty
+            e["n"] += 1
+            if price is not None:
+                e["prices"].append((price, qty))
+        if suffix:
+            suffixed_items.add(item_id)
+        current[int(a["id"])] = (item_id, price, qty, a.get("time_left"))
+        bonuses = bonus_ids(a)
+        details[int(a["id"])] = (suffix, ",".join(map(str, bonuses)) or None,
+                                 modifiers_text(a))
+
+    def summary(e):
+        return (min((p for p, _ in e["prices"]), default=None),
+                _weighted_median(e["prices"]), e["qty"], e["n"],
+                sum(p * q for p, q in e["prices"]))
+
+    return PreparedScan(
+        content_hash=fingerprint_auctions(auctions), count=len(auctions),
+        item_rows=[(item_id, *summary(e)) for item_id, e in per_item.items()],
+        variant_rows=[(item_id, suffix, *summary(e))
+                      for (item_id, suffix), e in per_variant.items()
+                      if item_id in suffixed_items],
+        current=current, details=details)
+
+
 @contextmanager
 def write_tx(conn: sqlite3.Connection):
     """One write transaction that takes the database write lock at its
@@ -1002,23 +1056,29 @@ class HistoryDB:
             "SELECT 1 FROM snapshots WHERE region=? AND house_id=? AND taken_at=?",
             (region, house_id, taken_at)).fetchone() is not None
 
-    def record(self, region: str, house, auctions: list, taken_at: datetime,
+    def record(self, region: str, house, auctions: list | None, taken_at: datetime,
                last_modified: str | None = None,
-               download_seconds: float | None = None) -> bool:
+               download_seconds: float | None = None,
+               prepared: "PreparedScan | None" = None) -> bool:
         """Store one snapshot.
 
         Returns False (and stores nothing) when this snapshot was already
         stored, or when the data is identical to the previous download of the
         house: Blizzard publishes new data about once an hour, so most
         15-minute downloads return the same auctions again.
+
+        prepared (prepare_scan(auctions)) can be computed beforehand, outside
+        the write transaction: then auctions is not needed.
         """
+        if prepared is None:
+            prepared = prepare_scan(auctions or [])
         ts = int(taken_at.timestamp())
         newest = self.conn.execute(
             "SELECT MAX(taken_at) FROM snapshots WHERE region=? AND house_id=?",
             (region, house.id)).fetchone()[0]
         if newest is not None and ts <= newest:
             return False  # already stored, or older than what we have
-        content_hash = fingerprint_auctions(auctions)
+        content_hash = prepared.content_hash
         latest = self.conn.execute(
             "SELECT content_hash FROM snapshots WHERE region=? AND house_id=?"
             " ORDER BY taken_at DESC LIMIT 1", (region, house.id)).fetchone()
@@ -1035,6 +1095,7 @@ class HistoryDB:
             "SELECT MAX(taken_at) FROM snapshots WHERE region=? AND house_id=?",
             (region, house.id)).fetchone()
         gap_hours = (ts - row[0]) / 3600 if row and row[0] else 0.0
+        current, details = prepared.current, prepared.details
         with self._tx():
             c = self.conn
             server_type = markets.server_type_of(getattr(house, "rulesets", None))
@@ -1049,51 +1110,19 @@ class HistoryDB:
                       (region, house.id, house.name, house.faction, server_type))
             cur = c.execute("INSERT INTO snapshots (region, house_id, taken_at, last_modified,"
                             " auctions, content_hash, download_seconds) VALUES (?,?,?,?,?,?,?)",
-                            (region, house.id, ts, last_modified, len(auctions), content_hash,
+                            (region, house.id, ts, last_modified, prepared.count, content_hash,
                              download_seconds))
             snapshot_id = cur.lastrowid
 
-            # 1. Per item listing summary.
-            per_item: dict[int, dict] = {}
-            per_variant: dict[tuple[int, str], dict] = {}
-            suffixed_items: set[int] = set()
-            current: dict[int, tuple] = {}
-            details: dict[int, tuple] = {}  # auction id -> (suffix, bonus_lists, modifiers)
-            for a in auctions:
-                item_id = item_id_of(a)
-                if item_id is None or "id" not in a:
-                    continue
-                qty = int(a.get("quantity") or 1)
-                price = unit_price(a)
-                suffix = suffix_of(a)
-                for e in (per_item.setdefault(item_id, {"prices": [], "qty": 0, "n": 0}),
-                          per_variant.setdefault((item_id, suffix),
-                                                 {"prices": [], "qty": 0, "n": 0})):
-                    e["qty"] += qty
-                    e["n"] += 1
-                    if price is not None:
-                        e["prices"].append((price, qty))
-                if suffix:
-                    suffixed_items.add(item_id)
-                current[int(a["id"])] = (item_id, price, qty, a.get("time_left"))
-                bonuses = bonus_ids(a)
-                details[int(a["id"])] = (suffix, ",".join(map(str, bonuses)) or None,
-                                         modifiers_text(a))
-
-            def summary(e):
-                return (min((p for p, _ in e["prices"]), default=None),
-                        _weighted_median(e["prices"]), e["qty"], e["n"],
-                        sum(p * q for p, q in e["prices"]))
-
+            # 1. Per item listing summary (computed in prepare_scan).
             c.executemany(
                 "INSERT INTO item_snapshots (snapshot_id, item_id, min_price, median_price,"
                 " quantity, auctions, total_value) VALUES (?,?,?,?,?,?,?)",
-                [(snapshot_id, item_id, *summary(e)) for item_id, e in per_item.items()])
+                [(snapshot_id, *r) for r in prepared.item_rows])
             c.executemany(
                 "INSERT INTO variant_snapshots (snapshot_id, item_id, suffix, min_price,"
                 " median_price, quantity, auctions, total_value) VALUES (?,?,?,?,?,?,?,?)",
-                [(snapshot_id, item_id, suffix, *summary(e))
-                 for (item_id, suffix), e in per_variant.items() if item_id in suffixed_items])
+                [(snapshot_id, *r) for r in prepared.variant_rows])
 
             # 2. Compare with the auctions that were listed last time.
             previous = {row[0]: row[1:] for row in c.execute(
@@ -1175,7 +1204,8 @@ class HistoryDB:
             total_value = sum((e[1] or 0) * e[2] for e in current.values())
             c.execute("UPDATE snapshots SET items=?, total_value=?, new_auctions=?,"
                       " ended_auctions=? WHERE id=?",
-                      (len(per_item), total_value, new_count, len(ended), snapshot_id))
+                      (len(prepared.item_rows), total_value, new_count, len(ended),
+                       snapshot_id))
 
             # 3. Hourly sales totals. Sales are counted in the hour of the
             # snapshot that noticed them. The first snapshot of a house has no

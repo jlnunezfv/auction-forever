@@ -867,6 +867,19 @@ The window stays responsive while it works:
   Long work (downloading, parsing, computing) runs outside write
   transactions; the download is written to temporary files first and only
   then saved, so the database is never locked while waiting for the network.
+- **Automatic backups** (`backup.py`): every 24 h (Settings > Background
+  work) a compact copy of `history.db` is made with `VACUUM INTO` into
+  `data/backups` (or the "Backup folder" of Settings > Files, better on
+  another drive), checked with `PRAGMA quick_check`, and the oldest beyond
+  the number kept are deleted. It runs in its own process from one
+  consistent picture of the database, so downloads go on meanwhile. It is
+  skipped (and says why) when the folder lacks free space. To restore: quit
+  the app, copy a backup over `history.db` and delete `history.db-wal` and
+  `history.db-shm`.
+- **The window never waits for the database**: a change made in the window
+  (watchlist, buy list, events) waits at most half a second when a job is
+  writing; then it is saved in the background, in order, as soon as the
+  database is free, and the pages read it again.
 - **Maintenance runs alone**: Clear, Delete downloads, Unify and Move data
   wait for the three jobs (the Log says so) and hold them back meanwhile.
 - **Pages load in the background**: Home, Market, Auctions, In-game scans

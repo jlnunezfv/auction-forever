@@ -83,6 +83,8 @@ class Shared(QObject):
         self.data.name_source = prefs["names"]
         self.ctx = Context(prefs["market"] or self.data.home_market(prefs["home_market"]))
         self.store = WatchlistStore(self.data.db_path)
+        # A change saved late (a job was writing): the pages read it again.
+        self.store.late.done = lambda: self.post(self.data_changed.emit)
         self.alerts: list[Alert] = []
         self.wowhead_seconds: float = 15
         self.crawler = None
