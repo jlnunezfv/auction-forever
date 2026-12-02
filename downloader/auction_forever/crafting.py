@@ -48,7 +48,10 @@ SELL_HOURS = 8          # value crafted items at the price that sells within 2, 
 BUY_SLACK = 0.05        # buy list limit = price of the last unit needed x (1 + this)
 USE_VENDOR = True       # buy reagents from a vendor when it is cheaper
 SUBTRACT_HELD = True    # craft list: buy only what your characters do not hold
-MIN_PROFIT = 0          # "Only profitable": profit per craft at least this (copper)
+MIN_PROFIT = 0          # profit filter "gold": profit per craft at least this (copper)
+MIN_MARGIN = 0.10       # profit filter "%": profit / material cost at least this
+DEPOSIT_RATE = 0.15     # deposit when your posts do not tell it: share of the vendor
+                        # sell price per unit and 12 hours of listing
 COUNT_DISENCHANT = True  # include the disenchanting value in "best use"
 
 QUALITY_NUMBERS = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4,
@@ -327,6 +330,7 @@ class Prices:
     details: dict
     rules: list
     blocked: set
+    deposits: dict = field(default_factory=dict)   # item -> deposit per unit and hour (posts)
     recipes: list = field(default_factory=list)
     reagents: dict = field(default_factory=dict)   # recipe_id -> [(item, qty)]
     known: dict = field(default_factory=dict)      # recipe_id -> [character]
@@ -365,7 +369,30 @@ def load(conn: sqlite3.Connection, region: str, market: str) -> Prices:
                   stats=sell_stats(conn, region, market, outputs | de_mats | mats),
                   details=item_details(conn, outputs | mats | de_mats),
                   rules=rules, blocked=not_disenchantable(conn),
+                  deposits=_deposits(conn, region),
                   recipes=recipes, reagents=reagents, known=known)
+
+
+def _deposits(conn: sqlite3.Connection, region: str) -> dict:
+    try:
+        from . import ownresults
+        return ownresults.deposit_per_hour(conn, region)
+    except Exception:  # no posts table yet
+        return {}
+
+
+def deposit_per_unit(p: Prices, item: int, sell_price: int | None) -> tuple[float, str]:
+    """(deposit of one unit listed for the listing time that covers the sell
+    horizon, where it comes from)."""
+    from . import sellmodel
+
+    hours = sellmodel.listing_hours(sell_hours())
+    per_hour = p.deposits.get(item)
+    if per_hour:
+        return per_hour * hours, "your posts"
+    if sell_price:
+        return sell_price * DEPOSIT_RATE * hours / 12, "vendor price"
+    return 0.0, "unknown"
 
 
 def reagent_cost(p: Prices, item: int, need: int) -> dict:
@@ -399,7 +426,7 @@ def value(p: Prices, recipe: dict) -> dict:
     info = p.details.get(item) or {}
     stats = p.stats.get(item) or {}
     out = {"made": made, "ah_unit": stats.get("price"), "price_how": stats.get("how", ""),
-           "ah": None, "vendor": None, "disenchant": None, "bop": info.get("bind") ==
+           "ah": None, "ah_fees": None, "deposit": None, "vendor": None, "disenchant": None, "bop": info.get("bind") ==
            BIND_ON_PICKUP, "velocity": stats.get("vel"), "grade": stats.get("grade"),
            "listed": stats.get("listed"), "quality": info.get("quality"),
            "item_level": info.get("level")}
@@ -407,7 +434,15 @@ def value(p: Prices, recipe: dict) -> dict:
         out["best"], out["best_use"] = None, "no item"
         return out
     if stats.get("price") and not out["bop"]:
-        out["ah"] = stats["price"] * (1 - p.cut) * made
+        from . import sellmodel
+
+        dep, how = deposit_per_unit(p, item, info.get("sell_price"))
+        # the deposit is lost only when the auction does not sell (chance 1 - target)
+        lost = (1 - sellmodel.TARGET) * dep
+        out["ah_fees"] = (stats["price"] * p.cut + lost) * made
+        out["deposit"] = dep * made
+        out["deposit_how"] = how
+        out["ah"] = stats["price"] * made - out["ah_fees"]
     if info.get("sell_price"):
         out["vendor"] = info["sell_price"] * made
     de = disenchant_yield(info, p.rules, p.blocked)
@@ -440,7 +475,8 @@ def analyze(p: Prices, crafts: int = 1) -> list[dict]:
         info = p.details.get(r["item_id"]) or {}
         row = dict(r)
         row.update({k: (x * crafts if isinstance(x, (int, float)) and k in
-                        ("ah", "vendor", "disenchant", "best") else x) for k, x in v.items()})
+                        ("ah", "ah_fees", "deposit", "vendor", "disenchant", "best") else x)
+                    for k, x in v.items()})
         row.update(
             name=r.get("name") or info.get("name") or f"Recipe {r['recipe_id']}",
             item_name=info.get("name") or (f"Item {r['item_id']}" if r["item_id"] else ""),
@@ -562,6 +598,33 @@ def shopping_entries(conn: sqlite3.Connection, region: str) -> tuple[list[dict],
                                 "units": m["to_buy"], "resell": None, "source": "craft",
                                 "since": int(since)})
     return entries, vendor
+
+
+def passes(row: dict, rule: str) -> bool:
+    """The profit filter of the page: rule "gold" (profit per craft at least
+    MIN_PROFIT, and above 0), "pct" (margin at least MIN_MARGIN) or "" (all).
+    The profit already counts the cut and the deposit."""
+    if not rule:
+        return True
+    if row.get("profit") is None or row["profit"] <= 0:
+        return False
+    if rule == "gold":
+        return row["profit"] >= MIN_PROFIT
+    return row.get("margin") is not None and row["margin"] >= MIN_MARGIN
+
+
+def craft_entries(conn: sqlite3.Connection, region: str) -> list[dict]:
+    """What to craft, for Data.lua: one entry per recipe of every market's
+    craft list (the addon names them when the profession window opens)."""
+    try:
+        rows = conn.execute(
+            "SELECT q.market, q.recipe_id, q.crafts, r.name, r.profession, r.item_id"
+            " FROM craft_queue q LEFT JOIN recipes r ON r.recipe_id = q.recipe_id"
+            " WHERE q.region = ? ORDER BY q.market, r.profession, r.name", (region,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [{"market": m, "recipeID": rid, "crafts": int(n), "name": name or "",
+             "profession": prof or "", "itemID": item} for m, rid, n, name, prof, item in rows]
 
 
 def professions(conn: sqlite3.Connection) -> list[str]:

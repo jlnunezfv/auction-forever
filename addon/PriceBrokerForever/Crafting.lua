@@ -20,6 +20,12 @@
 --       details of the recipe items and reagents (GetItemInfo): vendor sell
 --       price, item level and class (disenchanting), bind type (bind on
 --       pickup items cannot be sold at the auction house).
+--
+-- Read from the app's data (PriceBrokerForever_Data, Send to addon on the
+-- app's Crafting page): craftList (what to make: printed when you open the
+-- profession window and by /pbf crafting) and craftVendor (reagents to buy
+-- from vendors: printed when you talk to a vendor who sells them). The
+-- reagents to buy at the auction house are on the buy list, tagged (craft).
 local _, ns = ...
 
 local Crafting = {}
@@ -32,6 +38,7 @@ Crafting.lastScan = nil     -- { profession, recipes, new } of the last scan
 
 local pendingItems = {}     -- item IDs whose details the game is still loading
 local scanQueued = false
+local remindedFor = nil     -- profession whose craft list was printed since the window opened
 local merchantQueued = false
 
 local function CharKey()
@@ -203,6 +210,10 @@ function Crafting:Scan()
         ns.Print(string.format("%s: %d recipes recorded for the app (%d new, %d learned by %s).",
             profession, count, new, n, own and CharKey() or "another player"))
     end
+    if own and remindedFor ~= profession then
+        remindedFor = profession
+        self:RemindCraftList(profession)
+    end
     return count
 end
 
@@ -284,6 +295,56 @@ local function QueueMerchant()
     end)
 end
 
+-- Craft list ----------------------------------------------------------------------
+
+-- The app's craft list (what to make), merged by recipe: { { recipeID, name,
+-- profession, crafts }, ... } sorted by profession and name. `profession`
+-- limits it to one profession (nil = all).
+function Crafting.CraftList(profession)
+    local app = ns.Data and ns.Data:App()
+    local byRecipe, out = {}, {}
+    for _, e in ipairs(app and app.craftList or {}) do
+        if (not profession or e.profession == profession) and (e.crafts or 0) > 0 then
+            local row = byRecipe[e.recipeID]
+            if not row then
+                local name = e.name ~= "" and e.name or nil
+                if not name and ns.db and ns.db.recipes[e.recipeID] then
+                    name = ns.db.recipes[e.recipeID].name
+                end
+                row = { recipeID = e.recipeID, name = name or ("recipe " .. e.recipeID),
+                        profession = e.profession or "", crafts = 0 }
+                byRecipe[e.recipeID] = row
+                out[#out + 1] = row
+            end
+            row.crafts = row.crafts + e.crafts
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.profession ~= b.profession then
+            return a.profession < b.profession
+        end
+        return a.name < b.name
+    end)
+    return out
+end
+
+-- Prints what the app's craft list asks to make (of one profession, or all).
+-- Returns the lines printed.
+function Crafting:RemindCraftList(profession)
+    local rows = Crafting.CraftList(profession)
+    if #rows == 0 then
+        return {}
+    end
+    local parts = {}
+    for _, r in ipairs(rows) do
+        parts[#parts + 1] = string.format("%d x %s", r.crafts, r.name)
+    end
+    local line = (profession and ("Craft list (" .. profession .. "): ") or "Craft list: ")
+        .. table.concat(parts, ", ") .. "."
+    ns.Print(line)
+    return { line }
+end
+
 -- Report ------------------------------------------------------------------------------
 
 function Crafting.Report()
@@ -317,6 +378,10 @@ end)
 for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED" }) do
     ns.RegisterEvent(event, QueueScan)
 end
+
+ns.RegisterEvent("TRADE_SKILL_CLOSE", function()
+    remindedFor = nil
+end)
 
 ns.RegisterEvent("MERCHANT_SHOW", QueueMerchant)
 ns.RegisterEvent("MERCHANT_UPDATE", QueueMerchant)

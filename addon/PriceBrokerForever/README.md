@@ -117,7 +117,10 @@ The chat prints how many recipes were recorded. `/pbf crafting` shows what is
 recorded. The app's craft list sends its auction house reagents to **Broker
 Buy** (marked *(craft)*, with the units still to buy: what you bought there
 since the list last changed is subtracted), and its vendor reagents are named
-in chat when you talk to a vendor that sells them.
+in chat when you talk to a vendor that sells them. **Send to addon** on the
+app's Crafting page also sends what to craft: when you open a profession
+window, the chat prints the recipes of the list for that profession and how
+many times to craft each (`/pbf crafting` prints the whole list).
 
 ## Where the data is
 
@@ -160,6 +163,10 @@ PriceBrokerForever_AppData = {
   },
   craftVendor = {                           -- craft list reagents to buy from vendors
     { market = "pve_horde", itemID = 2320, units = 6, price = 10, name = "Coarse Thread" },
+  },
+  craftList = {                             -- what to craft (app's craft list)
+    { market = "pve_horde", recipeID = 2963, crafts = 4, itemID = 2996,
+      name = "Bolt of Linen Cloth", profession = "Tailoring" },
   },
 }
 ```

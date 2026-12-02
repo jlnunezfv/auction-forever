@@ -248,7 +248,7 @@ every recipe of each profession window you open (learned or not), its required r
 how many items it makes, which of your characters learned it, the prices of the vendors you
 talk to and the details of the items (vendor sell price, quality, item level, class, bind
 type). The app imports them with the rest of the addon's file. "Download recipes from
-Battle.net" (Crafting page) also reads every profession's recipes from the Battle.net
+Battle.net" (Settings, Battle.net API) also reads every profession's recipes from the Battle.net
 Profession API when it offers them for WoW: Forever; a recipe seen in the game is never
 replaced by the API's. Disenchanting tables and a
 list of vendor prices are read from your own TradeSkillMaster install (Settings, Price Broker
@@ -273,7 +273,7 @@ leaves the profit empty.
 **Value** of what one craft makes (u = average units made):
 
 ```
-AH         = u x price that sells within H hours x (1 - cut)
+AH         = u x (price that sells within H hours x (1 - cut) - (1 - P) x deposit)
 vendor     = u x what a vendor pays
 disenchant = u x sum over materials (average units given x material price x (1 - cut))
 best use   = the highest of the three
@@ -281,12 +281,21 @@ profit     = best use - material cost,   margin = profit / material cost
 ```
 
 H = 8 h (the usual sale price P50, then the lowest price listed now,
-when the item has no such price). Items bound on pickup have no AH value. An item can be
+when the item has no such price). The auction house keeps the deposit only when the auction
+does not sell, which happens with chance 1 - P, P = 80 % (the chance the
+price is set for). The deposit of one unit for the listing time that covers H hours is the
+one you really paid when you posted the item with Price Broker Forever (median per unit and
+hour), else 15 % of its vendor sell price per 12 hours. Items bound on pickup have no AH value. An item can be
 disenchanted when it is armor, a weapon or a profession item of quality uncommon to epic,
 not a shirt or a tabard and not in TradeSkillMaster's list of exceptions; the average
 units come from its table for its class, quality and item level. Disenchanting counts as a
-use: on. "Only profitable" shows the recipes whose profit per
-craft is at least 0 (none).
+use: on.
+
+**Only profitable** (a choice on the page): "Profit in gold" shows the recipes whose
+profit per craft is more than 0 and at least 0 (none); "Margin %" those whose
+margin is at least 10 %. Both use the profit after the cut and the
+deposit. The page also filters by material cost per craft (from / to) and by a minimum
+profit per craft typed there; empty means no limit.
 
 **The craft list and the buy list.** The reagents of every recipe of the craft list
 are added up per market; what your characters hold (bags, bank, mail) is subtracted:

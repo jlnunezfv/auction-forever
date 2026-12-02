@@ -548,6 +548,25 @@ def test_crafting_page(window, tmp_path):
     assert [r["name"] for r in page.table.rows()] == ["Bolt of Linen Cloth"]
     page.known.setChecked(True)
     assert len(page.table.rows()) == 1
+    assert not hasattr(page, "api_button")   # the download is in Settings now
+    assert hasattr(window.pages["settings"], "recipes_button")
+    page.profession.setCurrentIndex(0)
+    page.known.setChecked(False)
+    page.cost_max.setText("1c")
+    page._filter()
+    assert page.table.rows() == []
+    page.cost_max.setText("nonsense")
+    page._filter()
+    assert "12g 50s" in page.filter_note.text()
+    page.cost_max.setText("")
+    page.profit_min.setText("999999g")
+    page._filter()
+    assert page.table.rows() == []
+    page.profit_min.setText("")
+    page._filter()
+    assert len(page.table.rows()) == 2
+    page.profession.setCurrentText("Tailoring")
+    page.known.setChecked(True)
     page.table.view.selectRow(0)
     page.crafts.setValue(3)
     assert page.mats.rows()[0]["need"] == 6

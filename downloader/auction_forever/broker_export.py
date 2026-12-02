@@ -161,6 +161,19 @@ def _value(short: str, value):
     return value
 
 
+def item_names(conn: sqlite3.Connection) -> dict[int, str]:
+    """Every item name the app knows: Blizzard's (items), else Wowhead's,
+    else the one Price Broker Forever saw in the game (game_items)."""
+    names: dict[int, str] = {}
+    for table in ("game_items", "wowhead_names", "items"):   # later ones win
+        try:
+            names.update({i: n for i, n in conn.execute(
+                f"SELECT item_id, name FROM {table} WHERE name IS NOT NULL AND name != ''")})
+        except sqlite3.Error:
+            pass
+    return names
+
+
 def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
     """The buy list: what you added (my_shopping), when the setting is on
     every clear flip (flipping.py) of every market, and the auction house
@@ -187,10 +200,7 @@ def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
                                         "resell": resell, "source": "list"}
     except sqlite3.Error:
         return []
-    try:
-        names = {i: n for i, n in conn.execute("SELECT item_id, name FROM items")}
-    except sqlite3.Error:
-        names = {}
+    names = item_names(conn)
     try:
         from . import crafting
         for e in crafting.shopping_entries(conn, region)[0]:
@@ -238,7 +248,18 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "markets": by_market,
         "shopping": shopping(conn, region),
         "craftVendor": craft_vendor(conn, region),
+        "craftList": craft_list(conn, region),
     }
+
+
+def craft_list(conn: sqlite3.Connection, region: str) -> list[dict]:
+    """What to craft (the craft list), named by the addon at the profession window."""
+    try:
+        from . import crafting
+        return crafting.craft_entries(conn, region)
+    except sqlite3.Error as exc:
+        log.warning("The craft list could not be read: %s", exc)
+        return []
 
 
 def craft_vendor(conn: sqlite3.Connection, region: str) -> list[dict]:
@@ -320,6 +341,14 @@ def to_lua(data: dict) -> str:
             f"    {{ market = {_lua_string(r['market'])}, itemID = {int(r['itemID'])},"
             f" units = {int(r['units'])}, price = {_lua_scalar(r.get('price'))},"
             f" name = {_lua_string(r.get('name') or '')} }},")
+    lines.append("  },")
+    lines.append("  craftList = {")
+    for r in data.get("craftList", []):
+        lines.append(
+            f"    {{ market = {_lua_string(r['market'])}, recipeID = {int(r['recipeID'])},"
+            f" crafts = {int(r['crafts'])}, itemID = {_lua_scalar(r.get('itemID'))},"
+            f" name = {_lua_string(r.get('name') or '')},"
+            f" profession = {_lua_string(r.get('profession') or '')} }},")
     lines.append("  },")
     lines.append("}")
     return "\n".join(lines) + "\n"

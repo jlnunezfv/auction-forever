@@ -265,6 +265,9 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         ns.Print(ns.Inventory:Report())
     elseif text == "crafting" or text == "craft" then
         ns.Print(ns.Crafting.Report())
+        if #ns.Crafting:RemindCraftList(nil) == 0 then
+            ns.Print("Craft list: empty (add recipes on the app's Crafting page, then Send to addon).")
+        end
         if ns.Crafting:Scan() == nil then
             ns.Print("Open a profession window to record its recipes; talk to a vendor to record its prices.")
         end

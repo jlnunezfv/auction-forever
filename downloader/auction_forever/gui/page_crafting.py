@@ -39,24 +39,48 @@ class CraftingPage(Page):
         self.known.setToolTip("Recipes one of your characters learned (seen by the addon)")
         self.known.toggled.connect(lambda _v: self._filter())
         bar.addWidget(self.known)
-        self.profitable = QCheckBox("Only profitable")
-        self.profitable.setToolTip("Profit per craft at least the minimum in Settings, Crafting")
-        self.profitable.toggled.connect(lambda _v: self._filter())
+        self.profitable = QComboBox()
+        for text, rule in (("All recipes", ""), ("Profit in gold", "gold"),
+                           ("Margin %", "pct")):
+            self.profitable.addItem(text, rule)
+        self.profitable.setToolTip("Only profitable: profit per craft or margin at least the"
+                                   " minimum of Settings, Crafting (after the auction house"
+                                   " cut and the deposit)")
+        rule = self.prefs["craft_profit_rule"]
+        self.profitable.setCurrentIndex(max(0, self.profitable.findData(rule or "")))
+        self.profitable.currentIndexChanged.connect(lambda _i: self._rule_changed())
+        bar.addWidget(label("Only profitable:"))
         bar.addWidget(self.profitable)
         self.search = QLineEdit(placeholderText="Search recipe or item")
         self.search.textChanged.connect(lambda _t: self._filter())
         bar.addWidget(self.search, 1)
-        self.api_button = QPushButton("Download recipes from Battle.net")
-        self.api_button.setToolTip("Reads every recipe of every profession from the Battle.net"
-                                   " API, if it offers them for WoW: Forever (runs in the"
-                                   " background; recipes seen in the game are kept)")
-        self.api_button.clicked.connect(self._download_recipes)
-        bar.addWidget(self.api_button)
+        self.send_button = QPushButton("Send to addon")
+        self.send_button.setToolTip("Send the craft list to Price Broker Forever: what to buy"
+                                    " (Broker Buy tab), what to buy from vendors and what to"
+                                    " craft. Type /reload in the game to load it.")
+        self.send_button.clicked.connect(self._send)
+        bar.addWidget(self.send_button)
         refresh = QPushButton("Refresh")
         refresh.setToolTip("Read the prices and recipes again")
         refresh.clicked.connect(self.refresh)
         bar.addWidget(refresh)
         self.layout_.addLayout(bar)
+        bar2 = QHBoxLayout()
+        self.cost_min = self._money_filter("min", "Material cost per craft at least this")
+        self.cost_max = self._money_filter("max", "Material cost per craft at most this")
+        self.profit_min = self._money_filter("min", "Profit per craft at least this (after the"
+                                             " auction house cut and the deposit)")
+        bar2.addWidget(label("Material cost from"))
+        bar2.addWidget(self.cost_min)
+        bar2.addWidget(label("to"))
+        bar2.addWidget(self.cost_max)
+        bar2.addSpacing(12)
+        bar2.addWidget(label("Profit at least"))
+        bar2.addWidget(self.profit_min)
+        self.filter_note = label(muted=True)
+        bar2.addWidget(self.filter_note)
+        bar2.addStretch(1)
+        self.layout_.addLayout(bar2)
         self.info = label(muted=True, wrap=True)
         self.add(self.info)
 
@@ -68,8 +92,11 @@ class CraftingPage(Page):
             Col("category", "Category", hidden=True),
             Col("made", "Makes", "rate", "Items one craft makes (average)"),
             Col("ah", "AH value", "money", "What one craft sells for at the auction house"
-                " after the cut (price that sells within the hours set in Settings, Crafting)",
+                " after the cut and the expected deposit loss (price that sells within the"
+                " hours set in Settings, Crafting)",
                 120),
+            Col("ah_fees", "AH costs", "money", "Auction house cut plus the deposit you lose"
+                " when it does not sell (expected), per craft", 110, hidden=True),
             Col("vendor", "Vendor value", "money", "What a vendor pays for one craft", 110),
             Col("disenchant", "Disenchant value", "money", "Average materials one craft gives"
                 " when disenchanted, at their auction house value after the cut", 120),
@@ -124,8 +151,8 @@ class CraftingPage(Page):
         for text, fn, tip in (
                 ("Remove", self._remove, "Take the selected recipe off the craft list"),
                 ("Clear", self._clear, "Empty the craft list of this market"),
-                ("Send to Broker Buy now", self._send, "Write the buy list for Price Broker"
-                 " Forever now (it is also sent after every download); /reload in the game")):
+                ("Send to addon", self._send, "Send the craft list to Price Broker Forever"
+                 " (also sent after every download); /reload in the game")):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(fn)
@@ -189,44 +216,6 @@ class CraftingPage(Page):
                             " the Broker Buy tab", 120))
         return cols
 
-    def _download_recipes(self) -> None:
-        get = self.shared.actions.get("config")
-        cfg = get() if get else None
-        if cfg is None or not cfg.client_id or not cfg.client_secret:
-            self.info.setText("Set the Battle.net API client in Settings first.")
-            return
-        self.api_button.setEnabled(False)
-        self.info.setText("Downloading the recipes from Battle.net (see the status bar)...")
-        report = self.shared.thread_task("Recipes from Battle.net", "starting")
-        db_path = self.data.db_path
-
-        def work():
-            from .. import crafting_api
-            from ..api import BattleNetClient
-            from ..history import HistoryDB
-
-            client = BattleNetClient(cfg.client_id, cfg.client_secret, cfg.region, cfg.locale)
-            db = HistoryDB(db_path)
-            try:
-                return crafting_api.fetch(client, db.conn, cfg.region,
-                                          progress=lambda text, done=None, total=None:
-                                          report(text, done, total))
-            finally:
-                db.close()
-                report.end()
-
-        def done(result) -> None:
-            self.api_button.setEnabled(True)
-            self.shared.add_log(result.text())
-            self.refresh()
-            self.plan_info.setText(result.text())
-
-        def failed(message) -> None:
-            self.api_button.setEnabled(True)
-            self.info.setText(f"Recipes from Battle.net failed: {message}")
-
-        self.shared.background(work, done, "Recipes from Battle.net", failed)
-
     # -- loading ------------------------------------------------------------------------------
     def refresh(self) -> None:
         get = self.shared.actions.get("config")
@@ -283,9 +272,18 @@ class CraftingPage(Page):
             rows = [r for r in rows if r["profession"] == prof]
         if self.known.isChecked():
             rows = [r for r in rows if r["known"]]
-        if self.profitable.isChecked():
-            rows = [r for r in rows if r["profit"] is not None
-                    and r["profit"] >= max(crafting.MIN_PROFIT, 1)]
+        rule = self.profitable.currentData() or ""
+        rows = [r for r in rows if crafting.passes(r, rule)]
+        bad = []
+        lo, hi, pmin = (self._money_value(w, bad) for w in (self.cost_min, self.cost_max,
+                                                            self.profit_min))
+        if lo is not None:
+            rows = [r for r in rows if r["cost"] is not None and r["cost"] >= lo]
+        if hi is not None:
+            rows = [r for r in rows if r["cost"] is not None and r["cost"] <= hi]
+        if pmin is not None:
+            rows = [r for r in rows if r["profit"] is not None and r["profit"] >= pmin]
+        self.filter_note.setText("Type amounts like 12g 50s." if bad else "")
         if text:
             rows = [r for r in rows if text in (r["name"] or "").lower()
                     or text in (r["item_name"] or "").lower()]
@@ -295,6 +293,27 @@ class CraftingPage(Page):
         else:
             self.table.set_empty("No recipe matches the filters.")
         self._show_detail()
+
+    def _money_filter(self, kind: str, tip: str) -> QLineEdit:
+        box = QLineEdit(placeholderText="any")
+        box.setToolTip(tip + ". Type gold like 12g 50s; empty = no limit.")
+        box.setMaximumWidth(110)
+        box.editingFinished.connect(self._filter)
+        return box
+
+    @staticmethod
+    def _money_value(box: QLineEdit, bad: list) -> int | None:
+        text = box.text().strip()
+        if not text:
+            return None
+        value = fmt.parse_money(text)
+        if value is None:
+            bad.append(box)
+        return value
+
+    def _rule_changed(self) -> None:
+        self.prefs["craft_profit_rule"] = self.profitable.currentData() or ""
+        self._filter()
 
     def _style(self, row):
         c = colors()
@@ -405,9 +424,17 @@ class CraftingPage(Page):
         settings = window.pages.get("settings") if window is not None else None
         if settings is None:
             return
-        settings.send_broker_prices()
-        self.plan_info.setText("Sending the buy list to Price Broker Forever (see Settings for"
-                               " the result); type /reload in the game to load it.")
+        self.send_button.setEnabled(False)
+        self.plan_info.setText("Sending the craft list to Price Broker Forever...")
+
+        def done(ok: bool, text: str) -> None:
+            self.send_button.setEnabled(True)
+            self.plan_info.setText(
+                ("Sent: type /reload in the game. Broker Buy shows what to buy, the chat names"
+                 " what to buy from vendors and, at the profession window, what to craft."
+                 if ok else f"Not sent: {text}"))
+
+        settings.send_broker_prices(done)
 
     def main_table(self):
         return self.table

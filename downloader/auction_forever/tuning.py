@@ -326,9 +326,18 @@ PARAMS: tuple[Param, ...] = (
           help="Best use can be disenchanting: the materials an item gives on average"
                " (TradeSkillMaster's table) valued at their auction house price after the"
                " cut.", targets=((CR, "COUNT_DISENCHANT", 1),)),
-    Param("craft_min_profit", "craft", "\"Only profitable\": at least", 0, "money", 0, 1e10,
-          "Profit per craft a recipe needs to show with \"Only profitable\" ticked.",
+    Param("craft_min_profit", "craft", "Profit filter in gold: at least", 0, "money", 0, 1e10,
+          "With the Crafting page's profit filter on \"Profit in gold\": profit per craft"
+          " needed (after the cut and the deposit; always more than 0).",
           ((CR, "MIN_PROFIT", 1),)),
+    Param("craft_min_margin", "craft", "Profit filter in %: at least", 0.10, "pct", 0, 10,
+          "With the profit filter on \"Margin %\": profit / material cost needed (after the"
+          " cut and the deposit).", ((CR, "MIN_MARGIN", 1),)),
+    Param("craft_deposit_rate", "craft", "Deposit when unknown (of the vendor price / 12 h)",
+          0.15, "pct", 0, 5,
+          "The deposit of an item you never posted: this share of its vendor sell price per"
+          " unit and 12 hours of listing. Items you posted with Price Broker Forever use the"
+          " deposit you really paid.", ((CR, "DEPOSIT_RATE", 1),)),
     Param("perf_keep", "work", "Job runs kept in the performance history", 2000, "int", 100,
           100000, "Download status shows how long each background job took and how long it"
           " waited for the database, from this many latest runs.", ((PL, "PERF_KEEP", 1),)),
