@@ -1,0 +1,380 @@
+-- Price Broker Forever: the app's data (PriceBrokerForever_AppData) and the
+-- suggested price.
+--
+-- The desktop app writes the global PriceBrokerForever_AppData into the
+-- separate addon folder PriceBrokerForever_Data (see the README). Layout:
+--   formatVersion = 1, generatedAt = unix time, region = "eu",
+--   homeMarket = "pve_horde",            -- the app's "My auction house"
+--   realms = { ["Realm"] = "pve" },      -- realm name -> server type
+--   suffixes = { [bonusID] = "of the Bear" },
+--   fields = { "p2", "p8", ... },        -- order of the values of each item
+--   markets = { pve_horde = { name = "PvE Horde", dataAt = unix time,
+--       items = { [itemID] = { values in the order of fields } },
+--       variants = { [itemID] = { ["of the Bear"] = { values } } } } }
+local _, ns = ...
+
+local Data = {}
+ns.Data = Data
+
+Data.FORMAT_VERSION = 1
+Data.FACTIONS = { Alliance = "alliance", Horde = "horde" }
+Data.SERVER_TYPE_NAMES = { pve = "PvE", pvp = "PvP", rp = "RP", rp_pvp = "RP-PvP", other = "Other" }
+Data.FACTION_NAMES = { alliance = "Alliance", horde = "Horde", neutral = "Neutral" }
+
+function Data:App()
+    local app = PriceBrokerForever_AppData
+    if type(app) ~= "table" or type(app.markets) ~= "table" then
+        return nil
+    end
+    return app
+end
+
+-- Problem with the app data as a sentence, or nil when it is usable.
+function Data:Problem()
+    local app = self:App()
+    if not app then
+        return "No prices from the Auction Forever app yet. In the app open Settings > Price Broker Forever, export, then type /reload."
+    end
+    if (app.formatVersion or 0) > self.FORMAT_VERSION then
+        return "The app's price file is newer than this addon. Update Price Broker Forever."
+    end
+    return nil
+end
+
+function Data:StatusText()
+    local problem = self:Problem()
+    if problem then
+        return problem
+    end
+    local app = self:App()
+    local count = 0
+    for _ in pairs(app.markets) do
+        count = count + 1
+    end
+    return string.format("Prices from the app: %d market(s), exported %s ago.", count,
+        ns.FormatAge(time() - (app.generatedAt or 0)))
+end
+
+-- Lines printed in chat when the addon loads (and by /pbf): what the app sent.
+function Data:LoadReport()
+    local problem = self:Problem()
+    if problem then
+        return { "|cffff6060" .. problem .. "|r" }
+    end
+    local app = self:App()
+    local lines = {}
+    local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+    local dataVersion = GetMetadata and GetMetadata("PriceBrokerForever_Data", "Version") or nil
+    lines[#lines + 1] = string.format("App prices: exported %s (%s ago), region %s, data format %d%s.",
+        date("%Y-%m-%d %H:%M", app.generatedAt or 0), ns.FormatAge(time() - (app.generatedAt or 0)),
+        tostring(app.region or "?"), app.formatVersion or 0,
+        dataVersion and (", data addon " .. dataVersion) or "")
+    local parts, total = {}, 0
+    for _, key in ipairs(self:MarketKeys()) do
+        local m = app.markets[key]
+        local n = 0
+        for _ in pairs(m.items or {}) do
+            n = n + 1
+        end
+        for _, variants in pairs(m.variants or {}) do
+            for _ in pairs(variants) do
+                n = n + 1
+            end
+        end
+        total = total + n
+        parts[#parts + 1] = string.format("%s %d", self.MarketName(key), n)
+    end
+    lines[#lines + 1] = string.format("Items with a price: %d (%s).", total, table.concat(parts, ", "))
+    local realms = 0
+    for _ in pairs(app.realms or {}) do
+        realms = realms + 1
+    end
+    local serverType, how = self:ServerType()
+    local realm = GetRealmName and GetRealmName() or "?"
+    local source = { realm = "learnt from your scans", home = "the app's My auction house", default = "default" }
+    lines[#lines + 1] = string.format("Realm %s: %s server (%s); %d realm(s) known. Home market: %s.",
+        realm, self.SERVER_TYPE_NAMES[serverType] or serverType, source[how] or how, realms,
+        self.MarketName(app.homeMarket or "?"))
+    if time() - (app.generatedAt or 0) > 86400 then
+        lines[#lines + 1] = "|cffff8040The prices are more than a day old: run the app, then /reload.|r"
+    end
+    return lines
+end
+
+-- Markets -----------------------------------------------------------------------
+
+function Data.SplitMarket(key)
+    local serverType, faction = (key or ""):match("^(.+)_([a-z]+)$")
+    return serverType, faction
+end
+
+function Data.MarketName(key)
+    local app = Data:App()
+    if app and app.markets[key] and app.markets[key].name then
+        return app.markets[key].name
+    end
+    local serverType, faction = Data.SplitMarket(key)
+    if not serverType then
+        return tostring(key)
+    end
+    return (Data.SERVER_TYPE_NAMES[serverType] or serverType) .. " " .. (Data.FACTION_NAMES[faction] or faction)
+end
+
+-- Market keys present in the app data, sorted.
+function Data:MarketKeys()
+    local keys = {}
+    local app = self:App()
+    if app then
+        for key in pairs(app.markets) do
+            keys[#keys + 1] = key
+        end
+    end
+    table.sort(keys)
+    return keys
+end
+
+-- Faction of the auction house you are at: the auctioneer's faction, or
+-- neutral for goblin (Blackwater) auctioneers.
+function Data.HouseFaction()
+    local npcFaction = ns.Readable(UnitFactionGroup("npc"))
+    if Data.FACTIONS[npcFaction] then
+        return Data.FACTIONS[npcFaction]
+    end
+    if UnitExists("npc") then
+        return "neutral"
+    end
+    local playerFaction = ns.Readable(UnitFactionGroup("player"))
+    return Data.FACTIONS[playerFaction] or "neutral"
+end
+
+-- Server type of this realm: from the app (it learns realms from the
+-- scanner addon), else the server type of the app's home market, else PvE.
+function Data:ServerType()
+    local app = self:App()
+    local realm = GetRealmName and GetRealmName() or nil
+    if app and app.realms and realm and app.realms[realm] then
+        return app.realms[realm], "realm"
+    end
+    if app and app.homeMarket then
+        local serverType = Data.SplitMarket(app.homeMarket)
+        if serverType then
+            return serverType, "home"
+        end
+    end
+    return "pve", "default"
+end
+
+-- The market key in use and how it was chosen ("manual", "realm", "home", "default").
+function Data:CurrentMarket()
+    local chosen = ns.settings and ns.settings.market or "auto"
+    if chosen ~= "auto" then
+        return chosen, "manual"
+    end
+    local serverType, how = self:ServerType()
+    return serverType .. "_" .. self.HouseFaction(), how
+end
+
+-- Items --------------------------------------------------------------------------
+
+-- Parts of an item link's item string, as strings ("" for empty fields).
+function Data.ItemStringParts(link)
+    local itemString = type(link) == "string" and link:match("item[%-%d:]+") or nil
+    if not itemString then
+        return nil
+    end
+    local parts = {}
+    local start = 1
+    while true do
+        local stop = itemString:find(":", start, true)
+        if not stop then
+            parts[#parts + 1] = itemString:sub(start)
+            break
+        end
+        parts[#parts + 1] = itemString:sub(start, stop - 1)
+        start = stop + 1
+    end
+    return parts
+end
+
+-- The random suffix ("of the Bear") of an item link, or "" (same rule as the
+-- app: the suffix ID field or one of the bonus IDs, named by app.suffixes).
+function Data:SuffixOf(link)
+    local parts = self.ItemStringParts(link)
+    local app = self:App()
+    if not parts or not app or type(app.suffixes) ~= "table" then
+        return ""
+    end
+    local ids = {}
+    local suffixID = tonumber(parts[8])
+    if suffixID then
+        ids[#ids + 1] = math.abs(suffixID)
+    end
+    local count = tonumber(parts[14])
+    if count then
+        for i = 15, 14 + count do
+            local bonus = tonumber(parts[i])
+            if bonus then
+                ids[#ids + 1] = bonus
+            end
+        end
+    end
+    for _, id in ipairs(ids) do
+        if app.suffixes[id] then
+            return app.suffixes[id]
+        end
+    end
+    return ""
+end
+
+-- Turns the positional values of an item into a table by field name.
+local function Named(app, values)
+    if type(values) ~= "table" then
+        return nil
+    end
+    local entry = {}
+    for index, name in ipairs(app.fields or {}) do
+        entry[name] = values[index]
+    end
+    return entry
+end
+
+-- App data of one item in one market: { p2, p8, p24, floor, ... } or nil.
+function Data:Entry(itemID, suffix, market)
+    local app = self:App()
+    if not app or not itemID then
+        return nil
+    end
+    local m = app.markets[market or self:CurrentMarket()]
+    if not m then
+        return nil
+    end
+    if suffix and suffix ~= "" then
+        local variants = m.variants and m.variants[itemID]
+        return variants and Named(app, variants[suffix]) or nil
+    end
+    return Named(app, m.items and m.items[itemID])
+end
+
+function Data:EntryForLink(itemID, link, market)
+    return self:Entry(itemID, self:SuffixOf(link), market)
+end
+
+-- The recommended price for selling within `hours` (80 % chance), falling
+-- back to the nearest other horizon. Returns price, horizon used.
+function Data.AppPrice(entry, hours)
+    if not entry then
+        return nil
+    end
+    local order = { [2] = { 2, 8, 24 }, [8] = { 8, 24, 2 }, [24] = { 24, 8, 2 } }
+    for _, h in ipairs(order[hours] or order[8]) do
+        local price = entry["p" .. h]
+        if price and price > 0 then
+            return price, h
+        end
+    end
+    if entry.p50 and entry.p50 > 0 then
+        return entry.p50, nil
+    end
+    return nil
+end
+
+-- Suggested price ------------------------------------------------------------------
+
+-- Cheapest unit price among the auctions that are not yours.
+function Data.LowestCompetitor(auctions)
+    local lowest
+    for _, a in ipairs(auctions or {}) do
+        if not a.mine and a.unitPrice and a.unitPrice > 0 then
+            if not lowest or a.unitPrice < lowest then
+                lowest = a.unitPrice
+            end
+        end
+    end
+    return lowest
+end
+
+function Data.Undercut(price, percent)
+    local step = ns.PriceStep()
+    local value
+    if percent and percent > 0 then
+        value = math.floor(price * (1 - percent / 100) / step) * step
+    else
+        value = math.floor((price - 1) / step) * step
+    end
+    if value >= price then
+        value = price - step
+    end
+    if value < step then
+        value = step
+    end
+    return value
+end
+
+-- The price to fill in. Returns price (copper per unit or nil) and the
+-- reason as a short sentence.
+function Data.Suggest(entry, auctions, settings)
+    local hours = settings.sellWithin or 8
+    local appPrice, used = Data.AppPrice(entry, hours)
+    local lowest = Data.LowestCompetitor(auctions)
+    local undercut = lowest and Data.Undercut(lowest, settings.undercutPercent) or nil
+    local mode = settings.priceMode or "smart"
+    local price, reason
+
+    local appReason
+    if appPrice then
+        if used == hours then
+            appReason = string.format("app price to sell within %d h (80 %%)", hours)
+        elseif used then
+            appReason = string.format("app price for %d h (no %d h price)", used, hours)
+        else
+            appReason = "app median sale price (no sell-time price)"
+        end
+    end
+
+    if mode == "app" then
+        price, reason = appPrice, appReason
+        if not price and undercut then
+            price, reason = undercut, "no app price: undercut the cheapest auction"
+        end
+    elseif mode == "undercut" then
+        price, reason = undercut, "undercut the cheapest auction"
+        if not price and appPrice then
+            price, reason = appPrice, "no other auctions: " .. appReason
+        end
+    else -- smart
+        if appPrice and undercut and undercut < appPrice then
+            price, reason = undercut, "the cheapest auction is below the app price: undercut it"
+        elseif appPrice then
+            price, reason = appPrice, appReason
+            if lowest then
+                reason = reason .. ", the cheapest auction is dearer"
+            end
+        elseif undercut then
+            price, reason = undercut, "no app price: undercut the cheapest auction"
+        end
+    end
+
+    if price and settings.respectFloor and entry and entry.floor and entry.floor > 0
+        and price < entry.floor then
+        price, reason = entry.floor, "raised to the app's floor price (cheapest sensible price)"
+    end
+    if not price then
+        return nil, "No app price and no auctions to compare with: type a price."
+    end
+    return ns.RoundPrice(price), reason
+end
+
+-- Auction duration index for the settings (1, 2 or 3).
+function Data.DurationIndex(settings)
+    local d = settings.duration or 0
+    if d >= 1 and d <= 3 then
+        return d
+    end
+    local hours = settings.sellWithin or 8
+    if hours <= 2 then
+        return 1
+    elseif hours <= 8 then
+        return 2
+    end
+    return 3
+end

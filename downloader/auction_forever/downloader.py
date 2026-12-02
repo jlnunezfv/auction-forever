@@ -16,7 +16,7 @@ from email.utils import parsedate_to_datetime
 
 from .api import ApiError, BattleNetClient, BudgetError
 from .config import Config, parallel_workers
-from . import kpis, storage
+from . import broker_export, kpis, storage
 from .history import HistoryDB
 from . import progress as P
 
@@ -131,6 +131,7 @@ class Downloader:
         self.cfg = cfg
         self.client = client or BattleNetClient(cfg.client_id, cfg.client_secret,
                                                 cfg.region, cfg.locale)
+        self.base_dir = base_dir
         self.data_dir = cfg.data_path(base_dir)
         # Remembers the Last-Modified header per house so unchanged data is skipped.
         self._last_modified: dict[int, str] = {}
@@ -394,6 +395,9 @@ class Downloader:
             except sqlite3.Error as exc:  # statistics are optional: keep the download
                 log.warning("Could not compute the selling statistics: %s", exc)
             stats = kpis.load_core(self.history.conn, self.cfg.region)
+            self.progress.set_phase("sending prices to Price Broker Forever")
+            broker_export.export_after_download(self.history.conn, self.cfg, self.base_dir,
+                                                self.data_dir)
         if exported:
             storage.write_latest(self.data_dir, self.cfg.region, exported, now,
                                  self.cfg.addon_export_path, stats)

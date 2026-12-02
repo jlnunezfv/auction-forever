@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: Price Broker Forever
+## Notes: Adds a "Price Broker" tab to the auction house: your bags, the current auctions and the recommended prices from the Auction Forever app, and one-click posting.
+## Author: Auction Forever
+## Version: 1.0.1
+## SavedVariables: PriceBrokerForeverDB
+## OptionalDeps: PriceBrokerForever_Data
+
+Core.lua
+Data.lua
+Bags.lua
+Search.lua
+Post.lua
+UI.lua

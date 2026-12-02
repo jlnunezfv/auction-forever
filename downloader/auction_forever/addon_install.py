@@ -1,9 +1,9 @@
-"""Installs the newest Auction Forever Scanner addon into the WoW: Forever
-AddOns folder.
+"""Installs the newest Auction Forever Scanner (or Price Broker Forever)
+addon into the WoW: Forever AddOns folder.
 
 Where the newest version comes from: GitHub Actions packs the addon folder
-(addon/AuctionForeverScanner) into the build artifact "AuctionForeverScanner"
-at every push that changes it (.github/workflows/build-addon.yml). The
+(addon/AuctionForeverScanner, addon/PriceBrokerForever) into the build
+artifact of the same name at every push that changes it (.github/workflows/build-addon.yml). The
 repository is private, so a GitHub token is needed: the same read-only token
 as the exe updater (fine-grained, this repository only, Actions: Read-only).
 It is kept encrypted for your Windows user (DPAPI) in updater-token.dat next
@@ -34,6 +34,9 @@ from pathlib import Path
 REPO = "jlnunezfv/auction-forever"
 ARTIFACT = "AuctionForeverScanner"
 ADDON = "AuctionForeverScanner"
+# Every addon this app can install: folder name -> name shown in the window.
+ADDONS = {"AuctionForeverScanner": "Auction Forever Scanner",
+          "PriceBrokerForever": "Price Broker Forever"}
 TOKEN_FILE = "updater-token.dat"
 USER_AGENT = "AuctionForever/1.0 (addon installer)"
 TIMEOUT = 60
@@ -117,12 +120,13 @@ def _http_error(exc: urllib.error.HTTPError) -> InstallError:
     return InstallError(f"GitHub answered HTTP {exc.code}.")
 
 
-def latest_build(token: str, branch: str = "", opener=_request) -> Build | None:
-    """The newest addon build that has not expired, or None."""
+def latest_build(token: str, branch: str = "", opener=_request,
+                 artifact: str = ARTIFACT) -> Build | None:
+    """The newest build of the addon `artifact` that has not expired, or None."""
     if not token:
         raise InstallError("Type your GitHub token first (see the help of the field).")
     url = (f"https://api.github.com/repos/{REPO}/actions/artifacts"
-           f"?name={ARTIFACT}&per_page=100")
+           f"?name={artifact}&per_page=100")
     try:
         with opener(url, token) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
@@ -152,10 +156,10 @@ def download(build: Build, token: str, opener=_request) -> bytes:
 
 
 # -- the AddOns folder ---------------------------------------------------------
-def toc_version(folder: Path) -> str | None:
+def toc_version(folder: Path, addon: str = ADDON) -> str | None:
     """The `## Version:` of the addon in `folder`, "" if it has none, None if
     the addon is not there."""
-    toc = Path(folder) / f"{ADDON}.toc"
+    toc = Path(folder) / f"{addon}.toc"
     try:
         text = toc.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
@@ -198,17 +202,17 @@ def find_addons_dirs() -> list[str]:
     return found
 
 
-def _addon_root(zf: zipfile.ZipFile) -> str:
+def _addon_root(zf: zipfile.ZipFile, addon: str = ADDON) -> str:
     """Folder inside the zip that holds the addon's .toc ("" = the top)."""
     for name in zf.namelist():
-        if name.replace("\\", "/").split("/")[-1] == f"{ADDON}.toc":
-            return name[: -len(f"{ADDON}.toc")]
+        if name.replace("\\", "/").split("/")[-1] == f"{addon}.toc":
+            return name[: -len(f"{addon}.toc")]
     raise InstallError("The download does not contain the addon (no .toc file).")
 
 
-def install(zip_bytes: bytes, addons_dir: Path, backup_dir: Path) -> str:
-    """Puts the addon of the zip into AddOns/AuctionForeverScanner.
-    Returns the installed version."""
+def install(zip_bytes: bytes, addons_dir: Path, backup_dir: Path, addon: str = ADDON) -> str:
+    """Puts the addon of the zip into AddOns/<addon>. Returns the installed
+    version. Other folders (such as PriceBrokerForever_Data) are not touched."""
     problem = check_addons_dir(str(addons_dir))
     if problem:
         raise InstallError(problem)
@@ -216,10 +220,10 @@ def install(zip_bytes: bytes, addons_dir: Path, backup_dir: Path) -> str:
         zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
     except zipfile.BadZipFile as exc:
         raise InstallError("The download is not a valid zip file.") from exc
-    target = Path(addons_dir) / ADDON
+    target = Path(addons_dir) / addon
     with zf, tempfile.TemporaryDirectory(dir=addons_dir) as tmp:
-        root = _addon_root(zf)
-        new = Path(tmp) / ADDON
+        root = _addon_root(zf, addon)
+        new = Path(tmp) / addon
         new.mkdir()
         for info in zf.infolist():
             name = info.filename.replace("\\", "/")
@@ -234,6 +238,6 @@ def install(zip_bytes: bytes, addons_dir: Path, backup_dir: Path) -> str:
         if target.exists():
             backup_dir.mkdir(parents=True, exist_ok=True)
             stamp = time.strftime("%Y%m%d-%H%M%S")
-            shutil.move(str(target), str(backup_dir / f"{ADDON}-{stamp}"))
+            shutil.move(str(target), str(backup_dir / f"{addon}-{stamp}"))
         shutil.move(str(new), str(target))
-    return toc_version(target) or "?"
+    return toc_version(target, addon) or "?"

@@ -589,6 +589,24 @@ in-game addon with one click.
 The same AddOns folder tells the window where the addon's scans are saved;
 see [In-game scans](#in-game-scans).
 
+**Price Broker Forever addon (selling tab in the auction house):** the app
+sends its recommended prices to the
+[Price Broker Forever](../addon/PriceBrokerForever/README.md) addon, which adds
+a **Price Broker** tab to the auction house.
+
+- **Send the prices to the addon after every download** (`broker_enabled`,
+  on by default): after each download that saved new data and computed the
+  selling statistics, the prices are written.
+- **Price data folder** (`broker_data_path`): where they are written. Empty
+  (the usual case) = `<AddOns folder>\PriceBrokerForever_Data`. The folder must
+  be called `PriceBrokerForever_Data`, because WoW loads it as an addon.
+- **Send prices now** writes them at once; the line above the buttons says
+  when they were last sent, or why it failed.
+- **Install / update Price Broker Forever** works like the scanner's button
+  (same GitHub token; artifact `PriceBrokerForever`).
+
+WoW reads the prices only when you log in or type `/reload`.
+
 ### Keyboard shortcuts
 
 | Keys | Does |
@@ -674,6 +692,8 @@ bottom right to stop that.
 | `keep_snapshots_days` | Delete raw snapshots older than this (0 = never) | `3` |
 | `history_enabled` | Keep price and sales history in `data/history.db` | `true` |
 | `keep_auction_days` | Delete single ended auctions from the history after this many days (summaries are kept forever, 0 = never) | `30` |
+| `broker_enabled` | Send the recommended prices to the Price Broker Forever addon after every download | `true` |
+| `broker_data_path` | Folder for those prices (an addon folder named `PriceBrokerForever_Data`); empty = inside `wow_addons_path` | empty |
 | `addon_export_path` | Optional extra path for the Lua file (for the future addon) | empty |
 | `wowhead_seconds` | Seconds between two requests to Wowhead in **Get all Wowhead names** (at least 2; a change applies at once after saving, even while it runs) | `15` |
 
@@ -690,6 +710,7 @@ data/
   latest/AuctionForeverData.lua                    the same summary as a Lua table for the addon
   history.db                                       price and sales history (SQLite database)
   addon-files/<ACCOUNT>-AuctionForeverScanner-<date>-<time>.lua  copies of the in-game addon's file (10 newest)
+  price-broker-export.json                         when the prices were last sent to Price Broker Forever
 ```
 
 Prices are in copper (1 gold = 10000 copper). The Lua file looks like:

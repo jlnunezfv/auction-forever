@@ -1,0 +1,370 @@
+"""Sends the recommended prices to the Price Broker Forever addon.
+
+WoW addons cannot read files while the game runs: they only get what WoW
+loads at login or /reload, that is their own .lua files and their
+SavedVariables. So the app writes the prices as a small separate addon,
+PriceBrokerForever_Data (a .toc and Data.lua, in the AddOns folder by
+default, see Config.broker_data_path), which defines the global table
+PriceBrokerForever_AppData. Price Broker Forever lists it as an optional
+dependency, so WoW loads it first.
+
+Why a separate folder: the addon's own data (settings, last prices, the log
+of posted auctions) lives in WoW's SavedVariables file
+PriceBrokerForeverDB, which only WoW writes. The app never touches that file,
+and installing a new version of the addon (which replaces the folder
+PriceBrokerForever) never deletes the prices. Each side owns one file.
+
+The data is one table per market ("pve_horde"...: every auction house of a
+server type and faction, markets.py) with, per item, the 2 / 8 / 24 h prices
+at 80 % and a few statistics from item_kpis (docs/price-analysis.md).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import sqlite3
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import markets
+from .suffixes import BONUS_SUFFIXES
+
+log = logging.getLogger(__name__)
+
+ADDON = "PriceBrokerForever"
+DATA_ADDON = "PriceBrokerForever_Data"
+FORMAT_VERSION = 1
+DEFAULT_INTERFACE = "16001"
+
+# Short name in the addon -> item_kpis column. The order is the order of the
+# values of every item in Data.lua (the addon reads it from `fields`).
+FIELDS = (
+    ("p2", "price_2h_80"),        # copper per unit, sells within 2 h with 80 % chance
+    ("p8", "price_8h_80"),
+    ("p24", "price_24h_80"),
+    ("floor", "floor_price"),     # cheapest sensible price (P25 of genuine sales)
+    ("p50", "p50"),               # usual sale price
+    ("max", "max_price"),         # recommended maximum
+    ("grade", "grade"),           # confidence A / B / C
+    ("vel", "velocity_per_hour"),  # units sold per hour
+    ("stack", "stack_size"),      # usual stack posted
+    ("minNow", "min_price_now"),  # lowest price listed at the last download
+)
+INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow"}
+
+
+class ExportError(Exception):
+    """A problem the window shows as it is."""
+
+
+@dataclass
+class ExportResult:
+    folder: Path
+    markets: int
+    items: int
+    generated_at: int
+
+    def text(self) -> str:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.generated_at))
+        return (f"Prices sent at {when}: {self.items:,} item(s) in {self.markets} market(s),"
+                f" to {self.folder}. In the game type /reload to load them.")
+
+
+# -- where -------------------------------------------------------------------
+def data_folder(broker_data_path: str, wow_addons_path: str) -> Path | None:
+    """The PriceBrokerForever_Data folder: the setting, else inside the AddOns
+    folder; None when neither is set."""
+    if broker_data_path:
+        return Path(broker_data_path)
+    if wow_addons_path:
+        return Path(wow_addons_path) / DATA_ADDON
+    return None
+
+
+def check_folder(folder: Path | None) -> str:
+    """"" when the app may write the prices there, else what is wrong."""
+    if folder is None:
+        return ("Choose the AddOns folder of WoW: Forever (or a folder for the Price Broker"
+                " data) first.")
+    if folder.name.lower() == ADDON.lower():
+        return (f"The data folder must not be the addon's own folder {ADDON}: installing a"
+                f" new version would delete the prices. Use {DATA_ADDON}.")
+    if folder.name.lower() != DATA_ADDON.lower():
+        return (f"WoW only loads the prices from a folder named {DATA_ADDON} inside"
+                r" ...\_forever_\Interface\AddOns.")
+    if folder.parent.name.lower() != "addons" or folder.parent.parent.name.lower() != "interface":
+        return (f"{folder} is not inside an AddOns folder, so WoW would never load it. Use"
+                r" ...\_forever_\Interface\AddOns\PriceBrokerForever_Data (or leave the field"
+                " empty to use the AddOns folder above).")
+    if not folder.parent.is_dir():
+        return f"The folder {folder.parent} does not exist."
+    return ""
+
+
+def interface_of(addons_dir: Path) -> str:
+    """The `## Interface:` of the installed Price Broker Forever (so both
+    addons always match the game version), else the default."""
+    try:
+        text = (addons_dir / ADDON / f"{ADDON}.toc").read_text(encoding="utf-8-sig",
+                                                                 errors="replace")
+    except OSError:
+        return DEFAULT_INTERFACE
+    m = re.search(r"^##\s*Interface:\s*([\d, ]+?)\s*$", text, re.M)
+    return m.group(1) if m else DEFAULT_INTERFACE
+
+
+# -- what --------------------------------------------------------------------
+def home_market(conn: sqlite3.Connection, region: str, preferred: str = "") -> str:
+    """The app's "My auction house": the setting, else the market of the
+    latest in-game scan, else PvE Horde."""
+    if preferred and markets.is_market(preferred):
+        return preferred
+    try:
+        row = conn.execute(
+            f"SELECT {markets.MARKET_SQL} FROM addon_scans s JOIN houses h"
+            " ON h.region = s.region AND h.house_id = s.api_house_id WHERE s.region = ?"
+            " ORDER BY s.started_at DESC LIMIT 1", (region,)).fetchone()
+    except sqlite3.Error:
+        row = None
+    return row[0] if row else markets.DEFAULT_MARKET
+
+
+def realm_types(conn: sqlite3.Connection, region: str) -> dict[str, str]:
+    """Realm name -> server type, learnt from the in-game scans matched to a
+    house (the addon knows the realm, the API knows the house's server type)."""
+    out: dict[str, str] = {}
+    try:
+        cur = conn.execute(
+            "SELECT s.realm, COALESCE(h.server_type, 'pve') FROM addon_scans s JOIN houses h"
+            " ON h.region = s.region AND h.house_id = s.api_house_id"
+            " WHERE s.region = ? AND s.realm IS NOT NULL AND s.realm != ''"
+            " ORDER BY s.started_at", (region,))
+        for realm, server_type in cur:
+            out[realm] = server_type  # newest scan wins
+    except sqlite3.Error:
+        return {}
+    return out
+
+
+def _value(short: str, value):
+    if value is None:
+        return None
+    if short in INT_FIELDS:
+        return int(round(value))
+    if short == "vel":
+        return round(float(value), 3)
+    return value
+
+
+def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
+            now: float | None = None) -> dict:
+    """Everything Data.lua holds, as a dict."""
+    cols = ", ".join(c for _, c in FIELDS)
+    by_market: dict[str, dict] = {}
+    try:
+        cur = conn.execute(f"SELECT scope, item_id, suffix, computed_at, {cols} FROM item_kpis"
+                           " WHERE region = ?", (region,))
+        rows = cur.fetchall()
+    except sqlite3.Error as exc:
+        raise ExportError(f"The selling statistics could not be read: {exc}") from exc
+    for scope, item_id, suffix, computed_at, *values in rows:
+        if not markets.is_market(scope):
+            continue
+        entry = [_value(short, v) for (short, _), v in zip(FIELDS, values)]
+        if not any(entry[i] for i in range(5)):  # no price at all
+            continue
+        m = by_market.setdefault(scope, {"name": markets.name(scope), "dataAt": 0,
+                                         "items": {}, "variants": {}})
+        m["dataAt"] = max(m["dataAt"], int(computed_at or 0))
+        if suffix:
+            m["variants"].setdefault(int(item_id), {})[suffix] = entry
+        else:
+            m["items"][int(item_id)] = entry
+    return {
+        "formatVersion": FORMAT_VERSION,
+        "generatedAt": int(now or time.time()),
+        "region": region,
+        "homeMarket": home_market(conn, region, preferred_home),
+        "realms": realm_types(conn, region),
+        "suffixes": dict(BONUS_SUFFIXES),
+        "fields": [short for short, _ in FIELDS],
+        "markets": by_market,
+    }
+
+
+# -- Lua -----------------------------------------------------------------------
+def _lua_string(text: str) -> str:
+    return json.dumps(str(text), ensure_ascii=False)  # a JSON string is a valid Lua string
+
+
+def _lua_scalar(v) -> str:
+    if v is None:
+        return "nil"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    return _lua_string(v)
+
+
+def _lua_list(values) -> str:
+    return "{" + ",".join(_lua_scalar(v) for v in values) + "}"
+
+
+def to_lua(data: dict) -> str:
+    lines = [
+        "-- Written by the Auction Forever desktop app for Price Broker Forever.",
+        "-- Do not edit: the app replaces this file after every download.",
+        "PriceBrokerForever_AppData = {",
+        f"  formatVersion = {data['formatVersion']},",
+        f"  generatedAt = {data['generatedAt']},",
+        f"  region = {_lua_string(data['region'])},",
+        f"  homeMarket = {_lua_string(data['homeMarket'])},",
+        "  realms = {",
+    ]
+    for realm, server_type in sorted(data["realms"].items()):
+        lines.append(f"    [{_lua_string(realm)}] = {_lua_string(server_type)},")
+    lines.append("  },")
+    lines.append("  suffixes = {")
+    for bonus, name in sorted(data["suffixes"].items()):
+        lines.append(f"    [{int(bonus)}] = {_lua_string(name)},")
+    lines.append("  },")
+    lines.append("  fields = " + _lua_list(data["fields"]) + ",")
+    lines.append("  markets = {")
+    for key in sorted(data["markets"], key=markets.order):
+        m = data["markets"][key]
+        lines.append(f"    [{_lua_string(key)}] = {{ name = {_lua_string(m['name'])},"
+                     f" dataAt = {m['dataAt']}, items = {{")
+        for item_id, entry in sorted(m["items"].items()):
+            lines.append(f"      [{item_id}] = {_lua_list(entry)},")
+        lines.append("    }, variants = {")
+        for item_id, by_suffix in sorted(m["variants"].items()):
+            inner = ", ".join(f"[{_lua_string(s)}] = {_lua_list(e)}"
+                              for s, e in sorted(by_suffix.items()))
+            lines.append(f"      [{item_id}] = {{ {inner} }},")
+        lines.append("    } },")
+    lines.append("  },")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def toc_text(interface: str, generated_at: int) -> str:
+    return (f"## Interface: {interface}\n"
+            "## Title: Price Broker Forever (app data)\n"
+            "## Notes: Prices written by the Auction Forever desktop app for Price Broker"
+            " Forever. The app replaces this folder; do not edit it.\n"
+            "## Author: Auction Forever\n"
+            f"## Version: {time.strftime('%Y.%m.%d.%H%M', time.gmtime(generated_at))}\n"
+            "\nData.lua\n")
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def write(folder: Path, data: dict) -> None:
+    """Writes the .toc and Data.lua into `folder` (created if needed). Only
+    these two files are written; nothing else in the folder is touched."""
+    problem = check_folder(folder)
+    if problem:
+        raise ExportError(problem)
+    folder.mkdir(exist_ok=True)
+    _write_atomic(folder / "Data.lua", to_lua(data))
+    _write_atomic(folder / f"{DATA_ADDON}.toc",
+                  toc_text(interface_of(folder.parent), data["generatedAt"]))
+
+
+def export(conn: sqlite3.Connection, region: str, folder: Path | None,
+           preferred_home: str = "", now: float | None = None) -> ExportResult:
+    problem = check_folder(folder)
+    if problem:
+        raise ExportError(problem)
+    data = collect(conn, region, preferred_home, now)
+    if not data["markets"]:
+        # Never replace good prices with an empty file.
+        raise ExportError("There are no selling statistics yet (they are computed after a"
+                          " download, or while the status bar says \"Preparing the database\")."
+                          " The prices are sent by themselves once they are ready; the"
+                          " previous prices, if any, are kept.")
+    write(folder, data)
+    items = sum(len(m["items"]) + sum(len(v) for v in m["variants"].values())
+                for m in data["markets"].values())
+    log.info("Price Broker Forever: %d items in %d markets written to %s", items,
+             len(data["markets"]), folder)
+    return ExportResult(folder, len(data["markets"]), items, data["generatedAt"])
+
+
+def preferred_home(base: Path | None) -> str:
+    """The "My auction house" chosen in the window (prefs.json), or ""."""
+    if base is None:
+        return ""
+    try:
+        prefs = json.loads((Path(base) / "prefs.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    value = prefs.get("home_market") if isinstance(prefs, dict) else ""
+    return value if isinstance(value, str) else ""
+
+
+def status_path(data_dir: Path) -> Path:
+    return Path(data_dir) / "price-broker-export.json"
+
+
+def save_status(data_dir: Path, result: ExportResult | None, error: str = "") -> None:
+    """Remembers the last export for the Settings page."""
+    info = {"at": int(time.time()), "error": error}
+    if result is not None:
+        info.update(folder=str(result.folder), markets=result.markets, items=result.items,
+                    generated_at=result.generated_at)
+    try:
+        _write_atomic(status_path(data_dir), json.dumps(info))
+    except OSError:
+        pass
+
+
+def load_status(data_dir: Path) -> dict:
+    try:
+        return json.loads(status_path(data_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def status_text(info: dict) -> str:
+    if not info:
+        return "No prices sent to the addon yet."
+    if info.get("error"):
+        return "Last try failed: " + info["error"]
+    result = ExportResult(Path(info.get("folder", "?")), info.get("markets", 0),
+                          info.get("items", 0), info.get("generated_at", info.get("at", 0)))
+    return result.text()
+
+
+def export_after_download(conn: sqlite3.Connection, cfg, base: Path | None,
+                          data_dir: Path) -> ExportResult | None:
+    """Called after the statistics of a download are computed. Never raises:
+    a problem is logged and remembered for the Settings page."""
+    if not getattr(cfg, "broker_enabled", True):
+        return None
+    folder = data_folder(cfg.broker_data_path, cfg.wow_addons_path)
+    if folder is None:
+        return None  # not set up: nothing to do, not an error
+    try:
+        result = export(conn, cfg.region, folder, preferred_home(base))
+    except (ExportError, OSError, sqlite3.Error) as exc:
+        log.warning("Price Broker Forever: prices not written: %s", exc)
+        save_status(data_dir, None, str(exc))
+        return None
+    save_status(data_dir, result)
+    return result
