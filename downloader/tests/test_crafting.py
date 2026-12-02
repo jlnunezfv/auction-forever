@@ -276,3 +276,75 @@ def test_crafting_lua_matches_the_importer():
     for name in ("profession", "professionID", "category", "reagents", "seenAt", "sellPrice",
                  "classID", "subclassID", "equipLoc", "maxRank", "scannedAt"):
         assert name in lua
+
+
+class FakeClient:
+    """Answers the Profession API paths from a dict (404 for the rest)."""
+
+    def __init__(self, docs):
+        self.docs = docs
+        self.calls = []
+
+    def get(self, path, namespace=None, optional=False, **_kw):
+        from auction_forever.api import ApiError
+
+        self.calls.append((path, namespace, optional))
+        if path not in self.docs:
+            raise ApiError(f"HTTP 404 for {path}", 404)
+        return self.docs[path], {}
+
+
+API_DOCS = {
+    "/data/wow/profession/index": {"professions": [{"id": 197, "name": "Tailoring"},
+                                                   {"id": 999, "name": "Empty"}]},
+    "/data/wow/profession/197": {"skill_tiers": [{"id": 2540, "name": "Tailoring"}]},
+    "/data/wow/profession/999": {"skill_tiers": []},
+    "/data/wow/profession/197/skill-tier/2540": {"categories": [
+        {"name": "Materials", "recipes": [{"id": 2963}, {"id": 5000}]},
+        {"name": "Armor", "recipes": [{"id": 5001}]}]},
+    "/data/wow/recipe/5000": {
+        "id": 5000, "name": "Bolt of Woolen Cloth",
+        "crafted_item": {"id": 2997, "name": "Bolt of Woolen Cloth"},
+        "crafted_quantity": {"value": 1},
+        "reagents": [{"reagent": {"id": 2592, "name": "Wool Cloth"}, "quantity": 3}]},
+    # 5001 is missing: counted as failed
+}
+
+
+def test_recipes_from_battle_net(tmp_path):
+    from auction_forever import crafting_api
+
+    db = make_db(tmp_path)
+    client = FakeClient(API_DOCS)
+    res = crafting_api.fetch(client, db.conn, "eu")
+    assert all(ns == "static-forever-eu" and opt for _p, ns, opt in client.calls)
+    assert (res.professions, res.recipes, res.new, res.skipped_game, res.failed) == \
+        (1, 1, 1, 1, 1)
+    assert "/data/wow/recipe/2963" not in [c[0] for c in client.calls]  # seen in the game
+    c = db.conn
+    assert c.execute("SELECT profession, category, item_id, source FROM recipes WHERE"
+                     " recipe_id = 5000").fetchone() == ("Tailoring", "Materials", 2997, "api")
+    assert c.execute("SELECT item_id, quantity FROM recipe_reagents WHERE recipe_id = 5000"
+                     ).fetchall() == [(2592, 3)]
+    assert c.execute("SELECT name FROM game_items WHERE item_id = 2592").fetchone()[0] == \
+        "Wool Cloth"
+    assert c.execute("SELECT source FROM recipes WHERE recipe_id = 2963").fetchone()[0] == "game"
+    assert "1 read from 1 professions" in res.text()
+
+
+def test_recipes_from_battle_net_not_offered(tmp_path):
+    from auction_forever import crafting_api
+
+    db = make_db(tmp_path)
+    res = crafting_api.fetch(FakeClient({}), db.conn, "eu")
+    assert not res.supported
+    assert "does not offer" in res.text()
+
+
+def test_parse_recipe_quantity_range():
+    from auction_forever import crafting_api
+
+    r = crafting_api.parse_recipe({"id": 1, "name": {"en_US": "X"},
+                                   "horde_crafted_item": {"id": 7},
+                                   "crafted_quantity": {"minimum": 2, "maximum": 4}})
+    assert (r["name"], r["item"], r["min"], r["max"]) == ("X", 7, 2, 4)

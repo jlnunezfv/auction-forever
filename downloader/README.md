@@ -399,6 +399,11 @@ Where the data comes from:
   window of each profession of each character once (again after learning
   new recipes); the app reads the file within 5 minutes after `/reload` or
   log out. Professions none of your characters has are not seen.
+* **Download recipes from Battle.net** (button at the top) reads every
+  recipe of every profession from the Battle.net Profession API, in the
+  background with its progress in the status bar, if Blizzard offers that
+  data for WoW: Forever (it is documented for retail; the app says so when
+  Forever has none). Recipes seen in the game are kept as they are.
 * **Vendor prices and item details**: the addon records what a vendor asks
   when you talk to it, and each recipe item's vendor sell price, quality,
   item level and bind type.

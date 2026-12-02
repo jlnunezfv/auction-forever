@@ -224,7 +224,10 @@ then.</li>
 every recipe of each profession window you open (learned or not), its required reagents and
 how many items it makes, which of your characters learned it, the prices of the vendors you
 talk to and the details of the items (vendor sell price, quality, item level, class, bind
-type). The app imports them with the rest of the addon's file. Disenchanting tables and a
+type). The app imports them with the rest of the addon's file. "Download recipes from
+Battle.net" (Crafting page) also reads every profession's recipes from the Battle.net
+Profession API when it offers them for WoW: Forever; a recipe seen in the game is never
+replaced by the API's. Disenchanting tables and a
 list of vendor prices are read from your own TradeSkillMaster install (Settings, Price Broker
 Forever addon, TradeSkillMaster folder); nothing of TradeSkillMaster is copied or shipped. Vendor prices
 seen in the game win over TradeSkillMaster's.</p>

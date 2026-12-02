@@ -46,6 +46,12 @@ class CraftingPage(Page):
         self.search = QLineEdit(placeholderText="Search recipe or item")
         self.search.textChanged.connect(lambda _t: self._filter())
         bar.addWidget(self.search, 1)
+        self.api_button = QPushButton("Download recipes from Battle.net")
+        self.api_button.setToolTip("Reads every recipe of every profession from the Battle.net"
+                                   " API, if it offers them for WoW: Forever (runs in the"
+                                   " background; recipes seen in the game are kept)")
+        self.api_button.clicked.connect(self._download_recipes)
+        bar.addWidget(self.api_button)
         refresh = QPushButton("Refresh")
         refresh.setToolTip("Read the prices and recipes again")
         refresh.clicked.connect(self.refresh)
@@ -85,7 +91,7 @@ class CraftingPage(Page):
         self.table.current_changed.connect(lambda _r: self._show_detail())
         self.table.activated.connect(lambda r: r.get("item_id") and shared.open_item(r["item_id"]))
 
-        # -- the selected recipe -------------------------------------------------------
+    # -- the selected recipe -------------------------------------------------------
         detail = QWidget()
         dl = QVBoxLayout(detail)
         dl.setContentsMargins(0, 6, 0, 0)
@@ -182,6 +188,44 @@ class CraftingPage(Page):
             cols.append(Col("max_price", "Broker Buy limit", "money", "Most to pay per unit in"
                             " the Broker Buy tab", 120))
         return cols
+
+    def _download_recipes(self) -> None:
+        get = self.shared.actions.get("config")
+        cfg = get() if get else None
+        if cfg is None or not cfg.client_id or not cfg.client_secret:
+            self.info.setText("Set the Battle.net API client in Settings first.")
+            return
+        self.api_button.setEnabled(False)
+        self.info.setText("Downloading the recipes from Battle.net (see the status bar)...")
+        report = self.shared.thread_task("Recipes from Battle.net", "starting")
+        db_path = self.data.db_path
+
+        def work():
+            from .. import crafting_api
+            from ..api import BattleNetClient
+            from ..history import HistoryDB
+
+            client = BattleNetClient(cfg.client_id, cfg.client_secret, cfg.region, cfg.locale)
+            db = HistoryDB(db_path)
+            try:
+                return crafting_api.fetch(client, db.conn, cfg.region,
+                                          progress=lambda text, done=None, total=None:
+                                          report(text, done, total))
+            finally:
+                db.close()
+                report.end()
+
+        def done(result) -> None:
+            self.api_button.setEnabled(True)
+            self.shared.add_log(result.text())
+            self.refresh()
+            self.plan_info.setText(result.text())
+
+        def failed(message) -> None:
+            self.api_button.setEnabled(True)
+            self.info.setText(f"Recipes from Battle.net failed: {message}")
+
+        self.shared.background(work, done, "Recipes from Battle.net", failed)
 
     # -- loading ------------------------------------------------------------------------------
     def refresh(self) -> None:
