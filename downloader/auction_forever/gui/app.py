@@ -12,7 +12,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from .. import addonjob, background, fmt, statsjob
+from .. import addonjob, background, backup, fmt, statsjob
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
 from ..config import save_config
@@ -65,6 +65,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     # .exe build includes them).
     stats_job = JobProcess("statistics", f"{statsjob.__name__}:run")
     addon_job = JobProcess("addon import", f"{addonjob.__name__}:run")
+    backup_job = JobProcess("backup", f"{backup.__name__}:run")
     runners: dict[str, Runner] = {}
 
     def stats_wanted() -> None:  # a download was saved (called in the scheduler's thread)
@@ -331,6 +332,39 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                               interval=lambda: background.ADDON_CHECK_MINUTES * 60,
                               on_start=addon_start)
 
+    # -- backups: their own process, when due or asked (backup.py) ---------------
+    backup_state = {"report": None, "force": False}
+
+    def backup_dir() -> Path:
+        return backup.backup_folder(data_dir, state["cfg"].backup_dir)
+
+    def backup_work(cancel):
+        force, backup_state["force"] = backup_state["force"], False
+        if not force and not backup.due(backup_dir()):
+            return None
+        backup_state["report"] = shared.thread_task("Backup", "starting")
+        return backup_job.run({"db_path": str(db_path), "folder": str(backup_dir()),
+                               "force": True, "analysis": state["cfg"].analysis},
+                              progress=lambda *a: backup_state["report"](*a), cancel=cancel)
+
+    def backup_done(result, error: str) -> None:
+        report, backup_state["report"] = backup_state["report"], None
+        if report is not None:
+            report.end()
+        if error:
+            log.warning("Backup failed: %s", error)
+        if result is not None or error:
+            shared.post(lambda: (status(result.text() if result else f"Backup failed: {error}"),
+                                 window is not None and window.pages["settings"].refresh()))
+
+    def backup_now() -> None:
+        backup_state["force"] = True
+        status("Backup: starting (it runs in the background)...")
+        runners["backup"].request()
+
+    runners["backup"] = Runner("backup", gate, backup_work, backup_done,
+                               interval=lambda: 3600)
+
     def open_ingame_folder():
         folder = data_dir / "addon-files"
         folder.mkdir(parents=True, exist_ok=True)
@@ -442,7 +476,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         scheduler.stop()
         for runner in runners.values():
             runner.stop()
-        for job in (stats_job, addon_job):
+        for job in (stats_job, addon_job, backup_job):
             job.stop()
 
     def quit_app():
@@ -485,6 +519,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "ingame_check": lambda manual=True: check_ingame(manual),
         "ingame_state": lambda: dict(watch),
         "ingame_folder": open_ingame_folder,
+        "backup_now": backup_now,
+        "backup_status": lambda: backup.status_text(backup_dir()),
     })
     window = MainWindow(shared)
 
@@ -569,6 +605,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     for runner in runners.values():
         runner.start()
     QTimer.singleShot(3000, check_ingame)
+    QTimer.singleShot(60_000, runners["backup"].request)  # one is due? (then every hour)
     window.show()
     if state["problems"]:
         status("Settings problem: " + " ".join(state["problems"]))

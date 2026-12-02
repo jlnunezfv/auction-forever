@@ -270,3 +270,10 @@ after a download is saved, and the selling statistics, flips and calibration whe
 statistics job ends (the Log shows each running job every 5 seconds).
 Maintenance (Clear, Delete downloads, Unify, Move data) waits for the three jobs and holds
 them back while it runs.
+
+**Backups**: every 24 hours a compact copy of the database is
+made in the background (Settings > Files, Back up now), from one consistent picture of it,
+without stopping the other jobs; 3 are kept. Check every backup:
+on. A change you make in the window (watchlist, buy list, events) waits at
+most 0.5 seconds when a job is writing; then it is saved in the
+background as soon as the database is free.

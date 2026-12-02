@@ -245,6 +245,12 @@ after a download is saved, and the selling statistics, flips and calibration whe
 statistics job ends (the Log shows each running job every {v("log_seconds")} seconds).
 Maintenance (Clear, Delete downloads, Unify, Move data) waits for the three jobs and holds
 them back while it runs.</p>
+<p><b>Backups</b>: every {v("backup_every_hours")} hours a compact copy of the database is
+made in the background (Settings > Files, Back up now), from one consistent picture of it,
+without stopping the other jobs; {v("backup_keep")} are kept. Check every backup:
+{v("backup_check")}. A change you make in the window (watchlist, buy list, events) waits at
+most {v("window_write_seconds")} seconds when a job is writing; then it is saved in the
+background as soon as the database is free.</p>
 """),
     ]
 

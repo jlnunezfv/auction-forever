@@ -41,8 +41,10 @@ BUSY_SECONDS = 600          # a writer waits this long for another process's wri
 ADDON_CHECK_MINUTES = 5     # the addon files are checked this often
 LOG_SECONDS = 5             # a running task writes a line to the Log page this often
 STATS_MIN_GAP_MINUTES = 0   # at least this long between two statistics runs
+WINDOW_WRITE_SECONDS = 0.5  # the window waits this long for a write, then queues it
 
-LABELS = {"download": "download", "stats": "statistics", "addon": "addon import"}
+LABELS = {"download": "download", "stats": "statistics", "addon": "addon import",
+          "backup": "backup"}
 
 
 class Cancelled(Exception):
@@ -352,3 +354,76 @@ class Runner:
             if self._last_start and gap > 0 and self._stop.wait(gap):
                 break
             self.run_once()
+
+
+# -- writes of the window -------------------------------------------------------
+class LateWrites:
+    """Writes the window could not make at once (another process was writing):
+    made in one background thread, in order, waiting as long as needed, then
+    done() is called (in that thread)."""
+
+    def __init__(self, done: Callable | None = None):
+        self.done = done or (lambda: None)
+        self._queue: queue.Queue = queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+
+    def put(self, db_path, sql: str, args=()) -> None:
+        self._queue.put((db_path, sql, args))
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._loop, name="late-writes",
+                                                daemon=True)
+                self._thread.start()
+
+    def pending(self) -> int:
+        return self._queue.qsize()
+
+    def wait(self, timeout: float = 10) -> bool:
+        """For tests: True once everything queued was written."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self._queue.unfinished_tasks == 0:
+                return True
+            time.sleep(0.02)
+        return False
+
+    def _loop(self) -> None:
+        import sqlite3
+
+        while True:
+            try:
+                db_path, sql, args = self._queue.get(timeout=5)
+            except queue.Empty:
+                return
+            try:
+                for attempt in range(5):
+                    try:
+                        conn = sqlite3.connect(db_path, timeout=BUSY_SECONDS)
+                        try:
+                            with conn:
+                                conn.execute(sql, args)
+                        finally:
+                            conn.close()
+                        break
+                    except sqlite3.OperationalError as exc:
+                        if "locked" not in str(exc) and "busy" not in str(exc):
+                            raise
+                        log.info("A change of yours waits for the database (%s)", exc)
+                else:
+                    log.warning("A change of yours could not be saved: the database stayed"
+                                " busy")
+                if self._queue.qsize() == 0:
+                    try:
+                        self.done()
+                    except Exception:
+                        log.exception("After a late write")
+            except Exception:
+                log.exception("A change of yours could not be saved")
+            finally:
+                self._queue.task_done()
+
+
+def is_busy_error(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text

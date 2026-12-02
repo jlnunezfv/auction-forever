@@ -71,6 +71,7 @@ GROUPS = (
 GROUP_NAMES = {k: name for k, name, _ in GROUPS}
 
 W = "auction_forever.background"
+B = "auction_forever.backup"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -271,6 +272,22 @@ PARAMS: tuple[Param, ...] = (
     Param("log_seconds", "work", "Log line of a running task every (seconds)", 5, "int", 1,
           120, "While a long task runs, the Log page gets a line this often with what it is"
           " doing and for how long.", ((W, "LOG_SECONDS", 1),)),
+    Param("backup_every_hours", "work", "Back up the database every (hours)", 24, "int", 0,
+          720, "A compact, checked copy of the database is made this often (in the"
+          " background, while everything else goes on). 0 = no automatic backups.",
+          ((B, "BACKUP_EVERY_HOURS", 1),)),
+    Param("backup_keep", "work", "Backups kept", 3, "int", 1, 30,
+          "The oldest backups beyond this number are deleted. Each one is about as big as"
+          " the database.", ((B, "BACKUP_KEEP", 1),)),
+    Param("backup_check", "work", "Check every backup", True, "bool",
+          help="Each new backup is checked for damage (SQLite quick_check). A problem found"
+               " is shown in the Log and in Settings > Files.",
+          targets=((B, "BACKUP_CHECK", 1),)),
+    Param("window_write_seconds", "work", "Window writes wait at most (seconds)", 0.5,
+          "float", 0.1, 10, "When you add to the watchlist, the buy list or an event while a"
+          " job is writing, the window waits this long; after that the change is saved in"
+          " the background as soon as the database is free, so the window never freezes.",
+          ((W, "WINDOW_WRITE_SECONDS", 1),)),
 )
 BY_KEY = {p.key: p for p in PARAMS}
 
