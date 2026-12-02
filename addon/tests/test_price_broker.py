@@ -243,6 +243,36 @@ class FlowTest(BrokerTestCase):
         self.assertIn("Auction house open: using PvE Horde prices (automatic)",
                       "\n".join(self.mock.printed.values()))
 
+    def test_tabs_go_after_other_addons_tabs(self):
+        # Another addon (like Auctionator) adds its tabs after the game's,
+        # in its own holder frame, after we were built.
+        self.lua.execute("""
+            local holder = CreateFrame("Frame", nil, AuctionHouseFrame)
+            for i = 1, 4 do
+                local t = CreateFrame("Button", "OtherAddonTab" .. i, holder)
+                t.cx, t.cy, t.w, t.h = 250 + i * 100, 101, 96, 32
+            end
+            local hidden = CreateFrame("Button", "OtherHidden", holder)
+            hidden.cx, hidden.cy, hidden.w, hidden.h = 1200, 100, 96, 32
+            hidden.shown = false
+            local far = CreateFrame("Button", "NotATab", AuctionHouseFrame)
+            far.cx, far.cy, far.w, far.h = 1500, 400, 96, 32
+            Mock.RunTimers()
+        """)
+        self.assertEqual(self.ui.tab.points[1][2].name, "OtherAddonTab4")
+        self.assertEqual(self.ui.tab.points[1][4], 2)
+        # Our own tabs are never used as the anchor, even once placed.
+        self.ui.tab.cx, self.ui.tab.cy, self.ui.tab.w, self.ui.tab.h = 800, 100, 90, 32
+        self.ui.PlaceTabs(self.ui)
+        self.assertEqual(self.ui.tab.points[1][2].name, "OtherAddonTab4")
+
+    def test_tabs_follow_game_tabs_without_other_addons(self):
+        self.lua.execute("Mock.RunTimers()")
+        ah = self.lua.globals().AuctionHouseFrame
+        self.lua.globals().ns_UI = self.ui
+        self.assertTrue(self.lua.eval("ns_UI.tab.points[1][2] == AuctionHouseFrame.Tabs[3]"))
+        self.assertEqual(self.ui.tab.points[1][4], -15)
+
     def test_tab_is_added_without_touching_blizzard_tabs(self):
         ah = self.lua.globals().AuctionHouseFrame
         self.assertEqual(len(ah.Tabs), 3)
@@ -413,7 +443,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 2 here (3 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.1.1")
+        self.assertEqual(meta["Version"], "1.1.2")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")

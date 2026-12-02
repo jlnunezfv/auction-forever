@@ -768,13 +768,8 @@ function UI:Build()
     local holder = CreateFrame("Frame", nil, ah)
     local tab = CreateFrame("Button", "PriceBrokerForeverTab", holder, "AuctionHouseFrameTabTemplate")
     tab:SetText("Price Broker")
-    local tabs = ah.Tabs or {}
-    local lastTab = tabs[#tabs]
-    if lastTab then
-        tab:SetPoint("LEFT", lastTab, "RIGHT", -15, 0)
-    else
-        tab:SetPoint("TOPLEFT", ah, "BOTTOMLEFT", 300, 2)
-    end
+    self.tab = tab
+    UI:PlaceTabs()
     tab:SetScript("OnClick", function()
         if PlaySound and SOUNDKIT then
             PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
@@ -787,7 +782,6 @@ function UI:Build()
     if PanelTemplates_DeselectTab then
         PanelTemplates_DeselectTab(tab)
     end
-    self.tab = tab
 
     -- Any other tab (or the game opening its Sell tab) hides ours.
     hooksecurefunc(ah, "SetDisplayMode", function(_, displayMode)
@@ -795,6 +789,69 @@ function UI:Build()
             UI:HideTab()
         end
     end)
+end
+
+-- Other addons (Auctionator, TSM, ...) add their own tabs after the game's
+-- three, often later than us. So our tabs are not tied to the game's last
+-- tab: each time the auction house opens, the right-most tab on the tab row
+-- is measured on screen and ours go after it.
+local function OursOrExcluded(frame)
+    local name = frame.GetName and frame:GetName() or nil
+    return type(name) == "string" and name:find("^PriceBrokerForever") ~= nil
+end
+
+function UI.RightmostTab(ah)
+    local tabs = ah.Tabs or {}
+    local best = tabs[#tabs]
+    if not best or not best.GetCenter then
+        return best, true
+    end
+    local _, rowY = best:GetCenter()
+    local bestRight = best:GetRight()
+    if not rowY or not bestRight then
+        return best, true     -- not laid out yet: the game's last tab
+    end
+    local isBlizzard = true
+    local function visit(frame, depth)
+        for _, child in ipairs({ frame:GetChildren() }) do
+            if child:IsShown() and not OursOrExcluded(child) then
+                if child:IsObjectType("Button") then
+                    local _, y = child:GetCenter()
+                    local right = child:GetRight()
+                    if y and right and math.abs(y - rowY) < 12 and child:GetHeight() < 50
+                        and right > bestRight + 1 then
+                        best, bestRight, isBlizzard = child, right, false
+                    end
+                end
+                if depth < 3 then
+                    visit(child, depth + 1)
+                end
+            end
+        end
+    end
+    visit(ah, 1)
+    for _, tab in ipairs(tabs) do
+        if tab == best then
+            isBlizzard = true
+        end
+    end
+    return best, isBlizzard
+end
+
+function UI:PlaceTabs()
+    local ah = AuctionHouseFrame
+    if not ah or not self.tab then
+        return
+    end
+    local anchor, isBlizzard = UI.RightmostTab(ah)
+    self.tab:ClearAllPoints()
+    if anchor then
+        -- The game's tabs overlap by 15 pixels; other addons' tabs do not.
+        self.tab:SetPoint("LEFT", anchor, "RIGHT", isBlizzard and -15 or 2, 0)
+    else
+        self.tab:SetPoint("TOPLEFT", ah, "BOTTOMLEFT", 300, 2)
+    end
+    self.tabAnchor = anchor
 end
 
 function UI:ShowTab()
@@ -832,6 +889,10 @@ ns.On("AH_UI_LOADED", function() UI:Build() end)
 ns.On("AH_SHOW", function()
     UI:Build()
     UI.selected = nil
+    -- Measure once the window is laid out, and again when late addons have
+    -- added their tabs.
+    C_Timer.After(0, function() UI:PlaceTabs() end)
+    C_Timer.After(1, function() UI:PlaceTabs() end)
 end)
 ns.On("AH_CLOSED", function()
     UI:HideTab()
