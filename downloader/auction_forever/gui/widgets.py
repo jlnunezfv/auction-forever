@@ -1,0 +1,630 @@
+"""Building blocks of the window: tables, cards, the chart."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QPointF, QRectF,
+                            Qt, QTimer, Signal)
+from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout,
+                               QLabel, QMenu, QMessageBox, QTableView, QToolTip,
+                               QVBoxLayout, QWidget)
+
+from .. import export, fmt
+from .theme import colors
+
+SORT_ROLE = Qt.UserRole + 1
+NUMERIC = {"id", "int", "money", "pct", "signed", "trend", "rate", "days", "hours_dur", "num", "dur",
+           "mb"}
+
+
+@dataclass
+class Col:
+    key: str
+    title: str
+    kind: str = "text"      # text, time, dur, mb, num or a fmt.kpi_text kind
+    tip: str = ""
+    width: int = 0
+    hidden: bool = False    # hidden until chosen in the header menu
+
+
+def kpi_cols(hidden=("sell_prob_24h", "p25", "p75", "p90", "cancel_share", "best_hours_utc",
+                     "ended_auctions", "median_hours_to_sell")) -> list[Col]:
+    """Columns of the selling statistics (fmt.KPI_FIELDS)."""
+    return [Col(key, title, kind, tip, 120 if kind == "money" else 0, key in hidden)
+            for key, title, tip, kind in fmt.KPI_FIELDS]
+
+
+def cell_text(col: Col, row: dict) -> str:
+    value = row.get(col.key)
+    kind = col.kind
+    if kind == "text":
+        return "" if value is None else str(value)
+    if kind == "time":
+        return fmt.time_text(value)
+    if kind == "dur":
+        return fmt.duration(value)
+    if kind == "mb":
+        return fmt.mb(value)
+    if kind == "num":
+        return fmt.num(value)
+    if kind == "id":
+        return "" if value is None else str(value)
+    return fmt.kpi_text(kind, value, row.get("velocity_per_hour"))
+
+
+def _sort_key(value):
+    """Numbers before text, so a column with both still sorts."""
+    if isinstance(value, (int, float)):
+        return (0, value, "")
+    return (1, 0, str(value))
+
+
+class TableModel(QAbstractTableModel):
+    """The rows of a table. Sorting is done here, on the raw values, in one
+    Python sort (a sort proxy asks for every pair of cells and is many times
+    slower). The text of a cell and the colours of a row are worked out once
+    and kept until the rows change."""
+
+    def __init__(self, cols: list[Col]):
+        super().__init__()
+        self.cols = cols
+        self.rows: list[dict] = []
+        self._text: list[list | None] = []    # per row: the text of each column
+        self._colors: list[tuple | None] = []  # per row: (QColor | None, QColor | None)
+        self.style: Callable[[dict], tuple] | None = None  # row -> (background, foreground)
+        self.sort_column = -1
+        self.sort_order = Qt.AscendingOrder
+        self._right = int(Qt.AlignRight | Qt.AlignVCenter)
+        self._left = int(Qt.AlignLeft | Qt.AlignVCenter)
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.cols)
+
+    def _texts(self, r: int) -> list:
+        texts = self._text[r]
+        if texts is None:
+            row = self.rows[r]
+            texts = self._text[r] = [cell_text(c, row) for c in self.cols]
+        return texts
+
+    def _row_colors(self, r: int) -> tuple:
+        pair = self._colors[r]
+        if pair is None:
+            bg, fg = self.style(self.rows[r]) if self.style else (None, None)
+            pair = self._colors[r] = (QColor(bg) if bg else None, QColor(fg) if fg else None)
+        return pair
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        r, c = index.row(), index.column()
+        if role == Qt.DisplayRole:
+            return self._texts(r)[c]
+        if role == Qt.TextAlignmentRole:
+            return self._right if self.cols[c].kind in NUMERIC else self._left
+        if role == Qt.BackgroundRole:
+            return self._row_colors(r)[0] if self.style else None
+        if role == Qt.ForegroundRole:
+            return self._row_colors(r)[1] if self.style else None
+        if role == SORT_ROLE:
+            return self.rows[r].get(self.cols[c].key)
+        if role == Qt.ToolTipRole and self.cols[c].kind == "text":
+            text = self._texts(r)[c]
+            return text if len(text) > 25 else None
+        return None
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if orientation != Qt.Horizontal or section >= len(self.cols):
+            return None
+        if role == Qt.DisplayRole:
+            return self.cols[section].title
+        if role == Qt.ToolTipRole:
+            return self.cols[section].tip or None
+        return None
+
+    def _sorted(self, rows: list[dict]) -> list[dict]:
+        if not 0 <= self.sort_column < len(self.cols):
+            return rows
+        key = self.cols[self.sort_column].key
+        full = [r for r in rows if r.get(key) is not None and r.get(key) != ""]
+        empty = [r for r in rows if r.get(key) is None or r.get(key) == ""]
+        full.sort(key=lambda r: _sort_key(r[key]),
+                  reverse=self.sort_order == Qt.DescendingOrder)
+        return full + empty  # empty cells always last
+
+    def set_rows(self, rows: list[dict]) -> None:
+        self.beginResetModel()
+        self.rows = self._sorted(list(rows))
+        self._text = [None] * len(self.rows)
+        self._colors = [None] * len(self.rows)
+        self.endResetModel()
+
+    def restyle(self) -> None:
+        """The colours changed (theme): work them out again."""
+        self._colors = [None] * len(self.rows)
+        if self.rows:
+            self.dataChanged.emit(self.index(0, 0),
+                                  self.index(len(self.rows) - 1, len(self.cols) - 1))
+
+    def sort(self, column, order=Qt.AscendingOrder):
+        self.sort_column, self.sort_order = column, order
+        if not self.rows:
+            return
+        self.layoutAboutToBeChanged.emit()
+        before = self.rows
+        persistent = self.persistentIndexList()  # the selection: keep it on its row
+        old = {id(r): i for i, r in enumerate(before)}
+        texts, colors = self._text, self._colors
+        self.rows = self._sorted(before)
+        self._text = [texts[old[id(r)]] for r in self.rows]
+        self._colors = [colors[old[id(r)]] for r in self.rows]
+        new_pos = {id(r): i for i, r in enumerate(self.rows)}
+        self.changePersistentIndexList(
+            persistent, [self.index(new_pos[id(before[p.row()])], p.column())
+                         for p in persistent])
+        self.layoutChanged.emit()
+
+
+class DataTable(QWidget):
+    """A table with sortable columns, a header menu to choose the columns and
+    export them (CSV / Excel), remembered column widths and hidden columns.
+
+    server_sort=True: clicking a header emits sort_changed and the page reads
+    the rows again sorted by the database (for lists longer than the limit).
+    """
+    activated = Signal(dict)      # double click / Enter
+    current_changed = Signal(object)  # dict or None
+    sort_changed = Signal(str, bool)  # key, descending
+
+    def __init__(self, key: str, cols: list[Col], prefs=None, server_sort: bool = False,
+                 sort: tuple[str, bool] | None = None, row_menu=None, parent=None):
+        super().__init__(parent)
+        self.key = key
+        self.prefs = prefs
+        self.server_sort = server_sort
+        self.row_menu = row_menu  # row -> [(text, callable)]
+        self.model = TableModel(cols)
+        self.view = QTableView()
+        self.view.setModel(self.model)
+        self.view.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.view.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.view.setAlternatingRowColors(True)
+        self.view.setWordWrap(False)
+        self.view.verticalHeader().hide()
+        self.view.verticalHeader().setDefaultSectionSize(26)
+        self.view.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        header = self.view.horizontalHeader()
+        header.setSectionsMovable(True)
+        header.setHighlightSections(False)
+        header.setStretchLastSection(True)
+        header.setContextMenuPolicy(Qt.CustomContextMenu)
+        header.customContextMenuRequested.connect(self._header_menu)
+        header.setSortIndicatorShown(True)
+        self._sort = sort
+        if server_sort:
+            header.setSectionsClickable(True)
+            header.sectionClicked.connect(self._header_clicked)
+        else:
+            # no column until one is clicked (or `sort` is given): the order of the rows
+            header.setSortIndicator(-1, Qt.AscendingOrder)
+            self.view.setSortingEnabled(True)
+        self.view.doubleClicked.connect(lambda _i: self._activate())
+        self.view.selectionModel().currentRowChanged.connect(
+            lambda *_a: self.current_changed.emit(self.current()))
+        self.view.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self._row_menu)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.view)
+        self._save_timer = QTimer(self, singleShot=True, interval=600)
+        self._save_timer.timeout.connect(self._save_widths)
+        self._apply_prefs()
+        header.sectionResized.connect(lambda *_a: self._save_timer.start())
+        if sort:
+            self._show_indicator()
+
+    # -- columns ------------------------------------------------------------
+    @property
+    def cols(self) -> list[Col]:
+        return self.model.cols
+
+    def _hidden(self) -> set[str]:
+        if self.prefs is not None and self.key in self.prefs["hidden_columns"]:
+            return self.prefs.hidden(self.key)
+        return {c.key for c in self.cols if c.hidden}
+
+    def _apply_prefs(self) -> None:
+        hidden = self._hidden()
+        widths = (self.prefs["column_widths"].get(self.key, {}) if self.prefs else {})
+        metrics = self.view.fontMetrics()
+        for i, col in enumerate(self.cols):
+            self.view.setColumnHidden(i, col.key in hidden)
+            width = widths.get(col.key) or col.width or max(
+                70, metrics.horizontalAdvance(col.title) + 34)
+            self.view.setColumnWidth(i, width)
+
+    def _save_widths(self) -> None:
+        if self.prefs is None:
+            return
+        widths = dict(self.prefs["column_widths"])
+        widths[self.key] = {c.key: self.view.columnWidth(i) for i, c in enumerate(self.cols)
+                            if not self.view.isColumnHidden(i)}
+        self.prefs["column_widths"] = widths
+
+    def set_column_visible(self, key: str, visible: bool) -> None:
+        i = next(i for i, c in enumerate(self.cols) if c.key == key)
+        self.view.setColumnHidden(i, not visible)
+        if self.view.columnWidth(i) < 30:
+            self.view.setColumnWidth(i, 100)
+        if self.prefs is not None:
+            self.prefs.set_hidden(self.key, {c.key for j, c in enumerate(self.cols)
+                                             if self.view.isColumnHidden(j)})
+
+    def _header_menu(self, pos) -> None:
+        menu = QMenu(self)
+        cols_menu = menu.addMenu("Columns")
+        for i, col in enumerate(self.cols):
+            action = QAction(col.title, cols_menu, checkable=True)
+            action.setChecked(not self.view.isColumnHidden(i))
+            action.toggled.connect(lambda on, k=col.key: self.set_column_visible(k, on))
+            cols_menu.addAction(action)
+        cols_menu.addSeparator()
+        reset = cols_menu.addAction("Default columns")
+        reset.triggered.connect(self.reset_columns)
+        menu.addAction("Export to Excel / CSV...", self.export_dialog)
+        menu.exec(self.view.horizontalHeader().mapToGlobal(pos))
+
+    def reset_columns(self) -> None:
+        if self.prefs is not None:
+            hidden = dict(self.prefs["hidden_columns"])
+            hidden.pop(self.key, None)
+            self.prefs["hidden_columns"] = hidden
+            widths = dict(self.prefs["column_widths"])
+            widths.pop(self.key, None)
+            self.prefs["column_widths"] = widths
+        self._apply_prefs()
+
+    # -- sorting ------------------------------------------------------------
+    def _show_indicator(self) -> None:
+        key, desc = self._sort
+        i = next((i for i, c in enumerate(self.cols) if c.key == key), -1)
+        order = Qt.DescendingOrder if desc else Qt.AscendingOrder
+        if self.server_sort:
+            self.view.horizontalHeader().setSortIndicator(i, order)
+        elif i >= 0:
+            self.view.sortByColumn(i, order)
+
+    def _header_clicked(self, section: int) -> None:
+        key = self.cols[section].key
+        desc = not self._sort[1] if self._sort and self._sort[0] == key else (
+            self.cols[section].kind in NUMERIC)
+        self._sort = (key, desc)
+        self._show_indicator()
+        self.sort_changed.emit(key, desc)
+
+    @property
+    def sort(self) -> tuple[str, bool] | None:
+        return self._sort
+
+    # -- rows ---------------------------------------------------------------
+    def set_rows(self, rows: list[dict], keep: str | None = None) -> None:
+        """Show `rows`. keep: a key whose value identifies a row, to keep the
+        selection on the same row."""
+        old = self.current()
+        self.model.set_rows(rows)
+        if keep and old is not None:
+            self.select(lambda r: r.get(keep) == old.get(keep))
+
+    def set_style(self, style) -> None:
+        self.model.style = style
+        self.model.restyle()
+
+    def rows(self) -> list[dict]:
+        """The rows in the order shown."""
+        return list(self.model.rows)
+
+    def current(self) -> dict | None:
+        index = self.view.currentIndex()
+        if not index.isValid():
+            return None
+        return self.model.rows[index.row()] if index.row() < len(self.model.rows) else None
+
+    def select(self, match) -> bool:
+        for i, row in enumerate(self.model.rows):
+            if match(row):
+                index = self.model.index(i, 0)
+                self.view.setCurrentIndex(index)
+                self.view.scrollTo(index)
+                return True
+        return False
+
+    def select_first(self) -> None:
+        model = self.view.model()
+        if model.rowCount():
+            self.view.setCurrentIndex(model.index(0, 0))
+
+    def _activate(self) -> None:
+        row = self.current()
+        if row is not None:
+            self.activated.emit(row)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self._activate()
+        else:
+            super().keyPressEvent(event)
+
+    def _row_menu(self, pos) -> None:
+        row = self.current()
+        menu = QMenu(self)
+        if row is not None and self.row_menu:
+            for text, fn in self.row_menu(row):
+                menu.addAction(text, lambda f=fn, r=row: f(r))
+            menu.addSeparator()
+        menu.addAction("Export to Excel / CSV...", self.export_dialog)
+        menu.exec(self.view.viewport().mapToGlobal(pos))
+
+    # -- export -------------------------------------------------------------
+    def export_dialog(self) -> None:
+        path, _filter = QFileDialog.getSaveFileName(
+            self, "Export table", str(Path.home() / f"{self.key}.xlsx"),
+            "Excel workbook (*.xlsx);;CSV (*.csv)")
+        if not path:
+            return
+        try:
+            self.export(Path(path))
+        except OSError as exc:
+            QMessageBox.warning(self, "Export", f"Could not save the file:\n{exc}")
+
+    def export(self, path: Path) -> None:
+        """Visible columns in the order shown, rows in the order shown."""
+        header = self.view.horizontalHeader()
+        order = sorted((header.visualIndex(i), i) for i in range(len(self.cols))
+                       if not self.view.isColumnHidden(i))
+        cols = [self.cols[i] for _v, i in order]
+        by_key = {c.key: c for c in cols}
+        head, body = export.table_rows([(c.key, c.title, c.kind) for c in cols], self.rows(),
+                                       text=lambda k, r: cell_text(by_key[k], r))
+        export.save_table(path, head, body)
+
+
+class Card(QFrame):
+    """A number with a title and a line below it."""
+
+    def __init__(self, title: str, tip: str = "", parent=None):
+        super().__init__(parent)
+        self.setObjectName("Card")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(2)
+        self.title = QLabel(title, objectName="CardTitle")
+        self.value = QLabel("–", objectName="CardValue")
+        self.sub = QLabel("", objectName="CardSub")
+        self.sub.setWordWrap(True)
+        for w in (self.title, self.value, self.sub):
+            layout.addWidget(w)
+        if tip:
+            self.setToolTip(tip)
+
+    def set(self, value: str, sub: str = "", tone: str | None = None) -> None:
+        self.value.setText(value or "–")
+        self.sub.setText(sub)
+        color = colors().get(tone) if tone else None
+        self.value.setStyleSheet(f"color: {color};" if color else "")
+
+
+def card_row(cards: list[Card]) -> QWidget:
+    w = QWidget()
+    layout = QHBoxLayout(w)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(10)
+    for c in cards:
+        layout.addWidget(c, 1)
+    return w
+
+
+def label(text: str = "", muted: bool = False, wrap: bool = False, name: str = "") -> QLabel:
+    w = QLabel(text)
+    if name:
+        w.setObjectName(name)
+    if muted:
+        w.setProperty("muted", True)
+    w.setWordWrap(wrap)
+    w.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
+    w.setOpenExternalLinks(True)
+    return w
+
+
+def short_money(copper: float) -> str:
+    if copper >= 10000:
+        gold = copper / 10000
+        return f"{gold:,.0f}g" if gold >= 100 else f"{gold:,.1f}g"
+    if copper >= 100:
+        return f"{copper / 100:.0f}s"
+    return f"{copper:.0f}c"
+
+
+def _nice_max(value: float) -> float:
+    if value <= 0:
+        return 1
+    exp = 10 ** math.floor(math.log10(value))
+    for step in (1, 2, 2.5, 5, 10):
+        if value <= step * exp:
+            return step * exp
+    return 10 * exp
+
+
+class Chart(QWidget):
+    """Prices as lines (left axis, money) and units as bars (right axis),
+    over time. Hover shows the values of the nearest point."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(260)
+        self.setMouseTracking(True)
+        self.lines: list[tuple[str, list[tuple[int, float]]]] = []
+        self.bars: tuple[str, list[tuple[int, float]]] | None = None
+        self.bar_seconds = 3600
+        self.message = ""
+        self.markers: list[tuple[int, str]] = []
+        self._hover: int | None = None
+
+    def set_data(self, lines, bars=None, bar_seconds: int = 3600, message: str = "",
+                 markers=None) -> None:
+        """markers: (time, label) drawn as dashed vertical lines (events)."""
+        self.lines = [(name, [(t, v) for t, v in pts if v is not None]) for name, pts in lines]
+        self.markers = list(markers or [])
+        self.bars = bars
+        self.bar_seconds = bar_seconds
+        self.message = message
+        self._hover = None
+        self.update()
+
+    def _times(self) -> list[int]:
+        ts = {t for _n, pts in self.lines for t, _v in pts}
+        if self.bars:
+            ts |= {t for t, _v in self.bars[1]}
+        return sorted(ts)
+
+    def _area(self) -> QRectF:
+        return QRectF(70, 30, max(10, self.width() - 70 - 56), max(10, self.height() - 30 - 34))
+
+    def paintEvent(self, _event):
+        c = colors()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor(c["base"]))
+        times = self._times()
+        area = self._area()
+        text_pen = QPen(QColor(c["muted"]))
+        if not times:
+            p.setPen(text_pen)
+            p.drawText(self.rect(), Qt.AlignCenter, self.message or "No data for this period yet.")
+            return
+        t0, t1 = times[0], times[-1] + (self.bar_seconds if self.bars else 0)
+        span = max(1, t1 - t0)
+
+        def x_of(t):
+            return area.left() + (t - t0) / span * area.width()
+
+        prices = [v for _n, pts in self.lines for _t, v in pts]
+        top = _nice_max(max(prices) * 1.05) if prices else 1
+        units = [v for _t, v in self.bars[1]] if self.bars else []
+        utop = _nice_max(max(units) * 1.1) if units and max(units) > 0 else 1
+
+        def y_of(v, scale):
+            return area.bottom() - v / scale * area.height()
+
+        # grid and axes
+        grid = QPen(QColor(c["border"]))
+        grid.setStyle(Qt.DotLine)
+        small = QFont(self.font())
+        small.setPointSizeF(max(7.0, self.font().pointSizeF() - 1.5))
+        p.setFont(small)
+        for i in range(5):
+            v = top * i / 4
+            y = y_of(v, top)
+            p.setPen(grid)
+            p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
+            p.setPen(text_pen)
+            p.drawText(QRectF(0, y - 8, area.left() - 6, 16), Qt.AlignRight | Qt.AlignVCenter,
+                       short_money(v))
+            if self.bars:
+                p.drawText(QRectF(area.right() + 6, y - 8, 50, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                           f"{utop * i / 4:,.0f}")
+        daily = self.bar_seconds >= 86400 or span > 4 * 86400
+        for i in range(6):
+            t = t0 + span * i / 5
+            label_text = datetime.fromtimestamp(t).strftime("%d %b" if daily else "%d %b %H:%M")
+            x = x_of(t)
+            p.drawText(QRectF(x - 50, area.bottom() + 6, 100, 16), Qt.AlignCenter, label_text)
+
+        # bars: units sold
+        if self.bars:
+            width = max(1.0, self.bar_seconds / span * area.width() * 0.8)
+            color = QColor(c["chart_bars"])
+            for t, v in self.bars[1]:
+                if v:
+                    y = y_of(v, utop)
+                    p.fillRect(QRectF(x_of(t) + width * 0.1, y, width, area.bottom() - y), color)
+        # event markers
+        if self.markers:
+            pen = QPen(QColor(c["muted"]), 1, Qt.DashLine)
+            for t, text in self.markers:
+                if not t0 <= t <= t1:
+                    continue
+                x = x_of(t)
+                p.setPen(pen)
+                p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()))
+                p.setPen(text_pen)
+                p.drawText(QRectF(x + 3, area.top(), 120, 14), Qt.AlignLeft | Qt.AlignTop,
+                           text if text != "Weekly reset" else "reset")
+        # lines: prices
+        for (name, pts), color in zip(self.lines, c["chart_lines"]):
+            if not pts:
+                continue
+            pen = QPen(QColor(color), 2)
+            p.setPen(pen)
+            path = QPainterPath()
+            path.moveTo(x_of(pts[0][0]), y_of(pts[0][1], top))
+            for t, v in pts[1:]:
+                path.lineTo(x_of(t), y_of(v, top))
+            p.drawPath(path)
+            if len(pts) < 60:
+                for t, v in pts:
+                    p.drawEllipse(QPointF(x_of(t), y_of(v, top)), 2.2, 2.2)
+
+        # legend
+        x = area.left()
+        p.setFont(self.font())
+        entries = [(n, col) for (n, _pts), col in zip(self.lines, c["chart_lines"])]
+        if self.bars:
+            entries.append((self.bars[0], c["chart_bars"]))
+        for name, col in entries:
+            p.fillRect(QRectF(x, 10, 12, 12), QColor(col))
+            p.setPen(QPen(QColor(c["text"])))
+            w = p.fontMetrics().horizontalAdvance(name)
+            p.drawText(QRectF(x + 16, 4, w + 4, 24), Qt.AlignLeft | Qt.AlignVCenter, name)
+            x += w + 36
+
+        # hover
+        if self._hover is not None:
+            t = self._hover
+            p.setPen(QPen(QColor(c["muted"]), 1, Qt.DashLine))
+            p.drawLine(QPointF(x_of(t), area.top()), QPointF(x_of(t), area.bottom()))
+        p.end()
+
+    def mouseMoveEvent(self, event):
+        times = self._times()
+        if not times:
+            return
+        area = self._area()
+        t0, t1 = times[0], times[-1] + (self.bar_seconds if self.bars else 0)
+        pos = event.position().x()
+        t = t0 + (pos - area.left()) / area.width() * max(1, t1 - t0)
+        nearest = min(times, key=lambda x: abs(x - t))
+        self._hover = nearest
+        lines = [fmt.time_text(nearest)]
+        for name, pts in self.lines:
+            v = dict(pts).get(nearest)
+            if v is not None:
+                lines.append(f"{name}: {fmt.format_money(int(v))}")
+        if self.bars:
+            v = dict(self.bars[1]).get(nearest)
+            if v is not None:
+                lines.append(f"{self.bars[0]}: {v:,.0f}")
+        QToolTip.showText(event.globalPosition().toPoint(), "\n".join(lines), self)
+        self.update()
+
+    def leaveEvent(self, _event):
+        self._hover = None
+        self.update()

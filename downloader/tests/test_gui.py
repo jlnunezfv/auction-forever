@@ -1,0 +1,406 @@
+"""The window opens, every page shows the data, and tables export.
+
+Skipped when PySide6 is not installed. Runs without a screen
+(QT_QPA_PLATFORM=offscreen)."""
+import os
+import zipfile
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from auction_forever.config import Config  # noqa: E402
+from auction_forever.gui.core import Shared  # noqa: E402
+from auction_forever.gui.main_window import SIDEBAR, MainWindow  # noqa: E402
+from auction_forever.gui.page_item import band_index, book_rows  # noqa: E402
+from auction_forever.prefs import Prefs  # noqa: E402
+from test_market import make_db  # noqa: E402
+
+
+def settle(window, timeout=10.0):
+    """Wait until the pages loading in the background have shown their data."""
+    import time
+
+    end = time.time() + timeout
+    while time.time() < end:
+        QApplication.processEvents()
+        if all(p.loading.isHidden() for p in window.pages.values()):
+            return
+        time.sleep(0.01)
+    raise AssertionError("a page did not finish loading")
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(app, tmp_path):
+    data = make_db(tmp_path)
+    prefs = Prefs(tmp_path / "prefs.json")
+    shared = Shared(data.db_path, prefs)
+    cfg = Config(client_id="id", client_secret="secret")
+    saved = []
+    shared.actions.update({"config": lambda: cfg, "save_config": lambda c: saved.append(c) or "",
+                           "interval": lambda: 15, "progress": lambda: None})
+    w = MainWindow(shared)
+    w.saved = saved
+    yield w
+    w.close()
+
+
+def test_every_page_opens(window):
+    for key, _title in SIDEBAR:
+        window.go(key)
+        assert window.current_page().key == key
+    window.go("market")
+    settle(window)
+    names = [r["full_name"] for r in window.pages["market"].table.rows()]
+    assert "Linen Cloth" in names and "Silk Cloth" in names
+
+
+def test_item_sheet_and_back(window):
+    window.go("market")
+    window.show_item(2589)
+    page = window.pages["item"]
+    assert page.title_label.text() == "Linen Cloth"
+    for i in range(page.tabs.count()):
+        page.tabs.setCurrentIndex(i)
+    settle(window)   # the item is read in the background, then the tab shown is filled
+    page.tabs.setCurrentIndex(2)
+    assert [r["auction_id"] for r in page.book_table.rows()] == [5]
+    page.tabs.setCurrentIndex(1)
+    assert page.assist_table.rows()
+    page.tabs.setCurrentIndex(0)
+    settle(window)
+    assert page.analysis.verdict.text() and page.analysis.market.count() >= 1
+    page.follow.click()
+    assert window.shared.data.watched(2589, "") is not None
+    window.back()
+    assert window.current_page().key == "market"
+
+
+def test_sidebar_from_the_item_sheet_goes_where_clicked(window):
+    """On the item sheet no sidebar row is current: the list must never take
+    the focus and jump to its first row (Home) by itself."""
+    from PySide6.QtCore import Qt
+
+    window.show_item(2589)
+    settle(window)
+    assert window.nav.focusPolicy() == Qt.NoFocus
+    window.nav.itemClicked.emit(window.nav.item(window.nav_row("auctions")))
+    assert window.current_page().key == "auctions"
+    settle(window)
+
+
+def test_item_analysis_tab(app, tmp_path):
+    from auction_forever.market import MarketData
+    from test_analysis import make
+
+    make(tmp_path).close()
+    prefs = Prefs(tmp_path / "prefs.json")
+    prefs["market"] = "pve_alliance"
+    shared = Shared(tmp_path / "history.db", prefs)
+    shared.actions.update({"config": lambda: Config(), "interval": lambda: 15,
+                           "progress": lambda: None})
+    assert isinstance(shared.data, MarketData)
+    w = MainWindow(shared)
+    try:
+        w.show_item(3858, tab="analysis")
+        settle(w)
+        tab = w.pages["item"].analysis
+        assert tab.verdict.text().startswith("Sell now")
+        assert [r["price"] for r in tab.horizons.rows()] == [100, 100, 100]
+        tab.my_price.setValue(0.0150)   # 150 copper
+        assert "Chance to sell all within" in tab.live.text()
+        assert len(tab.houses.rows()) == 2
+        assert [w.market.itemText(i) for i in range(w.market.count())] == [
+            "PvE Alliance auction house", "PvE Horde auction house"]
+        tab.market.setCurrentIndex(tab.market.findData("pve_horde"))
+        tab.market.activated.emit(tab.market.currentIndex())
+        settle(w)
+        assert tab.result.market == "pve_horde" and tab.result.house_ids == (113,)
+        tools = w.pages["tools"]
+        tools.event_label.setText("Phase 2")
+        tools._add_event()
+        assert tools.events.count() == 1 and w.shared.data.events()[0]["label"] == "Phase 2"
+        tools.events.setCurrentRow(0)
+        tools._remove_event()
+        assert tools.events.count() == 0
+    finally:
+        w.close()
+
+
+def test_context_and_search(window):
+    assert window.market.currentData() == "pve_alliance"
+    assert window.market.itemText(0) == "PvE Alliance auction house"
+    window.shared.set_context("pve_horde")
+    assert window.shared.ctx.faction == "horde" and window.shared.prefs["market"] == "pve_horde"
+    window.go("market")
+    settle(window)
+    assert window.pages["market"].table.rows() == []  # no horde house in the test data
+    window._search_typed("silk")
+    assert window.completer.model().stringList() == ["Silk Cloth   #4306"]
+    window._search_enter()
+    assert window.pages["item"].item_id == 4306
+
+
+def test_auctions_page(window):
+    window.go("auctions")
+    settle(window)
+    page = window.pages["auctions"]
+    assert page.selected is not None
+    assert {r["auction_id"] for r in page.table.rows()} == {4, 5}
+    assert page.detail.auction is not None
+    dialog = page.detail.open_book()
+    assert dialog.table.rows()
+    dialog.close()
+
+
+def test_export_and_settings(window, tmp_path):
+    window.go("market")
+    settle(window)
+    window.pages["market"].table.export(tmp_path / "items.xlsx")
+    with zipfile.ZipFile(tmp_path / "items.xlsx") as zf:
+        sheet = zf.read("xl/worksheets/sheet1.xml").decode()
+    assert "Linen Cloth" in sheet and "Lowest price (gold)" in sheet
+    window.go("settings")
+    page = window.pages["settings"]
+    page.fields["interval_minutes"].setValue(30)
+    page.save()
+    assert window.saved and window.saved[0].interval_minutes == 30
+
+
+def test_book_bands():
+    book = [{"unit_price": 10, "quantity": 5}, {"unit_price": 12, "quantity": 20}]
+    rows = book_rows(book, 10)
+    assert [(r["cheaper"], r["cumulative"], r["sells"]) for r in rows] == [
+        (0, 5, "1 h"), (5, 25, "part in 1 h")]
+    assert band_index("part in 1 h") == 0 and band_index("later") is None
+
+
+def test_ingame_page(app, tmp_path):
+    from auction_forever import ingame
+    from test_ingame import SCAN_AT, make_api, make_game
+
+    db_path = make_api(tmp_path)
+    addons, _source = make_game(tmp_path)
+    ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 60)
+    prefs = Prefs(tmp_path / "prefs.json")
+    shared = Shared(db_path, prefs)
+    cfg = Config(client_id="id", client_secret="secret", wow_addons_path=str(addons))
+    shared.actions.update({"config": lambda: cfg, "interval": lambda: 15,
+                           "progress": lambda: None,
+                           "ingame_state": lambda: {"next": SCAN_AT + 300, "files": True}})
+    w = MainWindow(shared)
+    try:
+        nav = [w.nav.item(i).text() for i in range(w.nav.count())]
+        assert any("In-game scans  (1 new)" in t for t in nav)
+        w.go("ingame")
+        settle(w)
+        page = w.pages["ingame"]
+        assert not any("new)" in w.nav.item(i).text() for i in range(w.nav.count())
+                       if "In-game" in w.nav.item(i).text())
+        assert [s["status"] for s in page.scans.rows()] == ["complete", "aborted"]
+        rows = page.auctions.rows()
+        assert [r["mark"] for r in rows][:2] == ["✓", "✓"] and len(rows) == 5
+        assert page.cards["match"].value.text() == "40%"
+        page.match.setCurrentIndex(page.match.findData("ambiguous"))
+        settle(w)
+        assert {r["seller"] for r in page.auctions.rows()} == {"Ann", "Bob"}
+        page.scans.select(lambda r: r["status"] == "aborted")
+        settle(w)
+        assert page.auctions.rows() == []
+        w.go("home")
+        settle(w)
+        assert w.pages["home"].cards["ingame"].value.text() != "–"
+    finally:
+        w.close()
+
+
+def test_settings_savedvariables_field(window, tmp_path):
+    from test_ingame import make_game
+
+    _addons, source = make_game(tmp_path)
+    window.go("settings")
+    page = window.pages["settings"]
+    page.fields["wow_savedvariables_path"].setText(str(source.parent))
+    page._saved_dir_chosen()
+    assert "Addon file found" in page.saved_status.text()
+    assert window.saved[-1].wow_savedvariables_path == str(source.parent)
+
+
+def test_database_management(window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    deleted = []
+    window.shared.actions["delete_downloads"] = deleted.append
+    window.go("tools")
+    settle(window)
+    tools = window.pages["tools"]
+    rows = tools.downloads.rows()
+    assert len(rows) == 2 and rows[0]["taken_at"] > rows[1]["taken_at"]
+    assert rows[0]["faction_text"] == "PvE Alliance"
+    assert not tools.dl_delete.isEnabled()
+    tools.downloads.view.selectAll()
+    assert len(tools.selected_downloads()) == 2 and tools.dl_delete.isEnabled()
+    assert "Selected: 2" in tools.dl_summary.text()
+    answers = iter([QMessageBox.Yes, QMessageBox.No])
+    asked = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        lambda *args, **kw: asked.append(args[1]) or next(answers))
+    tools._confirm_delete_downloads()
+    assert len(asked) == 2 and deleted == []  # the second question said no
+    answers = iter([QMessageBox.Yes, QMessageBox.Yes])
+    tools._confirm_delete_downloads()
+    assert sorted(deleted[0]) == sorted(r["id"] for r in rows)
+    assert tools.dl_faction.findData("pve_horde") == -1  # only auction houses with data
+    tools.dl_house.setCurrentIndex(tools.dl_house.count() - 1)
+    assert tools.downloads.rows()
+    tools.dl_house.setCurrentIndex(0)
+    tools.dl_faction.setCurrentIndex(tools.dl_faction.findData("pve_alliance"))
+    assert len(tools.downloads.rows()) == 2
+    tools._all_downloads = [dict(r, market="pve_horde") for r in tools._all_downloads]
+    tools._show_downloads()
+    assert tools.downloads.rows() == []
+
+
+def test_long_tasks_show_progress_in_the_status_bar(window):
+    import threading
+    import time
+
+    from auction_forever.gui.core import Task
+
+    assert Task(1, "Deleting 3 download(s)", "removing their prices", 50, 120,
+                started=time.monotonic() - 72).line().startswith(
+        "Deleting 3 download(s): removing their prices (50 of 120)  ·  1:1")
+    window.TASK_DELAY = 0
+    gate = threading.Event()
+    ended = []
+
+    def work(report):
+        report("step one", 1, 4)
+        gate.wait(5)
+        return "ok"
+
+    window.shared.run_task("Deleting 2 download(s)", work, ended.append)
+    window.go("tools")
+    tools = window.pages["tools"]
+    end = time.time() + 5
+    while "step one" not in window.task_text.text() and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert window.task_bar.isVisibleTo(window) and window.task_bar.maximum() == 4
+    assert window.task_bar.value() == 1 and "(1 of 4)" in window.task_text.text()
+    assert not tools.dl_delete.isEnabled() and not tools.clear_button.isEnabled()
+    gate.set()
+    while not ended and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    window.show_tasks()
+    assert ended == ["ok"] and window.shared.tasks == {}
+    assert not window.task_bar.isVisibleTo(window) and tools.clear_button.isEnabled()
+
+
+def test_log_page_shows_what_the_app_is_doing(window):
+    import logging
+
+    from auction_forever.gui.core import UiLogHandler
+
+    shared = window.shared
+    handler = UiLogHandler(shared)
+    logger = logging.getLogger("auction_forever")
+    logger.addHandler(handler)
+    level = logger.level
+    logger.setLevel(logging.INFO)  # as in the app (basicConfig)
+    try:
+        logging.getLogger("auction_forever.kpis").info("Statistics: realm house %s read", 7)
+        QApplication.processEvents()
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(level)
+    window.go("log")
+    page = window.pages["log"]
+    assert "Statistics: realm house 7 read" in page.text.toPlainText()
+
+    # A running task writes a line at every heartbeat (every 5 s), with what
+    # it does and for how long; its start and end are logged too.
+    report = shared.start_task("Preparing the database", "selling statistics")
+    assert "Running now: Preparing the database" in page.running.text()
+    shared.tasks[max(shared.tasks)].started -= 6
+    report("selling statistics: PvE Horde auction house: sell-time model, 2,000 of 9,000 items",
+           3, 8)
+    QApplication.processEvents()
+    shared._heartbeat()
+    text = page.text.toPlainText()
+    assert "Started: Preparing the database" in text
+    assert "sell-time model, 2,000 of 9,000 items (3 of 8)  ·  0:0" in text
+    report.end()
+    assert "Finished: Preparing the database" in page.text.toPlainText()
+    assert page.running.text() == "Nothing running now."
+    page.clear()
+    assert page.text.toPlainText() == "" and not shared.log_lines
+
+
+def test_settings_show_the_data_folder_and_its_size(window, tmp_path):
+    import time
+
+    from auction_forever import datamove
+
+    folder = tmp_path / "data"
+    (folder / "snapshots").mkdir(parents=True)
+    (folder / "snapshots" / "a.json.gz").write_bytes(b"x" * 3 * 1024 * 1024)
+    (folder / "history.db").write_bytes(b"y" * 2 * 1024 * 1024)
+    old = tmp_path / "old"
+    old.mkdir()
+    moved = []
+    window.shared.actions.update({
+        "data_usage": lambda: (folder, datamove.folder_usage(folder), old, 1024),
+        "move_data": moved.append})
+    window.go("settings")
+    page = window.pages["settings"]
+    page.refresh()
+    end = time.time() + 5
+    while "Used now" not in page.data_usage.text() and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert "Used now: <b>5 MB</b> (database 2 MB, raw downloads 3 MB" in page.data_usage.text()
+    assert page.fields["data_dir"].text() == str(folder) and page.fields["data_dir"].isReadOnly()
+    assert not page.delete_old_button.isHidden() and str(old) in page.old_data.text()
+    # Saving the settings never changes the data folder (only Move data... does).
+    assert page.values(window.shared.actions["config"]()).data_dir == \
+        window.shared.actions["config"]().data_dir
+
+
+def test_sidebar_sections_and_my_auctions(window):
+    import time
+
+    from PySide6.QtCore import Qt
+
+    from auction_forever.gui.main_window import SECTIONS
+
+    titles = [window.nav.item(i).text() for i in range(window.nav.count())
+              if window.nav.item(i).data(Qt.UserRole) is None]
+    assert titles == [s.upper() for s, _p in SECTIONS]
+    head = next(i for i in range(window.nav.count()) if window.nav.item(i).data(Qt.UserRole)
+                is None)
+    window.go("market")
+    window.nav.itemClicked.emit(window.nav.item(head))   # a title does nothing
+    assert window.current_page().key == "market"
+    assert window.nav_row("myauctions") < window.nav_row("market")   # selling first
+    window.go("myauctions")
+    page = window.pages["myauctions"]
+    end = time.time() + 5
+    while page.result is None and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert page.result is not None and page.listed.rows() == []
+    assert window.shared.my_summary["listed"] == 0
+    assert window.pages["home"].cards["mine"].value.text() == "0 listed"
+    item = window.pages["item"]
+    assert [item.tabs.tabText(i) for i in range(item.tabs.count())][:4] == \
+        ["Analysis", "Sell", "Order book", "Price chart"]
