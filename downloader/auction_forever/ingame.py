@@ -34,6 +34,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import dbfiles
 from .scan_reader import (SUPPORTED_FORMAT_VERSION, VARIABLE_NAME, MailResult, Scan,
                           _mail_from_table, _scan_from_table, parse_saved_variables)
 from .suffixes import BONUS_SUFFIXES
@@ -519,7 +520,7 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
 
 # -- reading (for the window) -----------------------------------------------------------
 def _ro(db_path: Path):
-    return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30)
+    return dbfiles.connect_ro(db_path, timeout=30)
 
 
 def status(db_path: Path) -> dict:

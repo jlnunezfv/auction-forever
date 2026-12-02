@@ -359,7 +359,9 @@ def migrate_rollups(conn: sqlite3.Connection) -> None:
 
 def reset_rollups(conn: sqlite3.Connection, scans_too: bool = False) -> None:
     """Forget the ended-auction summaries (after results were re-checked)."""
-    with conn:
+    from .history import stats_tx
+
+    with stats_tx(conn):
         for table in ("kpi_daily", "kpi_hours", "kpi_to_sell"):
             conn.execute(f"DELETE FROM {table}")
         if scans_too:
@@ -374,10 +376,12 @@ def update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> None
 
     One write transaction from the first read to the last write: a download
     saving meanwhile cannot slip auctions between "what was added up to
-    when" and the sums (they would be counted twice or never)."""
-    from .history import write_tx
+    when" and the sums (they would be counted twice or never). With the
+    database split it reads one snapshot of history.db and locks only
+    stats.db (history.stats_tx), so a download can save meanwhile."""
+    from .history import stats_tx
 
-    with write_tx(conn):
+    with stats_tx(conn):
         _update_rollups(conn, region, house_id)
 
 
@@ -521,7 +525,9 @@ def _rollup_prices(conn: sqlite3.Connection, region: str, house_id: int, prices_
 
 def prune_rollups(conn: sqlite3.Connection, newest_day: int) -> None:
     """Drop what no statistic reads any more (each table its own span)."""
-    with conn:
+    from .history import stats_tx
+
+    with stats_tx(conn):
         for table in ("kpi_daily", "kpi_to_sell"):
             conn.execute(f"DELETE FROM {table} WHERE day < ?", (newest_day - WINDOW_DAYS - 2,))
         conn.execute("DELETE FROM kpi_hours WHERE day < ?", (newest_day - ENGINE_DAYS - 2,))

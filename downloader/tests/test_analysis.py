@@ -1,7 +1,6 @@
-import sqlite3
 from datetime import timedelta
 
-from auction_forever import analysis, kpis
+from auction_forever import analysis, dbfiles, kpis
 from auction_forever.history import HistoryDB
 from test_kpis import ALLIANCE, HORDE, ORE, T0, com, kpi
 
@@ -25,7 +24,7 @@ def make(tmp_path, hours=72):
 
 def test_market_fields(tmp_path):
     db = make(tmp_path)
-    conn = sqlite3.connect(tmp_path / "history.db")
+    conn = dbfiles.connect(tmp_path / "history.db")
     k = kpi(conn, "pve_alliance")
     assert k["engine"] in ("ok", "few windows")
     assert k["price_8h_80"] == 100 and k["prob_8h"] >= 0.8
@@ -52,7 +51,7 @@ def test_market_fields(tmp_path):
 
 def test_item_analysis(tmp_path):
     db = make(tmp_path)
-    conn = sqlite3.connect(tmp_path / "history.db")
+    conn = dbfiles.connect(tmp_path / "history.db")
     a = analysis.item_analysis(conn, "eu", ORE, "", "pve_alliance")
     assert a.market_name == "PvE Alliance" and a.cut == 0.05 and a.house_ids == (110,)
     assert a.verdict.startswith("Sell now")
@@ -91,9 +90,9 @@ def test_seller_reposts_lower_the_sales(tmp_path):
     conn.commit()
     rate, per = analysis.miss_rates(conn, "eu", (110,), 0)
     assert rate is not None and per[(ORE, "")][1] >= 2
-    before = kpi(sqlite3.connect(tmp_path / "history.db"), "pve_alliance")["velocity_per_hour"]
+    before = kpi(dbfiles.connect(tmp_path / "history.db"), "pve_alliance")["velocity_per_hour"]
     kpis.compute_kpis(conn, "eu")
-    k = kpi(sqlite3.connect(tmp_path / "history.db"), "pve_alliance")
+    k = kpi(dbfiles.connect(tmp_path / "history.db"), "pve_alliance")
     assert k["miss_rate"] > 0 and k["velocity_per_hour"] < before
     db.close()
 
@@ -112,7 +111,7 @@ def test_houses_of_a_market_are_added_up(tmp_path):
         _busy(db, house, 24, 24)
     db.unify_factions()
     db.compute_kpis("eu")
-    conn = sqlite3.connect(tmp_path / "history.db")
+    conn = dbfiles.connect(tmp_path / "history.db")
     pve, alone = kpi(conn, "pve_alliance"), kpi(conn, "pvp_alliance")
     assert 1.8 < pve["velocity_per_hour"] / alone["velocity_per_hour"] < 2.2
     assert pve["ended_auctions"] == 2 * alone["ended_auctions"]

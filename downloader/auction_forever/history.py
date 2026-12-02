@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import background, markets
+from . import background, dbfiles, markets
 from .suffixes import bonus_ids, modifiers_text, suffix_of
 
 log = logging.getLogger(__name__)
@@ -762,6 +762,24 @@ def prepare_scan(auctions: list) -> PreparedScan:
         current=current, details=details)
 
 
+def begin_write(conn: sqlite3.Connection) -> None:
+    """Start a transaction holding history.db's write lock from its start.
+
+    BEGIN IMMEDIATE would take the write lock of every attached file, so
+    with stats.db attached (dbfiles.py) a download would wait for the
+    statistics job. Instead a write that changes nothing takes history.db's
+    lock alone; stats.db's is taken only if the transaction writes there."""
+    if not dbfiles.attached(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        return
+    conn.execute("BEGIN")
+    try:
+        conn.execute("DELETE FROM main.meta WHERE key = ' takes the write lock'")
+    except BaseException:
+        conn.rollback()
+        raise
+
+
 @contextmanager
 def write_tx(conn: sqlite3.Connection):
     """One write transaction that takes the database write lock at its
@@ -773,7 +791,32 @@ def write_tx(conn: sqlite3.Connection):
     """
     if conn.in_transaction:
         conn.commit()
-    conn.execute("BEGIN IMMEDIATE")
+    begin_write(conn)
+    try:
+        yield conn
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+
+
+@contextmanager
+def stats_tx(conn: sqlite3.Connection):
+    """A write transaction that only writes computed tables (and reads
+    anything). With the database split (dbfiles.py) it takes only stats.db's
+    write lock, at its first write: downloads and addon imports keep writing
+    history.db meanwhile, and its reads see history.db as it was at the first
+    read (one consistent snapshot, WAL). Only the statistics job writes
+    stats.db, so the late lock never finds a newer stats.db. Without the
+    split it is write_tx.
+    """
+    if not dbfiles.attached(conn):
+        with write_tx(conn) as tx:
+            yield tx
+        return
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN DEFERRED")
     try:
         yield conn
     except BaseException:
@@ -829,9 +872,12 @@ def consume_stats_pending(conn: sqlite3.Connection, done: dict) -> dict | None:
 
 
 class HistoryDB:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, split_new: bool = True):
+        """split_new: a new database is made as two files (dbfiles.py); False
+        makes it in the old one-file layout (tests of the migration)."""
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
+        new = not path.exists() or path.stat().st_size == 0
         # Several processes write to this file (downloads, statistics, addon
         # imports): a writer waits up to BUSY_SECONDS for another one's write
         # to end, and every write transaction takes the write lock at its
@@ -844,12 +890,26 @@ class HistoryDB:
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.execute("PRAGMA cache_size=-131072")  # 128 MB: big downloads and statistics
         self.conn.execute("PRAGMA temp_store=MEMORY")
-        self.conn.executescript(SCHEMA)
+        # Computed data in stats.db (dbfiles.py): new databases, and old ones
+        # once split at start-up. An old one-file database keeps working as
+        # it is until then.
+        self.split = (new and split_new) or dbfiles.is_split(self.conn)
+        if self.split:
+            dbfiles.attach(self.conn, path)
+            self.conn.execute("PRAGMA stats.cache_size=-65536")  # 64 MB
+        self._schema(SCHEMA)
+        if new and split_new:
+            self.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (dbfiles.SPLIT_KEY,))
         from .kpis import ROLLUP_SCHEMA, migrate_rollups
-        self.conn.executescript(ROLLUP_SCHEMA)
+        self._schema(ROLLUP_SCHEMA)
         migrate_rollups(self.conn)
         self._migrate()
         self.conn.commit()
+
+    def _schema(self, script: str) -> None:
+        """Create the missing tables, indexes and views (computed tables in
+        stats.db when split)."""
+        self.conn.executescript(dbfiles.schema_script(script, self.split))
 
     def _migrate(self) -> None:
         """Add columns introduced after version 1 to an existing database."""
@@ -861,7 +921,7 @@ class HistoryDB:
             self.conn.execute("DROP TABLE IF EXISTS latest_item_totals")
             self.conn.execute("DROP TABLE IF EXISTS latest_variant_totals")
             self.conn.execute("DELETE FROM latest_totals")  # triggers a refresh
-            self.conn.executescript(SCHEMA)
+            self._schema(SCHEMA)
         house_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(houses)")}
         if "server_type" not in house_columns:
             self.conn.execute("ALTER TABLE houses ADD COLUMN server_type TEXT")
@@ -875,19 +935,19 @@ class HistoryDB:
         if row and int(row[0]) < 10:
             # v9 computed this view from the scans; it now reads faction_item_hourly.
             self.conn.execute("DROP VIEW IF EXISTS v_faction_item_prices_hourly")
-            self.conn.executescript(SCHEMA)
+            self._schema(SCHEMA)
         fh_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(faction_hourly)")}
         if "new_auctions" not in fh_columns:
             # v10 table without new/disappeared: rebuilt by unify_factions().
             self.conn.execute("DROP VIEW IF EXISTS v_faction_hourly")
             self.conn.execute("DROP TABLE faction_hourly")
             self.conn.execute("DELETE FROM faction_item_hourly")
-            self.conn.executescript(SCHEMA)
+            self._schema(SCHEMA)
         kpi_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_kpis)")}
         if "suffix" not in kpi_columns:
             # first version of the statistics: rebuilt after the next download
             self.conn.execute("DROP TABLE item_kpis")
-            self.conn.executescript(SCHEMA)
+            self._schema(SCHEMA)
             kpi_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_kpis)")}
         from .kpis import V2_TYPES
         for name, kind in V2_TYPES.items():  # methodology v2 (section 12)
@@ -932,7 +992,7 @@ class HistoryDB:
         self.backfill_server_types()
         for view in ("v_faction_sales_hourly", "v_faction_sales_daily"):
             self.conn.execute(f"DROP VIEW IF EXISTS {view}")
-        self.conn.executescript(SCHEMA)
+        self._schema(SCHEMA)
         for table in ("faction_item_hourly", "faction_hourly", "latest_item_totals",
                       "latest_variant_totals", "latest_faction_totals", "latest_totals"):
             self.conn.execute(f"DELETE FROM {table}")
@@ -941,7 +1001,7 @@ class HistoryDB:
         try:
             self.conn.execute("DROP TABLE IF EXISTS kpi_calibration")
             from .kpis import ROLLUP_SCHEMA
-            self.conn.executescript(ROLLUP_SCHEMA)
+            self._schema(ROLLUP_SCHEMA)
         except sqlite3.OperationalError:
             pass
         self.conn.commit()
@@ -1015,7 +1075,7 @@ class HistoryDB:
         (no network, no heavy work that does not need the database)."""
         if self.conn.in_transaction:
             self.conn.commit()
-        self.conn.execute("BEGIN IMMEDIATE")
+        begin_write(self.conn)
         self._in_run = True
         try:
             yield
@@ -1029,6 +1089,10 @@ class HistoryDB:
     def _tx(self):
         # Inside run_transaction the outer block commits; otherwise commit now.
         return nullcontext() if getattr(self, "_in_run", False) else write_tx(self.conn)
+
+    def _stats_tx(self):
+        """_tx for work that writes only computed tables (stats_tx)."""
+        return nullcontext() if getattr(self, "_in_run", False) else stats_tx(self.conn)
 
     # -- statistics waiting to be computed (statsjob.py) ----------------------
     def mark_stats_pending(self, region: str, hours) -> None:
@@ -1357,7 +1421,7 @@ class HistoryDB:
                   " LEFT JOIN houses h ON h.region = s.region AND h.house_id = s.house_id"
                   " WHERE s.region = ? AND s.taken_at = (SELECT MAX(taken_at) FROM snapshots l"
                   " WHERE l.region = s.region AND l.house_id = s.house_id)")
-        with self._tx():
+        with self._stats_tx():
             for reg in regions:
                 for table in ("latest_item_totals", "latest_variant_totals",
                               "latest_faction_totals", "latest_totals"):
@@ -1670,13 +1734,20 @@ def clear_history_file(path: Path, progress=None) -> None:
         return
     conn = sqlite3.connect(path, timeout=60)
     try:
-        existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+        split = dbfiles.stats_path(path).exists()
+        if split:
+            dbfiles.attach(conn, path)
+        existing = {r[0] for r in conn.execute("SELECT name FROM main.sqlite_master")}
+        if split:
+            existing |= {r[0] for r in conn.execute("SELECT name FROM stats.sqlite_master")}
         tables = [t for t in CLEARED_TABLES if t in existing]
         with conn:
             for i, table in enumerate(tables):
                 progress(f"emptying {table}", i, len(tables))
                 conn.execute(f"DELETE FROM {table}")
         progress("giving the disk space back (can take a few minutes)", None, None)
-        conn.execute("VACUUM")  # give the disk space back
+        conn.execute("VACUUM main")  # give the disk space back
+        if split:
+            conn.execute("VACUUM stats")
     finally:
         conn.close()

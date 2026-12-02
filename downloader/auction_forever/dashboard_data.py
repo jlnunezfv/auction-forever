@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import kpis, markets
+from . import dbfiles, kpis, markets
 
 SNAPSHOT_COLUMNS = ("taken_at", "house", "faction", "auctions", "items", "total_value",
                     "new_auctions", "ended_auctions", "download_seconds")
@@ -233,6 +233,14 @@ class DashboardData:
             conn.execute(f"PRAGMA cache_size=-{READ_CACHE_KB}")
             conn.execute("PRAGMA temp_store=MEMORY")
             kept[key] = conn
+        if not getattr(conn, "stats_attached", False):
+            # The computed data (stats.db, dbfiles.py); split at start-up,
+            # perhaps after this connection was opened.
+            try:
+                conn.stats_attached = dbfiles.is_split(conn) and dbfiles.attach(
+                    conn, self.db_path, readonly=True)
+            except sqlite3.Error:
+                conn.stats_attached = False
         conn.row_factory = None
         return conn
 

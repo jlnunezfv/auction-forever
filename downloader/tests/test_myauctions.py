@@ -1,5 +1,4 @@
-import sqlite3
-from auction_forever import myauctions
+from auction_forever import dbfiles, myauctions
 from test_analysis import make
 from test_kpis import ALLIANCE, ORE
 
@@ -18,7 +17,7 @@ def _scan(conn, started_at, rows):
 
 def test_my_auctions_are_followed_and_judged(tmp_path):
     db = make(tmp_path)
-    conn = sqlite3.connect(tmp_path / "history.db")
+    conn = dbfiles.connect(tmp_path / "history.db")
     last = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE house_id = ?",
                         (ALLIANCE.id,)).fetchone()[0]
     expensive = conn.execute("SELECT auction_id FROM auctions WHERE house_id=110 AND"

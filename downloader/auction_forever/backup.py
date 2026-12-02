@@ -3,15 +3,19 @@
 A backup is a compact copy of history.db made with VACUUM INTO: it reads the
 database in one read transaction, so it is a consistent copy even while the
 download, the statistics or the addon import write (WAL mode), and it never
-blocks them. The copy is written under a temporary name and renamed when
-complete; then it is checked (PRAGMA quick_check) and the oldest backups
-beyond BACKUP_KEEP are deleted.
+blocks them. stats.db (the computed data, dbfiles.py) is copied the same way
+right after, as stats-<same time>.db. Each copy is written under a temporary
+name and renamed when complete; then they are checked (PRAGMA quick_check)
+and the oldest backups beyond BACKUP_KEEP are deleted (both files).
 
 The backup job runs in its own process (background.JobProcess) when the last
 backup is older than BACKUP_EVERY_HOURS, or when asked (Settings > Files >
 Back up now). What happened is kept in backups/status.json (no write to the
 database). To restore: quit the app, replace history.db with a backup
-(renamed to history.db) and delete history.db-wal and history.db-shm.
+(renamed to history.db) and stats.db with the stats-... file of the same time
+(renamed to stats.db), and delete the -wal and -shm files of both. The
+computed data can always be rebuilt: without a stats-... file, delete
+stats.db and the app computes the statistics again.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from . import dbfiles
 from .background import Cancelled
 
 log = logging.getLogger(__name__)
@@ -35,6 +40,7 @@ BACKUP_KEEP = 3             # backups kept (the oldest are deleted)
 BACKUP_CHECK = True         # check every new backup (quick_check)
 
 PREFIX = "history-"
+STATS_PREFIX = "stats-"
 STATUS_FILE = "status.json"
 
 
@@ -133,7 +139,11 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
         result.skipped = "there is no database yet."
         return result
     folder.mkdir(parents=True, exist_ok=True)
-    size = db_path.stat().st_size
+    stats_db = dbfiles.stats_path(db_path)
+    sizes = {"main": db_path.stat().st_size}
+    if stats_db.exists() and _split(db_path):  # else a half copy of a split (dbfiles.py)
+        sizes["stats"] = stats_db.stat().st_size
+    size = sum(sizes.values())
     free = shutil.disk_usage(folder).free
     if free < size * 1.1 + 100e6:
         result.skipped = (f"not enough free space in {folder} ({free / 1e9:,.1f} GB free,"
@@ -143,49 +153,35 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
         _save_status(folder, result)
         return result
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
-    final = folder / f"{PREFIX}{stamp}.db"
-    tmp = final.with_name(final.name + ".tmp")
-    tmp.unlink(missing_ok=True)
+    finals = {"main": folder / f"{PREFIX}{stamp}.db", "stats": folder / f"{STATS_PREFIX}{stamp}.db"}
     started = time.monotonic()
     conn = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
-    error: list[BaseException] = []
-
-    def copy() -> None:
-        try:
-            conn.execute("VACUUM INTO ?", (str(tmp),))
-        except BaseException as exc:  # reported by the caller
-            error.append(exc)
-
-    worker = threading.Thread(target=copy, name="backup", daemon=True)
-    worker.start()
     try:
-        while worker.is_alive():
-            worker.join(1.0)
-            written = tmp.stat().st_size if tmp.exists() else 0
-            progress(f"copying the database ({written / 1e9:,.2f} of about"
-                     f" {size / 1e9:,.2f} GB)", min(written, size) // 1_000_000,
-                     max(1, size // 1_000_000))
-            if cancelled():
-                conn.interrupt()  # VACUUM INTO stops at once
-                worker.join()
-                tmp.unlink(missing_ok=True)
-                raise Cancelled("backup stopped")
+        if "stats" in sizes:
+            dbfiles.attach(conn, db_path)
+        done = 0
+        # history.db first: computed data a bit newer than the raw data is
+        # computed again at the next statistics run, never missed.
+        for schema in sizes:
+            _copy(conn, schema, finals[schema], done, size, progress, cancelled)
+            done += sizes[schema]
     finally:
         conn.close()
-    if error:
-        tmp.unlink(missing_ok=True)
-        raise error[0]
-    tmp.replace(final)
+    final = finals["main"]
     result.path = str(final)
-    result.bytes = final.stat().st_size
+    result.bytes = sum(finals[s].stat().st_size for s in sizes)
     if check:
-        progress("checking the backup")
-        copy_conn = sqlite3.connect(f"file:{final.as_posix()}?mode=ro", uri=True)
-        try:
-            rows = [r[0] for r in copy_conn.execute("PRAGMA quick_check(5)")]
-        finally:
-            copy_conn.close()
-        result.check = "ok" if rows == ["ok"] else "; ".join(rows)
+        problems = []
+        for schema in sizes:
+            progress(f"checking the backup ({finals[schema].name})")
+            copy_conn = sqlite3.connect(f"file:{finals[schema].as_posix()}?mode=ro", uri=True)
+            try:
+                rows = [r[0] for r in copy_conn.execute("PRAGMA quick_check(5)")]
+            finally:
+                copy_conn.close()
+            if rows != ["ok"]:
+                problems.append(f"{finals[schema].name}: " + "; ".join(rows))
+        result.check = "; ".join(problems) or "ok"
         if result.check != "ok":
             log.error("The backup check found a problem: %s", result.check)
     for old in backups(folder)[max(1, keep):]:
@@ -194,10 +190,83 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
             result.deleted += 1
         except OSError as exc:
             log.warning("Could not delete the old backup %s: %s", old, exc)
+        pair = old.with_name(STATS_PREFIX + old.name[len(PREFIX):])
+        try:
+            pair.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("Could not delete the old backup %s: %s", pair, exc)
     result.seconds = time.monotonic() - started
     _save_status(folder, result)
     log.info(result.text())
     return result
+
+
+def _split(db_path: Path) -> bool:
+    conn = sqlite3.connect(dbfiles.uri(db_path, "ro"), uri=True, timeout=60)
+    try:
+        return dbfiles.is_split(conn)
+    finally:
+        conn.close()
+
+
+def _copy(conn: sqlite3.Connection, schema: str, final: Path, done: int, total: int,
+          progress, cancelled) -> None:
+    """VACUUM INTO a temporary file in a thread (progress from its size),
+    renamed to `final` when complete."""
+    tmp = final.with_name(final.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    error: list[BaseException] = []
+
+    def copy() -> None:
+        try:
+            conn.execute(f"VACUUM {schema} INTO ?", (str(tmp),))
+        except BaseException as exc:  # reported below
+            error.append(exc)
+
+    worker = threading.Thread(target=copy, name="backup", daemon=True)
+    worker.start()
+    what = "the database" if schema == "main" else "the computed data"
+    while worker.is_alive():
+        worker.join(1.0)
+        written = done + (tmp.stat().st_size if tmp.exists() else 0)
+        progress(f"copying {what} ({written / 1e9:,.2f} of about {total / 1e9:,.2f} GB)",
+                 min(written, total) // 1_000_000, max(1, total // 1_000_000))
+        if cancelled():
+            conn.interrupt()  # VACUUM INTO stops at once
+            worker.join()
+            tmp.unlink(missing_ok=True)
+            raise Cancelled("backup stopped")
+    if error:
+        tmp.unlink(missing_ok=True)
+        raise error[0]
+    tmp.replace(final)
+
+
+def split_database(db_path: Path, folder: Path, progress=None) -> str:
+    """Split a database made before stats.db existed (dbfiles.split), after a
+    checked backup. Nothing is split when the backup cannot be made or its
+    check finds a problem (tried again at the next start). Run it alone
+    (maintenance lock). Returns what happened, or "" when nothing to do."""
+    progress = progress or (lambda *_a: None)
+    db_path = Path(db_path)
+    if not dbfiles.needs_split(db_path):
+        return ""
+    progress("backing up the database before splitting it", None, None)
+    result = make_backup(db_path, folder, progress, check=True)
+    if result.skipped:
+        return ("The database was not split into raw and computed data (tried again at the"
+                f" next start): {result.skipped}")
+    if result.check != "ok":
+        return ("The database was not split into raw and computed data: the check of its"
+                f" backup found a problem ({result.check}).")
+    try:
+        rows = dbfiles.split(db_path, progress)
+    except (sqlite3.Error, RuntimeError, OSError) as exc:
+        log.exception("Database split failed")
+        return (f"The database was not split into raw and computed data ({exc}); it is"
+                " unchanged and is tried again at the next start.")
+    return (f"Database split: the computed data ({rows:,} rows) is now in"
+            f" {dbfiles.STATS_FILE}; backup made before: {Path(result.path).name}.")
 
 
 def run(progress, cancelled, db_path: str, folder: str, force: bool = False,

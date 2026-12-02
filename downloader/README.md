@@ -795,7 +795,8 @@ data/
   snapshots/eu/2026-11-29/1145_house_110.json.gz   full raw data, one file per house per run
   latest/eu_prices.json                            per item: lowest price, total quantity, auction count
   latest/AuctionForeverData.lua                    the same summary as a Lua table for the addon
-  history.db                                       price and sales history (SQLite database)
+  history.db                                       price and sales history (SQLite database: raw data)
+  stats.db                                         what is computed from it (selling statistics, latest totals)
   addon-files/<ACCOUNT>-AuctionForeverScanner-<date>-<time>.lua  copies of the in-game addon's file (10 newest)
   price-broker-export.json                         when the prices were last sent to Price Broker Forever
 ```
@@ -860,6 +861,15 @@ The window stays responsive while it works:
   scratch copy (`data/work/stats-work.db`), then replace the old statistics
   in one short transaction. The pages show the previous statistics until
   then, never a mix; a stopped run changes nothing.
+- **Two database files, two write locks** (`dbfiles.py`): `history.db`
+  keeps the raw data (scans, auctions, sales, addon scans, your results) and
+  `stats.db` what is computed from it (the `item_kpis` and `kpi_*` tables and
+  the `latest_*totals`). Every connection attaches `stats.db`, so the tables
+  keep their plain names. The statistics job writes `stats.db` while a
+  download writes `history.db`, side by side. A database made by an older
+  version is split once at start-up, after a checked backup (no backup
+  possible, no split: it keeps working as one file and is tried again at the
+  next start); the space freed in `history.db` is reused by new downloads.
 - **Writers take turns safely**: SQLite in WAL mode lets the window read
   while a job writes. Every write takes the write lock at its start and waits
   for the one going on (up to "A write waits for another one", Settings >
@@ -868,14 +878,16 @@ The window stays responsive while it works:
   transactions; the download is written to temporary files first and only
   then saved, so the database is never locked while waiting for the network.
 - **Automatic backups** (`backup.py`): every 24 h (Settings > Background
-  work) a compact copy of `history.db` is made with `VACUUM INTO` into
+  work) a compact copy of `history.db` and `stats.db` (`history-<time>.db`
+  and `stats-<time>.db`) is made with `VACUUM INTO` into
   `data/backups` (or the "Backup folder" of Settings > Files, better on
   another drive), checked with `PRAGMA quick_check`, and the oldest beyond
   the number kept are deleted. It runs in its own process from one
   consistent picture of the database, so downloads go on meanwhile. It is
   skipped (and says why) when the folder lacks free space. To restore: quit
-  the app, copy a backup over `history.db` and delete `history.db-wal` and
-  `history.db-shm`.
+  the app, copy `history-<time>.db` over `history.db` and `stats-<time>.db`
+  over `stats.db`, and delete the `-wal` and `-shm` files of both (without a
+  `stats-` file, delete `stats.db`: the statistics are computed again).
 - **The window never waits for the database**: a change made in the window
   (watchlist, buy list, events) waits at most half a second when a job is
   writing; then it is saved in the background, in order, as soon as the
@@ -953,8 +965,9 @@ names, up to 3,000 per download, until all names are cached. Logging in
 ## Price and sales history (`history.db`)
 
 Every time Blizzard publishes new data for a house (about once an hour), the
-app adds it to `data/history.db`, a SQLite database (a single file, no server
-to install). To look inside, install
+app adds it to `data/history.db`, a SQLite database (no server to install);
+what is computed from it is in `data/stats.db` next to it. To see both in
+one place, open `history.db` and run `ATTACH 'stats.db' AS stats`. To look inside, install
 [DB Browser for SQLite](https://sqlitebrowser.org), open the file and use the
 "Browse Data" or "Execute SQL" tabs. Times are in UTC; prices are copper per
 unit.

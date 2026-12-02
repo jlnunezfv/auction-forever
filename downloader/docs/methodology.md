@@ -264,15 +264,22 @@ changed.
 reads the in-game scanner and Price Broker files and matches the in-game scans with the
 API data.
 
-They write to the same database one at a time: a write waits up to
-600 seconds for the one going on. The latest prices therefore appear a few seconds
+The database is two files: **history.db** keeps what was downloaded or imported (scans,
+auctions, sales, addon scans, your own results) and **stats.db** what is computed from it
+(the selling statistics, their daily sums, the calibration and the latest totals). Each
+file has its own write lock: the statistics job writes stats.db while a download or the
+addon import writes history.db. Writes to the same file wait for each other, up to
+600 seconds. A database made before is split once at the first start of
+this version (Log: "Preparing the database"), after a checked backup; without the space
+for that backup it is not split, keeps working as before and is tried again at the next
+start. The computed data can always be rebuilt from history.db. The latest prices therefore appear a few seconds
 after a download is saved, and the selling statistics, flips and calibration when the
 statistics job ends (the Log shows each running job every 5 seconds).
 Maintenance (Clear, Delete downloads, Unify, Move data) waits for the three jobs and holds
 them back while it runs.
 
-**Backups**: every 24 hours a compact copy of the database is
-made in the background (Settings > Files, Back up now), from one consistent picture of it,
+**Backups**: every 24 hours a compact copy of both files
+(history-... and stats-... of the same time) is made in the background (Settings > Files, Back up now), from one consistent picture of it,
 without stopping the other jobs; 3 are kept. Check every backup:
 on. A change you make in the window (watchlist, buy list, events) waits at
 most 0.5 seconds when a job is writing; then it is saved in the
