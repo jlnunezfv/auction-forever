@@ -1,0 +1,188 @@
+# Auction Forever Scanner (WoW addon)
+
+An in-game addon for **World of Warcraft: Forever** that downloads every auction
+of the auction house you are visiting and saves it so the Auction Forever
+desktop app can import it.
+
+- A window opens next to the auction house.
+- **Scan all auctions** downloads the whole auction house in one request.
+- The window lists the recent scans: start time, end time, number of auctions,
+  house (Alliance, Horde or Blackwater) and status.
+- **Write file (reload UI)** makes the game write the data to disk at once.
+- When you open a mailbox it records your auction mails (sold, expired,
+  cancelled, outbid, won) so the app knows your real sales.
+
+## Target client
+
+Checked on 2026-11-30 against the Blizzard UI source of the live Forever
+client, build **1.60.1.71139** (internal game type `camelot`):
+
+- TOC `## Interface: 16001`.
+- Forever uses the *modern* auction house UI (`Blizzard_AuctionHouseUI`,
+  `AuctionHouseFrame`) and the `C_AuctionHouse` API. The classic
+  `QueryAuctionItems(..., getAll)` scan is not the Forever path.
+- The full scan is `C_AuctionHouse.ReplicateItems()`; the data arrives with the
+  `REPLICATE_ITEM_LIST_UPDATE` event and is read with
+  `C_AuctionHouse.GetNumReplicateItems`, `GetReplicateItemInfo`,
+  `GetReplicateItemLink` and `GetReplicateItemTimeLeft`.
+
+Not yet confirmed in game: the exact server cooldown of a full scan on Forever
+(the addon assumes 15 minutes, as on other clients) and how long the server
+takes to answer on a busy house.
+
+## How throttling works
+
+1. **Server limit.** The server answers one full scan about every 15 minutes.
+   The addon remembers when it last asked (`lastRequestAt`) and disables the
+   button until the cooldown ends. Shift-click the button (or type
+   `/afs scan force`) to ask anyway.
+2. **No answer.** If no data arrives within 120 seconds the scan is saved as
+   `failed`.
+3. **Reading.** Rows are read in batches of about 8 ms per frame, so the game
+   does not freeze on a large house.
+4. **Item cache.** Rows whose item data is not cached yet are re-read every
+   second for up to 20 seconds while the game loads the items. Rows still
+   incomplete are saved with `item:<itemID>` as item string, and the count is
+   stored in `missingInfoCount`.
+5. **Closing the auction house** during a scan discards it (`aborted`),
+   because the game drops the scan data when the window closes.
+
+## Install
+
+1. Copy the folder `addon/AuctionForeverScanner` into
+   `World of Warcraft\_forever_\Interface\AddOns\`
+   (the result is `...\AddOns\AuctionForeverScanner\AuctionForeverScanner.toc`).
+2. Start the game. On the character screen, open **AddOns** and check that
+   *Auction Forever Scanner* is enabled. If it shows as *out of date*, tick
+   **Load out of date AddOns**.
+
+## Use
+
+1. Talk to an auctioneer. The scanner window opens to the right of the
+   auction house. `/afs` opens or closes it at any time.
+2. Click **Scan all auctions**, keep the auction house open and wait until the
+   status says *Scan complete*. The chat window also shows when the scan
+   starts, its progress every 10% and when it ends. On login the addon prints
+   its name and version there.
+3. Click **Write file (reload UI)**, or log out. Only then is the file on disk.
+4. Import the file with the desktop app.
+
+The house is detected from the auctioneer: Alliance and Horde auctioneers give
+their faction; neutral (goblin) auctioneers give **Blackwater**. **Change
+house** cycles *auto → Alliance → Horde → Blackwater* if detection is wrong.
+
+## Saved file
+
+The game writes the data to
+
+```
+World of Warcraft\_forever_\WTF\Account\<ACCOUNT>\SavedVariables\AuctionForeverScanner.lua
+```
+
+It is a Lua file with one global table:
+
+```lua
+AuctionForeverScannerDB = {
+    ["formatVersion"] = 1,           -- layout version; the reader rejects others
+    ["rowFormat"] = "itemID;itemString;count;minBid;minIncrement;buyout;bidAmount;timeLeft;quality;level;owner;saleStatus",
+    ["lastRequestAt"] = 1767225600,  -- Unix time of the last full scan request
+    ["settings"] = { cooldownSeconds = 900, keepFullScans = 10, keepHistory = 100, houseOverride = "auto" },
+    ["scans"] = {                    -- newest first
+        {
+            ["id"] = "1767225600-Alliance",   -- unique; use it to skip scans already imported
+            ["status"] = "complete",          -- complete | failed | aborted
+            ["reason"] = nil,                 -- text when not complete
+            ["region"] = "eu",                -- us | kr | eu | tw | cn
+            ["realm"] = "...",                -- GetRealmName()
+            ["house"] = "Alliance",           -- Alliance | Horde | Blackwater
+            ["houseSource"] = "auctioneer",   -- auctioneer | manual | player
+            ["character"] = "...",
+            ["playerFaction"] = "Alliance",
+            ["startedAt"] = 1767225600,       -- Unix time, seconds (UTC)
+            ["finishedAt"] = 1767225671,
+            ["auctionCount"] = 48213,
+            ["missingInfoCount"] = 0,
+            ["addonVersion"] = "1.2.0",
+            ["auctions"] = { "row", "row", ... }, -- only complete scans; dropped on old scans
+            ["rowsDropped"] = true,           -- set when the rows were trimmed
+        },
+    },
+}
+```
+
+Each auction row is one string with 12 fields separated by `;`:
+
+| # | Field | Meaning |
+|---|-------|---------|
+| 1 | itemID | Item ID |
+| 2 | itemString | Link payload, e.g. `item:6268::::::12722` (bonus IDs give the suffix such as "of the Bear") |
+| 3 | count | Stack size |
+| 4 | minBid | Minimum bid, copper, whole stack |
+| 5 | minIncrement | Minimum bid increment, copper |
+| 6 | buyout | Buyout, copper, whole stack (0 = bid only) |
+| 7 | bidAmount | Current bid, copper (0 = no bids) |
+| 8 | timeLeft | 0 short, 1 medium, 2 long, 3 very long |
+| 9 | quality | Item quality |
+| 10 | level | Required level |
+| 11 | owner | Seller name (empty when the game hides it) |
+| 12 | saleStatus | Sale status from the game |
+
+Only the 10 newest complete scans keep their rows; older ones keep the summary
+(up to 100 scans). Both limits are in `settings`.
+
+## Mailbox results (real sales)
+
+When the mailbox is open, the addon records every auction house mail once in
+`mailResults` (newest first, up to 5000). It only reads the mails: it never
+opens, takes or deletes them, so they stay unread. The chat window says how
+many new results were recorded.
+
+| Field | Meaning |
+|-------|---------|
+| mailKey | Stable de-duplication key, unique per realm + character. A mail keeps its key as long as the file is kept |
+| outcome | `sold`, `expired`, `cancelled`, `outbid` or `won` |
+| receivedAt | Unix time the mail arrived, estimated from its days left (auction mails last 30 days); accurate to seconds |
+| recordedAt | Unix time the addon first saw it |
+| region, realm, character, playerFaction | Who received it |
+| house | `Blackwater` when the sender is a neutral auction house, else the character's faction |
+| sender, subject | Mail sender and subject as shown in game |
+| itemName, itemID, itemLink | Item; `itemID` is nil when the game had no link or cached item |
+| quantity | Stack size (may be nil) |
+| money | Copper in the mail. Sold: price + deposit - cut. Outbid: your bid back |
+| attachments | Number of attached items (expired, cancelled, won) |
+| bid, buyout, deposit, cut, otherPlayer | Only for `sold` and `won` (from the invoice). Copper, whole stack. `otherPlayer` is the buyer (sold) or seller (won) |
+
+A sale's gross price is `buyout` (or `bid` when the buyout is 0) and its net
+gold is `money - deposit`. Pending sales ("Sale pending", money not yet
+delivered) are skipped; the final "Auction successful" mail is recorded.
+
+Keep the file in place after importing: the addon de-duplicates mails against
+the records it holds, so deleting the file would record mails still in the
+mailbox again under new keys.
+
+## Reading the file from Python
+
+`addon/reader/scan_reader.py` has no dependencies and can be copied into the
+desktop app:
+
+```python
+from scan_reader import load_scans, find_saved_variables
+
+for path in find_saved_variables(r"C:\Program Files (x86)\World of Warcraft"):
+    for scan in load_scans(path):
+        if scan.is_complete and scan.auctions is not None:
+            print(scan.id, scan.house, len(scan.auctions))
+```
+
+`load_mail_results(path)` returns the mailbox results the same way.
+`python addon/reader/scan_reader.py <file>` prints a summary of a file.
+
+## Tests
+
+```
+pip install lupa
+python -m unittest discover -s addon/tests
+```
+
+`test_addon.py` runs the real addon Lua files against a fake WoW API
+(`wow_mock.lua`); `test_scan_reader.py` covers the Python reader.
