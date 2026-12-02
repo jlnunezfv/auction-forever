@@ -1,0 +1,791 @@
+"""Methodology v2 (docs/price-analysis.md section 12) on top of kpis.py.
+
+* market_v2(): per market (every house of one server type and faction
+  added up, markets.py), after the classic KPIs of kpis.finalize: shrinkage
+  toward the region for thin markets (12.1), the 2 / 8 / 24 h prices at 80 %
+  with their time and net gold (12.2), demand bands, competition, trends and
+  data quality (12.6), the seller-based correction of sales (12.4) and the
+  calibration of the 80 % (12.3, once a day).
+* item_analysis(): everything the Item analysis section of the item sheet
+  shows for one item in one market (12.7, 12.8).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import random
+import re
+import sqlite3
+import time
+from dataclasses import dataclass, field
+
+from . import sellmodel as sm
+
+log = logging.getLogger(__name__)
+
+MIN_ENGINE_UNITS = 5        # genuine units sold in the window to run the model
+CALIBRATION_HOURS = 20      # calibration at most once a day
+CALIBRATION_CASES = 300     # auctions replayed per house
+CALIB_MIN_CASES = 30        # 80 % cases needed to trust the hit rate
+CALIB_LOW = 0.75            # below this the house uses the 85 % quantile
+MISS_K = 20                 # prior strength of the house rate for an item's miss rate
+
+
+# ---------------------------------------------------------------- loading
+# Every loader takes the houses of one market (markets.py) and adds them up.
+def _in(houses) -> str:
+    """'house_id IN (?, ?)' for the houses of a market."""
+    return f"IN ({','.join('?' * len(houses))})"
+
+
+def covered_hours(conn, region: str, houses, since: int) -> frozenset:
+    houses = tuple(houses)
+    return frozenset(t // 3600 for (t,) in conn.execute(
+        f"SELECT taken_at FROM snapshots WHERE region=? AND house_id {_in(houses)}"
+        " AND taken_at >= ?", (region, *houses, since)))
+
+
+def _active_table(conn, keys) -> None:
+    conn.execute("DROP TABLE IF EXISTS temp.kpi_active")
+    conn.execute("CREATE TEMP TABLE kpi_active (item_id INTEGER, suffix TEXT,"
+                 " PRIMARY KEY (item_id, suffix))")
+    conn.executemany("INSERT INTO temp.kpi_active VALUES (?, ?)", list(keys))
+
+
+def load_series(conn, region: str, houses, now_hour: int, keys=None) -> tuple:
+    """(demand, posts) per (item_id, suffix) of the last ENGINE_DAYS days,
+    for the keys in temp.kpi_active (keys=None) or the given keys."""
+    first_hour = now_hour - (sm.ENGINE_DAYS + 1) * 24
+    houses = tuple(houses)
+    within = f"k.house_id {_in(houses)}"
+    join_d = join_p = ""
+    args_extra: tuple = ()
+    if keys is None:
+        join_d = (" JOIN temp.kpi_active a ON a.item_id = k.item_id AND a.suffix = k.suffix")
+        join_p = join_d
+    else:
+        (item_id, suffix), = keys
+        join_d = join_p = " AND k.item_id = ? AND k.suffix = ?"
+        args_extra = (item_id, suffix)
+    demand: dict = {}
+    posts: dict = {}
+    if keys is None:
+        cur = conn.execute(
+            f"SELECT k.item_id, k.suffix, k.day * 24 + k.hour, k.units FROM kpi_hours k{join_d}"
+            f" WHERE k.region=? AND {within} AND k.day >= ?",
+            (region, *houses, first_hour // 24))
+    else:
+        cur = conn.execute(
+            "SELECT k.item_id, k.suffix, k.day * 24 + k.hour, k.units FROM kpi_hours k"
+            f" WHERE k.region=? AND {within} AND k.day >= ?{join_d}",
+            (region, *houses, first_hour // 24, *args_extra))
+    for item, sfx, hour, units in cur:
+        by_hour = demand.setdefault((item, sfx), {})
+        by_hour[hour] = by_hour.get(hour, 0) + units
+    if keys is None:
+        cur = conn.execute(
+            f"SELECT k.item_id, k.suffix, k.hour, k.rb, k.units FROM kpi_posted k{join_p}"
+            f" WHERE k.region=? AND {within} AND k.hour >= ?",
+            (region, *houses, first_hour))
+    else:
+        cur = conn.execute(
+            "SELECT k.item_id, k.suffix, k.hour, k.rb, k.units FROM kpi_posted k"
+            f" WHERE k.region=? AND {within} AND k.hour >= ?{join_p}",
+            (region, *houses, first_hour, *args_extra))
+    for item, sfx, hour, rb, units in cur:
+        by_rb = posts.setdefault((item, sfx), {}).setdefault(hour, {})
+        by_rb[rb] = by_rb.get(rb, 0) + units
+    return demand, posts
+
+
+def stack_sizes(conn, region: str, houses, since: int, keys=None) -> dict:
+    """Median posted stack per (item_id, suffix) since `since`."""
+    houses = tuple(houses)
+    counts: dict = {}
+    if keys is None:
+        cur = conn.execute(
+            "SELECT x.item_id, COALESCE(x.suffix, ''), x.start_quantity, COUNT(*)"
+            " FROM auctions x JOIN temp.kpi_active a ON a.item_id = x.item_id"
+            f" AND a.suffix = COALESCE(x.suffix, '') WHERE x.region=? AND x.house_id {_in(houses)}"
+            " AND x.last_seen >= ? AND x.first_seen >= ? GROUP BY 1, 2, 3",
+            (region, *houses, since, since))
+    else:
+        (item_id, suffix), = keys
+        cur = conn.execute(
+            "SELECT item_id, COALESCE(suffix, ''), start_quantity, COUNT(*) FROM auctions"
+            f" WHERE region=? AND house_id {_in(houses)} AND item_id=? AND COALESCE(suffix, '')=?"
+            " AND first_seen >= ? GROUP BY 1, 2, 3", (region, *houses, item_id, suffix, since))
+    for item, sfx, qty, n in cur:
+        counts.setdefault((item, sfx), []).append((qty, n))
+    return {k: int(sm.weighted_quantile(v, 0.5)) for k, v in counts.items()}
+
+
+def daily_prices(conn, region: str, houses, since_day: int, keys=None) -> dict:
+    """{(item, suffix): {day: (lo, hi, geometric mean)}} of the lowest price,
+    the houses of the market together."""
+    houses = tuple(houses)
+    acc: dict = {}
+    if keys is None:
+        cur = conn.execute(
+            "SELECT p.item_id, p.suffix, p.day, p.lo, p.hi, p.sum_log, p.n FROM kpi_price_daily p"
+            " JOIN temp.kpi_active a ON a.item_id = p.item_id AND a.suffix = p.suffix"
+            f" WHERE p.region=? AND p.house_id {_in(houses)} AND p.day >= ?",
+            (region, *houses, since_day))
+    else:
+        (item_id, suffix), = keys
+        cur = conn.execute(
+            "SELECT item_id, suffix, day, lo, hi, sum_log, n FROM kpi_price_daily WHERE region=?"
+            f" AND house_id {_in(houses)} AND item_id=? AND suffix=? AND day >= ?",
+            (region, *houses, item_id, suffix, since_day))
+    for item, sfx, day, lo, hi, sum_log, n in cur:
+        a = acc.setdefault((item, sfx), {}).get(day)
+        acc[(item, sfx)][day] = (lo, hi, sum_log, n) if a is None else (
+            min(a[0], lo), max(a[1], hi), a[2] + sum_log, a[3] + n)
+    return {key: {day: (lo, hi, math.exp(sl / n) if n else None)
+                  for day, (lo, hi, sl, n) in days.items()} for key, days in acc.items()}
+
+
+def undercut_minutes(conn, region: str, houses, since: int, keys=None) -> dict:
+    """Median minutes between two drops of the lowest price (a cheaper
+    listing appearing) in any house of the market, plain items only."""
+    houses = tuple(houses)
+    if keys is None:
+        join = " JOIN temp.kpi_active a ON a.item_id = i.item_id AND a.suffix = ''"
+        args: tuple = (region, *houses, since)
+        extra = ""
+    else:
+        (item_id, _sfx), = keys
+        join, extra, args = "", " AND i.item_id = ?", (region, *houses, since, item_id)
+    try:
+        cur = conn.execute(
+            "SELECT item_id, taken_at FROM (SELECT i.item_id, s.taken_at, i.min_price,"
+            " LAG(i.min_price) OVER (PARTITION BY s.house_id, i.item_id ORDER BY s.taken_at)"
+            f" AS prev FROM snapshots s JOIN item_snapshots i ON i.snapshot_id = s.id{join}"
+            f" WHERE s.region=? AND s.house_id {_in(houses)} AND s.taken_at >= ?{extra})"
+            " WHERE min_price < prev ORDER BY item_id, taken_at", args)
+    except sqlite3.OperationalError:  # very old SQLite without window functions
+        return {}
+    drops: dict = {}
+    for item, t in cur:
+        drops.setdefault(item, []).append(t)
+    out = {}
+    for item, ts in drops.items():
+        ts.sort()
+        gaps = [(b - a) / 60 for a, b in zip(ts, ts[1:])]
+        if len(gaps) >= 3:
+            out[(item, "")] = sm.median(gaps)
+    return out
+
+
+def latest_addon_scan(conn, region: str, houses) -> str | None:
+    houses = tuple(houses)
+    row = conn.execute("SELECT scan_id FROM addon_scans WHERE region=? AND api_house_id"
+                       f" {_in(houses)} AND rows_stored > 0 ORDER BY started_at DESC LIMIT 1",
+                       (region, *houses)).fetchone()
+    return row[0] if row else None
+
+
+def sellers(conn, scan_id: str | None, keys=None) -> dict:
+    """{(item, suffix): (active sellers, top-3 share, HHI, matched share)}
+    from one in-game scan."""
+    if scan_id is None:
+        return {}
+    args: tuple = (scan_id,)
+    extra = ""
+    if keys is not None:
+        (item_id, suffix), = keys
+        extra, args = " AND item_id = ? AND suffix = ?", (scan_id, item_id, suffix)
+    units: dict = {}
+    matched: dict = {}
+    for item, sfx, seller, qty, n, m in conn.execute(
+            "SELECT item_id, suffix, COALESCE(seller, ''), SUM(quantity), COUNT(*),"
+            " SUM(match = 'matched') FROM addon_auctions WHERE scan_id = ?" + extra +
+            " GROUP BY 1, 2, 3", args):
+        key = (item, sfx)
+        if seller:
+            units.setdefault(key, {})[seller] = qty
+        tot = matched.setdefault(key, [0, 0])
+        tot[0] += m or 0
+        tot[1] += n
+    out = {}
+    for key, (m, n) in matched.items():
+        by = units.get(key, {})
+        total = sum(by.values())
+        shares = sorted((u / total for u in by.values()), reverse=True) if total else []
+        out[key] = (len(by), sum(shares[:3]) if shares else None,
+                    sum(x * x for x in shares) if shares else None, m / n if n else None)
+    return out
+
+
+def miss_rates(conn, region: str, houses, since: int) -> tuple[float | None, dict]:
+    """12.4: of the matched auctions (seller known) counted as genuinely
+    sold, the share whose seller posted the same item again within the next
+    scan (a re-post or a reset, so not a sale). (market rate, {key: (k, n)})."""
+    houses = tuple(houses)
+    per: dict = {}
+    try:
+        cur = conn.execute(
+            "SELECT a.item_id, COALESCE(a.suffix, ''), COUNT(*), SUM(EXISTS ("
+            "  SELECT 1 FROM addon_sellers s2 JOIN auctions b ON b.region = s2.region"
+            "   AND b.house_id = s2.house_id AND b.auction_id = s2.auction_id"
+            "  WHERE s2.region = a.region AND s2.house_id = a.house_id AND s2.seller = s.seller"
+            "   AND b.item_id = a.item_id AND COALESCE(b.suffix, '') = COALESCE(a.suffix, '')"
+            "   AND b.auction_id != a.auction_id AND b.first_seen > a.last_seen"
+            "   AND b.first_seen <= a.ended_at + 3600))"
+            " FROM addon_sellers s JOIN auctions a ON a.region = s.region"
+            "  AND a.house_id = s.house_id AND a.auction_id = s.auction_id"
+            f" WHERE s.region=? AND s.house_id {_in(houses)} AND a.outcome = 'sold'"
+            "  AND COALESCE(a.cancel_signal, '') = '' AND a.ended_at > ?"
+            " GROUP BY 1, 2", (region, *houses, since))
+        for item, sfx, n, k in cur:
+            per[(item, sfx)] = (k or 0, n)
+    except sqlite3.OperationalError:
+        return None, {}
+    n_all = sum(n for _k, n in per.values())
+    if not n_all:
+        return None, {}
+    return sum(k for k, _n in per.values()) / n_all, per
+
+
+def item_miss_rate(house_rate: float | None, kn: tuple | None) -> float | None:
+    if house_rate is None:
+        return None
+    k, n = kn or (0, 0)
+    return (k + MISS_K * house_rate) / (n + MISS_K)
+
+
+def calibration(conn, region: str, scope: str) -> dict:
+    """{horizon: (hit_80, cases_80, brier, cases)} last stored for a market."""
+    try:
+        return {h: (hit, c80, brier, cases) for h, hit, c80, brier, cases in conn.execute(
+            "SELECT horizon, hit_80, cases_80, brier, cases FROM kpi_calibration"
+            " WHERE region=? AND scope=?", (region, scope))}
+    except sqlite3.OperationalError:
+        return {}
+
+
+def targets_of(calib: dict) -> dict:
+    """The chance to aim at per horizon: 85 % where the 80 % proved optimistic."""
+    out = {}
+    for h in sm.HORIZONS:
+        hit, c80, _b, _n = calib.get(h, (None, 0, None, 0))
+        out[h] = sm.STRICT_TARGET if (hit is not None and c80 >= CALIB_MIN_CASES
+                                      and hit < CALIB_LOW) else sm.TARGET
+    return out
+
+
+def my_deposits(conn, region: str, houses) -> dict:
+    """Median deposit per unit by item from the user's mailbox results."""
+    houses = tuple(houses)
+    out: dict = {}
+    try:
+        for item, dep, qty in conn.execute(
+                "SELECT item_id, deposit, quantity FROM my_auction_results WHERE region=?"
+                f" AND (house_id {_in(houses)} OR house_id IS NULL) AND deposit > 0"
+                " AND quantity > 0 AND item_id IS NOT NULL", (region, *houses)):
+            out.setdefault((item, ""), []).append(dep / qty)
+    except sqlite3.OperationalError:
+        return {}
+    return {k: sm.median(v) for k, v in out.items()}
+
+
+# ---------------------------------------------------------------- per market (kpis.py)
+def shrink_kpis(k: dict, f: dict | None, n: float) -> None:
+    """12.1 in place: thin markets lean on the whole region."""
+    k["shrink_weight"] = n / (n + sm.K_SHRINK)
+    if not f or f is k:
+        return
+    for c in ("p25", "p50", "p75", "p90", "floor_price"):
+        k[c] = sm.shrink_price(k.get(c), n, f.get(c))
+    for c in ("sell_prob_8h", "sell_prob_24h", "str_low", "str_high", "cancel_share"):
+        k[c] = sm.shrink(k.get(c), n, f.get(c))
+    if k.get("max_price") and k.get("p90"):
+        k["max_price"] = min(k["max_price"], k["p90"])
+
+
+def percentiles_of(acc) -> dict:
+    from .kpis import weighted_percentiles
+    qs = (0.1, 0.25, 0.5, 0.75, 0.9)
+    return dict(zip(("p10", "p25", "p50", "p75", "p90"), weighted_percentiles(acc.prices, qs)))
+
+
+def engine_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
+                  targets: dict, deposit: float = 0.0) -> dict:
+    """The 12.2 / 12.6 fields of one item from its model."""
+    out: dict = {"stack_size": qty, "sell_target": targets.get(8, sm.TARGET)}
+    few = False
+    for h in sm.HORIZONS:
+        res = sm.sell_prices(model, qty, pct, k.get("floor_price"), pct.get("p90"), cut,
+                             targets[h], deposit, horizons=(h,))[h]
+        few = few or res.fallback
+        out[f"price_{h}h_80"] = res.price
+        out[f"prob_{h}h"] = res.prob
+        out[f"eta_{h}h"] = res.eta
+        out[f"net_{h}h"] = res.net
+        for q, v in zip(("p10", "p50", "p90"), model.demand_quantiles(h)):
+            out[f"demand_{h}h_{q}"] = v
+    out["engine"] = "few windows" if few else "ok"
+    out["inflow_below_p50_per_h"] = model.inflow_below(0)
+    return out
+
+
+def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
+              faction_k: dict, note=None) -> None:
+    """Adds the v2 fields to the KPI dicts of one market (in place): scope is
+    its key (markets.py), houses its houses, market their pooled data and
+    faction_k the region's statistics it is shrunk toward. note(text) is
+    told what is being done (for the progress shown and the log)."""
+    from . import markets
+    houses = tuple(houses)
+    started = time.monotonic()
+    stage_t = [started]
+
+    def stage(text: str) -> None:
+        now = time.monotonic()
+        log.info("Market %s: %s (%.1f s since the last step)", scope, text, now - stage_t[0])
+        stage_t[0] = now
+        if note:
+            note(text)
+
+    stage("reading the in-game sellers")
+    t_end = market.t_end
+    now_hour = t_end // 3600
+    window_start = t_end - 14 * 86400
+    house_rate, per_item = miss_rates(conn, region, houses, window_start)
+    calib = calibration(conn, region, scope)
+    targets = targets_of(calib)
+    hit8 = calib.get(8, (None, 0, None, 0))
+    for key, k in house_k.items():
+        acc = market.items[key]
+        shrink_kpis(k, faction_k.get(key), acc.ended)
+        k["history_hours"] = market.history_hours
+        k["calib_hit_80"], k["calib_cases"] = hit8[0], hit8[1]
+        units, gap = sm.Book.of(acc.book).wall()
+        k["wall_units"], k["gap_next_pct"] = units, gap
+        miss = item_miss_rate(house_rate, per_item.get(key))
+        k["miss_rate"] = miss
+        if miss is not None and k.get("velocity_per_hour") is not None:
+            k["velocity_per_hour"] *= 1 - miss
+            if k["velocity_per_hour"] and k.get("listed_units") is not None:
+                k["days_of_supply"] = k["listed_units"] / (k["velocity_per_hour"] * 24)
+    active = [key for key, k in house_k.items()
+              if k.get("p50") and (k.get("sold_units") or 0) >= MIN_ENGINE_UNITS]
+    for key, k in house_k.items():
+        if key not in active:
+            k["engine"] = "no sales" if not k.get("sold_units") else "few sales"
+    seller_stats = sellers(conn, latest_addon_scan(conn, region, houses))
+    for key, (n_sellers, top3, hhi, matched) in seller_stats.items():
+        if key in house_k:
+            k = house_k[key]
+            k["active_sellers"], k["top3_share"], k["hhi"] = n_sellers, top3, hhi
+            k["matched_share"] = matched
+    if not active:
+        return
+    stage(f"reading the sales history of {len(active):,} items")
+    _active_table(conn, active)
+    covered = covered_hours(conn, region, houses, (now_hour - (sm.ENGINE_DAYS + 1) * 24) * 3600)
+    demand, posts = load_series(conn, region, houses, now_hour)
+    stage("reading the posted stacks")
+    stacks = stack_sizes(conn, region, houses, t_end - 14 * 86400)
+    stage("reading the daily prices")
+    days = daily_prices(conn, region, houses, t_end // 86400 - 91)
+    stage("reading how often prices are undercut")
+    undercuts = undercut_minutes(conn, region, houses, t_end - 7 * 86400)
+    deposits = my_deposits(conn, region, houses)
+    cut = sm.cut_of(markets.faction_of(scope))
+    first_hour = min(covered) if covered else None
+    models = {}
+    stage(f"sell-time model, 0 of {len(active):,} items")
+    last_note = time.monotonic()
+    for n, key in enumerate(active, 1):
+        if note and time.monotonic() - last_note >= 2:
+            last_note = time.monotonic()
+            note(f"sell-time model, {n:,} of {len(active):,} items")
+        k = house_k[key]
+        acc = market.items[key]
+        series = sm.Series(_scaled(demand.get(key, {}), k.get("miss_rate")),
+                           posts.get(key, {}), covered, now_hour, first_hour)
+        model = sm.Model(series, sm.Book.of(acc.book), k["p50"])
+        models[key] = model
+        pct = percentiles_of(acc)
+        pct.update({c: k.get(c) for c in ("p25", "p50", "p75", "p90")})
+        k.update(engine_fields(model, k, pct, stacks.get(key) or 1, cut, targets,
+                               deposits.get(key) or 0.0))
+        k["undercut_minutes"] = undercuts.get(key)
+        k.update(trend_fields(days.get(key, {}), t_end // 86400))
+    conn.execute("DROP TABLE IF EXISTS temp.kpi_active")
+    stage("checking past prices against what really sold")
+    calibrate(conn, region, scope, houses, models, t_end)
+    log.info("Market %s: sell-time model for %d items in %.1f s", scope, len(active),
+             time.monotonic() - started)
+
+
+def _scaled(demand: dict, miss: float | None) -> dict:
+    if not miss:
+        return demand
+    return {h: u * (1 - miss) for h, u in demand.items()}
+
+
+def trend_fields(days: dict, last_day: int) -> dict:
+    centre = {d: v[2] for d, v in days.items() if v[2]}
+    recent = {d: v for d, v in days.items() if d > last_day - 14}
+    return {
+        "trend_7d": sm.trend_per_week(centre, last_day, 7),
+        "trend_30d": sm.trend_per_week(centre, last_day, 30),
+        "trend_90d": sm.trend_per_week(centre, last_day, 90),
+        "regime_change": sm.regime_change(centre, last_day),
+        "volatility_day": sm.volatility_day(recent),
+    }
+
+
+# ---------------------------------------------------------------- calibration (12.3)
+def calibrate(conn, region: str, scope: str, houses, models: dict, t_end: int,
+              cases: int = CALIBRATION_CASES, seed: int | None = None) -> None:
+    """Replays the model on auctions posted in the last ENGINE_DAYS days in
+    the houses of a market: the chance it would have given when each was
+    posted (only data from before that moment), against whether it sold in
+    time. Once a day per market."""
+    houses = tuple(houses)
+    last = conn.execute("SELECT MAX(computed_at) FROM kpi_calibration WHERE region=? AND"
+                        " scope=?", (region, scope)).fetchone()[0]
+    if last and t_end - last < CALIBRATION_HOURS * 3600:
+        return
+    keys = list(models)
+    if not keys:
+        return
+    first = t_end - (sm.ENGINE_DAYS - 7) * 86400   # a week of history before each case
+    rng = random.Random(seed if seed is not None else t_end)
+    _active_table(conn, keys)
+    rows = conn.execute(
+        "SELECT x.item_id, COALESCE(x.suffix, ''), x.first_seen, x.last_seen, x.ended_at,"
+        " x.outcome, COALESCE(x.cancel_signal, ''), x.unit_price, x.start_quantity,"
+        " x.sold_quantity FROM auctions x JOIN temp.kpi_active a ON a.item_id = x.item_id"
+        f" AND a.suffix = COALESCE(x.suffix, '') WHERE x.region=? AND x.house_id {_in(houses)}"
+        " AND x.last_seen >= ? AND x.first_seen >= ? AND x.unit_price IS NOT NULL",
+        (region, *houses, first, first)).fetchall()
+    conn.execute("DROP TABLE IF EXISTS temp.kpi_active")
+    if len(rows) > cases:
+        rows = rng.sample(rows, cases)
+    stats = {h: [0, 0, 0, 0.0] for h in sm.HORIZONS}  # cases, cases_80, hits_80, brier sum
+    for item, sfx, first_seen, last_seen, ended, outcome, signal, price, qty, sold in rows:
+        model = models[(item, sfx)]
+        hour = first_seen // 3600
+        series = sm.Series(model.series.demand, model.series.posts, model.series.covered, hour,
+                           model.series.first_hour)
+        ahead = conn.execute(
+            "SELECT COALESCE(SUM(quantity), 0) FROM auctions WHERE region=? AND house_id"
+            f" {_in(houses)} AND item_id=? AND COALESCE(suffix, '')=? AND first_seen < ?"
+            " AND last_seen >= ? AND unit_price <= ?",
+            (region, *houses, item, sfx, first_seen, first_seen, price)).fetchone()[0]
+        past = sm.Model(series, sm.Book([price - 1], [0, ahead]) if ahead else sm.Book([], [0]),
+                        model.p50)
+        for h in sm.HORIZONS:
+            sold_in_time = (outcome == "sold" and signal == "" and ended is not None
+                            and ended - first_seen <= h * 3600 and sold >= qty)
+            resolved = sold_in_time or ended is not None or last_seen - first_seen >= h * 3600
+            if not resolved or outcome == "unknown":
+                continue
+            p = past.prob(price, qty, h)
+            y = 1.0 if sold_in_time else 0.0
+            st = stats[h]
+            st[0] += 1
+            st[3] += (p - y) ** 2
+            if 0.70 <= p < 0.90:
+                st[1] += 1
+                st[2] += y
+    with conn:
+        for h, (n, n80, hits, brier) in stats.items():
+            conn.execute("INSERT OR REPLACE INTO kpi_calibration VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         (region, scope, h, t_end, n, n80, hits / n80 if n80 else None,
+                          brier / n if n else None))
+
+
+# ---------------------------------------------------------------- item sheet (12.7)
+CURVE_POINTS = 12
+
+
+def _dict(cur) -> dict | None:
+    row = cur.fetchone()
+    return dict(zip([d[0] for d in cur.description], row)) if row else None
+
+
+def my_characters(conn) -> set[str]:
+    names: set[str] = set()
+    for sql in ("SELECT DISTINCT character FROM addon_scans",
+                "SELECT DISTINCT character FROM my_auction_results"):
+        try:
+            names |= {c for (c,) in conn.execute(sql) if c}
+        except sqlite3.OperationalError:
+            pass
+    return names
+
+
+def _is_mine(seller: str | None, mine: set[str]) -> bool:
+    if not seller:
+        return False
+    # the game names your own auctions 'Name Realm' or 'Name-Realm'
+    return seller in mine or re.split(r"[-\s]", seller, maxsplit=1)[0] in mine
+
+
+@dataclass
+class ItemAnalysis:
+    market: str                                     # market key (markets.py)
+    market_name: str = ""                           # "PvE Horde"
+    faction: str = ""
+    house_ids: tuple = ()                           # the houses added up
+    k: dict = field(default_factory=dict)          # item_kpis row of the market
+    model: sm.Model | None = None
+    pct: dict = field(default_factory=dict)        # p10..p90 of genuine sales
+    stack: int = 1
+    cut: float = 0.05
+    deposit: float = 0.0
+    targets: dict = field(default_factory=dict)
+    verdict: str = ""
+    verdict_tone: str | None = None
+    reasons: list = field(default_factory=list)
+    horizons: list = field(default_factory=list)    # rows for the verdict table
+    prices: list = field(default_factory=list)      # (t, lowest price) per scan, 30 days
+    trend_line: list = field(default_factory=list)  # (t, rolling 7-day median)
+    sold: list = field(default_factory=list)        # (hour start, units bought)
+    markers: list = field(default_factory=list)     # (t, label)
+    curve: list = field(default_factory=list)       # rows price -> chance 2/8/24 h
+    book: list = field(default_factory=list)        # price levels with marks
+    mine_units: int = 0                             # my units in the book (left out)
+    patterns: sm.Patterns | None = None
+    markets: list = field(default_factory=list)     # same item in every market
+    calibration: dict = field(default_factory=dict)
+    results: list = field(default_factory=list)     # my mailbox results of the item
+    results_summary: dict = field(default_factory=dict)
+
+    def chance(self, price: int, qty: int, hours: int) -> float | None:
+        """Live: chance to sell qty units at price within hours (12.2)."""
+        if self.model is None or not price:
+            return None
+        return self.model.prob(price, qty, hours)
+
+
+def market_houses(conn, region: str, market: str) -> tuple:
+    """The houses of a market (markets.py)."""
+    from . import markets
+    return tuple(h for (h,) in conn.execute(
+        f"SELECT h.house_id FROM houses h WHERE h.region = ? AND {markets.MARKET_SQL} = ?"
+        " ORDER BY h.house_id", (region, market)))
+
+
+def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
+                  tz=None) -> ItemAnalysis:
+    """Everything the Item analysis shows for one item in one market: every
+    auction house of its server type and faction added up."""
+    from . import markets
+    sfx = suffix or ""
+    a = ItemAnalysis(market, markets.name(market), markets.faction_of(market))
+    houses = a.house_ids = market_houses(conn, region, market) or (-1,)
+    a.cut = sm.cut_of(a.faction)
+    try:
+        a.k = _dict(conn.execute("SELECT * FROM item_kpis WHERE region=? AND scope=? AND"
+                                 " item_id=? AND suffix=?",
+                                 (region, market, item_id, sfx))) or {}
+    except sqlite3.OperationalError:
+        a.k = {}
+    k = a.k
+    t_end = conn.execute(f"SELECT MAX(taken_at) FROM snapshots WHERE region=? AND house_id"
+                         f" {_in(houses)}", (region, *houses)).fetchone()[0] or 0
+    now_hour = t_end // 3600
+    keys = [(item_id, sfx)]
+
+    # the book now, my own auctions left out of the queue
+    mine = my_characters(conn)
+    book: dict = {}
+    own: dict = {}
+    for price, qty, seller in conn.execute(
+            "SELECT a.unit_price, a.quantity, s.seller FROM auctions a"
+            " INDEXED BY ix_auctions_open_item LEFT JOIN addon_sellers s"
+            " ON s.region = a.region AND s.house_id = a.house_id AND s.auction_id = a.auction_id"
+            f" WHERE a.region=? AND a.house_id {_in(houses)} AND a.item_id=?"
+            " AND COALESCE(a.suffix, '')=? AND a.ended_at IS NULL AND a.unit_price IS NOT NULL",
+            (region, *houses, item_id, sfx)):
+        book[price] = book.get(price, 0) + qty
+        if _is_mine(seller, mine):
+            own[price] = own.get(price, 0) + qty
+    a.mine_units = sum(own.values())
+    competition = {p: u - own.get(p, 0) for p, u in book.items() if u - own.get(p, 0) > 0}
+
+    calib = calibration(conn, region, market)
+    a.calibration = calib
+    a.targets = targets_of(calib)
+    p50 = k.get("p50")
+    if p50:
+        demand, posts = load_series(conn, region, houses, now_hour, keys)
+        covered = covered_hours(conn, region, houses, (now_hour - (sm.ENGINE_DAYS + 1) * 24)
+                                * 3600)
+        series = sm.Series(_scaled(demand.get(keys[0], {}), k.get("miss_rate")),
+                           posts.get(keys[0], {}), covered, now_hour)
+        a.model = sm.Model(series, sm.Book.of(competition), p50)
+        a.pct = {"p10": None, "p25": k.get("p25"), "p50": p50, "p75": k.get("p75"),
+                 "p90": k.get("p90")}
+        a.stack = k.get("stack_size") or stack_sizes(conn, region, houses,
+                                                     t_end - 14 * 86400, keys).get(keys[0], 1)
+        a.deposit = my_deposits(conn, region, houses).get(keys[0]) or 0.0
+        res = {}
+        for h in sm.HORIZONS:
+            res[h] = sm.sell_prices(a.model, a.stack, a.pct, k.get("floor_price"),
+                                    k.get("p90"), a.cut, a.targets[h], a.deposit,
+                                    horizons=(h,))[h]
+        for h, r in res.items():
+            a.horizons.append({"horizon": f"{h} h", "hours": h, "price": r.price,
+                               "prob": r.prob, "eta": r.eta * 3600 if r.eta else None,
+                               "net": r.net, "total": r.net * a.stack if r.net else None,
+                               "listing": f"{r.listing} h", "wait": r.wait,
+                               "note": (f"wait: needs {_money(r.below_floor)},"
+                                        " under the min price" if r.below_floor else
+                                        "wait: too many units ahead" if r.wait else ""),
+                               "grade": "C" if r.fallback else (k.get("grade") or "")})
+        _verdict(a, res)
+        lo = min(x for x in (k.get("p25"), k.get("min_price_now"), p50) if x)
+        hi = max(x for x in (k.get("p90"), p50) if x)
+        steps = [int(lo * (hi / lo) ** (i / (CURVE_POINTS - 1))) for i in range(CURVE_POINTS)] \
+            if hi > lo else [lo]
+        for price in sorted(set(steps)):
+            a.curve.append({"price": price, "ahead": a.model.book.ahead(price),
+                            **{f"p{h}": a.model.prob(price, a.stack, h) for h in sm.HORIZONS}})
+        cum = 0
+        for price in sorted(book)[:200]:
+            cum += book[price]
+            a.book.append({"unit_price": price, "quantity": book[price], "cumulative": cum,
+                           "mine": own.get(price, 0), "mark": ""})
+        # each recommended price goes on the first level it undercuts
+        for h, r in res.items():
+            if r.price is None:
+                continue
+            row = next((x for x in a.book if x["unit_price"] > r.price), None)
+            if row is not None:
+                text = f"{h} h price {_money(r.price)} just below"
+                row["mark"] = f"{row['mark']}, {text}" if row["mark"] else text
+    else:
+        a.verdict = "No sales seen in this auction house yet"
+        a.reasons.append("The prices for 2, 8 and 24 hours need genuine sales of the item in"
+                         f" the {a.market_name} auction house.")
+
+    # price history (the lowest price of the market each hour), trend line and events
+    since = t_end - 30 * 86400
+    table, extra = ("item_snapshots", "") if not sfx else ("variant_snapshots",
+                                                          " AND x.suffix = ?")
+    tail = (item_id,) if not sfx else (item_id, sfx)
+
+    def lowest(start: int) -> list:
+        return [(t, p) for t, p in conn.execute(
+            f"SELECT MAX(s.taken_at), MIN(x.min_price) FROM snapshots s JOIN {table} x"
+            f" ON x.snapshot_id = s.id WHERE s.region=? AND s.house_id {_in(houses)}"
+            f" AND s.taken_at >= ? AND x.item_id = ?{extra} AND x.min_price > 0"
+            " GROUP BY s.taken_at / 3600 ORDER BY 1", (region, *houses, start, *tail))]
+
+    a.prices = lowest(since)
+    if a.prices:
+        logs = [(t, math.log(p)) for t, p in a.prices]
+        trail = []
+        times = [t for t, _ in logs]
+        from bisect import bisect_left
+        for i, (t, _y) in enumerate(logs):
+            lo = bisect_left(times, t - 7 * 86400)
+            trail.append((t, math.exp(sm.median([y for _, y in logs[lo:i + 1]]))))
+        a.trend_line = trail
+    long_prices = lowest(t_end - 90 * 86400)
+    demand_hours: dict = {}
+    for day, hour, units in conn.execute(
+            f"SELECT day, hour, units FROM kpi_hours WHERE region=? AND house_id {_in(houses)}"
+            " AND item_id=? AND suffix=? AND day >= ?",
+            (region, *houses, item_id, sfx, t_end // 86400 - sm.ENGINE_DAYS)):
+        demand_hours[day * 24 + hour] = demand_hours.get(day * 24 + hour, 0) + units
+    a.sold = sorted((h * 3600, u) for h, u in demand_hours.items() if h * 3600 >= since)
+    a.patterns = sm.patterns(long_prices, demand_hours, tz)
+    if a.prices:
+        start = a.prices[0][0]
+        a.markers = [(t, "Weekly reset") for t in sm.weekly_resets(region, start, t_end)]
+        try:
+            from datetime import datetime
+            for day, label in conn.execute("SELECT day, label FROM events"):
+                try:
+                    t = int(datetime.strptime(day, "%Y-%m-%d").timestamp())
+                except ValueError:
+                    continue
+                if start <= t <= t_end:
+                    a.markers.append((t, label))
+        except sqlite3.OperationalError:
+            pass
+
+    # every market
+    try:
+        rows = [dict(zip(("market", "min_price_now", "p50", "velocity_per_hour",
+                          "price_8h_80", "price_24h_80", "grade", "trend_7d"), r))
+                for r in conn.execute(
+            "SELECT scope, min_price_now, p50, velocity_per_hour, price_8h_80, price_24h_80,"
+            " grade, trend_7d FROM item_kpis WHERE region=? AND item_id=? AND suffix=?",
+            (region, item_id, sfx))]
+    except sqlite3.OperationalError:
+        rows = []
+    a.markets = sorted((dict(r, name=markets.name(r["market"])) for r in rows
+                        if markets.is_market(r["market"])), key=lambda r: markets.order(r["market"]))
+
+    # my results
+    try:
+        a.results = [dict(zip(("received_at", "outcome", "character", "quantity", "unit_price",
+                               "gross", "cut", "deposit", "net", "house_id"), r))
+                     for r in conn.execute(
+            "SELECT received_at, outcome, character, quantity, unit_price, gross, cut, deposit,"
+            " net, house_id FROM my_auction_results WHERE region=? AND item_id=?"
+            " ORDER BY received_at DESC LIMIT 500", (region, item_id))]
+    except sqlite3.OperationalError:
+        a.results = []
+    sold = [r for r in a.results if r["outcome"] == "sold"]
+    a.results_summary = {
+        "sold": len(sold), "expired": sum(r["outcome"] == "expired" for r in a.results),
+        "cancelled": sum(r["outcome"] == "cancelled" for r in a.results),
+        "net": sum(r["net"] or 0 for r in sold),
+        "units": sum(r["quantity"] or 0 for r in sold),
+        "avg_price": (sum(r["gross"] or 0 for r in sold) / sum(r["quantity"] or 0 for r in sold)
+                      if sum(r["quantity"] or 0 for r in sold) else None),
+    }
+    return a
+
+
+def _money(copper) -> str:
+    from .fmt import format_money
+    return format_money(copper)
+
+
+def _verdict(a: ItemAnalysis, res: dict) -> None:
+    k = a.k
+    vs = k.get("price_vs_normal")
+    regime = k.get("regime_change") or 0
+    trend = k.get("trend_7d")
+    sellable = [h for h, r in res.items() if r.price]
+    if not sellable:
+        a.verdict, a.verdict_tone = "Wait", "red"
+        a.reasons.append("No price above the minimum reaches the chance in 24 hours: too many"
+                         " units are listed cheaper for the buyers expected.")
+        return
+    if vs is not None and vs <= -0.15 and (trend or 0) <= 0:
+        a.verdict, a.verdict_tone = "Wait: the price is low now", "red"
+        a.reasons.append(f"The lowest price is {abs(vs):.0%} under its usual level and not"
+                         " rising.")
+    elif regime < 0:
+        a.verdict, a.verdict_tone = "Sell now: the price has dropped and stayed down", None
+        a.reasons.append("The price jumped down and has not come back for at least a day:"
+                         " waiting for the old level may not pay.")
+    else:
+        a.verdict, a.verdict_tone = "Sell now", "green"
+    waiting = [h for h, r in res.items() if r.wait]
+    if waiting:
+        a.reasons.append("Within " + " and ".join(f"{h} h" for h in waiting) + " it only"
+                         " sells under the min price: better give it more time.")
+    best = max(sellable, key=lambda h: res[h].net or 0)
+    a.reasons.append(f"Best net gold per unit: within {best} h at"
+                     f" {_money(res[best].price)}.")
+    if regime > 0:
+        a.reasons.append("The price jumped up and stayed up for at least a day.")
+    if trend is not None and abs(trend) >= 0.05:
+        a.reasons.append(f"Trend of the last 7 days: {trend:+.0%} a week.")
+    if a.mine_units:
+        a.reasons.append(f"{a.mine_units:,} units listed by your characters are left out of"
+                         " the queue.")
