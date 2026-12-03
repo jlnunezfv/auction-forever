@@ -90,7 +90,19 @@ def test_a_running_report_is_written_before_the_task_ends(tmp_path, monkeypatch)
     with profiling.task("Long task"):
         _busy_work(0.5)
         (report,) = profiling.reports(tmp_path)
-        assert "still running when written" in report.read_text(encoding="utf-8")
+        assert "still running when written" in _read_while_rewritten(report)
+
+
+def _read_while_rewritten(path, tries: int = 50) -> str:
+    """Read a report the flusher thread keeps replacing (every 0.1 s here):
+    on Windows opening it while os.replace swaps it in fails with
+    PermissionError (a sharing violation), so try again a moment later."""
+    for _ in range(tries - 1):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            time.sleep(0.02)
+    return path.read_text(encoding="utf-8")
 
 
 def test_job_processes_write_their_own_reports(tmp_path):

@@ -398,10 +398,15 @@ def smoothed_velocity(k: dict, rates: dict, item: int, window_hours: float) -> f
 
 
 def hourly_lowest(conn, region: str, market: str, item_id: int, since: int) -> list:
-    """(hour, lowest price) of the market's houses together, oldest first."""
+    """(hour, lowest price) of the market's houses together, oldest first.
+
+    The index hint matters: without it SQLite took the primary key (region,
+    faction, hour) and read every item of the last days for each item
+    (about 200 ms per item instead of under 1 ms)."""
     try:
         return [(h // 3600, p) for h, p in conn.execute(
-            "SELECT hour, min_price FROM faction_item_hourly WHERE item_id=? AND region=?"
+            "SELECT hour, min_price FROM faction_item_hourly"
+            " INDEXED BY ix_faction_item_hourly_item WHERE item_id=? AND region=?"
             " AND faction=? AND hour >= ? AND min_price > 0 ORDER BY hour",
             (item_id, region, market, since))]
     except sqlite3.OperationalError:
@@ -484,8 +489,9 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
                 k["days_of_supply"] = k["listed_units"] / (k["velocity_per_hour"] * 24)
     active = [key for key, k in house_k.items()
               if k.get("p50") and (k.get("sold_units") or 0) >= MIN_ENGINE_UNITS]
+    active_set = set(active)  # a list lookup per item was quadratic (over a minute)
     for key, k in house_k.items():
-        if key not in active:
+        if key not in active_set:
             k["engine"] = "no sales" if not k.get("sold_units") else "few sales"
     seller_stats = sellers(conn, latest_addon_scan(conn, region, houses))
     top1: dict = {}

@@ -195,6 +195,20 @@ def test_old_auctions_are_checked_later(tmp_path):
     db.close()
 
 
+def test_old_auctions_check_runs_once(tmp_path):
+    """After one complete pass the check no longer reads the auctions table
+    (downloads check each auction when it ends); the full re-check still runs."""
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", ALLIANCE, [com(1, 3, 500), com(2, 5, 100)], T0)
+    db.record("eu", ALLIANCE, [com(3, 3, 450), com(2, 5, 100)], T0 + timedelta(hours=1))
+    assert kpis.reclassify_auctions(db.conn) == 0  # checked at download time
+    db.conn.execute("UPDATE auctions SET cancel_signal=NULL, outcome_reason=NULL")
+    db.conn.commit()
+    assert kpis.reclassify_auctions(db.conn) == 0  # skipped: the pass was done
+    assert kpis.reclassify_auctions(db.conn, everything=True) == 1
+    db.close()
+
+
 def test_stats_in_exports(tmp_path):
     entry = {"max": 100, "floor": 90, "p8": 0.8312, "p24": 0.99, "grade": "B", "vel": 10.456,
              "dos": 0.1234, "below": 0, "min": 95, "vsn": -0.05}
