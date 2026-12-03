@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -28,6 +30,14 @@ class Page(QWidget):
         self.layout_.setContentsMargins(20, 16, 20, 12)
         self.layout_.setSpacing(10)
         head = QHBoxLayout()
+        # The data status light (freshness.py): red, orange or green, with
+        # what is going on in its tooltip. The window keeps it up to date.
+        self.light = QLabel("", objectName="DataLight")
+        self.light.setFixedSize(14, 14)
+        self.light.setCursor(Qt.WhatsThisCursor)
+        self.light_color = ""
+        head.addWidget(self.light, 0, Qt.AlignVCenter)
+        head.addSpacing(6)
         self.title_label = QLabel(self.title, objectName="PageTitle")
         head.addWidget(self.title_label)
         self.head_right = QHBoxLayout()
@@ -53,6 +63,8 @@ class Page(QWidget):
         tokens = self.__dict__.setdefault("_load_tokens", {})
         tokens[channel] = token = tokens.get(channel, 0) + 1
         pending = self.__dict__.setdefault("_load_pending", set())
+        if not pending:
+            self._load_since = time.time()
         pending.add(channel)
         self.loading.setText(f"Loading{' ' + what if what else ''}...")
         self.loading.show()
@@ -74,6 +86,25 @@ class Page(QWidget):
 
         self.shared.background(lambda: load(params), done, f"Loading {self.title}", failed,
                                pool=True)
+
+    def loading_since(self) -> float | None:
+        """When the page started reading its data, while it reads (else None)."""
+        if self.__dict__.get("_load_pending"):
+            return self.__dict__.get("_load_since")
+        return None
+
+    def set_light(self, color: str, tooltip: str) -> None:
+        """Paint the data status light (colours of the theme)."""
+        from .theme import colors
+
+        c = colors()
+        if (color, c.get(color)) != self.light_color:  # a new colour or theme
+            self.light_color = (color, c.get(color))
+            self.light.setStyleSheet(
+                f"background: {c.get(color, c['muted'])}; border-radius: 7px;"
+                f" border: 1px solid {c['border']};")
+        if tooltip != self.light.toolTip():
+            self.light.setToolTip(tooltip)
 
     def refresh(self) -> None:
         """Read the data again and show it."""

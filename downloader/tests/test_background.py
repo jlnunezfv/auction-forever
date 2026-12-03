@@ -347,3 +347,27 @@ def test_download_holds_no_write_lock_while_downloading(tmp_path):
     downloader.close()
     assert len(free) >= 6
     assert not list(tmp_path.rglob("*.tmp"))  # temporary raw files cleaned up
+
+
+def test_runner_tells_when_it_is_queued():
+    import threading
+
+    from auction_forever.background import Runner, WorkGate
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def work(_cancel):
+        started.set()
+        release.wait(5)
+
+    runner = Runner("stats", WorkGate(), work)
+    assert not runner.pending()
+    runner.start()
+    runner.request()
+    assert started.wait(5)
+    assert runner.is_running() and not runner.pending()
+    runner.request()  # a download saved meanwhile: one more run
+    assert runner.pending()
+    release.set()
+    runner.stop()

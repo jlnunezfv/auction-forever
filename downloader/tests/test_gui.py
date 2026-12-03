@@ -619,3 +619,33 @@ def test_crafting_page(window, tmp_path):
     settle(window)
     assert [r["crafts"] for r in page.plan.rows()] == [3]
     assert page.plan_mats.rows()[0]["total"] == 6
+
+
+def test_every_page_has_a_data_status_light(window):
+    import time
+
+    from auction_forever.freshness import JobState
+
+    settle(window)
+    for key, _title in SIDEBAR:
+        window.go(key)
+        settle(window)
+        end = time.time() + 10
+        while window.shared.tasks and time.time() < end:  # My auctions analyses itself
+            QApplication.processEvents()
+            time.sleep(0.01)
+        window.update_light()
+        page = window.current_page()
+        assert page.light_color and page.light_color[0] == "green", key
+        assert page.light.toolTip().startswith("Green")
+    state = {"stats": JobState(running=True, writing=True, step="publishing the new statistics",
+                               since=time.time() - 5)}
+    window.shared.actions["work_state"] = lambda: state
+    window.go("market")
+    assert window.current_page().light_color[0] == "red"
+    assert "publishing the new statistics" in window.current_page().light.toolTip()
+    window.go("downloads")  # does not read the statistics
+    assert window.current_page().light_color[0] == "green"
+    state["stats"] = JobState(pending=True)
+    window.go("opportunities")
+    assert window.current_page().light_color[0] == "orange"

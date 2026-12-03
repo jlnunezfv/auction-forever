@@ -378,6 +378,30 @@ without stopping the other jobs; {v("backup_keep")} are kept. Check every backup
 {v("backup_check")}. A change you make in the window (watchlist, buy list, events) waits at
 most {v("window_write_seconds")} seconds when a job is writing; then it is saved in the
 background as soon as the database is free.</p>
+<p><b>Data status light.</b> Every screen has a coloured dot next to its title; hover it to
+see what is going on. Each screen reads the data made by some of the three jobs: Today, the
+item sheet and My auctions by all three; Market and Watchlist by the statistics and the
+download; Opportunities by the statistics; Portfolio and Crafting by the statistics and the
+addon import; the Auction browser and In-game scans by the download and the addon import;
+Download status by the download. A saved download starts the statistics and the addon
+import again, so it comes "before" them.</p>
+<ul>
+<li><b>Red</b>: the data of the screen is being recalculated now: a job it reads from is
+running (the download only while it saves; before that it only fetches), a maintenance task
+(Clear, Delete downloads, Unify, Move data, Preparing the database) is changing the
+database, or the screen itself is reading or analysing its data.</li>
+<li><b>Orange</b>: what is shown is right for the data processed so far, but newer data is
+waiting: a job it reads from is queued (it runs again right after the run going on, or
+after the pause between statistics runs), a download is fetching, a job that comes before
+one it reads from is running or queued, or the last run of one of its jobs failed and waits
+to run again. The screen is updated afterwards.</li>
+<li><b>Green</b>: nothing it depends on is running or waiting; the tooltip gives the time of
+the newest scan and when each job last finished. Settings, Maintenance, Log and this page
+show no background data and stay green.</li>
+</ul>
+<p>The light is checked every {v("light_refresh_seconds")} seconds; work shorter than
+{v("light_delay_seconds")} seconds is not counted (most addon checks find nothing new and
+end at once).</p>
 """),
     ]
 

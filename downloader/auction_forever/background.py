@@ -332,6 +332,7 @@ class Runner:
         self._stop = threading.Event()
         self._cancel = threading.Event()
         self._running = threading.Event()
+        self._queued = threading.Event()  # woken, waiting for the pause or the gate
         self._last_start = 0.0
         self._thread = threading.Thread(target=self._loop, name=f"runner-{name}", daemon=True)
 
@@ -355,11 +356,17 @@ class Runner:
     def is_running(self) -> bool:
         return self._running.is_set()
 
+    def pending(self) -> bool:
+        """Asked to run (again) and not started yet: the data it makes is
+        about to change (the data status light, freshness.py)."""
+        return self._wake.is_set() or self._queued.is_set()
+
     def run_once(self) -> None:
         """One run now, in the calling thread (also used by tests)."""
         with self.gate.shared(self.name):
             self._cancel.clear()
             self._running.set()
+            self._queued.clear()
             self._last_start = time.monotonic()
             try:
                 self.on_start()
@@ -380,9 +387,10 @@ class Runner:
         while not self._stop.is_set():
             every = self.interval()
             self._wake.wait(timeout=every if every else None)
-            self._wake.clear()
             if self._stop.is_set():
                 break
+            self._queued.set()
+            self._wake.clear()
             gap = self.min_gap() - (time.monotonic() - self._last_start)
             if self._last_start and gap > 0 and self._stop.wait(gap):
                 break

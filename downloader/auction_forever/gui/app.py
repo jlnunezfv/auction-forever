@@ -12,7 +12,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from .. import addonjob, background, backup, dbfiles, fmt, statsjob
+from .. import addonjob, background, backup, dbfiles, fmt, freshness, statsjob
 from .. import settings as settings_paths
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
@@ -69,6 +69,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     addon_job = JobProcess("addon import", f"{addonjob.__name__}:run", perf_dir)
     backup_job = JobProcess("backup", f"{backup.__name__}:run", perf_dir)
     runners: dict[str, Runner] = {}
+    work_state = freshness.WorkState()  # for the data status light of every page
 
     def stats_wanted() -> None:  # a download was saved (called in the scheduler's thread)
         if "stats" in runners:
@@ -227,9 +228,11 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
     def stats_start() -> None:
         stats_state["report"] = shared.thread_task("Statistics", "starting")
+        work_state.started("stats")
 
     def stats_progress(text, done=None, total=None) -> None:
         report = stats_state["report"]
+        work_state.step("stats", text)
         if report is not None:
             report(text, done, total)
 
@@ -241,6 +244,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         report = stats_state["report"]
         if report is not None:
             report.end()
+        work_state.done("stats", error)
         shared.post(lambda: stats_finished(result, error))
 
     def stats_finished(result, error: str) -> None:
@@ -296,10 +300,12 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         watch["busy"] = True
         watch["step"] = "looking for a new addon file"
         addon_state["report"] = shared.thread_task("In-game scans", watch["step"])
+        work_state.started("addon", watch["step"])
         shared.post(lambda: window is not None and window.ingame_busy_changed())
 
     def addon_progress(text, done=None, total=None) -> None:
         watch["step"] = text
+        work_state.step("addon", text)
         report = addon_state["report"]
         if report is not None:
             report(text, done, total)
@@ -321,6 +327,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         report = addon_state["report"]
         if report is not None:
             report.end()
+        work_state.done("addon", error)
         shared.post(lambda: addon_finished(result, error))
 
     def addon_finished(result, error: str) -> None:
@@ -526,7 +533,17 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         window.raise_()
         window.activateWindow()
 
+    def jobs_now() -> dict:
+        """What each background job is doing, for the data status light."""
+        jobs = {"download": freshness.download_state(scheduler.progress_snapshot())}
+        for name in ("stats", "addon"):
+            state = work_state.get(name)
+            state.pending = runners[name].pending() if name in runners else False
+            jobs[name] = state
+        return jobs
+
     shared.actions.update({
+        "work_state": jobs_now,
         "download": scheduler.run_now,
         "progress": scheduler.progress_snapshot,
         "interval": lambda: state["cfg"].interval_minutes,
