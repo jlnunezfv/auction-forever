@@ -195,7 +195,7 @@ _KEPT = threading.local()
 class _KeptConnection(sqlite3.Connection):
     """close() keeps it open for the next query of the same thread."""
 
-    stats_attached = False  # stats.db attached (dbfiles.py)
+    parts_attached: tuple = ()  # stats.db / addon.db attached (dbfiles.py)
 
     def close(self):
         if self.in_transaction:
@@ -236,14 +236,14 @@ class DashboardData:
             conn.execute(f"PRAGMA cache_size=-{READ_CACHE_KB}")
             conn.execute("PRAGMA temp_store=MEMORY")
             kept[key] = conn
-        if not getattr(conn, "stats_attached", False):
-            # The computed data (stats.db, dbfiles.py); split at start-up,
-            # perhaps after this connection was opened.
+        if len(getattr(conn, "parts_attached", ())) < len(dbfiles.PARTS):
+            # The computed data (stats.db) and the in-game and your own data
+            # (addon.db), dbfiles.py; split at start-up, perhaps after this
+            # connection was opened.
             try:
-                conn.stats_attached = dbfiles.is_split(conn) and dbfiles.attach(
-                    conn, self.db_path, readonly=True)
+                conn.parts_attached = dbfiles.attach_all(conn, self.db_path, readonly=True)
             except sqlite3.Error:
-                conn.stats_attached = False
+                conn.parts_attached = ()
         conn.row_factory = None
         return conn
 

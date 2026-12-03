@@ -247,8 +247,8 @@ def test_mailbox_results_are_imported_once(tmp_path):
     source.write_bytes(text.encode("utf-8"))
     result = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 60)
     assert result.new_mails == 2 and "2 new mailbox result" in result.text()
-    import sqlite3
-    conn = sqlite3.connect(db_path)
+    from auction_forever import dbfiles
+    conn = dbfiles.connect(db_path)
     rows = conn.execute("SELECT outcome, item_id, quantity, unit_price, gross, cut, deposit,"
                         " net, house_id FROM my_auction_results ORDER BY mail_key").fetchall()
     assert rows[0] == ("sold", 2589, 5, 500, 2500, 125, 25, 2375, HOUSE.id)

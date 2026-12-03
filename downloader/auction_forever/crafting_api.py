@@ -162,8 +162,8 @@ def fetch(client: BattleNetClient, conn: sqlite3.Connection, region: str,
         res.recipes += 1
         res.new += rid not in known
     if rows:
-        from .history import write_tx
-        with write_tx(conn):
+        from .history import addon_tx
+        with addon_tx(conn):  # addon.db only
             conn.executemany("INSERT OR REPLACE INTO recipes VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
             ids = [r[0] for r in rows]
             for start in range(0, len(ids), 500):

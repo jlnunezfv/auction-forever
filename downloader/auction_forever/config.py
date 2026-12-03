@@ -85,6 +85,12 @@ class Config:
     # In-game scans (Auction Forever Scanner) are kept whole this many days;
     # after that only the auctions with a seller (yours) stay. 0 keeps everything.
     keep_ingame_days: int = 7
+    # Scans older than this keep only the first scan of each house and day
+    # (with its per-item summaries); the market sums stay. 0 keeps every scan.
+    keep_scan_days: int = 30
+    # Market sums per hour (faction_item_hourly) older than this become one
+    # row per day (the average of its hours). 0 keeps every hour.
+    keep_hourly_days: int = 90
     # Optional: full path of a .lua file to also write the price table to,
     # e.g. ...\World of Warcraft\_forever_\Interface\AddOns\AuctionForeverData\Data.lua
     addon_export_path: str = ""
@@ -165,6 +171,10 @@ HELP = {
                          " (price and sales summaries are kept); 0 = keep all",
     "keep_ingame_days": "Keep in-game scans whole this many days, then only your own auctions"
                         " in them; 0 = keep all",
+    "keep_scan_days": "Keep every scan's per-item summary this many days, then only the first"
+                      " scan of each house and day (market sums are kept); 0 = keep all",
+    "keep_hourly_days": "Keep the market sums per hour this many days, then one row per day"
+                        " (the average of its hours); 0 = keep all",
     "wowhead_seconds": f"Seconds between requests to Wowhead for item names (Get all Wowhead"
                        f" names); at least {WOWHEAD_MIN_SECONDS}",
     "wow_addons_path": "AddOns folder of WoW: Forever (...\\World of Warcraft\\_forever_\\"

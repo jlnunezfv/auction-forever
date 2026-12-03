@@ -29,7 +29,7 @@ from pathlib import Path
 from . import background, compact, dbfiles, markets, migrations
 from .dbtx import (OWN_RESULTS_KEY, STATS_PENDING_KEY, begin_write,  # noqa: F401 (re-exported)
                    consume_stats_pending, mark_own_results, mark_stats_pending,
-                   own_results_new, stats_pending, stats_tx, write_tx)
+                   addon_tx, own_results_new, stats_pending, stats_tx, write_tx)
 from .schema import AUCTIONS_ENDED_INDEX, SCHEMA  # the tables (schema.py)
 from .suffixes import bonus_ids, modifiers_text, suffix_of
 
@@ -232,8 +232,9 @@ def prepare_scan(auctions: list) -> PreparedScan:
 
 class HistoryDB:
     def __init__(self, path: Path, split_new: bool = True):
-        """split_new: a new database is made as two files (dbfiles.py); False
-        makes it in the old one-file layout (tests of the migration)."""
+        """split_new: a new database is made as three files (dbfiles.py);
+        False makes it in the old one-file layout (tests of the migration),
+        "stats" with stats.db only (the layout before addon.db)."""
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         new = not path.exists() or path.stat().st_size == 0
@@ -252,19 +253,27 @@ class HistoryDB:
         self.conn.execute(f"PRAGMA journal_size_limit={dbfiles.WAL_LIMIT}")
         self.conn.execute("PRAGMA cache_size=-131072")  # 128 MB: big downloads and statistics
         self.conn.execute("PRAGMA temp_store=MEMORY")
-        # Computed data in stats.db (dbfiles.py): new databases, and old ones
-        # once split at start-up. An old one-file database keeps working as
-        # it is until then.
-        self.split = (new and split_new) or dbfiles.is_split(self.conn)
+        # Computed data in stats.db, in-game and your own data in addon.db
+        # (dbfiles.py): new databases, and old ones once split at start-up.
+        # An old database keeps working as it is until then.
+        if new and split_new:
+            parts = ("stats",) if split_new == "stats" else tuple(dbfiles.PARTS)
+        else:
+            parts = dbfiles.split_parts(self.conn)
+        self.parts = parts
+        self.split = "stats" in parts
+        for part in parts:
+            dbfiles.attach(self.conn, path, part=part)
         if self.split:
-            dbfiles.attach(self.conn, path)
             self.conn.execute("PRAGMA stats.cache_size=-65536")  # 64 MB
         # An auctions table of before the redesign (compact.py) gets no new
         # index here: compact.upgrade() rebuilds it at start-up.
         self.old_auctions = compact.old_layout(self.conn)
         self._schema(self._main_schema)
         if new and split_new:
-            self.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (dbfiles.SPLIT_KEY,))
+            for part in parts:
+                self.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')",
+                                  (dbfiles.PARTS[part].key,))
         from .kpis import ROLLUP_SCHEMA, migrate_rollups
         self._schema(ROLLUP_SCHEMA)
         migrate_rollups(self.conn)
@@ -278,8 +287,8 @@ class HistoryDB:
 
     def _schema(self, script: str) -> None:
         """Create the missing tables, indexes and views (computed tables in
-        stats.db when split)."""
-        self.conn.executescript(dbfiles.schema_script(script, self.split))
+        stats.db, in-game and your own data in addon.db, when split)."""
+        self.conn.executescript(dbfiles.schema_script(script, self.parts))
 
     def _migrate(self) -> None:
         """Add columns introduced after version 1 to an existing database."""
@@ -467,6 +476,10 @@ class HistoryDB:
     def _stats_tx(self):
         """_tx for work that writes only computed tables (stats_tx)."""
         return nullcontext() if getattr(self, "_in_run", False) else stats_tx(self.conn)
+
+    def _addon_tx(self):
+        """_tx for work that writes only addon.db's tables (addon_tx)."""
+        return nullcontext() if getattr(self, "_in_run", False) else addon_tx(self.conn)
 
     # -- statistics waiting to be computed (statsjob.py) ----------------------
     def mark_stats_pending(self, region: str, hours) -> None:
@@ -718,7 +731,9 @@ class HistoryDB:
         hours (unix time of their start) are rebuilt, else everything.
         Returns the number of (market, hour) rows written.
         """
-        where, args = ["1=1"], []
+        # Days already thinned (thin_scans, thin_market_hours) keep their sums.
+        floor = self.thinned_before()
+        where, args = ["s.taken_at >= ?"], [floor]
         if region:
             where.append("s.region = ?")
             args.append(region)
@@ -758,7 +773,7 @@ class HistoryDB:
             keys = "SELECT DISTINCT region, faction, hour FROM temp.unify_scans"
             for table in ("faction_item_hourly", "faction_hourly"):
                 if hours is None and region is None:
-                    c.execute(f"DELETE FROM {table}")
+                    c.execute(f"DELETE FROM {table} WHERE hour >= ?", (floor,))
                 else:
                     c.execute(f"DELETE FROM {table} WHERE (region, faction, hour) IN ({keys})")
             c.execute(
@@ -797,8 +812,9 @@ class HistoryDB:
         if self.get_meta("markets_changed"):
             return True
         return bool(self.conn.execute(
-            "SELECT 1 FROM snapshots s WHERE NOT EXISTS (SELECT 1 FROM faction_hourly f"
-            " WHERE f.region = s.region AND f.hour = s.taken_at - s.taken_at % 3600) LIMIT 1"
+            "SELECT 1 FROM snapshots s WHERE s.taken_at >= ? AND NOT EXISTS (SELECT 1 FROM"
+            " faction_hourly f WHERE f.region = s.region"
+            " AND f.hour = s.taken_at - s.taken_at % 3600) LIMIT 1", (self.thinned_before(),)
         ).fetchone())
 
     def refresh_latest_totals(self, region: str | None = None) -> None:
@@ -1053,11 +1069,121 @@ class HistoryDB:
             return 0
         deleted = 0
         for scan_id in scans:  # one short transaction per scan (primary key range)
-            with self._tx():
+            with self._addon_tx():
                 deleted += self.conn.execute(
                     "DELETE FROM addon_auctions WHERE scan_id = ?"
                     " AND COALESCE(seller, '') = ''", (scan_id,)).rowcount
         return deleted
+
+
+    SCANS_THINNED_KEY = "scans_thinned_before"
+    HOURS_THINNED_KEY = "hours_thinned_before"
+
+    def thinned_before(self) -> int:
+        """Unix time before which the scans keep only the first of each house
+        and day (thin_scans) or the market sums one row per day
+        (thin_market_hours): 0 when nothing was thinned. Combining by market
+        never rebuilds those days (from the few scans left)."""
+        values = [self.get_meta(k) for k in (self.SCANS_THINNED_KEY, self.HOURS_THINNED_KEY)]
+        return max([int(v) for v in values if v and v.isdigit()] or [0])
+
+    def thin_scans(self, keep_days: int, now: datetime) -> int:
+        """Scans older than keep_days (whole UTC days): keep only the first
+        scan of each house and day, with its per-item summaries
+        (item_snapshots, variant_snapshots); the others are deleted. The
+        market sums made from them (faction_item_hourly, sales, statistics)
+        stay. One short transaction per house and day. Returns the scans
+        deleted."""
+        if keep_days <= 0:
+            return 0
+        cutoff = (int(now.timestamp()) // 86400 - keep_days) * 86400
+        since = self.thinned_before()
+        if cutoff <= since:
+            return 0
+        days: dict = {}
+        for sid, region, house_id, taken_at in self.conn.execute(
+                "SELECT id, region, house_id, taken_at FROM snapshots"
+                " WHERE taken_at >= ? AND taken_at < ? ORDER BY region, house_id, taken_at",
+                (since, cutoff)):
+            days.setdefault((region, house_id, taken_at // 86400), []).append(sid)
+        deleted = 0
+        for scans in days.values():
+            extra = scans[1:]  # the first scan of the day stays
+            if not extra:
+                continue
+            marks = ",".join("?" * len(extra))
+            with self._tx():
+                for table in ("item_snapshots", "variant_snapshots"):
+                    self.conn.execute(f"DELETE FROM {table} WHERE snapshot_id IN ({marks})",
+                                      extra)
+                deleted += self.conn.execute(f"DELETE FROM snapshots WHERE id IN ({marks})",
+                                             extra).rowcount
+        with self._tx():
+            self.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                              (self.SCANS_THINNED_KEY, str(cutoff)))
+        if deleted:
+            log.info("Kept one scan per house and day before %s: %d scans removed",
+                     datetime.fromtimestamp(cutoff, timezone.utc).date(), deleted)
+        return deleted
+
+    def thin_market_hours(self, keep_days: int, now: datetime) -> int:
+        """Market hours older than keep_days (whole UTC days): the hourly rows
+        of faction_item_hourly and faction_hourly of each day become one row
+        at the start of the day: the average of the hours (lowest price,
+        median, quantity, auctions, value), the most houses, and for
+        faction_hourly the sums of new and ended auctions. One short
+        transaction per day. Returns the days made daily."""
+        if keep_days <= 0:
+            return 0
+        cutoff = (int(now.timestamp()) // 86400 - keep_days) * 86400
+        value = self.get_meta(self.HOURS_THINNED_KEY)
+        since = int(value) if value and value.isdigit() else 0
+        if cutoff <= since:
+            return 0
+        # The markets (faction_hourly is small: one row per market and hour);
+        # every query below reads one market's hours by its primary key.
+        markets_days = sorted({(r, f, h - h % 86400) for r, f, h in self.conn.execute(
+            "SELECT region, faction, hour FROM faction_hourly WHERE hour >= ? AND hour < ?",
+            (since, cutoff))})
+        item_days = [(r, f, d) for r, f, d in markets_days if self.conn.execute(
+            "SELECT 1 FROM faction_item_hourly WHERE region = ? AND faction = ? AND hour > ?"
+            " AND hour < ? LIMIT 1", (r, f, d, d + 86400)).fetchone()]
+        hour_days = [(r, f, d) for r, f, d in markets_days if self.conn.execute(
+            "SELECT 1 FROM faction_hourly WHERE region = ? AND faction = ? AND hour > ?"
+            " AND hour < ? LIMIT 1", (r, f, d, d + 86400)).fetchone()]
+        c = self.conn
+        items_sql = (
+            "SELECT region, faction, ?, item_id, MAX(houses), CAST(AVG(min_price) AS INTEGER),"
+            " CAST(AVG(median_price) AS INTEGER), CAST(AVG(quantity) AS INTEGER),"
+            " CAST(AVG(auctions) AS INTEGER), CAST(AVG(total_value) AS INTEGER)"
+            " FROM faction_item_hourly WHERE region = ? AND faction = ? AND hour >= ?"
+            " AND hour < ? GROUP BY item_id")
+        hours_sql = (
+            "SELECT region, faction, ?, MAX(data_time), MAX(houses),"
+            " CAST(AVG(auctions) AS INTEGER), CAST(AVG(items) AS INTEGER),"
+            " CAST(AVG(total_value) AS INTEGER), SUM(new_auctions), SUM(ended_auctions),"
+            " MAX(download_seconds) FROM faction_hourly WHERE region = ? AND faction = ?"
+            " AND hour >= ? AND hour < ? GROUP BY region, faction")
+        days = set()
+        for table, sql, todo in (("faction_item_hourly", items_sql, item_days),
+                                 ("faction_hourly", hours_sql, hour_days)):
+            for region, faction, day in todo:
+                args = (region, faction, day, day + 86400)
+                with self._tx():
+                    rows = c.execute(sql, (day, *args)).fetchall()
+                    c.execute(f"DELETE FROM {table} WHERE region = ? AND faction = ?"
+                              " AND hour >= ? AND hour < ?", args)
+                    if rows:
+                        c.executemany(f"INSERT INTO {table} VALUES"
+                                      f" ({','.join('?' * len(rows[0]))})", rows)
+                days.add(day)
+        with self._tx():
+            c.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                      (self.HOURS_THINNED_KEY, str(cutoff)))
+        if days:
+            log.info("Market hours before %s kept as one row per day: %d day(s)",
+                     datetime.fromtimestamp(cutoff, timezone.utc).date(), len(days))
+        return len(days)
 
 
 # -- Database management (Maintenance page) -------------------------------------------------
@@ -1154,12 +1280,10 @@ def clear_history_file(path: Path, progress=None) -> None:
         return
     conn = sqlite3.connect(path, timeout=60)
     try:
-        split = dbfiles.stats_path(path).exists()
-        if split:
-            dbfiles.attach(conn, path)
+        parts = dbfiles.attach_all(conn, path)
         existing = {r[0] for r in conn.execute("SELECT name FROM main.sqlite_master")}
-        if split:
-            existing |= {r[0] for r in conn.execute("SELECT name FROM stats.sqlite_master")}
+        for part in parts:
+            existing |= {r[0] for r in conn.execute(f"SELECT name FROM {part}.sqlite_master")}
         tables = [t for t in CLEARED_TABLES if t in existing]
         with conn:
             for i, table in enumerate(tables):
@@ -1167,7 +1291,7 @@ def clear_history_file(path: Path, progress=None) -> None:
                 conn.execute(f"DELETE FROM {table}")
         progress("giving the disk space back (can take a few minutes)", None, None)
         conn.execute("VACUUM main")  # give the disk space back
-        if split:
-            conn.execute("VACUUM stats")
+        for part in parts:
+            conn.execute(f"VACUUM {part}")
     finally:
         conn.close()

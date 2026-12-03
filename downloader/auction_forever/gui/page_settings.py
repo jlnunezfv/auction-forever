@@ -126,12 +126,25 @@ class SettingsPage(Page):
         self.fields["keep_ingame_days"].setToolTip(
             "After this many days only your own auctions of each in-game scan are kept"
             " (the others were matched with the API already).")
+        self.fields["keep_scan_days"] = QSpinBox(maximum=3650, suffix=" days")
+        self.fields["keep_scan_days"].setSpecialValueText("keep all")
+        self.fields["keep_scan_days"].setToolTip(
+            "After this many days only the first scan of each house and day is kept, with its"
+            " prices per item; the market sums and the statistics stay. Never fewer days than"
+            " the single auctions are kept + 2.")
+        self.fields["keep_hourly_days"] = QSpinBox(maximum=3650, suffix=" days")
+        self.fields["keep_hourly_days"].setSpecialValueText("keep all")
+        self.fields["keep_hourly_days"].setToolTip(
+            "After this many days the market prices per hour become one row per day (the"
+            " average of its hours). The charts of older days show one point per day.")
         form.addRow("Download every", self.fields["interval_minutes"])
         form.addRow("Houses at the same time", self.fields["parallel_downloads"])
         form.addRow("Delete raw downloads after", self.fields["keep_snapshots_days"])
         form.addRow("", self.fields["history_enabled"])
         form.addRow("Delete single ended auctions after", self.fields["keep_auction_days"])
         form.addRow("Keep whole in-game scans for", self.fields["keep_ingame_days"])
+        form.addRow("Keep every scan for", self.fields["keep_scan_days"])
+        form.addRow("Keep market prices per hour for", self.fields["keep_hourly_days"])
         left.addWidget(dl)
 
         files = QGroupBox("Files")
@@ -852,6 +865,8 @@ class SettingsPage(Page):
         f["history_enabled"].setChecked(bool(cfg.history_enabled))
         f["keep_auction_days"].setValue(int(cfg.keep_auction_days))
         f["keep_ingame_days"].setValue(int(cfg.keep_ingame_days))
+        f["keep_scan_days"].setValue(int(cfg.keep_scan_days))
+        f["keep_hourly_days"].setValue(int(cfg.keep_hourly_days))
         f["data_dir"].setText(cfg.data_dir)
         f["backup_dir"].setText(cfg.backup_dir)
         self._show_backup()
@@ -902,6 +917,8 @@ class SettingsPage(Page):
             history_enabled=f["history_enabled"].isChecked(),
             keep_auction_days=f["keep_auction_days"].value(),
             keep_ingame_days=f["keep_ingame_days"].value(),
+            keep_scan_days=f["keep_scan_days"].value(),
+            keep_hourly_days=f["keep_hourly_days"].value(),
             data_dir=cfg.data_dir,  # changed only by Move data...
             backup_dir=f["backup_dir"].text().strip(),
             addon_export_path=f["addon_export_path"].text().strip(),

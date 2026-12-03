@@ -259,7 +259,8 @@ class Session:
         w(f"Sampler:    every {SAMPLE_SECONDS} s, {self.samples:,} samples\n")
         data_dir = self.folder.parent
         sizes = []
-        for name in ("history.db", "history.db-wal", "stats.db", "stats.db-wal"):
+        for name in ("history.db", "history.db-wal", "stats.db", "stats.db-wal", "addon.db",
+                     "addon.db-wal"):
             try:
                 sizes.append(f"{name} {(data_dir / name).stat().st_size / 1e6:,.0f} MB")
             except OSError:
