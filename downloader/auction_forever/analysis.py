@@ -669,7 +669,7 @@ def calibrate(conn, region: str, scope: str, houses, models: dict, t_end: int,
         model = models[(item, sfx)]
         hour = first_seen // 3600
         series = sm.Series(model.series.demand, model.series.posts, model.series.covered, hour,
-                           model.series.first_hour)
+                           model.series.first_hour, model.series.memo)
         ahead = conn.execute(
             "SELECT COALESCE(SUM(quantity), 0) FROM auctions INDEXED BY ix_auctions_item"
             " WHERE region=? AND house_id"

@@ -178,74 +178,115 @@ class Series:
     covered: frozenset = frozenset()            # hours with a scan of the house
     now_hour: int = 0                           # hour of the latest scan
     first_hour: int | None = None               # first covered hour (min(covered) if None)
+    # windows already worked out, by length and start (see windows()); share
+    # it only between Series with the same demand, posts and covered
+    memo: dict = field(default_factory=dict, compare=False, repr=False)
+
+
+class _History:
+    """Running totals of one item's hours, shared by all its windows: units
+    bought and hours with a scan added up hour by hour (from `lo`), and the
+    posts in time order, added up per price step on first use. Any window is
+    then a difference of two totals instead of a sum over its hours."""
+    __slots__ = ("lo", "hi", "dem", "cov", "ev_hours", "ev_rbs", "ev_units", "_below")
+
+    def __init__(self, series: Series, lo: int, hi: int):
+        self.lo, self.hi = lo, hi
+        demand_get, covered = series.demand.get, series.covered
+        dem, cov = [0.0], [0]
+        d = c = 0
+        for h in range(lo, hi):
+            d += demand_get(h, 0.0)
+            if h in covered:
+                c += 1
+            dem.append(d)
+            cov.append(c)
+        self.dem, self.cov = dem, cov
+        events = sorted((h, rb, u) for h, p in series.posts.items() if lo <= h < hi
+                        for rb, u in p.items())
+        self.ev_hours = [h for h, _, _ in events]
+        self.ev_rbs = [rb for _, rb, _ in events]
+        self.ev_units = [u for _, _, u in events]
+        self._below: dict = {}
+
+    def below(self, rb: int) -> list[float]:
+        """cum[i] = units of the first i posts at a price step below `rb`."""
+        cum = self._below.get(rb)
+        if cum is None:
+            cum = [0.0]
+            t = 0.0
+            for b, u in zip(self.ev_rbs, self.ev_units):
+                if b < rb:
+                    t += u
+                cum.append(t)
+            self._below[rb] = cum
+        return cum
+
+
+def _history(series: Series, lo: int, hi: int) -> _History:
+    """The running totals of `series` covering the hours [lo, hi), kept in
+    series.memo (made again, wider, when a window falls outside them)."""
+    hist = series.memo.get("history")
+    if hist is None or lo < hist.lo or hi > hist.hi:
+        if hist is not None:  # a week more back: calibration asks older ones in turn
+            lo, hi = min(lo, hist.lo - 7 * 24), max(hi, hist.hi)
+        hist = series.memo["history"] = _History(series, lo, hi)
+    return hist
 
 
 class Window:
-    """One past window: its weight, the units bought and the units posted by
-    relative price step (sorted and added up on first use)."""
-    __slots__ = ("start", "weight", "demand", "posted", "scale", "_rbs", "_cum")
+    """One past window: its weight, the units bought and (on request) the
+    units posted below a relative price step (posts number i to j - 1 of
+    the item's history fall inside it)."""
+    __slots__ = ("start", "weight", "demand", "scale", "_hist", "_i", "_j")
 
-    def __init__(self, start: int, weight: float, demand: float, posted: dict, scale: float):
+    def __init__(self, start: int, end: int, weight: float, demand: float, scale: float,
+                 hist: _History):
         self.start, self.weight, self.demand = start, weight, demand
-        self.posted, self.scale = posted, scale
-        self._rbs = self._cum = None
+        self.scale, self._hist = scale, hist
+        self._i = bisect_left(hist.ev_hours, start)
+        self._j = bisect_left(hist.ev_hours, end, self._i)
 
     def posted_below(self, rb: int) -> float:
-        if self._rbs is None:
-            self._rbs = sorted(self.posted)
-            cum = [0.0]
-            for b in self._rbs:
-                cum.append(cum[-1] + self.posted[b] * self.scale)
-            self._cum = cum
-        return self._cum[bisect_left(self._rbs, rb)]
+        cum = self._hist.below(rb)
+        return max(0.0, cum[self._j] - cum[self._i]) * self.scale
 
 
 def windows(series: Series, hours: int, all_hours: bool = False) -> list[Window]:
     """Past windows of `hours` hours inside the last ENGINE_DAYS days that
     start within +-HOUR_SPREAD of the current hour of the day (every hour
-    with all_hours) and ended before the latest scan. Consecutive starts
-    slide: one hour added, one removed."""
+    with all_hours) and ended before the latest scan. Each window is the
+    difference of two running totals (_History), kept in series.memo and
+    shared by every model of the same item (the shifted ones of 13.2 and the
+    past ones of calibration)."""
     last_start = series.now_hour - hours  # the window [start, start + hours) is over
     first = series.now_hour - ENGINE_DAYS * 24
     first_cov = series.first_hour if series.first_hour is not None else (
         min(series.covered) if series.covered else first)
     first = max(first, first_cov)
-    demand, posts, covered = series.demand, series.posts, series.covered
-    out = []
-    prev = None
-    have = dem = 0.0
-    posted: dict = {}
-
-    def add(h: int, sign: int) -> None:
-        nonlocal have, dem
-        if h in covered:
-            have += sign
-        dem += sign * demand.get(h, 0.0)
-        for rb, units in posts.get(h, {}).items():
-            posted[rb] = posted.get(rb, 0.0) + sign * units
-
+    if first > last_start:
+        return []
     if all_hours:
         starts = range(first, last_start + 1)
     else:
         starts = sorted(series.now_hour - 24 * d + o for d in range(ENGINE_DAYS + 1)
                         for o in range(-HOUR_SPREAD, HOUR_SPREAD + 1)
                         if first <= series.now_hour - 24 * d + o <= last_start)
+    # one day more than needed: the models shifted up to 21 hours back
+    # (13.2) then use the same totals
+    hist = _history(series, max(first_cov, first - 24), series.now_hour)
+    dem, cov, lo = hist.dem, hist.cov, hist.lo
+    now = series.now_hour
+    need = MIN_COVERAGE * hours
+    out = []
     for start in starts:
-        if prev is not None and start == prev + 1:
-            add(start - 1, -1)
-            add(start + hours - 1, 1)
-        else:
-            have = dem = 0.0
-            posted = {}
-            for h in range(start, start + hours):
-                add(h, 1)
-        prev = start
-        if have < MIN_COVERAGE * hours:
+        i, j = start - lo, start + hours - lo
+        have = cov[j] - cov[i]
+        if have < need:
             continue
         scale = hours / have
-        weight = 0.5 ** ((series.now_hour - start) / HALF_LIFE_H)
-        out.append(Window(start, weight, max(0.0, dem) * scale,
-                          {rb: u for rb, u in posted.items() if u > 1e-9}, scale))
+        out.append(Window(start, start + hours, 0.5 ** ((now - start) / HALF_LIFE_H),
+                          max(0.0, dem[j] - dem[i]) * scale, scale, hist))
     return out
 
 
@@ -288,6 +329,8 @@ class Model:
         self.book = book
         self.p50 = p50
         self._windows: dict = {}
+        self._total: dict = {}    # horizon -> sum of the window weights
+        self._below: dict = {}    # (horizon, price step) -> [(weight, D, D - C(p))]
         self.grade_c: dict = {}   # horizon -> True when too few windows
         # 12.3 / 12.10: corrections from what really sold. recal: {horizon:
         # Recal} (isotonic map of the raw chance), offset: log-odds added
@@ -315,14 +358,24 @@ class Model:
     def raw_prob(self, price: float, qty: float, hours: int,
                  exclude: dict | None = None) -> float:
         """The share of past windows (weighted) where the stack would have sold."""
-        ws = self.windows(hours)
-        total = sum(w.weight for w in ws)
+        total = self._total.get(hours)
+        if total is None:
+            total = self._total[hours] = sum(w.weight for w in self.windows(hours))
         if not total:
             return 0.0
         need = self.book.ahead(price, exclude) + qty
         rb = r_bucket(price, self.p50)
-        ok = sum(w.weight for w in ws if w.demand >= need and
-                 w.demand - w.posted_below(rb) >= need)
+        # D and D - C(p) of every window depend only on the price step: kept
+        # for the next prices of the same step (the binary searches ask many).
+        rows = self._below.get((hours, rb))
+        if rows is None:
+            ws = self.windows(hours)
+            # Window.posted_below written out (all windows share one history)
+            cum = ws[0]._hist.below(rb) if ws else []
+            rows = self._below[(hours, rb)] = [
+                (w.weight, w.demand, w.demand - max(0.0, cum[w._j] - cum[w._i]) * w.scale)
+                for w in ws]
+        ok = sum(wt for wt, d, left in rows if d >= need and left >= need)
         return ok / total
 
     def adjust(self, p: float, hours: int) -> float:

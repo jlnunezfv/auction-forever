@@ -343,6 +343,8 @@ CREATE TABLE IF NOT EXISTS addon_auctions (
     PRIMARY KEY (scan_id, row_no)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_addon_auctions_api ON addon_auctions (auction_id);
+-- The few rows with a seller (the user's own auctions, My auctions page).
+CREATE INDEX IF NOT EXISTS ix_addon_auctions_seller ON addon_auctions (scan_id) WHERE seller != '';
 
 -- Sellers learnt from matched in-game scans (the API has no seller).
 CREATE TABLE IF NOT EXISTS addon_sellers (

@@ -371,7 +371,15 @@ SQLite read every auction of the auction house for each of them: minutes per ite
 large database. My auctions computes only what its advice needs for each item (the prices,
 the book and when to sell), not the survival table, price history, patterns and other
 markets of the item sheet. The database journal files (history.db-wal, stats.db-wal) are
-cut back to 64 MB once their changes are written to the database.</p>
+cut back to 64 MB once their changes are written to the database. My auctions reads only the
+in-game scan rows that carry a seller (a small index of those rows), not every row of the
+last scans.</p>
+<p><b>Past windows from running totals.</b> The units bought, the hours with a scan and the
+units posted below each price step are added up hour by hour once per item; any past window
+(13.1) is then the difference of two totals instead of a sum over its hours. The totals are
+shared by the model of now, the 7 models shifted to a later start hour (13.2) and the past
+models of the calibration (12.3), so each item's history is read once. The numbers are the
+same as summing each window (up to the last decimals of floating point).</p>
 <p><b>Profiling</b> (Log page, "Activate profiling"; off when the app starts): every task run
 while it is on (download, statistics, addon import, backup, My auctions, the reads of a
 page...) writes a text report to the profiling folder of the data folder: its steps with the
