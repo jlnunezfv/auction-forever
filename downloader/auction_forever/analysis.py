@@ -103,16 +103,18 @@ def load_series(conn, region: str, houses, now_hour: int, keys=None) -> tuple:
 
 
 def stack_sizes(conn, region: str, houses, since: int, keys=None) -> dict:
-    """Median posted stack per (item_id, suffix) since `since`."""
+    """Median posted stack per (item_id, suffix) of the auctions first seen
+    since `since` (for all items: from the day of `since`, kpi_stacks)."""
     houses = tuple(houses)
     counts: dict = {}
     if keys is None:
+        # From the daily counts (kpis._rollup_stacks): reading the auctions
+        # table here took 4-5 minutes per statistics run.
         cur = conn.execute(
-            "SELECT x.item_id, COALESCE(x.suffix, ''), x.start_quantity, COUNT(*)"
-            " FROM auctions x JOIN temp.kpi_active a ON a.item_id = x.item_id"
-            f" AND a.suffix = COALESCE(x.suffix, '') WHERE x.region=? AND x.house_id {_in(houses)}"
-            " AND x.last_seen >= ? AND x.first_seen >= ? GROUP BY 1, 2, 3",
-            (region, *houses, since, since))
+            "SELECT k.item_id, k.suffix, k.quantity, SUM(k.n) FROM kpi_stacks k"
+            " JOIN temp.kpi_active a ON a.item_id = k.item_id AND a.suffix = k.suffix"
+            f" WHERE k.region=? AND k.house_id {_in(houses)} AND k.day >= ? GROUP BY 1, 2, 3",
+            (region, *houses, since // 86400))
     else:
         (item_id, suffix), = keys
         cur = conn.execute(
@@ -226,7 +228,11 @@ def sellers(conn, scan_id: str | None, keys=None) -> dict:
 def miss_rates(conn, region: str, houses, since: int) -> tuple[float | None, dict]:
     """12.4: of the matched auctions (seller known) counted as genuinely
     sold, the share whose seller posted the same item again within the next
-    scan (a re-post or a reset, so not a sale). (market rate, {key: (k, n)})."""
+    scan (a re-post or a reset, so not a sale). (market rate, {key: (k, n)}).
+
+    CROSS JOIN keeps the order: the few auctions with a known seller first,
+    then each one's auction. Left to choose, SQLite read every auction of
+    the houses (about 5 minutes per statistics run)."""
     houses = tuple(houses)
     per: dict = {}
     try:
@@ -238,7 +244,7 @@ def miss_rates(conn, region: str, houses, since: int) -> tuple[float | None, dic
             "   AND b.item_id = a.item_id AND COALESCE(b.suffix, '') = COALESCE(a.suffix, '')"
             "   AND b.auction_id != a.auction_id AND b.first_seen > a.last_seen"
             "   AND b.first_seen <= a.ended_at + 3600))"
-            " FROM addon_sellers s JOIN auctions a ON a.region = s.region"
+            " FROM addon_sellers s CROSS JOIN auctions a ON a.region = s.region"
             "  AND a.house_id = s.house_id AND a.auction_id = s.auction_id"
             f" WHERE s.region=? AND s.house_id {_in(houses)} AND a.outcome = 'sold'"
             "  AND COALESCE(a.cancel_signal, '') = '' AND a.ended_at > ?"
@@ -515,7 +521,8 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
     covered = covered_hours(conn, region, houses, (now_hour - (sm.ENGINE_DAYS + 1) * 24) * 3600)
     demand, posts = load_series(conn, region, houses, now_hour)
     stage("reading the posted stacks")
-    stacks = stack_sizes(conn, region, houses, t_end - 14 * 86400)
+    from .kpis import STACK_DAYS
+    stacks = stack_sizes(conn, region, houses, t_end - STACK_DAYS * 86400)
     stage("reading the daily prices")
     days = daily_prices(conn, region, houses, t_end // 86400 - 91)
     stage("reading how often prices are undercut")
