@@ -271,6 +271,7 @@ CREATE TABLE IF NOT EXISTS kpi_rollup_state (
     scans_to INTEGER NOT NULL DEFAULT 0,   -- scans added up to this time
     posted_to INTEGER NOT NULL DEFAULT 0,
     prices_to INTEGER NOT NULL DEFAULT 0,
+    stacks_to INTEGER NOT NULL DEFAULT 0,  -- new auctions' stack sizes added up to this time
     changed_at INTEGER NOT NULL DEFAULT 0, -- when anything was last added (house cache)
     PRIMARY KEY (region, house_id)
 );
@@ -309,6 +310,13 @@ CREATE TABLE IF NOT EXISTS kpi_posted (
     region TEXT NOT NULL, house_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
     suffix TEXT NOT NULL, hour INTEGER NOT NULL, rb INTEGER NOT NULL, units REAL NOT NULL,
     PRIMARY KEY (region, house_id, item_id, suffix, hour, rb)
+) WITHOUT ROWID;
+-- New auctions per day of their first scan by stack size (posted stacks: the
+-- median stack of the last STACK_DAYS days, read without the auctions table).
+CREATE TABLE IF NOT EXISTS kpi_stacks (
+    region TEXT NOT NULL, house_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+    suffix TEXT NOT NULL, day INTEGER NOT NULL, quantity INTEGER NOT NULL, n INTEGER NOT NULL,
+    PRIMARY KEY (region, house_id, item_id, suffix, day, quantity)
 ) WITHOUT ROWID;
 -- Lowest price listed per day (over the scans of the day), for trends (12.6, 12.8).
 CREATE TABLE IF NOT EXISTS kpi_price_daily (
@@ -358,14 +366,15 @@ CREATE TABLE IF NOT EXISTS events (
 );
 """
 ROLLUP_TABLES = ("kpi_rollup_state", "kpi_daily", "kpi_hours", "kpi_to_sell", "kpi_listed",
-                 "kpi_posted", "kpi_price_daily", "kpi_calibration")
+                 "kpi_posted", "kpi_stacks", "kpi_price_daily", "kpi_calibration")
 ENGINE_DAYS = 28        # hourly demand and posts kept for the sell-time model (12.2)
 TREND_DAYS = 92         # daily lowest prices kept for the 90-day trend
+STACK_DAYS = 14         # posted stacks: the median stack of the auctions first seen this long ago
 
 
 def migrate_rollups(conn: sqlite3.Connection) -> None:
     columns = {r[1] for r in conn.execute("PRAGMA table_info(kpi_rollup_state)")}
-    for name in ("posted_to", "prices_to"):
+    for name in ("posted_to", "prices_to", "stacks_to"):
         if name not in columns:
             conn.execute(f"ALTER TABLE kpi_rollup_state ADD COLUMN {name} INTEGER NOT NULL"
                          " DEFAULT 0")
@@ -379,7 +388,8 @@ def reset_rollups(conn: sqlite3.Connection, scans_too: bool = False) -> None:
         for table in ("kpi_daily", "kpi_hours", "kpi_to_sell"):
             conn.execute(f"DELETE FROM {table}")
         if scans_too:
-            for table in ("kpi_listed", "kpi_posted", "kpi_price_daily", "kpi_rollup_state"):
+            for table in ("kpi_listed", "kpi_posted", "kpi_stacks", "kpi_price_daily",
+                          "kpi_rollup_state"):
                 conn.execute(f"DELETE FROM {table}")
         else:
             conn.execute("UPDATE kpi_rollup_state SET ended_to = 0, changed_at = ?",
@@ -405,11 +415,12 @@ def _update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> Non
     conn.create_function("kpi_rb", 2, sellmodel.r_bucket, deterministic=True)
     conn.create_function("kpi_ln", 1, lambda v: math.log(v) if v and v > 0 else 0.0,
                          deterministic=True)
-    row = conn.execute("SELECT ended_to, scans_to, posted_to, prices_to, changed_at"
+    row = conn.execute("SELECT ended_to, scans_to, posted_to, prices_to, stacks_to, changed_at"
                        " FROM kpi_rollup_state WHERE region=? AND house_id=?",
                        (region, house_id)).fetchone()
-    ended_to, scans_to, posted_to, prices_to, changed_at = row if row else (0, 0, 0, 0, 0)
-    before = (ended_to, scans_to, posted_to, prices_to)
+    ended_to, scans_to, posted_to, prices_to, stacks_to, changed_at = \
+        row if row else (0, 0, 0, 0, 0, 0)
+    before = (ended_to, scans_to, posted_to, prices_to, stacks_to)
     new_ended = conn.execute("SELECT MAX(ended_at) FROM auctions WHERE region=? AND house_id=?"
                              " AND ended_at > ?", (region, house_id, ended_to)).fetchone()[0]
     args = (region, house_id, ended_to)
@@ -477,11 +488,14 @@ def _update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> Non
         scans_to = pairs[-1][1]
     posted_to = _rollup_posted(conn, region, house_id, posted_to)
     prices_to = _rollup_prices(conn, region, house_id, prices_to)
-    if (ended_to, scans_to, posted_to, prices_to) != before or row is None:
+    stacks_to = _rollup_stacks(conn, region, house_id, stacks_to)
+    if (ended_to, scans_to, posted_to, prices_to, stacks_to) != before or row is None:
         changed_at = time.time_ns()  # what house_market reads changed: no cached copy
     conn.execute("INSERT OR REPLACE INTO kpi_rollup_state (region, house_id, ended_to,"
-                 " scans_to, posted_to, prices_to, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                 (region, house_id, ended_to, scans_to, posted_to, prices_to, changed_at))
+                 " scans_to, posted_to, prices_to, stacks_to, changed_at)"
+                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 (region, house_id, ended_to, scans_to, posted_to, prices_to, stacks_to,
+                  changed_at))
 
 
 def _rollup_posted(conn: sqlite3.Connection, region: str, house_id: int, posted_to: int) -> int:
@@ -514,6 +528,26 @@ def _rollup_posted(conn: sqlite3.Connection, region: str, house_id: int, posted_
         (region, house_id, region, house_id, since, since))
     conn.execute("DROP TABLE temp.kpi_refs")
     return last_scan
+
+
+def _rollup_stacks(conn: sqlite3.Connection, region: str, house_id: int, stacks_to: int) -> int:
+    """The auctions first seen since stacks_to, counted per day and stack size
+    into kpi_stacks. Each auction is counted once (its first scan never
+    changes); the first time it reads the last STACK_DAYS + 1 days."""
+    last = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region=? AND house_id=?",
+                        (region, house_id)).fetchone()[0]
+    if last is None or last <= stacks_to:
+        return stacks_to
+    since = max(stacks_to, last - (STACK_DAYS + 1) * 86400)
+    # last_seen >= first_seen > since: the index of the scans finds only the new ones.
+    conn.execute(
+        "INSERT INTO kpi_stacks SELECT ?, ?, item_id, COALESCE(suffix, ''), first_seen / 86400,"
+        " start_quantity, COUNT(*) FROM auctions INDEXED BY ix_auctions_seen"
+        " WHERE region=? AND house_id=? AND last_seen > ? AND first_seen > ?"
+        " GROUP BY 3, 4, 5, 6 ON CONFLICT (region, house_id, item_id, suffix, day, quantity)"
+        " DO UPDATE SET n = n + excluded.n",
+        (region, house_id, region, house_id, since, since))
+    return last
 
 
 def _rollup_prices(conn: sqlite3.Connection, region: str, house_id: int, prices_to: int) -> int:
@@ -552,6 +586,7 @@ def prune_rollups(conn: sqlite3.Connection, newest_day: int) -> None:
         conn.execute("DELETE FROM kpi_hours WHERE day < ?", (newest_day - ENGINE_DAYS - 2,))
         conn.execute("DELETE FROM kpi_posted WHERE hour < ?",
                      ((newest_day - ENGINE_DAYS - 2) * 24,))
+        conn.execute("DELETE FROM kpi_stacks WHERE day < ?", (newest_day - STACK_DAYS - 2,))
         for table in ("kpi_listed", "kpi_price_daily"):
             conn.execute(f"DELETE FROM {table} WHERE day < ?", (newest_day - TREND_DAYS - 1,))
 
@@ -616,6 +651,7 @@ def house_market(conn: sqlite3.Connection, region: str, house_id: int,
     # Order book now (KPIs 6-8).
     for item, sfx, price, units in conn.execute(
             "SELECT item_id, COALESCE(suffix, ''), unit_price, SUM(quantity) FROM auctions"
+            " INDEXED BY ix_auctions_open_item"  # else every stored auction (2-3 min a house)
             " WHERE region=? AND house_id=? AND ended_at IS NULL AND unit_price IS NOT NULL"
             " GROUP BY 1, 2, 3", (region, house_id)):
         a = m.acc((item, sfx))

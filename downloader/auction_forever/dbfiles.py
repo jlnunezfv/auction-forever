@@ -41,7 +41,7 @@ WAL_LIMIT = 64 * 1024 * 1024  # bytes: journal_size_limit of history.db and stat
 STATS_TABLES = (
     "item_kpis", "kpi_calibration", "kpi_calib_cases", "kpi_recal", "kpi_own_offsets",
     "kpi_rollup_state", "kpi_daily", "kpi_hours", "kpi_to_sell", "kpi_listed", "kpi_posted",
-    "kpi_price_daily", "latest_item_totals", "latest_variant_totals", "latest_faction_totals",
+    "kpi_stacks", "kpi_price_daily", "latest_item_totals", "latest_variant_totals", "latest_faction_totals",
     "latest_totals")
 
 

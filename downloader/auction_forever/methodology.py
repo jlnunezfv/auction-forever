@@ -355,6 +355,14 @@ yours: {v("recalibrate_on_own_results")}).</li>
 not change, is not read again: what was read of it last time is kept in data/work/house-cache
 (keep unchanged realm houses: {v("house_cache")}). The numbers are the same; only the reading is
 skipped. A changed setting reads every house again.</p>
+<p><b>Statistics without reading the whole auctions table.</b> The usual stack of an item
+(the median start quantity of its auctions first seen in the last 14 days, counted from the
+start of that day) is added up per day and stack size as new auctions arrive (kpi_stacks),
+so a run reads only the new auctions. The cancellation check of auctions stored before the
+checks existed runs once; downloads check every auction when it ends. The re-post check of
+12.4 starts from the few auctions whose seller is known (in-game scans), and the order book
+and the comparison of each download with the previous one read only the auctions still
+listed.</p>
 <p><b>Fast item reads.</b> The questions about one item (its posted stacks, the auctions
 ahead of one of yours, whether an auction of yours is still listed, your past sales and the
 survival by price band) always read the item through the item index of the auctions table

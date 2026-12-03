@@ -515,7 +515,7 @@ class HistoryDB:
             previous_hash = latest[0]
             if previous_hash is None:  # stored by an older version: rebuild it
                 previous_hash = fingerprint(self.conn.execute(
-                    "SELECT auction_id, quantity FROM auctions"
+                    "SELECT auction_id, quantity FROM auctions INDEXED BY ix_auctions_open_item"
                     " WHERE region=? AND house_id=? AND ended_at IS NULL", (region, house.id)))
             if previous_hash == content_hash:
                 return False
@@ -1098,7 +1098,8 @@ CLEARED_TABLES = ("item_snapshots", "variant_snapshots", "snapshots", "auctions"
                   "sales_hourly", "latest_item_totals", "latest_variant_totals",
                   "latest_faction_totals", "latest_totals", "faction_item_hourly",
                   "faction_hourly", "item_kpis", "kpi_rollup_state", "kpi_daily", "kpi_hours",
-                  "kpi_to_sell", "kpi_listed", "kpi_posted", "kpi_price_daily", "kpi_calibration",
+                  "kpi_to_sell", "kpi_listed", "kpi_posted", "kpi_stacks", "kpi_price_daily",
+                  "kpi_calibration",
                   "addon_scans", "addon_auctions", "addon_sellers", "my_auction_results")
 
 

@@ -130,3 +130,27 @@ def test_houses_of_a_market_are_added_up(tmp_path):
     assert sum(r["quantity"] for r in a.book) == 2 * sum(r["quantity"] for r in one.book)
     conn.close()
     db.close()
+
+
+def test_posted_stacks_from_the_daily_counts(tmp_path):
+    """kpi_stacks counts each new auction once, however often the rollups
+    run, and gives the same counts as reading the auctions table."""
+    db = make(tmp_path)
+    conn = db.conn
+    for house in (ALLIANCE.id, HORDE.id):
+        kpis.update_rollups(conn, "eu", house)  # nothing new: nothing added twice
+    t_end = conn.execute("SELECT MAX(taken_at) FROM snapshots").fetchone()[0]
+    since = (t_end - kpis.STACK_DAYS * 86400) // 86400 * 86400
+    direct = {}
+    for item, sfx, qty, n in conn.execute(
+            "SELECT item_id, COALESCE(suffix, ''), start_quantity, COUNT(*) FROM auctions"
+            " WHERE region='eu' AND house_id IN (?, ?) AND first_seen >= ? GROUP BY 1, 2, 3",
+            (ALLIANCE.id, HORDE.id, since)):
+        direct[(item, sfx, qty)] = n
+    rolled = {(i, s, q): n for i, s, q, n in conn.execute(
+        "SELECT item_id, suffix, quantity, SUM(n) FROM kpi_stacks GROUP BY 1, 2, 3")}
+    assert rolled == direct
+    analysis._active_table(conn, [(ORE, "")])
+    assert analysis.stack_sizes(conn, "eu", (ALLIANCE.id, HORDE.id), since)[(ORE, "")] in (
+        3, 5, 10, 11)
+    db.close()
