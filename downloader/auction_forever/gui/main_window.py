@@ -55,6 +55,7 @@ class MainWindow(QMainWindow):
         self.dirty: set[str] = set()
         self.history: list[str] = []
         self._search_hits: dict[str, int] = {}
+        self._data_time: float | None = None  # newest scan (the light's tooltip)
 
         central = QWidget()
         root = QHBoxLayout(central)
@@ -96,6 +97,12 @@ class MainWindow(QMainWindow):
         self.tick = QTimer(self, interval=30_000)
         self.tick.timeout.connect(self.refresh_status)
         self.tick.start()
+        from .. import freshness
+        self.light_timer = QTimer(self, interval=int(freshness.LIGHT_REFRESH_SECONDS * 1000))
+        self.light_timer.timeout.connect(self.update_light)
+        self.light_timer.start()
+        shared.tasks_changed.connect(self.update_light)
+        self.update_light()
 
     # -- building -----------------------------------------------------------
     def _sidebar(self) -> QWidget:
@@ -311,6 +318,7 @@ class MainWindow(QMainWindow):
 
     def _show_page(self, page) -> None:
         self.stack.setCurrentWidget(page)
+        self.update_light()
         # Repaint the whole page area at once (see Page: no leftovers of the
         # page shown before).
         self.stack.update()
@@ -435,6 +443,38 @@ class MainWindow(QMainWindow):
         self.task_bar.show()
         self.task_text.show()
 
+    def light_for(self, page):
+        """The data status light of a page (freshness.py)."""
+        from .. import freshness
+
+        get = self.shared.actions.get("work_state")
+        jobs = get() if get else {}
+        now = time.time()
+        since = page.loading_since()
+        loading = since is not None and now - since >= freshness.LIGHT_DELAY_SECONDS
+        tasks = [(t.title, t.text) for t in self.shared.tasks.values()]
+        return freshness.light(page.key, jobs, tasks, loading, self._data_time, now)
+
+    def update_light(self) -> None:
+        """Paint the light of the page shown (the others when they are shown)."""
+        from .. import freshness
+
+        page = self.current_page()
+        if page is None:
+            return
+        try:
+            result = self.light_for(page)
+        except Exception as exc:  # the light must never break the window
+            import logging
+
+            logging.getLogger(__name__).exception("Data status light failed")
+            result = freshness.Light("muted", f"The data status is unknown: {exc}")
+        page.set_light(result.color, result.tooltip)
+        every = int(freshness.LIGHT_REFRESH_SECONDS * 1000)
+        timer = getattr(self, "light_timer", None)
+        if timer is not None and timer.interval() != every:
+            timer.setInterval(every)
+
     def set_status(self, text: str) -> None:
         self.status_text.setText(text)
         self.status_text.setToolTip(text)
@@ -442,6 +482,7 @@ class MainWindow(QMainWindow):
     def refresh_status(self) -> None:
         data = self.shared.data
         data_time = data.latest_totals()[0]
+        self._data_time = data_time
         usage = data.api_usage()
         interval = self.shared.actions.get("interval", lambda: 15)()
         text = f"Data: {fmt.time_text(data_time)}" if data_time else "No data yet"

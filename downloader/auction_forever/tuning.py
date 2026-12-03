@@ -88,6 +88,7 @@ W = "auction_forever.background"
 B = "auction_forever.backup"
 SJ = "auction_forever.statsjob"
 PL = "auction_forever.perflog"
+FR = "auction_forever.freshness"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -393,6 +394,15 @@ PARAMS: tuple[Param, ...] = (
           " job is writing, the window waits this long; after that the change is saved in"
           " the background as soon as the database is free, so the window never freezes.",
           ((W, "WINDOW_WRITE_SECONDS", 1),)),
+    Param("light_refresh_seconds", "work", "Data status light: check every (seconds)", 1.0,
+          "float", 0.25, 30, "The coloured dot next to the title of every screen (red: its"
+          " data is being recalculated now; orange: newer data is waiting to be processed;"
+          " green: the latest data) is checked this often.",
+          ((FR, "LIGHT_REFRESH_SECONDS", 1),)),
+    Param("light_delay_seconds", "work", "Data status light: ignore work shorter than"
+          " (seconds)", 0.7, "float", 0, 30, "A job or a screen reading its data counts for the"
+          " light only after running this long, so quick checks (most addon checks find"
+          " nothing new) do not make it flicker.", ((FR, "LIGHT_DELAY_SECONDS", 1),)),
     Param("recalibrate_on_own_results", "work", "Recalibrate after new sales of yours", True,
           "bool", help="When the addon import finds new results of your own auctions (Price"
           " Broker posts, mailbox sales and expiries), the statistics run again at once, so"
