@@ -298,8 +298,7 @@ function UI:CreateSettingsBar(panel)
     for _, b in ipairs(mode.buttons) do
         b:SetScript("OnEnter", function(self)
             local help = {
-                smart = "The app's price, but never far from the cheapest other auction: undercut it"
-                    .. " when it is cheaper or dearer than the app's price (at most +50 %).",
+                smart = "The app's price, but undercut the cheapest other auction when it is cheaper.",
                 app = "Always the app's recommended price.",
                 undercut = "Always undercut the cheapest other auction.",
             }
@@ -325,9 +324,24 @@ function UI:CreateSettingsBar(panel)
     floor:SetPoint("LEFT", undercut, "RIGHT", 10, 0)
     controls.floor = floor
 
+    local cheapest = CheckBox(bar, "Never below cheapest", function()
+        return ns.settings.neverBelowCheapest ~= false end,
+        function(v) Changed("neverBelowCheapest", v) end)
+    cheapest:SetPoint("LEFT", floor.label, "RIGHT", 10, -1)
+    cheapest:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("In every price mode: when the cheapest other auction on sale now is"
+            .. " dearer than the suggested price (cheaper ones sold since the app's last"
+            .. " download), undercut it instead (at most +50 % over the app's price).", 1, 1, 1, 1,
+            true)
+        GameTooltip:Show()
+    end)
+    cheapest:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    controls.cheapest = cheapest
+
     local hide = CheckBox(bar, "Only items with app price", function() return ns.settings.hideNoData end,
         function(v) Changed("hideNoData", v) end)
-    hide:SetPoint("LEFT", floor.label, "RIGHT", 10, -1)
+    hide:SetPoint("LEFT", cheapest.label, "RIGHT", 10, 0)
     controls.hide = hide
 
     local status = Label(bar, "", "GameFontDisableSmall")
@@ -353,6 +367,7 @@ function UI:RefreshSettings()
         c.undercut:SetText(tostring(ns.settings.undercutPercent or 0))
     end
     c.floor:Refresh()
+    c.cheapest:Refresh()
     c.hide:Refresh()
     local app = ns.Data:App()
     if ns.Data:Problem() then
