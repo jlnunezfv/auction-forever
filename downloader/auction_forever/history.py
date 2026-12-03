@@ -247,6 +247,9 @@ class HistoryDB:
                                     isolation_level="IMMEDIATE")
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
+        # The journal file is cut back to this size once written to the
+        # database (it had grown past 1 GB while readers kept it busy).
+        self.conn.execute(f"PRAGMA journal_size_limit={dbfiles.WAL_LIMIT}")
         self.conn.execute("PRAGMA cache_size=-131072")  # 128 MB: big downloads and statistics
         self.conn.execute("PRAGMA temp_store=MEMORY")
         # Computed data in stats.db (dbfiles.py): new databases, and old ones

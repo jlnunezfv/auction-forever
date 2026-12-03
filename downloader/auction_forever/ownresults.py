@@ -374,7 +374,8 @@ def raw_chances(conn, region: str, houses, model: sm.Model, case: Case) -> dict:
                        model.series.first_hour)
     marks = ",".join("?" * len(houses))
     ahead = conn.execute(
-        f"SELECT COALESCE(SUM(quantity), 0) FROM auctions WHERE region=? AND house_id IN ({marks})"
+        "SELECT COALESCE(SUM(quantity), 0) FROM auctions INDEXED BY ix_auctions_item"
+        f" WHERE region=? AND house_id IN ({marks})"
         " AND item_id=? AND COALESCE(suffix, '')=? AND first_seen < ? AND last_seen >= ?"
         " AND unit_price <= ?", (region, *houses, case.item_id, case.suffix, case.posted_at,
                                  case.posted_at, case.unit_price)).fetchone()[0]

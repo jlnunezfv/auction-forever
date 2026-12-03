@@ -128,7 +128,7 @@ def _reclassify_batch(conn, region, house_id, batch, where, everything,
     for item, sfx, *r in conn.execute(
             "SELECT item_id, COALESCE(suffix, ''), auction_id, unit_price,"
             " start_quantity, quantity, first_seen, last_seen, ended_at, outcome,"
-            " time_left, cancel_signal, outcome_reason FROM auctions"
+            " time_left, cancel_signal, outcome_reason FROM auctions INDEXED BY ix_auctions_item"
             f" WHERE region=? AND house_id=? AND item_id IN ({','.join('?' * len(batch))})",
             (region, house_id, *batch)).fetchall():
         groups.setdefault((item, sfx), []).append(r)

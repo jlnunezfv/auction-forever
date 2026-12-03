@@ -162,7 +162,8 @@ def load(conn, region: str, now: float | None = None, tz=None, progress=None,
             r.update(seen_at=r["started_at"], api_time_left=ADDON_TIME_LEFT.get(r["time_left"]))
             if last_api and last_api > r["started_at"] + 1800 and house is not None:
                 still = conn.execute(
-                    "SELECT COUNT(*) FROM auctions WHERE region=? AND house_id=? AND item_id=?"
+                    "SELECT COUNT(*) FROM auctions INDEXED BY ix_auctions_open_item"
+                    " WHERE region=? AND house_id=? AND item_id=?"
                     " AND COALESCE(suffix, '')=? AND unit_price=? AND quantity=?"
                     " AND ended_at IS NULL", (region, house, r["item_id"], r["suffix"] or "",
                                               r["unit_price"], r["quantity"])).fetchone()[0]
@@ -196,7 +197,7 @@ def load(conn, region: str, now: float | None = None, tz=None, progress=None,
     for n, ((mkt, item_id, suffix), group) in enumerate(sorted(groups.items()), 1):
         progress(f"analysing {names.get(item_id) or f'item {item_id}'}", n - 1, len(groups))
         try:
-            a = analysis.item_analysis(conn, region, item_id, suffix, mkt, tz)
+            a = analysis.item_analysis(conn, region, item_id, suffix, mkt, tz, full=False)
         except sqlite3.OperationalError:
             a = None
         for r in group:

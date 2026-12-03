@@ -369,7 +369,8 @@ def _mail_auction(conn, region: str, house_id: int | None, item_id: int | None,
     if house_id is None or item_id is None or not qty or not unit:
         return None
     rows = conn.execute(
-        "SELECT auction_id FROM auctions WHERE region=? AND house_id=? AND item_id=?"
+        "SELECT auction_id FROM auctions INDEXED BY ix_auctions_item"
+        " WHERE region=? AND house_id=? AND item_id=?"
         " AND start_quantity=? AND unit_price BETWEEN ? AND ? AND outcome='sold'"
         " AND ended_at BETWEEN ? AND ?", (region, house_id, item_id, qty, unit - 1, unit + 1,
                                            at - 3 * 3600, at + 3600)).fetchall()

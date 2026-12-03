@@ -417,6 +417,26 @@ not change, is not read again: what was read of it last time is kept in data/wor
 (keep unchanged realm houses: on). The numbers are the same; only the reading is
 skipped. A changed setting reads every house again.
 
+**Fast item reads.** The questions about one item (its posted stacks, the auctions
+ahead of one of yours, whether an auction of yours is still listed, your past sales and the
+survival by price band) always read the item through the item index of the auctions table
+(ix_auctions_item, or ix_auctions_open_item for the auctions still listed). Left to choose,
+SQLite read every auction of the auction house for each of them: minutes per item on a
+large database. My auctions computes only what its advice needs for each item (the prices,
+the book and when to sell), not the survival table, price history, patterns and other
+markets of the item sheet. The database journal files (history.db-wal, stats.db-wal) are
+cut back to 64 MB once their changes are written to the database.
+
+**Profiling** (Log page, "Activate profiling"; off when the app starts): every task run
+while it is on (download, statistics, addon import, backup, My auctions, the reads of a
+page...) writes a text report to the profiling folder of the data folder: its steps with the
+time each one took, where its time went (sampled every 0.5 s: the
+app line running or waiting, a slow database query included) and, for tasks started while it
+is on, Python's own profiler (cProfile: on). A running report is
+rewritten every 30 s, so a task that is stopped or never ends
+leaves one too; switching it on reaches tasks already running. Runs shorter than
+2 s leave no report; the newest 200 are kept.
+
 Download status shows, per job, how many runs the last 24 hours had, how long they usually
 took and how long they waited for another job's write (from the 2000 latest runs; a
 wait of 30 seconds or more at once is marked SLOW).
