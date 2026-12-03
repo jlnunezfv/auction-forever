@@ -66,9 +66,15 @@ def stats_tx(conn: sqlite3.Connection):
     anything). With the database split (dbfiles.py) it takes only stats.db's
     write lock, at its first write: downloads and addon imports keep writing
     history.db meanwhile, and its reads see history.db as it was at the first
-    read (one consistent snapshot, WAL). Only the statistics job writes
-    stats.db, so the late lock never finds a newer stats.db. Without the
-    split it is write_tx.
+    read (one consistent snapshot, WAL). Without the split it is write_tx.
+
+    stats.db's write lock is taken at the start, by a write that changes
+    nothing, before anything is read. Other processes take it too for a
+    moment (a transaction begun with BEGIN IMMEDIATE, such as Python's
+    implicit ones on history.py's connections, locks every attached file).
+    Taken later, after a read, SQLite cannot wait for it: it fails at once
+    with "database is locked" (this ended statistics runs right when a
+    download finished). Taken first, it waits up to BUSY_SECONDS.
     """
     if not dbfiles.attached(conn):
         with write_tx(conn) as tx:
@@ -76,7 +82,15 @@ def stats_tx(conn: sqlite3.Connection):
         return
     if conn.in_transaction:
         conn.commit()
+    started = time.monotonic()
     conn.execute("BEGIN DEFERRED")
+    try:
+        conn.execute("DELETE FROM stats.kpi_rollup_state WHERE region = ' takes the write lock'")
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            conn.rollback()
+            raise
+    perflog.waited(time.monotonic() - started)
     try:
         yield conn
     except BaseException:

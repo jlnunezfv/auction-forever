@@ -11,6 +11,7 @@ import pytest
 
 from auction_forever import background, dbfiles, kpis, sandbox, statsjob
 from auction_forever.background import Cancelled, JobProcess, Runner, WorkGate
+from auction_forever.dbtx import stats_tx
 from auction_forever.history import HistoryDB, write_tx
 from auction_forever.downloader import House
 from test_kpis import ALLIANCE, HORDE, T0, _market
@@ -371,3 +372,30 @@ def test_runner_tells_when_it_is_queued():
     assert runner.pending()
     release.set()
     runner.stop()
+
+
+def test_stats_write_waits_for_a_short_write_of_another_process(tmp_path):
+    """stats_tx takes stats.db's write lock first: a download's short
+    transaction (BEGIN IMMEDIATE locks every attached file) arriving after
+    the job's first read makes the download wait, not the job fail."""
+    a = HistoryDB(tmp_path / "history.db")
+    b = HistoryDB(tmp_path / "history.db")
+    done = []
+
+    def other_process():
+        with b.conn:  # implicit BEGIN IMMEDIATE, as history.py's set_meta etc.
+            b.conn.execute("INSERT OR REPLACE INTO meta VALUES ('x', '1')")
+            time.sleep(1.0)  # still holding the locks when the job writes
+        done.append(True)
+
+    with stats_tx(a.conn):
+        a.conn.execute("SELECT COUNT(*) FROM kpi_rollup_state").fetchone()
+        t = threading.Thread(target=other_process)
+        t.start()
+        time.sleep(0.3)
+        a.conn.execute("INSERT INTO kpi_rollup_state (region, house_id) VALUES ('eu', 1)")
+    t.join(10)
+    assert done == [True]
+    assert a.conn.execute("SELECT COUNT(*) FROM kpi_rollup_state").fetchone()[0] == 1
+    a.close()
+    b.close()

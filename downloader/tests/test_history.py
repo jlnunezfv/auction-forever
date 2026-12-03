@@ -75,6 +75,17 @@ def test_prune_keeps_summaries(tmp_path):
     assert (n_auctions, n_sales) == (0, 1)
 
 
+def test_prune_keeps_recent_and_listed_auctions(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", HOUSE, [a(1, 2589, 1, "LONG", buyout=500)], T0, "lm1")
+    db.record("eu", HOUSE, [a(2, 2589, 1, "LONG", buyout=600)], T0 + timedelta(days=20), "lm2")
+    db.record("eu", HOUSE, [a(2, 2589, 1, "LONG", buyout=600), a(3, 2589, 1, "LONG", buyout=700)],
+              T0 + timedelta(days=21), "lm3")
+    db.prune_auctions(30, T0 + timedelta(days=51))
+    ids = {r[0] for r in db.conn.execute("SELECT auction_id FROM auctions")}
+    assert ids == {2, 3}  # 1 ended 31 days ago; 2 and 3 still listed
+
+
 def test_repeated_download_is_not_stored_again(tmp_path):
     db = HistoryDB(tmp_path / "history.db")
     data = [a(1, 2589, 1, "LONG", buyout=500), a(2, 2589, 3, "LONG", buyout=900)]

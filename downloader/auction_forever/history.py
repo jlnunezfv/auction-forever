@@ -554,9 +554,12 @@ class HistoryDB:
                 [(snapshot_id, *r) for r in prepared.variant_rows])
 
             # 2. Compare with the auctions that were listed last time.
+            # The small index of the auctions still listed: without the hint
+            # SQLite read every stored auction of the house (minutes on a big
+            # database, holding the write lock all that time).
             previous = {row[0]: row[1:] for row in c.execute(
                 "SELECT auction_id, item_id, unit_price, quantity, time_left,"
-                " COALESCE(suffix, '') FROM auctions "
+                " COALESCE(suffix, '') FROM auctions INDEXED BY ix_auctions_open_item "
                 "WHERE region=? AND house_id=? AND ended_at IS NULL", (region, house.id))}
             # For the cancellation checks (Formulas & methodology (methodology.py) 4.2): per item
             # and suffix, the new auctions by quantity, and the cheapest auction
@@ -998,9 +1001,18 @@ class HistoryDB:
         if keep_days <= 0:
             return
         cutoff = int(now.timestamp()) - keep_days * 86400
+        # House by house, so the index on (region, house_id, ended_at) finds
+        # only the auctions to delete; one statement for all houses read the
+        # whole index every download (minutes, holding the write lock).
+        houses = self.conn.execute(
+            "SELECT region, house_id FROM snapshots GROUP BY 1, 2"
+            " UNION SELECT region, house_id FROM houses").fetchall()
         with self.conn:
-            self.conn.execute("DELETE FROM auctions WHERE ended_at IS NOT NULL AND ended_at < ?",
-                              (cutoff,))
+            for region, house_id in houses:
+                self.conn.execute(
+                    "DELETE FROM auctions INDEXED BY ix_auctions_active WHERE region=?"
+                    " AND house_id=? AND ended_at IS NOT NULL AND ended_at < ?",
+                    (region, house_id, cutoff))
             self.conn.execute("DELETE FROM api_requests WHERE minute < ?",
                               (int(now.timestamp()) - 90 * 86400,))
 

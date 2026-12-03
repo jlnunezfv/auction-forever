@@ -84,6 +84,21 @@ def _signals(rows: list[tuple]) -> dict[int, str]:
     return out
 
 
+# Set once a default pass has checked every stored auction. Downloads check
+# each auction when it ends (history.record), so no unchecked auction can
+# appear afterwards and the next passes would only read the whole auctions
+# table (12 GB: about 5 minutes of every statistics run) to find nothing.
+BACKFILL_KEY = "cancel_backfill_done"
+
+
+def _backfill_done(conn: sqlite3.Connection) -> bool:
+    try:
+        return conn.execute("SELECT 1 FROM meta WHERE key=?", (BACKFILL_KEY,)
+                            ).fetchone() is not None
+    except sqlite3.OperationalError:
+        return False
+
+
 _TODO = ("ended_at IS NOT NULL AND (outcome_reason IS NULL OR (outcome = 'sold'"
          " AND cancel_signal IS NULL AND unit_price IS NOT NULL))")
 
@@ -93,12 +108,15 @@ def reclassify_auctions(conn: sqlite3.Connection, everything: bool = False,
     """Cancellation checks and reasoning for stored auctions.
 
     By default only auctions saved before the checks were done at download
-    time (cancel_signal or outcome_reason still empty). everything=True
+    time (cancel_signal or outcome_reason still empty), and only until one
+    such pass has run (BACKFILL_KEY). everything=True
     (the "Unify by faction" button) checks every stored auction again.
     Reads one house at a time, a few hundred items at a time. Returns the
     auctions updated. progress(done, total) is called per house.
     """
     from .history import outcome_reason, write_tx
+    if not everything and _backfill_done(conn):
+        return 0
     where = "ended_at IS NOT NULL" if everything else _TODO
     houses = conn.execute(f"SELECT DISTINCT region, house_id FROM auctions WHERE {where}"
                           ).fetchall()
@@ -116,6 +134,9 @@ def reclassify_auctions(conn: sqlite3.Connection, everything: bool = False,
                                              everything, outcome_reason)
     if progress and houses:
         progress(len(houses), len(houses))
+    if not everything:
+        with write_tx(conn):
+            conn.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (BACKFILL_KEY,))
     if updated:
         log.info("Checked %d stored auction(s) for cancellations and reasons", updated)
     return updated
