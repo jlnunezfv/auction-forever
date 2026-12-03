@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import dataclasses
 import logging
 import sys
@@ -12,7 +13,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from .. import addonjob, background, backup, dbfiles, fmt, freshness, statsjob
+from .. import addonjob, background, backup, compact, dbfiles, fmt, freshness, statsjob
 from .. import settings as settings_paths
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
@@ -657,6 +658,24 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 text = backup.split_database(db_path, backup_dir(), report)
                 log.info(text)
                 shared.post(lambda: status(text))
+            # First start of the version with the compact auctions table
+            # (compact.py): rebuilt in place, then the file is shrunk.
+            if compact.needs_upgrade(db_path):
+                shared.post(lambda: status("Making the auctions table smaller (first start of"
+                                           " this version, 15 to 30 minutes)..."))
+                try:
+                    text = compact.upgrade(db_path, report)
+                except (sqlite3.Error, RuntimeError, OSError) as exc:
+                    log.exception("Compacting the auctions table failed")
+                    text = (f"The auctions table was not made smaller ({exc}); it is unchanged"
+                            " and is tried again at the next start.")
+                log.info(text)
+                shared.post(lambda t=text: status(t))
+            if compact.vacuum_pending(db_path):
+                text = compact.give_space_back(db_path, report)
+                if text:
+                    log.info(text)
+                    shared.post(lambda t=text: status(t))
             db = HistoryDB(db_path)
             try:
                 report("checking the stored totals")

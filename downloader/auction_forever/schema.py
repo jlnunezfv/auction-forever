@@ -2,6 +2,9 @@
 computed tables go to stats.db, dbfiles.schema_script). A change of an
 existing database is a step of migrations.py."""
 
+AUCTIONS_ENDED_INDEX = ("CREATE INDEX IF NOT EXISTS ix_auctions_ended ON auctions"
+                        " (region, house_id, ended_at, first_seen);")
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
@@ -59,7 +62,12 @@ CREATE TABLE IF NOT EXISTS variant_snapshots (
     PRIMARY KEY (snapshot_id, item_id, suffix)
 ) WITHOUT ROWID;
 
--- Individual auctions, used to estimate sales.
+-- Individual auctions, used to estimate sales. Kept for keep_auction_days
+-- (Settings), then only their sums stay (sales_hourly, kpi_* in stats.db).
+-- Compact on purpose (about 100 bytes a row with its indexes; ~3 million
+-- new auctions a day): the explanation of a result is written when it is
+-- shown (history.outcome_reason), and the item's bonus IDs and other API
+-- fields, the same few for millions of auctions, are in item_variants.
 CREATE TABLE IF NOT EXISTS auctions (
     region         TEXT    NOT NULL,
     house_id       INTEGER NOT NULL,
@@ -75,23 +83,32 @@ CREATE TABLE IF NOT EXISTS auctions (
     ended_at       INTEGER,                -- NULL while still listed
     outcome        TEXT,                   -- sold / expired / unknown
     suffix         TEXT,                   -- e.g. "of the Bear" ('' = none)
-    bonus_lists    TEXT,                   -- item bonus IDs from the API, "12722,1485"
-    modifiers      TEXT,                   -- other item fields from the API (JSON)
-    outcome_reason TEXT,                   -- why the outcome was chosen (one step per line)
+    variant_id     INTEGER,                -- item_variants: bonus IDs and other fields (NULL = none)
     cancel_signal  TEXT,                   -- for 'sold': 'relist' / 'undercut' = really a
                                            -- cancellation, '' = genuine sale, NULL = not checked
+    cancel_ref     INTEGER,                -- the auction that showed the cancellation
     PRIMARY KEY (region, house_id, auction_id)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS ix_auctions_active ON auctions (region, house_id, ended_at);
 -- The auctions of one item listed now (order book, item sheet): small, only
 -- the auctions not ended.
 CREATE INDEX IF NOT EXISTS ix_auctions_open_item ON auctions (region, house_id, item_id)
     WHERE ended_at IS NULL;
 -- Per item, for the selling statistics (kpis.py).
 CREATE INDEX IF NOT EXISTS ix_auctions_item ON auctions (region, house_id, item_id, first_seen);
--- The auctions listed in one scan (dashboard): last_seen >= scan time, and
--- first_seen <= scan time read from the index itself.
-CREATE INDEX IF NOT EXISTS ix_auctions_seen ON auctions (region, house_id, last_seen, first_seen);
+-- By end time: ended in a period (statistics, clean-up), and, with
+-- first_seen read from the index itself, listed in one scan (first_seen <= T
+-- and ended after T or still listed) or new since a time. Both columns are
+-- written once per auction, so the index never moves at each download.
+CREATE INDEX IF NOT EXISTS ix_auctions_ended ON auctions (region, house_id, ended_at, first_seen);
+
+-- The item's bonus IDs ("12722,1485") and its other API fields (JSON) of an
+-- auction; '' = none. One row per different pair.
+CREATE TABLE IF NOT EXISTS item_variants (
+    variant_id  INTEGER PRIMARY KEY,
+    bonus_lists TEXT NOT NULL DEFAULT '',
+    modifiers   TEXT NOT NULL DEFAULT '',
+    UNIQUE (bonus_lists, modifiers)
+);
 
 -- Estimated sales per item per hour.
 CREATE TABLE IF NOT EXISTS sales_hourly (

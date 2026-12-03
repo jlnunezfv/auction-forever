@@ -242,7 +242,7 @@ SELECT item_id, COALESCE(suffix, '') AS suffix, unit_price, first_seen, ended_at
        CASE WHEN outcome = 'unknown' THEN quantity * {_W} ELSE 0 END AS unk_sold,
        CASE WHEN outcome = 'unknown' THEN quantity * (1 - {_W}) ELSE 0 END AS unk_expired,
        CASE WHEN outcome = 'sold' THEN sold_quantity ELSE 0 END AS stored_sold
-FROM auctions
+FROM auctions INDEXED BY ix_auctions_ended
 WHERE region = ? AND house_id = ? AND ended_at > ? AND ended_at IS NOT NULL
   AND unit_price IS NOT NULL AND ended_at - last_seen <= {MAX_GAP_H * 3600}
 """
@@ -519,15 +519,25 @@ def _rollup_posted(conn: sqlite3.Connection, region: str, house_id: int, posted_
     since = max(posted_to, first_scan, last_scan - (ENGINE_DAYS + 1) * 86400)
     conn.execute(
         f"INSERT INTO kpi_posted SELECT ?, ?, a.item_id, r.suffix, a.first_seen / 3600,"
-        f" kpi_rb(a.unit_price, r.p50), SUM(a.start_quantity) FROM auctions a"
+        f" kpi_rb(a.unit_price, r.p50), SUM(a.start_quantity)"
+        f" FROM ({_new_since('item_id, suffix, first_seen, unit_price, start_quantity')}) a"
         f" JOIN temp.kpi_refs r ON r.item_id = a.item_id AND r.suffix = COALESCE(a.suffix, '')"
-        f" WHERE a.region=? AND a.house_id=? AND a.last_seen > ? AND a.first_seen > ?"
-        f" AND a.unit_price IS NOT NULL AND a.unit_price < r.p50 * {sellmodel.R_MAX}"
+        f" WHERE a.unit_price IS NOT NULL AND a.unit_price < r.p50 * {sellmodel.R_MAX}"
         f" GROUP BY 3, 4, 5, 6 ON CONFLICT (region, house_id, item_id, suffix, hour, rb)"
         f" DO UPDATE SET units = units + excluded.units",
-        (region, house_id, region, house_id, since, since))
+        (region, house_id, region, house_id, since, region, house_id, since, since))
     conn.execute("DROP TABLE temp.kpi_refs")
     return last_scan
+
+
+def _new_since(columns: str) -> str:
+    """The auctions of one house first seen after a time, read on
+    ix_auctions_ended: still listed, or ended after that time (an auction
+    ends after it is first seen). Parameters: region, house_id, since, twice."""
+    part = (f"SELECT {columns} FROM auctions INDEXED BY ix_auctions_ended"
+            " WHERE region=? AND house_id=? AND ended_at {} AND first_seen > ?")
+    return (part.replace("{}", "IS NULL") + " UNION ALL "
+            + part.replace("{}", "> ?"))
 
 
 def _rollup_stacks(conn: sqlite3.Connection, region: str, house_id: int, stacks_to: int) -> int:
@@ -539,14 +549,13 @@ def _rollup_stacks(conn: sqlite3.Connection, region: str, house_id: int, stacks_
     if last is None or last <= stacks_to:
         return stacks_to
     since = max(stacks_to, last - (STACK_DAYS + 1) * 86400)
-    # last_seen >= first_seen > since: the index of the scans finds only the new ones.
+    # Only the new ones, found on the index of the end times.
     conn.execute(
         "INSERT INTO kpi_stacks SELECT ?, ?, item_id, COALESCE(suffix, ''), first_seen / 86400,"
-        " start_quantity, COUNT(*) FROM auctions INDEXED BY ix_auctions_seen"
-        " WHERE region=? AND house_id=? AND last_seen > ? AND first_seen > ?"
-        " GROUP BY 3, 4, 5, 6 ON CONFLICT (region, house_id, item_id, suffix, day, quantity)"
+        f" start_quantity, COUNT(*) FROM ({_new_since('item_id, suffix, first_seen, start_quantity')})"
+        " WHERE 1 GROUP BY 3, 4, 5, 6 ON CONFLICT (region, house_id, item_id, suffix, day, quantity)"
         " DO UPDATE SET n = n + excluded.n",
-        (region, house_id, region, house_id, since, since))
+        (region, house_id, region, house_id, since, region, house_id, since, since))
     return last
 
 

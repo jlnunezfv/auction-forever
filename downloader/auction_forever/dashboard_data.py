@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import dbfiles, kpis, markets
+from .history import outcome_reason
 
 SNAPSHOT_COLUMNS = ("taken_at", "house", "faction", "auctions", "items", "total_value",
                     "new_auctions", "ended_auctions", "download_seconds")
@@ -579,22 +580,25 @@ class DashboardData:
         for house_id, ts, prev in scans:
             # Only the key, read from the index itself; the rows are fetched
             # by primary key afterwards.
-            part = ("SELECT region, house_id, auction_id FROM auctions"
-                    " WHERE region = ? AND house_id = ?")
-            args += [snapshot.region, house_id]
+            part = ("SELECT region, house_id, auction_id FROM auctions INDEXED BY"
+                    " ix_auctions_ended WHERE region = ? AND house_id = ?")
             if mode == "ended":
-                part += " AND ended_at > ? AND ended_at <= ?"
-                args += [prev, ts]
+                parts.append(part + " AND ended_at > ? AND ended_at <= ?")
+                args += [snapshot.region, house_id, prev, ts]
             else:
-                # Listed at ts: seen at ts or later and first seen at ts or
-                # before. An auction lasts 48 hours at most, so last_seen is
-                # also below ts + MAX_LISTED_HOURS: this keeps the index range
-                # short for old scans.
-                part += (" AND last_seen >= ? AND last_seen < ? AND first_seen <= ?"
-                         " AND first_seen > ?")
-                args += [ts, ts + MAX_LISTED_HOURS * 3600, ts,
-                         prev if mode == "new" else ts - MAX_LISTED_HOURS * 3600]
-            parts.append(part)
+                # Listed at ts: first seen at ts or before, and still listed
+                # or ended after ts (both read from the index itself). An
+                # auction lasts 48 hours at most, so it also ended before
+                # ts + MAX_LISTED_HOURS and was first seen after
+                # ts - MAX_LISTED_HOURS: this keeps the index ranges short.
+                since = prev if mode == "new" else ts - MAX_LISTED_HOURS * 3600
+                parts.append(part + " AND ended_at IS NULL AND first_seen <= ?"
+                             " AND first_seen > ?")
+                args += [snapshot.region, house_id, ts, since]
+                parts.append(part + " AND ended_at > ? AND ended_at < ? AND first_seen <= ?"
+                             " AND first_seen > ?")
+                args += [snapshot.region, house_id, ts, ts + MAX_LISTED_HOURS * 3600, ts,
+                         since]
         source = (" UNION ALL ".join(parts)
                   or "SELECT region, house_id, auction_id FROM auctions WHERE 0")
         where: list[str] = []
@@ -708,6 +712,21 @@ class DashboardData:
             if row is None:
                 return None
             auction = dict(row)
+            # The item details and the explanation of the result are not
+            # stored in the auction row (compact.py): read and written here.
+            auction["bonus_lists"] = auction["modifiers"] = None
+            if auction.get("variant_id") is not None:
+                v = conn.execute("SELECT bonus_lists, modifiers FROM item_variants"
+                                 " WHERE variant_id=?", (auction["variant_id"],)).fetchone()
+                if v is not None:
+                    auction["bonus_lists"] = v["bonus_lists"] or None
+                    auction["modifiers"] = v["modifiers"] or None
+            if auction.get("ended_at") and "outcome_reason" not in auction:
+                ref = auction.get("cancel_ref")
+                auction["outcome_reason"] = outcome_reason(
+                    auction["outcome"], auction["time_left"],
+                    (auction["ended_at"] - auction["last_seen"]) / 3600,
+                    auction.get("cancel_signal"), (None, ref) if ref else None)
             house = conn.execute("SELECT name, faction, server_type FROM houses WHERE region=? AND house_id=?",
                                  (region, house_id)).fetchone()
             item = conn.execute("SELECT name, quality, fetched_at FROM items WHERE item_id=?",
