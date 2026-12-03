@@ -16,7 +16,8 @@ PriceBrokerForever) never deletes the prices. Each side owns one file.
 
 The data is one table per market ("pve_horde"...: every auction house of a
 server type and faction, markets.py) with, per item, the 2 / 8 / 24 h prices
-at 80 % and a few statistics from item_kpis (Formulas & methodology (methodology.py)).
+at 80 %, the listing time and the sell now / wait advice (section 13) and a few
+statistics from item_kpis (Formulas & methodology (methodology.py)).
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import markets
+from . import markets, selltiming
 from .suffixes import BONUS_SUFFIXES
 
 log = logging.getLogger(__name__)
@@ -54,8 +55,22 @@ FIELDS = (
     ("vel", "velocity_per_hour"),  # units sold per hour
     ("stack", "stack_size"),      # usual stack posted
     ("minNow", "min_price_now"),  # lowest price listed at the last download
+    # 13 duration and timing (selltiming.py)
+    ("l2", "listing_2h"),         # listing time (hours) recommended for the 2 h price
+    ("l8", "listing_8h"),
+    ("l24", "listing_24h"),
+    ("when", "sell_when"),        # now / later / days / queue / stuck (for timingHours)
+    ("waitH", "sell_wait_h"),     # hours to wait (0 = sell now)
+    ("at", "sell_at"),            # unix time to sell at
+    ("gain", "sell_gain"),        # expected price change of waiting (0.06 = +6 %)
+    ("then", "sell_price_then"),  # expected price then (copper)
+    ("unsold", "my_unsold_streak"),  # your auctions back unsold in a row since the last sale
+    ("expired", "my_expired"),    # your expired / cancelled / sold auctions (mailbox)
+    ("cancelled", "my_cancelled"),
+    ("sold", "my_sold"),
 )
-INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow"}
+INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow", "l2", "l8", "l24",
+              "at", "then", "unsold", "expired", "cancelled", "sold"}
 
 
 class ExportError(Exception):
@@ -156,8 +171,10 @@ def _value(short: str, value):
         return None
     if short in INT_FIELDS:
         return int(round(value))
-    if short == "vel":
+    if short in ("vel", "gain"):
         return round(float(value), 3)
+    if short == "waitH":
+        return round(float(value), 1)
     return value
 
 
@@ -230,6 +247,8 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         entry = [_value(short, v) for (short, _), v in zip(FIELDS, values)]
         if not any(entry[i] for i in range(5)):  # no price at all
             continue
+        while entry and entry[-1] is None:      # the addon reads a missing value as nil
+            entry.pop()
         m = by_market.setdefault(scope, {"name": markets.name(scope), "dataAt": 0,
                                          "items": {}, "variants": {}})
         m["dataAt"] = max(m["dataAt"], int(computed_at or 0))
@@ -245,6 +264,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "realms": realm_types(conn, region),
         "suffixes": dict(BONUS_SUFFIXES),
         "fields": [short for short, _ in FIELDS],
+        "timingHours": selltiming.PLAN_HORIZON,
         "markets": by_market,
         "shopping": shopping(conn, region),
         "craftVendor": craft_vendor(conn, region),
@@ -311,6 +331,7 @@ def to_lua(data: dict) -> str:
         lines.append(f"    [{int(bonus)}] = {_lua_string(name)},")
     lines.append("  },")
     lines.append("  fields = " + _lua_list(data["fields"]) + ",")
+    lines.append(f"  timingHours = {int(data.get('timingHours') or 8)},")
     lines.append("  markets = {")
     for key in sorted(data["markets"], key=markets.order):
         m = data["markets"][key]

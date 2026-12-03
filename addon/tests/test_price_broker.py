@@ -232,6 +232,30 @@ class DataTest(BrokerTestCase):
         self.assertEqual(d(self.lua.eval("{ sellWithin = 24, duration = 0 }")), 3)
         self.assertEqual(d(self.lua.eval("{ sellWithin = 2, duration = 3 }")), 3)
 
+    def test_duration_index_follows_the_app(self):
+        d = self.ns.Data.DurationIndex
+        entry = self.lua.eval("{ p8 = 1000, l8 = 24 }")
+        self.assertEqual(d(self.lua.eval("{ sellWithin = 8, duration = 0 }"), entry), 3)
+        # a duration chosen by hand wins
+        self.assertEqual(d(self.lua.eval("{ sellWithin = 8, duration = 1 }"), entry), 1)
+        # no listing from the app: shortest that covers "sell within"
+        self.assertEqual(d(self.lua.eval("{ sellWithin = 8, duration = 0 }"),
+                           self.lua.eval("{ p8 = 1000 }")), 2)
+
+    def test_timing_text(self):
+        t = self.ns.Data.TimingText
+        self.assertIsNone(t(None, 8, 1000))
+        self.assertIn("Sell now", t(self.lua.eval("{ when = 'now' }"), 8, 1000))
+        text = t(self.lua.eval("{ when = 'later', at = 1000 + 6 * 3600, gain = 0.07 }"), 8, 1000)
+        self.assertIn("Wait 6 h", text)
+        self.assertIn("+7 %", text)
+        # the wait is over
+        self.assertIn("is over", t(self.lua.eval("{ when = 'later', at = 900 }"), 8, 1000))
+        text = t(self.lua.eval("{ when = 'stuck', unsold = 3, expired = 2, cancelled = 1 }"),
+                 8, 1000)
+        self.assertIn("3 of your auctions", text)
+        self.assertIn("0 sold, 2 expired, 1 cancelled, 3 unsold in a row", text)
+
     def test_money_text(self):
         self.assertEqual(self.ns.MoneyText(123456), "12g 34s 56c")
         self.assertEqual(self.ns.MoneyText(10005), "1g 0s 5c")
@@ -465,7 +489,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 2 here (3 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.3.1")
+        self.assertEqual(meta["Version"], "1.4.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")

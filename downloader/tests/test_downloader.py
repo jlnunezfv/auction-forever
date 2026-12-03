@@ -1,7 +1,8 @@
 import pytest
 import gzip
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 
 from auction_forever.api import ApiError
 from auction_forever.config import Config, load_config
@@ -15,8 +16,14 @@ HOUSES = [
 ]
 
 
+# Recent data (raw downloads older than keep_snapshots_days are pruned).
+BASE = (datetime.now(timezone.utc) - timedelta(hours=2)).replace(minute=0, second=0,
+                                                                  microsecond=0)
+LAST_MODIFIED = format_datetime(BASE, usegmt=True)
+
+
 class FakeClient:
-    def __init__(self, fail_house=None, empty_houses=(), last_modified="Sun, 29 Nov 2026 10:00:00 GMT"):
+    def __init__(self, fail_house=None, empty_houses=(), last_modified=LAST_MODIFIED):
         self.calls = []
         self.fail_house = fail_house
         self.empty_houses = set(empty_houses)
@@ -204,7 +211,7 @@ def test_empty_house_is_skipped(tmp_path):
 def test_house_suddenly_empty_aborts(tmp_path):
     cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path))
     Downloader(cfg, client=FakeClient()).run_once()
-    later = FakeClient(empty_houses={111}, last_modified="Sun, 29 Nov 2026 11:00:00 GMT")
+    later = FakeClient(empty_houses={111}, last_modified=format_datetime(BASE + timedelta(hours=1), usegmt=True))
     result = Downloader(cfg, client=later).run_once()
     assert result.aborted
     assert _count(tmp_path, "snapshots") == 3  # only the first download

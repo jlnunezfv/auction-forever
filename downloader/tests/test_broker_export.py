@@ -60,6 +60,20 @@ def test_collect(tmp_path):
     assert data["suffixes"][12722] == "of the Bear"
 
 
+def test_collect_duration_and_timing(tmp_path):
+    db = make_db(tmp_path)
+    db.conn.execute("UPDATE item_kpis SET listing_8h = 24, sell_when = 'later', sell_wait_h = 6,"
+                    " sell_at = 1767247200, sell_gain = 0.0712, my_unsold_streak = 2"
+                    " WHERE scope = 'pve_horde' AND item_id = 2589")
+    data = be.collect(db.conn, "eu", now=1767225600)
+    entry = dict(zip(data["fields"], data["markets"]["pve_horde"]["items"][2589]))
+    assert entry["l8"] == 24 and entry["when"] == "later" and entry["waitH"] == 6.0
+    assert entry["at"] == 1767247200 and entry["gain"] == 0.071 and entry["unsold"] == 2
+    assert data["timingHours"] == 8
+    lua = be.to_lua(data)
+    assert "timingHours = 8," in lua and '"later"' in lua
+
+
 def test_folder_rules(tmp_path):
     folder = addons(tmp_path)
     assert be.data_folder("", str(folder)) == folder / be.DATA_ADDON

@@ -45,6 +45,9 @@ def test_market_fields(tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM item_kpis WHERE scope LIKE 'house:%'"
                         ).fetchone()[0] == 0
     assert kpi(conn, "all")["price_8h_80"] is None
+    # 13: duration and timing
+    assert k["listing_8h"] in (2, 8, 24) and k["listing_24h"] in (2, 8, 24)
+    assert k["sell_when"] in ("now", "later", "days") and k["sell_at"] > 0
     conn.close()
     db.close()
 
@@ -63,6 +66,9 @@ def test_item_analysis(tmp_path):
     assert any("8 h price" in r["mark"] for r in a.book)
     assert [m["name"] for m in a.markets] == ["PvE Alliance", "PvE Horde"]
     assert a.patterns is not None
+    assert a.timing is not None and a.timing.code in ("now", "later", "days")
+    assert all(r["listing"] in ("2 h", "8 h", "24 h") for r in a.horizons)
+    assert any(r.startswith("Post the 8 h price for") for r in a.reasons)
     # The user's own auction is left out of the queue.
     conn.execute("INSERT INTO addon_scans (scan_id, region, character, house_label,"
                  " started_at, rows_stored) VALUES ('s', 'eu', 'Me', 'Alliance', 0, 0)")

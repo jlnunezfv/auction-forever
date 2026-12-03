@@ -29,7 +29,9 @@ ns.DEFAULTS = {
     -- hours with an 80 % chance (2, 8 or 24).
     sellWithin = 8,
     -- Auction duration index (1, 2 or 3: the three durations of the game).
-    -- 0 = follow "Sell within" (shortest duration that covers it).
+    -- 0 = Auto: the listing time the app recommends for the price used
+    -- (lowest expected cost of posting again), else the shortest duration
+    -- that covers "Sell within".
     duration = 0,
     -- How the suggested price is chosen:
     --   "app"      the app's recommended price as it is;

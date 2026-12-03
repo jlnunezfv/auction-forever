@@ -643,10 +643,11 @@ function UI:RefreshTotals()
     end
     local quantity = tonumber(self.d.qty:GetText()) or 0
     local price = self.d.money:Get()
-    local durationIndex = ns.Data.DurationIndex(ns.settings)
+    local durationIndex = ns.Data.DurationIndex(ns.settings, item.entry)
     local isCommodity = ns.Search.IsCommodity(item.location)
     local deposit = ns.Post.Deposit(item, item.location, durationIndex, math.max(1, quantity), isCommodity)
-    local parts = { "Duration " .. DurationLabel(durationIndex) }
+    local auto = (ns.settings.duration or 0) == 0 and item.entry and item.entry["l" .. (ns.settings.sellWithin or 8)]
+    local parts = { "Duration " .. DurationLabel(durationIndex) .. (auto and " (app)" or "") }
     if price and quantity > 0 then
         parts[#parts + 1] = "total " .. ns.MoneyString(price * quantity)
     end
@@ -697,8 +698,11 @@ function UI:RefreshDetail()
         if e.p50 then extra[#extra + 1] = "usual " .. ns.MoneyString(e.p50) end
         if e.grade then extra[#extra + 1] = "confidence " .. e.grade end
         if e.vel then extra[#extra + 1] = string.format("%.1f sold/h", e.vel) end
-        d.stats:SetText(string.format("App prices to sell with 80 %% chance (%s): %s\n%s",
-            ns.Data.MarketName(market), table.concat(parts, "   "), table.concat(extra, "   ")))
+        local app = ns.Data:App()
+        local timing = ns.Data.TimingText(e, app and app.timingHours)
+        d.stats:SetText(string.format("App prices to sell with 80 %% chance (%s): %s\n%s%s",
+            ns.Data.MarketName(market), table.concat(parts, "   "), table.concat(extra, "   "),
+            timing and ("\n" .. timing) or ""))
     else
         d.stats:SetText(ns.Data:Problem() or ("The app has no price for this item in " .. ns.Data.MarketName(market) .. "."))
     end
@@ -754,7 +758,7 @@ function UI:DoPost()
         return
     end
     local ok, message = ns.Post:Post(item, tonumber(self.d.qty:GetText()), self.d.money:Get(),
-        ns.Data.DurationIndex(ns.settings), self.suggested)
+        ns.Data.DurationIndex(ns.settings, item.entry), self.suggested)
     ns.Print(message)
     if ok then
         self.d.reason:SetText(message)

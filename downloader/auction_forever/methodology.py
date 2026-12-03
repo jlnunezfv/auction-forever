@@ -287,7 +287,48 @@ with the units to buy and a price limit:</p>
 <p>slack = {v("craft_buy_slack")}. Broker Buy counts what you buy from the moment the craft
 list last changed and shows the units still to buy.</p>
 """),
-        ("timing", "13. When the numbers are updated (background work)", f"""
+        ("selltiming", "13. Auction duration and when to sell", f"""
+<p>Next to its 2 / 8 / 24 h prices every item gets three answers (selltiming.py). They are
+computed in the statistics run for every auction house, shown on the item sheet (Verdict
+and Sell tab) and sent to Price Broker Forever.</p>
+<p><b>13.1 Duration.</b> For a price p each listing time L of the game (2, 8 or 24 h) is a
+cycle repeated until the stack sells. With P_L = the chance to sell within L at p (section
+3, after calibration):</p>
+{f("E_L = (1 - P_L) / P_L                 expected re-posts" + chr(10) +
+   "C_L = E_L x (d x L + c x p)            expected cost per unit" + chr(10) +
+   "L*  = the shortest L with C_L <= min C + t x p")}
+<p>d = deposit per unit and listing hour (what you paid with Price Broker, else your mailbox
+deposits, else {v("craft_deposit_rate")} of the vendor price per 12 h); the game gives the
+deposit back with a sale, so it is lost only when the auction expires. c =
+{v("repost_cost")} (collecting and posting again, and the risk of a stale price), t =
+{v("duration_tie")}. A longer listing always sells more often at the same price, so a
+shorter one is chosen only when it costs about the same: the price stays fresh.</p>
+<p><b>13.2 Sell now or wait.</b> ({v("timing_on")}) For the price that sells within
+{v("timing_horizon")}: the search of section 3 is run again as if the auction were posted
+later today, every {v("slot_step")}, with past windows that start at that hour of the day
+(busy hours bring more buyers and more sellers; both are counted) and the order book of now.
+For the next {v("max_wait_days")} the change of the daily lowest price is expected from:</p>
+{f("return to its usual level:  g x (1 - 0.5^(24 d / half-life))   g = -ln(1 + now vs usual)" + chr(10) +
+   "or, without a half-life:     s x ln(1 + trend 7 d) x d / 7" + chr(10) +
+   "plus the weekday effect:     w(day then) - w(today)")}
+<p>s = {v("trend_trust")}; the half-life of the gaps comes from the fair value (section 8). A
+weekday effect w is the median of the daily price against the 7 days around it; it counts
+when at least {v("weekday_weeks")} weeks have it, {v("weekday_agree")} of them agree on its
+sign and it is at least {v("weekday_min")}. Each option is worth</p>
+{f("gain(t) = ln(p_t / p_now) - k x t / 24 h")}
+<p>with k = {v("wait_cost_day")} (gold tied up, the market may move). Waiting is advised when
+the best gain is at least {v("wait_min_gain")}; then the app gives the hour (or day) and the
+expected price. When nothing sells above the min price now, the wait shown is the time for
+buyers to take the units listed under it (units / sales per hour, at most
+{v("queue_max_h")}).</p>
+<p><b>13.3 Your unsold auctions.</b> From the mailbox results of the last
+{v("unsold_days")} (the scanner addon reads sold, expired and cancelled mails), per item:
+how many sold, expired and were cancelled, and how many came back unsold in a row since the
+last sale. From {v("stuck_after")} in a row the advice is to sell now at the 2 h price
+instead of waiting again. These results also correct the chances of the item (section
+5).</p>
+"""),
+        ("timing", "14. When the numbers are updated (background work)", f"""
 <p>Three jobs run side by side, each in its own process, so none waits for another and the
 window never waits for them:</p>
 <ul>

@@ -332,7 +332,61 @@ limit = price of the last unit needed in the book x (1 + slack)
 slack = 5 %. Broker Buy counts what you buy from the moment the craft
 list last changed and shows the units still to buy.
 
-## 13. When the numbers are updated (background work)
+## 13. Auction duration and when to sell
+
+Next to its 2 / 8 / 24 h prices every item gets three answers (selltiming.py). They are
+computed in the statistics run for every auction house, shown on the item sheet (Verdict
+and Sell tab) and sent to Price Broker Forever.
+
+**13.1 Duration.** For a price p each listing time L of the game (2, 8 or 24 h) is a
+cycle repeated until the stack sells. With P_L = the chance to sell within L at p (section
+3, after calibration):
+
+```
+E_L = (1 - P_L) / P_L                 expected re-posts
+C_L = E_L x (d x L + c x p)            expected cost per unit
+L*  = the shortest L with C_L d = deposit per unit and listing hour (what you paid with Price Broker, else your mailbox
+deposits, else 15 % of the vendor price per 12 h); the game gives the
+deposit back with a sale, so it is lost only when the auction expires. c =
+1 % (collecting and posting again, and the risk of a stale price), t =
+0.5 %. A longer listing always sells more often at the same price, so a
+shorter one is chosen only when it costs about the same: the price stays fresh.
+
+**13.2 Sell now or wait.** (on) For the price that sells within
+8 h: the search of section 3 is run again as if the auction were posted
+later today, every 3 h, with past windows that start at that hour of the day
+(busy hours bring more buyers and more sellers; both are counted) and the order book of now.
+For the next 3 days the change of the daily lowest price is expected from:
+
+```
+return to its usual level:  g x (1 - 0.5^(24 d / half-life))   g = -ln(1 + now vs usual)
+or, without a half-life:     s x ln(1 + trend 7 d) x d / 7
+plus the weekday effect:     w(day then) - w(today)
+```
+
+s = 50 %; the half-life of the gaps comes from the fair value (section 8). A
+weekday effect w is the median of the daily price against the 7 days around it; it counts
+when at least 4 weeks have it, 75 % of them agree on its
+sign and it is at least 3 %. Each option is worth
+
+```
+gain(t) = ln(p_t / p_now) - k x t / 24 h
+```
+
+with k = 1 % (gold tied up, the market may move). Waiting is advised when
+the best gain is at least 5 %; then the app gives the hour (or day) and the
+expected price. When nothing sells above the min price now, the wait shown is the time for
+buyers to take the units listed under it (units / sales per hour, at most
+72 h).
+
+**13.3 Your unsold auctions.** From the mailbox results of the last
+60 days (the scanner addon reads sold, expired and cancelled mails), per item:
+how many sold, expired and were cancelled, and how many came back unsold in a row since the
+last sale. From 2 in a row the advice is to sell now at the 2 h price
+instead of waiting again. These results also correct the chances of the item (section
+5).
+
+## 14. When the numbers are updated (background work)
 
 Three jobs run side by side, each in its own process, so none waits for another and the
 window never waits for them:
