@@ -31,10 +31,11 @@ import multiprocessing as mp
 import queue
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 from typing import Any, Callable
 
-from . import perflog
+from . import perflog, profiling
 
 log = logging.getLogger(__name__)
 
@@ -153,6 +154,11 @@ def _job_main(conn, target: str) -> None:
                 return
             if command[0] == "cancel":
                 cancel.set()
+            elif command[0] == "profile":  # switched on or off from the Log page
+                if command[1]:
+                    profiling.start(command[1])
+                else:
+                    profiling.stop()
             else:
                 commands.put(command)
                 if command[0] == "close":
@@ -167,19 +173,40 @@ def _job_main(conn, target: str) -> None:
         if command[0] != "run":
             continue
         cancel.clear()
+        profile = command[2] if len(command) > 2 else None
+        if profile:
+            profiling.start(profile["folder"])
+        elif len(command) > 2:
+            profiling.stop()
 
         def progress(text, done=None, total=None):
+            profiling.note(f"{text} ({done} of {total})" if total else str(text))
             send(("progress", str(text), done, total))
 
         perflog.take_lock_wait()
         try:
-            result = fn(progress, cancel.is_set, **command[1])
+            with profiling.task(command[3] if len(command) > 3 else target):
+                result = fn(progress, cancel.is_set, **command[1])
             send(("result", result, perflog.take_lock_wait()))
         except Cancelled:
             send(("cancelled", perflog.take_lock_wait()))
         except Exception as exc:  # reported to the window, the process goes on
             logging.getLogger(__name__).exception("%s failed", target)
             send(("error", f"{type(exc).__name__}: {exc}", perflog.take_lock_wait()))
+
+
+_JOBS: "weakref.WeakSet[JobProcess]" = weakref.WeakSet()
+
+
+def set_profiling(folder) -> None:
+    """Profiling on (into folder) or off (None) in this process and in every
+    job process (the Log page's button)."""
+    if folder:
+        profiling.start(folder)
+    else:
+        profiling.stop()
+    for job in list(_JOBS):
+        job.set_profiling(folder)
 
 
 class JobProcess:
@@ -200,6 +227,8 @@ class JobProcess:
         self._process: Any = None
         self._conn: Any = None
         self._lock = threading.Lock()
+        self._send_lock = threading.Lock()
+        _JOBS.add(self)
 
     def _start(self) -> None:
         ctx = mp.get_context("spawn")  # the same on Windows and elsewhere
@@ -240,12 +269,16 @@ class JobProcess:
             if self._process is None or not self._process.is_alive():
                 self._start()
             process, conn = self._process, self._conn
-        conn.send(("run", kwargs or {}))
+        folder = profiling.active()
+        with self._send_lock:
+            conn.send(("run", kwargs or {}, {"folder": str(folder)} if folder else None,
+                       perflog.LABELS.get(self.name, self.name.capitalize())))
         cancel_sent = False
         while True:
             if cancel is not None and cancel.is_set() and not cancel_sent:
                 try:
-                    conn.send(("cancel",))
+                    with self._send_lock:
+                        conn.send(("cancel",))
                 except (OSError, ValueError):
                     pass
                 cancel_sent = True
@@ -278,6 +311,19 @@ class JobProcess:
             elif kind == "error":
                 state["wait"] = message[2]
                 raise RuntimeError(message[1])
+
+    def set_profiling(self, folder) -> None:
+        """Switch profiling on (folder) or off (None) in the running process,
+        so the job running now is watched too (profiling.py)."""
+        with self._lock:
+            process, conn = self._process, self._conn
+        if process is None or not process.is_alive():
+            return  # the next run takes the setting with it
+        try:
+            with self._send_lock:
+                conn.send(("profile", str(folder) if folder else None))
+        except (OSError, ValueError):
+            pass
 
     def _forget(self, process) -> None:
         with self._lock:
@@ -376,7 +422,7 @@ class Runner:
                 self.on_done(None, str(exc) or "stopped")
                 return
             except Exception as exc:  # the runner goes on whatever happens
-                log.exception("%s failed", LABELS.get(self.name, self.name))
+                log.exception("%s failed", perflog.LABELS.get(self.name, self.name.capitalize()))
                 self._running.clear()
                 self.on_done(None, str(exc) or type(exc).__name__)
                 return

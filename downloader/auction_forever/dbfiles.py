@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 
 STATS_FILE = "stats.db"
 SPLIT_KEY = "stats_split"
+WAL_LIMIT = 64 * 1024 * 1024  # bytes: journal_size_limit of history.db and stats.db
 # Computed from the raw data and used by no view of history.db (a view can
 # only use tables of its own file).
 STATS_TABLES = (
@@ -80,6 +81,7 @@ def attach(conn: sqlite3.Connection, db_path, readonly: bool = False,
     conn.execute(f"ATTACH DATABASE ? AS {name}", (str(path),))
     conn.execute(f"PRAGMA {name}.journal_mode=WAL")
     conn.execute(f"PRAGMA {name}.synchronous=NORMAL")
+    conn.execute(f"PRAGMA {name}.journal_size_limit={WAL_LIMIT}")
     return True
 
 

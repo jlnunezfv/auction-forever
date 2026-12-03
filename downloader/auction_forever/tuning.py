@@ -89,6 +89,7 @@ B = "auction_forever.backup"
 SJ = "auction_forever.statsjob"
 PL = "auction_forever.perflog"
 FR = "auction_forever.freshness"
+PR = "auction_forever.profiling"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -378,6 +379,22 @@ PARAMS: tuple[Param, ...] = (
     Param("log_seconds", "work", "Log line of a running task every (seconds)", 5, "int", 1,
           120, "While a long task runs, the Log page gets a line this often with what it is"
           " doing and for how long.", ((W, "LOG_SECONDS", 1),)),
+    Param("profile_sample_seconds", "work", "Profiling: look at a task every (seconds)", 0.5,
+          "float", 0.05, 10, "While profiling is on (Log page), how often the app notes what"
+          " each task is doing. Shorter: more detail, a little more work.",
+          ((PR, "SAMPLE_SECONDS", 1),)),
+    Param("profile_flush_seconds", "work", "Profiling: rewrite a running report every"
+          " (seconds)", 30, "int", 5, 600, "The report of a task still running is written this"
+          " often, so a task that is stopped or never ends leaves one too.",
+          ((PR, "FLUSH_SECONDS", 1),)),
+    Param("profile_min_seconds", "work", "Profiling: keep reports of runs from (seconds)", 2.0,
+          "float", 0, 600, "Shorter task runs leave no report.", ((PR, "MIN_SECONDS", 1),)),
+    Param("profile_keep", "work", "Profiling: reports kept", 200, "int", 10, 5000,
+          "The oldest reports beyond this number are deleted.", ((PR, "KEEP_REPORTS", 1),)),
+    Param("profile_cprofile", "work", "Profiling: count every function call (cProfile)", True,
+          "bool", help="Adds Python's profiler (calls and time per function) to the reports"
+          " of tasks started while profiling is on. Makes them a little slower.",
+          targets=((PR, "USE_CPROFILE", 1),)),
     Param("backup_every_hours", "work", "Back up the database every (hours)", 24, "int", 0,
           720, "A compact, checked copy of the database is made this often (in the"
           " background, while everything else goes on). 0 = no automatic backups.",

@@ -98,6 +98,21 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         data_dir.mkdir(parents=True, exist_ok=True)
         open_path(data_dir)
 
+    def set_profiling(on: bool):
+        """The Log page's "Activate profiling" button (profiling.py)."""
+        from .. import background, profiling
+        folder = profiling.folder_of(data_dir)
+        if on:
+            folder.mkdir(parents=True, exist_ok=True)
+        background.set_profiling(folder if on else None)
+        return folder
+
+    def open_profiling_folder():
+        from .. import profiling
+        folder = profiling.folder_of(data_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        open_path(folder)
+
     def apply_config(new_cfg) -> None:
         folder_changed = (new_cfg.wow_addons_path, new_cfg.wow_savedvariables_path) != \
             (state["cfg"].wow_addons_path, state["cfg"].wow_savedvariables_path)
@@ -557,6 +572,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "base": lambda: base,
         "data_folder": open_data_folder,
         "open_log": lambda: open_path(base / "auction_forever.log"),
+        "profiling": set_profiling,
+        "open_profiling": open_profiling_folder,
         "data_usage": data_usage,
         "move_data": move_data,
         "delete_old_data": delete_old_data,

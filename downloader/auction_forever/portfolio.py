@@ -205,7 +205,8 @@ def paper_trades(conn, region: str, now: int) -> list[dict]:
         if houses and target:
             marks = ",".join("?" * len(houses))
             sold = conn.execute(
-                "SELECT COALESCE(SUM(sold_quantity), 0) FROM auctions WHERE region = ?"
+                "SELECT COALESCE(SUM(sold_quantity), 0) FROM auctions"
+                " INDEXED BY ix_auctions_item WHERE region = ?"
                 f" AND house_id IN ({marks}) AND item_id = ? AND COALESCE(suffix, '') = ?"
                 " AND outcome = 'sold' AND COALESCE(cancel_signal, '') = '' AND ended_at > ?"
                 " AND ended_at <= ? AND unit_price >= ?",

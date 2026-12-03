@@ -117,6 +117,7 @@ def stack_sizes(conn, region: str, houses, since: int, keys=None) -> dict:
         (item_id, suffix), = keys
         cur = conn.execute(
             "SELECT item_id, COALESCE(suffix, ''), start_quantity, COUNT(*) FROM auctions"
+            " INDEXED BY ix_auctions_item"
             f" WHERE region=? AND house_id {_in(houses)} AND item_id=? AND COALESCE(suffix, '')=?"
             " AND first_seen >= ? GROUP BY 1, 2, 3", (region, *houses, item_id, suffix, since))
     for item, sfx, qty, n in cur:
@@ -657,7 +658,8 @@ def calibrate(conn, region: str, scope: str, houses, models: dict, t_end: int,
         series = sm.Series(model.series.demand, model.series.posts, model.series.covered, hour,
                            model.series.first_hour)
         ahead = conn.execute(
-            "SELECT COALESCE(SUM(quantity), 0) FROM auctions WHERE region=? AND house_id"
+            "SELECT COALESCE(SUM(quantity), 0) FROM auctions INDEXED BY ix_auctions_item"
+            " WHERE region=? AND house_id"
             f" {_in(houses)} AND item_id=? AND COALESCE(suffix, '')=? AND first_seen < ?"
             " AND last_seen >= ? AND unit_price <= ?",
             (region, *houses, item, sfx, first_seen, first_seen, price)).fetchone()[0]
@@ -767,9 +769,12 @@ def market_houses(conn, region: str, market: str) -> tuple:
 
 
 def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
-                  tz=None) -> ItemAnalysis:
+                  tz=None, full: bool = True) -> ItemAnalysis:
     """Everything the Item analysis shows for one item in one market: every
-    auction house of its server type and faction added up."""
+    auction house of its server type and faction added up. full=False (My
+    auctions) stops after the prices, the book and the advice: no survival
+    table, price history, patterns or other markets, which only the item
+    sheet shows and which read the most rows."""
     from . import markets
     sfx = suffix or ""
     a = ItemAnalysis(market, markets.name(market), markets.faction_of(market))
@@ -903,11 +908,14 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
             if row is not None:
                 text = f"{h} h price {_money(r.price)} just below"
                 row["mark"] = f"{row['mark']}, {text}" if row["mark"] else text
-        a.survival = survival_by_band(conn, region, houses, item_id, sfx, k, t_end)
+        if full:
+            a.survival = survival_by_band(conn, region, houses, item_id, sfx, k, t_end)
     else:
         a.verdict = "No sales seen in this auction house yet"
         a.reasons.append("The prices for 2, 8 and 24 hours need genuine sales of the item in"
                          f" the {a.market_name} auction house.")
+    if not full:
+        return a
 
     # price history (the lowest price of the market each hour), trend line and events
     since = t_end - 30 * 86400
@@ -1005,7 +1013,8 @@ def survival_by_band(conn, region: str, houses, item_id: int, sfx: str, k: dict,
     try:
         cur = conn.execute(
             "SELECT unit_price, first_seen, COALESCE(ended_at, last_seen), outcome,"
-            " COALESCE(cancel_signal, '') FROM auctions WHERE region=? AND house_id"
+            " COALESCE(cancel_signal, '') FROM auctions INDEXED BY ix_auctions_item"
+            " WHERE region=? AND house_id"
             f" {_in(houses)} AND item_id=? AND COALESCE(suffix, '')=? AND first_seen >= ?"
             " AND unit_price IS NOT NULL AND (ended_at IS NOT NULL OR last_seen < ?)",
             (region, *houses, item_id, sfx, t_end - 14 * 86400, t_end - 3600))

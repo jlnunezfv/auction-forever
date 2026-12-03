@@ -649,3 +649,24 @@ def test_every_page_has_a_data_status_light(window):
     state["stats"] = JobState(pending=True)
     window.go("opportunities")
     assert window.current_page().light_color[0] == "orange"
+
+
+def test_log_page_switches_profiling_on_and_off(window, tmp_path):
+    from auction_forever import background, profiling
+    folder = tmp_path / "profiling"
+
+    def set_profiling(on):
+        background.set_profiling(folder if on else None)
+        return folder
+
+    window.shared.actions["profiling"] = set_profiling
+    window.go("log")
+    page = window.current_page()
+    page.profile.click()
+    try:
+        assert profiling.active() == folder
+        assert page.profile.text() == "Stop profiling" and str(folder) in page.profiling_note.text()
+    finally:
+        page.profile.click()
+    assert profiling.active() is None and page.profile.text() == "Activate profiling"
+    assert any("Profiling off" in line for line in window.shared.log_lines)

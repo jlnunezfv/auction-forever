@@ -26,6 +26,7 @@ files = [
     "auction_forever/ingame.py", "auction_forever/markets.py",
     "auction_forever/methodology.py", "auction_forever/migrations.py",
     "auction_forever/ownresults.py", "auction_forever/perflog.py",
+    "auction_forever/profiling.py",
     "auction_forever/portfolio.py", "auction_forever/prefs.py",
     "auction_forever/progress.py", "auction_forever/ratelimit.py",
     "auction_forever/sandbox.py", "auction_forever/scheduler.py",

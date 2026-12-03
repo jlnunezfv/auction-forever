@@ -124,6 +124,17 @@ messages of the app (downloads, statistics, errors). If the lines keep
 coming, the app is working. **Clear** empties the page, **Open log file**
 opens `auction_forever.log`, which keeps everything.
 
+**Activate profiling** (Log page) records where every task spends its time:
+while it is on, each run of the download, the statistics, the addon import,
+the backup, My auctions and the page reads writes one text report to the
+`profiling` folder of the data folder (**Open profiling folder**): its steps
+with the time each took, the app lines where the time went (slow database
+queries included) and Python's profiler counts. It also reaches tasks that
+are already running, so a task that seems stuck can be looked at; a running
+report is rewritten every 30 seconds. It is off when the app starts. Send
+the reports to find what makes the app slow (Settings > Background work has
+its settings).
+
 Colours mean the same everywhere: **green** = sells soon / alert reached /
 new, **orange** = the auction you opened, a cancellation or a download in
 progress, **red** = a problem. **Theme** in Settings switches between

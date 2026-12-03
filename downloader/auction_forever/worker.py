@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import perflog
+from . import perflog, profiling
 
 log = logging.getLogger(__name__)
 
@@ -89,8 +89,10 @@ def _worker_main(conn, cfg, base_dir, client_factory=None) -> None:
             reporter = threading.Thread(target=report, daemon=True)
             reporter.start()
             perflog.take_lock_wait()
+            folder = command[1] if len(command) > 1 else None
             try:
-                result = downloader.run_once()
+                with profiling.task("Download", folder):
+                    result = downloader.run_once()
             finally:
                 done.set()
                 reporter.join()
@@ -155,7 +157,8 @@ class ProcessDownloader:
     def _run_once(self, state):
         if self._process is None or not self._process.is_alive():
             self._start()
-        self._conn.send(("run",))
+        folder = profiling.active()
+        self._conn.send(("run", str(folder) if folder else None))
         while True:
             if not self._conn.poll(1.0):
                 if not self._process.is_alive():

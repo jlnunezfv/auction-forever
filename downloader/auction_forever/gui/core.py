@@ -14,6 +14,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from .. import profiling
 from ..market import Alert, Context, MarketData, WatchlistStore
 from ..prefs import Prefs
 
@@ -112,7 +113,8 @@ class Shared(QObject):
         threads kept for the pages' reads (their database cache stays warm)."""
         def run():
             try:
-                result = work()
+                with profiling.task(name):  # profiled while profiling is on (Log page)
+                    result = work()
             except Exception as exc:  # shown, not raised: the window must go on
                 log.exception("%s failed", name)
                 message = f"{name} failed: {exc}"
@@ -214,7 +216,7 @@ class Shared(QObject):
             if failed is not None:
                 failed(message)
 
-        self.background(lambda: work(report), finished, title, broke)
+        self.background(lambda: work(profiling.noting(report)), finished, title, broke)
 
     def busy(self, title: str) -> bool:
         return any(t.title == title for t in self.tasks.values())
