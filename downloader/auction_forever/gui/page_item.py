@@ -130,6 +130,9 @@ class ItemPage(Page):
                        " with the chance aimed at, and its interval"),
             "p24": Card("Sell in 24 h", "Highest price that sells the usual stack within 24"
                         " hours with the chance aimed at, and its interval"),
+            "when": Card("When to sell", "Sell now or wait for a better hour or day, and the"
+                         " listing time for the 8 h price (Formulas & methodology, section"
+                         " 13)"),
             "now": Card("Buy now", "Average price of the few cheapest units listed now (no"
                         " single bait unit), against the usual lowest price"),
             "vel": Card("Sales / hour", "Units bought per hour, and days of stock listed"),
@@ -389,6 +392,19 @@ class ItemPage(Page):
                 c[f"p{h}"].set("Wait" if k.get("engine") == "ok" else "–",
                                "too many units ahead" if k.get("engine") == "ok"
                                else "not enough sales yet", None)
+        from .. import selltiming
+        when = selltiming.when_text(k.get("sell_when"), k.get("sell_wait_h"), k.get("sell_at"))
+        listing = k.get(f"listing_{selltiming.PLAN_HORIZON}h")
+        sub = []
+        if listing:
+            sub.append(f"post for {listing} h")
+        if k.get("sell_gain") and k.get("sell_when") in ("later", "days"):
+            sub.append(f"{k['sell_gain']:+.0%}")
+        if k.get("my_unsold_streak"):
+            sub.append(f"{k['my_unsold_streak']} unsold in a row")
+        c["when"].set(when or "–", "  ·  ".join(sub),
+                      "green" if k.get("sell_when") in ("now", "stuck") else (
+                          "orange" if when else None))
         vs = k.get("price_vs_normal")
         tone = "green" if vs is not None and vs <= -0.15 else (
             "red" if vs is not None and vs >= 0.25 else None)
@@ -520,13 +536,20 @@ class ItemPage(Page):
             self.sell_curve.set_rows([])
             return
         target = a.targets.get(24, sm.TARGET)
+        t = a.timing
+        when = ""
+        if t is not None and t.code not in ("none", ""):
+            when = f" When: {selltiming_text(t)}."
         self.sell_note.setText(
             f"Aiming at {target:.0%} chance{' (corrected with what really sold)' if a.recalibrated else ''}."
-            f" Cut {a.cut:.0%}. Your own auctions are left out of the queue.")
+            f" Cut {a.cut:.0%}. Your own auctions are left out of the queue.{when}")
         res = sm.sell_prices(a.model, qty, a.pct, k.get("floor_price"), k.get("p90"), a.cut,
                              target, a.deposit)
+        from .. import selltiming
         rows = []
         for h, r in res.items():
+            if r.price:
+                r.listing = selltiming.choose_listing(a.model, r.price, qty, a.deposit_h).hours
             rows.append({"horizon": f"{h} h", "price": r.price,
                          "interval": (f"{fmt.format_money(r.low)} – {fmt.format_money(r.high)}"
                                       if r.low and r.high else ""),
@@ -672,3 +695,10 @@ class ItemPage(Page):
         return {1: self.assist_table, 2: self.book_table, 4: self.compare_table,
                 5: self.stats_table}.get(self.tabs.currentIndex())
 
+
+def selltiming_text(t) -> str:
+    """The sell now / wait advice of an item analysis (13.2) in one line."""
+    import time as _time
+    from .. import selltiming
+    at = int(_time.time() + t.wait_h * 3600) if t.wait_h else None
+    return f"{selltiming.when_text(t.code, t.wait_h, at)} ({t.reason})"

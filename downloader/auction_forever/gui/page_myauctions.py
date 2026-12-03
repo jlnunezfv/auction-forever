@@ -72,6 +72,12 @@ class MyAuctionsPage(Page):
             Col("suggested", "Suggested price", "money", "Highest price that sells within 24 h"
                 " with your chance (80 %)", 120),
             Col("suggested_chance", "Chance at suggested", "pct", hidden=True),
+            Col("repost_listing", "Post for", tip="Listing time to choose when you post it"
+                " again at the suggested price (lowest expected cost of re-posting)"),
+            Col("when", "When to sell", tip="Sell now, or wait for a better hour or day"
+                " (Formulas & methodology, section 13)", width=110),
+            Col("unsold_streak", "Unsold in a row", "num", "Your auctions of this item that"
+                " came back unsold (expired or cancelled) since its last sale"),
             Col("p50", "Usual sale price", "money", "Median price of genuine sales", 120),
             Col("expected_net", "Expected gold", "money", "Price x units x chance in the time"
                 " left, after the 5 % cut", 120),
@@ -107,6 +113,8 @@ class MyAuctionsPage(Page):
             Col("sold", "Sold", "num"), Col("expired", "Expired", "num"),
             Col("cancelled", "Cancelled", "num"),
             Col("sell_through", "Sold %", "pct", "Auctions sold out of all that ended"),
+            Col("unsold_streak", "Unsold in a row", "num", "Expired or cancelled since the"
+                " last sale (counted over the days of Settings > Duration and timing)"),
             Col("units_sold", "Units sold", "num"),
             Col("avg_price", "Average price", "money", width=120),
             Col("net", "Net gold", "money", "After the auction house cut", 120),

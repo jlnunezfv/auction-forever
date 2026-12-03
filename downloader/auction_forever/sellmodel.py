@@ -294,6 +294,9 @@ class Model:
         # after it (from the user's own results, market + item).
         self.recal: dict = {}
         self.offset: float = 0.0
+        # 13.2: a model shifted to a later start hour keeps the market floor
+        # of now (same order book), set here so it is not computed again
+        self.fixed_low: int | None = None
 
     def windows(self, hours: int) -> list[Window]:
         ws = self._windows.get(hours)
@@ -434,6 +437,8 @@ def market_low(model: "Model") -> int | None:
     nothing is listed."""
     if not MARKET_FLOOR or not model.book.prices:
         return None
+    if model.fixed_low is not None:
+        return model.fixed_low
     daily = model.demand_quantiles(24, (0.5,))[0] if model.windows(24) else None
     anchor = market_anchor(model.book, daily)
     if anchor is None:
@@ -477,9 +482,11 @@ class HorizonResult:
 
 def sell_prices(model: Model, qty: float, percentiles: dict, floor: int | None,
                 cap: int | None, cut: float, target: float | None = None,
-                deposit: float = 0.0, horizons=HORIZONS) -> dict[int, HorizonResult]:
+                deposit: float = 0.0, horizons=HORIZONS, light: bool = False
+                ) -> dict[int, HorizonResult]:
     """The price to type for each horizon (12.2), with its interval. The live
-    order book bounds it from below (12.2c): never under market_low()."""
+    order book bounds it from below (12.2c): never under market_low(). light:
+    the price and its chance only (no time, net or interval)."""
     target = TARGET if target is None else target
     low_ok = market_low(model)
     if low_ok and cap and cap < low_ok and FOLLOW_MARKET_UP:
@@ -503,6 +510,9 @@ def sell_prices(model: Model, qty: float, percentiles: dict, floor: int | None,
             r.queue_top = False
         elif price is not None:
             r.price, r.prob = price, prob
+            if light:
+                out[h] = r
+                continue
             r.eta = model.eta(price, qty, h)
             r.net = net_per_unit(prob, price, cut, deposit)
             if not r.queue_top:

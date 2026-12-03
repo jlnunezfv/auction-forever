@@ -223,7 +223,8 @@ def _advise(r: dict, a, target: float) -> None:
     price, qty = r["unit_price"], r["quantity"] or 1
     r.update(lowest_other=None, cheaper_units=None, chance_left=None, chance_24h=None,
              suggested=None, suggested_chance=None, p50=None, max_price=None,
-             expected_net=None, repost_net=None, advice=UNKNOWN, tone=None, why="")
+             expected_net=None, repost_net=None, advice=UNKNOWN, tone=None, why="",
+             unsold_streak=None, repost_listing=None, when="")
     if a is None:
         r["why"] = "The item could not be analysed."
         return
@@ -246,6 +247,13 @@ def _advise(r: dict, a, target: float) -> None:
     rec = next((h for h in a.horizons if h["hours"] == 24), None)
     if rec and rec["price"]:
         r["suggested"], r["suggested_chance"] = rec["price"], rec["prob"]
+        r["repost_listing"] = rec.get("listing")
+    if getattr(a, "unsold", None) is not None:
+        r["unsold_streak"] = a.unsold.streak
+    t = getattr(a, "timing", None)
+    if t is not None and t.code not in ("none", ""):
+        from .selltiming import when_text
+        r["when"] = when_text(t.code, t.wait_h)
     if a.model is None:
         r["why"] = (a.verdict or "No sales seen yet") + ": the chance to sell cannot be"\
             " estimated."
@@ -324,8 +332,12 @@ def _history(conn, region: str, now: float) -> list[dict]:
                     "sell_through": (sold or 0) / done if done else None,
                     "last": last, "characters": chars or ""})
     names = _names(conn, [r["item_id"] for r in out if r["item_id"]])
+    from .selltiming import OWN_DAYS, unsold_counts
+    unsold = unsold_counts(conn, region, int(now - OWN_DAYS * 86400))
     for r in out:
         r["name"] = names.get(r["item_id"]) or r["name"]
+        u = unsold.get(r["item_id"])
+        r["unsold_streak"] = u.streak if u else 0
     return sorted(out, key=lambda r: -r["net"])
 
 

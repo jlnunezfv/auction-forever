@@ -85,6 +85,13 @@ V2_TYPES = {
     "flip_roi": "REAL", "flip_exit_h": "REAL", "flip_cvar": "INTEGER", "flip_kelly": "REAL",
     "flip_score": "REAL", "flip_ok": "INTEGER", "flip_why": "TEXT",
     "undercut_2h": "REAL", "vendor_units": "INTEGER", "vendor_profit": "INTEGER",
+    # 13 duration and timing (selltiming.py): listing time per price, sell now
+    # or wait (now / later / days / queue / stuck), your unsold auctions
+    **{f"listing_{h}h": "INTEGER" for h in sellmodel.HORIZONS},
+    "sell_when": "TEXT", "sell_wait_h": "REAL", "sell_at": "INTEGER", "sell_gain": "REAL",
+    "sell_price_then": "INTEGER", "sell_reason": "TEXT",
+    "my_sold": "INTEGER", "my_expired": "INTEGER", "my_cancelled": "INTEGER",
+    "my_unsold_streak": "INTEGER",
 }
 V2_COLUMNS = tuple(V2_TYPES)
 

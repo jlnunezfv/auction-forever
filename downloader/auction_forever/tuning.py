@@ -57,6 +57,9 @@ GROUPS = (
     ("sell", "Price algorithm",
      "Every factor that decides the prices to sell within 2, 8 and 24 hours, with its"
      " recommended value."),
+    ("timing", "Duration and timing",
+     "How long to post an item for, whether to sell now or wait for a better hour or day,"
+     " and how your unsold auctions change that advice."),
     ("classic", "Market statistics",
      "The classic statistics of every item: max and min price, sell chance, trends."),
     ("own", "Calibration and my results",
@@ -80,6 +83,7 @@ GROUPS = (
 GROUP_NAMES = {k: name for k, name, _ in GROUPS}
 
 CR = "auction_forever.crafting"
+T = "auction_forever.selltiming"
 W = "auction_forever.background"
 B = "auction_forever.backup"
 SJ = "auction_forever.statsjob"
@@ -173,6 +177,57 @@ PARAMS: tuple[Param, ...] = (
     Param("cut_neutral", "sell", "Auction house cut (neutral)", 0.15, "pct", 0, 0.5,
           "Cut taken from a sale in the neutral (Blackwater) auction house.",
           ((S, "CUT_NEUTRAL", 1),), section=SEC_COSTS),
+    # -- duration and timing (selltiming.py) ------------------------------------------
+    Param("timing_horizon", "timing", "Timing advice for the price that sells within", 8,
+          "hours", 2, 24, "The sell now / wait advice compares the price that sells within"
+          " this many hours (2, 8 or 24; other values use the next listing time) now and"
+          " later. Price Broker Forever shows it next to that price.",
+          ((T, "PLAN_HORIZON", 1),)),
+    Param("repost_cost", "timing", "Cost of posting again", 0.01, "pct", 0, 0.5,
+          "Each time an auction comes back unsold you collect it and post it again, and its"
+          " price may be stale: counted as this share of the price. Higher = longer"
+          " listings.", ((T, "REPOST_COST", 1),)),
+    Param("duration_tie", "timing", "Prefer the shorter listing within", 0.005, "pct", 0, 0.2,
+          "Listing times whose expected cost differs by less than this share of the price"
+          " count as equal, and the shorter one is chosen (the price stays fresh).",
+          ((T, "DURATION_TIE", 1),)),
+    Param("timing_on", "timing", "Advise when to sell", True, "bool",
+          help="Compare selling now with later hours of today and the next days, and advise"
+               " waiting when it pays enough.", targets=((T, "TIMING", 1),)),
+    Param("wait_min_gain", "timing", "Wait only for a gain of at least", 0.05, "pct", 0, 1,
+          "Waiting is advised only when the later price, after the cost of waiting, is at"
+          " least this much higher than the price now.", ((T, "WAIT_MIN_GAIN", 1),)),
+    Param("wait_cost_day", "timing", "Cost of waiting a day", 0.01, "pct", 0, 0.5,
+          "Gold tied up and the risk that the market moves: each day of waiting must earn"
+          " this share of the price more.", ((T, "WAIT_COST_DAY", 1),)),
+    Param("slot_step", "timing", "Later today: try every", 3, "hours", 1, 12,
+          "Start hours tried later today (every this many hours; with the same hour of the"
+          " day +- spread of the Price algorithm tab they cover the whole day). Smaller ="
+          " slower statistics.", ((T, "SLOT_STEP_H", 1),)),
+    Param("max_wait_days", "timing", "Look ahead up to", 3, "days", 0, 7,
+          "Days ahead compared with selling now (0 = only later today).",
+          ((T, "MAX_WAIT_DAYS", 1),)),
+    Param("trend_trust", "timing", "Share of the 7-day trend expected to go on", 0.5, "pct",
+          0, 1, "Without a known return toward the usual price, the next days follow this"
+          " share of the trend of the last 7 days.", ((T, "TREND_TRUST", 1),)),
+    Param("weekday_weeks", "timing", "Weekday effect: weeks needed", 4, "int", 2, 13,
+          "Weeks of daily prices needed before a weekday counts as dearer or cheaper.",
+          ((T, "WEEKDAY_WEEKS", 1),)),
+    Param("weekday_agree", "timing", "Weekday effect: weeks that agree", 0.75, "pct", 0.5, 1,
+          "Share of those weeks where the weekday was on the same side of its week.",
+          ((T, "WEEKDAY_AGREE", 1),)),
+    Param("weekday_min", "timing", "Weekday effect: at least", 0.03, "pct", 0, 0.5,
+          "Smallest weekday effect used.", ((T, "WEEKDAY_MIN", 1),)),
+    Param("stuck_after", "timing", "Sell faster after unsold in a row", 2, "int", 1, 20,
+          "When this many of your auctions of an item came back unsold (expired or"
+          " cancelled) since its last sale, the advice is to sell now at the 2 h price"
+          " instead of waiting again.", ((T, "STUCK_AFTER", 1),)),
+    Param("queue_max_h", "timing", "Waiting for cheaper units: at most", 72, "hours", 1, 336,
+          "When only a price under the min price would sell, the wait shown is the time for"
+          " buyers to take the cheaper units, at most this long.", ((T, "QUEUE_MAX_H", 1),)),
+    Param("unsold_days", "timing", "Count my unsold auctions over", 60, "days", 7, 365,
+          "Days of mailbox results (sold / expired / cancelled) counted per item.",
+          ((T, "OWN_DAYS", 1),)),
     # -- classic statistics (kpis.py) -----------------------------------------------
     Param("window_days", "classic", "Statistics window", 14, "days", 3, 30,
           "Days of ended auctions the market statistics use.", ((K, "WINDOW_DAYS", 1),)),

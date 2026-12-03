@@ -85,6 +85,26 @@ function Data:LoadReport()
         parts[#parts + 1] = string.format("%s %d", self.MarketName(key), n)
     end
     lines[#lines + 1] = string.format("Items with a price: %d (%s).", total, table.concat(parts, ", "))
+    local current = app.markets[self:CurrentMarket()]
+    if current and app.timingHours then
+        local index = {}
+        for i, name in ipairs(app.fields or {}) do
+            index[name] = i
+        end
+        local now, wait, slots = 0, 0, index.when
+        for _, values in pairs(slots and current.items or {}) do
+            local when = values[slots]
+            if when == "now" or when == "stuck" then
+                now = now + 1
+            elseif when then
+                wait = wait + 1
+            end
+        end
+        if now + wait > 0 then
+            lines[#lines + 1] = string.format("Timing (%s, %d h price): sell now %d item(s), better to wait %d.",
+                self.MarketName(self:CurrentMarket()), app.timingHours, now, wait)
+        end
+    end
     local realms = 0
     for _ in pairs(app.realms or {}) do
         realms = realms + 1
@@ -389,17 +409,81 @@ function Data.Suggest(entry, auctions, settings)
     return ns.RoundPrice(price), reason
 end
 
--- Auction duration index for the settings (1, 2 or 3).
-function Data.DurationIndex(settings)
+local INDEX_OF_HOURS = { [2] = 1, [8] = 2, [24] = 3 }
+
+-- Auction duration index for the settings (1, 2 or 3). Auto (0): the listing
+-- time the app recommends for the price used (lowest expected cost of
+-- posting again, app section 13.1), else the shortest one that covers
+-- "Sell within".
+function Data.DurationIndex(settings, entry)
     local d = settings.duration or 0
     if d >= 1 and d <= 3 then
         return d
     end
     local hours = settings.sellWithin or 8
+    if entry then
+        local _, used = Data.AppPrice(entry, hours)
+        local listing = entry["l" .. (used or hours)]
+        if listing and INDEX_OF_HOURS[listing] then
+            return INDEX_OF_HOURS[listing]
+        end
+    end
     if hours <= 2 then
         return 1
     elseif hours <= 8 then
         return 2
     end
     return 3
+end
+
+-- The app's advice on when to sell (app section 13.2) and your unsold
+-- auctions (13.3), as one line, or nil. `now` is the time (for the tests).
+function Data.TimingText(entry, timingHours, now)
+    if not entry then
+        return nil
+    end
+    now = now or time()
+    local parts = {}
+    local when = entry.when
+    local forPrice = string.format(" (for the %d h price)", timingHours or 8)
+    if when == "now" then
+        parts[#parts + 1] = "|cff40ff40Sell now|r" .. forPrice
+    elseif when == "stuck" then
+        parts[#parts + 1] = string.format("|cffff8040Sell now at the 2 h price: %d of your auctions came back unsold in a row|r",
+            entry.unsold or 0)
+    elseif when == "later" or when == "days" or when == "queue" then
+        local at = entry.at
+        if at and at <= now then
+            parts[#parts + 1] = "|cff40ff40Sell now|r (the wait the app advised is over)"
+        else
+            local wait = at and (at - now) / 3600 or entry.waitH or 0
+            local text
+            if when == "queue" then
+                text = string.format("Wait about %d h: too many units are listed under the min price", math.floor(wait + 0.5))
+            elseif wait >= 24 then
+                text = string.format("Wait %d day(s), until %s", math.floor(wait / 24 + 0.5), at and date("%a %H:00", at) or "?")
+            else
+                text = string.format("Wait %d h, until %s", math.max(1, math.floor(wait + 0.5)), at and date("%H:00", at) or "?")
+            end
+            if entry.gain and entry.gain > 0 then
+                text = text .. string.format(": about +%d %%", math.floor(entry.gain * 100 + 0.5))
+            end
+            if entry["then"] and entry["then"] > 0 then
+                text = text .. " (" .. ns.MoneyString(entry["then"]) .. ")"
+            end
+            parts[#parts + 1] = "|cffffd100" .. text .. "|r" .. forPrice
+        end
+    end
+    local expired, cancelled = entry.expired or 0, entry.cancelled or 0
+    if expired > 0 or cancelled > 0 or (entry.sold or 0) > 0 then
+        local text = string.format("Your auctions: %d sold, %d expired, %d cancelled", entry.sold or 0, expired, cancelled)
+        if (entry.unsold or 0) > 0 then
+            text = text .. string.format(", %d unsold in a row", entry.unsold)
+        end
+        parts[#parts + 1] = text
+    end
+    if #parts == 0 then
+        return nil
+    end
+    return table.concat(parts, "   ")
 end

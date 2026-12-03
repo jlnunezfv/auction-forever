@@ -58,7 +58,7 @@ for that item.
 | --- | --- |
 | **Market** | Which prices to use. *Auto* = this realm's server type (learnt by the app from the Auction Forever Scanner's scans; otherwise the server type of the app's "My auction house") and the auctioneer's faction (goblin auctioneers = Neutral). Click to pick another market. |
 | **Sell within** | Use the app's price that sells within 2, 8 or 24 hours with an 80 % chance. |
-| **Duration** | Auction duration. *Auto* = the shortest one that covers "Sell within". |
+| **Duration** | Auction duration. *Auto* = the listing time the app recommends for the price used (lowest expected cost of posting again, the app's Formulas & methodology section 13), else the shortest one that covers "Sell within". The totals line shows "(app)" when the app chose it. |
 | **Price** | *Smart*: the app's price, but undercut the cheapest other auction when it is cheaper. *App*: always the app's price. *Undercut*: always undercut the cheapest other auction. Your own auctions are never undercut. |
 | **Undercut %** | How much cheaper than the cheapest auction (0 = by the smallest step, 1 copper or 1 silver). |
 | **Never below floor** | The suggested price is never under the app's floor price (the 25th percentile of real sales). |
@@ -150,7 +150,10 @@ PriceBrokerForever_AppData = {
   homeMarket = "pve_horde",                 -- the app's "My auction house"
   realms = { ["Realm"] = "pve" },           -- realm -> server type
   suffixes = { [12722] = "of the Bear" },   -- bonus ID -> random suffix
-  fields = { "p2", "p8", "p24", "floor", "p50", "max", "grade", "vel", "stack", "minNow" },
+  fields = { "p2", "p8", "p24", "floor", "p50", "max", "grade", "vel", "stack", "minNow",
+             "l2", "l8", "l24", "when", "waitH", "at", "gain", "then", "unsold", "expired",
+             "cancelled", "sold" },
+  timingHours = 8,                          -- the price the "when" advice is about
   markets = {
     ["pve_horde"] = { name = "PvE Horde", dataAt = <unix time>,
       items = { [2589] = { 1200, 1000, 900, 800, 1000, 1500, "A", 12.5, 20, 950 } },
@@ -175,7 +178,17 @@ PriceBrokerForever_AppData = {
 Prices are copper per unit. `p2` / `p8` / `p24`: sell within 2 / 8 / 24 h with
 80 % chance; `floor`: cheapest sensible price; `p50`: usual sale price;
 `max`: recommended maximum; `grade`: confidence A / B / C; `vel`: units sold
-per hour; `stack`: usual stack; `minNow`: lowest price at the last download.
+per hour; `stack`: usual stack; `minNow`: lowest price at the last download;
+`l2` / `l8` / `l24`: listing time (hours) recommended for each price; `when`:
+sell `now`, wait (`later` today, some `days`, or `queue`: too many units under
+the min price) or `stuck` (sell now at the 2 h price: your last auctions came
+back unsold), for the `timingHours` price; `waitH` / `at`: how long and until
+when to wait; `gain` / `then`: expected price change and price then; `unsold`:
+your auctions back unsold in a row since the last sale; `expired` /
+`cancelled` / `sold`: your mailbox results of the item. Trailing missing
+values are left out of an item's list. The detail panel shows the advice under
+the prices ("Sell now", "Wait 6 h, until 18:00: about +7 %", ...) and your
+results of the item.
 See the app's **Formulas & methodology** page (or `downloader/docs/methodology.md`)
 for how they are computed.
 

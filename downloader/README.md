@@ -237,8 +237,10 @@ other name, Blizzard's or Wowhead's), the **modifier** (all modifiers
 together or one of them), **Follow** (adds it to the watchlist), **Alert...**,
 **Buy / track** (add it to the buy list of Price Broker Forever, follow a
 flip on paper or record a purchase, prefilled with its flip) and **Open on
-Wowhead**, and cards with the 2 / 8 / 24 h prices (with their interval), the
-price to buy a few units now against usual, sales per hour and the flip of
+Wowhead**, and cards with the 2 / 8 / 24 h prices (with their interval),
+**When to sell** (sell now or wait for a better hour or day, the listing time
+for the 8 h price and your unsold auctions in a row), the price to buy a few
+units now against usual, sales per hour and the flip of
 the item when there is one. The tabs, in this order: Analysis, Sell, Order book, Price chart,
 Compare auction houses and All statistics:
 
@@ -250,7 +252,8 @@ Compare auction houses and All statistics:
 
   1. **Verdict:** sell now or wait, and the **price to type to sell within
      2, 8 and 24 hours with an 80 % chance**, with the chance, the expected
-     time, the listing duration to choose, the net gold per unit and for the
+     time, the listing duration to choose (the one with the lowest expected
+     cost of posting again when it does not sell), the net gold per unit and for the
      usual stack (after the 5 % cut, 15 % at Blackwater), and the
      confidence. "wait" means only a price under the min price (P25 of the
      sales) would sell that fast. Each price has an **interval**: the low end
@@ -461,13 +464,16 @@ mailbox. **Analyse again** reads them again (a task with progress).
   within 24 h at your price (the item's sell-time model, your own auctions
   left out of the queue), the **suggested price** (highest price that sells
   within 24 h with 80 %), the usual sale price, the expected gold and the
-  expected gold if reposted at the suggested price (after a new deposit).
+  expected gold if reposted at the suggested price (after a new deposit), the
+  listing time to post it for, **when to sell** (now, or wait for a better hour
+  or day) and how many of your auctions of the item came back unsold in a row.
   Red = repost lower, orange = check it, green = fine. Select a row to read
   why. Double-click opens the item sheet.
 - **Ended lately:** your auctions that ended since they were scanned (sold,
   expired, cancelled, or gone when an unmatched one is no longer listed).
 - **My results (30 days):** per item from your mailbox: sold, expired,
-  cancelled, share sold, units, average price and net gold. Items that sold
+  cancelled, share sold, **unsold in a row** since the last sale, units,
+  average price and net gold. Items that sold
   less than half the time are orange: post them lower or less often.
 
 ### Auction browser
@@ -662,7 +668,8 @@ are reported) and how many item names are loaded.
 Every setting of `config.json` as a form, in tabs: **General** (API,
 downloads, what to download, Wowhead), **Files and addons** (data folder and
 both addons), **Window** (theme, names, My auction house, shortcuts), then one
-tab per group of **analysis settings**: Price algorithm, Market statistics,
+tab per group of **analysis settings**: Price algorithm, Duration and timing,
+Market statistics,
 Calibration and my results, Flipping, My auctions and alerts, Patterns and
 events, Crafting, Background work. Every threshold, weight and behaviour the
 analyses use is there, with its default and what it does; **Defaults of this
@@ -762,7 +769,8 @@ WoW reads the prices only when you log in or type `/reload`.
 The last page of the sidebar explains how every number is computed: market
 statistics, sell prices within 2 / 8 / 24 hours, calibration, your own
 auctions as ground truth, gold per hour, smoothed sales, flipping, the
-advice on your auctions, patterns and the portfolio, with the formulas and
+advice on your auctions, patterns, the portfolio, crafting and the auction
+duration and when to sell (section 13), with the formulas and
 the **values of the settings in use** (in colour; hover one to see its
 Settings tab). **Save as HTML...** saves it to share. The same text, with the
 default values, is in [docs/methodology.md](docs/methodology.md); a test

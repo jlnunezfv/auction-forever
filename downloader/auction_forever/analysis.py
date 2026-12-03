@@ -494,6 +494,13 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
             k["active_sellers"], k["top3_share"], k["hhi"] = n_sellers, top3, hhi
             k["matched_share"] = matched
             top1[key] = first
+    from . import crafting, selltiming
+    unsold = selltiming.unsold_counts(conn, region, t_end - selltiming.OWN_DAYS * 86400, houses)
+    for key, k in house_k.items():
+        u = unsold.get(key[0]) if not key[1] else None
+        if u is not None:
+            k.update(my_sold=u.sold, my_expired=u.expired, my_cancelled=u.cancelled,
+                     my_unsold_streak=u.streak)
     if not active:
         return
     stage(f"reading the sales history of {len(active):,} items")
@@ -574,8 +581,26 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
                      half_life_h=(fair.half_life_h if fair and fair.half_life_h is not None
                                   and fair.half_life_h != float("inf") else None),
                      flip_ok=0)
+        k.update(selltiming.fields(
+            model, k, stack, pct, cut, targets,
+            deposit_hour(dep_hour.get(key[0]), deposits.get(key), items_vendor.get(key[0]),
+                         crafting.DEPOSIT_RATE),
+            {d: v[2] for d, v in days.get(key, {}).items()}, t_end // 86400, t_end,
+            unsold.get(key[0]) if not key[1] else None))
     log.info("Market %s: sell-time model for %d items in %.1f s", scope, len(active),
              time.monotonic() - started)
+
+
+def deposit_hour(per_hour: float | None, per_unit_24h: float | None, vendor: int | None,
+                 rate: float) -> float:
+    """Deposit per unit and listing hour (13.1): what you paid per hour
+    (Price Broker posts), else your mailbox deposits over 24 h, else the
+    vendor price x rate per 12 hours (crafting.DEPOSIT_RATE)."""
+    if per_hour:
+        return per_hour
+    if per_unit_24h:
+        return per_unit_24h / 24
+    return (vendor or 0) * rate / 12
 
 
 def _scaled(demand: dict, miss: float | None) -> dict:
@@ -722,6 +747,9 @@ class ItemAnalysis:
     own: dict = field(default_factory=dict)         # 12.10 own results and corrections
     recalibrated: bool = False
     survival: list = field(default_factory=list)    # 12.13 sold within 2/8/24 h by price band
+    timing: object = None                           # 13.2 selltiming.Timing
+    unsold: object = None                           # 13.3 selltiming.Unsold
+    deposit_h: float = 0.0                          # deposit per unit and listing hour
 
     def chance(self, price: int, qty: int, hours: int) -> float | None:
         """Live: chance to sell qty units at price within hours (12.2)."""
@@ -822,7 +850,28 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
                 int(v) for v in (a.pct.get("p50"), a.pct.get("p75"), a.pct.get("p90")) if v]
             a.evh = sm.gold_per_hour(a.model, a.stack, sm.allowed(
                 cands, k.get("floor_price"), sm.market_low(a.model)), a.cut, dep_h)
+        from . import crafting, selltiming
+        vendor = None
+        try:
+            row = conn.execute("SELECT sell_price FROM items WHERE item_id=?",
+                               (item_id,)).fetchone()
+            vendor = row[0] if row else None
+        except sqlite3.OperationalError:
+            pass
+        a.deposit_h = deposit_hour(ownresults.deposit_per_hour(conn, region).get(item_id),
+                                   a.deposit, vendor, crafting.DEPOSIT_RATE)
+        a.unsold = selltiming.unsold_counts(conn, region, t_end - selltiming.OWN_DAYS * 86400,
+                                            houses).get(item_id) if not sfx else None
+        days = daily_prices(conn, region, houses, t_end // 86400 - 91, keys).get(keys[0], {})
+        live_k = dict(k, **{f"price_{h}h_80": r.price for h, r in res.items()})
+        a.timing = selltiming.timing(a.model, live_k, a.stack, a.pct, a.cut,
+                                     a.targets.get(selltiming.PLAN_HORIZON, sm.TARGET),
+                                     {d: v[2] for d, v in days.items()}, t_end // 86400,
+                                     a.unsold.streak if a.unsold else 0)
         for h, r in res.items():
+            if r.price:
+                r.listing = selltiming.choose_listing(a.model, r.price, a.stack,
+                                                      a.deposit_h).hours
             a.horizons.append({"horizon": f"{h} h", "hours": h, "price": r.price,
                                "low": r.low, "high": r.high,
                                "interval": (f"{_money(r.low)} – {_money(r.high)}"
@@ -833,6 +882,7 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
                                "note": price_note(r),
                                "grade": "C" if r.fallback else (k.get("grade") or "")})
         _verdict(a, res)
+        _timing_reasons(a, t_end)
         lo = min(x for x in (k.get("p25"), k.get("min_price_now"), p50) if x)
         hi = max(x for x in (k.get("p90"), p50) if x)
         steps = [int(lo * (hi / lo) ** (i / (CURVE_POINTS - 1))) for i in range(CURVE_POINTS)] \
@@ -1024,3 +1074,27 @@ def _verdict(a: ItemAnalysis, res: dict) -> None:
     if a.mine_units:
         a.reasons.append(f"{a.mine_units:,} units listed by your characters are left out of"
                          " the queue.")
+
+
+def _timing_reasons(a: ItemAnalysis, now_ts: int) -> None:
+    """13: duration, sell now or wait, and your unsold auctions, in the verdict."""
+    from . import selltiming
+    t = a.timing
+    plan = next((r for r in a.horizons if r["hours"] == selltiming.PLAN_HORIZON), None)
+    if plan and plan.get("price"):
+        a.reasons.append(f"Post the {selltiming.PLAN_HORIZON} h price for {plan['listing']}"
+                         " (the listing time with the lowest expected cost of re-posting).")
+    if t is not None and t.code not in ("none", ""):
+        at = int(now_ts + t.wait_h * 3600) if t.wait_h else None
+        text = selltiming.when_text(t.code, t.wait_h, at)
+        a.reasons.append(f"When: {text}: {t.reason}"
+                         + (f" ({_money(t.price_now)} now, about {_money(t.price_then)} then)."
+                            if t.code in ("later", "days") and t.price_then else "."))
+        if t.code in ("later", "days") and a.verdict_tone != "red":
+            a.verdict, a.verdict_tone = f"{text}: {t.reason}", None
+    u = a.unsold
+    if u is not None and (u.expired or u.cancelled):
+        a.reasons.append(f"Your auctions of the last {selltiming.OWN_DAYS} days: {u.sold} sold,"
+                         f" {u.expired} expired, {u.cancelled} cancelled"
+                         + (f"; {u.streak} unsold in a row since the last sale."
+                            if u.streak else "."))
