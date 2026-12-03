@@ -452,6 +452,7 @@ class Downloader:
         storage.prune_snapshots(self.data_dir, self.cfg.keep_snapshots_days, now)
         if self.history:
             self.history.prune_auctions(self.cfg.keep_auction_days, now)
+            self.history.prune_ingame(self.cfg.keep_ingame_days, now)
             self.progress.set_phase("looking up item names")
             self._lookup_names(now)
         return result

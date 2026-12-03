@@ -397,6 +397,26 @@ after a download is saved, and the selling statistics, flips and calibration whe
 statistics job ends (the Log shows each running job every {v("log_seconds")} seconds).
 Maintenance (Clear, Delete downloads, Unify, Move data) waits for the three jobs and holds
 them back while it runs.</p>
+<p><b>How the auctions are stored.</b> About 3 million new auctions a day are kept one row
+each, so each row is kept small (about 100 bytes with its indexes, a fifth of the layout
+before December 2026). The explanation of an auction's result (detail window) is not stored:
+it is written when it is shown, from its time left, the time between the scans, its
+cancellation check and the auction that showed a cancellation (cancel_ref). The item's bonus
+IDs and other API fields are stored once per different pair (item_variants) and each
+auction keeps its number. A download writes a new auction once and, for the auctions still
+listed, only their quantity, time left and last seen. The index of the end times
+(ix_auctions_ended: end time, then first seen) answers "ended in a period", "listed in one
+scan" (first seen at or before it, and not ended before it) and "new since a time"; both
+columns are written once per auction, so the index does not move at each download. The
+first start of this version rebuilds the old table inside history.db (house by house, in
+short steps, a stopped rebuild goes on at the next start; the old table is removed only
+after the copy is counted complete), measures the tables for SQLite's query planner and
+then shrinks the file when the disk has room (otherwise the free space inside it is used by
+the next downloads and the shrink is tried at the next start).</p>
+<p><b>How long the detail is kept.</b> Single ended auctions: 30 days by default (Settings >
+Downloads, "Delete single ended auctions after"; the statistics read at most 28 days of them,
+older days stay in the daily sums). In-game scans: whole for 7 days by default ("Keep whole
+in-game scans for"), then only the auctions with a seller (yours, for My auctions). Price and sales summaries are kept.</p>
 <p><b>Backups</b>: every {v("backup_every_hours")} hours a compact copy of both files
 (history-... and stats-... of the same time, plus your settings in settings-..., without
 the API secret) is made in the background (Settings > Files, Back up now), from one consistent picture of it,

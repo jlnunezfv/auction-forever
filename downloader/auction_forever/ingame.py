@@ -193,11 +193,15 @@ def _api_window(conn, region: str, house_id: int, ts: int):
 def _api_auctions(conn, region: str, house_id: int, low: int, high: int):
     """API auctions that may have been listed between two API scans:
     seen by the scan at or after `low` and first seen at or before `high`."""
-    return conn.execute(
-        "SELECT auction_id, item_id, COALESCE(suffix, ''), start_quantity, quantity,"
-        " unit_price, time_left, first_seen, last_seen FROM auctions"
-        " WHERE region=? AND house_id=? AND last_seen >= ? AND first_seen <= ?"
-        " AND first_seen > ?", (region, house_id, low, high, low - 72 * 3600)).fetchall()
+    # Read on the index of the end times: still listed, or ended after `low`
+    # (an auction seen at `low` or later ends after it).
+    cols = ("SELECT auction_id, item_id, COALESCE(suffix, ''), start_quantity, quantity,"
+            " unit_price, time_left, first_seen, last_seen FROM auctions INDEXED BY"
+            " ix_auctions_ended WHERE region=? AND house_id=? AND first_seen <= ?"
+            " AND first_seen > ? AND last_seen >= ? AND ended_at ")
+    args = (region, house_id, high, low - 72 * 3600, low)
+    return conn.execute(cols + "IS NULL UNION ALL " + cols + "> ?",
+                        args + args + (low,)).fetchall()
 
 
 def match_scan(conn, scan_id: str, region: str) -> tuple[int, int, int]:

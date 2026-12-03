@@ -520,9 +520,10 @@ mailbox. **Analyse again** reads them again (a task with progress).
 
   Reposted and cancelled auctions are shown in orange and are not counted as
   sales in the selling statistics. The reasoning behind every result is
-  saved with the auction (`outcome_reason`, and `cancel_signal` =
-  `relist` / `undercut` / empty); the stored `outcome` stays `sold`, and
-  `sales_hourly` is not cleaned for cancellations.
+  written when the auction is shown (`history.outcome_reason`), from what is
+  stored with it (`cancel_signal` = `relist` / `undercut` / empty, and
+  `cancel_ref`, the auction that showed it); the stored `outcome` stays
+  `sold`, and `sales_hourly` is not cleaned for cancellations.
 - **Auction details** (right panel, shows the selected auction): the API
   fields as last seen (item, quantity, unit price, time left), the item name
   and quality, the house, what Auction Forever tracked (first and last seen,
@@ -872,6 +873,7 @@ bottom right to stop that.
 | `keep_snapshots_days` | Delete raw snapshots older than this (0 = never) | `3` |
 | `history_enabled` | Keep price and sales history in `data/history.db` | `true` |
 | `keep_auction_days` | Delete single ended auctions from the history after this many days (summaries are kept forever, 0 = never) | `30` |
+| `keep_ingame_days` | Keep in-game scans whole this many days, then only the auctions with a seller (yours); 0 = never trim | `7` |
 | `broker_enabled` | Send the recommended prices to the Price Broker Forever addon after every download | `true` |
 | `broker_data_path` | Folder for those prices (an addon folder named `PriceBrokerForever_Data`); empty = inside `wow_addons_path` | empty |
 | `tsm_path` | TradeSkillMaster's addon folder, read (never changed) for its disenchanting and vendor tables on the Crafting page; empty = `wow_addons_path\TradeSkillMaster` | empty |
@@ -1141,16 +1143,22 @@ auctions to show a list; it reads ready-made rows, and only the ones it shows:
   (`faction_hourly` and `snapshots`); older ones stay on disk.
 - Item lists read the pre-computed totals above plus `item_kpis` (a few
   thousand rows per house or faction).
-- Auction lists use the index `ix_auctions_seen (region, house_id,
-  last_seen, first_seen)`. The auctions listed in a scan at time T are the
-  ones with `last_seen >= T` and `first_seen <= T`; as an auction lasts 48
-  hours at most, the search is also limited to `last_seen < T + 72 h`, so
-  only a few days of the index are read whatever the size of the history.
-  Each house of a faction is a separate indexed query (`UNION ALL`); only
-  the 2,000 rows shown are then read from the table, and the count comes
-  from the index alone. Disappeared auctions use `ix_auctions_active
-  (region, house_id, ended_at)` and the selling statistics use
-  `ix_auctions_item`.
+- Auction lists use the index `ix_auctions_ended (region, house_id,
+  ended_at, first_seen)`. The auctions listed in a scan at time T are the
+  ones still listed or ended after T, with `first_seen <= T`; as an auction
+  lasts 48 hours at most, the search is also limited to `ended_at < T + 72 h`
+  and `first_seen > T - 72 h`, so only a few days of the index are read
+  whatever the size of the history. Each house of a faction is a separate
+  indexed query (`UNION ALL`); only the 2,000 rows shown are then read from
+  the table, and the count comes from the index alone. Disappeared auctions
+  use the same index and the selling statistics use `ix_auctions_item`.
+  Both indexed columns are written once per auction, so the index does not
+  move at each download (the old `ix_auctions_seen` on `last_seen` did).
+- An auction row is about 100 bytes with its indexes (`compact.py`): the
+  item's bonus IDs and other API fields are in `item_variants` (one row per
+  different pair), and the explanation of the result is not stored. The
+  first start of the version with this layout rebuilds an older table in
+  place, then shrinks the file.
 - The selling statistics are computed after a saved download from small
   per-day summaries (`kpi_daily`, `kpi_hours`, `kpi_to_sell`, `kpi_listed`,
   `kpi_posted`, `kpi_price_daily`) that are updated with only the new

@@ -99,22 +99,22 @@ def _backfill_done(conn: sqlite3.Connection) -> bool:
         return False
 
 
-_TODO = ("ended_at IS NOT NULL AND (outcome_reason IS NULL OR (outcome = 'sold'"
-         " AND cancel_signal IS NULL AND unit_price IS NOT NULL))")
+_TODO = ("ended_at IS NOT NULL AND outcome = 'sold' AND cancel_signal IS NULL"
+         " AND unit_price IS NOT NULL")
 
 
 def reclassify_auctions(conn: sqlite3.Connection, everything: bool = False,
                         progress=None) -> int:
-    """Cancellation checks and reasoning for stored auctions.
+    """Cancellation checks for stored auctions.
 
     By default only auctions saved before the checks were done at download
-    time (cancel_signal or outcome_reason still empty), and only until one
+    time (cancel_signal still empty), and only until one
     such pass has run (BACKFILL_KEY). everything=True
     (the "Unify by faction" button) checks every stored auction again.
     Reads one house at a time, a few hundred items at a time. Returns the
     auctions updated. progress(done, total) is called per house.
     """
-    from .history import outcome_reason, write_tx
+    from .history import write_tx
     if not everything and _backfill_done(conn):
         return 0
     where = "ended_at IS NOT NULL" if everything else _TODO
@@ -130,34 +130,31 @@ def reclassify_auctions(conn: sqlite3.Connection, everything: bool = False,
         for i in range(0, len(items), 300):
             batch = items[i:i + 300]
             with write_tx(conn):  # read and update with no download in between
-                updated += _reclassify_batch(conn, region, house_id, batch, where,
-                                             everything, outcome_reason)
+                updated += _reclassify_batch(conn, region, house_id, batch, everything)
     if progress and houses:
         progress(len(houses), len(houses))
     if not everything:
         with write_tx(conn):
             conn.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (BACKFILL_KEY,))
     if updated:
-        log.info("Checked %d stored auction(s) for cancellations and reasons", updated)
+        log.info("Checked %d stored auction(s) for cancellations", updated)
     return updated
 
 
-def _reclassify_batch(conn, region, house_id, batch, where, everything,
-                      outcome_reason) -> int:
+def _reclassify_batch(conn, region, house_id, batch, everything) -> int:
     """Check one batch of items (inside reclassify_auctions' transaction)."""
     groups: dict[tuple, list] = {}
     for item, sfx, *r in conn.execute(
             "SELECT item_id, COALESCE(suffix, ''), auction_id, unit_price,"
             " start_quantity, quantity, first_seen, last_seen, ended_at, outcome,"
-            " time_left, cancel_signal, outcome_reason FROM auctions INDEXED BY ix_auctions_item"
+            " cancel_signal FROM auctions INDEXED BY ix_auctions_item"
             f" WHERE region=? AND house_id=? AND item_id IN ({','.join('?' * len(batch))})",
             (region, house_id, *batch)).fetchall():
         groups.setdefault((item, sfx), []).append(r)
     updates = []
     for rows in groups.values():
         signals = _signals([tuple(r[:8]) for r in rows if r[1] is not None])
-        for (aid, price, _sq, _q, _fs, last, end, outcome, time_left, old_sig,
-             reason) in rows:
+        for (aid, price, _sq, _q, _fs, _last, end, outcome, old_sig) in rows:
             if end is None:
                 continue
             checkable = outcome == "sold" and price is not None
@@ -167,28 +164,23 @@ def _reclassify_batch(conn, region, house_id, batch, where, everything,
                 sig = old_sig
             else:
                 sig = signals.get(aid)
-            if not everything and reason is not None and sig == old_sig:
-                continue
-            text = outcome_reason(outcome, time_left, (end - last) / 3600, sig)
-            if sig != old_sig or text != reason:
-                updates.append((sig, text, region, house_id, aid))
-    conn.executemany("UPDATE auctions SET cancel_signal=?, outcome_reason=?"
-                     " WHERE region=? AND house_id=? AND auction_id=?", updates)
+            if sig != old_sig:
+                updates.append((sig, region, house_id, aid))
+    conn.executemany("UPDATE auctions SET cancel_signal=? WHERE region=? AND house_id=?"
+                     " AND auction_id=?", updates)
     return len(updates)
 
 
 def explain_auction(a: dict) -> list[str]:
     """Why an auction got its result, one step per line (detail window)."""
-    from .history import cancel_reason, outcome_reason
+    from .history import outcome_reason
     if not a.get("ended_at"):
         return ["Still listed: no result yet."]
     gap_h = (a["ended_at"] - a["last_seen"]) / 3600
     signal = a.get("cancel_signal")
-    stored = a.get("outcome_reason")
-    lines = (stored or outcome_reason(a["outcome"], a["time_left"], gap_h, signal)).split("\n")
-    if stored and a["outcome"] == "sold" and signal is not None and not any(
-            line.startswith(("Re-posted", "Cheaper listing", "No sign")) for line in lines):
-        lines += cancel_reason(signal)  # checked later by the backfill
+    ref = a.get("cancel_ref")
+    lines = outcome_reason(a["outcome"], a["time_left"], gap_h, signal,
+                           (None, ref) if ref else None).split("\n")
     if a["outcome"] == "sold" and signal is None and a["unit_price"] is not None:
         lines.append("Not checked for cancellation yet (it ended before this version);"
                      " the next statistics calculation checks it.")

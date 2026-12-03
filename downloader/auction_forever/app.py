@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import argparse
 import logging
 import os
@@ -76,6 +77,16 @@ def run_console(base: Path, cfg_file: Path, once: bool) -> int:
         lambda text, done=None, total=None: log.info("Database: %s", text))
     if text:
         print(text)
+    from . import compact
+
+    for step in (compact.upgrade, compact.give_space_back):  # first start of the compact table
+        try:
+            text = step(db_path, lambda text, done=None, total=None: log.info("Database: %s", text))
+        except (sqlite3.Error, RuntimeError, OSError) as exc:
+            log.exception("Database upgrade failed")
+            text = f"The auctions table was not made smaller ({exc}); tried again at the next start."
+        if text:
+            print(text)
 
     def statistics() -> None:
         """The console has no separate processes: the statistics run here."""

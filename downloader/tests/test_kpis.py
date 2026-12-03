@@ -28,10 +28,13 @@ def kpi(conn, scope, item=ORE, suffix=""):
 
 
 def results(path):
+    """auction id -> (outcome, cancel_signal, explanation shown in the detail window)."""
     conn = dbfiles.connect(path)
+    conn.row_factory = sqlite3.Row
     try:
-        return {r[0]: r[1:] for r in conn.execute(
-            "SELECT auction_id, outcome, cancel_signal, outcome_reason FROM auctions")}
+        return {r["auction_id"]: (r["outcome"], r["cancel_signal"],
+                                  "\n".join(kpis.explain_auction(dict(r))))
+                for r in conn.execute("SELECT * FROM auctions")}
     finally:
         conn.close()
 
@@ -184,8 +187,8 @@ def test_old_auctions_are_checked_later(tmp_path):
     db = HistoryDB(tmp_path / "history.db")
     db.record("eu", ALLIANCE, [com(1, 3, 500), com(2, 5, 100)], T0)
     db.record("eu", ALLIANCE, [com(3, 3, 450), com(2, 5, 100)], T0 + timedelta(hours=1))
-    # As saved by the previous version: no check, no reasoning.
-    db.conn.execute("UPDATE auctions SET cancel_signal=NULL, outcome_reason=NULL")
+    # As saved by the previous version: no check.
+    db.conn.execute("UPDATE auctions SET cancel_signal=NULL, cancel_ref=NULL")
     db.conn.commit()
     assert kpis.reclassify_auctions(db.conn) == 1
     r = results(tmp_path / "history.db")
@@ -202,7 +205,7 @@ def test_old_auctions_check_runs_once(tmp_path):
     db.record("eu", ALLIANCE, [com(1, 3, 500), com(2, 5, 100)], T0)
     db.record("eu", ALLIANCE, [com(3, 3, 450), com(2, 5, 100)], T0 + timedelta(hours=1))
     assert kpis.reclassify_auctions(db.conn) == 0  # checked at download time
-    db.conn.execute("UPDATE auctions SET cancel_signal=NULL, outcome_reason=NULL")
+    db.conn.execute("UPDATE auctions SET cancel_signal=NULL, cancel_ref=NULL")
     db.conn.commit()
     assert kpis.reclassify_auctions(db.conn) == 0  # skipped: the pass was done
     assert kpis.reclassify_auctions(db.conn, everything=True) == 1

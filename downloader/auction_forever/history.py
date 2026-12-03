@@ -26,11 +26,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import background, dbfiles, markets, migrations
+from . import background, compact, dbfiles, markets, migrations
 from .dbtx import (OWN_RESULTS_KEY, STATS_PENDING_KEY, begin_write,  # noqa: F401 (re-exported)
                    consume_stats_pending, mark_own_results, mark_stats_pending,
                    own_results_new, stats_pending, stats_tx, write_tx)
-from .schema import SCHEMA  # the tables (schema.py)
+from .schema import AUCTIONS_ENDED_INDEX, SCHEMA  # the tables (schema.py)
 from .suffixes import bonus_ids, modifiers_text, suffix_of
 
 log = logging.getLogger(__name__)
@@ -259,7 +259,10 @@ class HistoryDB:
         if self.split:
             dbfiles.attach(self.conn, path)
             self.conn.execute("PRAGMA stats.cache_size=-65536")  # 64 MB
-        self._schema(SCHEMA)
+        # An auctions table of before the redesign (compact.py) gets no new
+        # index here: compact.upgrade() rebuilds it at start-up.
+        self.old_auctions = compact.old_layout(self.conn)
+        self._schema(self._main_schema)
         if new and split_new:
             self.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (dbfiles.SPLIT_KEY,))
         from .kpis import ROLLUP_SCHEMA, migrate_rollups
@@ -268,6 +271,10 @@ class HistoryDB:
         self._migrate()
         self.conn.commit()
         migrations.apply(self.conn)
+
+    @property
+    def _main_schema(self) -> str:
+        return SCHEMA.replace(AUCTIONS_ENDED_INDEX, "") if self.old_auctions else SCHEMA
 
     def _schema(self, script: str) -> None:
         """Create the missing tables, indexes and views (computed tables in
@@ -284,7 +291,7 @@ class HistoryDB:
             self.conn.execute("DROP TABLE IF EXISTS latest_item_totals")
             self.conn.execute("DROP TABLE IF EXISTS latest_variant_totals")
             self.conn.execute("DELETE FROM latest_totals")  # triggers a refresh
-            self._schema(SCHEMA)
+            self._schema(self._main_schema)
         house_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(houses)")}
         if "server_type" not in house_columns:
             self.conn.execute("ALTER TABLE houses ADD COLUMN server_type TEXT")
@@ -298,28 +305,30 @@ class HistoryDB:
         if row and int(row[0]) < 10:
             # v9 computed this view from the scans; it now reads faction_item_hourly.
             self.conn.execute("DROP VIEW IF EXISTS v_faction_item_prices_hourly")
-            self._schema(SCHEMA)
+            self._schema(self._main_schema)
         fh_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(faction_hourly)")}
         if "new_auctions" not in fh_columns:
             # v10 table without new/disappeared: rebuilt by unify_factions().
             self.conn.execute("DROP VIEW IF EXISTS v_faction_hourly")
             self.conn.execute("DROP TABLE faction_hourly")
             self.conn.execute("DELETE FROM faction_item_hourly")
-            self._schema(SCHEMA)
+            self._schema(self._main_schema)
         kpi_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_kpis)")}
         if "suffix" not in kpi_columns:
             # first version of the statistics: rebuilt after the next download
             self.conn.execute("DROP TABLE item_kpis")
-            self._schema(SCHEMA)
+            self._schema(self._main_schema)
             kpi_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(item_kpis)")}
         from .kpis import V2_TYPES
         for name, kind in V2_TYPES.items():  # methodology v2 (section 12)
             if name not in kpi_columns:
                 self.conn.execute(f"ALTER TABLE item_kpis ADD COLUMN {name} {kind}")
-        auction_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(auctions)")}
-        for name in ("suffix", "bonus_lists", "modifiers", "outcome_reason", "cancel_signal"):
-            if name not in auction_columns:
-                self.conn.execute(f"ALTER TABLE auctions ADD COLUMN {name} TEXT")
+        if self.old_auctions:  # columns compact.upgrade() reads
+            auction_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(auctions)")}
+            for name in ("suffix", "bonus_lists", "modifiers", "outcome_reason",
+                         "cancel_signal"):
+                if name not in auction_columns:
+                    self.conn.execute(f"ALTER TABLE auctions ADD COLUMN {name} TEXT")
         scan_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(addon_scans)")}
         if "api_final" not in scan_columns:
             self.conn.execute("ALTER TABLE addon_scans ADD COLUMN api_final INTEGER NOT NULL"
@@ -357,7 +366,7 @@ class HistoryDB:
         self.backfill_server_types()
         for view in ("v_faction_sales_hourly", "v_faction_sales_daily"):
             self.conn.execute(f"DROP VIEW IF EXISTS {view}")
-        self._schema(SCHEMA)
+        self._schema(self._main_schema)
         for table in ("faction_item_hourly", "faction_hourly", "latest_item_totals",
                       "latest_variant_totals", "latest_faction_totals", "latest_totals"):
             self.conn.execute(f"DELETE FROM {table}")
@@ -606,31 +615,44 @@ class HistoryDB:
                         hit = stayed.get((item_id, suffix))
                         if hit and hit[0] <= price * CANCEL_UNDERCUT:
                             signal, other = "undercut", hit
-                ended.append((ts, outcome, qty if outcome == "sold" else 0,
-                              outcome_reason(outcome, time_left, gap_hours, signal, other),
-                              signal, region, house.id, auction_id))
+                # The explanation of the outcome is written when it is shown
+                # (outcome_reason), from these columns.
+                ended.append((ts, outcome, qty if outcome == "sold" else 0, signal,
+                              other[1] if other else None, region, house.id, auction_id))
             c.executemany(
                 "UPDATE auctions SET ended_at=?, outcome=?, sold_quantity=sold_quantity+?,"
-                " outcome_reason=?, cancel_signal=? "
+                " cancel_signal=?, cancel_ref=? "
                 "WHERE region=? AND house_id=? AND auction_id=?", ended)
 
-            upserts = []
+            # Auctions still listed: only what changes (quantity, time left,
+            # last seen); new ones: the whole row. The item details of an
+            # auction never change, so they are written once.
+            variants = compact.VariantIds(c)  # read in this transaction
+            updates, inserts = [], []
             for auction_id, (item_id, price, qty, time_left) in current.items():
                 old = previous.get(auction_id)
-                if old is not None and qty < old[2]:
-                    add(item_id, "sold", old[2] - qty, price)  # partial purchase
-                upserts.append((region, house.id, auction_id, item_id, price, qty, qty,
-                                time_left, ts, ts, *details[auction_id]))
+                if old is not None:
+                    if qty < old[2]:
+                        add(item_id, "sold", old[2] - qty, price)  # partial purchase
+                    updates.append((qty, qty, time_left, ts, region, house.id, auction_id))
+                else:
+                    suffix, bonus_lists, modifiers = details[auction_id]
+                    inserts.append((region, house.id, auction_id, item_id, price, qty, qty,
+                                    time_left, ts, ts, suffix,
+                                    variants.get(bonus_lists, modifiers)))
+            c.executemany(
+                "UPDATE auctions SET sold_quantity = sold_quantity + MAX(quantity - ?, 0),"
+                " quantity = ?, time_left = ?, last_seen = ?"
+                " WHERE region=? AND house_id=? AND auction_id=?", updates)
+            # Seen again after it had ended (a scan missed it): listed again.
             c.executemany(
                 "INSERT INTO auctions (region, house_id, auction_id, item_id, unit_price,"
-                " start_quantity, quantity, time_left, first_seen, last_seen,"
-                " suffix, bonus_lists, modifiers)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                " start_quantity, quantity, time_left, first_seen, last_seen, suffix,"
+                " variant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
                 " ON CONFLICT(region, house_id, auction_id) DO UPDATE SET"
                 " sold_quantity = sold_quantity + MAX(quantity - excluded.quantity, 0),"
                 " quantity = excluded.quantity, time_left = excluded.time_left,"
-                " last_seen = excluded.last_seen, suffix = excluded.suffix,"
-                " bonus_lists = excluded.bonus_lists, modifiers = excluded.modifiers", upserts)
+                " last_seen = excluded.last_seen", inserts)
 
             new_count = sum(1 for auction_id in current if auction_id not in previous)
             total_value = sum((e[1] or 0) * e[2] for e in current.values())
@@ -1010,11 +1032,32 @@ class HistoryDB:
         with self.conn:
             for region, house_id in houses:
                 self.conn.execute(
-                    "DELETE FROM auctions INDEXED BY ix_auctions_active WHERE region=?"
+                    "DELETE FROM auctions INDEXED BY ix_auctions_ended WHERE region=?"
                     " AND house_id=? AND ended_at IS NOT NULL AND ended_at < ?",
                     (region, house_id, cutoff))
             self.conn.execute("DELETE FROM api_requests WHERE minute < ?",
                               (int(now.timestamp()) - 90 * 86400,))
+
+    def prune_ingame(self, keep_days: int, now: datetime) -> int:
+        """In-game scans older than keep_days: delete their auctions without a
+        seller (other players' auctions, matched with the API already). Your
+        own auctions (with a seller: My auctions) and the scans' totals stay.
+        Returns the rows deleted."""
+        if keep_days <= 0:
+            return 0
+        cutoff = int(now.timestamp()) - keep_days * 86400
+        try:
+            scans = [r[0] for r in self.conn.execute(
+                "SELECT scan_id FROM addon_scans WHERE started_at < ?", (cutoff,))]
+        except sqlite3.OperationalError:
+            return 0
+        deleted = 0
+        for scan_id in scans:  # one short transaction per scan (primary key range)
+            with self._tx():
+                deleted += self.conn.execute(
+                    "DELETE FROM addon_auctions WHERE scan_id = ?"
+                    " AND COALESCE(seller, '') = ''", (scan_id,)).rowcount
+        return deleted
 
 
 # -- Database management (Maintenance page) -------------------------------------------------

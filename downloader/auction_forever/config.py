@@ -82,6 +82,9 @@ class Config:
     # Individual ended auctions in the history database are deleted after this
     # many days. Price and sales summaries are always kept. 0 keeps everything.
     keep_auction_days: int = 30
+    # In-game scans (Auction Forever Scanner) are kept whole this many days;
+    # after that only the auctions with a seller (yours) stay. 0 keeps everything.
+    keep_ingame_days: int = 7
     # Optional: full path of a .lua file to also write the price table to,
     # e.g. ...\World of Warcraft\_forever_\Interface\AddOns\AuctionForeverData\Data.lua
     addon_export_path: str = ""
@@ -160,6 +163,8 @@ HELP = {
     "history_enabled": "Keep the price and sales history in data/history.db",
     "keep_auction_days": "Delete single ended auctions from the history after this many days"
                          " (price and sales summaries are kept); 0 = keep all",
+    "keep_ingame_days": "Keep in-game scans whole this many days, then only your own auctions"
+                        " in them; 0 = keep all",
     "wowhead_seconds": f"Seconds between requests to Wowhead for item names (Get all Wowhead"
                        f" names); at least {WOWHEAD_MIN_SECONDS}",
     "wow_addons_path": "AddOns folder of WoW: Forever (...\\World of Warcraft\\_forever_\\"

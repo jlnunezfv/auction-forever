@@ -121,11 +121,17 @@ class SettingsPage(Page):
         self.fields["history_enabled"] = QCheckBox("Keep the price and sales history")
         self.fields["keep_auction_days"] = QSpinBox(maximum=3650, suffix=" days")
         self.fields["keep_auction_days"].setSpecialValueText("keep all")
+        self.fields["keep_ingame_days"] = QSpinBox(maximum=3650, suffix=" days")
+        self.fields["keep_ingame_days"].setSpecialValueText("keep all")
+        self.fields["keep_ingame_days"].setToolTip(
+            "After this many days only your own auctions of each in-game scan are kept"
+            " (the others were matched with the API already).")
         form.addRow("Download every", self.fields["interval_minutes"])
         form.addRow("Houses at the same time", self.fields["parallel_downloads"])
         form.addRow("Delete raw downloads after", self.fields["keep_snapshots_days"])
         form.addRow("", self.fields["history_enabled"])
         form.addRow("Delete single ended auctions after", self.fields["keep_auction_days"])
+        form.addRow("Keep whole in-game scans for", self.fields["keep_ingame_days"])
         left.addWidget(dl)
 
         files = QGroupBox("Files")
@@ -845,6 +851,7 @@ class SettingsPage(Page):
         f["keep_snapshots_days"].setValue(int(cfg.keep_snapshots_days))
         f["history_enabled"].setChecked(bool(cfg.history_enabled))
         f["keep_auction_days"].setValue(int(cfg.keep_auction_days))
+        f["keep_ingame_days"].setValue(int(cfg.keep_ingame_days))
         f["data_dir"].setText(cfg.data_dir)
         f["backup_dir"].setText(cfg.backup_dir)
         self._show_backup()
@@ -894,6 +901,7 @@ class SettingsPage(Page):
             keep_snapshots_days=f["keep_snapshots_days"].value(),
             history_enabled=f["history_enabled"].isChecked(),
             keep_auction_days=f["keep_auction_days"].value(),
+            keep_ingame_days=f["keep_ingame_days"].value(),
             data_dir=cfg.data_dir,  # changed only by Move data...
             backup_dir=f["backup_dir"].text().strip(),
             addon_export_path=f["addon_export_path"].text().strip(),

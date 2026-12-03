@@ -155,8 +155,8 @@ def test_suffixes_are_stored_and_split(tmp_path):
     db.refresh_latest_totals()
     stored = dict(db.conn.execute("SELECT auction_id, suffix FROM auctions"))
     assert stored == {1: "of the Bear", 2: "of the Bear", 3: "of the Monkey", 4: "", 5: ""}
-    row = db.conn.execute("SELECT bonus_lists, modifiers FROM auctions WHERE auction_id=1"
-                          ).fetchone()
+    row = db.conn.execute("SELECT v.bonus_lists, v.modifiers FROM auctions a JOIN item_variants v"
+                          " ON v.variant_id = a.variant_id WHERE a.auction_id=1").fetchone()
     assert row == ("1485,12722", '{"modifiers":[{"type":28,"value":5239}]}')
     db.close()
 
