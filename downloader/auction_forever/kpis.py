@@ -25,6 +25,7 @@ import logging
 import math
 import sqlite3
 import time
+from bisect import bisect_right
 from dataclasses import dataclass, field
 
 from . import markets as markets_mod
@@ -224,6 +225,14 @@ class Market:
         self.t_end = max(self.t_end, o.t_end)
         for key, acc in o.items.items():
             self.acc(key).merge(acc)
+
+    def adopt(self, o: "Market") -> None:
+        """merge() into an empty market without a copy: the sums of `o`
+        themselves (the same values; neither market may change them later)."""
+        self.window_hours = max(self.window_hours, o.window_hours)
+        self.history_hours = max(self.history_hours, o.history_hours)
+        self.t_end = max(self.t_end, o.t_end)
+        self.items = o.items
 
 
 # Unknown outcomes (4.3): share allocated to sold, by the time left bucket.
@@ -689,26 +698,33 @@ def _curve(acc: Acc, p50: int) -> list[tuple[float, float, float]] | None:
     if total <= 0:
         return None
     str_all = sold / total
-    buckets = []
-    for lo, hi in zip(BUCKETS, BUCKETS[1:]):
-        s = sum(u for p, u in acc.prices.items() if lo <= p / p50 < hi)
-        x = sum(u for p, u in acc.expired_at.items() if lo <= p / p50 < hi)
-        buckets.append((s, x, hi))
+    # One pass per price list: the units of each bucket [lo, hi) of r, kept
+    # in their order and added up as before (not a pass per bucket).
+    n = len(BUCKETS) - 1
+    parts = []
+    for prices in (acc.prices, acc.expired_at):
+        units: list[list] = [[] for _ in range(n)]
+        for p, u in prices.items():
+            i = bisect_right(BUCKETS, p / p50) - 1
+            if 0 <= i < n:
+                units[i].append(u)
+        parts.append([sum(us) for us in units])
+    buckets = list(zip(parts[0], parts[1], BUCKETS[1:]))
     rates = [(s + PRIOR_K * str_all) / (s + x + PRIOR_K) for s, x, _ in buckets]
     rates = isotonic_non_increasing(rates, [s + x + PRIOR_K for s, x, _ in buckets])
     return [(s, rate, hi) for (s, _, hi), rate in zip(buckets, rates)]
 
 
-def _curve_max(acc: Acc, p50: int) -> int | None:
+def _curve_max(acc: Acc, p50: int, curve=None) -> int | None:
     """Ceiling 2 (6.2): highest bucket still selling at TARGET_STR."""
-    curve = _curve(acc, p50)
+    curve = _curve(acc, p50) if curve is None else curve
     ok = [hi for s, rate, hi in curve or [] if rate >= TARGET_STR and s > 0]
     return int(p50 * max(ok)) if ok else None
 
 
-def _elasticity(acc: Acc, p50: int) -> float | None:
+def _elasticity(acc: Acc, p50: int, curve=None) -> float | None:
     """12.6: d ln(STR) / d ln(r) between the buckets at r = 1.0 and r = 1.1."""
-    curve = _curve(acc, p50)
+    curve = _curve(acc, p50) if curve is None else curve
     if not curve:
         return None
     at = {hi: rate for _s, rate, hi in curve}
@@ -745,6 +761,16 @@ def vwap(book: dict, units: float) -> float | None:
     return cost / got if got else None
 
 
+def _buy_price(acc: Acc, velocity: float | None) -> tuple:
+    """(lowest price now, units of a usual buy, their average price)."""
+    min_now = min(acc.book) if acc.book else None
+    buy_units = max(1.0, BAIT_SHARE * (velocity or 0) * 24)
+    buy_vwap = vwap(acc.book, buy_units) if acc.book else None
+    if BAIT_SHARE <= 0:
+        buy_vwap = min_now
+    return min_now, buy_units, buy_vwap
+
+
 def finalize(acc: Acc, window_hours: float, normal: float | None, now: int) -> dict:
     sold = acc.genuine + acc.unk_sold
     denom = acc.genuine + acc.expired + acc.unk_sold + acc.unk_expired
@@ -753,16 +779,13 @@ def finalize(acc: Acc, window_hours: float, normal: float | None, now: int) -> d
     p25, p50, p75, p90 = weighted_percentiles(acc.prices, [.25, .5, .75, .9])
     velocity = sold / window_hours if window_hours > 0 else None
     h = sold / acc.exposure if acc.exposure > 0 else None
-    min_now = min(acc.book) if acc.book else None
-    buy_units = max(1.0, BAIT_SHARE * (velocity or 0) * 24)
-    buy_vwap = vwap(acc.book, buy_units) if acc.book else None
-    if BAIT_SHARE <= 0:
-        buy_vwap = min_now
+    min_now, buy_units, buy_vwap = _buy_price(acc, velocity)
 
     curve_max = queue_max = max_price = trend = elasticity = None
     if p50:
-        elasticity = _elasticity(acc, p50)
-        curve_max = _curve_max(acc, p50)
+        curve = _curve(acc, p50) or []   # once for both
+        elasticity = _elasticity(acc, p50, curve)
+        curve_max = _curve_max(acc, p50, curve)
         queue_max = _queue_max(acc, p50, (velocity or 0) * LISTING_HOURS * K_QUEUE)
         max_price = min(c for c in (curve_max, queue_max, p90) if c is not None)
         p50_short = weighted_percentiles(acc.prices_short, [.5])[0]
@@ -830,8 +853,23 @@ def _finals(market: Market, now: int) -> dict:
     return out
 
 
+def _finals_like(market: Market, finals: dict, normal: dict) -> dict:
+    """_finals of a market with the same sums as the one `finals` was made
+    of but another usual price (`normal`): only the two values that read it
+    are worked out again. `finals` must not have been changed since."""
+    out = {}
+    for key, k in finals.items():
+        usual = normal.get(key)
+        _min, _units, buy_vwap = _buy_price(market.items[key], k["velocity_per_hour"])
+        k = dict(k)
+        k["price_vs_normal"] = buy_vwap / usual - 1 if buy_vwap and usual else None
+        k["normal_min_price"] = int(usual) if usual else None
+        out[key] = k
+    return out
+
+
 def _rows(region: str, scope: str, finals: dict) -> list[tuple]:
-    return [(region, scope, item_id, suffix, *(k.get(c) for c in KPI_COLUMNS))
+    return [(region, scope, item_id, suffix, *map(k.get, KPI_COLUMNS))
             for (item_id, suffix), k in finals.items()]
 
 
@@ -1012,18 +1050,33 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
                 if one is None:
                     continue
                 used.append(house_id)
-                pool.merge(one)
+                if len(ids) == 1:
+                    pool.adopt(one)   # the only house: nothing to add up
+                else:
+                    pool.merge(one)
             if not used:
                 tick()
                 continue
             pooled[market_key] = (pool, used)
-            region_market.merge(pool)
+            if len(by_market) == 1:
+                region_market.adopt(pool)
+            else:
+                region_market.merge(pool)
         tick("adding up the whole region", advance=False)
-        region_k = _finals(region_market, now)
+        finals: dict[str, dict] = {}
+        if len(by_market) == 1 and pooled:
+            # One market in the region (your own auction house only): the
+            # region has the same sums, so its statistics are those of the
+            # market with the usual price of the region.
+            (market_key, (pool, _used)), = pooled.items()
+            finals[market_key] = _finals(pool, now)
+            region_k = _finals_like(region_market, finals[market_key], region_market.normal)
+        else:
+            region_k = _finals(region_market, now)
         for market_key, (pool, used) in pooled.items():
             name = markets_mod.long_name(market_key)
             tick(f"{name}: preparing", advance=False)
-            market_k = _finals(pool, now)
+            market_k = finals.pop(market_key, None) or _finals(pool, now)
             analysis.market_v2(conn, reg, market_key, used, pool, market_k, region_k,
                                note=lambda text, name=name: tick(f"{name}: {text}",
                                                                  advance=False))

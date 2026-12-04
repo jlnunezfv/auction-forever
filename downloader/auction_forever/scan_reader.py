@@ -84,18 +84,55 @@ def _unescape(body: str) -> str:
         return text
 
 
-def _tokenize(text: str) -> list[tuple[str, str]]:
-    tokens = []
+# A run of plain strings in a table, as the game writes the rows of a scan:
+#     "row", -- [1]
+#     "row", -- [2]
+# Hundreds of thousands of them make nearly all of a scanner file, so a run
+# is read in one step ("strings" token: the list of their texts) instead of
+# five tokens per row. Strings with a backslash and the last value of a
+# table without its comma are left to the general tokens.
+_STRING_ITEM = r"""\s*"([^"\\\n]*)"\s*,(?:[ \t]*--(?!\[=*\[)[^\n]*)?"""
+_STRING_ITEM_RE = re.compile(_STRING_ITEM)
+_STRING_RUN_RE = re.compile(f"(?:{_STRING_ITEM.replace('(', '(?:', 1)})+")
+_RUN_AFTER = ("{", ",", ";")
+
+
+def _decode(body: str) -> str:
+    """A string without escapes as text (see _unescape)."""
+    if body.isascii():
+        return body
+    try:
+        return body.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return body
+
+
+def _tokenize(text: str) -> list[tuple[str, Any]]:
+    tokens: list[tuple[str, Any]] = []
     pos = 0
-    while pos < len(text):
-        match = _TOKEN_RE.match(text, pos)
+    size = len(text)
+    match_token, match_run = _TOKEN_RE.match, _STRING_RUN_RE.match
+    after = ""  # the last token when a run of strings may follow it
+    while pos < size:
+        if after:
+            run = match_run(text, pos)
+            if run:
+                end = run.end()
+                bodies = _STRING_ITEM_RE.findall(text, pos, end)
+                tokens.append(("strings", bodies if text.isascii()
+                               else [_decode(b) for b in bodies]))
+                pos = end
+                continue  # the run ended with a comma: another may follow
+        match = match_token(text, pos)
         if not match:
             raise LuaParseError(f"unexpected character {text[pos]!r} at offset {pos}")
         pos = match.end()
         kind = match.lastgroup
         if kind in ("ws", "comment", "eq"):
             continue
-        tokens.append((kind, match.group(kind)))
+        value = match.group(kind)
+        tokens.append((kind, value))
+        after = value if kind == "punct" and value in _RUN_AFTER else ""
     return tokens
 
 
@@ -152,6 +189,10 @@ class _Parser:
             token = self.peek()
             if token is None:
                 raise LuaParseError("unterminated table")
+            if token[0] == "strings":   # a run of positional strings (_tokenize)
+                array.extend(token[1])
+                self.pos += 1
+                continue
             if token[1] == "}":
                 self.take()
                 break
@@ -237,28 +278,30 @@ def _int_or_none(text: str) -> Optional[int]:
     return int(text) if text not in ("", None) else None
 
 
+def _money(text: str) -> int:
+    # whole copper as the game writes it; "1.5e+06" and the like the long way
+    return int(text) if text.isdigit() else int(float(text))
+
+
 def parse_row(row: str) -> Auction:
     parts = row.split(";")
     if len(parts) != 12:
         raise ValueError(f"expected 12 fields, got {len(parts)}: {row!r}")
+    (item_id, item_string, count, min_bid, min_increment, buyout, bid_amount, time_left,
+     quality, level, owner, sale_status) = parts
     return Auction(
-        item_id=int(parts[0]),
-        item_string=parts[1],
-        count=int(parts[2]),
-        min_bid=int(float(parts[3])),
-        min_increment=int(float(parts[4])),
-        buyout=int(float(parts[5])),
-        bid_amount=int(float(parts[6])),
-        time_left=_int_or_none(parts[7]),
-        quality=_int_or_none(parts[8]),
-        level=_int_or_none(parts[9]),
-        owner=parts[10],
-        sale_status=int(parts[11] or 0),
-    )
+        int(item_id), item_string, int(count), _money(min_bid), _money(min_increment),
+        _money(buyout), _money(bid_amount),
+        int(time_left) if time_left else None,
+        int(quality) if quality else None,
+        int(level) if level else None,
+        owner, int(sale_status or 0))
 
 
-def _scan_from_table(data: dict[str, Any]) -> Scan:
-    rows = data.get("auctions")
+def _scan_from_table(data: dict[str, Any], with_rows: bool = True) -> Scan:
+    """with_rows=False leaves the auctions out (None): for a scan that is
+    stored already, reading its rows again would be wasted time."""
+    rows = data.get("auctions") if with_rows else None
     return Scan(
         id=str(data.get("id", "")),
         status=data.get("status", ""),

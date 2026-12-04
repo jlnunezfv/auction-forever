@@ -255,3 +255,48 @@ def test_incremental_summaries_match_a_full_rebuild(tmp_path):
     db.compute_kpis("eu")
     assert table() == incremental
     db.close()
+
+
+def test_one_market_region_reuses_the_market_statistics():
+    # The region of a single market has the same sums: its statistics must
+    # be those a second computation with the region's usual prices gives.
+    import random
+    rng = random.Random(3)
+    one = kpis.Market(window_hours=200.0, history_hours=300.0, t_end=1_000_000)
+    for item in range(40):
+        acc = one.acc((item, "of the Bear" if item % 7 == 0 else ""))
+        acc.ended, acc.with_sale = rng.randint(1, 50), rng.randint(0, 20)
+        acc.genuine, acc.unk_sold = float(rng.randint(0, 80)), rng.random() * 5
+        acc.expired, acc.unk_expired = float(rng.randint(0, 30)), rng.random() * 3
+        acc.exposure = rng.random() * 500
+        for _ in range(rng.randint(0, 12)):
+            price = rng.randint(50, 250)
+            acc.prices[price] = acc.prices.get(price, 0) + rng.random() * 9
+            acc.expired_at[price + 20] = float(rng.randint(1, 4))
+            acc.book[price + rng.randint(-5, 40)] = rng.randint(1, 30)
+        acc.listed_units = sum(acc.book.values())
+    normal_market = {key: 100.0 + key[0] for key in one.items if key[0] % 3}
+    normal_region = {key: 90.0 + key[0] for key in one.items if key[0] % 2}
+
+    copied, adopted = kpis.Market(normal=normal_market), kpis.Market(normal=normal_market)
+    copied.merge(one)
+    adopted.adopt(one)
+    assert copied == adopted and adopted.items is one.items
+
+    region = kpis.Market(normal=normal_region)
+    region.adopt(adopted)
+    market_k = kpis._finals(adopted, 123)
+    assert any(k["price_vs_normal"] is not None for k in market_k.values())
+    assert any(k["curve_max"] is not None for k in market_k.values())
+    assert kpis._finals_like(region, market_k, region.normal) == kpis._finals(region, 123)
+
+
+def test_price_curve_buckets_match_a_pass_per_bucket():
+    acc = kpis.Acc(genuine=30.0, expired=12.0)
+    acc.prices = {84: 1.5, 85: 2.0, 99: 0.1, 100: 3.0, 104: 0.2, 149: 4.0, 200: 9.0, 500: 1.0}
+    acc.expired_at = {90: 2.0, 120: 1.0, 135: 0.5, 199: 2.5, 0: 1.0}
+    curve = kpis._curve(acc, 100)
+    sold = [sum(u for p, u in acc.prices.items() if lo <= p / 100 < hi)
+            for lo, hi in zip(kpis.BUCKETS, kpis.BUCKETS[1:])]
+    assert [s for s, _rate, _hi in curve] == sold
+    assert [hi for _s, _rate, hi in curve] == kpis.BUCKETS[1:]

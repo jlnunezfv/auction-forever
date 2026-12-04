@@ -214,10 +214,10 @@ def match_scan(conn, scan_id: str, region: str) -> tuple[int, int, int]:
         return 0, 0, 0
     label, ts = row
     rows = [dict(zip(("row_no", "item_id", "suffix", "quantity", "unit_price", "time_left",
-                      "seller"), r))
+                      "seller", "match", "auction_id", "candidates"), r))
             for r in conn.execute("SELECT row_no, item_id, suffix, quantity, unit_price,"
-                                  " time_left, seller FROM addon_auctions WHERE scan_id=?",
-                                  (scan_id,))]
+                                  " time_left, seller, match, auction_id, candidates"
+                                  " FROM addon_auctions WHERE scan_id=?", (scan_id,))]
     if not rows:
         return 0, 0, 0
     faction = HOUSE_FACTION.get((label or "").lower())
@@ -267,9 +267,14 @@ def match_scan(conn, scan_id: str, region: str) -> tuple[int, int, int]:
                          " api_checked_at=? WHERE scan_id=?", (len(rows), note, checked, scan_id))
             return 0, 0, len(rows)
         matched, ambiguous, house_id, taken_at, results, final = best
+        # Only the rows whose match changed: a scan is matched again after
+        # every API download near it, and nearly all of its rows stay as
+        # they were (writing them all again took most of the matching time).
+        stored = {r["row_no"]: (r["match"], r["auction_id"], r["candidates"]) for r in rows}
         conn.executemany("UPDATE addon_auctions SET match=?, auction_id=?, candidates=?"
                          " WHERE scan_id=? AND row_no=?",
-                         [(m, aid, c, scan_id, no) for no, (m, aid, c) in results.items()])
+                         [(m, aid, c, scan_id, no) for no, (m, aid, c) in results.items()
+                          if stored.get(no) != (m, aid, c)])
         sellers = conn.execute(
             "SELECT auction_id, seller FROM addon_auctions WHERE scan_id=? AND match='matched'"
             " AND seller IS NOT NULL AND seller != ''", (scan_id,)).fetchall()
@@ -327,15 +332,20 @@ def import_scans(conn, scans: list[Scan], region: str, source: str) -> list[str]
     return new_rows
 
 
-def load_file(data: bytes) -> tuple[list[Scan], list[MailResult]]:
-    """The scans and the mailbox results of an addon file (parsed once)."""
+def load_file(data: bytes, stored: frozenset | set = frozenset()
+              ) -> tuple[list[Scan], list[MailResult]]:
+    """The scans and the mailbox results of an addon file (parsed once).
+    The scans whose id is in `stored` come without their auctions: the file
+    holds every scan the addon still keeps, and import_scans skips the ones
+    stored with their rows anyway."""
     text = data.decode("latin-1")
     db = parse_saved_variables(text).get(VARIABLE_NAME)
     if not isinstance(db, dict):
         return [], []
     if db.get("formatVersion") != SUPPORTED_FORMAT_VERSION:
         raise ValueError(f"unsupported formatVersion {db.get('formatVersion')!r}")
-    scans = [_scan_from_table(t) for t in db.get("scans") or [] if isinstance(t, dict)]
+    scans = [_scan_from_table(t, str(t.get("id", "")) not in stored)
+             for t in db.get("scans") or [] if isinstance(t, dict)]
     mails = [_mail_from_table(r) for r in db.get("mailResults") or [] if isinstance(r, dict)]
     return scans, mails
 
@@ -481,7 +491,9 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             _keep_newest(target_dir, name[:-len(".lua")])
             step(f"reading {len(data) / 1e6:,.1f} MB")
             try:
-                scans, mails = load_file(data)
+                have = {sid for (sid,) in conn.execute(
+                    "SELECT scan_id FROM addon_scans WHERE rows_stored > 0")}
+                scans, mails = load_file(data, have)
             except (ValueError, OSError) as exc:
                 result.problem = f"could not read {source.name}: {exc}"
                 log.warning("Could not read %s: %s", source, exc)
