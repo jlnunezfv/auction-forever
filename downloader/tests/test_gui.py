@@ -508,6 +508,7 @@ def test_today_portfolio_and_opportunities_fill(window):
     settle(window)
     home = window.pages["home"]
     assert home.title_label.text() == "Today"
+    assert home.push.text().startswith("Prices sent to the addon:")
     assert home.cards["flips"].value.text() != "–"
     assert home.cards["holdings"].sub.text()
     window.go("portfolio")
