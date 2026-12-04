@@ -166,3 +166,18 @@ def test_no_statistics_keeps_previous_prices(tmp_path):
     with pytest.raises(be.ExportError, match="no selling statistics yet"):
         be.export(db.conn, "eu", folder)
     assert (folder / "Data.lua").read_text() == before
+
+
+def test_push_line_and_failed_try_keeps_last_push(tmp_path):
+    assert be.push_line({}) == "Prices sent to the addon: never yet."
+    result = be.ExportResult(tmp_path, 1, 1234, 1_000_000)
+    be.save_status(tmp_path, result)
+    be.save_status(tmp_path, None, "folder is read only")
+    info = be.load_status(tmp_path)
+    assert be.last_push(info) == 1_000_000 and info["error"]
+    line = be.push_line(info, now=1_000_000 + 5 * 60 + 10)
+    assert "(5 min ago)" in line and "1,234 item(s)" in line
+    assert "Last try failed: folder is read only" in line
+    assert be.ago_text(30) == "just now"
+    assert be.ago_text(2 * 3600 + 300) == "2 h 05 min ago"
+    assert be.ago_text(3 * 86400) == "3 days ago"

@@ -444,6 +444,10 @@ def save_status(data_dir: Path, result: ExportResult | None, error: str = "") ->
     if result is not None:
         info.update(folder=str(result.folder), markets=result.markets, items=result.items,
                     generated_at=result.generated_at)
+    else:  # a failed try keeps the last prices that did reach the addon
+        old = load_status(data_dir)
+        info.update({k: old[k] for k in ("folder", "markets", "items", "generated_at")
+                     if k in old})
     try:
         _write_atomic(status_path(data_dir), json.dumps(info))
     except OSError:
@@ -455,6 +459,39 @@ def load_status(data_dir: Path) -> dict:
         return json.loads(status_path(data_dir).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+def last_push(info: dict) -> int:
+    """Unix time the addon last got prices (0 = never), even if a later try failed."""
+    return int(info.get("generated_at") or 0)
+
+
+def ago_text(seconds: float) -> str:
+    """How long ago, in plain words: 'just now', '5 min ago', '2 h 05 min ago', '3 days ago'."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{seconds // 60} min ago"
+    if seconds < 86400:
+        return f"{seconds // 3600} h {seconds % 3600 // 60:02d} min ago"
+    days = seconds // 86400
+    return f"{days} day{'s' if days > 1 else ''} ago"
+
+
+def push_line(info: dict, now: float | None = None) -> str:
+    """The Today page line: when prices last went to the addon and how long ago."""
+    now = time.time() if now is None else now
+    at = last_push(info)
+    if not at:
+        text = "Prices sent to the addon: never yet."
+    else:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(at))
+        text = (f"Prices sent to the addon: {when} ({ago_text(now - at)}),"
+                f" {info.get('items', 0):,} item(s).")
+    if info.get("error"):
+        text += " Last try failed: " + info["error"]
+    return text
 
 
 def status_text(info: dict) -> str:

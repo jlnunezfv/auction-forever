@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QGridLayout, QPushButton, QVBoxLayout, QWidget
 
-from .. import alerts, fmt
+from .. import alerts, broker_export, fmt
 from .page import Page
 from .widgets import Card, Col, DataTable, card_row, label
 
@@ -25,6 +25,9 @@ def _box(title: str, widget, button: QPushButton | None = None) -> QWidget:
     return w
 
 
+PUSH_REFRESH_MS = 15_000  # the "x min ago" of the last price push is redrawn this often
+
+
 class HomePage(Page):
     key = "home"
     title = "Today"
@@ -33,6 +36,16 @@ class HomePage(Page):
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
+        self.push = label(wrap=True, name="PricePush")
+        self.push.setStyleSheet("font-weight: 600;")
+        self.push.setToolTip("When the app last wrote prices to the Price Broker Forever addon"
+                             " (AddOns\\PriceBrokerForever_Data). In the game type /reload to"
+                             " load them. Updated every few seconds.")
+        self.add(self.push)
+        self._push_timer = QTimer(self, interval=PUSH_REFRESH_MS)
+        self._push_timer.timeout.connect(self._fill_push)
+        self._push_timer.start()
+        self._fill_push()
         self.notice = label(wrap=True, name="Notice")
         self.add(self.notice)
         self.cards = {
@@ -113,6 +126,13 @@ class HomePage(Page):
         self.add(holder, 1)
         shared.alerts_changed.connect(self._fill_alerts)
 
+    def _fill_push(self) -> None:
+        """Top line: last time prices went to the addon, and how long ago (live)."""
+        info = broker_export.load_status(self.data.db_path.parent)
+        self.push.setText(broker_export.push_line(info))
+        failed = bool(info.get("error"))
+        self.push.setStyleSheet("font-weight: 600;" + (" color: #d9822b;" if failed else ""))
+
     def _fill_mine(self) -> None:
         s = self.shared.my_summary
         if s is None:
@@ -192,6 +212,7 @@ class HomePage(Page):
         self.deals.set_rows(deals)
         self.days.set_rows(pf.days)
         self._fill_alerts()
+        self._fill_push()
         self._fill_notice(d["houses"], data_time)
 
     def _fill_alerts(self) -> None:
