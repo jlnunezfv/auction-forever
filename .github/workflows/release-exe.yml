@@ -6,9 +6,6 @@ name: Release exe
 # hand (Actions > Release exe > Run workflow). Only the newest release is kept.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [".github/workflows/release-exe.yml"]
 
 permissions:
   contents: write
@@ -60,6 +57,6 @@ jobs:
             --title "AuctionForever.exe 1.0.${{ steps.stamp.outputs.build }}" \
             --notes "Built from main (${{ github.sha }}). Replace your AuctionForever.exe with this one."
           gh release list --repo "${{ github.repository }}" --limit 50 --json tagName --jq '.[].tagName' |
-          grep '^exe-' | grep -vx "$TAG" | while read -r old; do
+          { grep '^exe-' || true; } | { grep -vx "$TAG" || true; } | while read -r old; do
             gh release delete "$old" --repo "${{ github.repository }}" --yes --cleanup-tag || true
           done
