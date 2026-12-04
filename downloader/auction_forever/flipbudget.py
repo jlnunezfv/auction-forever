@@ -20,6 +20,11 @@ makes the most of it:
    steps, costs rounded up so the budget is never exceeded). Gold left over
    is then filled with the best remaining flips by value per gold, whole
    first and in part last.
+5. Few flips: buying and posting many small flips is work. Of the
+   selections that keep at least 1 - FEW_ITEMS_LOSS of that best total value,
+   the one with the fewest flips is taken (0 = off). It is found by making
+   every flip pay a fixed penalty in the knapsack and raising the penalty
+   (bisection) while the value kept is enough.
 """
 
 from __future__ import annotations
@@ -33,6 +38,10 @@ PROB_WEIGHT = 1.0
 ITEM_SHARE = 1.0
 ALLOW_PARTIAL = True
 ONLY_CLEAR = True
+FEW_ITEMS_LOSS = 0.10
+
+SEARCH_STEPS = 10     # bisection steps of the search for the fewest flips
+SEARCH_BUCKETS = 400  # budget steps of the knapsack during that search
 
 BUCKETS = 2000        # steps the budget is cut into for the knapsack
 HORIZONS = (2, 8, 24, 0)   # hours offered in the window (0 = any)
@@ -115,19 +124,22 @@ def candidates(rows: list[dict], horizon_h: float = 0) -> list[dict]:
     return out
 
 
-def _knapsack(items: list[dict], budget: int) -> list[dict]:
-    """The items (pick dicts) with the highest total value whose cost fits."""
+def _knapsack(items: list[dict], budget: int, penalty: float = 0.0,
+              buckets: int = BUCKETS) -> list[dict]:
+    """The items (pick dicts) with the highest total value whose cost fits.
+    penalty: value every item taken must pay (fewer, bigger flips)."""
+    items = [i for i in items if i["pick_value"] > penalty]
     if not items:
         return []
     if sum(i["pick_cost"] for i in items) <= budget:
         return list(items)
-    step = max(1, math.ceil(budget / BUCKETS))
+    step = max(1, math.ceil(budget / buckets))
     cap = budget // step
     weights = [math.ceil(i["pick_cost"] / step) for i in items]
     best = [0.0] * (cap + 1)
     take = [bytearray(cap + 1) for _ in items]
     for n, (item, w) in enumerate(zip(items, weights)):
-        v = item["pick_value"]
+        v = item["pick_value"] - penalty
         for c in range(cap, w - 1, -1):
             if best[c - w] + v > best[c]:
                 best[c] = best[c - w] + v
@@ -139,6 +151,64 @@ def _knapsack(items: list[dict], budget: int) -> list[dict]:
             c -= weights[n]
     chosen.reverse()
     return chosen
+
+
+def _density(p: dict) -> float:
+    return p["pick_value"] / p["pick_cost"]
+
+
+def _solve(items: list[dict], budget: int, limit: int, penalty: float = 0.0,
+           buckets: int = BUCKETS) -> list[dict]:
+    """Knapsack, then the gold left filled with the flips worth more than
+    the penalty: whole ones first, then a part of the best that did not fit."""
+    chosen = _knapsack(items, budget, penalty, buckets)
+    spent = sum(p["pick_cost"] for p in chosen)
+    have = {flip_key(p) for p in chosen}
+    rest = sorted((i for i in items if flip_key(i) not in have), key=_density, reverse=True)
+    for p in rest:
+        if p["pick_cost"] <= budget - spent and p["pick_value"] > penalty:
+            chosen.append(p)
+            have.add(flip_key(p))
+            spent += p["pick_cost"]
+    if ALLOW_PARTIAL:
+        for p in rest:
+            if flip_key(p) in have:
+                continue
+            part = _part(p, min(limit, budget - spent))
+            if part is not None and part["pick_value"] > penalty:
+                chosen.append(part)
+                have.add(flip_key(part))
+                spent += part["pick_cost"]
+    return chosen
+
+
+def _total(picks: list[dict]) -> float:
+    return sum(p["pick_value"] for p in picks)
+
+
+def _fewest(items: list[dict], budget: int, limit: int, base: list[dict]) -> list[dict]:
+    """The selection with the fewest flips that keeps at least 1 - FEW_ITEMS_LOSS
+    of the value of `base` (the best selection). Every flip taken must pay a
+    fixed penalty; the highest penalty that still keeps that value is found by
+    bisection, which swaps many small flips for a few big ones."""
+    need = (1 - min(max(FEW_ITEMS_LOSS, 0.0), 1.0)) * _total(base)
+    best = base
+    lo, hi = 0.0, max(i["pick_value"] for i in items)
+    for _ in range(SEARCH_STEPS):
+        mid = (lo + hi) / 2
+        trial = _solve(items, budget, limit, mid, SEARCH_BUCKETS)
+        if trial and _total(trial) >= need:
+            lo = mid
+            if (len(trial), -_total(trial)) < (len(best), -_total(best)):
+                best = trial
+        else:
+            hi = mid
+    if best is not base and lo > 0:
+        fine = _solve(items, budget, limit, lo)     # same penalty, full precision
+        if fine and _total(fine) >= need and \
+                (len(fine), -_total(fine)) < (len(best), -_total(best)):
+            best = fine
+    return best
 
 
 def select(rows: list[dict], budget: int, horizon_h: float = 0) -> Selection:
@@ -161,30 +231,11 @@ def select(rows: list[dict], budget: int, horizon_h: float = 0) -> Selection:
             part = _part(r, limit)
             if part is not None:
                 items.append(part)
-    chosen = _knapsack(items, budget)
-    spent = sum(p["pick_cost"] for p in chosen)
-    have = {flip_key(p) for p in chosen}
-
-    def density(p: dict) -> float:
-        return p["pick_value"] / p["pick_cost"]
-
-    # Gold left (rounding of the knapsack steps): whole flips first.
-    for p in sorted((i for i in items if flip_key(i) not in have), key=density, reverse=True):
-        if p["pick_cost"] <= budget - spent:
-            chosen.append(p)
-            have.add(flip_key(p))
-            spent += p["pick_cost"]
-    # Then a part of the best flip that did not fit.
-    if ALLOW_PARTIAL:
-        rest = sorted((i for i in items if flip_key(i) not in have), key=density, reverse=True)
-        for p in rest:
-            part = _part(p, min(limit, budget - spent))
-            if part is not None:
-                chosen.append(part)
-                have.add(flip_key(part))
-                spent += part["pick_cost"]
+    chosen = _solve(items, budget, limit)
+    if FEW_ITEMS_LOSS > 0 and len(chosen) > 1:
+        chosen = _fewest(items, budget, limit, chosen)
     chosen.sort(key=lambda p: p["pick_value"], reverse=True)
     sel.picks = chosen
-    sel.cost = spent
+    sel.cost = sum(p["pick_cost"] for p in chosen)
     sel.profit = sum(p["pick_profit"] for p in chosen)
     return sel
