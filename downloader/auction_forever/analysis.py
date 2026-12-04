@@ -419,6 +419,29 @@ def hourly_lowest(conn, region: str, market: str, item_id: int, since: int) -> l
         return []
 
 
+def hourly_lowest_all(conn, region: str, market: str, since: int) -> dict:
+    """{item: (hours, lowest prices)} of the market, oldest first, for every
+    item at once: one pass over the market's rows in the order they are
+    stored (primary key region, faction, hour). Reading item by item through
+    the item index looked every row up again (about 15 ms per item, 100 s
+    a run); this takes a few seconds. Kept in compact arrays."""
+    from array import array
+    out: dict = {}
+    try:
+        for item, hour, price in conn.execute(
+                "SELECT item_id, hour, min_price FROM faction_item_hourly"
+                " WHERE region=? AND faction=? AND hour >= ? AND min_price > 0",
+                (region, market, since)):
+            got = out.get(item)
+            if got is None:
+                got = out[item] = (array("q"), array("q"))
+            got[0].append(hour // 3600)
+            got[1].append(price)
+    except sqlite3.OperationalError:
+        return {}
+    return out
+
+
 def event_days(conn) -> set:
     """Days (days since 1970) of the marked events and the 2 days after."""
     from datetime import date
@@ -436,14 +459,19 @@ def event_days(conn) -> set:
 
 
 def fair_of(conn, region: str, market: str, key, days: dict, t_end: int,
-            skip_days: set):
+            skip_days: set, hourly: dict | None = None):
     """The fair value of an item (flipping.py): hourly lowest prices of the
-    market for plain items, daily ones for items with a suffix."""
+    market for plain items, daily ones for items with a suffix. hourly: the
+    market's hourly lowest prices already read (hourly_lowest_all)."""
     from . import flipping
     item, sfx = key
     since = t_end - flipping.FAIR_DAYS * 86400
     if not sfx:
-        pts = hourly_lowest(conn, region, market, item, since)
+        if hourly is None:
+            pts = hourly_lowest(conn, region, market, item, since)
+        else:
+            got = hourly.get(item)
+            pts = list(zip(*got)) if got else []
         if flipping.EXCLUDE_EVENTS and skip_days:
             pts = [(h, p) for h, p in pts if h // 24 not in skip_days]
         if len(pts) >= 24:
@@ -559,6 +587,8 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
             "SELECT item_id, sell_price FROM items WHERE sell_price > 0")}
     except sqlite3.OperationalError:
         pass
+    stage("reading the hourly lowest prices")
+    hourly = hourly_lowest_all(conn, region, scope, t_end - flipping.FAIR_DAYS * 86400)
     stage(f"prices and flips, 0 of {len(active):,} items")
     last_note = time.monotonic()
     for n, key in enumerate(active, 1):
@@ -581,7 +611,7 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         k.update(own_cases=cases, own_sold=sold, own_expected=expected, own_offset=offset)
         units, profit = flipping.vendor(acc.book, items_vendor.get(key[0]))
         k["vendor_units"], k["vendor_profit"] = units or None, profit or None
-        fair = fair_of(conn, region, scope, key, days.get(key, {}), t_end, skip_days)
+        fair = fair_of(conn, region, scope, key, days.get(key, {}), t_end, skip_days, hourly)
         buy = k.get("buy_vwap") or k.get("min_price_now")
         z = fair.z(buy) if fair and buy else None
         if flipping.is_candidate(k, fair):

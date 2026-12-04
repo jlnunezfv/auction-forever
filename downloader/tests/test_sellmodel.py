@@ -176,3 +176,37 @@ def test_weekly_resets_eu_wednesday():
     resets = sm.weekly_resets("eu", start, start + 14 * 86400)
     assert [datetime.fromtimestamp(t, timezone.utc).strftime("%a %H") for t in resets] \
         == ["Wed 07", "Wed 07"]
+
+
+def test_eta_matches_hour_by_hour_sum():
+    import random
+    from auction_forever import sellmodel as sm
+    rng = random.Random(3)
+    now = 10_000
+    first = now - 29 * 24
+    demand = {h: float(rng.randint(0, 6)) for h in range(first, now) if rng.random() < 0.6}
+    posts = {h: {rng.randint(-10, 20): float(rng.randint(1, 5))} for h in range(first, now)
+             if rng.random() < 0.4}
+    covered = frozenset(range(first, now + 1))
+    model = sm.Model(sm.Series(demand, posts, covered, now, first), sm.Book([100], [0, 3]), 100)
+
+    def slow(price, qty, hours):  # the definition: units reaching the stack, hour by hour
+        need = model.book.ahead(price) + qty
+        rb = sm.r_bucket(price, model.p50)
+        times = []
+        for w in model.windows(hours):
+            got, when = 0.0, hours * 10
+            for i, h in enumerate(range(w.start, w.start + hours)):
+                got += demand.get(h, 0.0)
+                got -= sum(u for b, u in posts.get(h, {}).items() if b < rb)
+                if got >= need:
+                    when = i + 1
+                    break
+            times.append((when, w.weight))
+        m = sm.weighted_quantile(times, 0.5)
+        return None if m is None or m > hours else float(m)
+
+    for hours in sm.HORIZONS:
+        for price in (80, 100, 101, 130, 180):
+            for qty in (1, 5, 20):
+                assert model.eta(price, qty, hours) == slow(price, qty, hours)

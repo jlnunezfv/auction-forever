@@ -188,7 +188,7 @@ class _History:
     bought and hours with a scan added up hour by hour (from `lo`), and the
     posts in time order, added up per price step on first use. Any window is
     then a difference of two totals instead of a sum over its hours."""
-    __slots__ = ("lo", "hi", "dem", "cov", "ev_hours", "ev_rbs", "ev_units", "_below")
+    __slots__ = ("lo", "hi", "dem", "cov", "ev_hours", "ev_rbs", "ev_units", "_below", "_net")
 
     def __init__(self, series: Series, lo: int, hi: int):
         self.lo, self.hi = lo, hi
@@ -208,6 +208,26 @@ class _History:
         self.ev_rbs = [rb for _, rb, _ in events]
         self.ev_units = [u for _, _, u in events]
         self._below: dict = {}
+        self._net: dict = {}
+
+    def net(self, rb: int) -> list[float]:
+        """net[k] = units bought minus units posted at a price step below
+        `rb`, added up over the hours lo .. lo + k - 1 (the units that reach
+        a stack at that step, hour by hour: 13.1 eta)."""
+        net = self._net.get(rb)
+        if net is None:
+            lo = self.lo
+            posted = [0.0] * (self.hi - lo)
+            for h, b, u in zip(self.ev_hours, self.ev_rbs, self.ev_units):
+                if b < rb:
+                    posted[h - lo] += u
+            net = [0.0] * (len(posted) + 1)
+            t = 0.0
+            for k, (d, p) in enumerate(zip(self.dem[1:], posted), 1):
+                t += p
+                net[k] = d - t
+            self._net[rb] = net
+        return net
 
     def below(self, rb: int) -> list[float]:
         """cum[i] = units of the first i posts at a price step below `rb`."""
@@ -331,6 +351,7 @@ class Model:
         self._windows: dict = {}
         self._total: dict = {}    # horizon -> sum of the window weights
         self._below: dict = {}    # (horizon, price step) -> [(weight, D, D - C(p))]
+        self._eta: dict = {}      # (horizon, units needed, price step) -> eta
         self.grade_c: dict = {}   # horizon -> True when too few windows
         # 12.3 / 12.10: corrections from what really sold. recal: {horizon:
         # Recal} (isotonic map of the raw chance), offset: log-odds added
@@ -438,23 +459,29 @@ class Model:
             return None
         need = self.book.ahead(price) + qty
         rb = r_bucket(price, self.p50)
-        s = self.series
+        key = (hours, need, rb)  # the same answer for every price of the step
+        if key in self._eta:
+            return self._eta[key]
+        # The units that reach the stack, added up hour by hour: the first
+        # hour where they cover the units ahead and the stack. Read from the
+        # running totals of the item (_History.net) instead of summing the
+        # hours of every window again.
+        hist = ws[0]._hist
+        net, lo = hist.net(rb), hist.lo
+        unsold = hours * 10
         times = []
-        below: dict = {}
         for w in ws:
-            got, when = 0.0, None
-            for i, h in enumerate(range(w.start, w.start + hours)):
-                got += s.demand.get(h, 0.0)
-                cheaper = below.get(h)
-                if cheaper is None:
-                    cheaper = below[h] = sum(u for b, u in s.posts.get(h, {}).items() if b < rb)
-                got -= cheaper
-                if got >= need:
-                    when = i + 1
+            i0 = w.start - lo
+            target = net[i0] + need
+            when = unsold
+            for j in range(i0 + 1, i0 + hours + 1):
+                if net[j] >= target:
+                    when = j - i0
                     break
-            times.append((when if when is not None else hours * 10, w.weight))
+            times.append((when, w.weight))
         median = weighted_quantile(times, 0.5)
-        return None if median is None or median > hours else float(median)
+        out = self._eta[key] = None if median is None or median > hours else float(median)
+        return out
 
     def demand_quantiles(self, hours: int, qs=(0.1, 0.5, 0.9)) -> list[float | None]:
         pairs = [(w.demand, w.weight) for w in self.windows(hours)]

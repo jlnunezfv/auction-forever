@@ -453,7 +453,12 @@ units posted below each price step are added up hour by hour once per item; any 
 (13.1) is then the difference of two totals instead of a sum over its hours. The totals are
 shared by the model of now, the 7 models shifted to a later start hour (13.2) and the past
 models of the calibration (12.3), so each item's history is read once. The numbers are the
-same as summing each window (up to the last decimals of floating point).
+same as summing each window (up to the last decimals of floating point). The time to sell
+(eta) reads the same totals: the units bought minus the units posted cheaper, added up hour
+by hour, so the first hour a window covers the stack is found without summing its hours
+again, and it is worked out once per horizon, units ahead and price step. The hourly lowest
+prices of the fair value (flipping) are read for the whole market in one pass, in the order
+they are stored, instead of item by item.
 
 **Profiling** (Log page, "Activate profiling"; off when the app starts): every task run
 while it is on (download, statistics, addon import, backup, My auctions, the reads of a
