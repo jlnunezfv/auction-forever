@@ -241,6 +241,38 @@ forever. Stackable goods: Buy asks the game for the price of the units and Confi
 only if that price is at most the limit. Other items: Buy picks the cheapest listing at or
 under the limit (not yours, not more units than still wanted) and Confirm buys it out.
 
+**My flips** (Opportunities, My flips): the flips you really tried and how they ended.
+A flip is a real purchase (Broker Buy tab, typed by hand or recorded from Opportunities;
+off = only purchases with a planned resale price). Purchases of the
+same item by the same character within 60 of each other are one
+flip. Its units are followed first in, first out with the mailbox results of the item after
+the purchase: a sale takes units of the oldest open flip and brings its money after the cut
+(per unit); an expired or cancelled auction charges its lost deposit to the oldest open
+flip (expired ones are counted).
+
+```
+result = sales after the cut + value of the units left - cost - lost deposits
+value of the units left = units left x 24 h price x (1 - cut) x unsold value  (failed only)
+return = result / cost
+```
+
+- **Succeeded**: every unit sold and return above 0 %.
+
+- **Sold at a loss**: every unit sold, return at or below it.
+
+- **Unsold (failed)**: units left 7 days after the purchase, or after
+3 expired auctions (0 = only the days count); the units left are
+valued at 100 % of the 24 h price after the cut.
+
+- **Pending**: anything else; not counted in the money and the rates.
+
+Summary over the flips bought in the last 90 days (0 = all): flips
+tried, succeeded, failed (at a loss + unsold), money won (sum of the positive results),
+money lost (sum of the negative ones), success rate = succeeded / closed flips and
+profitability = (won + lost) / cost of the closed flips. Units you already held before the
+purchase (farmed) are not told apart from the bought ones: the first sales after a purchase
+count for the flip.
+
 ## 9. Advice on my auctions
 
 For each of your auctions listed now: **repost lower** when its chance to sell before

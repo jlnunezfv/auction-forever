@@ -1,0 +1,85 @@
+from auction_forever import flipresults as fr
+from auction_forever.dashboard_data import format_money
+from auction_forever.history import HistoryDB
+from auction_forever.market import MarketData, WatchlistStore
+
+DAY = 86400
+NOW = 1_767_300_000
+
+
+def buy(at, qty, price, item=10, target=None, char="Me"):
+    return {"item_id": item, "suffix": "", "market": "pve_horde", "character": char,
+            "bought_at": at, "quantity": qty, "unit_price": price, "target_price": target}
+
+
+def test_group_buys_joins_purchases_close_in_time():
+    flips = fr.group_buys([buy(0, 2, 100), buy(600, 3, 200), buy(10 * 3600, 1, 50),
+                           buy(700, 1, 10, item=11)], 60)
+    assert [(f["item_id"], f["units"], f["cost"], f["buys"]) for f in flips] == [
+        (10, 5, 800, 2), (11, 1, 10, 1), (10, 1, 50, 1)]
+    assert len(fr.group_buys([buy(0, 1, 1), buy(60, 1, 1)], 0)) == 2
+
+
+def test_follow_and_classify_outcomes():
+    flips = fr.group_buys([buy(0, 4, 100), buy(DAY, 2, 100)], 60)
+    results = [
+        {"received_at": -10, "outcome": "sold", "quantity": 9, "net": 9000},  # before: ignored
+        {"received_at": 100, "outcome": "expired", "quantity": 4, "deposit": 20},
+        {"received_at": 200, "outcome": "sold", "quantity": 4, "net": 600},
+        {"received_at": DAY + 5, "outcome": "sold", "quantity": 1, "net": 50},
+    ]
+    fr.follow(flips, results)
+    first, second = flips
+    assert (first["sold"], first["left"], first["deposits"], first["expiries"]) == (4, 0, 20, 1)
+    assert (second["sold"], second["left"]) == (1, 1)
+    fr.classify(first, 2 * DAY, None)
+    assert first["status"] == "profit" and first["result"] == 600 - 400 - 20
+    fr.classify(second, 2 * DAY, 80)
+    assert second["status"] == "pending" and second["result"] is None
+    fr.classify(second, DAY + 8 * DAY, 80)
+    assert second["status"] == "unsold" and second["result"] == 50 + 80 - 200
+
+
+def test_failed_after_expiries_and_loss(monkeypatch):
+    monkeypatch.setattr(fr, "MAX_EXPIRIES", 2)
+    f = fr.group_buys([buy(0, 1, 1000)], 60)
+    fr.follow(f, [{"received_at": t, "outcome": "expired", "quantity": 1, "deposit": 5}
+                  for t in (10, 20)])
+    fr.classify(f[0], 30, 0)
+    assert f[0]["status"] == "unsold" and f[0]["result"] == -1010
+    g = fr.group_buys([buy(0, 1, 1000)], 60)
+    fr.follow(g, [{"received_at": 10, "outcome": "sold", "quantity": 1, "net": 900}])
+    fr.classify(g[0], 20, None)
+    assert g[0]["status"] == "loss" and g[0]["roi"] == -0.1
+    s = fr.summarize(f + g)
+    assert (s["attempted"], s["succeeded"], s["failed"], s["won"], s["lost"]) == (2, 0, 2, 0,
+                                                                                  -1110)
+    assert s["profitability"] == -1110 / 2000 and s["success_rate"] == 0
+
+
+def test_load_from_database(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    c = db.conn
+    c.execute("INSERT INTO items (item_id, name, fetched_at) VALUES (10, 'Copper Ore', 1)")
+    c.execute("INSERT INTO item_kpis (region, scope, item_id, suffix, computed_at, window_hours,"
+              " price_24h_80, p50, min_price_now, grade) VALUES ('eu', 'pve_horde', 10, '', ?,"
+              " 336, 1000, 1000, 900, 'A')", (NOW,))
+    c.execute("INSERT INTO my_auction_results (region, character, mail_key, received_at, outcome,"
+              " item_id, quantity, net, deposit, imported_at) VALUES ('eu', 'Me', 'k1', ?, 'sold',"
+              " 10, 5, 4750, 0, ?)", (NOW - DAY, NOW))
+    c.commit()
+    store = WatchlistStore(tmp_path / "history.db")
+    store.add_buy("eu", "pve_horde", 10, "", 5, 600, bought_at=NOW - 2 * DAY, target_price=1000)
+    store.add_buy("eu", "pve_horde", 10, "", 2, 500, bought_at=NOW - 3600)
+    store.add_buy("eu", "pve_horde", 10, "", 1, 1, paper=True, bought_at=NOW - 3600)
+    res = fr.load(c, "eu", "pve_horde", now=NOW)
+    assert [f["status"] for f in res.flips] == ["pending", "profit"]
+    assert res.flips[1]["result"] == 4750 - 3000 and res.flips[1]["name"] == "Copper Ore"
+    s = res.summary
+    assert (s["attempted"], s["succeeded"], s["pending"], s["net"]) == (2, 1, 1, 1750)
+    md = MarketData(tmp_path / "history.db")
+    assert md.flip_results("pve_horde", days=0).summary["attempted"] == 2
+
+
+def test_negative_money_text():
+    assert format_money(-12345) == "-1g 23s 45c"

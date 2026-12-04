@@ -92,6 +92,8 @@ def format_money(copper: int | None) -> str:
     if copper is None:
         return ""
     copper = int(copper)
+    if copper < 0:
+        return "-" + format_money(-copper)
     gold, rest = divmod(copper, 10000)
     silver, cop = divmod(rest, 100)
     if gold:

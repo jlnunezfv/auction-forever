@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QPushButton, QTabWidget
+from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QPushButton, QTabWidget,
+                               QVBoxLayout, QWidget)
+
+from .. import fmt
 
 from .page import Page
 from .page_item import AlertDialog
 from .page_portfolio import trade
 from .theme import colors
-from .widgets import Col, DataTable, label
+from .widgets import Card, Col, DataTable, card_row, label
 
 
 def _named(rows: list[dict]) -> list[dict]:
@@ -23,8 +26,9 @@ class OpportunitiesPage(Page):
     subtitle = ("Flips: listings well under their fair value that you can post again with a"
                 " net profit after the cut and the deposit. Vendor: listings cheaper than a"
                 " vendor pays. Between auction houses: buy here, sell in another auction house"
-                " of your server type. Right-click a row to add it to the buy list, follow it"
-                " on paper or record a purchase.")
+                " of your server type. My flips: the flips you really bought and how they"
+                " ended. Right-click a row to add it to the buy list, follow it on paper or"
+                " record a purchase.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
@@ -102,11 +106,56 @@ class OpportunitiesPage(Page):
         self.vendor.set_empty("No listing is cheaper than what a vendor pays now.")
         self.between.set_empty("No item is clearly cheaper here than in the other auction houses"
                                " of this server type now.")
+        self.mine = DataTable("my_flips", [
+            Col("item_id", "Item ID", "id", hidden=True),
+            Col("name", "Item", width=210), Col("suffix", "Modifier", hidden=True),
+            Col("bought_at", "Bought", "time"),
+            Col("units", "Units", "num"),
+            Col("unit_price", "Paid / unit", "money", "Average unit price paid", 115),
+            Col("cost", "Cost", "money", width=120),
+            Col("target", "Planned resale", "money", "Resale price planned when bought (Broker"
+                " Buy list or Opportunities)", 115),
+            Col("sold", "Sold", "num", "Units sold so far (mailbox)"),
+            Col("left", "Left", "num", "Units not sold yet"),
+            Col("revenue", "Sales (after cut)", "money", width=130),
+            Col("deposits", "Lost deposits", "money", "Deposits of the expired and cancelled"
+                " auctions of this flip", 115),
+            Col("expiries", "Expired", "num", "Times its auctions came back expired"),
+            Col("status_text", "Result", width=130),
+            Col("result", "Profit / loss", "money", "Sales after the cut (+ value of the units"
+                " left when it failed) - cost - lost deposits", 125),
+            Col("roi", "Return", "signed", "Profit / loss divided by the cost"),
+            Col("market_name", "Auction house", hidden=True),
+            Col("character", "Character", hidden=True),
+            Col("buys", "Purchases", "num", "Purchases grouped into this flip", hidden=True),
+        ], self.prefs, row_menu=lambda _r: [
+            ("Open item sheet", lambda r: self.shared.open_item(r["item_id"], r.get("suffix")))])
+        self.mine.set_style(self._mine_style)
+        self.mine.set_empty("No flip tried yet. Buy with the Broker Buy tab of Price Broker"
+                            " Forever (or record a purchase) and /reload: the purchase shows"
+                            " here, and its sales come from your mailbox.")
+        self.mine_cards = {
+            "attempted": Card("Flips tried", "Real purchases in the period (grouped)"),
+            "succeeded": Card("Succeeded", "Every unit sold with a profit"),
+            "failed": Card("Failed", "Sold at a loss, or still unsold after the limit in"
+                           " Settings, Flipping"),
+            "net": Card("Money won / lost", "Profit of the winners plus loss of the failed"
+                        " flips (closed flips only)"),
+            "profitability": Card("Profitability", "Net result / cost of the closed flips"),
+        }
+        mine = QWidget()
+        lay = QVBoxLayout(mine)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.addWidget(card_row(list(self.mine_cards.values())))
+        lay.addWidget(self.mine, 1)
         self.tabs = QTabWidget()
         for table, title in ((self.table, "Flips"), (self.vendor, "Vendor"),
                              (self.between, "Between auction houses")):
             table.activated.connect(lambda r: shared.open_item(r["item_id"], r.get("suffix")))
             self.tabs.addTab(table, title)
+        self.mine.activated.connect(lambda r: shared.open_item(r["item_id"], r.get("suffix")))
+        self.mine_tab = mine
+        self.tabs.addTab(mine, "My flips")
         self.tabs.currentChanged.connect(lambda _i: self._count())
         self.add(self.tabs, 1)
 
@@ -115,6 +164,11 @@ class OpportunitiesPage(Page):
             return None, None
         c = colors()
         return None, c.get("muted")
+
+    def _mine_style(self, row):
+        c = colors()
+        tone = {"profit": "green", "loss": "red", "unsold": "red"}.get(row.get("status"))
+        return (None, c.get(tone)) if tone else (None, None)
 
     def _menu(self, row):
         open_ = lambda r: self.shared.open_item(r["item_id"], r.get("suffix"))
@@ -146,17 +200,53 @@ class OpportunitiesPage(Page):
     def _load(self, params):
         ctx, grades, near = params
         return (_named(self.data.opportunities(ctx, grades=grades, near=near)),
-                _named(self.data.vendor_flips(ctx)), _named(self.data.spreads(ctx)))
+                _named(self.data.vendor_flips(ctx)), _named(self.data.spreads(ctx)),
+                self.data.flip_results(ctx.market))
 
     def _show(self, result) -> None:
-        flips, vendor, between = result
+        flips, vendor, between, mine = result
         self.table.set_rows(flips)
         self.vendor.set_rows(vendor)
         self.between.set_rows(between)
+        self.mine.set_rows(mine.flips)
+        self._show_mine(mine.summary)
         self._count()
+
+    def _show_mine(self, s: dict) -> None:
+        money = fmt.format_money
+        cards = self.mine_cards
+        days = s.get("days")
+        cards["attempted"].set(f"{s.get('attempted', 0):,}",
+                               f"{s.get('pending', 0)} pending"
+                               + (f" ({money(s['pending_cost'])} in play)"
+                                  if s.get("pending_cost") else "")
+                               + (f" · last {days} days" if days else " · all time"))
+        rate = s.get("success_rate")
+        cards["succeeded"].set(f"{s.get('succeeded', 0):,}",
+                               f"{rate:.0%} of the closed flips" if rate is not None else
+                               "none closed yet", "green" if s.get("succeeded") else None)
+        cards["failed"].set(f"{s.get('failed', 0):,}",
+                            f"{s.get('sold_at_loss', 0)} sold at a loss,"
+                            f" {s.get('unsold', 0)} unsold",
+                            "red" if s.get("failed") else None)
+        net = s.get("net") or 0
+        closed = s.get("closed")
+        cards["net"].set(money(net) if closed else "–",
+                         f"won {money(s.get('won') or 0)} · lost {money(-(s.get('lost') or 0))}"
+                         if closed else "",
+                         "green" if net > 0 else ("red" if net < 0 else None))
+        prof = s.get("profitability")
+        cards["profitability"].set(f"{prof:+.1%}" if prof is not None else "–",
+                                   f"on {money(s.get('cost'))} invested" if closed else "",
+                                   "green" if (prof or 0) > 0 else
+                                   ("red" if (prof or 0) < 0 else None))
 
     def _count(self) -> None:
         table = self.tabs.currentWidget()
+        if table is self.mine_tab:
+            self.count.setText(f"{len(self.mine.rows()):,} flips tried  ·  green = succeeded,"
+                               " red = failed")
+            return
         rows = table.rows() if table is not None else []
         extra = ""
         if table is self.table:
@@ -165,7 +255,8 @@ class OpportunitiesPage(Page):
         self.count.setText(f"{len(rows):,} items{extra}  ·  {self.shared.context_text()}")
 
     def main_table(self):
-        return self.tabs.currentWidget()
+        widget = self.tabs.currentWidget()
+        return widget if isinstance(widget, DataTable) else self.mine
 
 
 class WatchlistPage(Page):

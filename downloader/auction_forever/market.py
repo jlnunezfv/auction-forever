@@ -393,6 +393,17 @@ class MarketData(DashboardData):
         finally:
             conn.close()
 
+    def flip_results(self, home_market: str, days: int | None = None):
+        """The flips you really tried and how they ended (flipresults.py)."""
+        from . import flipresults
+        conn = self._connect()
+        if conn is None:
+            return flipresults.FlipResults(summary=flipresults.summarize([]))
+        try:
+            return flipresults.load(conn, self.region, home_market, days=days)
+        finally:
+            conn.close()
+
     def broker_status(self) -> str:
         """One sentence on the Price Broker Forever file (ownresults.status_text)."""
         from . import ownresults

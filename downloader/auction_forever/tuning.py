@@ -90,6 +90,7 @@ SJ = "auction_forever.statsjob"
 PL = "auction_forever.perflog"
 FR = "auction_forever.freshness"
 PR = "auction_forever.profiling"
+FL = "auction_forever.flipresults"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -332,6 +333,30 @@ PARAMS: tuple[Param, ...] = (
     Param("spread_min_roi", "flip", "Between auction houses: minimum return", 0.15, "pct", 0,
           5, "Price gap between two auction houses (after the cut) needed.",
           ((F, "SPREAD_MIN_ROI", 1),)),
+    Param("myflip_group_minutes", "flip", "My flips: one flip = purchases within (minutes)",
+          60, "int", 0, 1440,
+          "Purchases of the same item by the same character this close together are one"
+          " flip (Broker Buy buys several listings in a row). 0 = every purchase is a flip.",
+          ((FL, "GROUP_MINUTES", 1),)),
+    Param("myflip_fail_days", "flip", "My flips: failed when unsold after", 7, "days", 1, 90,
+          "A flip with units still unsold this many days after the purchase counts as"
+          " failed (unsold).", ((FL, "FAIL_DAYS", 1),)),
+    Param("myflip_max_expiries", "flip", "My flips: failed after expired auctions", 3, "int",
+          0, 50, "A flip whose auctions came back expired this many times counts as failed"
+          " even before that (0 = only the days count).", ((FL, "MAX_EXPIRIES", 1),)),
+    Param("myflip_min_roi", "flip", "My flips: succeeded from a return of", 0.0, "pct", -1, 5,
+          "A sold flip counts as succeeded when its result / cost is above this (0 = any"
+          " profit after the cut and the lost deposits).", ((FL, "MIN_ROI", 1),)),
+    Param("myflip_unsold_value", "flip", "My flips: unsold units are worth", 1.0, "pct", 0, 1,
+          "The units of a failed flip still held are valued at this share of the 24 h price"
+          " after the cut (0 = written off).", ((FL, "UNSOLD_VALUE", 1),)),
+    Param("myflip_history_days", "flip", "My flips: show flips of the last (days)", 90,
+          "days", 0, 3650, "Flips bought in this many days are listed and counted"
+          " (0 = all).", ((FL, "HISTORY_DAYS", 1),)),
+    Param("myflip_only_planned", "flip", "My flips: only purchases with a resale price", False,
+          "bool", help="Count only purchases made with a planned resale price (Broker Buy"
+                       " list, Opportunities); leave off to count every real purchase.",
+          targets=((FL, "ONLY_PLANNED", 1),)),
     # -- my auctions and alerts ----------------------------------------------------------
     Param("cheap_factor", "advice", "Priced low below", 0.85, "pct", 0.3, 1.0,
           "An auction priced under this share of the 24 h price is flagged as too cheap.",
