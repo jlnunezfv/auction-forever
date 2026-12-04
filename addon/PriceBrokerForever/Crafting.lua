@@ -6,6 +6,7 @@
 --                         min, max, reagents = { { itemID, quantity }, ... },
 --                         seenAt }
 --       every recipe of a profession window you open, learned or not
+--       (read once per profession, character and game session)
 --       (C_TradeSkillUI.GetAllRecipeIDs). `item` is nil for recipes that
 --       make no item (enchantments). Only the required reagents are kept.
 --   known["Name-Realm"][profession] = { rank, maxRank, scannedAt,
@@ -38,6 +39,10 @@ Crafting.lastScan = nil     -- { profession, recipes, new } of the last scan
 
 local pendingItems = {}     -- item IDs whose details the game is still loading
 local scanQueued = false
+-- Professions already read since login or /reload, by "Name-Realm|profession"
+-- ("other|profession" for another player's window). Kept in memory only, so
+-- every game session reads each profession of each character once.
+local scannedThisSession = {}
 local remindedFor = nil     -- profession whose craft list was printed since the window opened
 local merchantQueued = false
 
@@ -144,9 +149,9 @@ local function IsOwnProfession()
     return true
 end
 
--- Reads every recipe of the open profession window. Returns the number of
--- recipes read (nil when the window is not ready).
-function Crafting:Scan()
+-- The open profession window when it is ready to be read: profession,
+-- professionID, rank, maxRank (nil when it is not).
+local function OpenProfession()
     local ui = C_TradeSkillUI
     if not (ns.db and ui and ui.GetAllRecipeIDs and ui.GetRecipeSchematic) then
         return nil
@@ -157,7 +162,25 @@ function Crafting:Scan()
     if ui.IsDataSourceChanging and ui.IsDataSourceChanging() then
         return nil
     end
-    local profession, professionID, rank, maxRank = ProfessionInfo()
+    return ProfessionInfo()
+end
+
+local function SessionKey(profession, own)
+    return (own and CharKey() or "other") .. "|" .. profession
+end
+
+-- Whether this profession was already read in this game session (own = false
+-- for the window of another player).
+function Crafting.ScannedThisSession(profession, own)
+    return scannedThisSession[SessionKey(profession, own ~= false)] == true
+end
+
+-- Reads every recipe of the open profession window, even when it was already
+-- read in this session. Returns the number of recipes read (nil when the
+-- window is not ready).
+function Crafting:Scan()
+    local ui = C_TradeSkillUI
+    local profession, professionID, rank, maxRank = OpenProfession()
     if not profession then
         return nil
     end
@@ -203,6 +226,7 @@ function Crafting:Scan()
     end
     self.lastScan = { profession = profession, recipes = count, new = new }
     if count > 0 then
+        scannedThisSession[SessionKey(profession, own)] = true
         local n = 0
         for _ in pairs(learned) do
             n = n + 1
@@ -217,6 +241,27 @@ function Crafting:Scan()
     return count
 end
 
+-- What the profession window events run: reads the open profession once per
+-- character and game session (login or /reload starts a new one), and only
+-- prints the craft list on later openings. Returns the number of recipes
+-- read, 0 when the profession was already read, nil when the window is not
+-- ready.
+function Crafting:AutoScan()
+    local profession = OpenProfession()
+    if not profession then
+        return nil
+    end
+    local own = IsOwnProfession()
+    if not scannedThisSession[SessionKey(profession, own)] then
+        return self:Scan()
+    end
+    if own and remindedFor ~= profession then
+        remindedFor = profession
+        self:RemindCraftList(profession)
+    end
+    return 0
+end
+
 local function QueueScan()
     if scanQueued then
         return
@@ -224,7 +269,7 @@ local function QueueScan()
     scanQueued = true
     C_Timer.After(Crafting.SCAN_DELAY, function()
         scanQueued = false
-        Crafting:Scan()
+        Crafting:AutoScan()
     end)
 end
 

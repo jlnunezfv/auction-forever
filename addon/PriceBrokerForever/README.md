@@ -183,9 +183,13 @@ Price Broker Forever records what it needs while you play:
 
 * **Recipes**: when you open a profession window, every recipe of that
   profession (learned or not), what it makes and its required reagents,
-  and which recipes this character learned. Open each profession of each
-  character once, and again after learning new recipes. Recipes of another
-  player's profession link are kept, but not as learned.
+  and which recipes this character learned. Each profession of each character
+  is read once per game session (since version 1.7.1): the first time you
+  open it after logging in or `/reload`. Opening it again in the same session
+  does not read it again. After learning new recipes, type `/pbf crafting`
+  with the profession window open to read it again at once, or wait for the
+  next session. Recipes of another player's profession link are kept, but not
+  as learned.
 * **Vendor prices**: when you talk to a vendor, what it asks for one unit of
   each item it sells without limit for gold.
 * **Item details**: vendor sell price, quality, item level, class and bind

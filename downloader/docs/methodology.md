@@ -362,7 +362,8 @@ then.
 ## 12. Crafting
 
 **Where the data comes from.** The Price Broker Forever addon records, in the game,
-every recipe of each profession window you open (learned or not), its required reagents and
+every recipe of each profession window you open (learned or not; each profession of each
+character is read once per game session, and again on demand with /pbf crafting), its required reagents and
 how many items it makes, which of your characters learned it, the prices of the vendors you
 talk to and the details of the items (vendor sell price, quality, item level, class, bind
 type). The app imports them with the rest of the addon's file. "Download recipes from
