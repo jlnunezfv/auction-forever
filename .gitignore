@@ -7,3 +7,4 @@ dist/
 downloader/config.json
 downloader/data/
 downloader/*.log*
+downloader/auction_forever/_build.py

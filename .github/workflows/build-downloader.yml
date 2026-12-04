@@ -46,8 +46,11 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
 
+  # The exe is kept only for main (and manual runs): the app and the updater
+  # use main's newest build, and GitHub's artifact storage is small.
   windows-exe:
     needs: [test, test-windows]
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     defaults:
       run:
@@ -58,6 +61,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
+      - name: Stamp the version (1.0.<build number>)
+        shell: bash
+        env:
+          BUILD: ${{ github.run_number }}
+          COMMIT: ${{ github.sha }}
+        run: python -c "import os; open('auction_forever/_build.py', 'w').write(f'BUILD = {os.environ[\"BUILD\"]!r}\nCOMMIT = {os.environ[\"COMMIT\"][:7]!r}\n')"
       - name: Build AuctionForever.exe
         run: pyinstaller --onefile --windowed --name AuctionForever run.py
       - name: Checksum (the updater checks the exe against it)
@@ -72,3 +81,4 @@ jobs:
           path: |
             downloader/dist/AuctionForever.exe
             downloader/dist/AuctionForever.exe.sha256
+          retention-days: 14

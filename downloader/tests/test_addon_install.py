@@ -109,6 +109,29 @@ def test_latest_version_reads_the_build_toc():
     assert ai.latest_version("tok", opener=lambda u, t: io.BytesIO(b'{"artifacts": []}')) is None
 
 
+def test_latest_version_only_takes_main():
+    payload = {"artifacts": [
+        {"id": 1, "created_at": "2026-12-03T00:00:00Z", "expired": False,
+         "archive_download_url": "main", "workflow_run": {"head_branch": "main", "id": 5}},
+        {"id": 2, "created_at": "2026-12-04T00:00:00Z", "expired": False,
+         "archive_download_url": "branch", "workflow_run": {"head_branch": "claude/x", "id": 6}}]}
+
+    def opener(url, token):
+        if url == "main":
+            return io.BytesIO(_toc_zip("PriceBrokerForever", "1.5.0"))
+        if url.endswith("/actions/runs/5"):
+            return io.BytesIO(b'{"run_number": 321}')
+        assert "artifacts?" in url, url
+        return io.BytesIO(json.dumps(payload).encode())
+
+    assert ai.latest_version("tok", "PriceBrokerForever", opener=opener) == "1.5.0"
+    assert ai.latest_app_version("tok", opener=opener) == "1.0.321"
+    assert ai.version_check_text(ai.APP_ARTIFACT, "1.0.300", "1.0.321") == (
+        "Auction Forever app: this exe 1.0.300 | newest 1.0.321 |"
+        " UPDATE NEEDED (run Update-AuctionForever.bat)")
+    assert ai.version_check_text(ai.APP_ARTIFACT, "1.0.dev", "1.0.321").endswith("UPDATE NEEDED (run Update-AuctionForever.bat)")
+
+
 def test_version_check_text():
     t = ai.version_check_text
     assert t("AuctionForeverScanner", "1.2.0", "1.10.0") == (

@@ -37,6 +37,9 @@ ADDON = "AuctionForeverScanner"
 # Every addon this app can install: folder name -> name shown in the window.
 ADDONS = {"AuctionForeverScanner": "Auction Forever Scanner",
           "PriceBrokerForever": "Price Broker Forever"}
+APP_ARTIFACT = "AuctionForever-windows"
+# Only builds of this branch are offered: other branches are work in progress.
+BRANCH = "main"
 TOKEN_FILE = "updater-token.dat"
 USER_AGENT = "AuctionForever/1.0 (addon installer)"
 TIMEOUT = 60
@@ -53,6 +56,7 @@ class Build:
     branch: str
     commit: str
     download_url: str
+    run_id: int = 0
 
 
 # -- token (encrypted with Windows DPAPI, like PowerShell ConvertFrom-SecureString) --
@@ -142,7 +146,7 @@ def latest_build(token: str, branch: str = "", opener=_request,
     a = max(builds, key=lambda x: x.get("created_at") or "")
     run = a.get("workflow_run") or {}
     return Build(a["id"], a.get("created_at") or "", run.get("head_branch") or "",
-                 (run.get("head_sha") or "")[:7], a["archive_download_url"])
+                 (run.get("head_sha") or "")[:7], a["archive_download_url"], run.get("id") or 0)
 
 
 def download(build: Build, token: str, opener=_request) -> bytes:
@@ -171,10 +175,27 @@ def latest_version(token: str, addon: str = ADDON, opener=_request) -> str | Non
     """Version number of the newest build on GitHub (the one Install would
     take), or None when GitHub has no build. The build is a few KB, so it is
     downloaded and its .toc read; the token only needs Actions: Read-only."""
-    build = latest_build(token, opener=opener, artifact=addon)
+    build = latest_build(token, BRANCH, opener=opener, artifact=addon)
     if build is None:
         return None
     return zip_version(download(build, token, opener), addon)
+
+
+def latest_app_version(token: str, opener=_request) -> str | None:
+    """Version of the newest AuctionForever.exe built from main (1.0.<build
+    number>, the number GitHub gives the build run), or None."""
+    build = latest_build(token, BRANCH, opener=opener, artifact=APP_ARTIFACT)
+    if build is None or not build.run_id:
+        return None
+    url = f"https://api.github.com/repos/{REPO}/actions/runs/{build.run_id}"
+    try:
+        with opener(url, token) as resp:
+            run = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise _http_error(exc) from exc
+    except OSError as exc:
+        raise InstallError(f"Could not reach GitHub: {exc}") from exc
+    return f"1.0.{run.get('run_number')}" if run.get("run_number") else None
 
 
 def _version_key(version: str) -> tuple:
@@ -183,20 +204,22 @@ def _version_key(version: str) -> tuple:
 
 def version_check_text(addon: str, installed: str | None, latest: str | None) -> str:
     """One short line: installed version, newest version and whether to update."""
-    name = ADDONS.get(addon, addon)
+    name = "Auction Forever app" if addon == APP_ARTIFACT else ADDONS.get(addon, addon)
     have = "not installed" if installed is None else (installed or "?")
+    where = "this exe" if addon == APP_ARTIFACT else "in game"
     newest = "no build" if latest is None else (latest or "?")
     if latest is None:
         verdict = "cannot tell"
     elif installed is None:
         verdict = "install it"
     elif installed and latest and _version_key(latest) > _version_key(installed):
-        verdict = "UPDATE NEEDED"
+        verdict = ("UPDATE NEEDED (run Update-AuctionForever.bat)" if addon == APP_ARTIFACT
+                   else "UPDATE NEEDED")
     elif installed and latest:
         verdict = "up to date"
     else:
         verdict = "cannot tell"
-    return f"{name}: in game {have} | newest {newest} | {verdict}"
+    return f"{name}: {where} {have} | newest {newest} | {verdict}"
 
 
 # -- the AddOns folder ---------------------------------------------------------

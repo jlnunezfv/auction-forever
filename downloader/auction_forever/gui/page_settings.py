@@ -549,7 +549,7 @@ class SettingsPage(Page):
 
         def work(report):
             report("asking GitHub for the newest build", 0, 3)
-            build = addon_install.latest_build(token, artifact=addon)
+            build = addon_install.latest_build(token, addon_install.BRANCH, artifact=addon)
             if build is None:
                 raise addon_install.InstallError("GitHub has no build of Price Broker Forever"
                                                  " yet.")
@@ -698,22 +698,29 @@ class SettingsPage(Page):
         self._check_version(addon_install.ADDON, self.addon_status)
 
     def _check_version(self, addon: str, status) -> None:
-        """Shows only: version in the game, newest version on GitHub, update or not."""
+        """Shows only: version in the game, newest version on GitHub, update or
+        not; and the same for the app itself."""
+        from .. import __version__
         token = self._token()
         path = self.fields["wow_addons_path"].text().strip()
         installed = (addon_install.toc_version(Path(path) / addon, addon)
                      if path and not addon_install.check_addons_dir(path) else None)
         status.setText("Asking GitHub...")
 
-        def done(result):
-            ok, value = result
-            status.setText(addon_install.version_check_text(addon, installed, value)
-                           if ok else value)
+        def work(_report):
+            ok, value = self._call(addon_install.latest_version, token, addon)
+            if not ok:
+                return value
+            lines = [addon_install.version_check_text(addon, installed, value)]
+            ok, app = self._call(addon_install.latest_app_version, token)
+            if ok:
+                lines.append(addon_install.version_check_text(
+                    addon_install.APP_ARTIFACT, __version__, app))
+            return "\n".join(lines)
 
         self.shared.run_task(
-            f"Checking {addon_install.ADDONS.get(addon, addon)}",
-            lambda _report: self._call(addon_install.latest_version, token, addon),
-            done, text="asking GitHub")
+            f"Checking {addon_install.ADDONS.get(addon, addon)}", work,
+            lambda text: status.setText(text), text="asking GitHub")
 
     @staticmethod
     def _call(fn, *args):
@@ -736,7 +743,7 @@ class SettingsPage(Page):
 
         def work(report):
             report("asking GitHub for the newest build", 0, 3)
-            build = addon_install.latest_build(token)
+            build = addon_install.latest_build(token, addon_install.BRANCH)
             if build is None:
                 raise addon_install.InstallError("GitHub has no build of the addon yet.")
             report("downloading it", 1, 3)

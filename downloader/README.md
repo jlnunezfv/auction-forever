@@ -751,7 +751,10 @@ in-game addon with one click.
    `data\addon-backup` first. The scans the addon saved are not touched
    (WoW keeps them in `WTF\...\SavedVariables`). In the game type `/reload`
    or restart WoW. **Check for a new version** shows one short line: the version
-   in the game, the newest version on GitHub and whether to update.
+   in the game, the newest version on GitHub and whether to update; and a
+   second line with the same for the app itself. Only builds of `main` count.
+   The app's version is `1.0.<build number>`: the number goes up by itself
+   with every exe GitHub builds, and the window title shows it.
 
 The same AddOns folder tells the window where the addon's scans are saved;
 see [In-game scans](#in-game-scans).
