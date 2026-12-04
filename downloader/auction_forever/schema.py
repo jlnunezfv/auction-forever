@@ -375,6 +375,14 @@ CREATE TABLE IF NOT EXISTS my_posts (
     market      TEXT,             -- market key the addon used, e.g. pve_horde
     realm       TEXT,
     imported_at INTEGER NOT NULL,
+    -- What the auction house showed at the post (addon 1.8.0+, sellresults.py):
+    lowest      INTEGER,          -- cheapest unit price of the other sellers
+    others      INTEGER,          -- units the other sellers had on sale
+    ah_state    TEXT,             -- done (search answered) / searching / none
+    app_price   INTEGER,          -- the app's price for "Sell within"
+    sell_within INTEGER,          -- hours
+    price_mode  TEXT,             -- app / smart / undercut / flip
+    commodity   INTEGER,
     PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price)
 ) WITHOUT ROWID;
 -- What your characters carry (bags, bank, mail), saved by Price Broker Forever.

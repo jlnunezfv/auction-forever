@@ -92,6 +92,7 @@ FR = "auction_forever.freshness"
 PR = "auction_forever.profiling"
 FL = "auction_forever.flipresults"
 FB = "auction_forever.flipbudget"
+SR = "auction_forever.sellresults"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -396,6 +397,20 @@ PARAMS: tuple[Param, ...] = (
     Param("notify_min_profit", "advice", "Notify flips from", 50000, "money", 0, 1e12,
           "Expected net profit of a flip needed for a notice.",
           ((P, "NOTIFY_MIN_PROFIT", 1),)),
+    Param("sellres_days", "advice", "Selling results: posts of the last (days)", 30, "days",
+          0, 3650, "My auctions > Selling results counts the posts made with Price Broker"
+          " Forever in this many days (0 = all).", ((SR, "HISTORY_DAYS", 1),)),
+    Param("sellres_baseline_undercut", "advice",
+          "Selling results: without the app you would undercut by", 0.0, "pct", 0, 0.5,
+          "The extra margin compares your price with the cheapest other auction when you"
+          " posted, lowered by this share (the price you would have used without the app;"
+          " 0 = matching the cheapest).", ((SR, "BASELINE_UNDERCUT", 1),)),
+    Param("sellres_price_tolerance", "advice", "Selling results: a sale matches a post within",
+          0.002, "pct", 0, 0.1, "A sale mail is paired with a post when their unit prices"
+          " differ by at most this share (or 1 copper).", ((SR, "PRICE_TOLERANCE", 1),)),
+    Param("sellres_slack_hours", "advice", "Selling results: mail can arrive after the end",
+          2.0, "hours", 0, 48, "A result mail is paired with a post until its listing time"
+          " plus this many hours.", ((SR, "MATCH_SLACK_H", 1),)),
     # -- patterns ---------------------------------------------------------------------
     Param("price_effect", "patterns", "Hour/weekday price effect shown from", 0.03, "pct",
           0.005, 0.5, "Smallest price effect of an hour or weekday worth showing.",

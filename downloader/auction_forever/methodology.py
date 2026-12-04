@@ -296,6 +296,30 @@ it ends is low and posting again at the suggested price pays more after the depo
 ends within {v("ending_hours")} is left to run (cancelling it loses the deposit). The data is
 <b>old</b> after {v("stale_minutes")}: the status bar and the Today page then warn that the
 prices may be out of date.</p>
+<p><b>Selling results</b> (My auctions, Selling results): what your posts made with Price
+Broker Forever earned and what the auction house kept. At every post the addon (1.8.0 or
+newer) records the cheapest unit price of the other sellers at that moment (your own
+auctions left out; only when the tab's search of the item had answered). Each post is paired
+with the mailbox results of the same character and item, in time order and by units (a
+commodity stack can sell in several parts): a sale takes units of the oldest open post at
+the same unit price (within {v("sellres_price_tolerance")}, or 1 copper), an expired or
+cancelled auction takes units of the oldest open post; a mail counts for a post until its
+listing time plus {v("sellres_slack_hours")}.</p>
+{f("deposit recovered = deposit x units sold / units posted   (returned with the sale)\n"
+   "deposit lost      = deposit x units back / units posted   (expired or cancelled)\n"
+   "cut               = cut of the sale mails (gross x cut rate when unknown)\n"
+   "net               = gross - cut - deposit lost\n"
+   "kept by the auction house = cut + deposits lost\n"
+   "baseline          = cheapest other auction at the post x (1 - undercut)\n"
+   "extra margin      = (your unit price - baseline) x units sold x (1 - cut rate)")}
+<p>The undercut is {v("sellres_baseline_undercut")} (the price you would have used without
+the app; 0 = matching the cheapest). The extra margin is the gold the app's prices brought
+over selling at the cheapest auction; it is negative when you sold under it (undercutting).
+It counts only sales whose post knew the cheapest other auction; posts with no other seller
+(or made before the auction list had loaded) are "nothing to compare with". The extra margin
+does not charge the deposits lost on dearer auctions that came back unsold: they are shown
+apart. Posts of the last {v("sellres_days")} (0 = all) are counted; units still listed or
+whose mail has not been read yet are pending.</p>
 """),
         ("patterns", "10. Patterns and events (12.8)", f"""
 <p>The hour of day and weekday effects on price and demand are shown only when they are

@@ -204,13 +204,26 @@ app's Crafting page also sends what to craft: when you open a profession
 window, the chat prints the recipes of the list for that profession and how
 many times to craft each (`/pbf crafting` prints the whole list).
 
+## Selling results in the app
+
+Since version 1.8.0 every post made in the Price Broker tab also records the
+cheapest auction of the other sellers at that moment (read from the search the
+tab makes when you select the item; your own auctions are left out). The
+Auction Forever app pairs each post with its mailbox result (sold, expired or
+cancelled, read by Auction Forever Scanner) and shows on **My auctions >
+Selling results** how many items you posted, the deposits paid, recovered and
+lost, the auction house cut, the gold earned and the extra margin over the
+cheapest auction you got by selling at the app's prices. Wait until the
+auction list has loaded before you press Post, or the post has no cheapest
+price to compare with.
+
 ## Where the data is
 
 There are two separate files, so neither side can overwrite the other:
 
 | | Written by | Holds |
 | --- | --- | --- |
-| `WTF\Account\<ACCOUNT>\SavedVariables\PriceBrokerForever.lua` (`PriceBrokerForeverDB`) | WoW, for this addon | the settings above, the recipes, learned recipes, vendor prices and item details seen in the game (`recipes`, `known`, `vendorPrices`, `items`, see Crafting data above), the last price per item, the log of your last 500 posts (time, item, quantity, price, duration, deposit, market, suggested price), the log of your last 500 purchases in Broker Buy (`buyLog`) and what each character holds (`inventory`, by "Name-Realm": bags at every bag change and logout, the bank while it is open, the mailbox while it is open; soulbound items left out; a reading with no item at all, as while logging out, is ignored so the last one is kept) |
+| `WTF\Account\<ACCOUNT>\SavedVariables\PriceBrokerForever.lua` (`PriceBrokerForeverDB`) | WoW, for this addon | the settings above, the recipes, learned recipes, vendor prices and item details seen in the game (`recipes`, `known`, `vendorPrices`, `items`, see Crafting data above), the last price per item, the log of your last 500 posts (time, item, quantity, price, duration, deposit, market, suggested price and, since version 1.8.0, what the auction house showed at that moment: the cheapest unit price of the other sellers `lowest`, their units `others`, whether the search had answered `ahState`, the app price `appPrice`, `sellWithin` and `priceMode`), the log of your last 500 purchases in Broker Buy (`buyLog`) and what each character holds (`inventory`, by "Name-Realm": bags at every bag change and logout, the bank while it is open, the mailbox while it is open; soulbound items left out; a reading with no item at all, as while logging out, is ignored so the last one is kept) |
 | `Interface\AddOns\PriceBrokerForever_Data\Data.lua` (`PriceBrokerForever_AppData`) | the desktop app | the recommended prices, per market, and the buy list |
 
 WoW addons cannot read files while the game runs; WoW loads both files when

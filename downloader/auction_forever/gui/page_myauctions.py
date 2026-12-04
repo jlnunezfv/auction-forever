@@ -12,6 +12,7 @@ from .theme import colors
 from .widgets import Card, Col, DataTable, card_row, label
 
 TASK = "Analysing my auctions"
+SELL_TASK = "Reading my selling results"
 OUTCOME_TEXT = {"sold": "Sold", "expired": "Expired", "cancelled": "Cancelled",
                 "unknown": "Ended (sold or expired)", "gone": "Gone (sold or cancelled)",
                 "expired?": "Probably expired"}
@@ -125,17 +126,136 @@ class MyAuctionsPage(Page):
         self.history.set_style(self._history_style)
         self.history.activated.connect(self._open)
         self.tabs.addTab(self.history, "My results (30 days)")
+        self.tabs.addTab(self._build_selling(), "Selling results")
         self.add(self.tabs, 1)
         shared.tasks_changed.connect(
             lambda: self.update_button.setEnabled(not shared.busy(TASK)))
 
+    def _build_selling(self) -> QWidget:
+        """Selling results: posts made with Price Broker Forever, what they
+        earned, what the auction house kept and the extra margin over the
+        cheapest auction (sellresults.py)."""
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 6, 0, 0)
+        self.sell_cards = {
+            "posted": Card("Posted", "Auctions posted with the Price Broker tab of Price Broker"
+                           " Forever in the period (Settings > My auctions and alerts)"),
+            "deposits": Card("Deposits paid", "Paid to post; returned with each sale, lost"
+                             " when the auction expires or is cancelled"),
+            "kept": Card("Kept by the auction house", "Cut of your sales + deposits you did"
+                         " not get back"),
+            "gross": Card("Gross sales", "What buyers paid for the units sold"),
+            "net": Card("Net earned", "Gross - cut - deposits lost"),
+            "extra": Card("Extra margin", "Gold the app's prices brought over selling at the"
+                          " cheapest other auction when you posted, after the cut"
+                          " (Formulas & methodology, 9)"),
+        }
+        lay.addWidget(card_row(list(self.sell_cards.values())))
+        self.sell_note = label("", muted=True, wrap=True)
+        lay.addWidget(self.sell_note)
+        self.selling = DataTable("my_selling", [
+            Col("posted_at", "Posted", "time"),
+            Col("name", "Item", width=190), Col("suffix", "Modifier", hidden=True),
+            Col("character", "Character"),
+            Col("quantity", "Units", "num"),
+            Col("unit_price", "My price / unit", "money", width=120),
+            Col("lowest", "Cheapest other then", "money", "The cheapest unit price of the"
+                " other sellers when you posted (blank: none, or the list had not loaded)",
+                120),
+            Col("vs_lowest", "vs cheapest", "signed", "How much above (or below) the cheapest"
+                " other auction you posted"),
+            Col("followed_text", "Suggested price", tip="Yes: you posted at the price the"
+                " addon suggested"),
+            Col("status_text", "Result", width=170),
+            Col("sold", "Units sold", "num"),
+            Col("gross", "Gross", "money", width=110),
+            Col("cut", "AH cut", "money", width=100),
+            Col("deposit", "Deposit", "money", width=100),
+            Col("deposit_lost", "Deposit lost", "money", width=100),
+            Col("net", "Net", "money", "Gross - cut - deposit lost", 110),
+            Col("extra", "Extra margin", "money", "(price - cheapest other then) x units sold,"
+                " after the cut", 110),
+            Col("app_price", "App price", "money", hidden=True),
+            Col("price_mode", "Price mode", hidden=True),
+            Col("market_name", "Auction house", hidden=True),
+            Col("item_id", "Item ID", "id", hidden=True),
+        ], self.prefs, row_menu=self._menu)
+        self.selling.set_style(self._selling_style)
+        self.selling.activated.connect(self._open)
+        lay.addWidget(self.selling, 1)
+        return page
+
     # -- reading -------------------------------------------------------------
     def refresh(self) -> None:
+        if not self.shared.busy(SELL_TASK):
+            self.shared.run_task(SELL_TASK, lambda _report: self.data.sell_results(),
+                                 self._show_selling,
+                                 lambda message: self.sell_note.setText(message))
         if self.shared.busy(TASK):
             return
         self.note.setText("Reading your auctions...")
         self.shared.run_task(TASK, lambda report: self.data.my_auctions(report), self._show,
                              lambda message: self.note.setText(message))
+
+    def _show_selling(self, result) -> None:
+        s = result.summary
+        c = self.sell_cards
+        days = s.get("days")
+        period = f"last {days} days" if days else "all time"
+        pending = s.get("listed_units", 0) + s.get("waiting_units", 0)
+        c["posted"].set(fmt.num(s.get("posts", 0)),
+                        f"{fmt.num(s.get('units', 0))} units, {period}"
+                        + (f", {fmt.num(pending)} pending" if pending else ""))
+        c["deposits"].set(format_money(s.get("deposits")),
+                          f"{format_money(s.get('deposit_recovered'))} recovered,"
+                          f" {format_money(s.get('deposit_lost'))} lost",
+                          "orange" if s.get("deposit_lost") else None)
+        share = s.get("cut_share")
+        c["kept"].set(format_money(s.get("ah_kept")),
+                      f"cut {format_money(s.get('cut'))}"
+                      + (f" ({fmt.pct(share)} of sales)" if share is not None else "")
+                      + f" + lost deposits {format_money(s.get('deposit_lost'))}")
+        through = s.get("sell_through")
+        c["gross"].set(format_money(s.get("gross")),
+                       f"{fmt.num(s.get('units_sold', 0))} units sold"
+                       + (f", {fmt.pct(through)} of those ended" if through is not None
+                          else ""))
+        c["net"].set(format_money(s.get("net")), "after the cut and lost deposits",
+                     "green" if (s.get("net") or 0) > 0 else None)
+        extra = s.get("extra") or 0
+        if s.get("compared"):
+            sub = f"on {s['compared']} sale(s)"
+            if s.get("extra_share") is not None:
+                sub += f", {fmt.pct(s['extra_share'])} over the cheapest"
+            c["extra"].set(format_money(extra), sub,
+                           "green" if extra > 0 else "red" if extra < 0 else None)
+        else:
+            c["extra"].set("–", "no sale to compare yet")
+        notes = []
+        if not s.get("posts"):
+            notes.append("No post made with Price Broker Forever in the period yet. Post in its"
+                         " Price Broker tab at the auction house, then /reload or log out so"
+                         " WoW writes its file.")
+        if s.get("not_compared"):
+            notes.append(f"{s['not_compared']} sale(s) have nothing to compare with: no other"
+                         " seller, the auction list had not loaded, or posted with a Price"
+                         " Broker Forever older than 1.8.0.")
+        if s.get("compared"):
+            notes.append(f"{s.get('followed', 0)} of the compared sales were at the suggested"
+                         f" price ({format_money(s.get('extra_followed'))} of the extra"
+                         " margin).")
+        if s.get("deposits_unknown"):
+            notes.append(f"{s['deposits_unknown']} post(s) have no known deposit.")
+        notes.append("Results come from your mailbox (Auction Forever Scanner reads it when you"
+                     " open the mailbox).")
+        self.sell_note.setText(" ".join(notes))
+        for r in result.posts:
+            r["followed_text"] = ("yes" if r.get("followed") else
+                                  "no" if r.get("suggested") else "")
+        self.selling.set_rows(result.posts)
+        self.tabs.setTabText(self.tabs.indexOf(self.selling.parentWidget()),
+                             f"Selling results ({s.get('posts', 0)})")
 
     def _show(self, result) -> None:
         self.result = result
@@ -184,6 +304,18 @@ class MyAuctionsPage(Page):
             return c["orange_bg"], c["orange"]
         if tone == "green":
             return c["green_bg"], c["green"]
+        return None, None
+
+    def _selling_style(self, row):
+        c = colors()
+        extra = row.get("extra")
+        if row.get("status") in ("expired", "cancelled", "back"):
+            return c["orange_bg"], c["orange"]
+        if extra is not None and row.get("sold"):
+            if extra > 0:
+                return c["green_bg"], c["green"]
+            if extra < 0:
+                return c["red_bg"], c["red"]
         return None, None
 
     def _history_style(self, row):

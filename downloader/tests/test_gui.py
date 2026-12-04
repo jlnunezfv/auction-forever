@@ -779,3 +779,31 @@ def test_log_page_switches_profiling_on_and_off(window, tmp_path):
         page.profile.click()
     assert profiling.active() is None and page.profile.text() == "Activate profiling"
     assert any("Profiling off" in line for line in window.shared.log_lines)
+
+
+def test_my_auctions_selling_results_tab(window, monkeypatch):
+    import time
+
+    from auction_forever import ownresults, sellresults
+    from auction_forever.history import HistoryDB
+    from test_sellresults import SAVED, T0, _mail
+
+    monkeypatch.setattr(sellresults, "HISTORY_DAYS", 0)   # the sample posts are old
+    assert window.shared.data.region == "eu"
+    db = HistoryDB(window.shared.data.db_path)
+    ownresults.import_broker(db.conn, ownresults.read_broker(SAVED), "eu", now=T0)
+    _mail(db, "a", T0 + 3600, "sold", 2589, 20, 1100, 1100)
+    db.conn.commit()
+    db.close()
+    window.go("myauctions")
+    page = window.pages["myauctions"]
+    page.refresh()
+    end = time.time() + 5
+    while not page.selling.rows() and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    rows = {r["item_id"]: r for r in page.selling.rows()}
+    assert rows[2589]["status_text"] == "Sold" and rows[2589]["followed_text"] == "yes"
+    assert page.sell_cards["posted"].value.text() == "4"
+    assert page.sell_cards["extra"].value.text() not in ("", "–")
+    assert any(page.tabs.tabText(i) == "Selling results (4)" for i in range(page.tabs.count()))

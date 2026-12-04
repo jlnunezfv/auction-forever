@@ -404,6 +404,18 @@ class MarketData(DashboardData):
         finally:
             conn.close()
 
+    def sell_results(self, days: int | None = None):
+        """Your Price Broker posts, their results and the extra margin over the
+        cheapest auction (sellresults.py)."""
+        from . import sellresults
+        conn = self._connect()
+        if conn is None:
+            return sellresults.SellResults(summary=sellresults.summarize([]))
+        try:
+            return sellresults.load(conn, self.region, days=days)
+        finally:
+            conn.close()
+
     def broker_status(self) -> str:
         """One sentence on the Price Broker Forever file (ownresults.status_text)."""
         from . import ownresults
