@@ -391,7 +391,8 @@ class SettingsPage(Page):
         self.broker_install.clicked.connect(self.install_broker)
         self.broker_check = QPushButton("Check for a new version")
         self.broker_check.setToolTip("Shows the installed version of Price Broker Forever and"
-                                     " the newest build on GitHub, without installing")
+                                     " the newest version on GitHub and whether to update,"
+                                     " without installing")
         self.broker_check.clicked.connect(self.check_broker)
         row = QHBoxLayout()
         row.addWidget(send)
@@ -530,24 +531,8 @@ class SettingsPage(Page):
                              text="writing the prices")
 
     def check_broker(self) -> None:
-        """Like the scanner's button: installed version and newest build on GitHub."""
-        token = self._token()
-        self.broker_status.setText("Asking GitHub...")
-
-        def done(result):
-            ok, value = result
-            if not ok:
-                self.broker_status.setText(value)
-                return
-            self._show_broker()
-            self.broker_status.setText(self.broker_status.text() + " " +
-                                       self._build_text(value))
-
-        self.shared.run_task(
-            "Checking Price Broker Forever",
-            lambda _report: self._call(
-                lambda: addon_install.latest_build(token, artifact=broker_export.ADDON)),
-            done, text="asking GitHub")
+        """Like the scanner's button: installed version, newest version, update?"""
+        self._check_version(broker_export.ADDON, self.broker_status)
 
     def install_broker(self) -> None:
         path = self.fields["wow_addons_path"].text().strip()
@@ -709,27 +694,26 @@ class SettingsPage(Page):
             "The addon is not installed in this folder yet." if version is None else
             f"Installed: version {version or '(no number)'}.")
 
-    def _build_text(self, build) -> str:
-        if build is None:
-            return "GitHub has no build of the addon yet."
-        when = build.created_at.replace("T", " ").replace("Z", " UTC")
-        return f"Newest on GitHub: built {when} (branch {build.branch}, {build.commit})."
-
     def check_addon(self) -> None:
+        self._check_version(addon_install.ADDON, self.addon_status)
+
+    def _check_version(self, addon: str, status) -> None:
+        """Shows only: version in the game, newest version on GitHub, update or not."""
         token = self._token()
-        self.addon_status.setText("Asking GitHub...")
+        path = self.fields["wow_addons_path"].text().strip()
+        installed = (addon_install.toc_version(Path(path) / addon, addon)
+                     if path and not addon_install.check_addons_dir(path) else None)
+        status.setText("Asking GitHub...")
 
         def done(result):
             ok, value = result
-            if not ok:
-                self.addon_status.setText(value)
-                return
-            self._show_installed()
-            self.addon_status.setText(self.addon_status.text() + " " + self._build_text(value))
+            status.setText(addon_install.version_check_text(addon, installed, value)
+                           if ok else value)
 
-        self.shared.run_task("Checking the addon",
-                             lambda _report: self._call(addon_install.latest_build, token), done,
-                             text="asking GitHub")
+        self.shared.run_task(
+            f"Checking {addon_install.ADDONS.get(addon, addon)}",
+            lambda _report: self._call(addon_install.latest_version, token, addon),
+            done, text="asking GitHub")
 
     @staticmethod
     def _call(fn, *args):

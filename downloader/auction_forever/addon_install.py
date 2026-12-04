@@ -155,6 +155,50 @@ def download(build: Build, token: str, opener=_request) -> bytes:
         raise InstallError(f"The download failed: {exc}") from exc
 
 
+def zip_version(zip_bytes: bytes, addon: str = ADDON) -> str:
+    """The `## Version:` of the addon inside a downloaded build ("" if none)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            toc = _addon_root(zf, addon) + f"{addon}.toc"
+            text = zf.read(toc).decode("utf-8-sig", errors="replace")
+    except (zipfile.BadZipFile, KeyError) as exc:
+        raise InstallError("The download is not a valid addon zip file.") from exc
+    m = re.search(r"^##\s*Version:\s*(.+?)\s*$", text, re.M)
+    return m.group(1) if m else ""
+
+
+def latest_version(token: str, addon: str = ADDON, opener=_request) -> str | None:
+    """Version number of the newest build on GitHub (the one Install would
+    take), or None when GitHub has no build. The build is a few KB, so it is
+    downloaded and its .toc read; the token only needs Actions: Read-only."""
+    build = latest_build(token, opener=opener, artifact=addon)
+    if build is None:
+        return None
+    return zip_version(download(build, token, opener), addon)
+
+
+def _version_key(version: str) -> tuple:
+    return tuple(int(n) for n in re.findall(r"\d+", version))
+
+
+def version_check_text(addon: str, installed: str | None, latest: str | None) -> str:
+    """One short line: installed version, newest version and whether to update."""
+    name = ADDONS.get(addon, addon)
+    have = "not installed" if installed is None else (installed or "?")
+    newest = "no build" if latest is None else (latest or "?")
+    if latest is None:
+        verdict = "cannot tell"
+    elif installed is None:
+        verdict = "install it"
+    elif installed and latest and _version_key(latest) > _version_key(installed):
+        verdict = "UPDATE NEEDED"
+    elif installed and latest:
+        verdict = "up to date"
+    else:
+        verdict = "cannot tell"
+    return f"{name}: in game {have} | newest {newest} | {verdict}"
+
+
 # -- the AddOns folder ---------------------------------------------------------
 def toc_version(folder: Path, addon: str = ADDON) -> str | None:
     """The `## Version:` of the addon in `folder`, "" if it has none, None if
