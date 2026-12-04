@@ -518,7 +518,13 @@ def test_today_portfolio_and_opportunities_fill(window):
     window.go("opportunities")
     settle(window)
     opp = window.pages["opportunities"]
-    assert opp.tabs.count() == 3 and "items" in opp.count.text()
+    assert opp.tabs.count() == 4 and "items" in opp.count.text()
+    assert opp.tabs.tabText(3) == "My flips"
+    opp.tabs.setCurrentIndex(3)
+    assert "flips tried" in opp.count.text()
+    assert opp.mine_cards["attempted"].value.text() == "0"
+    assert opp.main_table() is opp.mine
+    opp.tabs.setCurrentIndex(0)
     opp.near.setChecked(True)
     settle(window)
     assert window.shared.prefs["flips_near"] is True
