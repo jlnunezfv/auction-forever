@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QPushButton, QTabWidget,
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFormLayout,
+                               QHBoxLayout, QPushButton, QSpinBox, QSplitter, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from .. import fmt
+from .. import flipbudget, fmt
 
 from .page import Page
 from .page_item import AlertDialog
@@ -28,7 +30,9 @@ class OpportunitiesPage(Page):
                 " vendor pays. Between auction houses: buy here, sell in another auction house"
                 " of your server type. My flips: the flips you really bought and how they"
                 " ended. Right-click a row to add it to the buy list, follow it on paper or"
-                " record a purchase.")
+                " record a purchase. Budget picker (under the Flips list): type your gold and"
+                " how fast you want it back, and the best flips for it are picked and"
+                " highlighted.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
@@ -148,21 +152,160 @@ class OpportunitiesPage(Page):
         lay.setContentsMargins(0, 6, 0, 0)
         lay.addWidget(card_row(list(self.mine_cards.values())))
         lay.addWidget(self.mine, 1)
+        self.selection = flipbudget.Selection()
+        self._picked: set[tuple] = set()
+        self.flips_tab = QSplitter(Qt.Vertical)
+        self.flips_tab.addWidget(self.table)
+        self.flips_tab.addWidget(self._budget_panel())
+        self.flips_tab.setStretchFactor(0, 3)
+        self.flips_tab.setStretchFactor(1, 2)
+        self.flips_tab.setSizes([430, 260])
         self.tabs = QTabWidget()
         for table, title in ((self.table, "Flips"), (self.vendor, "Vendor"),
                              (self.between, "Between auction houses")):
             table.activated.connect(lambda r: shared.open_item(r["item_id"], r.get("suffix")))
-            self.tabs.addTab(table, title)
+            self.tabs.addTab(self.flips_tab if table is self.table else table, title)
         self.mine.activated.connect(lambda r: shared.open_item(r["item_id"], r.get("suffix")))
         self.mine_tab = mine
         self.tabs.addTab(mine, "My flips")
         self.tabs.currentChanged.connect(lambda _i: self._count())
         self.add(self.tabs, 1)
 
+    # -- budget picker (flipbudget.py) ------------------------------------------
+    def _budget_panel(self) -> QWidget:
+        panel = QWidget()
+        row = QHBoxLayout(panel)
+        row.setContentsMargins(0, 8, 0, 0)
+        row.setSpacing(14)
+        left = QWidget()
+        left.setFixedWidth(270)
+        column = QVBoxLayout(left)
+        column.setContentsMargins(0, 0, 0, 0)
+        form = QFormLayout()
+        column.addLayout(form)
+        form.addRow(label("<b>Budget picker</b>"))
+        self.budget = QSpinBox(maximum=99_999_999, suffix=" g")
+        self.budget.setGroupSeparatorShown(True)
+        self.budget.setSingleStep(100)
+        self.budget.setKeyboardTracking(False)
+        self.budget.setSpecialValueText("No budget")
+        self.budget.setToolTip("Gold you want to spend on flips now. The flips that make the"
+                               " most of it are picked on the right and highlighted in the"
+                               " list above.")
+        self.budget.setValue(int(self.prefs["flip_budget"] or 0) // 10000)
+        self.budget.valueChanged.connect(self._budget_changed)
+        form.addRow("Budget", self.budget)
+        self.horizon = QComboBox()
+        for hours in flipbudget.HORIZONS:
+            self.horizon.addItem(f"{hours} hours" if hours else "Any", hours)
+        self.horizon.setToolTip("Only flips expected to be sold again within this time (the"
+                                " Exit (h) column). Any = no limit.")
+        index = self.horizon.findData(int(self.prefs["flip_budget_hours"] or 0))
+        self.horizon.setCurrentIndex(index if index >= 0 else self.horizon.count() - 1)
+        self.horizon.activated.connect(self._budget_changed)
+        form.addRow("Flip time", self.horizon)
+        self.pick_info = label(wrap=True)
+        column.addWidget(self.pick_info)
+        column.addStretch(1)
+        row.addWidget(left)
+        right = QVBoxLayout()
+        right.setSpacing(6)
+        self.picks = DataTable("flip_picks", [
+            Col("item_id", "Item ID", "id", hidden=True),
+            Col("name", "Item", width=210), Col("suffix", "Modifier", hidden=True),
+            Col("pick_units", "Buy units", "num", "Units to buy within the budget"),
+            Col("flip_max_buy", "Pay at most", "money", "Highest unit price to pay", 115),
+            Col("pick_cost", "Cost", "money", "Gold set aside for this flip (a part of a flip"
+                " is counted at Pay at most for every unit)", 115),
+            Col("flip_resell", "Resell at", "money", "Price to post them again", 115),
+            Col("flip_prob", "Sells in time", "pct", "Chance the units sell in time"),
+            Col("pick_profit", "Net profit", "money", "Expected profit of the units picked",
+                115),
+            Col("pick_roi", "Return", "signed", "Net profit / cost"),
+            Col("flip_exit_h", "Exit (h)", "hours_dur", "Expected time to sell them all"),
+            Col("grade", "Confidence"),
+            Col("pick_note", "Note", width=120),
+        ], self.prefs, row_menu=self._menu)
+        self.picks.view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.picks.activated.connect(
+            lambda r: self.shared.open_item(r["item_id"], r.get("suffix")))
+        self.picks.set_empty("Type a budget on the left: the flips that make the most of it"
+                             " show here.")
+        right.addWidget(self.picks, 1)
+        buttons = QHBoxLayout()
+        self.add_selected = QPushButton("Add selected to the buy list")
+        self.add_selected.setToolTip("Select rows with Ctrl or Shift + click")
+        self.add_selected.clicked.connect(lambda: self._add_picks(self.picked_rows()))
+        self.add_all = QPushButton("Add all to the buy list", objectName="Primary")
+        self.add_all.clicked.connect(lambda: self._add_picks(self.picks.rows()))
+        buttons.addWidget(self.add_selected)
+        buttons.addWidget(self.add_all)
+        buttons.addStretch(1)
+        self.pick_done = label(muted=True)
+        buttons.addWidget(self.pick_done)
+        right.addLayout(buttons)
+        row.addLayout(right, 1)
+        return panel
+
+    def _budget_changed(self, *_a) -> None:
+        self.prefs["flip_budget"] = self.budget.value() * 10000
+        self.prefs["flip_budget_hours"] = int(self.horizon.currentData() or 0)
+        self._pick()
+
+    def _pick(self) -> None:
+        """Choose the flips for the budget and mark them in the Flips list."""
+        budget = self.budget.value() * 10000
+        hours = int(self.horizon.currentData() or 0)
+        sel = self.selection = flipbudget.select(self.table.rows(), budget, hours)
+        self._picked = sel.keys()
+        self.picks.set_rows(sel.picks)
+        self.table.model.restyle()
+        self.pick_done.setText("")
+        for b in (self.add_selected, self.add_all):
+            b.setEnabled(bool(sel.picks))
+        money = fmt.format_money
+        if not budget:
+            self.picks.set_empty("Type a budget on the left: the flips that make the most of"
+                                 " it show here.")
+            self.pick_info.setText("")
+            return
+        within = f" that sell within {hours} hours" if hours else ""
+        self.picks.set_empty(f"No flip{within} fits this budget now. Try a longer flip time,"
+                             " more gold, or the limits in Settings, Flipping.")
+        if not sel.picks:
+            self.pick_info.setText(f"0 of {sel.candidates} flips picked.")
+            return
+        self.pick_info.setText(
+            f"<b>{len(sel.picks)}</b> of {sel.candidates} flips picked<br>"
+            f"Cost: <b>{money(sel.cost)}</b><br>"
+            f"Expected profit: <b>{money(sel.profit)}</b> ({sel.roi:+.0%})<br>"
+            f"Budget left: {money(sel.left)}")
+
+    def picked_rows(self) -> list[dict]:
+        """The rows selected in the picks table."""
+        rows = self.picks.rows()
+        chosen = sorted({i.row() for i in self.picks.view.selectionModel().selectedRows()})
+        return [rows[i] for i in chosen if i < len(rows)]
+
+    def _add_picks(self, rows: list[dict]) -> None:
+        if not rows:
+            self.pick_done.setText("Select one or more rows first.")
+            return
+        region, market = self.data.region, self.shared.ctx.market
+        for r in rows:
+            self.shared.store.add_shopping(region, market, r["item_id"], r.get("suffix") or "",
+                                           int(r["flip_max_buy"]), int(r["pick_units"]),
+                                           int(r["flip_resell"]) if r.get("flip_resell")
+                                           else None, note="budget picker")
+        self.shared.mark_dirty("portfolio")
+        self.pick_done.setText(f"{len(rows)} added to the buy list (Portfolio, Buy list).")
+
     def _style(self, row):
+        c = colors()
+        if flipbudget.flip_key(row) in self._picked:
+            return c["pick_bg"], None
         if row.get("flip_ok"):
             return None, None
-        c = colors()
         return None, c.get("muted")
 
     def _mine_style(self, row):
@@ -206,6 +349,7 @@ class OpportunitiesPage(Page):
     def _show(self, result) -> None:
         flips, vendor, between, mine = result
         self.table.set_rows(flips)
+        self._pick()
         self.vendor.set_rows(vendor)
         self.between.set_rows(between)
         self.mine.set_rows(mine.flips)
@@ -243,6 +387,8 @@ class OpportunitiesPage(Page):
 
     def _count(self) -> None:
         table = self.tabs.currentWidget()
+        if table is self.flips_tab:
+            table = self.table
         if table is self.mine_tab:
             self.count.setText(f"{len(self.mine.rows()):,} flips tried  ·  green = succeeded,"
                                " red = failed")
@@ -252,10 +398,14 @@ class OpportunitiesPage(Page):
         if table is self.table:
             ok = sum(1 for r in rows if r.get("flip_ok"))
             extra = f" ({ok} pass every check)"
+            if self._picked:
+                extra += f"  ·  {len(self._picked)} highlighted = picked for your budget"
         self.count.setText(f"{len(rows):,} items{extra}  ·  {self.shared.context_text()}")
 
     def main_table(self):
         widget = self.tabs.currentWidget()
+        if widget is self.flips_tab:
+            return self.table
         return widget if isinstance(widget, DataTable) else self.mine
 
 

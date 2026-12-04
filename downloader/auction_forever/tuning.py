@@ -91,6 +91,7 @@ PL = "auction_forever.perflog"
 FR = "auction_forever.freshness"
 PR = "auction_forever.profiling"
 FL = "auction_forever.flipresults"
+FB = "auction_forever.flipbudget"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -357,6 +358,23 @@ PARAMS: tuple[Param, ...] = (
           "bool", help="Count only purchases made with a planned resale price (Broker Buy"
                        " list, Opportunities); leave off to count every real purchase.",
           targets=((FL, "ONLY_PLANNED", 1),)),
+    Param("budget_min_prob", "flip", "Budget picker: chance to sell at least", 0.50, "pct", 0,
+          1, "The budget picker of the Opportunities page only takes flips whose chance to"
+          " sell in time (Sells in time) is at least this.", ((FB, "MIN_PROB", 1),)),
+    Param("budget_prob_weight", "flip", "Budget picker: weight of the chance to sell", 1.0,
+          "float", 0, 5, "Flips are ranked by net profit x chance ^ this. 0 = profit only,"
+          " 1 = balanced, more = safer flips first.", ((FB, "PROB_WEIGHT", 1),)),
+    Param("budget_item_share", "flip", "Budget picker: at most per flip (share of budget)",
+          1.0, "pct", 0.05, 1, "No single flip takes more than this share of the budget, to"
+          " spread the risk over several items (100 % = no limit).",
+          ((FB, "ITEM_SHARE", 1),)),
+    Param("budget_allow_partial", "flip", "Budget picker: buy part of a flip", True, "bool",
+          help="When a flip costs more than the gold available, buy only the units that fit"
+               " (its profit is counted in proportion). Off = whole flips only.",
+          targets=((FB, "ALLOW_PARTIAL", 1),)),
+    Param("budget_only_clear", "flip", "Budget picker: only flips that pass every check",
+          True, "bool", help="Off = with Show near misses ticked, the near misses can be"
+                             " picked too.", targets=((FB, "ONLY_CLEAR", 1),)),
     # -- my auctions and alerts ----------------------------------------------------------
     Param("cheap_factor", "advice", "Priced low below", 0.85, "pct", 0.3, 1.0,
           "An auction priced under this share of the 24 h price is flagged as too cheap.",

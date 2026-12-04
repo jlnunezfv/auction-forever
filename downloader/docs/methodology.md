@@ -241,6 +241,29 @@ forever. Stackable goods: Buy asks the game for the price of the units and Confi
 only if that price is at most the limit. Other items: Buy picks the cheapest listing at or
 under the limit (not yours, not more units than still wanted) and Confirm buys it out.
 
+**Budget picker** (Opportunities, under the Flips list): you type the gold to spend and
+the flip time (2, 8 or 24 hours, or any) and it picks the flips of the list above that make
+the most of that gold; they are highlighted in the list and can be sent to the buy list.
+
+- **Candidates**: flips of the list shown (its Confidence boxes apply) with a chance to
+sell of at least 50 %, an expected exit time (Exit (h)) within the flip time
+chosen and, with "only flips that pass every check" (on), no near
+miss.
+
+- **Value** of a flip = net profit x (chance to sell) ^ 1. The
+net profit is already an expected value (step 4 above); the weight makes a sure flip win over
+a risky one with the same profit (0 = profit only).
+
+- **Limit per flip**: 100 % of the budget. A flip that costs more is
+bought in part (on): units = limit / Pay at most (rounded down),
+cost = units x Pay at most, profit = flip profit x units / flip units. The cheapest units
+of a flip are its best ones, so this does not overstate the profit.
+
+- **Selection**: the set with the highest total value whose total cost fits the budget
+(0/1 knapsack solved by dynamic programming, the budget cut into 2,000 steps and costs
+rounded up so the budget is never exceeded). Gold left is filled with the remaining flips by
+value per gold: whole flips first, then a part of the best one that did not fit.
+
 **My flips** (Opportunities, My flips): the flips you really tried and how they ended.
 A flip is a real purchase (Broker Buy tab, typed by hand or recorded from Opportunities;
 off = only purchases with a planned resale price). Purchases of the

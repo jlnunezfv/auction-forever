@@ -19,6 +19,7 @@ LIGHT = {
     "sidebar_sel": "#343a46", "card": "#ffffff",
     "green": "#1f7a3a", "green_bg": "#d9f2df", "orange": "#b45309", "orange_bg": "#fde7c8",
     "red": "#b42318", "red_bg": "#fde2e0", "blue": "#2563eb",
+    "pick_bg": "#ffe680",
     "bands": ("#8fd18f", "#b5e3b5", "#d6f0d6", "#eef9ee"),
     "chart_lines": ("#c8922a", "#2563eb", "#7c3aed"), "chart_bars": "#9ccfa8",
 }
@@ -29,6 +30,7 @@ DARK = {
     "sidebar_sel": "#2a2f39", "card": "#22262d",
     "green": "#5cc77a", "green_bg": "#1d3a26", "orange": "#f0a03c", "orange_bg": "#3f2c12",
     "red": "#f27066", "red_bg": "#43201e", "blue": "#7aa7ff",
+    "pick_bg": "#5c4a0a",
     "bands": ("#2e6b3a", "#285a32", "#22492a", "#1d3823"),
     "chart_lines": ("#e0a93b", "#7aa7ff", "#b68cff"), "chart_bars": "#3f7a4f",
 }
