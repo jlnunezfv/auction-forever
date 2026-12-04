@@ -7,12 +7,18 @@
 --   |                  | Buy (quote) -> Confirm (the real price)     |
 --   +------------------+---------------------------------------------+
 --
--- Buying is in two clicks: "Buy" asks the game for the price of the units
--- (StartCommoditiesPurchase), "Confirm" buys them only when the price the
--- game quotes is at most the price limit. Purchases are logged in
--- PriceBrokerForeverDB.buyLog for the app (cost of your holdings, profit).
--- Only commodities (stackable goods) can be bought here; for other items the
--- tab shows the cheapest listings, to be bought in the game's Buy tab.
+-- Buying is in two clicks. Commodities (stackable goods): "Buy" asks the
+-- game for the price of the units (StartCommoditiesPurchase), "Confirm" buys
+-- them only when the price the game quotes is at most the price limit. Other
+-- items (gear, recipes...): "Buy" picks the cheapest listing at or under the
+-- limit and "Confirm" buys it out (PlaceBid with its buyout). Purchases are
+-- logged in PriceBrokerForeverDB.buyLog for the app (cost of your holdings,
+-- profit).
+--
+-- Finding the listings: first a search by item ID; when that finds nothing
+-- (random-suffix gear has other item keys) the item is looked up by name and
+-- each variant listed is searched. Every step has a time limit, so the tab
+-- never stays on "Searching..." : it says "not listed" or "no answer".
 local _, ns = ...
 
 local Buy = {}
@@ -107,17 +113,93 @@ local function ItemKey(entry)
     return { itemID = entry.itemID, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 }
 end
 
+Buy.DIRECT_WAIT = 4      -- seconds to wait for the answer to the item search
+Buy.BROWSE_WAIT = 8      -- seconds to wait for the search by name / its item searches
+
+local function KeyId(k)
+    return string.format("%d:%d:%d:%d", k.itemID or 0, k.itemLevel or 0, k.itemSuffix or 0,
+        k.battlePetSpeciesID or 0)
+end
+
+-- The item's name without the "Item <id>" placeholder (nil while unknown).
+local function BaseName(entry)
+    local name = Buy.Name(entry)
+    if name == "Item " .. entry.itemID then
+        return nil
+    end
+    return name
+end
+
+-- Keeps the listings of the entry's variant ("of the Bear" items): the
+-- listing's link names it. Listings without a link are kept.
+local function MatchesSuffix(entry, link)
+    local sfx = entry.suffix
+    if not sfx or sfx == "" or not link then
+        return true
+    end
+    local shown = link:match("%[(.-)%]")
+    return shown == nil or shown:find(sfx, 1, true) ~= nil
+end
+
+-- Sends the queued item searches the throttle lets through.
 local function Send()
     local s = Buy.current
-    if not s or s.state ~= "waiting" or not ns.ahOpen then
+    if not s or not ns.ahOpen or not s.queue then
         return
     end
-    if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then
-        return
+    while #s.queue > 0 do
+        if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then
+            return
+        end
+        local key = table.remove(s.queue, 1)
+        if key == "browse" then
+            C_AuctionHouse.SendBrowseQuery({ searchString = s.browseName, sorts = Sorts() })
+        else
+            C_AuctionHouse.SendSearchQuery(key, Sorts(), true)
+        end
     end
-    s.state = "searching"
-    C_AuctionHouse.SendSearchQuery(s.itemKey, Sorts(), true)
     ns.Fire("BUY_UPDATED")
+end
+
+-- The search is over: what was found is shown (nothing found = not listed
+-- in this auction house; no answer = the game did not reply in time).
+local function Finish(s, noAnswer)
+    if Buy.current ~= s or s.state == "done" then
+        return
+    end
+    if s.isCommodity ~= true then
+        table.sort(s.auctions, function(a, b) return a.unitPrice < b.unitPrice end)
+    end
+    s.state, s.at = "done", time()
+    s.noAnswer = noAnswer and #s.auctions == 0 or nil
+    ns.Fire("BUY_UPDATED")
+end
+
+local function Wait(s, seconds, step)
+    C_Timer.After(seconds, function()
+        if Buy.current == s and s.state ~= "done" and s.step == step then
+            if step == "direct" then
+                Buy.Browse(s)
+            else
+                Finish(s, true)
+            end
+        end
+    end)
+end
+
+-- Step 2 (gear and other items whose search by item ID finds nothing, for
+-- example random-suffix items like "of the Bandit"): look the item up by
+-- name, then search every variant of it that the auction house lists.
+function Buy.Browse(s)
+    local name = BaseName(s.entry)
+    if not (name and C_AuctionHouse.SendBrowseQuery) then
+        Finish(s, s.step == "direct" and not s.answered)
+        return
+    end
+    s.step, s.state, s.browseName = "browse", "searching", name
+    s.queue = { "browse" }
+    Wait(s, Buy.BROWSE_WAIT, "browse")
+    Send()
 end
 
 function Buy:Select(entry)
@@ -127,8 +209,15 @@ function Buy:Select(entry)
         ns.Fire("BUY_UPDATED")
         return
     end
-    self.current = { entry = entry, itemKey = ItemKey(entry), state = "waiting", auctions = {} }
+    if not (self.current and self.current.entry == entry) then
+        Buy.lastMessage = nil
+    end
+    local key = ItemKey(entry)
+    local s = { entry = entry, itemKey = key, state = "searching", step = "direct", auctions = {},
+                searched = { [KeyId(key)] = true }, waiting = { [KeyId(key)] = true }, queue = { key } }
+    self.current = s
     ns.Fire("BUY_UPDATED")
+    Wait(s, Buy.DIRECT_WAIT, "direct")
     Send()
 end
 
@@ -138,20 +227,45 @@ function Buy:Refresh()
     end
 end
 
--- Step 1: ask the game for the price of `quantity` units.
+-- The cheapest listing of an item (not a commodity) at or under the limit,
+-- and not more units than still wanted.
+function Buy.CheapestItemAuction(s)
+    local e = s.entry
+    local remaining = Buy.Remaining(e)
+    for _, a in ipairs(s.auctions or {}) do
+        if a.auctionID and a.buyout and a.unitPrice <= e.maxPrice and not a.mine
+            and (not remaining or a.quantity <= remaining) then
+            return a
+        end
+    end
+    return nil
+end
+
+-- Step 1: ask the game for the price of `quantity` units (commodities), or
+-- pick the cheapest listing under the limit (other items).
 function Buy:Start(quantity)
     local s = self.current
     if not (s and ns.ahOpen) then
         return false, "Open the auction house first."
     end
+    if s.state ~= "done" then
+        return false, "Still searching the auction house."
+    end
     if s.isCommodity == false then
-        return false, "This item is not a commodity: buy it in the game's Buy tab."
+        local a = Buy.CheapestItemAuction(s)
+        if not a then
+            return false, "No listing at or under your limit right now."
+        end
+        self.pending = { kind = "item", entry = s.entry, auctionID = a.auctionID, quantity = a.quantity,
+                         unitPrice = a.unitPrice, total = a.buyout, state = "quoted", at = time() }
+        ns.Fire("BUY_UPDATED")
+        return true, nil
     end
     quantity = math.floor(tonumber(quantity) or 0)
     if quantity < 1 then
         return false, "Type how many to buy."
     end
-    self.pending = { entry = s.entry, quantity = quantity, state = "quoting", at = time() }
+    self.pending = { kind = "commodity", entry = s.entry, quantity = quantity, state = "quoting", at = time() }
     C_AuctionHouse.StartCommoditiesPurchase(s.entry.itemID, quantity)
     ns.Fire("BUY_UPDATED")
     return true, "Asking the game for the price..."
@@ -167,13 +281,18 @@ function Buy:Confirm()
         return false, "The price went over your limit."
     end
     p.state = "buying"
-    C_AuctionHouse.ConfirmCommoditiesPurchase(p.entry.itemID, p.quantity)
+    if p.kind == "item" then
+        C_AuctionHouse.PlaceBid(p.auctionID, p.total)
+    else
+        C_AuctionHouse.ConfirmCommoditiesPurchase(p.entry.itemID, p.quantity)
+    end
     ns.Fire("BUY_UPDATED")
     return true, "Buying..."
 end
 
 function Buy:Cancel()
-    if self.pending and self.pending.state == "quoted" and C_AuctionHouse.CancelCommoditiesPurchase then
+    local p = self.pending
+    if p and p.kind ~= "item" and p.state == "quoted" and C_AuctionHouse.CancelCommoditiesPurchase then
         C_AuctionHouse.CancelCommoditiesPurchase()
     end
     self.pending = nil
@@ -226,7 +345,7 @@ end
 
 ns.RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED", function(_, itemID)
     local s = Buy.current
-    if not (s and s.entry.itemID == itemID) then
+    if not (s and s.entry.itemID == itemID and s.state ~= "done") then
         return
     end
     local auctions = {}
@@ -239,34 +358,108 @@ ns.RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED", function(_, itemID)
             }
         end
     end
-    s.isCommodity, s.auctions, s.state, s.at = true, auctions, "done", time()
-    ns.Fire("BUY_UPDATED")
+    s.isCommodity, s.auctions = true, auctions
+    Finish(s)
 end)
 
 ns.RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED", function(_, itemKey)
     local s = Buy.current
-    if not (s and itemKey and itemKey.itemID == s.entry.itemID) then
+    if not (s and itemKey and itemKey.itemID == s.entry.itemID and s.state ~= "done") then
         return
     end
-    local auctions = {}
-    for i = 1, C_AuctionHouse.GetNumItemSearchResults(itemKey) do
-        local r = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
-        if r and r.buyoutAmount then
-            local q = r.quantity or 1
-            auctions[#auctions + 1] = { unitPrice = math.floor(r.buyoutAmount / math.max(1, q)),
-                                        quantity = q, mine = r.containsOwnerItem or false }
+    local id = KeyId(itemKey)
+    if not s.waiting[id] then
+        -- the game may answer with the full key of what was asked
+        for k in pairs(s.waiting) do
+            if k:match("^%d+") == tostring(itemKey.itemID) then
+                id = k
+                break
+            end
+        end
+        if not s.waiting[id] then
+            return
         end
     end
-    table.sort(auctions, function(a, b) return a.unitPrice < b.unitPrice end)
-    s.isCommodity, s.auctions, s.state, s.at = false, auctions, "done", time()
-    ns.Fire("BUY_UPDATED")
+    s.waiting[id] = nil
+    s.answered = true
+    for i = 1, C_AuctionHouse.GetNumItemSearchResults(itemKey) do
+        local r = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
+        if r and r.buyoutAmount and MatchesSuffix(s.entry, r.itemLink) then
+            local q = r.quantity or 1
+            s.auctions[#s.auctions + 1] = {
+                unitPrice = math.floor(r.buyoutAmount / math.max(1, q)), quantity = q,
+                buyout = r.buyoutAmount, auctionID = r.auctionID, mine = r.containsOwnerItem or false }
+        end
+    end
+    s.isCommodity = false
+    if next(s.waiting) then
+        ns.Fire("BUY_UPDATED")
+    elseif s.step == "direct" and #s.auctions == 0 then
+        Buy.Browse(s)          -- nothing under the item ID: look it up by name
+    else
+        Finish(s)
+    end
+end)
+
+ns.RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", function()
+    local s = Buy.current
+    if not (s and s.step == "browse" and s.state ~= "done") then
+        return
+    end
+    local keys = {}
+    for _, r in ipairs(C_AuctionHouse.GetBrowseResults and C_AuctionHouse.GetBrowseResults() or {}) do
+        local k = r.itemKey
+        if k and k.itemID == s.entry.itemID and not s.searched[KeyId(k)] and #keys < 8 then
+            keys[#keys + 1] = k
+        end
+    end
+    if #keys == 0 then
+        Finish(s)              -- not listed in this auction house right now
+        return
+    end
+    s.step, s.queue = "keys", {}
+    for _, k in ipairs(keys) do
+        s.searched[KeyId(k)], s.waiting[KeyId(k)] = true, true
+        s.queue[#s.queue + 1] = k
+    end
+    Wait(s, Buy.BROWSE_WAIT, "keys")
+    Send()
+end)
+
+ns.RegisterEvent("AUCTION_HOUSE_BROWSE_FAILURE", function()
+    local s = Buy.current
+    if s and s.step == "browse" then
+        Finish(s, true)
+    end
 end)
 
 ns.RegisterEvent("AUCTION_HOUSE_THROTTLED_SYSTEM_READY", Send)
 
+ns.RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", function(_, auctionID)
+    local p = Buy.pending
+    if not (p and p.kind == "item" and p.state == "buying" and p.auctionID == auctionID) then
+        return
+    end
+    Buy.Log(p.entry, p.quantity, p.unitPrice)
+    Buy.lastMessage = string.format("Bought %d x %s for %s.", p.quantity, Buy.Name(p.entry),
+        ns.MoneyText(p.total))
+    ns.Print(Buy.lastMessage)
+    Buy.pending = nil
+    Buy:Refresh()
+end)
+
+ns.RegisterEvent("AUCTION_HOUSE_SHOW_ERROR", function()
+    local p = Buy.pending
+    if p and p.kind == "item" and p.state == "buying" then
+        Buy.lastMessage = "The purchase failed (someone may have bought it first, or not enough gold)."
+        Buy.pending = nil
+        Buy:Refresh()
+    end
+end)
+
 ns.RegisterEvent("COMMODITY_PRICE_UPDATED", function(_, unitPrice, totalPrice)
     local p = Buy.pending
-    if not (p and p.state == "quoting") then
+    if not (p and p.kind ~= "item" and p.state == "quoting") then
         return
     end
     p.unitPrice, p.total, p.state = unitPrice, totalPrice, "quoted"
@@ -290,7 +483,7 @@ end)
 
 ns.RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED", function()
     local p = Buy.pending
-    if not (p and p.state == "buying") then
+    if not (p and p.kind ~= "item" and p.state == "buying") then
         return
     end
     Buy.Log(p.entry, p.quantity, p.unitPrice)
@@ -302,7 +495,7 @@ ns.RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED", function()
 end)
 
 ns.RegisterEvent("COMMODITY_PURCHASE_FAILED", function()
-    if Buy.pending and Buy.pending.state == "buying" then
+    if Buy.pending and Buy.pending.kind ~= "item" and Buy.pending.state == "buying" then
         Buy.lastMessage = "The purchase failed (someone may have bought the units first)."
         Buy.pending = nil
         Buy:Refresh()
@@ -328,6 +521,7 @@ function BuyUI:Build()
     local panel = CreateFrame("Frame", "PriceBrokerForeverBuyPanel", ah)
     panel:SetPoint("TOPLEFT", ah, "TOPLEFT", 8, -28)
     panel:SetPoint("BOTTOMRIGHT", ah, "BOTTOMRIGHT", -6, 30)
+    ns.UI.MakeSolid(panel)
     panel:Hide()
     self.panel = panel
 
@@ -398,9 +592,9 @@ function BuyUI:Build()
     d.message = w.Label(right, "", "GameFontHighlight")
     d.message:SetPoint("TOPLEFT", d.confirm, "BOTTOMLEFT", 0, -12)
     d.message:SetWidth(420)
-    d.help = w.Label(right, "Buy asks the game for the real price of the units; Confirm buys"
-        .. " them only when it is at most the price limit. The app records the purchase"
-        .. " (Portfolio) after /reload or logout.", "GameFontDisableSmall")
+    d.help = w.Label(right, "Buy asks the game for the real price (stackable goods) or picks the"
+        .. " cheapest listing (gear and other items); Confirm buys only at or under the price limit."
+        .. " The app records the purchase (Portfolio) after /reload or logout.", "GameFontDisableSmall")
     d.help:SetPoint("BOTTOMLEFT", right, "BOTTOMLEFT", 10, 10)
     d.help:SetWidth(420)
     self.d = d
@@ -408,7 +602,6 @@ function BuyUI:Build()
     local holder = CreateFrame("Frame", nil, ah)
     local tab = CreateFrame("Button", "PriceBrokerForeverBuyTab", holder, "AuctionHouseFrameTabTemplate")
     tab:SetText("Broker Buy")
-    tab:SetPoint("LEFT", ns.UI.tab, "RIGHT", -15, 0)
     tab:SetScript("OnClick", function()
         if PlaySound and SOUNDKIT then
             PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
@@ -422,6 +615,7 @@ function BuyUI:Build()
         PanelTemplates_DeselectTab(tab)
     end
     self.tab = tab
+    ns.UI:PlaceTabs()
     hooksecurefunc(ah, "SetDisplayMode", function(_, displayMode)
         if displayMode ~= Buy.DISPLAY_MODE then
             BuyUI:HideTab()
@@ -443,6 +637,8 @@ function BuyUI:ShowTab()
     if PanelTemplates_SelectTab then
         PanelTemplates_SelectTab(self.tab)
     end
+    ns.UI:PlaceTabs()
+    ns.UI.RaiseOver(self.panel)
     self.panel:Show()
     self:Refresh()
 end
@@ -489,21 +685,38 @@ function BuyUI:Refresh()
     d.limits:SetText("Pay at most " .. ns.MoneyString(e.maxPrice) .. " each" ..
         (e.units and ("  ·  up to " .. Buy.Remaining(e) .. " units") or "") .. resell)
     if s.state ~= "done" then
-        d.market:SetText("Searching the auction house...")
+        d.market:SetText(s.step == "direct" and "Searching the auction house..."
+            or ("Searching the auction house by name (" .. (s.browseName or "?") .. ")..."))
+    elseif #s.auctions == 0 then
+        d.market:SetText(s.noAnswer and "|cffff8040The auction house did not answer. Click Refresh to try again.|r"
+            or "|cffff8040Not listed in this auction house right now: nothing to buy.|r")
     else
         local units, cost = Buy.UnderLimit(s.auctions, e.maxPrice)
         local cheapest = s.auctions[1] and s.auctions[1].unitPrice
         d.market:SetText(string.format("Listed at or under the limit: %d units (%s)  ·  cheapest %s",
             units, ns.MoneyString(cost), cheapest and ns.MoneyString(cheapest) or "-"))
-        if d.qty:GetText() == "" or self.qtyFor ~= e then
+        if s.isCommodity ~= false and (d.qty:GetText() == "" or self.qtyFor ~= e) then
             local want = e.units and math.min(Buy.Remaining(e), units) or units
             d.qty:SetText(tostring(want))
             self.qtyFor = e
         end
     end
-    d.buy:SetEnabled(s.state == "done" and s.isCommodity ~= false and not p)
+    local itemAuction = s.state == "done" and s.isCommodity == false and Buy.CheapestItemAuction(s) or nil
+    if s.isCommodity == false then
+        d.qtyLabel:Hide()
+        d.qty:Hide()
+    else
+        d.qtyLabel:Show()
+        d.qty:Show()
+    end
+    d.buy:SetEnabled(s.state == "done" and not p and
+        ((s.isCommodity == true and #s.auctions > 0) or itemAuction ~= nil))
     if p and p.state == "quoted" then
-        d.confirm:SetText(string.format("Confirm %d for %s", p.quantity, ns.MoneyText(p.total)))
+        if p.kind == "item" then
+            d.confirm:SetText(string.format("Buy out %d for %s", p.quantity, ns.MoneyText(p.total)))
+        else
+            d.confirm:SetText(string.format("Confirm %d for %s", p.quantity, ns.MoneyText(p.total)))
+        end
         d.confirm:Show()
         d.cancel:Show()
         local _, faction = ns.Data.SplitMarket(e.market)
@@ -512,11 +725,17 @@ function BuyUI:Refresh()
         d.message:SetText(string.format("%s each.%s", ns.MoneyText(p.unitPrice),
             profit and ("  If they sell at the resale price: about " .. ns.MoneyText(math.max(profit, 0))
                 .. (profit < 0 and " LOSS" or "") .. " after the cut.") or ""))
-    elseif s.isCommodity == false then
-        d.message:SetText("This item is not a commodity: buy it in the game's Buy tab"
-            .. " (search its name). Listings at or under the limit are counted above.")
+    elseif Buy.lastMessage then
+        d.message:SetText(Buy.lastMessage)
+    elseif s.state == "done" and e.units and Buy.Remaining(e) == 0 then
+        d.message:SetText("You already bought the units the app asked for.")
+    elseif s.state == "done" and #s.auctions > 0 and not d.buy:IsEnabled() then
+        d.message:SetText("Every listing costs more than your limit: Buy stays off. Refresh later.")
+    elseif s.state == "done" and s.isCommodity == false and itemAuction then
+        d.message:SetText(string.format("Buy picks the cheapest listing at or under your limit (%d for %s).",
+            itemAuction.quantity, ns.MoneyText(itemAuction.buyout)))
     else
-        d.message:SetText(Buy.lastMessage or "")
+        d.message:SetText("")
     end
 end
 

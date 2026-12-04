@@ -312,6 +312,50 @@ class FlowTest(BrokerTestCase):
         self.ui.PlaceTabs(self.ui)
         self.assertEqual(self.ui.tab.points[1][2].name, "OtherAddonTab4")
 
+    def other_addon_tabs(self, n):
+        self.lua.execute(f"""
+            local holder = CreateFrame("Frame", nil, AuctionHouseFrame)
+            for i = 1, {n} do
+                local t = CreateFrame("Button", "OtherAddonTab" .. i, holder)
+                t.cx, t.cy, t.w, t.h = 250 + i * 100, 101, 96, 32
+            end
+        """)
+
+    def test_full_tab_row_moves_our_tabs_to_a_second_row(self):
+        self.lua.execute("AuctionHouseFrame.cx, AuctionHouseFrame.w = 400, 800")  # right edge 800
+        self.ui.tab.w = 110
+        self.ns.Buy.UI.tab.w = 100
+        self.other_addon_tabs(5)            # right-most ends at 798
+        self.lua.execute("Mock.RunTimers()")
+        self.lua.globals().ns_UI = self.ui
+        self.assertTrue(self.lua.eval("ns_UI.tab.points[1][2] == AuctionHouseFrame.Tabs[1]"))
+        self.assertEqual(self.ui.tab.points[1][1], "TOPLEFT")
+        self.assertEqual(self.ui.tab.points[1][3], "BOTTOMLEFT")
+        self.assertTrue(self.ui.secondRow)
+        buy_point = self.ns.Buy.UI.tab.points[1]
+        self.assertEqual(buy_point[2].name, "PriceBrokerForeverTab")
+        # With room on the row, they stay on it.
+        self.lua.execute("AuctionHouseFrame.w = 2000")
+        self.ui.PlaceTabs(self.ui)
+        self.assertFalse(self.ui.secondRow)
+        self.assertEqual(self.ui.tab.points[1][2].name, "OtherAddonTab5")
+
+    def test_other_addon_tab_click_hides_our_page_and_ours_covers_theirs(self):
+        self.other_addon_tabs(2)
+        self.lua.execute("Mock.RunTimers()")
+        self.ui.tab.Click(self.ui.tab)
+        self.assertTrue(self.ui.panel.shown)
+        self.assertTrue(self.ui.panel.solid is not None)
+        other = self.lua.globals().OtherAddonTab2
+        other.Click(other)
+        self.assertFalse(self.ui.panel.shown)
+        self.assertFalse(self.ui.tab.selected)
+        buy = self.ns.Buy.UI
+        buy.tab.Click(buy.tab)
+        self.assertTrue(buy.panel.shown)
+        other.Click(other)
+        self.assertFalse(buy.panel.shown)
+
     def test_tabs_follow_game_tabs_without_other_addons(self):
         self.lua.execute("Mock.RunTimers()")
         ah = self.lua.globals().AuctionHouseFrame
@@ -465,6 +509,8 @@ PriceBrokerForever_AppData.shopping = {
     name = "Wool Cloth", source = "list" },
   { market = "pvp_horde", itemID = 2589, suffix = "", maxPrice = 1500, units = 5, resell = 2000,
     name = "Linen Cloth", source = "flip" },
+  { market = "pve_horde", itemID = 15000, suffix = "of the Bandit", maxPrice = 10000, units = 1,
+    resell = 31494, name = "Pathfinder Hat", source = "list" },
 }
 """
 
@@ -487,9 +533,9 @@ class BuyAndInventoryTest(BrokerTestCase):
 
     def test_load_report_and_toc(self):
         printed = "\n".join(self.mock.printed.values())
-        self.assertIn("Buy list: 2 here (3 in every market)", printed)
+        self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.4.0")
+        self.assertEqual(meta["Version"], "1.5.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
@@ -497,8 +543,9 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertTrue(self.ui.panel.shown)
         self.assertFalse(self.ns.UI.panel.shown)
         rows = self.ui.list.data
-        self.assertEqual([rows[i].name for i in (1, 2)], ["Wool Cloth", "Linen Cloth"])  # list first
-        self.buy.Select(self.buy, rows[2])
+        self.assertEqual([rows[i].name for i in (1, 2, 3)],
+                         ["Pathfinder Hat", "Wool Cloth", "Linen Cloth"])  # list first
+        self.buy.Select(self.buy, rows[3])
         self.results(2589, "{ unitPrice = 800, quantity = 12 }, { unitPrice = 900, quantity = 10 },"
                            " { unitPrice = 1000, quantity = 50 }")
         self.assertIn("22 units", self.ui.d.market.text)
@@ -516,7 +563,7 @@ class BuyAndInventoryTest(BrokerTestCase):
 
     def test_quote_over_the_limit_is_cancelled(self):
         self.ui.tab.Click(self.ui.tab)
-        entry = self.ui.list.data[2]
+        entry = self.ui.list.data[3]
         self.buy.Select(self.buy, entry)
         self.results(2589, "{ unitPrice = 800, quantity = 5 }")
         ok, _msg = self.buy.Start(self.buy, 5)
@@ -526,6 +573,72 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertIsNone(self.buy.pending)
         self.assertIn("over your limit", self.buy.lastMessage)
         self.assertEqual(len(self.lua.globals().PriceBrokerForeverDB.buyLog), 0)
+
+    def hat(self):
+        self.ui.tab.Click(self.ui.tab)
+        entry = self.ui.list.data[1]
+        self.assertEqual(entry.itemID, 15000)
+        self.buy.Select(self.buy, entry)
+        self.assertIn("Searching the auction house", self.ui.d.market.text)
+        self.assertFalse(self.ui.d.buy.enabled)
+        return entry
+
+    def item_results(self, key_lua, rows):
+        self.lua.execute(f"Mock.itemResults[15000] = {{ {rows} }}")
+        self.lua.execute(f'Mock.FireEvent("ITEM_SEARCH_RESULTS_UPDATED", {key_lua})')
+
+    def test_suffix_gear_found_by_name_and_bought_out(self):
+        self.hat()
+        # The search by item ID finds nothing: the item is looked up by name.
+        self.item_results("{ itemID = 15000, itemLevel = 0, itemSuffix = 0 }", "")
+        self.assertEqual(self.mock.browses[1].searchString, "Pathfinder Hat")
+        self.assertIn("by name", self.ui.d.market.text)
+        self.lua.execute("""Mock.browseResults = {
+            { itemKey = { itemID = 15000, itemLevel = 30, itemSuffix = 7 } },
+            { itemKey = { itemID = 99, itemLevel = 30, itemSuffix = 0 } } }""")
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")')
+        self.assertEqual(self.mock.searches[2].itemKey.itemSuffix, 7)
+        self.item_results(
+            "{ itemID = 15000, itemLevel = 30, itemSuffix = 7 }",
+            "{ auctionID = 11, quantity = 1, buyoutAmount = 9000, itemLink = '|Hitem:15000|h[Pathfinder Hat of the Monkey]|h' },"
+            " { auctionID = 12, quantity = 1, buyoutAmount = 9500, itemLink = '|Hitem:15000|h[Pathfinder Hat of the Bandit]|h' },"
+            " { auctionID = 13, quantity = 1, buyoutAmount = 20000, itemLink = '|Hitem:15000|h[Pathfinder Hat of the Bandit]|h' }")
+        self.assertIn("1 units", self.ui.d.market.text)
+        self.assertTrue(self.ui.d.buy.enabled)
+        self.assertFalse(self.ui.d.qty.shown)
+        self.ui.d.buy.Click(self.ui.d.buy)
+        self.assertTrue(self.ui.d.confirm.shown)
+        self.assertIn("Buy out 1", self.ui.d.confirm.text)
+        self.ui.d.confirm.Click(self.ui.d.confirm)
+        self.assertEqual((self.mock.purchases[1].step, self.mock.purchases[1].auctionID,
+                          self.mock.purchases[1].amount), ("bid", 12, 9500))
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", 12)')
+        log = self.lua.globals().PriceBrokerForeverDB.buyLog[1]
+        self.assertEqual((log.itemID, log.quantity, log.unitPrice), (15000, 1, 9500))
+        self.assertIn("Bought 1 x Pathfinder Hat", self.buy.lastMessage)
+
+    def test_item_not_listed_says_so(self):
+        self.hat()
+        self.mock.RunTimers()          # no answer to the search by item ID
+        self.assertEqual(len(self.mock.browses), 1)
+        self.lua.execute('Mock.browseResults = {}; Mock.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")')
+        self.assertIn("Not listed in this auction house", self.ui.d.market.text)
+        self.assertFalse(self.ui.d.buy.enabled)
+
+    def test_no_answer_never_stays_searching(self):
+        self.hat()
+        self.mock.RunTimers()
+        self.mock.RunTimers()          # the search by name gets no answer either
+        self.assertIn("did not answer", self.ui.d.market.text)
+        self.ui.d.refresh.Click(self.ui.d.refresh)
+        self.assertIn("Searching the auction house", self.ui.d.market.text)
+
+    def test_listings_over_the_limit_keep_buy_off_with_a_reason(self):
+        self.hat()
+        self.item_results("{ itemID = 15000, itemLevel = 0, itemSuffix = 0 }",
+                          "{ auctionID = 13, quantity = 1, buyoutAmount = 20000 }")
+        self.assertFalse(self.ui.d.buy.enabled)
+        self.assertIn("costs more than your limit", self.ui.d.message.text)
 
     def test_inventory_bags_bank_and_mail(self):
         self.lua.execute('Mock.FireEvent("BAG_UPDATE_DELAYED")')

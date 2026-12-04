@@ -51,11 +51,11 @@ end
 function Frame:GetChildren() return unpack(self.children) end
 function Frame:GetName() return self.name end
 function Frame:IsObjectType(t) return self.kind == t end
-function Frame:GetCenter() return self.cx, self.cy end
-function Frame:GetRight() return self.cx and self.cx + (self.w or 0) / 2 or nil end
-function Frame:GetLeft() return self.cx and self.cx - (self.w or 0) / 2 or nil end
-function Frame:GetHeight() return self.h or 0 end
-function Frame:GetWidth() return self.w or 0 end
+function Frame:GetCenter() return rawget(self, "cx"), rawget(self, "cy") end
+function Frame:GetRight() local cx = rawget(self, "cx"); return cx and cx + (rawget(self, "w") or 0) / 2 or nil end
+function Frame:GetLeft() local cx = rawget(self, "cx"); return cx and cx - (rawget(self, "w") or 0) / 2 or nil end
+function Frame:GetHeight() return rawget(self, "h") or 0 end
+function Frame:GetWidth() return rawget(self, "w") or 0 end
 function Frame:ClearAllPoints() self.points = {} end
 function Frame:SetPoint(...) table.insert(self.points, { ... }) end
 
@@ -154,7 +154,11 @@ C_AuctionHouse = {
     StartCommoditiesPurchase = function(itemID, q) table.insert(Mock.purchases, { step = "start", itemID = itemID, quantity = q }) end,
     ConfirmCommoditiesPurchase = function(itemID, q) table.insert(Mock.purchases, { step = "confirm", itemID = itemID, quantity = q }) end,
     CancelCommoditiesPurchase = function() table.insert(Mock.purchases, { step = "cancel" }) end,
+    SendBrowseQuery = function(query) table.insert(Mock.browses, query) end,
+    GetBrowseResults = function() return Mock.browseResults end,
+    PlaceBid = function(auctionID, amount) table.insert(Mock.purchases, { step = "bid", auctionID = auctionID, amount = amount }) end,
 }
+Mock.browses, Mock.browseResults = {}, {}
 Mock.purchases = {}
 
 -- Mailbox: Mock.inbox[i][a] = { name, itemID, count }

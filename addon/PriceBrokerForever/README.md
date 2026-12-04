@@ -86,13 +86,40 @@ market's prices are used.
 +------------------------------+--------------------------------------------+
 ```
 
+How items get here: in the app, **Add to the buy list...** (Opportunities,
+Item, Lists) saves the item with its price limit; the app writes it into
+`AddOns\PriceBrokerForever_Data\Data.lua` with the prices after each
+download. The game reads that file only when it loads the UI, so type
+`/reload` (or log in again) and the item shows in this tab, under the market
+it was added for.
+
 Click an item of the list: the auction house is searched and the units
-listed at or under the limit are counted. **Buy** asks the game for the real
-price of that many units; **Confirm** buys them, and only when that price is
-at most the limit (otherwise the purchase is cancelled and you are told why).
-Only commodities (stackable goods) can be bought from this tab; for other
-items it shows the listings, to be bought in the game's Buy tab. Every
-purchase is logged for the app.
+listed at or under the limit are counted. The search goes by item ID first;
+when that finds nothing (gear with a random suffix, like "of the Bandit",
+has other item keys) the item is looked up by name and every variant listed
+is searched, keeping the listings whose name has the entry's suffix. Each
+step has a time limit, so the tab never stays on "Searching...": it says
+"Not listed in this auction house right now" or "The auction house did not
+answer" (click Refresh).
+
+* **Stackable goods (commodities)**: **Buy** asks the game for the real
+  price of that many units; **Confirm** buys them, and only when that price
+  is at most the limit (otherwise the purchase is cancelled and you are told
+  why).
+* **Other items (gear, recipes...)**: **Buy** picks the cheapest listing at
+  or under the limit; **Buy out** buys it. Click Buy again for the next one.
+
+Buy stays grey while searching, when nothing is listed, or when every
+listing costs more than the limit (the tab says which). Every purchase is
+logged for the app.
+
+### Tabs next to other addons
+
+The two tabs go after the right-most tab of the row (the game's or another
+addon's, like Auctionator or TSM). When the row is full and ours would stick
+out of the window, they go on a second row, under Buy / Sell / Auctions.
+Our pages are opaque and drawn above other addons' pages, and clicking
+another addon's tab closes ours, so two pages never mix.
 
 Chat commands: `/pbf` shows whether the app's prices are loaded and how old
 they are; `/pbf crafting` shows the recipes and vendor prices recorded; `/pbf inventory` reads your bags now and says how many items it

@@ -230,6 +230,17 @@ Flips that pass every check go to the buy list of Price Broker Forever
 (on) and, after a download, to a Windows notice when they make at
 least 5g 00s 00c (on).
 
+**Buying in the game** (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (flips,
+the items you add with Add to the buy list and craft reagents) reaches the addon with the
+price data after a download; type /reload in the game to load it. Choosing an item searches
+the auction house by item ID; when that finds nothing (gear with a random suffix such as
+"of the Bandit" has other item keys) the item is looked up by name and each variant listed
+is searched, keeping the listings whose name has the entry's suffix. Each step waits at most
+4 s (by ID) or 8 s (by name), then says "not listed" or "no answer" instead of searching
+forever. Stackable goods: Buy asks the game for the price of the units and Confirm buys them
+only if that price is at most the limit. Other items: Buy picks the cheapest listing at or
+under the limit (not yours, not more units than still wanted) and Confirm buys it out.
+
 ## 9. Advice on my auctions
 
 For each of your auctions listed now: **repost lower** when its chance to sell before
