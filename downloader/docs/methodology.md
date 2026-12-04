@@ -239,9 +239,15 @@ is searched, keeping the listings whose name has the entry's suffix. Each step w
 4 s (by ID) or 8 s (by name), then says "not listed" or "no answer" instead of searching
 forever. Stackable goods: Buy asks the game for the price of the units and Confirm buys them
 only if that price is at most the limit. Other items: Buy picks the cheapest listing at or
-under the limit (not yours, not more units than still wanted) and Confirm buys it out.
+under the limit (not yours, not more units than still wanted) and Confirm buys it out. From
+1.7.0 the list is split into Your buy list, Craft materials and Flips found by the app, and
+the selected item shows what the app knows: cheapest listing and units listed at the last
+download, usual sale price (P50), floor, maximum, the 2 / 8 / 24 h prices, sales per hour,
+confidence, the most to pay, the target resale price and the profit per unit after the cut
+(resale x (1 - cut) - most to pay). An entry you added yourself stays on the list until you
+remove it, also after its cheap listing is gone: the addon then says "not listed".
 
-**Selling a flip in the game** (Price Broker tab, Price Broker Forever 1.6.0): every buy
+**Selling a flip in the game** (Price Broker tab, Price Broker Forever 1.6.0 or newer): every buy
 list entry carries the resale price of its flip (Resell at: the price that sells the lot
 within 24 h with the target chance, step 3). The addon keeps it with each
 purchase made in Broker Buy, for 14 days, and offers it when you post the item: the Flip

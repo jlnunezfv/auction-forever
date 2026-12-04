@@ -555,7 +555,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.6.0")
+        self.assertEqual(meta["Version"], "1.7.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
@@ -563,9 +563,13 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertTrue(self.ui.panel.shown)
         self.assertFalse(self.ns.UI.panel.shown)
         rows = self.ui.list.data
-        self.assertEqual([rows[i].name for i in (1, 2, 3)],
-                         ["Pathfinder Hat", "Wool Cloth", "Linen Cloth"])  # list first
-        self.buy.Select(self.buy, rows[3])
+        # two sections, each under its header: what you added, then the app's flips
+        self.assertEqual([(rows[i].header, rows[i].text, rows[i].count) for i in (1, 4)],
+                         [(True, "Your buy list", 2), (True, "Flips found by the app", 1)])
+        self.assertEqual([rows[i].name for i in (2, 3, 5)],
+                         ["Pathfinder Hat", "Wool Cloth", "Linen Cloth"])
+        self.assertIn("(3)", self.ui.title.text)
+        self.buy.Select(self.buy, rows[5])
         self.results(2589, "{ unitPrice = 800, quantity = 12 }, { unitPrice = 900, quantity = 10 },"
                            " { unitPrice = 1000, quantity = 50 }")
         self.assertIn("22 units", self.ui.d.market.text)
@@ -619,7 +623,7 @@ class BuyAndInventoryTest(BrokerTestCase):
 
     def test_quote_over_the_limit_is_cancelled(self):
         self.ui.tab.Click(self.ui.tab)
-        entry = self.ui.list.data[3]
+        entry = self.ui.list.data[5]
         self.buy.Select(self.buy, entry)
         self.results(2589, "{ unitPrice = 800, quantity = 5 }")
         ok, _msg = self.buy.Start(self.buy, 5)
@@ -632,7 +636,7 @@ class BuyAndInventoryTest(BrokerTestCase):
 
     def hat(self):
         self.ui.tab.Click(self.ui.tab)
-        entry = self.ui.list.data[1]
+        entry = self.ui.list.data[2]
         self.assertEqual(entry.itemID, 15000)
         self.buy.Select(self.buy, entry)
         self.assertIn("Searching the auction house", self.ui.d.market.text)
@@ -680,6 +684,57 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.lua.execute('Mock.browseResults = {}; Mock.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")')
         self.assertIn("Not listed in this auction house", self.ui.d.market.text)
         self.assertFalse(self.ui.d.buy.enabled)
+
+    def test_other_variants_are_left_out_and_named(self):
+        self.hat()
+        self.item_results("{ itemID = 15000, itemLevel = 0, itemSuffix = 0 }", "")
+        # 12722 is "of the Bear" for the app: not the variant wanted, never searched
+        self.lua.execute("""Mock.browseResults = {
+            { itemKey = { itemID = 15000, itemLevel = 30, itemSuffix = 12722 } } }""")
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")')
+        self.assertEqual(len(self.mock.searches), 1)
+        self.assertIn('No "of the Bandit" listed right now (other variants', self.ui.d.market.text)
+
+    def test_wanted_variant_is_searched_first_among_many(self):
+        self.lua.execute('PriceBrokerForever_AppData.suffixes[500] = "of the Bandit"')
+        self.hat()
+        self.item_results("{ itemID = 15000, itemLevel = 0, itemSuffix = 0 }", "")
+        keys = ", ".join(f"{{ itemKey = {{ itemID = 15000, itemLevel = 30, itemSuffix = {n} }} }}"
+                         for n in list(range(1, 30)) + [500])
+        self.lua.execute(f"Mock.browseResults = {{ {keys} }}")
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")')
+        self.assertEqual(self.mock.searches[2].itemKey.itemSuffix, 500)
+        self.assertEqual(len(self.mock.searches), 1 + self.buy.MAX_KEYS)
+        # a listing without a link under the wanted key is the wanted variant
+        self.item_results("{ itemID = 15000, itemLevel = 30, itemSuffix = 500 }",
+                          "{ auctionID = 21, quantity = 1, buyoutAmount = 9000 }")
+        self.assertEqual(self.buy.current.auctions[1].auctionID, 21)
+
+    def test_info_box_shows_what_the_app_knows(self):
+        self.lua.execute("""
+            local app = PriceBrokerForever_AppData
+            app.fields[#app.fields + 1] = "minNow"
+            app.fields[#app.fields + 1] = "listed"
+            app.markets.pve_horde.items[2589][10] = 850
+            app.markets.pve_horde.items[2589][11] = 340
+            app.shopping[2].added = time() - 3 * 86400""")
+        self.ui.tab.Click(self.ui.tab)
+        rows = self.ui.list.data
+        self.buy.Select(self.buy, rows[5])                     # Linen Cloth, a flip
+        info = self.ui.d.info.text
+        for part in ("What the app knows", "PvE Horde", "Cheapest listed: M(850)", "units listed: 340",
+                     "Usual sale price: M(1000)", "floor: M(800)", "max: M(1500)", "8 h: M(1000)",
+                     "Sales per hour: 12.50", "confidence: A", "flip found by the app",
+                     "Pay at most: M(900)", "target resale: M(1200)", "M(240) (+27 %)"):
+            self.assertIn(part, info)
+        self.assertNotIn("did not see it", info)
+        self.buy.Select(self.buy, rows[3])                     # Wool Cloth, added by hand
+        info = self.ui.d.info.text
+        self.assertIn("you added it to the buy list, added 3 days ago", info)
+        self.assertIn("Cheapest listed: none", info)
+        self.assertIn("The app did not see it at or under your limit", info)
+        self.buy.Select(self.buy, rows[2])                     # no data for this variant
+        self.assertIn("No price data for this item", self.ui.d.info.text)
 
     def test_no_answer_never_stays_searching(self):
         self.hat()
