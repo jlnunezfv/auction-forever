@@ -554,6 +554,7 @@ def test_price_broker_check_for_new_version(window, tmp_path, monkeypatch):
         asked.append(addon)
         return "9.9.9"
     monkeypatch.setattr(addon_install, "latest_version", fake_latest)
+    monkeypatch.setattr(addon_install, "latest_app_version", lambda token, opener=None: "1.0.7")
     window.go("settings")
     page = window.pages["settings"]
     page.broker_check.click()
@@ -564,6 +565,7 @@ def test_price_broker_check_for_new_version(window, tmp_path, monkeypatch):
     assert asked == ["PriceBrokerForever"]
     text = page.broker_status.text()
     assert text.startswith("Price Broker Forever: in game ") and "| newest 9.9.9 |" in text
+    assert "Auction Forever app: this exe 1.0.dev | newest 1.0.7 |" in text
 
 
 def test_crafting_page(window, tmp_path):

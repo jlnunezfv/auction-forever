@@ -70,11 +70,12 @@ Run from a terminal in that folder:
 
 ```bat
 Update-AuctionForever.bat -Force          :: reinstall even if up to date
-Update-AuctionForever.bat -Branch main    :: only use builds from "main"
+Update-AuctionForever.bat -Branch ""      :: newest build from any branch
 Update-AuctionForever.bat -ResetToken     :: forget the token and ask again
 ```
 
-Without `-Branch`, the newest build from any branch is used.
+Without `-Branch`, the newest build from `main` is used. GitHub only keeps
+the exe of `main` builds (for 14 days), because its artifact storage is small.
 
 ## Files it creates
 

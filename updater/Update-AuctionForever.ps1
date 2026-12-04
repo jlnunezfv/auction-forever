@@ -17,8 +17,8 @@
       updater-token.dat. Only your Windows user on this PC can decrypt it.
 
 .PARAMETER Branch
-    Only use builds from this branch (for example "main"). Empty means the
-    newest build from any branch.
+    Only use builds from this branch. The default is "main", the released
+    version. Pass "" for the newest build from any branch.
 
 .PARAMETER Force
     Download and install even if the newest build is already installed.
@@ -27,7 +27,7 @@
     Forget the stored token and ask for a new one.
 #>
 param(
-    [string]$Branch = "",
+    [string]$Branch = "main",
     [switch]$Force,
     [switch]$ResetToken
 )
