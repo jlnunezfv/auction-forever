@@ -175,3 +175,140 @@ def _needs_apply(conn, region: str, home: dict[str, int]) -> bool:
         if server_type(int(house_id), faction, own, home) != current:
             return True
     return False
+
+
+# -- keeping only your house ---------------------------------------------------------
+# Tables that hold your own records (kept whatever their house) or the house list.
+KEEP_TABLES = ("houses", "addon_scans")
+KEEP_PREFIXES = ("my_",)
+
+
+def is_skipped(house_id: int, faction: str | None, home: dict[str, int]) -> bool:
+    """True for a house that is not yours while your house of its faction is
+    known (not downloaded when Settings keep only your house)."""
+    mine = home.get(faction or "neutral")
+    return mine is not None and mine != house_id
+
+
+def other_houses(conn, region: str, home: dict[str, int]) -> list[int]:
+    """Houses of a faction whose house is known, not yours, that still have
+    stored data."""
+    out = []
+    for house_id, faction in conn.execute(
+            "SELECT house_id, faction FROM houses WHERE region = ?", (region,)).fetchall():
+        if not is_skipped(int(house_id), faction, home):
+            continue
+        if conn.execute("SELECT 1 FROM snapshots WHERE region = ? AND house_id = ? LIMIT 1",
+                        (region, house_id)).fetchone() or conn.execute(
+                "SELECT 1 FROM auctions WHERE region = ? AND house_id = ? LIMIT 1",
+                (region, house_id)).fetchone():
+            out.append(int(house_id))
+    return sorted(out)
+
+
+def _house_tables(conn) -> list[tuple[str, str]]:
+    """(schema, table) of every table with a region and a house_id column."""
+    out = []
+    for schema in [r[1] for r in conn.execute("PRAGMA database_list")]:
+        if schema == "temp":
+            continue
+        for (table,) in conn.execute(
+                f"SELECT name FROM {schema}.sqlite_master WHERE type = 'table'").fetchall():
+            if table in KEEP_TABLES or table.startswith(KEEP_PREFIXES) \
+                    or table.startswith("sqlite_"):
+                continue
+            columns = {r[1] for r in conn.execute(f"PRAGMA {schema}.table_info({table})")}
+            if {"region", "house_id"} <= columns:
+                out.append((schema, table))
+    return out
+
+
+def delete_houses(db, region: str, house_ids: list[int], progress=None) -> int:
+    """Deletes everything stored of these houses (scans with their per-item
+    rows, auctions, sales, statistics rollups, sellers). Your own records and
+    the house list stay. Returns the rows deleted."""
+    progress = progress or (lambda *_a: None)
+    if not house_ids:
+        return 0
+    conn = db.conn
+    marks = ",".join("?" * len(house_ids))
+    args = (region, *house_ids)
+    deleted = 0
+    with db._tx():
+        progress("deleting the other houses' scans")
+        ids = f"SELECT id FROM snapshots WHERE region = ? AND house_id IN ({marks})"
+        for table in ("item_snapshots", "variant_snapshots"):
+            deleted += conn.execute(f"DELETE FROM {table} WHERE snapshot_id IN ({ids})",
+                                    args).rowcount
+        for schema, table in _house_tables(conn):
+            progress(f"deleting the other houses' rows of {table}")
+            deleted += conn.execute(f"DELETE FROM {schema}.{table} WHERE region = ?"
+                                    f" AND house_id IN ({marks})", args).rowcount
+        conn.execute("INSERT OR REPLACE INTO meta VALUES ('markets_changed', '1')")
+        from .compact import VACUUM_KEY
+        conn.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (VACUUM_KEY,))
+    return deleted
+
+
+def _delete_files(data_dir, region: str, house_ids: list[int]) -> int:
+    """Raw downloads and statistics cache files of these houses."""
+    from pathlib import Path
+    data_dir = Path(data_dir)
+    removed = 0
+    patterns = [f"*_house_{h}.json.gz" for h in house_ids]
+    folder = data_dir / "snapshots" / region
+    if folder.is_dir():
+        for pattern in patterns:
+            for path in folder.rglob(pattern):
+                try:
+                    path.unlink()
+                    removed += 1
+                except OSError as exc:
+                    log.warning("Could not delete %s: %s", path, exc)
+    cache = data_dir / "work" / "house-cache"
+    for h in house_ids:
+        try:
+            (cache / f"{region}-{h}.pickle").unlink(missing_ok=True)
+        except OSError:
+            pass
+    return removed
+
+
+def keep_only_yours(db_path, region: str, overrides: dict | None, backup_folder,
+                    progress=None) -> str:
+    """Startup step when Settings keep only your house: finds your houses,
+    makes a checked backup, then deletes what is stored of the other houses
+    of those factions. Returns what happened ("" = nothing to do)."""
+    from pathlib import Path
+
+    from . import backup
+    from .history import HistoryDB
+
+    progress = progress or (lambda *_a: None)
+    db_path = Path(db_path)
+    db = HistoryDB(db_path)
+    try:
+        update(db, region, overrides)
+        home = stored_home(db.conn, region)
+        others = other_houses(db.conn, region, home)
+    finally:
+        db.close()
+    if not others:
+        return ""
+    names = ", ".join(str(h) for h in others)
+    progress(f"backup before deleting the data of the other houses ({names})", None, None)
+    result = backup.make_backup(db_path, Path(backup_folder), progress, check=True)
+    if not result.path or result.check not in ("", "ok"):
+        why = result.skipped or f"the backup check found a problem ({result.check})"
+        return (f"The other auction houses ({names}) were not deleted: no good backup could be"
+                f" made ({why}). Tried again at the next start.")
+    db = HistoryDB(db_path)
+    try:
+        rows = delete_houses(db, region, others, progress)
+    finally:
+        db.close()
+    files = _delete_files(db_path.parent, region, others)
+    yours = ", ".join(f"{markets.FACTION_NAMES[f]} {h}" for f, h in sorted(home.items()))
+    return (f"Only your auction house is kept ({yours}): {rows:,} rows and {files:,} raw"
+            f" download(s) of the other houses ({names}) deleted, backup first:"
+            f" {result.path}. They are no longer downloaded (Settings > Your auction houses).")

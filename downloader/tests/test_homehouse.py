@@ -112,3 +112,70 @@ def test_statistics_apply_your_house(tmp_path):
     markets = {r[0] for r in db.conn.execute("SELECT DISTINCT faction FROM faction_hourly")}
     assert {"pve_horde", "other_horde", "pve_alliance"} <= markets
     db.close()
+
+
+# -- keeping only your house ---------------------------------------------------------
+def test_other_houses_are_deleted_after_a_backup(tmp_path):
+    db_path = tmp_path / "history.db"
+    db = _db(db_path)
+    db.unify_factions()
+    _scan(db, "1-Horde", 114, 100)
+    db.conn.execute("INSERT INTO addon_sellers VALUES ('eu', 113, 1001, 'Someone', 1)")
+    db.conn.execute("INSERT INTO my_auction_results (region, house_id, character, mail_key,"
+                    " received_at, outcome, imported_at) VALUES ('eu', 113, 'Me', 'k', 1, 'sold', 1)")
+    db.conn.commit()
+    db.close()
+    raw = tmp_path / "snapshots" / "eu" / "2026-12-04"
+    raw.mkdir(parents=True)
+    for h in (113, 114):
+        (raw / f"0542_house_{h}.json.gz").write_bytes(b"x")
+
+    text = homehouse.keep_only_yours(db_path, "eu", None, tmp_path / "backups")
+    assert "113, 120" in text and "Horde 114" in text
+    assert list((tmp_path / "backups").glob("history-*.db"))  # backup first
+    assert not (raw / "0542_house_113.json.gz").exists()
+    assert (raw / "0542_house_114.json.gz").exists()
+
+    db = HistoryDB(db_path)
+    houses = {r[0] for r in db.conn.execute("SELECT DISTINCT house_id FROM snapshots")}
+    assert houses == {110, 114}
+    assert {r[0] for r in db.conn.execute("SELECT DISTINCT house_id FROM auctions")} == \
+        {110, 114}
+    assert db.conn.execute("SELECT COUNT(*) FROM item_snapshots i JOIN snapshots s"
+                           " ON s.id = i.snapshot_id").fetchone()[0] == \
+        db.conn.execute("SELECT COUNT(*) FROM item_snapshots").fetchone()[0]
+    assert db.conn.execute("SELECT COUNT(*) FROM addon_sellers").fetchone()[0] == 0
+    # your own records stay, and so does the list of houses
+    assert db.conn.execute("SELECT COUNT(*) FROM my_auction_results").fetchone()[0] == 1
+    assert db.conn.execute("SELECT COUNT(*) FROM houses").fetchone()[0] == 4
+    assert db.get_meta("markets_changed") == "1"
+    db.close()
+    # nothing left to delete: nothing done
+    assert homehouse.keep_only_yours(db_path, "eu", None, tmp_path / "backups") == ""
+
+
+def test_no_in_game_scan_deletes_nothing(tmp_path):
+    db_path = tmp_path / "history.db"
+    _db(db_path).close()
+    assert homehouse.keep_only_yours(db_path, "eu", None, tmp_path / "backups") == ""
+    assert not (tmp_path / "backups").exists()
+
+
+def test_the_download_skips_the_other_houses_of_your_faction(tmp_path):
+    from test_downloader import FakeClient
+
+    from auction_forever.config import Config
+    from auction_forever.downloader import Downloader
+
+    db = HistoryDB(tmp_path / "history.db")
+    db.set_meta(homehouse.home_key("eu"), '{"horde": 999}')
+    db.close()
+    for only, expected in ((True, [110, 112]), (False, [110, 111, 112])):
+        cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path),
+                     only_my_house=only)
+        d = Downloader(cfg, client=FakeClient())
+        try:
+            assert [h.id for h in d.find_houses()] == expected
+            assert sorted(d.catalog) == [110, 111, 112]  # still listed, to notice changes
+        finally:
+            d.close()

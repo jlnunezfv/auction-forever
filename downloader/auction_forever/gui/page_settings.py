@@ -229,6 +229,10 @@ class SettingsPage(Page):
                           " analysed as your market (PvE Horde, ...); the others are shown"
                           " as Other. Automatic = the house your in-game scans match.",
                           wrap=True))
+        self.fields["only_my_house"] = QCheckBox(
+            "Keep only my house (the others are not downloaded; their stored data is deleted"
+            " at the next start, after a backup)")
+        form.addRow(self.fields["only_my_house"])
         self.home_houses: dict[str, QComboBox] = {}
         for faction in FACTIONS:
             box = QComboBox()
@@ -890,6 +894,7 @@ class SettingsPage(Page):
         f["wow_addons_path"].setText(cfg.wow_addons_path)
         f["wow_savedvariables_path"].setText(cfg.wow_savedvariables_path)
         f["broker_enabled"].setChecked(bool(cfg.broker_enabled))
+        f["only_my_house"].setChecked(bool(getattr(cfg, "only_my_house", True)))
         f["broker_data_path"].setText(cfg.broker_data_path)
         self._show_installed()
         self._show_broker()
@@ -968,6 +973,7 @@ class SettingsPage(Page):
             else wowhead_seconds,
             rulesets={k: self.checks[("rulesets", k)].isChecked() for k in RULESET_TYPES},
             factions={k: self.checks[("factions", k)].isChecked() for k in FACTIONS},
+            only_my_house=f["only_my_house"].isChecked(),
             home_houses={k: int(self.home_houses[k].currentData() or 0) for k in FACTIONS},
             analysis=self.analysis_values())
 

@@ -13,7 +13,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from .. import addonjob, background, backup, compact, dbfiles, fmt, freshness, statsjob
+from .. import (addonjob, background, backup, compact, dbfiles, fmt, freshness,
+                homehouse, statsjob)
 from .. import settings as settings_paths
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
@@ -683,6 +684,24 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 text = backup.split_database(db_path, backup_dir(), report)
                 log.info(text)
                 shared.post(lambda: status(text))
+            # Only your own auction house is kept (homehouse.py): the data of the
+            # other houses of your factions is deleted, after a checked backup.
+            if getattr(state["cfg"], "only_my_house", False):
+                try:
+                    text = homehouse.keep_only_yours(db_path, state["cfg"].region,
+                                                     state["cfg"].home_houses, backup_dir(),
+                                                     report)
+                except (sqlite3.Error, OSError) as exc:
+                    log.exception("Deleting the other auction houses failed")
+                    text = f"The other auction houses were not deleted ({exc})."
+                if text:
+                    log.info(text)
+                    shared.post(lambda t=text: status(t))
+                    if compact.vacuum_pending(db_path):
+                        text = compact.give_space_back(db_path, report)
+                        if text:
+                            log.info(text)
+                            shared.post(lambda t=text: status(t))
             db = HistoryDB(db_path)
             try:
                 report("checking the stored totals")

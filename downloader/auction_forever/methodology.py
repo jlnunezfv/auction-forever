@@ -49,7 +49,10 @@ house with the most matching auctions is the scan's house; the house most of you
 {homehouse.AUTO_SCANS} matched in-game scans point to is <b>yours</b> (or the one chosen in
 Settings &gt; Your auction houses). Then only your house is in your market (order book, prices,
 sales per hour, sell advice) and the other houses of the faction become the market
-<b>Other</b>. A faction with no in-game scan yet keeps all its houses together. Thin houses
+<b>Other</b>. With "Keep only my house" on (Settings &gt; Your auction houses), the other
+houses of the faction are no longer downloaded and what was stored of them is deleted at the
+next start of the app, after a checked backup. A faction with no in-game scan yet keeps all
+its houses together (they are needed to find yours). Thin houses
 borrow strength from their market with a shrinkage weight (12.1):</p>
 {f("x = (n x_house + K x_market) / (n + K)")}
 <p>K = {v("k_shrink")} (Price algorithm tab). Units are always <b>unit prices in copper</b>;
