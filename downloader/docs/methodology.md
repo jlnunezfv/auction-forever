@@ -433,8 +433,8 @@ survival by price band) always read the item through the item index of the aucti
 SQLite read every auction of the auction house for each of them: minutes per item on a
 large database. My auctions computes only what its advice needs for each item (the prices,
 the book and when to sell), not the survival table, price history, patterns and other
-markets of the item sheet. The database journal files (history.db-wal, stats.db-wal) are
-cut back to 64 MB once their changes are written to the database. My auctions reads only the
+markets of the item sheet. The database journal files (history.db-wal, stats.db-wal,
+addon.db-wal) are cut back to 64 MB once their changes are written to the database. My auctions reads only the
 in-game scan rows that carry a seller (a small index of those rows), not every row of the
 last scans.
 
@@ -459,15 +459,18 @@ Download status shows, per job, how many runs the last 24 hours had, how long th
 took and how long they waited for another job's write (from the 2000 latest runs; a
 wait of 30 seconds or more at once is marked SLOW).
 
-The database is two files: **history.db** keeps what was downloaded or imported (scans,
-auctions, sales, addon scans, your own results) and **stats.db** what is computed from it
-(the selling statistics, their daily sums, the calibration and the latest totals). Each
-file has its own write lock: the statistics job writes stats.db while a download or the
-addon import writes history.db. Writes to the same file wait for each other, up to
-600 seconds. A database made before is split once at the first start of
-this version (Log: "Preparing the database"), after a checked backup; without the space
-for that backup it is not split, keeps working as before and is tried again at the next
-start. The computed data can always be rebuilt from history.db. The latest prices therefore appear a few seconds
+The database is three files: **history.db** keeps what was downloaded from the
+Blizzard API (scans, auctions, sales, the market sums), **stats.db** what is computed
+from it (the selling statistics, their daily sums, the calibration and the latest totals)
+and **addon.db** what the in-game addons and you add (the in-game scans and their
+sellers, the results and posts of your own auctions, your bags, buys, buy list and watch
+list, the recipes and crafting data). Each file has its own write lock: the statistics job
+writes stats.db and the addon import writes addon.db while a download writes history.db.
+Writes to the same file wait for each other, up to 600 seconds. A database
+made before is split once at the first start of this version (Log: "Preparing the
+database"), after a checked backup; without the space for that backup it is not split,
+keeps working as before and is tried again at the next start. The computed data can always
+be rebuilt from history.db; addon.db can not (it is in every backup). The latest prices therefore appear a few seconds
 after a download is saved, and the selling statistics, flips and calibration when the
 statistics job ends (the Log shows each running job every 5 seconds).
 Maintenance (Clear, Delete downloads, Unify, Move data) waits for the three jobs and holds
@@ -493,10 +496,18 @@ the next downloads and the shrink is tried at the next start).
 **How long the detail is kept.** Single ended auctions: 30 days by default (Settings >
 Downloads, "Delete single ended auctions after"; the statistics read at most 28 days of them,
 older days stay in the daily sums). In-game scans: whole for 7 days by default ("Keep whole
-in-game scans for"), then only the auctions with a seller (yours, for My auctions). Price and sales summaries are kept.
+in-game scans for"), then only the auctions with a seller (yours, for My auctions). Scans:
+every scan with its prices per item for 30 days by default ("Keep every scan for"; never
+fewer days than the single auctions + 2), then only the first scan of each house and UTC
+day. Market prices per hour (the houses of a market added up, used by the charts and the
+usual prices): 90 days by default ("Keep market prices per hour for"), then one row per
+day at its start: the average of its hours (lowest price, median, quantity, auctions,
+value), the most houses, and the new and ended auctions added up. Combining by market
+("Unify") never rebuilds those older days from the few scans left. Sales and the daily
+sums of the statistics are kept.
 
-**Backups**: every 24 hours a compact copy of both files
-(history-... and stats-... of the same time, plus your settings in settings-..., without
+**Backups**: every 24 hours a compact copy of the three files
+(history-..., stats-... and addon-... of the same time, plus your settings in settings-..., without
 the API secret) is made in the background (Settings > Files, Back up now), from one consistent picture of it,
 without stopping the other jobs; 3 are kept. Check every backup:
 on. A change you make in the window (watchlist, buy list, events) waits at

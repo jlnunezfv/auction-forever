@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from . import markets
+from . import dbfiles, markets
 from .dashboard_data import DashboardData
 
 FACTIONS = markets.FACTIONS
@@ -561,7 +561,7 @@ class WatchlistStore:
         if self.late.pending():  # keep the order of the changes
             self.late.put(self.db_path, sql, args)
             return
-        conn = sqlite3.connect(self.db_path, timeout=background.WINDOW_WRITE_SECONDS)
+        conn = dbfiles.connect(self.db_path, timeout=background.WINDOW_WRITE_SECONDS)
         try:
             with conn:
                 conn.execute(sql, args)

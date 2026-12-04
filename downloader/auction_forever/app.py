@@ -70,14 +70,7 @@ def run_console(base: Path, cfg_file: Path, once: bool) -> int:
     from . import statsjob
 
     db_path = cfg.data_path(base) / "history.db"
-    from . import backup
-
-    text = backup.split_database(  # first start of the version with stats.db
-        db_path, backup.backup_folder(cfg.data_path(base), cfg.backup_dir),
-        lambda text, done=None, total=None: log.info("Database: %s", text))
-    if text:
-        print(text)
-    from . import compact
+    from . import backup, compact
 
     for step in (compact.upgrade, compact.give_space_back):  # first start of the compact table
         try:
@@ -87,6 +80,12 @@ def run_console(base: Path, cfg_file: Path, once: bool) -> int:
             text = f"The auctions table was not made smaller ({exc}); tried again at the next start."
         if text:
             print(text)
+
+    text = backup.split_database(  # first start of the version with stats.db / addon.db
+        db_path, backup.backup_folder(cfg.data_path(base), cfg.backup_dir),
+        lambda text, done=None, total=None: log.info("Database: %s", text))
+    if text:
+        print(text)
 
     def statistics() -> None:
         """The console has no separate processes: the statistics run here."""

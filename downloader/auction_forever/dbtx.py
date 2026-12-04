@@ -3,6 +3,8 @@
 * begin_write / write_tx: a write that holds history.db's write lock from
   its start (downloads, addon imports, maintenance);
 * stats_tx: a write of computed tables only (stats.db, the statistics job);
+* addon_tx: a write of in-game and your own data only (addon.db: the addon
+  import, the selling addon's data, crafting, your lists);
 * the pending hours of the statistics and the new results of your own
   auctions (statsjob.py reads and clears them).
 
@@ -24,11 +26,12 @@ def begin_write(conn: sqlite3.Connection) -> None:
     """Start a transaction holding history.db's write lock from its start.
 
     BEGIN IMMEDIATE would take the write lock of every attached file, so
-    with stats.db attached (dbfiles.py) a download would wait for the
-    statistics job. Instead a write that changes nothing takes history.db's
-    lock alone; stats.db's is taken only if the transaction writes there."""
+    with stats.db and addon.db attached (dbfiles.py) a download would wait
+    for the statistics job and the addon import. Instead a write that
+    changes nothing takes history.db's lock alone; the other files' locks are
+    taken only if the transaction writes there."""
     started = time.monotonic()
-    if not dbfiles.attached(conn):
+    if not dbfiles.any_attached(conn):
         conn.execute("BEGIN IMMEDIATE")
     else:
         conn.execute("BEGIN")
@@ -61,6 +64,34 @@ def write_tx(conn: sqlite3.Connection):
 
 
 @contextmanager
+def _part_tx(conn: sqlite3.Connection, part: str):
+    """A write transaction holding only the write lock of the split file
+    `part` (taken at its start). Without that file attached it is write_tx."""
+    if not dbfiles.attached(conn, part):
+        with write_tx(conn) as tx:
+            yield tx
+        return
+    if conn.in_transaction:
+        conn.commit()
+    started = time.monotonic()
+    conn.execute("BEGIN DEFERRED")
+    table, column = dbfiles.LOCK_TABLE[part]
+    try:
+        conn.execute(f"DELETE FROM {part}.{table} WHERE {column} = ' takes the write lock'")
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            conn.rollback()
+            raise
+    perflog.waited(time.monotonic() - started)
+    try:
+        yield conn
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+
+
+@contextmanager
 def stats_tx(conn: sqlite3.Connection):
     """A write transaction that only writes computed tables (and reads
     anything). With the database split (dbfiles.py) it takes only stats.db's
@@ -76,27 +107,18 @@ def stats_tx(conn: sqlite3.Connection):
     with "database is locked" (this ended statistics runs right when a
     download finished). Taken first, it waits up to BUSY_SECONDS.
     """
-    if not dbfiles.attached(conn):
-        with write_tx(conn) as tx:
-            yield tx
-        return
-    if conn.in_transaction:
-        conn.commit()
-    started = time.monotonic()
-    conn.execute("BEGIN DEFERRED")
-    try:
-        conn.execute("DELETE FROM stats.kpi_rollup_state WHERE region = ' takes the write lock'")
-    except sqlite3.OperationalError as exc:
-        if "no such table" not in str(exc):
-            conn.rollback()
-            raise
-    perflog.waited(time.monotonic() - started)
-    try:
-        yield conn
-    except BaseException:
-        conn.rollback()
-        raise
-    conn.commit()
+    with _part_tx(conn, "stats") as tx:
+        yield tx
+
+
+@contextmanager
+def addon_tx(conn: sqlite3.Connection):
+    """A write transaction that only writes the tables of addon.db (and
+    reads anything), holding only addon.db's write lock: a download keeps
+    writing history.db meanwhile (see stats_tx). Without addon.db attached
+    (a database not split yet) it is write_tx."""
+    with _part_tx(conn, "addon") as tx:
+        yield tx
 
 
 STATS_PENDING_KEY = "stats_pending"

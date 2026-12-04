@@ -5,8 +5,9 @@ window would see half-new statistics for minutes, and the write lock would
 be held all that time. Instead the computation runs in a sandbox:
 
 * a scratch database file (data/work/stats-work.db) is the sandbox's main
-  database; history.db is attached to it READ-ONLY as "h", and stats.db
-  (the computed data, dbfiles.py) READ-ONLY as "hs";
+  database; history.db is attached to it READ-ONLY as "h", stats.db
+  (the computed data, dbfiles.py) READ-ONLY as "hs" and addon.db (the
+  in-game and your own data) READ-ONLY as "ha";
 * the tables the statistics write (SHADOW_TABLES) are copied into the
   scratch file. SQLite looks unqualified table names up in temp, then main,
   then the attached databases: the existing statistics code reads and
@@ -95,6 +96,8 @@ def open_sandbox(db_path: Path, work_dir: Path, tables=SHADOW_TABLES):
         if dbfiles.is_split(conn, "h") and dbfiles.attach(conn, db_path, readonly=True,
                                                           name="hs"):
             schemas.append("hs")
+        if dbfiles.is_split(conn, "h", "addon"):  # your own results, the in-game sellers
+            dbfiles.attach(conn, db_path, readonly=True, name="ha", part="addon")
         conn.execute("BEGIN")  # one read transaction: one picture of the database
         conn.hold = True
         where: dict[str, str] = {}  # table -> the schema it is read from (h when in both)

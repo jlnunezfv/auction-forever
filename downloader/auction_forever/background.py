@@ -486,7 +486,8 @@ class LateWrites:
             try:
                 for attempt in range(5):
                     try:
-                        conn = sqlite3.connect(db_path, timeout=BUSY_SECONDS)
+                        from . import dbfiles  # addon.db: your lists
+                        conn = dbfiles.connect(db_path, timeout=BUSY_SECONDS)
                         try:
                             with conn:
                                 conn.execute(sql, args)
