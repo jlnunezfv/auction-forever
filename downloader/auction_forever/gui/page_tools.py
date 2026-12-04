@@ -150,6 +150,8 @@ class ToolsPage(Page):
             " this download is added to", width=170),
         Col("house", "Realm house", tip="The house of one group of connected realms that was"
             " downloaded (only shown here, to manage the data)", width=220),
+        Col("house_id", "AH number", "id", "The number of the auction house (connected realm"
+            " id in the Blizzard API, e.g. 114)", 80),
         Col("auctions", "Auctions", "num", "Auctions in the download"),
         Col("items", "Items", "num", "Different items listed"),
         Col("new_auctions", "New", "num", "Auctions not seen in the download before"),
@@ -231,7 +233,7 @@ class ToolsPage(Page):
         self.dl_house.clear()
         self.dl_house.addItem("All realm houses", 0)
         for name, house_id in houses:
-            self.dl_house.addItem(name, house_id)
+            self.dl_house.addItem(f"{name} (AH {house_id})", house_id)
         i = self.dl_house.findData(keep) if keep else 0
         self.dl_house.setCurrentIndex(max(i, 0))
         self.dl_house.blockSignals(False)
