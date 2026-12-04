@@ -70,6 +70,12 @@ class Config:
     factions: dict = field(
         default_factory=lambda: {"alliance": True, "horde": True, "neutral": True}
     )
+    # Your own auction house of each faction (homehouse.py): the API lists
+    # several houses per faction and only one is the one you see in the game.
+    # 0 = automatic (the house your in-game scans match), else a house id.
+    home_houses: dict = field(
+        default_factory=lambda: {"alliance": 0, "horde": 0, "neutral": 0}
+    )
     # Where to save data. Relative paths are relative to the app folder.
     data_dir: str = "data"
     # Where the automatic database backups go (backup.py). Empty = <data>/backups.
@@ -164,6 +170,8 @@ HELP = {
                           ' 0 or "all" = all at once (each can use a few hundred MB of memory)',
     "rulesets": "Kinds of servers to download (true = download)",
     "factions": "Auction houses to download (true = download)",
+    "home_houses": "Your own auction house of each faction (house id); 0 = automatic, the one"
+                   " your in-game scans match. The other houses of the faction are other servers",
     "data_dir": "Folder for the downloaded data; a relative path is inside the app folder",
     "keep_snapshots_days": "Delete raw downloads (.json.gz) older than this many days; 0 = keep all",
     "history_enabled": "Keep the price and sales history in data/history.db",
@@ -194,6 +202,11 @@ HELP = {
                 " a missing one uses its default",
 }
 NESTED_HELP = {
+    "home_houses": {
+        "alliance": "Your Alliance auction house id (0 = automatic)",
+        "horde": "Your Horde auction house id (0 = automatic)",
+        "neutral": "Your neutral (Blackwater) auction house id (0 = automatic)",
+    },
     "rulesets": {
         "pve": "Normal (PvE) servers",
         "pvp": "PvP servers",

@@ -13,7 +13,7 @@ from __future__ import annotations
 import html as _html
 import re
 
-from . import tuning
+from . import homehouse, tuning
 
 
 def _v(key: str) -> str:
@@ -41,9 +41,16 @@ between two snapshots either <b>sold</b>, <b>expired</b> or was <b>cancelled</b>
 counted as sold when it vanished before its time left could run out, and as cancelled when
 its seller posted the same item again or it vanished while a listing at least 5 % cheaper
 stayed (a reset, not a sale).</p>
-<p>The analyses work per <b>market</b>: every auction house of one server type and faction
-together (for example PvE Horde). Thin houses borrow strength from their market with a
-shrinkage weight (12.1):</p>
+<p>The analyses work per <b>market</b>: the auction houses of one server type and faction
+(for example PvE Horde). <b>Your auction house</b>: the API lists several houses per faction
+(other servers you never see in the game) and every ruleset lists all of them, so it cannot
+say which is yours. Each in-game scan is matched with every house of its faction and the
+house with the most matching auctions is the scan's house; the house most of your latest
+{homehouse.AUTO_SCANS} matched in-game scans point to is <b>yours</b> (or the one chosen in
+Settings &gt; Your auction houses). Then only your house is in your market (order book, prices,
+sales per hour, sell advice) and the other houses of the faction become the market
+<b>Other</b>. A faction with no in-game scan yet keeps all its houses together. Thin houses
+borrow strength from their market with a shrinkage weight (12.1):</p>
 {f("x = (n x_house + K x_market) / (n + K)")}
 <p>K = {v("k_shrink")} (Price algorithm tab). Units are always <b>unit prices in copper</b>;
 the cut of the auction house is {v("cut_faction")} on a faction house and

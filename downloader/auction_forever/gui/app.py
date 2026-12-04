@@ -117,6 +117,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     def apply_config(new_cfg) -> None:
         folder_changed = (new_cfg.wow_addons_path, new_cfg.wow_savedvariables_path) != \
             (state["cfg"].wow_addons_path, state["cfg"].wow_savedvariables_path)
+        home_changed = getattr(new_cfg, "home_houses", None) != \
+            getattr(state["cfg"], "home_houses", None)
         state["cfg"] = new_cfg
         state["problems"] = []
         tuning.apply(new_cfg.analysis)
@@ -127,6 +129,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         scheduler.start()
         if folder_changed:
             check_ingame()
+        if home_changed and "stats" in runners:
+            runners["stats"].request()  # your auction house changed: markets again
 
     def reload_settings():
         new_cfg, new_problems = load_valid_config(cfg_file)
@@ -365,6 +369,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             shared.mark_dirty("crafting")
         if getattr(result, "own_results", 0) and statsjob.RECALIBRATE_ON_OWN_RESULTS:
             runners["stats"].request()  # recalibrate with the new results of your auctions
+        elif result.check.new_scans:
+            runners["stats"].request()  # a new scan may show your auction house (homehouse.py)
         check = result.check
         watch["problem"] = check.problem
         watch["files"] = bool(check.files) or bool(shared.data.ingame_status()["last_copy_at"])

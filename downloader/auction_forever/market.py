@@ -82,6 +82,20 @@ class MarketData(DashboardData):
             " ORDER BY CASE h.faction WHEN 'alliance' THEN 0 WHEN 'horde' THEN 1"
             " ELSE 2 END, name", (self.region,))
 
+    def home_houses(self) -> dict[str, int]:
+        """faction -> your auction house found from the in-game scans
+        (homehouse.py; the Settings choice is not applied here)."""
+        from . import homehouse
+        conn = self._connect()
+        if conn is None:
+            return {}
+        try:
+            return homehouse.detect(conn, self.region)
+        except sqlite3.OperationalError:
+            return {}
+        finally:
+            conn.close()
+
     def markets(self) -> list[dict]:
         """The markets of the region with data: market, name, houses."""
         rows = self._query(

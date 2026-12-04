@@ -1,7 +1,10 @@
 """Markets: every auction house of the same server type and faction, as one.
 
 The app analyses and shows markets, never single houses: "PvE Horde" is
-every Horde auction house of the PvE realms added up. Single houses only
+the Horde auction house of the PvE realms. The API lists several houses per
+faction under every ruleset, so once your own house of a faction is known
+from the in-game scans (homehouse.py) only that one is in your market and
+the others of the faction are "Other" (other servers you cannot see). Single houses only
 appear where the data is managed (Downloads, Database management, the raw
 auctions of a scan).
 

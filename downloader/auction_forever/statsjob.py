@@ -24,6 +24,7 @@ and the pending hours are still there for the next run.
 from __future__ import annotations
 
 import logging
+import sqlite3
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -82,6 +83,17 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
     db = HistoryDB(db_file)
     try:
         pending = db.stats_pending()
+        # Your own auction house of each faction (in-game scans / Settings):
+        # the other houses of the faction leave your market (homehouse.py).
+        from . import homehouse
+        try:
+            for (house_region,) in db.conn.execute(
+                    "SELECT DISTINCT region FROM houses").fetchall():
+                homehouse.update(db, house_region,
+                                 getattr(cfg, "home_houses", None)
+                                 if house_region == getattr(cfg, "region", None) else None)
+        except sqlite3.OperationalError as exc:
+            log.warning("Your auction house could not be checked: %s", exc)
         markets_changed = bool(db.get_meta("markets_changed"))
         own = own_results_new(db.conn)
         if pending is None and not markets_changed and not force and not db.needs_kpis() \
