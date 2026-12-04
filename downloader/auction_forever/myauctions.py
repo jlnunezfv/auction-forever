@@ -85,16 +85,25 @@ def hours_left(time_left: str | None, seen_at: int, now: float,
 
 def _own_rows(conn, region: str, since: int, mine: set) -> list[dict]:
     rows = []
+    # Recent scans first, then only their rows with a seller (a small partial
+    # index): a plain JOIN read every stored row of every scan. Without the
+    # index (a database not opened by this version yet) the same query
+    # without the hint.
+    sql = ("SELECT a.scan_id, a.row_no, a.item_id, a.suffix, a.quantity, a.unit_price,"
+           " a.buyout, a.time_left, a.seller, a.match, a.auction_id, s.started_at,"
+           " s.api_house_id FROM addon_scans s CROSS JOIN addon_auctions a{hint}"
+           " ON a.scan_id = s.scan_id"
+           " WHERE a.seller != '' AND s.started_at >= ?"
+           " AND (s.region = ? OR s.region IS NULL OR s.region = '')"
+           " ORDER BY s.started_at")
     try:
-        cur = conn.execute(
-            "SELECT a.scan_id, a.row_no, a.item_id, a.suffix, a.quantity, a.unit_price,"
-            " a.buyout, a.time_left, a.seller, a.match, a.auction_id, s.started_at,"
-            " s.api_house_id FROM addon_auctions a JOIN addon_scans s ON s.scan_id = a.scan_id"
-            " WHERE COALESCE(a.seller, '') != '' AND s.started_at >= ?"
-            " AND (s.region = ? OR s.region IS NULL OR s.region = '')"
-            " ORDER BY s.started_at", (since, region))
+        cur = conn.execute(sql.format(hint=" INDEXED BY ix_addon_auctions_seller"),
+                           (since, region))
     except sqlite3.OperationalError:
-        return []
+        try:
+            cur = conn.execute(sql.format(hint=""), (since, region))
+        except sqlite3.OperationalError:
+            return []
     cols = [d[0] for d in cur.description]
     for r in cur:
         row = dict(zip(cols, r))

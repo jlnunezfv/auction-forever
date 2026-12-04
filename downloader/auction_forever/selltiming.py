@@ -115,7 +115,7 @@ def shifted(model: sm.Model, hours_ahead: int) -> sm.Model:
     s = model.series
     k = hours_ahead % 24
     anchor = s.now_hour - 24 + k if k else s.now_hour
-    out = sm.Model(sm.Series(s.demand, s.posts, s.covered, anchor, s.first_hour),
+    out = sm.Model(sm.Series(s.demand, s.posts, s.covered, anchor, s.first_hour, s.memo),
                    model.book, model.p50)
     out.recal, out.offset = model.recal, model.offset
     out.fixed_low = sm.market_low(model)
