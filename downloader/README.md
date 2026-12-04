@@ -874,6 +874,8 @@ bottom right to stop that.
 | `history_enabled` | Keep price and sales history in `data/history.db` | `true` |
 | `keep_auction_days` | Delete single ended auctions from the history after this many days (summaries are kept forever, 0 = never) | `30` |
 | `keep_ingame_days` | Keep in-game scans whole this many days, then only the auctions with a seller (yours); 0 = never trim | `7` |
+| `keep_scan_days` | Keep every scan's per-item summary this many days (at least `keep_auction_days` + 2), then only the first scan of each house and UTC day; 0 = keep all | `30` |
+| `keep_hourly_days` | Keep the market sums per hour this many days, then one row per day (the average of its hours); 0 = keep all | `90` |
 | `broker_enabled` | Send the recommended prices to the Price Broker Forever addon after every download | `true` |
 | `broker_data_path` | Folder for those prices (an addon folder named `PriceBrokerForever_Data`); empty = inside `wow_addons_path` | empty |
 | `tsm_path` | TradeSkillMaster's addon folder, read (never changed) for its disenchanting and vendor tables on the Crafting page; empty = `wow_addons_path\TradeSkillMaster` | empty |
@@ -894,6 +896,7 @@ data/
   latest/AuctionForeverData.lua                    the same summary as a Lua table for the addon
   history.db                                       price and sales history (SQLite database: raw data)
   stats.db                                         what is computed from it (selling statistics, latest totals)
+  addon.db                                         in-game scans, your own auctions, bags, lists, recipes
   addon-files/<ACCOUNT>-AuctionForeverScanner-<date>-<time>.lua  copies of the in-game addon's file (10 newest)
   price-broker-export.json                         when the prices were last sent to Price Broker Forever
 ```
@@ -958,12 +961,14 @@ The window stays responsive while it works:
   scratch copy (`data/work/stats-work.db`), then replace the old statistics
   in one short transaction. The pages show the previous statistics until
   then, never a mix; a stopped run changes nothing.
-- **Two database files, two write locks** (`dbfiles.py`): `history.db`
-  keeps the raw data (scans, auctions, sales, addon scans, your results) and
+- **Three database files, three write locks** (`dbfiles.py`): `history.db`
+  keeps the downloaded data (scans, auctions, sales, market sums),
   `stats.db` what is computed from it (the `item_kpis` and `kpi_*` tables and
-  the `latest_*totals`). Every connection attaches `stats.db`, so the tables
-  keep their plain names. The statistics job writes `stats.db` while a
-  download writes `history.db`, side by side. A database made by an older
+  the `latest_*totals`) and `addon.db` what the addons and you add (the
+  `addon_*` and `my_*` tables, watch list, recipes and crafting tables).
+  Every connection attaches `stats.db` and `addon.db`, so the tables keep
+  their plain names. The statistics job writes `stats.db` and the addon
+  import `addon.db` while a download writes `history.db`, side by side. A database made by an older
   version is split once at start-up, after a checked backup (no backup
   possible, no split: it keeps working as one file and is tried again at the
   next start); the space freed in `history.db` is reused by new downloads.
@@ -993,16 +998,17 @@ The window stays responsive while it works:
   file (without the API client secret), and every backup keeps a copy
   (`settings-<time>.json`). The database holds no settings.
 - **Automatic backups** (`backup.py`): every 24 h (Settings > Background
-  work) a compact copy of `history.db` and `stats.db` (`history-<time>.db`
-  and `stats-<time>.db`) is made with `VACUUM INTO` into
+  work) a compact copy of `history.db`, `stats.db` and `addon.db`
+  (`history-<time>.db`, `stats-<time>.db` and `addon-<time>.db`) is made with `VACUUM INTO` into
   `data/backups` (or the "Backup folder" of Settings > Files, better on
   another drive), checked with `PRAGMA quick_check`, and the oldest beyond
   the number kept are deleted. It runs in its own process from one
   consistent picture of the database, so downloads go on meanwhile. It is
   skipped (and says why) when the folder lacks free space. To restore: quit
-  the app, copy `history-<time>.db` over `history.db` and `stats-<time>.db`
-  over `stats.db`, and delete the `-wal` and `-shm` files of both (without a
-  `stats-` file, delete `stats.db`: the statistics are computed again).
+  the app, copy `history-<time>.db` over `history.db`, `stats-<time>.db`
+  over `stats.db` and `addon-<time>.db` over `addon.db`, and delete the
+  `-wal` and `-shm` files of all of them (without a `stats-` file, delete
+  `stats.db`: the statistics are computed again).
 - **The window never waits for the database**: a change made in the window
   (watchlist, buy list, events) waits at most half a second when a job is
   writing; then it is saved in the background, in order, as soon as the
@@ -1081,8 +1087,9 @@ names, up to 3,000 per download, until all names are cached. Logging in
 
 Every time Blizzard publishes new data for a house (about once an hour), the
 app adds it to `data/history.db`, a SQLite database (no server to install);
-what is computed from it is in `data/stats.db` next to it. To see both in
-one place, open `history.db` and run `ATTACH 'stats.db' AS stats`. To look inside, install
+what is computed from it is in `data/stats.db` next to it, and the in-game
+and your own data in `data/addon.db`. To see them in one place, open
+`history.db` and run `ATTACH 'stats.db' AS stats` and `ATTACH 'addon.db' AS addon`. To look inside, install
 [DB Browser for SQLite](https://sqlitebrowser.org), open the file and use the
 "Browse Data" or "Execute SQL" tabs. Times are in UTC; prices are copper per
 unit.

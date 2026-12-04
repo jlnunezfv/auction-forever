@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import sellmodel as sm
+from .dbtx import addon_tx
 from .scan_reader import parse_saved_variables
 
 log = logging.getLogger(__name__)
@@ -105,7 +106,7 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
     new = 0
     if rows:
         before = conn.total_changes
-        with conn:
+        with addon_tx(conn):  # addon.db only
             conn.executemany(
                 "INSERT OR IGNORE INTO my_posts (region, character, posted_at, item_id, suffix,"
                 " name, quantity, unit_price, duration_h, deposit, suggested, market, realm,"
@@ -122,7 +123,7 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
         buys.append((region, e.get("market"), str(e.get("character") or ""), at, item,
                      str(e.get("suffix") or ""), qty, unit, "buy tab", _num(e.get("resell"))))
     if buys:
-        with conn:
+        with addon_tx(conn):  # addon.db only
             conn.executemany(
                 "INSERT OR IGNORE INTO my_buys (region, market, character, bought_at, item_id,"
                 " suffix, quantity, unit_price, source, paper, target_price)"
@@ -146,7 +147,7 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                                  str(it.get("suffix") or ""), it.get("name"),
                                  str(it.get("location") or "bags"), count, updated))
     if chars:
-        with conn:
+        with addon_tx(conn):  # addon.db only
             conn.executemany("DELETE FROM my_inventory WHERE region=? AND character=?",
                              [(region, c) for c in chars])
             conn.executemany(

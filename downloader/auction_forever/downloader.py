@@ -28,6 +28,14 @@ log = logging.getLogger(__name__)
 ITEM_NAMES_PER_RUN = 10_000
 
 
+
+def scan_days(cfg) -> int:
+    """Days every scan is kept whole (keep_scan_days), never fewer than the
+    single auctions are kept + 2 (their first and last scan stay). 0 = all."""
+    if cfg.keep_scan_days <= 0:
+        return 0
+    return max(cfg.keep_scan_days, cfg.keep_auction_days + 2 if cfg.keep_auction_days else 0)
+
 class DownloadIncomplete(Exception):
     """A download that must not be saved (failed or suspicious house data)."""
 
@@ -453,6 +461,8 @@ class Downloader:
         if self.history:
             self.history.prune_auctions(self.cfg.keep_auction_days, now)
             self.history.prune_ingame(self.cfg.keep_ingame_days, now)
+            self.history.thin_scans(scan_days(self.cfg), now)
+            self.history.thin_market_hours(self.cfg.keep_hourly_days, now)
             self.progress.set_phase("looking up item names")
             self._lookup_names(now)
         return result

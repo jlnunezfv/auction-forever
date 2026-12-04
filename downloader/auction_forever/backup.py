@@ -3,17 +3,20 @@
 A backup is a compact copy of history.db made with VACUUM INTO: it reads the
 database in one read transaction, so it is a consistent copy even while the
 download, the statistics or the addon import write (WAL mode), and it never
-blocks them. stats.db (the computed data, dbfiles.py) is copied the same way
-right after, as stats-<same time>.db. Each copy is written under a temporary
-name and renamed when complete; then they are checked (PRAGMA quick_check)
-and the oldest backups beyond BACKUP_KEEP are deleted (both files).
+blocks them. stats.db (the computed data, dbfiles.py) and addon.db (the
+in-game and your own data) are copied the same way right after, as
+stats-<same time>.db and addon-<same time>.db. Each copy is written under a
+temporary name and renamed when complete; then they are checked (PRAGMA
+quick_check) and the oldest backups beyond BACKUP_KEEP are deleted (every
+file).
 
 The backup job runs in its own process (background.JobProcess) when the last
 backup is older than BACKUP_EVERY_HOURS, or when asked (Settings > Files >
 Back up now). What happened is kept in backups/status.json (no write to the
 database). To restore: quit the app, replace history.db with a backup
-(renamed to history.db) and stats.db with the stats-... file of the same time
-(renamed to stats.db), and delete the -wal and -shm files of both. The
+(renamed to history.db), stats.db with the stats-... file of the same time
+(renamed to stats.db) and addon.db with the addon-... file (renamed to
+addon.db), and delete the -wal and -shm files of all of them. The
 computed data can always be rebuilt: without a stats-... file, delete
 stats.db and the app computes the statistics again. The settings of the
 same time are in settings-<time>.json (config.json and prefs.json without
@@ -43,6 +46,8 @@ BACKUP_CHECK = True         # check every new backup (quick_check)
 
 PREFIX = "history-"
 STATS_PREFIX = "stats-"
+ADDON_PREFIX = "addon-"
+PART_PREFIX = {"stats": STATS_PREFIX, "addon": ADDON_PREFIX}
 SETTINGS_PREFIX = "settings-"
 STATUS_FILE = "status.json"
 
@@ -142,10 +147,10 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
         result.skipped = "there is no database yet."
         return result
     folder.mkdir(parents=True, exist_ok=True)
-    stats_db = dbfiles.stats_path(db_path)
     sizes = {"main": db_path.stat().st_size}
-    if stats_db.exists() and _split(db_path):  # else a half copy of a split (dbfiles.py)
-        sizes["stats"] = stats_db.stat().st_size
+    for part in _split(db_path):  # a file that exists but is not marked: a half copy
+        if dbfiles.part_path(db_path, part).exists():
+            sizes[part] = dbfiles.part_path(db_path, part).stat().st_size
     size = sum(sizes.values())
     free = shutil.disk_usage(folder).free
     if free < size * 1.1 + 100e6:
@@ -156,12 +161,14 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
         _save_status(folder, result)
         return result
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
-    finals = {"main": folder / f"{PREFIX}{stamp}.db", "stats": folder / f"{STATS_PREFIX}{stamp}.db"}
+    finals = {"main": folder / f"{PREFIX}{stamp}.db"}
+    finals.update({part: folder / f"{prefix}{stamp}.db" for part, prefix in PART_PREFIX.items()})
     started = time.monotonic()
     conn = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
     try:
-        if "stats" in sizes:
-            dbfiles.attach(conn, db_path)
+        for part in sizes:
+            if part != "main":
+                dbfiles.attach(conn, db_path, part=part)
         done = 0
         # history.db first: computed data a bit newer than the raw data is
         # computed again at the next statistics run, never missed.
@@ -200,7 +207,7 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
         except OSError as exc:
             log.warning("Could not delete the old backup %s: %s", old, exc)
         stamp_of = old.name[len(PREFIX):-len(".db")]
-        for pair in (folder / f"{STATS_PREFIX}{stamp_of}.db",
+        for pair in (*(folder / f"{prefix}{stamp_of}.db" for prefix in PART_PREFIX.values()),
                      folder / f"{SETTINGS_PREFIX}{stamp_of}.json"):
             try:
                 pair.unlink(missing_ok=True)
@@ -212,10 +219,10 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
     return result
 
 
-def _split(db_path: Path) -> bool:
+def _split(db_path: Path) -> tuple:
     conn = sqlite3.connect(dbfiles.uri(db_path, "ro"), uri=True, timeout=60)
     try:
-        return dbfiles.is_split(conn)
+        return dbfiles.split_parts(conn)
     finally:
         conn.close()
 
@@ -236,7 +243,7 @@ def _copy(conn: sqlite3.Connection, schema: str, final: Path, done: int, total: 
 
     worker = threading.Thread(target=copy, name="backup", daemon=True)
     worker.start()
-    what = "the database" if schema == "main" else "the computed data"
+    what = "the database" if schema == "main" else dbfiles.PARTS[schema].what
     while worker.is_alive():
         worker.join(1.0)
         written = done + (tmp.stat().st_size if tmp.exists() else 0)
@@ -254,30 +261,36 @@ def _copy(conn: sqlite3.Connection, schema: str, final: Path, done: int, total: 
 
 
 def split_database(db_path: Path, folder: Path, progress=None) -> str:
-    """Split a database made before stats.db existed (dbfiles.split), after a
-    checked backup. Nothing is split when the backup cannot be made or its
-    check finds a problem (tried again at the next start). Run it alone
-    (maintenance lock). Returns what happened, or "" when nothing to do."""
+    """Split a database made before stats.db or addon.db existed
+    (dbfiles.split), after a checked backup. Nothing is split when the
+    backup cannot be made or its check finds a problem (tried again at the
+    next start). Run it alone (maintenance lock). Returns what happened, or
+    "" when nothing to do."""
     progress = progress or (lambda *_a: None)
     db_path = Path(db_path)
-    if not dbfiles.needs_split(db_path):
+    parts = [p for p in dbfiles.PARTS if dbfiles.needs_split(db_path, p)]
+    if not parts:
         return ""
     progress("backing up the database before splitting it", None, None)
     result = make_backup(db_path, folder, progress, check=True)
     if result.skipped:
-        return ("The database was not split into raw and computed data (tried again at the"
+        return ("The database was not split into separate files (tried again at the"
                 f" next start): {result.skipped}")
     if result.check != "ok":
-        return ("The database was not split into raw and computed data: the check of its"
+        return ("The database was not split into separate files: the check of its"
                 f" backup found a problem ({result.check}).")
-    try:
-        rows = dbfiles.split(db_path, progress)
-    except (sqlite3.Error, RuntimeError, OSError) as exc:
-        log.exception("Database split failed")
-        return (f"The database was not split into raw and computed data ({exc}); it is"
-                " unchanged and is tried again at the next start.")
-    return (f"Database split: the computed data ({rows:,} rows) is now in"
-            f" {dbfiles.STATS_FILE}; backup made before: {Path(result.path).name}.")
+    done = []
+    for part in parts:
+        info = dbfiles.PARTS[part]
+        try:
+            rows = dbfiles.split(db_path, progress, part=part)
+        except (sqlite3.Error, RuntimeError, OSError) as exc:
+            log.exception("Database split failed")
+            done.append(f"{info.what} was not moved to {info.file} ({exc}); it is unchanged"
+                        " and is tried again at the next start")
+            continue
+        done.append(f"{info.what} ({rows:,} rows) is now in {info.file}")
+    return f"Database split: {'; '.join(done)}; backup made before: {Path(result.path).name}."
 
 
 def run(progress, cancelled, db_path: str, folder: str, force: bool = False,

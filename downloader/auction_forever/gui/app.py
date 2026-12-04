@@ -650,14 +650,6 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         if not db_path.exists():
             return 0
         with scheduler.locked(report):
-            # First start of the version with stats.db: split the database
-            # (after a checked backup), alone. Takes a while on a big one.
-            if dbfiles.needs_split(db_path):
-                shared.post(lambda: status("Splitting the database into raw and computed data"
-                                           " (first start of this version, backup first)..."))
-                text = backup.split_database(db_path, backup_dir(), report)
-                log.info(text)
-                shared.post(lambda: status(text))
             # First start of the version with the compact auctions table
             # (compact.py): rebuilt in place, then the file is shrunk.
             if compact.needs_upgrade(db_path):
@@ -676,6 +668,15 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 if text:
                     log.info(text)
                     shared.post(lambda t=text: status(t))
+            # First start of the version with stats.db or addon.db: split the
+            # database (after a checked backup), alone. Takes a while on a big one;
+            # after the compact table above, so the backup is small.
+            if any(dbfiles.needs_split(db_path, p) for p in dbfiles.PARTS):
+                shared.post(lambda: status("Splitting the database into separate files"
+                                           " (first start of this version, backup first)..."))
+                text = backup.split_database(db_path, backup_dir(), report)
+                log.info(text)
+                shared.post(lambda: status(text))
             db = HistoryDB(db_path)
             try:
                 report("checking the stored totals")

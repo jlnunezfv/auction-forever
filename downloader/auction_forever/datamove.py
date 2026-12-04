@@ -19,8 +19,9 @@ from typing import Callable
 
 from . import dbfiles
 
-DB_FILES = ("history.db", "history.db-wal", "stats.db", "stats.db-wal")  # dbfiles.py
-_DB_PREFIXES = ("history.db", "stats.db")  # copied under the write lock, checked apart
+DB_FILES = ("history.db", "history.db-wal", "stats.db", "stats.db-wal",
+            "addon.db", "addon.db-wal")  # dbfiles.py
+_DB_PREFIXES = ("history.db", "stats.db", "addon.db")  # copied under the write lock, checked apart
 CHUNK = 8 * 1024 * 1024
 MB = 1024 * 1024
 
@@ -157,8 +158,9 @@ def move_data(source: Path, target: Path,
             progress("waiting for the database", copied[0] // MB, total // MB)
             conn = sqlite3.connect(db, timeout=120, isolation_level=None)
             try:
-                if dbfiles.stats_path(db).exists():
-                    dbfiles.attach(conn, db)  # its write lock too
+                for part in dbfiles.PARTS:  # their write locks too
+                    if dbfiles.part_path(db, part).exists():
+                        dbfiles.attach(conn, db, part=part)
                 try:
                     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # smaller journals
                 except sqlite3.OperationalError:
@@ -186,9 +188,10 @@ def move_data(source: Path, target: Path,
                 raise RuntimeError(f"The copy of {rel} is not complete.")
         if db.exists():
             _check_database(db, target / "history.db", progress)
-            if dbfiles.stats_path(db).exists():
-                _check_database(dbfiles.stats_path(db), target / dbfiles.STATS_FILE, progress,
-                                count_rows=False)
+            for part in dbfiles.PARTS:
+                if dbfiles.part_path(db, part).exists():
+                    _check_database(dbfiles.part_path(db, part), target / dbfiles.PARTS[part].file,
+                                    progress, count_rows=False)
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)
         raise

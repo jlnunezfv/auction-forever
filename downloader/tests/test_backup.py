@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from auction_forever import backup
+from auction_forever import backup, dbfiles
 from auction_forever.background import Cancelled, LateWrites
 from auction_forever.history import HistoryDB, prepare_scan, write_tx
 from auction_forever.market import WatchlistStore
@@ -92,7 +92,8 @@ def test_window_write_does_not_wait_for_a_busy_database(tmp_path, monkeypatch):
     HistoryDB(tmp_path / "history.db").close()
     done = []
     store = WatchlistStore(tmp_path / "history.db", LateWrites(lambda: done.append(1)))
-    holder = sqlite3.connect(tmp_path / "history.db", isolation_level=None,
+    # BEGIN IMMEDIATE locks every attached file (the watch list is in addon.db).
+    holder = dbfiles.connect(tmp_path / "history.db", isolation_level=None,
                              check_same_thread=False)
     holder.execute("BEGIN IMMEDIATE")
     started = time.monotonic()
@@ -103,7 +104,7 @@ def test_window_write_does_not_wait_for_a_busy_database(tmp_path, monkeypatch):
     threading.Timer(0.5, holder.rollback).start()
     assert store.late.wait(10)
     holder.close()
-    conn = sqlite3.connect(tmp_path / "history.db")
+    conn = dbfiles.connect(tmp_path / "history.db")
     assert [r[0] for r in conn.execute("SELECT item_id FROM watchlist")] == [4306]
     conn.close()
     assert done == [1]

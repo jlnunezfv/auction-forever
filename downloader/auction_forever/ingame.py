@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import dbfiles
+from .dbtx import addon_tx
 from .scan_reader import (SUPPORTED_FORMAT_VERSION, VARIABLE_NAME, MailResult, Scan,
                           _mail_from_table, _scan_from_table, parse_saved_variables)
 from .suffixes import BONUS_SUFFIXES
@@ -255,7 +256,7 @@ def match_scan(conn, scan_id: str, region: str) -> tuple[int, int, int]:
             best = candidate
     checked = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region=?",
                            (region,)).fetchone()[0] or 0
-    with conn:
+    with addon_tx(conn):  # addon.db's write lock only: downloads go on meanwhile
         if best is None:
             conn.execute("UPDATE addon_auctions SET match='no_api', auction_id=NULL,"
                          " candidates=0 WHERE scan_id=?", (scan_id,))
@@ -293,7 +294,7 @@ def import_scans(conn, scans: list[Scan], region: str, source: str) -> list[str]
     stored = {sid: rows for sid, rows in
               conn.execute("SELECT scan_id, rows_stored FROM addon_scans")}
     new_rows = []
-    with conn:
+    with addon_tx(conn):
         for scan in scans:
             if scan.region and scan.region.lower() != region:
                 continue
@@ -405,7 +406,7 @@ def import_mails(conn, mails: list[MailResult], region: str, now: float) -> int:
                      m.received_at, m.outcome, item_id, m.item_name, m.quantity, unit, gross,
                      m.cut, m.deposit, m.net, m.other_player, auction_id, int(now)))
     if rows:
-        with conn:
+        with addon_tx(conn):
             conn.executemany(
                 "INSERT OR IGNORE INTO my_auction_results (region, house_id, house_label,"
                 " realm, character, mail_key, received_at, outcome, item_id, item_name,"

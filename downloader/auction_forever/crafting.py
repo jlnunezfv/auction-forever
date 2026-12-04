@@ -121,8 +121,8 @@ def import_game(conn: sqlite3.Connection, db: dict, now: float | None = None) ->
                           int(_num(v.get("at")) or now)))
     if not (rrows or vendor or items):
         return 0
-    from .history import write_tx
-    with write_tx(conn):
+    from .history import addon_tx
+    with addon_tx(conn):  # addon.db only
         conn.executemany("INSERT OR REPLACE INTO recipes VALUES (?,?,?,?,?,?,?,?,?,?)", rrows)
         if ids:
             marks = ",".join("?" * len(ids))
@@ -548,8 +548,8 @@ def queue(conn: sqlite3.Connection, region: str, market: str | None = None) -> l
 
 def set_queue(conn: sqlite3.Connection, region: str, market: str, recipe_id: int,
               crafts: int, now: float | None = None) -> None:
-    from .history import write_tx
-    with write_tx(conn):
+    from .history import addon_tx
+    with addon_tx(conn):  # addon.db only
         if crafts <= 0:
             conn.execute("DELETE FROM craft_queue WHERE region = ? AND market = ? AND"
                          " recipe_id = ?", (region, market, recipe_id))
