@@ -211,6 +211,16 @@ times (1 - neutral cut) to move goods between factions, and needs a return of
 <p>Flips that pass every check go to the buy list of Price Broker Forever
 ({v("flip_auto_buy_list")}) and, after a download, to a Windows notice when they make at
 least {v("notify_min_profit")} ({v("notify_flips")}).</p>
+<p><b>Buying in the game</b> (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (flips,
+the items you add with Add to the buy list and craft reagents) reaches the addon with the
+price data after a download; type /reload in the game to load it. Choosing an item searches
+the auction house by item ID; when that finds nothing (gear with a random suffix such as
+"of the Bandit" has other item keys) the item is looked up by name and each variant listed
+is searched, keeping the listings whose name has the entry's suffix. Each step waits at most
+4 s (by ID) or 8 s (by name), then says "not listed" or "no answer" instead of searching
+forever. Stackable goods: Buy asks the game for the price of the units and Confirm buys them
+only if that price is at most the limit. Other items: Buy picks the cheapest listing at or
+under the limit (not yours, not more units than still wanted) and Confirm buys it out.</p>
 """),
         ("advice", "9. Advice on my auctions", f"""
 <p>For each of your auctions listed now: <b>repost lower</b> when its chance to sell before

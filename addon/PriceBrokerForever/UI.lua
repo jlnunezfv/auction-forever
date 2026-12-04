@@ -777,6 +777,7 @@ function UI:Build()
     local panel = CreateFrame("Frame", "PriceBrokerForeverPanel", ah)
     panel:SetPoint("TOPLEFT", ah, "TOPLEFT", 8, -28)
     panel:SetPoint("BOTTOMRIGHT", ah, "BOTTOMRIGHT", -6, 30)
+    UI.MakeSolid(panel)
     panel:Hide()
     self.panel = panel
     self:CreateSettingsBar(panel)
@@ -813,34 +814,46 @@ end
 
 -- Other addons (Auctionator, TSM, ...) add their own tabs after the game's
 -- three, often later than us. So our tabs are not tied to the game's last
--- tab: each time the auction house opens, the right-most tab on the tab row
--- is measured on screen and ours go after it.
+-- tab: each time the auction house opens, the tabs on the tab row are
+-- measured on screen and ours go after the right-most one. When the row is
+-- full (ours would stick out of the window), ours go on a second row, under
+-- the game's Buy / Sell / Auctions tabs.
 local function OursOrExcluded(frame)
     local name = frame.GetName and frame:GetName() or nil
     return type(name) == "string" and name:find("^PriceBrokerForever") ~= nil
 end
 
-function UI.RightmostTab(ah)
+-- The tab row: (right-most tab, is it one of the game's, the other addons'
+-- tabs on the row).
+function UI.TabRow(ah)
     local tabs = ah.Tabs or {}
     local best = tabs[#tabs]
+    local others = {}
     if not best or not best.GetCenter then
-        return best, true
+        return best, true, others
     end
     local _, rowY = best:GetCenter()
     local bestRight = best:GetRight()
     if not rowY or not bestRight then
-        return best, true     -- not laid out yet: the game's last tab
+        return best, true, others     -- not laid out yet: the game's last tab
     end
-    local isBlizzard = true
+    local blizzard = {}
+    for _, tab in ipairs(tabs) do
+        blizzard[tab] = true
+    end
     local function visit(frame, depth)
         for _, child in ipairs({ frame:GetChildren() }) do
             if child:IsShown() and not OursOrExcluded(child) then
                 if child:IsObjectType("Button") then
                     local _, y = child:GetCenter()
                     local right = child:GetRight()
-                    if y and right and math.abs(y - rowY) < 12 and child:GetHeight() < 50
-                        and right > bestRight + 1 then
-                        best, bestRight, isBlizzard = child, right, false
+                    if y and right and math.abs(y - rowY) < 12 and child:GetHeight() < 50 then
+                        if not blizzard[child] then
+                            others[#others + 1] = child
+                        end
+                        if right > bestRight + 1 then
+                            best, bestRight = child, right
+                        end
                     end
                 end
                 if depth < 3 then
@@ -850,12 +863,31 @@ function UI.RightmostTab(ah)
         end
     end
     visit(ah, 1)
-    for _, tab in ipairs(tabs) do
-        if tab == best then
-            isBlizzard = true
+    return best, blizzard[best] == true, others
+end
+
+function UI.RightmostTab(ah)
+    local best, isBlizzard = UI.TabRow(ah)
+    return best, isBlizzard
+end
+
+-- Hides our tabs; used when another addon's tab is clicked (those do not
+-- always go through the game's SetDisplayMode, which hides ours too).
+function UI.HideOurTabs()
+    UI:HideTab()
+    if ns.Buy and ns.Buy.UI then
+        ns.Buy.UI:HideTab()
+    end
+end
+
+local hookedTabs = setmetatable({}, { __mode = "k" })
+function UI.HookOtherTabs(others)
+    for _, tab in ipairs(others) do
+        if not hookedTabs[tab] and tab.HookScript then
+            hookedTabs[tab] = true
+            tab:HookScript("OnClick", UI.HideOurTabs)
         end
     end
-    return best, isBlizzard
 end
 
 function UI:PlaceTabs()
@@ -863,15 +895,55 @@ function UI:PlaceTabs()
     if not ah or not self.tab then
         return
     end
-    local anchor, isBlizzard = UI.RightmostTab(ah)
+    local buyTab = ns.Buy and ns.Buy.UI and ns.Buy.UI.tab
+    local anchor, isBlizzard, others = UI.TabRow(ah)
+    UI.HookOtherTabs(others)
+    local needed = (self.tab:GetWidth() or 0) + (buyTab and (buyTab:GetWidth() or 0) - 15 or 0)
+    local anchorRight = anchor and anchor.GetRight and anchor:GetRight()
+    local frameRight = ah.GetRight and ah:GetRight()
+    local first = ah.Tabs and ah.Tabs[1]
     self.tab:ClearAllPoints()
-    if anchor then
+    self.secondRow = false
+    if first and anchorRight and frameRight and anchorRight + needed > frameRight + 4 then
+        -- The row is full: a second row under the game's first tab.
+        self.tab:SetPoint("TOPLEFT", first, "BOTTOMLEFT", 0, 4)
+        self.secondRow = true
+    elseif anchor then
         -- The game's tabs overlap by 15 pixels; other addons' tabs do not.
         self.tab:SetPoint("LEFT", anchor, "RIGHT", isBlizzard and -15 or 2, 0)
     else
         self.tab:SetPoint("TOPLEFT", ah, "BOTTOMLEFT", 300, 2)
     end
+    if buyTab then
+        buyTab:ClearAllPoints()
+        buyTab:SetPoint("LEFT", self.tab, "RIGHT", -15, 0)
+    end
     self.tabAnchor = anchor
+end
+
+-- Our panels are opaque, take the mouse and are drawn above every other
+-- frame of the auction house window, so another addon's page that is still
+-- shown underneath (Auctionator, TSM...) cannot show through or mix with ours.
+function UI.MakeSolid(panel)
+    local bg = panel:CreateTexture(nil, "BACKGROUND", nil, -8)
+    bg:SetAllPoints()
+    bg:SetColorTexture(0.06, 0.06, 0.06, 1)
+    panel.solid = bg
+    if panel.EnableMouse then
+        panel:EnableMouse(true)
+    end
+end
+
+function UI.RaiseOver(panel)
+    local ah = AuctionHouseFrame
+    local strata = ah and ah.GetFrameStrata and ah:GetFrameStrata()
+    if strata then
+        panel:SetFrameStrata(strata)
+    end
+    local level = ah and ah.GetFrameLevel and ah:GetFrameLevel()
+    if level then
+        panel:SetFrameLevel(math.min(level + 300, 9000))
+    end
 end
 
 function UI:ShowTab()
@@ -883,6 +955,8 @@ function UI:ShowTab()
     if PanelTemplates_SelectTab then
         PanelTemplates_SelectTab(self.tab)
     end
+    self:PlaceTabs()
+    UI.RaiseOver(self.panel)
     self.panel:Show()
     self:RefreshSettings()
     self:RefreshBags()
@@ -913,6 +987,7 @@ ns.On("AH_SHOW", function()
     -- added their tabs.
     C_Timer.After(0, function() UI:PlaceTabs() end)
     C_Timer.After(1, function() UI:PlaceTabs() end)
+    C_Timer.After(3, function() UI:PlaceTabs() end)
 end)
 ns.On("AH_CLOSED", function()
     UI:HideTab()
