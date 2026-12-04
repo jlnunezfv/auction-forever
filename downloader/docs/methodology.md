@@ -241,6 +241,13 @@ forever. Stackable goods: Buy asks the game for the price of the units and Confi
 only if that price is at most the limit. Other items: Buy picks the cheapest listing at or
 under the limit (not yours, not more units than still wanted) and Confirm buys it out.
 
+**Selling a flip in the game** (Price Broker tab, Price Broker Forever 1.6.0): every buy
+list entry carries the resale price of its flip (Resell at: the price that sells the lot
+within 24 h with the target chance, step 3). The addon keeps it with each
+purchase made in Broker Buy, for 14 days, and offers it when you post the item: the Flip
+price button fills it in, and the price mode Flip uses it for every flip (other items get
+the Smart price). The Smart, App and Undercut prices stay available for the same item.
+
 **Budget picker** (Opportunities, under the Flips list): you type the gold to spend and
 the flip time (2, 8 or 24 hours, or any) and it picks the flips of the list above that make
 the most of that gold; they are highlighted in the list and can be sent to the buy list.

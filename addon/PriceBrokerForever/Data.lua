@@ -310,6 +310,45 @@ function Data.AppPrice(entry, hours)
     return nil
 end
 
+-- Flip resale price ------------------------------------------------------------------
+
+-- The resale price the app calculated for a flip of this item: the one of
+-- the buy list entry you bought it with in the Broker Buy tab (kept in the
+-- purchase log for settings.flipPriceDays days, so it is still there when
+-- the app has dropped the entry), else the one of the app's buy list now.
+-- Returns price (copper per unit) and where it comes from, or nil.
+-- `now` is the time (for the tests).
+function Data:FlipPrice(itemID, suffix, market, now)
+    suffix = suffix or ""
+    market = market or self:CurrentMarket()
+    now = now or time()
+    local days = ns.settings and ns.settings.flipPriceDays or 14
+    local log = ns.db and ns.db.buyLog or {}
+    for i = #log, 1, -1 do
+        local b = log[i]
+        if b.itemID == itemID and (b.suffix or "") == suffix and b.market == market
+            and b.resell and b.resell > 0 then
+            if now - (b.at or 0) <= days * 86400 then
+                return b.resell, "bought"
+            end
+            break
+        end
+    end
+    local app = self:App()
+    for _, e in ipairs(app and type(app.shopping) == "table" and app.shopping or {}) do
+        if e.itemID == itemID and (e.suffix or "") == suffix and e.market == market
+            and e.resell and e.resell > 0 then
+            return e.resell, "list"
+        end
+    end
+    return nil
+end
+
+Data.FLIP_REASON = {
+    bought = "flip resale price the app calculated when you bought it",
+    list = "flip resale price of the app's buy list",
+}
+
 -- Suggested price ------------------------------------------------------------------
 
 -- Cheapest unit price among the auctions that are not yours.
@@ -343,8 +382,9 @@ function Data.Undercut(price, percent)
 end
 
 -- The price to fill in. Returns price (copper per unit or nil) and the
--- reason as a short sentence.
-function Data.Suggest(entry, auctions, settings)
+-- reason as a short sentence. flipPrice, flipFrom: Data:FlipPrice of the item
+-- (used by the "flip" mode).
+function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom)
     local hours = settings.sellWithin or 8
     local appPrice, used = Data.AppPrice(entry, hours)
     local lowest = Data.LowestCompetitor(auctions)
@@ -363,7 +403,14 @@ function Data.Suggest(entry, auctions, settings)
         end
     end
 
-    if mode == "app" then
+    if mode == "flip" and flipPrice then
+        price, reason = flipPrice, Data.FLIP_REASON[flipFrom] or Data.FLIP_REASON.list
+    elseif mode == "flip" then
+        mode = "smart"   -- not a flip: the usual price
+    end
+    if price then
+        -- the flip resale price
+    elseif mode == "app" then
         price, reason = appPrice, appReason
         if not price and undercut then
             price, reason = undercut, "no app price: undercut the cheapest auction"
@@ -389,13 +436,14 @@ function Data.Suggest(entry, auctions, settings)
     -- maxRaisePercent over the app's price (a lone dear listing).
     if price and undercut and price < undercut and settings.neverBelowCheapest ~= false then
         local raise = settings.maxRaisePercent or 50
+        local what = (flipPrice and price == flipPrice) and "flip resale" or "app"
         local limit = math.floor(price * (1 + raise / 100))
         if undercut <= limit then
-            price, reason = undercut, "the cheapest auction now is above the app price: undercut"
-                .. " it (never below the cheapest)"
+            price, reason = undercut, "the cheapest auction now is above the " .. what
+                .. " price: undercut it (never below the cheapest)"
         elseif raise > 0 then
-            price, reason = limit, string.format("the cheapest auction now is far above the app"
-                .. " price: raised by %d %% (the most allowed)", raise)
+            price, reason = limit, string.format("the cheapest auction now is far above the %s"
+                .. " price: raised by %d %% (the most allowed)", what, raise)
         end
     end
 
