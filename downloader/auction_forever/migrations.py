@@ -94,3 +94,16 @@ def _v14(conn: sqlite3.Connection) -> None:
     if "changed_at" not in _columns(conn, "kpi_rollup_state"):
         conn.execute("ALTER TABLE kpi_rollup_state ADD COLUMN changed_at INTEGER NOT NULL"
                      " DEFAULT 0")
+
+
+POST_MARKET_COLUMNS = (("lowest", "INTEGER"), ("others", "INTEGER"), ("ah_state", "TEXT"),
+                       ("app_price", "INTEGER"), ("sell_within", "INTEGER"),
+                       ("price_mode", "TEXT"), ("commodity", "INTEGER"))
+
+
+@step(15, "what the auction house showed at each of your posts (selling results)")
+def _v15(conn: sqlite3.Connection) -> None:
+    have = _columns(conn, "my_posts")
+    for name, kind in POST_MARKET_COLUMNS:
+        if name not in have:
+            conn.execute(f"ALTER TABLE my_posts ADD COLUMN {name} {kind}")

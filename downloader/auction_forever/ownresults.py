@@ -100,9 +100,15 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
         if not (at and item and qty and unit and e.get("character")):
             continue
         dur = DURATION_HOURS.get(_num(e.get("duration")) or 0)
+        state = e.get("ahState")
         rows.append((region, str(e["character"]), at, item, str(e.get("suffix") or ""),
                      e.get("name"), qty, unit, dur, _num(e.get("deposit")),
-                     _num(e.get("suggested")), e.get("market"), e.get("realm"), now))
+                     _num(e.get("suggested")), e.get("market"), e.get("realm"), now,
+                     _num(e.get("lowest")), _num(e.get("others")),
+                     str(state) if state else None, _num(e.get("appPrice")),
+                     _num(e.get("sellWithin")),
+                     str(e["priceMode"]) if e.get("priceMode") else None,
+                     1 if e.get("commodity") else 0))
     new = 0
     if rows:
         before = conn.total_changes
@@ -110,7 +116,8 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
             conn.executemany(
                 "INSERT OR IGNORE INTO my_posts (region, character, posted_at, item_id, suffix,"
                 " name, quantity, unit_price, duration_h, deposit, suggested, market, realm,"
-                " imported_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                " imported_at, lowest, others, ah_state, app_price, sell_within, price_mode,"
+                " commodity) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
         new = conn.total_changes - before
     buys = []
     for e in _list(db.get("buyLog")):

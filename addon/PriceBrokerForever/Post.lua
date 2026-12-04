@@ -29,14 +29,50 @@ function Post.Deposit(item, location, durationIndex, quantity, isCommodity)
     return ok and deposit or nil
 end
 
-local function Log(item, quantity, unitPrice, durationIndex, suggested, status, deposit)
+-- What the auction house showed when the item was posted, for the app's
+-- "Selling results" (extra margin over the cheapest auction):
+--   lowest    the cheapest unit price of the other sellers (nil: none listed
+--             or the search had not answered yet),
+--   ahState   "done" (the search had answered: lowest is reliable),
+--             "searching" (it had not) or "none" (no search of this item),
+--   others    units the other sellers had on sale,
+--   appPrice  the app's recommended price for "Sell within", and the price
+--             mode and "Sell within" hours used.
+function Post.Market(item)
+    local s = ns.Search.current
+    local info = { ahState = "none" }
+    if s and s.item and s.item.key == item.key then
+        info.ahState = s.state == "done" and "done" or "searching"
+        if s.state == "done" then
+            info.lowest = ns.Data.LowestCompetitor(s.auctions)
+            local units = 0
+            for _, a in ipairs(s.auctions or {}) do
+                if not a.mine then
+                    units = units + (a.quantity or 0)
+                end
+            end
+            info.others = units
+        end
+    end
+    local hours = ns.settings.sellWithin or 8
+    info.appPrice = ns.Data.AppPrice(item.entry, hours)
+    info.sellWithin = hours
+    info.priceMode = ns.settings.priceMode
+    return info
+end
+
+local function Log(p, status)
+    local item, m = p.item, p.market or {}
     local log = ns.db.postLog
     log[#log + 1] = {
         at = time(), itemID = item.itemID, suffix = item.suffix ~= "" and item.suffix or nil,
-        name = item.name, quantity = quantity, unitPrice = unitPrice,
-        duration = durationIndex, suggested = suggested, deposit = deposit,
+        name = item.name, quantity = p.quantity, unitPrice = p.unitPrice,
+        duration = p.duration, suggested = p.suggested, deposit = p.deposit,
         market = (ns.Data:CurrentMarket()), realm = GetRealmName and GetRealmName() or nil,
         character = UnitName and UnitName("player") or nil, status = status,
+        commodity = p.isCommodity or nil,
+        lowest = m.lowest, ahState = m.ahState, others = m.others,
+        appPrice = m.appPrice, sellWithin = m.sellWithin, priceMode = m.priceMode,
     }
     while #log > ns.MAX_LOG do
         table.remove(log, 1)
@@ -56,7 +92,7 @@ local function Confirm(p)
     else
         C_AuctionHouse.ConfirmPostItem(p.location, p.duration, p.quantity, nil, p.unitPrice)
     end
-    Log(p.item, p.quantity, p.unitPrice, p.duration, p.suggested, "posted", p.deposit)
+    Log(p, "posted")
 end
 
 -- Posts `quantity` of `item` at `unitPrice` copper each. Returns true when
@@ -88,6 +124,8 @@ function Post:Post(item, quantity, unitPrice, durationIndex, suggested)
     -- The deposit of the whole stack, read before posting (lost when it does
     -- not sell; the app uses it for the gold per hour of re-posting).
     p.deposit = Post.Deposit(item, location, durationIndex, quantity, p.isCommodity)
+    -- The cheapest other auction now (read before posting: ours joins the list).
+    p.market = Post.Market(item)
     local needsConfirmation = Send(p)
     if ns.settings.rememberPrices then
         ns.db.lastPrices[item.key] = { price = unitPrice, at = time() }
@@ -99,7 +137,7 @@ function Post:Post(item, quantity, unitPrice, durationIndex, suggested)
         self.pending = p
         return true, "Confirm the post in the game's dialog."
     end
-    Log(item, quantity, unitPrice, durationIndex, suggested, "posted", p.deposit)
+    Log(p, "posted")
     return true, string.format("Posted %d x %s at %s each.", quantity, item.name or "?", ns.MoneyText(unitPrice))
 end
 

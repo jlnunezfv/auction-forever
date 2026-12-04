@@ -473,6 +473,26 @@ class FlowTest(BrokerTestCase):
         self.assertEqual((log.itemID, log.quantity, log.unitPrice, log.market, log.status),
                          (2589, 10, 1000, "pve_horde", "posted"))
         self.assertEqual(log.deposit, 15 * 10 * 2)   # the mock deposit of 10 units, 8 h
+        # no search answer yet: the cheapest other auction is not known
+        self.assertEqual(log.ahState, "searching")
+        self.assertIsNone(log.lowest)
+        self.assertEqual((log.appPrice, log.sellWithin, log.priceMode), (1000, 8, "smart"))
+        self.assertTrue(log.commodity)
+
+    def test_post_records_the_cheapest_other_auction(self):
+        self.ui.tab.Click(self.ui.tab)
+        self.select("Linen Cloth")
+        self.lua.execute("""Mock.results[2589] = {
+            { unitPrice = 950, quantity = 40, owners = {"Bob"}, numOwnerItems = 0, containsOwnerItem = false, timeLeftSeconds = 3600 },
+            { unitPrice = 900, quantity = 10, owners = {"Me"}, numOwnerItems = 10, containsOwnerItem = true },
+            { unitPrice = 1200, quantity = 5, owners = {"Ann"}, numOwnerItems = 0, containsOwnerItem = false } }
+            Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)""")
+        self.ui.SetPrice(self.ui, 1100, None, True)
+        self.ui.d.qty.SetText(self.ui.d.qty, "5")
+        self.ui.d.postButton.Click(self.ui.d.postButton)
+        log = self.lua.globals().PriceBrokerForeverDB.postLog[1]
+        self.assertEqual((log.unitPrice, log.lowest, log.others, log.ahState), (1100, 950, 45, "done"))
+        self.assertEqual(log.suggested, 949)
 
     def test_post_item_with_confirmation_dialog(self):
         self.mock.needsConfirmation = True
@@ -555,7 +575,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.7.1")
+        self.assertEqual(meta["Version"], "1.8.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
