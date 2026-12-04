@@ -240,6 +240,12 @@ of a flip are its best ones, so this does not overstate the profit.</li>
 (0/1 knapsack solved by dynamic programming, the budget cut into 2,000 steps and costs
 rounded up so the budget is never exceeded). Gold left is filled with the remaining flips by
 value per gold: whole flips first, then a part of the best one that did not fit.</li>
+<li><b>Few flips</b>: many small flips are a lot of buying and posting. Of the selections
+that keep at least 100 % - {v("budget_few_items")} of that best total value, the one with the
+fewest flips is taken (0 % = off). Every flip taken pays a fixed penalty P in the knapsack
+(value - P), so one big flip beats several small ones that add up to a little more; P is
+raised by bisection (10 steps) while the selection still keeps the value needed. Flips worth
+less than P are left out, also when filling the gold left.</li>
 </ol>
 <p><b>My flips</b> (Opportunities, My flips): the flips you really tried and how they ended.
 A flip is a real purchase (Broker Buy tab, typed by hand or recorded from Opportunities;

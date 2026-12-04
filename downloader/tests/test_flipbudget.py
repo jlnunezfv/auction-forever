@@ -20,7 +20,8 @@ def flip(item_id, cost_g, profit_g, prob=0.8, exit_h=6.0, units=10, ok=True, suf
 @pytest.fixture(autouse=True)
 def defaults(monkeypatch):
     for name, val in (("MIN_PROB", 0.5), ("PROB_WEIGHT", 1.0), ("ITEM_SHARE", 1.0),
-                      ("ALLOW_PARTIAL", True), ("ONLY_CLEAR", True)):
+                      ("ALLOW_PARTIAL", True), ("ONLY_CLEAR", True),
+                      ("FEW_ITEMS_LOSS", 0.0)):
         monkeypatch.setattr(fb, name, val)
 
 
@@ -109,3 +110,35 @@ def test_left_over_gold_is_filled(monkeypatch):
     assert sel.keys() == {(1, ""), (2, "")}
     part = next(p for p in sel.picks if p["item_id"] == 2)
     assert part["pick_partial"] and part["pick_units"] == 3 and sel.cost == 100 * G
+
+
+def test_fewer_flips_when_little_value_is_lost(monkeypatch):
+    monkeypatch.setattr(fb, "ALLOW_PARTIAL", False)
+    # five small flips are worth a little more than one big flip
+    rows = [flip(i, 20, 6.2) for i in range(1, 6)] + [flip(9, 100, 29)]
+    assert len(fb.select(rows, 100 * G).picks) == 5
+    monkeypatch.setattr(fb, "FEW_ITEMS_LOSS", 0.10)
+    sel = fb.select(rows, 100 * G)
+    assert sel.keys() == {(9, "")} and sel.cost == 100 * G
+    # not when it would cost more value than allowed
+    monkeypatch.setattr(fb, "FEW_ITEMS_LOSS", 0.02)
+    assert len(fb.select(rows, 100 * G).picks) == 5
+
+
+def test_fewer_flips_drops_the_crumbs_and_keeps_the_value(monkeypatch):
+    rows = [flip(1, 40, 20), flip(2, 35, 15), flip(3, 2, 0.5), flip(4, 3, 0.6),
+            flip(5, 1, 0.2), flip(6, 30, 2)]
+    full = fb.select(rows, 100 * G)
+    monkeypatch.setattr(fb, "FEW_ITEMS_LOSS", 0.10)
+    sel = fb.select(rows, 100 * G)
+    assert len(sel.picks) < len(full.picks) and {(1, ""), (2, "")} <= sel.keys()
+    assert sum(p["pick_value"] for p in sel.picks) >= \
+        0.9 * sum(p["pick_value"] for p in full.picks)
+    assert sel.cost <= 100 * G
+
+
+def test_fewer_flips_never_empties_a_selection_of_equal_flips(monkeypatch):
+    monkeypatch.setattr(fb, "FEW_ITEMS_LOSS", 0.10)
+    rows = [flip(i, 5, 2, units=1) for i in range(1, 21)]
+    sel = fb.select(rows, 1000 * G)
+    assert len(sel.picks) >= 18

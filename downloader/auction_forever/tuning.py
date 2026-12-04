@@ -364,6 +364,11 @@ PARAMS: tuple[Param, ...] = (
     Param("budget_prob_weight", "flip", "Budget picker: weight of the chance to sell", 1.0,
           "float", 0, 5, "Flips are ranked by net profit x chance ^ this. 0 = profit only,"
           " 1 = balanced, more = safer flips first.", ((FB, "PROB_WEIGHT", 1),)),
+    Param("budget_few_items", "flip", "Budget picker: fewer flips, giving up at most", 0.10,
+          "pct", 0, 0.9, "Buying and posting many small flips is work. The picker takes the"
+          " fewest flips that still keep the best possible total value minus at most this"
+          " share: a few big flips that use the budget instead of many small ones. 0 % = off"
+          " (the highest value, however many flips).", ((FB, "FEW_ITEMS_LOSS", 1),)),
     Param("budget_item_share", "flip", "Budget picker: at most per flip (share of budget)",
           1.0, "pct", 0.05, 1, "No single flip takes more than this share of the budget, to"
           " spread the risk over several items (100 % = no limit).",
