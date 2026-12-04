@@ -68,9 +68,10 @@ FIELDS = (
     ("expired", "my_expired"),    # your expired / cancelled / sold auctions (mailbox)
     ("cancelled", "my_cancelled"),
     ("sold", "my_sold"),
+    ("listed", "listed_units"),   # units listed at the last download
 )
 INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow", "l2", "l8", "l24",
-              "at", "then", "unsold", "expired", "cancelled", "sold"}
+              "at", "then", "unsold", "expired", "cancelled", "sold", "listed"}
 
 
 class ExportError(Exception):
@@ -209,12 +210,12 @@ def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
                                                 "suffix": sfx, "maxPrice": int(max_buy),
                                                 "units": units, "resell": resell,
                                                 "source": "flip"}
-        for market, item, sfx, max_price, units, resell in conn.execute(
-                "SELECT market, item_id, suffix, max_price, units, resell FROM my_shopping"
-                " WHERE region = ?", (region,)):
+        for market, item, sfx, max_price, units, resell, added in conn.execute(
+                "SELECT market, item_id, suffix, max_price, units, resell, added_at"
+                " FROM my_shopping WHERE region = ?", (region,)):
             out[(market, item, sfx)] = {"market": market, "itemID": item, "suffix": sfx,
                                         "maxPrice": int(max_price), "units": units,
-                                        "resell": resell, "source": "list"}
+                                        "resell": resell, "source": "list", "added": added}
     except sqlite3.Error:
         return []
     names = item_names(conn)
@@ -354,7 +355,8 @@ def to_lua(data: dict) -> str:
             f" maxPrice = {int(r['maxPrice'])}, units = {_lua_scalar(r.get('units'))},"
             f" resell = {_lua_scalar(r.get('resell'))}, name = {_lua_string(r.get('name') or '')},"
             f" source = {_lua_string(r.get('source') or 'list')}"
-            + (f", since = {int(r['since'])}" if r.get("since") else "") + " },")
+            + (f", since = {int(r['since'])}" if r.get("since") else "")
+            + (f", added = {int(r['added'])}" if r.get("added") else "") + " },")
     lines.append("  },")
     lines.append("  craftVendor = {")
     for r in data.get("craftVendor", []):

@@ -181,3 +181,21 @@ def test_push_line_and_failed_try_keeps_last_push(tmp_path):
     assert be.ago_text(30) == "just now"
     assert be.ago_text(2 * 3600 + 300) == "2 h 05 min ago"
     assert be.ago_text(3 * 86400) == "3 days ago"
+
+
+def test_buy_list_entries_carry_resale_and_when_added(tmp_path):
+    db = make_db(tmp_path)
+    c = db.conn
+    c.execute("UPDATE item_kpis SET listed_units = 340 WHERE scope = 'pve_horde' AND"
+              " item_id = 2589")
+    c.execute("INSERT INTO my_shopping (region, market, item_id, suffix, max_price, units,"
+              " resell, note, added_at) VALUES ('eu', 'pve_horde', 15000, 'of the Bear', 9000,"
+              " 1, 31494, '', 1767000000)")
+    c.commit()
+    data = be.collect(db.conn, "eu", now=1767225600)
+    assert "listed" in data["fields"]
+    entry = dict(zip(data["fields"], data["markets"]["pve_horde"]["items"][2589]))
+    assert entry["listed"] == 340 and entry["minNow"] == 950
+    (row,) = [s for s in data["shopping"] if s["itemID"] == 15000]
+    assert (row["source"], row["resell"], row["added"]) == ("list", 31494, 1767000000)
+    assert "added = 1767000000" in be.to_lua(data)

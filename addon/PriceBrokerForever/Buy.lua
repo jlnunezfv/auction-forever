@@ -26,6 +26,12 @@ ns.Buy = Buy
 
 Buy.DISPLAY_MODE = {}
 Buy.MAX_LOG = 500
+Buy.MAX_KEYS = 12    -- variants of an item searched after a search by name
+-- Sections of the list, in order, by the source of the entry.
+Buy.SECTIONS = { "Your buy list", "Craft materials", "Flips found by the app" }
+Buy.SECTION_ORDER = { list = 1, craft = 2, flip = 3 }
+Buy.SOURCE_TEXT = { list = "you added it to the buy list", craft = "craft material",
+                    flip = "flip found by the app" }
 Buy.current = nil    -- { entry, itemKey, state, isCommodity, auctions }
 Buy.pending = nil    -- { entry, quantity, unitPrice, total, state }
 
@@ -80,13 +86,89 @@ function Buy.List(market)
             out[#out + 1] = e
         end
     end
+    local order = Buy.SECTION_ORDER
     table.sort(out, function(a, b)
-        if (a.source == "list") ~= (b.source == "list") then
-            return a.source == "list"
+        local sa, sb = order[a.source] or 1, order[b.source] or 1
+        if sa ~= sb then
+            return sa < sb
         end
         return Buy.Name(a) < Buy.Name(b)
     end)
     return out
+end
+
+-- The rows of the list: the entries of Buy.List under a header per section
+-- ({ header = true, text, count }), so what you added yourself and what the
+-- app found are never mixed up.
+function Buy.Rows(market)
+    local rows, last = {}, nil
+    for _, e in ipairs(Buy.List(market)) do
+        local section = Buy.SECTION_ORDER[e.source] or 1
+        if section ~= last then
+            last = section
+            rows[#rows + 1] = { header = true, text = Buy.SECTIONS[section], count = 0 }
+        end
+        rows[#rows + 1] = e
+    end
+    local header
+    for _, r in ipairs(rows) do
+        if r.header then
+            header = r
+        else
+            header.count = header.count + 1
+        end
+    end
+    return rows
+end
+
+-- What the app knows about a buy list entry, as the lines of the info box:
+-- the market now (cheapest listing, units listed), the usual prices, how
+-- fast it sells, and the entry's own limits. `now` is the time (for the
+-- tests).
+function Buy.InfoText(e, now)
+    now = now or time()
+    local money = ns.MoneyString
+    local app = ns.Data:App()
+    local entry = ns.Data:Entry(e.itemID, e.suffix or "", e.market)
+    local lines = {}
+    local age = app and app.generatedAt and ns.FormatAge(now - app.generatedAt) or "?"
+    lines[#lines + 1] = string.format("|cffffd100What the app knows|r (%s, data %s old)",
+        ns.Data.MarketName(e.market), age)
+    local seen = entry and entry.minNow and entry.minNow > 0 and entry.minNow or nil
+    if not entry then
+        lines[#lines + 1] = "No price data for this item: it was not listed when the app last looked."
+    else
+        local function m(v)
+            return v and v > 0 and money(v) or "-"
+        end
+        lines[#lines + 1] = string.format("Cheapest listed: %s   ·   units listed: %s",
+            seen and money(seen) or "none", entry.listed and tostring(entry.listed) or "-")
+        lines[#lines + 1] = string.format("Usual sale price: %s   ·   floor: %s   ·   max: %s",
+            m(entry.p50), m(entry.floor), m(entry.max))
+        lines[#lines + 1] = string.format("Sells within 2 h: %s   ·   8 h: %s   ·   24 h: %s",
+            m(entry.p2), m(entry.p8), m(entry.p24))
+        lines[#lines + 1] = string.format("Sales per hour: %s   ·   confidence: %s",
+            entry.vel and string.format("%.2f", entry.vel) or "-", entry.grade or "-")
+    end
+    lines[#lines + 1] = " "
+    lines[#lines + 1] = "|cffffd100This entry|r (" .. (Buy.SOURCE_TEXT[e.source] or Buy.SOURCE_TEXT.list)
+        .. (e.added and (", added " .. ns.FormatAge(now - e.added) .. " ago") or "") .. ")"
+    local line = "Pay at most: " .. money(e.maxPrice)
+    if e.resell and e.resell > 0 then
+        local _, faction = ns.Data.SplitMarket(e.market)
+        local keep = faction == "neutral" and 0.85 or 0.95   -- after the auction house cut
+        local profit = math.floor(e.resell * keep - e.maxPrice)
+        line = line .. "   ·   target resale: " .. money(e.resell) .. string.format(
+            "   ·   profit per unit after the cut: %s%s (%+d %%)", profit < 0 and "-" or "",
+            money(math.abs(profit)), math.floor(profit / math.max(1, e.maxPrice) * 100 + 0.5))
+    end
+    lines[#lines + 1] = line
+    if e.source ~= "flip" and e.source ~= "craft" and app and (not seen or seen > e.maxPrice) then
+        lines[#lines + 1] = "|cffff8040The app did not see it at or under your limit at its last download"
+            .. " either: the cheap listing was sold or has expired. The entry stays until you remove"
+            .. " it in the app (Portfolio, Buy list).|r"
+    end
+    return table.concat(lines, "\n")
 end
 
 -- Units listed at or under `maxPrice` and their cost: (units, total copper).
@@ -130,15 +212,33 @@ local function BaseName(entry)
     return name
 end
 
--- Keeps the listings of the entry's variant ("of the Bear" items): the
--- listing's link names it. Listings without a link are kept.
-local function MatchesSuffix(entry, link)
+-- The name of the random suffix of an item key ("of the Bear"), when the
+-- app knows the suffix ID (app.suffixes), else nil.
+local function KeySuffix(k)
+    local app = ns.Data:App()
+    local id = k and k.itemSuffix
+    if not (app and type(app.suffixes) == "table" and id and id ~= 0) then
+        return nil
+    end
+    return app.suffixes[math.abs(id)]
+end
+
+-- Keeps the listings of the entry's variant ("of the Bear" items): the item
+-- key or the listing's link names it. Listings that name nothing are kept.
+local function MatchesSuffix(entry, link, key)
     local sfx = entry.suffix
-    if not sfx or sfx == "" or not link then
+    if not sfx or sfx == "" then
         return true
     end
-    local shown = link:match("%[(.-)%]")
-    return shown == nil or shown:find(sfx, 1, true) ~= nil
+    local named = KeySuffix(key)
+    if named == sfx then
+        return true
+    end
+    local shown = link and link:match("%[(.-)%]")
+    if shown then
+        return shown:find(sfx, 1, true) ~= nil
+    end
+    return named == nil
 end
 
 -- Sends the queued item searches the throttle lets through.
@@ -384,7 +484,9 @@ ns.RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED", function(_, itemKey)
     s.answered = true
     for i = 1, C_AuctionHouse.GetNumItemSearchResults(itemKey) do
         local r = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
-        if r and r.buyoutAmount and MatchesSuffix(s.entry, r.itemLink) then
+        if r and r.buyoutAmount and not MatchesSuffix(s.entry, r.itemLink, itemKey) then
+            s.others = (s.others or 0) + 1     -- another variant of the item
+        elseif r and r.buyoutAmount then
             local q = r.quantity or 1
             s.auctions[#s.auctions + 1] = {
                 unitPrice = math.floor(r.buyoutAmount / math.max(1, q)), quantity = q,
@@ -406,12 +508,29 @@ ns.RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", function()
     if not (s and s.step == "browse" and s.state ~= "done") then
         return
     end
-    local keys = {}
+    -- The variants of the item on sale. A random-suffix item has many ("of
+    -- the Bear", "of the Tiger"...): the ones the app names as the entry's
+    -- suffix go first, the ones it names as another suffix are left out.
+    local keys, unknown = {}, {}
+    local sfx = s.entry.suffix or ""
     for _, r in ipairs(C_AuctionHouse.GetBrowseResults and C_AuctionHouse.GetBrowseResults() or {}) do
         local k = r.itemKey
-        if k and k.itemID == s.entry.itemID and not s.searched[KeyId(k)] and #keys < 8 then
-            keys[#keys + 1] = k
+        if k and k.itemID == s.entry.itemID and not s.searched[KeyId(k)] then
+            local named = KeySuffix(k)
+            if sfx == "" or named == sfx then
+                keys[#keys + 1] = k
+            elseif named == nil then
+                unknown[#unknown + 1] = k
+            else
+                s.others = (s.others or 0) + 1
+            end
         end
+    end
+    for _, k in ipairs(unknown) do
+        keys[#keys + 1] = k
+    end
+    while #keys > Buy.MAX_KEYS do
+        table.remove(keys)
     end
     if #keys == 0 then
         Finish(s)              -- not listed in this auction house right now
@@ -548,13 +667,28 @@ function BuyUI:Build()
         row.price = w.Label(row, "", "GameFontHighlightSmall")
         row.price:SetPoint("RIGHT", row, "RIGHT", -2, 0)
         row.price:SetJustifyH("RIGHT")
-        row:SetScript("OnClick", function(self) Buy:Select(self.entry) end)
+        row.line = row:CreateTexture(nil, "ARTWORK")
+        row.line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 2, 1)
+        row.line:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -2, 1)
+        row.line:SetHeight(1)
+        row.line:SetColorTexture(1, 0.82, 0, 0.6)
+        row:SetScript("OnClick", function(self)
+            if not self.entry.header then
+                Buy:Select(self.entry)
+            end
+        end)
         return row
     end, function(row, e)
         row.entry = e
-        local tag = (e.source == "flip" and "|cff9d9d9d(flip)|r ")
-            or (e.source == "craft" and "|cff66bbff(craft)|r ") or ""
-        row.name:SetText(tag .. Buy.Name(e) ..
+        row.line:SetShown(e.header == true)
+        if e.header then
+            -- a section title with a line under it
+            row.name:SetText("|cffffd100" .. e.text .. "|r")
+            row.price:SetText("|cffffd100" .. e.count .. "|r")
+            row.selected:Hide()
+            return
+        end
+        row.name:SetText("  " .. Buy.Name(e) ..
             (e.suffix and e.suffix ~= "" and (" " .. e.suffix) or ""))
         row.price:SetText("<= " .. ns.MoneyString(e.maxPrice))
         row.selected:SetShown(Buy.current ~= nil and Buy.current.entry == e)
@@ -592,6 +726,14 @@ function BuyUI:Build()
     d.message = w.Label(right, "", "GameFontHighlight")
     d.message:SetPoint("TOPLEFT", d.confirm, "BOTTOMLEFT", 0, -12)
     d.message:SetWidth(420)
+    -- What the app knows about the item (Buy.InfoText).
+    d.info = w.Label(right, "", "GameFontHighlightSmall")
+    d.info:SetPoint("TOPLEFT", d.message, "BOTTOMLEFT", 0, -14)
+    d.info:SetWidth(440)
+    d.info:SetJustifyH("LEFT")
+    if d.info.SetSpacing then
+        d.info:SetSpacing(3)
+    end
     d.help = w.Label(right, "Buy asks the game for the real price (stackable goods) or picks the"
         .. " cheapest listing (gear and other items); Confirm buys only at or under the price limit."
         .. " The app records the purchase (Portfolio) after /reload or logout.", "GameFontDisableSmall")
@@ -662,9 +804,14 @@ function BuyUI:Refresh()
         return
     end
     local market = ns.Data:CurrentMarket()
-    local rows = Buy.List(market)
-    self.title:SetText(string.format("Buy list: %s (%d)", ns.Data.MarketName(market), #rows))
+    local rows = Buy.Rows(market)
+    local entries = 0
+    for _, r in ipairs(rows) do
+        entries = entries + (r.header and 0 or 1)
+    end
+    self.title:SetText(string.format("Buy list: %s (%d)", ns.Data.MarketName(market), entries))
     self.list:SetData(rows)
+    rows = Buy.List(market)
     self.empty:SetText(#rows == 0 and ("Nothing to buy in this auction house. Add items in the"
         .. " app (Opportunities, right-click) or wait for a clear flip, then /reload.") or "")
     local d, s, p = self.d, Buy.current, Buy.pending
@@ -676,9 +823,11 @@ function BuyUI:Refresh()
         d.market:SetText("")
         d.buy:Disable()
         d.message:SetText(Buy.lastMessage or "")
+        d.info:SetText("")
         return
     end
     local e = s.entry
+    d.info:SetText(Buy.InfoText(e))
     d.name:SetText(Buy.Name(e) ..
         (e.suffix and e.suffix ~= "" and (" " .. e.suffix) or ""))
     local resell = e.resell and ("  ·  resell at " .. ns.MoneyString(e.resell)) or ""
@@ -689,6 +838,8 @@ function BuyUI:Refresh()
             or ("Searching the auction house by name (" .. (s.browseName or "?") .. ")..."))
     elseif #s.auctions == 0 then
         d.market:SetText(s.noAnswer and "|cffff8040The auction house did not answer. Click Refresh to try again.|r"
+            or (s.others and e.suffix and e.suffix ~= "" and ("|cffff8040No \"" .. e.suffix
+                .. "\" listed right now (other variants of this item are): nothing to buy.|r"))
             or "|cffff8040Not listed in this auction house right now: nothing to buy.|r")
     else
         local units, cost = Buy.UnderLimit(s.auctions, e.maxPrice)

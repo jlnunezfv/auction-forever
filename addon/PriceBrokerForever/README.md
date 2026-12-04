@@ -101,12 +101,39 @@ Select such an item in the Price Broker tab: the line under its name shows
 ```
 +------------------------------+--------------------------------------------+
 | Buy list: PvE Horde (2)      | Linen Cloth                       Refresh  |
-|   Wool Cloth      <= 20s     | Pay at most 9s each · up to 30 · resell 12s|
-|   (flip) Linen Cloth <= 9s   | Listed at or under the limit: 22 units ... |
-|                              | Units [22]  [Buy]                          |
-|                              | [Confirm 22 for 1g 85s 90c]  [Cancel]      |
+| Your buy list             1  | Pay at most 9s each · up to 30 · resell 12s|
+| ---------------------------- | Listed at or under the limit: 22 units ... |
+|   Wool Cloth      <= 20s     | Units [22]  [Buy]                          |
+| Flips found by the app    1  | [Confirm 22 for 1g 85s 90c]  [Cancel]      |
+| ---------------------------- |                                            |
+|   Linen Cloth     <= 9s      | What the app knows (PvE Horde, 35 min old) |
+|                              | Cheapest listed: 8s 50c · units listed: 340|
+|                              | Usual sale price: 10s · floor: 8s · max 15s|
+|                              | Sells within 2 h: 12s · 8 h: 10s · 24 h: 9s|
+|                              | Sales per hour: 12.50 · confidence: A      |
+|                              | This entry (flip found by the app)         |
+|                              | Pay at most: 9s · target resale: 12s · ... |
 +------------------------------+--------------------------------------------+
 ```
+
+The list has a section per kind of entry, each under its title: **Your buy
+list** (what you added in the app; it stays until you remove it there),
+**Craft materials** and **Flips found by the app** (the clear flips of the
+last download; they change with every download).
+
+The box under the buttons shows **what the app knows** about the selected
+item: the cheapest listing and the units listed at its last download, the
+usual sale price, floor and maximum, the prices that sell within 2, 8 and
+24 hours, the sales per hour and the confidence, then the entry itself: the
+most to pay, the target resale price and the profit per unit after the cut.
+
+**"Not listed" on an item you added yourself** usually means the cheap
+listing you added it for was sold or has expired: your own entries are not
+removed when that happens. The info box says so ("The app did not see it at
+or under your limit at its last download either"); remove the entry in the
+app (Portfolio, Buy list) when you no longer want it. For gear with a random
+suffix the tab also says when other variants of the item are listed but not
+yours.
 
 How items get here: in the app, **Add to the buy list...** (Opportunities,
 Item, Lists) saves the item with its price limit; the app writes it into
@@ -118,8 +145,9 @@ it was added for.
 Click an item of the list: the auction house is searched and the units
 listed at or under the limit are counted. The search goes by item ID first;
 when that finds nothing (gear with a random suffix, like "of the Bandit",
-has other item keys) the item is looked up by name and every variant listed
-is searched, keeping the listings whose name has the entry's suffix. Each
+has other item keys) the item is looked up by name and its variants listed
+are searched (the entry's own suffix first, up to 12 variants), keeping the
+listings of the entry's suffix. Each
 step has a time limit, so the tab never stays on "Searching...": it says
 "Not listed in this auction house right now" or "The auction house did not
 answer" (click Refresh).
