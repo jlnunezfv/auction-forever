@@ -10,6 +10,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from auction_forever import fmt  # noqa: E402
@@ -571,6 +572,61 @@ def test_budget_picker_selects_highlights_and_adds_to_buy_list(window):
     settle(window)
     assert any(r["item_id"] == 2589 and r["units"] == 10 and r["note"] == "budget picker"
                for r in window.shared.data.shopping())
+
+
+def test_buy_list_remove_selected_not_for_sale_and_clear(window):
+    shared = window.shared
+    region, market = shared.data.region, shared.ctx.market
+    listed = shared.data._query(
+        "SELECT item_id, min_price_now FROM item_kpis WHERE region = ? AND scope = ? AND"
+        " suffix = '' AND min_price_now > 0 LIMIT 1", (region, market))[0]
+    low = listed["min_price_now"]
+    shared.store.add_shopping(region, market, listed["item_id"], "", low * 2, 5, low * 3)
+    for item in (900001, 900002, 900003, 900004):
+        shared.store.add_shopping(region, market, item, "", 100, 1, 200)
+    window.go("portfolio")
+    settle(window)
+    page = window.pages["portfolio"]
+    table, b = page.shopping, page.shop_buttons
+    by_item = {r["item_id"]: r for r in table.rows()}
+    assert by_item[listed["item_id"]]["for_sale"] == "yes"
+    assert by_item[900001]["for_sale"] == "no" and by_item[900001]["for_sale_text"] == "Not listed"
+    assert not b["selected"].isEnabled() and "(4)" in b["unlisted"].text()
+    # tick two entries with the check boxes and remove them
+    rows = table.rows()
+    for i, r in enumerate(rows):
+        if r["item_id"] in (900001, 900002):
+            assert table.model.setData(table.model.index(i, 0), Qt.Checked, Qt.CheckStateRole)
+    assert "(2)" in b["selected"].text() and b["selected"].isEnabled()
+    b["selected"].click()
+    settle(window)
+    assert {r["item_id"] for r in table.rows()} == {listed["item_id"], 900003, 900004}
+    assert "2 removed" in page.shop_info.text()
+    # select all / none
+    b["all"].click()
+    assert len(table.checked()) == 3
+    b["none"].click()
+    assert not table.checked()
+    # not for sale: asks first
+    answers = []
+    page._confirm = lambda title, text: answers.append((title, text)) or False
+    b["unlisted"].click()
+    settle(window)
+    assert len(table.rows()) == 3 and "2 entries" in answers[-1][1]
+    page._confirm = lambda title, text: answers.append((title, text)) or True
+    b["unlisted"].click()
+    settle(window)
+    assert [r["item_id"] for r in table.rows()] == [listed["item_id"]]
+    # clear: asks first
+    page._confirm = lambda title, text: False
+    b["clear"].click()
+    settle(window)
+    assert len(table.rows()) == 1
+    page._confirm = lambda title, text: answers.append((title, text)) or True
+    b["clear"].click()
+    settle(window)
+    assert not table.rows() and answers[-1][0] == "Clear buy list"
+    assert not b["clear"].isEnabled() and not shared.data.shopping()
 
 
 def test_market_overview_and_empty_states(window):

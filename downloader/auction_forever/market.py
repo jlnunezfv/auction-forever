@@ -411,11 +411,22 @@ class MarketData(DashboardData):
         return ownresults.status_text(rows[0]["value"] if rows else None)
 
     def shopping(self) -> list[dict]:
-        return self._query(
+        """The buy list with what is on sale now (last download): lowest price
+        and units listed in the entry's auction house, and for_sale = "yes"
+        (listed at or under the most to pay), "above" (listed, but dearer) or
+        "no" (not listed)."""
+        rows = self._query(
             "SELECT s.market, s.item_id, s.suffix, i.name AS name, w.name AS wowhead_name,"
-            " s.max_price, s.units, s.resell, s.note, s.added_at FROM my_shopping s"
-            " LEFT JOIN items i ON i.item_id = s.item_id WHERE s.region = ?"
+            " s.max_price, s.units, s.resell, s.note, s.added_at,"
+            " k.min_price_now, k.listed_units FROM my_shopping s"
+            " LEFT JOIN items i ON i.item_id = s.item_id"
+            " LEFT JOIN item_kpis k ON k.region = s.region AND k.scope = s.market"
+            " AND k.item_id = s.item_id AND k.suffix = s.suffix WHERE s.region = ?"
             " ORDER BY s.added_at DESC", (self.region,), names=True)
+        for r in rows:
+            low = r.get("min_price_now")
+            r["for_sale"] = "no" if not low else ("yes" if low <= r["max_price"] else "above")
+        return rows
 
     def buys(self, limit: int = 500) -> list[dict]:
         return self._query(
