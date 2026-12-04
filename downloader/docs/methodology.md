@@ -11,9 +11,19 @@ counted as sold when it vanished before its time left could run out, and as canc
 its seller posted the same item again or it vanished while a listing at least 5 % cheaper
 stayed (a reset, not a sale).
 
-The analyses work per **market**: every auction house of one server type and faction
-together (for example PvE Horde). Thin houses borrow strength from their market with a
-shrinkage weight (12.1):
+The analyses work per **market**: the auction houses of one server type and faction
+(for example PvE Horde). **Your auction house**: the API lists several houses per faction
+(other servers you never see in the game) and every ruleset lists all of them, so it cannot
+say which is yours. Each in-game scan is matched with every house of its faction and the
+house with the most matching auctions is the scan's house; the house most of your latest
+10 matched in-game scans point to is **yours** (or the one chosen in
+Settings > Your auction houses). Then only your house is in your market (order book, prices,
+sales per hour, sell advice) and the other houses of the faction become the market
+**Other**. With "Keep only my house" on (Settings > Your auction houses), the other
+houses of the faction are no longer downloaded and what was stored of them is deleted at the
+next start of the app, after a checked backup. A faction with no in-game scan yet keeps all
+its houses together (they are needed to find yours). Thin houses
+borrow strength from their market with a shrinkage weight (12.1):
 
 ```
 x = (n x_house + K x_market) / (n + K)

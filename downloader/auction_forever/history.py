@@ -19,6 +19,7 @@ Views (v_*) roll this up per day, week and month. Open the file with
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import sqlite3
 from contextlib import contextmanager, nullcontext
@@ -26,7 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import background, compact, dbfiles, markets, migrations
+from . import background, compact, dbfiles, homehouse, markets, migrations
 from .dbtx import (OWN_RESULTS_KEY, STATS_PENDING_KEY, begin_write,  # noqa: F401 (re-exported)
                    consume_stats_pending, mark_own_results, mark_stats_pending,
                    addon_tx, own_results_new, stats_pending, stats_tx, write_tx)
@@ -549,7 +550,16 @@ class HistoryDB:
         current, details = prepared.current, prepared.details
         with self._tx():
             c = self.conn
-            server_type = markets.server_type_of(getattr(house, "rulesets", None))
+            natural = markets.server_type_of(getattr(house, "rulesets", None))
+            types = homehouse.natural_types(c, region)
+            if types.get(house.id) != natural:
+                types[house.id] = natural
+                c.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                          (homehouse.natural_key(region),
+                           json.dumps({str(k): v for k, v in sorted(types.items())})))
+            # Only your own house of the faction keeps its server type (homehouse.py).
+            server_type = homehouse.server_type(house.id, house.faction, natural,
+                                                homehouse.stored_home(c, region))
             before = c.execute("SELECT server_type FROM houses WHERE region=? AND house_id=?",
                                (region, house.id)).fetchone()
             if before and before[0] and before[0] != server_type:

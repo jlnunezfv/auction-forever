@@ -13,7 +13,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from .. import addonjob, background, backup, compact, dbfiles, fmt, freshness, statsjob
+from .. import (addonjob, background, backup, compact, dbfiles, fmt, freshness,
+                homehouse, statsjob)
 from .. import settings as settings_paths
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
@@ -117,6 +118,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     def apply_config(new_cfg) -> None:
         folder_changed = (new_cfg.wow_addons_path, new_cfg.wow_savedvariables_path) != \
             (state["cfg"].wow_addons_path, state["cfg"].wow_savedvariables_path)
+        home_changed = getattr(new_cfg, "home_houses", None) != \
+            getattr(state["cfg"], "home_houses", None)
         state["cfg"] = new_cfg
         state["problems"] = []
         tuning.apply(new_cfg.analysis)
@@ -127,6 +130,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         scheduler.start()
         if folder_changed:
             check_ingame()
+        if home_changed and "stats" in runners:
+            runners["stats"].request()  # your auction house changed: markets again
 
     def reload_settings():
         new_cfg, new_problems = load_valid_config(cfg_file)
@@ -365,6 +370,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             shared.mark_dirty("crafting")
         if getattr(result, "own_results", 0) and statsjob.RECALIBRATE_ON_OWN_RESULTS:
             runners["stats"].request()  # recalibrate with the new results of your auctions
+        elif result.check.new_scans:
+            runners["stats"].request()  # a new scan may show your auction house (homehouse.py)
         check = result.check
         watch["problem"] = check.problem
         watch["files"] = bool(check.files) or bool(shared.data.ingame_status()["last_copy_at"])
@@ -677,6 +684,24 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 text = backup.split_database(db_path, backup_dir(), report)
                 log.info(text)
                 shared.post(lambda: status(text))
+            # Only your own auction house is kept (homehouse.py): the data of the
+            # other houses of your factions is deleted, after a checked backup.
+            if getattr(state["cfg"], "only_my_house", False):
+                try:
+                    text = homehouse.keep_only_yours(db_path, state["cfg"].region,
+                                                     state["cfg"].home_houses, backup_dir(),
+                                                     report)
+                except (sqlite3.Error, OSError) as exc:
+                    log.exception("Deleting the other auction houses failed")
+                    text = f"The other auction houses were not deleted ({exc})."
+                if text:
+                    log.info(text)
+                    shared.post(lambda t=text: status(t))
+                    if compact.vacuum_pending(db_path):
+                        text = compact.give_space_back(db_path, report)
+                        if text:
+                            log.info(text)
+                            shared.post(lambda t=text: status(t))
             db = HistoryDB(db_path)
             try:
                 report("checking the stored totals")

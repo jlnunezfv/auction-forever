@@ -222,6 +222,24 @@ class SettingsPage(Page):
                 form.addRow(box)
         left.addWidget(what)
 
+        mine = QGroupBox("Your auction houses")
+        form = QFormLayout(mine)
+        form.addRow(label("The API lists several auction houses per faction (other servers);"
+                          " only one is the one you see in the game. Only that one is"
+                          " analysed as your market (PvE Horde, ...); the others are shown"
+                          " as Other. Automatic = the house your in-game scans match.",
+                          wrap=True))
+        self.fields["only_my_house"] = QCheckBox(
+            "Keep only my house (the others are not downloaded; their stored data is deleted"
+            " at the next start, after a backup)")
+        form.addRow(self.fields["only_my_house"])
+        self.home_houses: dict[str, QComboBox] = {}
+        for faction in FACTIONS:
+            box = QComboBox()
+            self.home_houses[faction] = box
+            form.addRow(NESTED_HELP["factions"][faction].replace(" auction houses", ""), box)
+        left.addWidget(mine)
+
         wh = QGroupBox("Wowhead")
         form = QFormLayout(wh)
         self.fields["wowhead_seconds"] = QDoubleSpinBox(minimum=WOWHEAD_MIN_SECONDS,
@@ -876,6 +894,7 @@ class SettingsPage(Page):
         f["wow_addons_path"].setText(cfg.wow_addons_path)
         f["wow_savedvariables_path"].setText(cfg.wow_savedvariables_path)
         f["broker_enabled"].setChecked(bool(cfg.broker_enabled))
+        f["only_my_house"].setChecked(bool(getattr(cfg, "only_my_house", True)))
         f["broker_data_path"].setText(cfg.broker_data_path)
         self._show_installed()
         self._show_broker()
@@ -885,6 +904,7 @@ class SettingsPage(Page):
         self.theme.setCurrentIndex(max(0, self.theme.findData(self.prefs["theme"])))
         self.names.setCurrentIndex(max(0, self.names.findData(self.prefs["names"])))
         self._fill_home_market()
+        self._fill_home_houses(cfg)
         for tab in self.analysis_tabs:
             tab.set_values(cfg.analysis)
         problems = self.shared.actions.get("problems", lambda: [])()
@@ -897,6 +917,29 @@ class SettingsPage(Page):
             self.home_market.addItem(f"{m['name']} auction house", m["market"])
         self.home_market.setCurrentIndex(max(0, self.home_market.findData(
             self.prefs["home_market"])))
+
+    def _fill_home_houses(self, cfg) -> None:
+        """Automatic (with the house found) or one house of the faction."""
+        houses = self.data.houses()
+        found = self.data.home_houses()
+        chosen = getattr(cfg, "home_houses", None) or {}
+        for faction, box in self.home_houses.items():
+            box.clear()
+            auto = found.get(faction)
+            box.addItem(f"Automatic (house {auto}, from your in-game scans)" if auto
+                        else "Automatic (no in-game scan yet: every house)", 0)
+            for h in houses:
+                if h["faction"] == faction:
+                    box.addItem(f"House {h['house_id']}", int(h["house_id"]))
+            try:
+                wanted = int(chosen.get(faction) or 0)
+            except (TypeError, ValueError):
+                wanted = 0
+            index = box.findData(wanted)
+            if index < 0 and wanted:
+                box.addItem(f"House {wanted} (not downloaded)", wanted)
+                index = box.count() - 1
+            box.setCurrentIndex(max(0, index))
 
     def _home_market_picked(self, _index=None) -> None:
         market = self.home_market.currentData() or ""
@@ -930,6 +973,8 @@ class SettingsPage(Page):
             else wowhead_seconds,
             rulesets={k: self.checks[("rulesets", k)].isChecked() for k in RULESET_TYPES},
             factions={k: self.checks[("factions", k)].isChecked() for k in FACTIONS},
+            only_my_house=f["only_my_house"].isChecked(),
+            home_houses={k: int(self.home_houses[k].currentData() or 0) for k in FACTIONS},
             analysis=self.analysis_values())
 
     def analysis_values(self) -> dict:

@@ -228,6 +228,12 @@ class Downloader:
                     if rs_type not in house.rulesets:
                         house.rulesets.append(rs_type)
         self.catalog = catalog
+        if getattr(self.cfg, "only_my_house", False) and self.history is not None:
+            # Your house of a faction is known: the others are other servers.
+            from . import homehouse
+            home = homehouse.stored_home(self.history.conn, self.cfg.region)
+            houses = {i: h for i, h in houses.items()
+                      if not homehouse.is_skipped(i, h.faction, home)}
         return sorted(houses.values(), key=lambda h: h.id)
 
     def _not_open_yet(self, house: House, error: Exception) -> bool:
