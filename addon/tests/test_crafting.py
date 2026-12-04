@@ -80,7 +80,7 @@ class CraftingTest(BrokerTestCase):
         text = (Path(__file__).resolve().parents[1] / "PriceBrokerForever"
                 / "PriceBrokerForever.toc").read_text()
         self.assertIn("Crafting.lua", text)
-        self.assertIn("## Version: 1.7.0", text)
+        self.assertIn("## Version: 1.7.1", text)
 
     def test_load_message_reports_crafting(self):
         printed = list(self.mock.printed.values())
@@ -126,6 +126,37 @@ class CraftingTest(BrokerTestCase):
         self.open_profession()
         self.assertIsNotNone(self.db().recipes[2963])  # recipes are kept
         self.assertIsNone(self.db().known["Tester-Testrealm"])  # but not as learned
+
+    def test_profession_read_once_per_session(self):
+        scans = lambda: sum("recipes recorded for the app" in p  # noqa: E731
+                            for p in self.mock.printed.values())
+        self.open_profession()
+        self.assertEqual(scans(), 1)
+        self.assertTrue(self.ns.Crafting.ScannedThisSession("Tailoring"))
+        seen = self.db().recipes[2963].seenAt
+        self.lua.execute("Mock.now = Mock.now + 600")
+        self.lua.execute('Mock.FireEvent("TRADE_SKILL_CLOSE")')
+        self.open_profession()  # same profession, same character, same session
+        self.assertEqual(scans(), 1)
+        self.assertEqual(self.db().recipes[2963].seenAt, seen)
+        # another character of the account reads it once more
+        self.lua.execute('Mock.realm = "Otherrealm"')
+        self.assertFalse(self.ns.Crafting.ScannedThisSession("Tailoring"))
+        self.open_profession()
+        self.assertEqual(scans(), 2)
+        self.open_profession()
+        self.assertEqual(scans(), 2)
+        # /pbf crafting reads the open profession again on demand
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("crafting")')
+        self.assertEqual(scans(), 3)
+
+    def test_linked_profession_does_not_use_up_your_own_scan(self):
+        self.lua.execute("Mock.linked = true")
+        self.open_profession()
+        self.assertIsNone(self.db().known["Tester-Testrealm"])
+        self.lua.execute("Mock.linked = false")
+        self.open_profession()
+        self.assertIsNotNone(self.db().known["Tester-Testrealm"])
 
     def test_vendor_prices(self):
         self.lua.execute('Mock.FireEvent("MERCHANT_SHOW"); Mock.RunTimers()')
