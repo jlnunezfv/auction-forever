@@ -65,25 +65,19 @@ _ESCAPES = {
 }
 
 
+_ESCAPE_RE = re.compile(r"\\(\d{1,3}|.)", re.DOTALL)
+
+
+def _escape(match: re.Match) -> str:
+    code = match.group(1)
+    return chr(int(code)) if code.isdigit() else _ESCAPES.get(code, code)
+
+
 def _unescape(body: str) -> str:
-    out = []
-    i = 0
-    while i < len(body):
-        ch = body[i]
-        if ch != "\\":
-            out.append(ch)
-            i += 1
-            continue
-        nxt = body[i + 1]
-        if nxt.isdigit():
-            digits = re.match(r"\d{1,3}", body[i + 1:]).group(0)
-            out.append(chr(int(digits)))
-            i += 1 + len(digits)
-        else:
-            out.append(_ESCAPES.get(nxt, nxt))
-            i += 2
+    # One regular expression pass, and none for the many strings without a
+    # backslash (character by character took about half of reading a file).
+    text = _ESCAPE_RE.sub(_escape, body) if "\\" in body else body
     # WoW strings are UTF-8 bytes; \ddd escapes produce single bytes.
-    text = "".join(out)
     try:
         return text.encode("latin-1").decode("utf-8")
     except (UnicodeEncodeError, UnicodeDecodeError):

@@ -458,7 +458,9 @@ same as summing each window (up to the last decimals of floating point). The tim
 by hour, so the first hour a window covers the stack is found without summing its hours
 again, and it is worked out once per horizon, units ahead and price step. The hourly lowest
 prices of the fair value (flipping) are read for the whole market in one pass, in the order
-they are stored, instead of item by item.
+they are stored, instead of item by item. Reading an addon file turns the escapes of its
+strings (\ddd, \n...) back into text with one pass per string, and none for strings
+without escapes.
 
 **Profiling** (Log page, "Activate profiling"; off when the app starts): every task run
 while it is on (download, statistics, addon import, backup, My auctions, the reads of a
