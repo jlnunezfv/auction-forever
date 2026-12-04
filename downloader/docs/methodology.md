@@ -245,7 +245,10 @@ the selected item shows what the app knows: cheapest listing and units listed at
 download, usual sale price (P50), floor, maximum, the 2 / 8 / 24 h prices, sales per hour,
 confidence, the most to pay, the target resale price and the profit per unit after the cut
 (resale x (1 - cut) - most to pay). An entry you added yourself stays on the list until you
-remove it, also after its cheap listing is gone: the addon then says "not listed".
+remove it, also after its cheap listing is gone: the addon then says "not listed". Portfolio,
+Buy list shows for every entry whether it is for sale now (at the last download: listed at or
+under the most to pay, listed only above it, or not listed) and removes entries one by one,
+the ticked ones, the ones not listed, or all of them.
 
 **Selling a flip in the game** (Price Broker tab, Price Broker Forever 1.6.0 or newer): every buy
 list entry carries the resale price of its flip (Resell at: the price that sells the lot

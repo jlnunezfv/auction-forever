@@ -27,7 +27,8 @@ NUMERIC = {"id", "int", "money", "pct", "signed", "trend", "rate", "days", "hour
 class Col:
     key: str
     title: str
-    kind: str = "text"      # text, time, dur, mb, num, dot or a fmt.kpi_text kind
+    kind: str = "text"      # text, time, dur, mb, num, dot, check or a fmt.kpi_text kind
+                            # check: a tick box that sets the row's value (True / False)
                             # dot: a green (true) or red (false) circle; its tooltip
                             # is the row's "<key>_tip"
     tip: str = ""
@@ -59,6 +60,8 @@ def cell_text(col: Col, row: dict) -> str:
         return "" if value is None else str(value)
     if kind == "dot":
         return "" if value is None else "\u25cf"
+    if kind == "check":
+        return ""
     return fmt.kpi_text(kind, value, row.get("velocity_per_hour"))
 
 
@@ -70,6 +73,7 @@ def _sort_key(value):
 
 
 class TableModel(QAbstractTableModel):
+    checked_changed = Signal()   # a "check" cell was ticked or unticked
     """The rows of a table. Sorting is done here, on the raw values, in one
     Python sort (a sort proxy asks for every pair of cells and is many times
     slower). The text of a cell and the colours of a row are worked out once
@@ -114,6 +118,10 @@ class TableModel(QAbstractTableModel):
         if role == Qt.DisplayRole:
             return self._texts(r)[c]
         col = self.cols[c]
+        if role == Qt.CheckStateRole:
+            if col.kind != "check":
+                return None
+            return Qt.Checked if self.rows[r].get(col.key) else Qt.Unchecked
         if role == Qt.TextAlignmentRole:
             if col.kind == "dot":
                 return int(Qt.AlignCenter)
@@ -133,6 +141,34 @@ class TableModel(QAbstractTableModel):
             text = self._texts(r)[c]
             return text if len(text) > 25 else None
         return None
+
+    def flags(self, index):
+        flags = super().flags(index)
+        if index.isValid() and self.cols[index.column()].kind == "check":
+            flags |= Qt.ItemIsUserCheckable
+        return flags
+
+    def setData(self, index, value, role=Qt.EditRole):
+        """Tick or untick a "check" cell."""
+        if not index.isValid() or role != Qt.CheckStateRole or \
+                self.cols[index.column()].kind != "check":
+            return False
+        on = value in (Qt.Checked, Qt.CheckState.Checked.value, True)
+        self.rows[index.row()][self.cols[index.column()].key] = on
+        self.dataChanged.emit(index, index, [Qt.CheckStateRole])
+        self.checked_changed.emit()
+        return True
+
+    def set_all(self, key: str, on: bool) -> None:
+        """Tick or untick every row of a "check" column."""
+        if not self.rows:
+            return
+        c = next(i for i, col in enumerate(self.cols) if col.key == key)
+        for row in self.rows:
+            row[key] = on
+        self.dataChanged.emit(self.index(0, c), self.index(len(self.rows) - 1, c),
+                              [Qt.CheckStateRole])
+        self.checked_changed.emit()
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation != Qt.Horizontal or section >= len(self.cols):
@@ -366,6 +402,13 @@ class DataTable(QWidget):
     def rows(self) -> list[dict]:
         """The rows in the order shown."""
         return list(self.model.rows)
+
+    def checked(self, key: str = "checked") -> list[dict]:
+        """The rows ticked in a "check" column."""
+        return [r for r in self.model.rows if r.get(key)]
+
+    def set_all_checked(self, on: bool, key: str = "checked") -> None:
+        self.model.set_all(key, on)
 
     def current(self) -> dict | None:
         index = self.view.currentIndex()

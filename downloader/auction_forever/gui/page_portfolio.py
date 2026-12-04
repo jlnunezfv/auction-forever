@@ -4,11 +4,16 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-                               QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+                               QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout,
+                               QWidget)
 
 from .. import fmt
 from .page import Page
+from .theme import colors
 from .widgets import Card, Col, DataTable, MoneyEdit, card_row, label
+
+FOR_SALE_TEXT = {"yes": "Yes, at or under your limit", "above": "Only above your limit",
+                 "no": "Not listed"}
 
 
 def named(rows: list[dict]) -> list[dict]:
@@ -145,12 +150,21 @@ class PortfolioPage(Page):
             Col("result", "Result", "money", width=120),
         ], self.prefs, row_menu=lambda _r: [("Delete", lambda r: self._delete_buy(r))])
         self.shopping = DataTable("pf_shopping", [
+            Col("checked", "", "check", "Tick the entries to remove with Remove selected",
+                34),
             Col("name", "Item", width=210), Col("market", "Auction house"),
             Col("max_price", "Most to pay", "money", width=120),
             Col("units", "Units", "num"), Col("resell", "Resell at", "money", width=120),
+            Col("for_sale_text", "For sale now", tip="At the last download: listed at or"
+                " under your limit, only dearer, or not listed at all", width=190),
+            Col("min_price_now", "Lowest now", "money", "Lowest price listed at the last"
+                " download", 120),
+            Col("listed_units", "Listed", "num", "Units listed at the last download"),
             Col("added_at", "Added", "time"),
         ], self.prefs, row_menu=lambda _r: [("Remove from the buy list",
                                              lambda r: self._remove_shopping(r))])
+        self.shopping.set_style(self._shopping_style)
+        self.shopping.model.checked_changed.connect(self._shopping_buttons)
         self.buys = DataTable("pf_buys", [
             Col("name", "Item", width=210), Col("bought_at", "When", "time"),
             Col("quantity", "Units", "num"), Col("unit_price", "Price", "money", width=115),
@@ -174,8 +188,34 @@ class PortfolioPage(Page):
         lay = QVBoxLayout(shop)
         lay.setContentsMargins(0, 6, 0, 0)
         lay.addWidget(label("Sent to the Buy tab of Price Broker Forever with the next export."
-                            " Add items from Opportunities (right-click a row).", muted=True,
-                            wrap=True))
+                            " Add items from Opportunities (right-click a row). An entry stays"
+                            " here until you remove it, also when its cheap listing is gone:"
+                            " tick entries and click Remove selected, or remove the ones not"
+                            " for sale. The game shows the change after the next export and"
+                            " /reload.", muted=True, wrap=True))
+        bar = QHBoxLayout()
+        self.shop_buttons = {}
+        for key, text, tip, fn in (
+                ("all", "Select all", "Tick every entry", lambda: self._check_all(True)),
+                ("none", "Select none", "Untick every entry", lambda: self._check_all(False)),
+                ("selected", "Remove selected", "Remove the ticked entries",
+                 self._remove_checked),
+                ("unlisted", "Remove not for sale", "Remove the entries that were not listed"
+                 " at all in their auction house at the last download",
+                 self._remove_unlisted),
+                ("clear", "Clear buy list...", "Remove every entry (asks first)",
+                 self._clear_shopping)):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            bar.addWidget(b)
+            self.shop_buttons[key] = b
+            if key == "none":
+                bar.addSpacing(12)
+        bar.addStretch(1)
+        self.shop_info = label(muted=True)
+        bar.addWidget(self.shop_info)
+        lay.addLayout(bar)
         lay.addWidget(self.shopping, 1)
         buys = QWidget()
         lay = QVBoxLayout(buys)
@@ -230,7 +270,11 @@ class PortfolioPage(Page):
         self.items.set_rows(pf.items)
         self.days.set_rows(pf.days)
         self.paper.set_rows(pf.paper)
+        for r in shopping:
+            r["checked"] = False
+            r["for_sale_text"] = FOR_SALE_TEXT[r.get("for_sale") or "no"]
         self.shopping.set_rows(shopping)
+        self._shopping_buttons()
         self.buys.set_rows([b for b in buys if not b["paper"]])
         self.count.setText(f"{len(pf.holdings):,} items held  ·  {len(shopping)} on the buy"
                            " list")
@@ -240,9 +284,64 @@ class PortfolioPage(Page):
         self.refresh()
 
     def _remove_shopping(self, row) -> None:
-        self.shared.store.remove_shopping(self.data.region, row["market"], row["item_id"],
-                                          row.get("suffix") or "")
+        self._remove_entries([row])
+
+    # -- buy list: remove several ------------------------------------------------
+    def _shopping_style(self, row):
+        c = colors()
+        if row.get("for_sale") == "no":
+            return None, c.get("muted")
+        if row.get("for_sale") == "yes":
+            return None, c.get("green")
+        return None, None
+
+    def _shopping_buttons(self) -> None:
+        rows = self.shopping.rows()
+        ticked = len(self.shopping.checked())
+        unlisted = sum(1 for r in rows if r.get("for_sale") == "no")
+        b = self.shop_buttons
+        b["all"].setEnabled(bool(rows))
+        b["none"].setEnabled(ticked > 0)
+        b["selected"].setEnabled(ticked > 0)
+        b["selected"].setText(f"Remove selected ({ticked})" if ticked else "Remove selected")
+        b["unlisted"].setEnabled(unlisted > 0)
+        b["unlisted"].setText(f"Remove not for sale ({unlisted})" if unlisted
+                              else "Remove not for sale")
+        b["clear"].setEnabled(bool(rows))
+
+    def _check_all(self, on: bool) -> None:
+        self.shopping.set_all_checked(on)
+
+    def _confirm(self, title: str, text: str) -> bool:
+        return QMessageBox.question(self, title, text, QMessageBox.Yes | QMessageBox.No,
+                                    QMessageBox.No) == QMessageBox.Yes
+
+    def _remove_entries(self, rows: list[dict]) -> None:
+        for r in rows:
+            self.shared.store.remove_shopping(self.data.region, r["market"], r["item_id"],
+                                              r.get("suffix") or "")
+        if rows:
+            self.shop_info.setText(f"{len(rows)} removed from the buy list.")
         self.refresh()
+
+    def _remove_checked(self) -> None:
+        self._remove_entries(self.shopping.checked())
+
+    def _remove_unlisted(self) -> None:
+        rows = [r for r in self.shopping.rows() if r.get("for_sale") == "no"]
+        if rows and self._confirm(
+                "Remove not for sale",
+                f"Remove the {len(rows)} entries that were not listed in their auction house"
+                " at the last download?\n\nEntries listed above your limit are kept."):
+            self._remove_entries(rows)
+
+    def _clear_shopping(self) -> None:
+        rows = self.shopping.rows()
+        if rows and self._confirm(
+                "Clear buy list",
+                f"Remove all {len(rows)} entries of the buy list?\n\nThe flips the app finds"
+                " by itself are not part of this list and stay in the game's Buy tab."):
+            self._remove_entries(rows)
 
     def _add_buy(self) -> None:
         row = self.holdings.current() or self.items.current()
