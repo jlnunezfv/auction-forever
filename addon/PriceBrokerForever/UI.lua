@@ -292,7 +292,7 @@ function UI:CreateSettingsBar(panel)
     modeLabel:SetPoint("TOPLEFT", marketLabel, "BOTTOMLEFT", 0, -14)
     local mode = Segmented(bar, {
         { text = "Smart", value = "smart", width = 54 }, { text = "App", value = "app", width = 44 },
-        { text = "Undercut", value = "undercut", width = 66 },
+        { text = "Undercut", value = "undercut", width = 66 }, { text = "Flip", value = "flip", width = 40 },
     }, function() return ns.settings.priceMode end, function(v) Changed("priceMode", v) end)
     mode:SetPoint("LEFT", modeLabel, "RIGHT", 4, 0)
     for _, b in ipairs(mode.buttons) do
@@ -301,6 +301,8 @@ function UI:CreateSettingsBar(panel)
                 smart = "The app's price, but undercut the cheapest other auction when it is cheaper.",
                 app = "Always the app's recommended price.",
                 undercut = "Always undercut the cheapest other auction.",
+                flip = "The resale price the app calculated for the flip (items you bought from"
+                    .. " the buy list). Items that are not a flip get the Smart price.",
             }
             GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
             GameTooltip:SetText(help[self.value], 1, 1, 1, 1, true)
@@ -339,7 +341,7 @@ function UI:CreateSettingsBar(panel)
     cheapest:SetScript("OnLeave", function() GameTooltip:Hide() end)
     controls.cheapest = cheapest
 
-    local hide = CheckBox(bar, "Only items with app price", function() return ns.settings.hideNoData end,
+    local hide = CheckBox(bar, "Only with app price", function() return ns.settings.hideNoData end,
         function(v) Changed("hideNoData", v) end)
     hide:SetPoint("LEFT", cheapest.label, "RIGHT", 10, 0)
     controls.hide = hide
@@ -604,6 +606,18 @@ function UI:CreateDetail(panel)
         end
     end)
     last:SetPoint("RIGHT", suggested, "LEFT", -4, 0)
+    local flip = Button(post, "Flip price", 76, function()
+        local item = UI.selected
+        local price, from = nil, nil
+        if item then
+            price, from = ns.Data:FlipPrice(item.itemID, item.suffix)
+        end
+        if price then
+            UI:SetPrice(ns.RoundPrice(price), ns.Data.FLIP_REASON[from], true)
+        end
+    end)
+    flip:SetPoint("RIGHT", last, "LEFT", -4, 0)
+    self.d.flipButton = flip
 
     self.d.qty, self.d.money, self.d.reason, self.d.totals = qty, money, reason, totals
     self.d.postButton, self.d.lastButton, self.d.postBox = postButton, last, post
@@ -623,7 +637,8 @@ function UI:ApplySuggestion()
     end
     local search = ns.Search.current
     local auctions = search and search.item and search.item.key == item.key and search.auctions or {}
-    local price, reason = ns.Data.Suggest(item.entry, auctions, ns.settings)
+    local flip, flipFrom = ns.Data:FlipPrice(item.itemID, item.suffix)
+    local price, reason = ns.Data.Suggest(item.entry, auctions, ns.settings, flip, flipFrom)
     if search and search.state ~= "done" and price then
         reason = reason .. " (still reading the auctions)"
     end
@@ -711,6 +726,12 @@ function UI:RefreshDetail()
         self.qtyFor = item.key
     end
     d.lastButton:SetEnabled(ns.db.lastPrices[item.key] ~= nil)
+    local flipPrice, flipFrom = ns.Data:FlipPrice(item.itemID, item.suffix)
+    d.flipButton:SetEnabled(flipPrice ~= nil)
+    if flipPrice then
+        d.owned:SetText(string.format("In your bags: %d   |cff40ff40Flip: resell at %s|r (%s)", item.count,
+            ns.MoneyString(flipPrice), flipFrom == "bought" and "bought in Broker Buy" or "on the buy list"))
+    end
     self:RefreshAuctions()
     if not self.priceEdited then
         self:ApplySuggestion()

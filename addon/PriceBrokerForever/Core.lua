@@ -37,8 +37,12 @@ ns.DEFAULTS = {
     --   "app"      the app's recommended price as it is;
     --   "smart"    the app's price, but undercut the cheapest competing
     --              auction when it is cheaper (never below the floor);
-    --   "undercut" always undercut the cheapest competing auction.
+    --   "undercut" always undercut the cheapest competing auction;
+    --   "flip"     the resale price the app calculated for a flip (the buy
+    --              list entry you bought the item with), else as "smart".
     priceMode = "smart",
+    -- A flip's resale price is offered for this many days after the purchase.
+    flipPriceDays = 14,
     -- Undercut by this percentage (0 = by the smallest coin step only).
     undercutPercent = 0,
     -- Every mode: when the cheapest competing auction is dearer than the

@@ -18,7 +18,7 @@ made.
 ```
 +---------------------------------------------------------------------------+
 | Market [PvE Horde (auto)]  Sell within [2 h][8 h][24 h]  Duration [Auto]..|
-| Price [Smart][App][Undercut]  Undercut % [0]  [x] Never below floor  [x] Never below cheapest  ...  |
+| Price [Smart][App][Undercut][Flip]  Undercut % [0]  [x] Never below floor  [x] Never below cheapest  ...  |
 +--------------------------+------------------------------------------------+
 | Your bags        Rescan  | [icon] Linen Cloth          In your bags: 27   |
 | - Trade Goods         2  | App prices to sell with 80 % chance (PvE Horde)|
@@ -59,7 +59,7 @@ for that item.
 | **Market** | Which prices to use. *Auto* = this realm's server type (learnt by the app from the Auction Forever Scanner's scans; otherwise the server type of the app's "My auction house") and the auctioneer's faction (goblin auctioneers = Neutral). Click to pick another market. |
 | **Sell within** | Use the app's price that sells within 2, 8 or 24 hours with an 80 % chance. |
 | **Duration** | Auction duration. *Auto* = the listing time the app recommends for the price used (lowest expected cost of posting again, the app's Formulas & methodology section 13), else the shortest one that covers "Sell within". The totals line shows "(app)" when the app chose it. |
-| **Price** | *Smart*: the app's price, but undercut the cheapest other auction when it is cheaper. *App*: always the app's price. *Undercut*: always undercut the cheapest other auction. Your own auctions are never undercut. |
+| **Price** | *Smart*: the app's price, but undercut the cheapest other auction when it is cheaper. *App*: always the app's price. *Undercut*: always undercut the cheapest other auction. *Flip*: the resale price the app calculated for the flip (see "Selling a flip" below); items that are not a flip get the Smart price. Your own auctions are never undercut. |
 | **Undercut %** | How much cheaper than the cheapest auction (0 = by the smallest step, 1 copper or 1 silver). |
 | **Never below floor** | The suggested price is never under the app's floor price (the 25th percentile of real sales). |
 | **Never below cheapest** | In every price mode, when the cheapest other auction on sale now is dearer than the suggested price (cheaper auctions sold since the app's last download, which is up to an hour old), the price undercuts that auction instead, raising it by at most 50 % (`maxRaisePercent` in the saved settings). On by default. |
@@ -73,6 +73,28 @@ app exported the prices (and how long ago, with a warning past one day), how
 many items have a price per market, this realm's server type and how it was
 found, and the app's home market. Opening the auction house prints which
 market's prices are used.
+
+## Selling a flip at its resale price
+
+Every flip on the app's buy list (the clear flips, and the ones you add from
+Opportunities or its Budget picker) comes with the **resale price** the app
+calculated ("Resell at"). That price follows the item to the Price Broker
+tab:
+
+- When you buy in the Broker Buy tab the resale price is kept with the
+  purchase, so it is still there after the app drops the entry from the buy
+  list (for 14 days, `flipPriceDays` in the saved settings).
+- Items still on the buy list use the price of the list.
+
+Select such an item in the Price Broker tab: the line under its name shows
+"Flip: resell at ...", and you choose the price to post at:
+
+- **Flip price** button: fills in the flip's resale price for this post.
+- **Price: Flip** at the top: flips always get their resale price (never
+  below the cheapest auction when "Never below cheapest" is on); other items
+  get the Smart price.
+- **Price: Smart / App / Undercut** work as before; **Suggested** puts the
+  price of the chosen mode back.
 
 ## Broker Buy
 
