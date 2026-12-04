@@ -525,9 +525,52 @@ def test_today_portfolio_and_opportunities_fill(window):
     assert opp.mine_cards["attempted"].value.text() == "0"
     assert opp.main_table() is opp.mine
     opp.tabs.setCurrentIndex(0)
+    assert opp.main_table() is opp.table
     opp.near.setChecked(True)
     settle(window)
     assert window.shared.prefs["flips_near"] is True
+
+
+def test_budget_picker_selects_highlights_and_adds_to_buy_list(window):
+    from auction_forever.gui.theme import colors
+    window.go("opportunities")
+    settle(window)
+    opp = window.pages["opportunities"]
+    G = 10000
+    rows = [{"item_id": 2589, "suffix": "", "name": "Linen Cloth", "flip_ok": 1,
+             "flip_units": 10, "flip_cost": 50 * G, "flip_max_buy": 5 * G,
+             "flip_resell": 8 * G, "flip_profit": 20 * G, "flip_prob": 0.9,
+             "flip_exit_h": 3.0, "grade": "A"},
+            {"item_id": 4306, "suffix": "", "name": "Silk Cloth", "flip_ok": 1,
+             "flip_units": 4, "flip_cost": 80 * G, "flip_max_buy": 20 * G,
+             "flip_resell": 30 * G, "flip_profit": 25 * G, "flip_prob": 0.8,
+             "flip_exit_h": 12.0, "grade": "A"}]
+    opp.table.set_rows(rows)
+    assert not opp.picks.rows() and not opp.add_all.isEnabled()
+    opp.budget.setValue(100)
+    assert window.shared.prefs["flip_budget"] == 100 * G
+    picks = opp.picks.rows()
+    assert [p["item_id"] for p in picks] == [4306, 2589]
+    assert picks[1]["pick_partial"] and picks[1]["pick_units"] == 4
+    assert "2</b> of 2 flips picked" in opp.pick_info.text()
+    # picked rows are highlighted in the main list
+    assert opp.table.model._row_colors(0)[0].name() == colors()["pick_bg"]
+    opp._count()
+    assert "2 highlighted" in opp.count.text()
+    opp.horizon.setCurrentIndex(opp.horizon.findData(2))
+    opp._budget_changed()
+    assert not opp.picks.rows() and opp.table.model._row_colors(0)[0] is None
+    opp.horizon.setCurrentIndex(opp.horizon.findData(8))
+    opp._budget_changed()
+    assert window.shared.prefs["flip_budget_hours"] == 8
+    assert [p["item_id"] for p in opp.picks.rows()] == [2589]
+    opp.add_selected.click()
+    assert "Select" in opp.pick_done.text()
+    opp.add_all.click()
+    assert "1 added" in opp.pick_done.text()
+    settle(window)
+    assert any(r["item_id"] == 2589 and r["units"] == 10 and r["note"] == "budget picker"
+               for r in window.shared.data.shopping())
 
 
 def test_market_overview_and_empty_states(window):

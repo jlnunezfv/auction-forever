@@ -27,6 +27,8 @@ DEFAULTS = {
     "opportunity_discount": 0.2,
     "flips_notified": {},       # item:suffix -> computed_at of the last flip notice
     "flips_near": False,        # Opportunities: also show the near misses
+    "flip_budget": 0,           # Opportunities, budget picker: gold to spend (copper)
+    "flip_budget_hours": 0,     # ... and the flip time: 2, 8, 24 or 0 = any
     "craft_profit_rule": "",    # Crafting: profit filter ("", "gold" or "pct")
     "settings_tab": 0,
     "hidden_columns": {},       # table key -> [column keys]
