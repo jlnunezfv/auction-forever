@@ -482,3 +482,25 @@ def test_downloads_in_a_separate_process(tmp_path):
         assert scheduler.run_once().houses_saved == 3
     finally:
         scheduler.stop()
+
+
+def test_hourly_lowest_all_matches_per_item_reads():
+    import sqlite3
+    from auction_forever import analysis
+    from auction_forever.schema import SCHEMA
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(SCHEMA)
+    rows = []
+    for item in (5, 7, 9):
+        for h in range(10):
+            price = 0 if (item, h) == (7, 3) else 100 + item * h
+            rows.append(("eu", "pve_horde", (1000 + h) * 3600, item, 1, price, price, 1, 1, price))
+    rows.append(("eu", "pve_alliance", 1005 * 3600, 5, 1, 1, 1, 1, 1, 1))
+    conn.executemany("INSERT INTO faction_item_hourly VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
+    since = 1002 * 3600
+    every = analysis.hourly_lowest_all(conn, "eu", "pve_horde", since)
+    assert sorted(every) == [5, 7, 9]
+    for item in (5, 7, 9):
+        hours, prices = every[item]
+        assert list(zip(hours, prices)) == analysis.hourly_lowest(
+            conn, "eu", "pve_horde", item, since)
