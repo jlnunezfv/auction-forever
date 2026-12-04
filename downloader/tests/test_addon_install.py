@@ -85,3 +85,34 @@ def test_token_round_trip(tmp_path):
     assert ai.load_token(tmp_path) == ""
     ai.save_token(tmp_path, " github_pat_x ")
     assert ai.load_token(tmp_path) == "github_pat_x"
+
+
+def _toc_zip(addon, version):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(f"{addon}.toc", f"## Interface: 16001\n## Version: {version}\n")
+        zf.writestr("Core.lua", "-- code")
+    return buf.getvalue()
+
+
+def test_latest_version_reads_the_build_toc():
+    payload = {"artifacts": [{"id": 7, "created_at": "2026-12-04T00:00:00Z",
+                              "expired": False, "archive_download_url": "dl",
+                              "workflow_run": {"head_branch": "main", "head_sha": "abc"}}]}
+
+    def opener(url, token):
+        body = (_toc_zip("PriceBrokerForever", "1.5.0") if url == "dl"
+                else json.dumps(payload).encode())
+        return io.BytesIO(body)
+
+    assert ai.latest_version("tok", "PriceBrokerForever", opener=opener) == "1.5.0"
+    assert ai.latest_version("tok", opener=lambda u, t: io.BytesIO(b'{"artifacts": []}')) is None
+
+
+def test_version_check_text():
+    t = ai.version_check_text
+    assert t("AuctionForeverScanner", "1.2.0", "1.10.0") == (
+        "Auction Forever Scanner: in game 1.2.0 | newest 1.10.0 | UPDATE NEEDED")
+    assert t("PriceBrokerForever", "1.4.0", "1.4.0").endswith("| up to date")
+    assert t("PriceBrokerForever", None, "1.4.0").endswith("in game not installed | newest 1.4.0 | install it")
+    assert t("PriceBrokerForever", "1.4.0", None).endswith("| cannot tell")

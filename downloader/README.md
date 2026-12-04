@@ -750,8 +750,8 @@ in-game addon with one click.
    it in `AddOns\AuctionForeverScanner`. The previous version is moved to
    `data\addon-backup` first. The scans the addon saved are not touched
    (WoW keeps them in `WTF\...\SavedVariables`). In the game type `/reload`
-   or restart WoW. **Check for a new version** shows the installed version
-   and the newest build without installing.
+   or restart WoW. **Check for a new version** shows one short line: the version
+   in the game, the newest version on GitHub and whether to update.
 
 The same AddOns folder tells the window where the addon's scans are saved;
 see [In-game scans](#in-game-scans).
@@ -769,8 +769,8 @@ a **Price Broker** tab to the auction house.
   be called `PriceBrokerForever_Data`, because WoW loads it as an addon.
 - **Send prices now** writes them at once; the line above the buttons says
   when they were last sent, or why it failed.
-- **Check for a new version** shows the installed version of Price Broker
-  Forever and the newest build on GitHub, without installing.
+- **Check for a new version** shows one short line: the version of Price Broker
+  Forever in the game, the newest version on GitHub and whether to update.
 - **Install / update Price Broker Forever** works like the scanner's button
   (same GitHub token; artifact `PriceBrokerForever`).
 
