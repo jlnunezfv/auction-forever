@@ -259,3 +259,96 @@ def test_mailbox_results_are_imported_once(tmp_path):
     assert again.new_mails == 0
     assert conn.execute("SELECT COUNT(*) FROM my_auction_results").fetchone()[0] == 2
     conn.close()
+
+
+def _plain_tokens(text):
+    """The tokens without the runs of strings (the reader before them)."""
+    from auction_forever import scan_reader as sr
+    tokens, pos = [], 0
+    while pos < len(text):
+        match = sr._TOKEN_RE.match(text, pos)
+        assert match, text[pos:pos + 20]
+        pos = match.end()
+        if match.lastgroup not in ("ws", "comment", "eq"):
+            tokens.append((match.lastgroup, match.group(match.lastgroup)))
+    return tokens
+
+
+def test_runs_of_strings_read_like_single_values():
+    from auction_forever import scan_reader as sr
+    text = '''
+X = {
+	["rows"] = {
+		"1;item:1::::::;1;4;2;5;0;2;1;5;Ann;0", -- [1]
+		"2;item:2::::::;1;4;2;5;0;2;1;5;Jos\\195\\169;0", -- [2]
+		"3;item:3::::::;1;4;2;5;0;2;1;5;Zo\xc3\xab;0", -- [3]
+		"with -- two dashes", "and a } brace",
+		"", -- [6]
+		"quote \\" inside", -- [7]
+		"before a long comment", --[[ "not a row",
+		still the comment ]] "after it",
+		"last one without a comma"
+	},
+	["mixed"] = { "a", 1, "b", { "c", "d", }, ["k"] = "v", "e"; "f", },
+	["empty"] = {},
+	["one"] = { "x", },
+}
+Y = "top"
+'''
+    parsed = sr.parse_saved_variables(text)
+    assert parsed == sr._Parser(_plain_tokens(text)).assignments()
+    rows = parsed["X"]["rows"]
+    assert len(rows) == 10 and rows[2].endswith("Zoë;0") and rows[1].endswith("José;0")
+    assert rows[3:9] == ["with -- two dashes", "and a } brace", "", 'quote " inside',
+                         "before a long comment", "after it"]
+    assert parsed["X"]["mixed"] == {1: "a", 2: 1, 3: "b", 4: ["c", "d"], 5: "e", 6: "f",
+                                    "k": "v"}
+    assert parsed["X"]["one"] == ["x"] and parsed["Y"] == "top"
+    # the rows of the scans come as runs, not one token each
+    kinds = [kind for kind, _ in sr._tokenize(LUA)]
+    assert kinds.count("strings") == 1 and "string" in kinds
+    assert sr.parse_saved_variables(LUA) == sr._Parser(_plain_tokens(LUA)).assignments()
+
+
+def test_rows_are_read_like_before():
+    from auction_forever import scan_reader as sr
+    a1 = sr.parse_row("2589;item:2589::::::;5;2000;20;3000.0;1.5e+03;3;;5;Dan;")
+    assert (a1.min_bid, a1.buyout, a1.bid_amount, a1.quality, a1.sale_status) \
+        == (2000, 3000, 1500, None, 0)
+    assert a1.time_left == 3 and a1.level == 5 and a1.owner == "Dan"
+
+
+def test_stored_scans_are_not_parsed_again(tmp_path):
+    scans, _mails = ingame.load_file(LUA.encode("utf-8"))
+    first = scans[0]
+    assert len(first.auctions) == 5
+    again, _mails = ingame.load_file(LUA.encode("utf-8"), {first.id})
+    assert again[0].id == first.id and again[0].auctions is None
+    assert again[0].auction_count == first.auction_count
+    assert again[1:] == scans[1:]
+
+
+def test_matching_again_only_writes_what_changed(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, _source = make_game(tmp_path)
+    ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 600)
+    db = HistoryDB(db_path)
+    try:
+        (scan_id,) = db.conn.execute("SELECT scan_id FROM addon_scans WHERE rows_stored > 0"
+                                     ).fetchone()
+        rows = "SELECT row_no, match, auction_id, candidates FROM addon_auctions ORDER BY 1"
+        before = db.conn.execute(rows).fetchall()
+        changes = db.conn.total_changes
+        assert ingame.match_scan(db.conn, scan_id, "eu") == (2, 2, 1)
+        db.conn.commit()
+        assert db.conn.execute(rows).fetchall() == before
+        # the scan's own line and the sellers, none of its 5 unchanged rows
+        assert db.conn.total_changes - changes <= 3
+        db.conn.execute("UPDATE addon_auctions SET match='no_api', auction_id=NULL"
+                        " WHERE row_no = 0")
+        db.conn.commit()
+        ingame.match_scan(db.conn, scan_id, "eu")
+        db.conn.commit()
+        assert db.conn.execute(rows).fetchall() == before
+    finally:
+        db.close()

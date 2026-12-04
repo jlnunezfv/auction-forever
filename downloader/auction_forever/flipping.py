@@ -154,13 +154,12 @@ def _outcome(model: sm.Model, price: int, qty: int, bought: dict, cost: int, cut
     """Per window (scenario): (profit, weight); and the raw share sold."""
     ws = model.windows(HORIZON)
     need = model.book.ahead(price, bought) + qty
-    rb = sm.r_bucket(price, model.p50)
-    out = []
-    for w in ws:
-        sold = w.demand >= need and w.demand - w.posted_below(rb) >= need
-        value = qty * price * (1 - cut) if sold else qty * unsold_unit - deposit
-        out.append((value - cost, w.weight))
-    return out, 0.0
+    left = model.left(HORIZON, sm.r_bucket(price, model.p50))
+    sold_value = qty * price * (1 - cut) - cost
+    unsold_value = qty * unsold_unit - deposit - cost
+    # sold: units bought - units posted cheaper >= need (the model's own lists)
+    return [(sold_value if x >= need else unsold_value, w)
+            for x, w in zip(left, ws.weights)], 0.0
 
 
 def cvar(outcomes: list[tuple[float, float]], q: float) -> float | None:

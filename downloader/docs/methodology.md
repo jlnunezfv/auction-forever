@@ -552,6 +552,28 @@ they are stored, instead of item by item. Reading an addon file turns the escape
 strings (\ddd, \n...) back into text with one pass per string, and none for strings
 without escapes.
 
+**Statistics in less time and memory.** The windows of a model are kept as columns (one
+list of weights, one of units bought...) instead of one object per window, and the chance
+P(p, q, H) adds up the weights of the windows where units bought - units posted cheaper
+reach the units needed, in the same order as before. The units posted below a price only
+change at the price steps that hold posts, so two prices with no posts between them share
+one list (the price searches ask many such prices). The demand shares of a horizon sort its
+windows once, and the market floor (12.2c) of a model is worked out once. When fewer than
+20 windows could start at the current hour of the day they are not built at
+all (every hour is used, as before). Each item's model is dropped as soon as its prices are
+written: kept until the end, the models of a market of 30,000 items took several gigabytes.
+With a single market in the region (your own auction house) the region's statistics are
+those of the market with the region's usual price, not a second computation, and the
+price-response curve (6.2) is built once per item in one pass over its prices. None of this
+changes a number: the results are the same value for value.
+
+**Files written in one piece.** The raw file of a download and latest/<region>_prices.json
+are turned into text in one step (Python's fast encoder) instead of piece by piece; the
+prices file has no indentation any more. The rows of an in-game scan (hundreds of thousands
+of plain strings) are read as whole runs, the scans of the file that are stored already are
+not turned into auctions again, and matching a scan with the API again only writes the rows
+whose match changed.
+
 **Profiling** (Log page, "Activate profiling"; off when the app starts): every task run
 while it is on (download, statistics, addon import, backup, My auctions, the reads of a
 page...) writes a text report to the profiling folder of the data folder: its steps with the

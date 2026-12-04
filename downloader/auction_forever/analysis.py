@@ -631,6 +631,12 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
                          crafting.DEPOSIT_RATE),
             {d: v[2] for d, v in days.get(key, {}).items()}, t_end // 86400, t_end,
             unsold.get(key[0]) if not key[1] else None))
+        # The item is done: its model, the windows and totals worked out for
+        # it and its hours are not read again. Kept until the end they added
+        # up to gigabytes over the 30,000 items of a big market.
+        del models[key]
+        demand.pop(key, None)
+        posts.pop(key, None)
     log.info("Market %s: sell-time model for %d items in %.1f s", scope, len(active),
              time.monotonic() - started)
 

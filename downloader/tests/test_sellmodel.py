@@ -210,3 +210,77 @@ def test_eta_matches_hour_by_hour_sum():
         for price in (80, 100, 101, 130, 180):
             for qty in (1, 5, 20):
                 assert model.eta(price, qty, hours) == slow(price, qty, hours)
+
+
+def _random_model(seed=7, units=(1, 5)):
+    import random
+    rng = random.Random(seed)
+    now = 10_000
+    first = now - 12 * 24
+    demand = {h: float(rng.randint(0, 9)) for h in range(first, now) if rng.random() < 0.7}
+    posts = {h: {rng.choice((-12, -3, 0, 4, 9)): float(rng.randint(*units))}
+             for h in range(first, now) if rng.random() < 0.4}
+    covered = frozenset(h for h in range(first, now + 1) if rng.random() < 0.95)
+    s = sm.Series(demand, posts, covered, now, first)
+    return s, sm.Model(s, sm.Book([100], [0, 3]), 100)
+
+
+def test_chance_is_the_weighted_share_of_windows_that_sold():
+    # The columns and shared lists of the model against the definition of
+    # 12.1, summed hour by hour for every window (also with corrections
+    # that take units away: negative posts).
+    for units in ((1, 5), (-2, 5)):
+        s, model = _random_model(units=units)
+        for hours in sm.HORIZONS:
+            ws = list(model.windows(hours))
+            assert ws and len(ws) == len(model.windows(hours))
+            total = sum(w.weight for w in ws)
+            for price in (70, 79, 80, 95, 100, 101, 109, 120, 180):
+                rb = sm.r_bucket(price, model.p50)
+                for qty in (1, 4, 15):
+                    need = model.book.ahead(price) + qty
+                    ok = 0.0
+                    for w in ws:
+                        span = range(w.start, w.start + hours)
+                        have = sum(1 for h in span if h in s.covered)
+                        d = max(0.0, sum(s.demand.get(h, 0.0) for h in span)) * hours / have
+                        c = max(0.0, sum(u for h in span for b, u in s.posts.get(h, {}).items()
+                                         if b < rb)) * hours / have
+                        assert math.isclose(w.demand, d, abs_tol=1e-9)
+                        assert math.isclose(w.posted_below(rb), c, abs_tol=1e-9)
+                        if d >= need and d - c >= need:
+                            ok += w.weight
+                    assert math.isclose(model.prob(price, qty, hours, raw=True), ok / total,
+                                        abs_tol=1e-9)
+
+
+def test_prices_without_posts_between_them_share_one_list():
+    _s, model = _random_model()
+    # posts only at the steps -12, -3, 0, 4 and 9: the steps 5 to 9 see the same posts
+    assert model.left(8, 5) is model.left(8, 9)
+    assert model.left(8, 5) is not model.left(8, 10)
+    # nothing is posted below the lowest step: the units bought themselves
+    assert model.left(8, -12) is model.windows(8).demands
+    assert model.left(8, 10) != model.windows(8).demands
+
+
+def test_too_few_hour_of_day_windows_are_not_built():
+    s, model = _random_model()
+    near = sm.windows(s, 8)
+    assert 0 < len(near) < 60
+    assert len(sm.windows(s, 8, at_least=len(near))) == len(near)
+    assert len(sm.windows(s, 8, at_least=60)) == 0
+    # the model then uses every hour, as it did when it counted them first
+    assert len(near) >= sm.MIN_WINDOWS or len(model.windows(8)) > len(near)
+    assert [w.start for w in sm.windows(s, 8)] == sorted(w.start for w in sm.windows(s, 8))
+
+
+def test_market_floor_is_worked_out_once_per_setting(monkeypatch):
+    s = series(10.0)
+    model = sm.Model(s, sm.Book.of({100: 5, 110: 10}), p50=100)
+    low = sm.market_low(model)
+    calls = []
+    monkeypatch.setattr(sm, "market_anchor", lambda *a: calls.append(a) or 200)
+    assert sm.market_low(model) == low and not calls
+    monkeypatch.setattr(sm, "BAIT_SKIP", 0.5)   # a changed setting: again
+    assert sm.market_low(model) == 199 and len(calls) == 1

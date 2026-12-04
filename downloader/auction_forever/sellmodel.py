@@ -26,6 +26,8 @@ import random
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import compress
+from operator import mul as _mul, sub as _sub
 
 HORIZONS = (2, 8, 24)
 TARGET = 0.80            # the user's chance: 80 %
@@ -93,7 +95,11 @@ def shrink_price(x_house, n: float, x_faction, k: float | None = None):
 def weighted_quantile(pairs: list[tuple[float, float]], q: float) -> float | None:
     """Value at cumulative weight share q of (value, weight) pairs."""
     pairs = sorted(pairs)
-    total = sum(w for _, w in pairs)
+    return _quantile(pairs, sum(w for _, w in pairs), q)
+
+
+def _quantile(pairs: list[tuple[float, float]], total: float, q: float) -> float | None:
+    """weighted_quantile of pairs already sorted, `total` the sum of their weights."""
     if total <= 0:
         return None
     cum = 0.0
@@ -187,8 +193,13 @@ class _History:
     """Running totals of one item's hours, shared by all its windows: units
     bought and hours with a scan added up hour by hour (from `lo`), and the
     posts in time order, added up per price step on first use. Any window is
-    then a difference of two totals instead of a sum over its hours."""
-    __slots__ = ("lo", "hi", "dem", "cov", "ev_hours", "ev_rbs", "ev_units", "_below", "_net")
+    then a difference of two totals instead of a sum over its hours.
+
+    The totals below a price step only change at the steps that hold posts,
+    so they are kept by rank(): the number of those steps under it. Two
+    prices with no posts between them share the same totals."""
+    __slots__ = ("lo", "hi", "dem", "cov", "ev_hours", "ev_rbs", "ev_units", "_below", "_net",
+                 "_steps", "_ev_at", "plain")
 
     def __init__(self, series: Series, lo: int, hi: int):
         self.lo, self.hi = lo, hi
@@ -209,12 +220,35 @@ class _History:
         self.ev_units = [u for _, _, u in events]
         self._below: dict = {}
         self._net: dict = {}
+        self._steps = sorted(set(self.ev_rbs))
+        self._ev_at: list | None = None
+        # no negative units: the totals never fall, a window never needs max(0, ...)
+        self.plain = not events or min(self.ev_units) >= 0
+
+    def rank(self, rb: int) -> int:
+        """How many of the price steps with posts are below `rb`."""
+        return bisect_left(self._steps, rb)
+
+    def ev_at(self) -> list[int]:
+        """ev_at[k] = number of posts before the hour lo + k (the place of a
+        window's start and end in the totals of below())."""
+        at = self._ev_at
+        if at is None:
+            at = self._ev_at = []
+            n = 0
+            ev_hours, total = self.ev_hours, len(self.ev_hours)
+            for h in range(self.lo, self.hi + 1):
+                while n < total and ev_hours[n] < h:
+                    n += 1
+                at.append(n)
+        return at
 
     def net(self, rb: int) -> list[float]:
         """net[k] = units bought minus units posted at a price step below
         `rb`, added up over the hours lo .. lo + k - 1 (the units that reach
         a stack at that step, hour by hour: 13.1 eta)."""
-        net = self._net.get(rb)
+        rank = bisect_left(self._steps, rb)
+        net = self._net.get(rank)
         if net is None:
             lo = self.lo
             posted = [0.0] * (self.hi - lo)
@@ -226,12 +260,16 @@ class _History:
             for k, (d, p) in enumerate(zip(self.dem[1:], posted), 1):
                 t += p
                 net[k] = d - t
-            self._net[rb] = net
+            self._net[rank] = net
         return net
 
-    def below(self, rb: int) -> list[float]:
-        """cum[i] = units of the first i posts at a price step below `rb`."""
-        cum = self._below.get(rb)
+    def below(self, rb: int) -> list[float] | None:
+        """cum[i] = units of the first i posts at a price step below `rb`
+        (None when no post is below it: every total is zero)."""
+        rank = bisect_left(self._steps, rb)
+        if not rank:
+            return None
+        cum = self._below.get(rank)
         if cum is None:
             cum = [0.0]
             t = 0.0
@@ -239,7 +277,7 @@ class _History:
                 if b < rb:
                     t += u
                 cum.append(t)
-            self._below[rb] = cum
+            self._below[rank] = cum
         return cum
 
 
@@ -256,8 +294,7 @@ def _history(series: Series, lo: int, hi: int) -> _History:
 
 class Window:
     """One past window: its weight, the units bought and (on request) the
-    units posted below a relative price step (posts number i to j - 1 of
-    the item's history fall inside it)."""
+    units posted below a relative price step."""
     __slots__ = ("start", "weight", "demand", "scale", "_hist", "_i", "_j")
 
     def __init__(self, start: int, end: int, weight: float, demand: float, scale: float,
@@ -269,45 +306,110 @@ class Window:
 
     def posted_below(self, rb: int) -> float:
         cum = self._hist.below(rb)
+        if cum is None:
+            return 0.0
         return max(0.0, cum[self._j] - cum[self._i]) * self.scale
 
 
-def windows(series: Series, hours: int, all_hours: bool = False) -> list[Window]:
+class Windows:
+    """The past windows of one length, as columns (one value per window, in
+    time order) instead of one object each: the model reads whole columns.
+    Iterating gives Window objects, made on request."""
+    __slots__ = ("hours", "hist", "idx", "weights", "demands", "scales", "_ev")
+
+    def __init__(self, hours: int, hist: _History | None, idx: list, weights: list,
+                 demands: list, scales: list):
+        self.hours, self.hist = hours, hist
+        self.idx = idx            # start hour - hist.lo
+        self.weights, self.demands, self.scales = weights, demands, scales
+        self._ev: tuple | None = None
+
+    def __len__(self) -> int:
+        return len(self.idx)
+
+    def __iter__(self):
+        hist, hours = self.hist, self.hours
+        for i, w, d, s in zip(self.idx, self.weights, self.demands, self.scales):
+            start = hist.lo + i
+            yield Window(start, start + hours, w, d, s, hist)
+
+    def __getitem__(self, n):
+        return list(self)[n]
+
+    def left(self, rb: int) -> list[float]:
+        """D - C(p) of every window: the units bought minus the units posted
+        below the price step `rb` (the same list as demands when none was)."""
+        hist = self.hist
+        cum = hist.below(rb) if hist is not None else None
+        if cum is None:
+            return self.demands
+        ev = self._ev
+        if ev is None:
+            at, hours = hist.ev_at(), self.hours
+            ev = self._ev = ([at[i] for i in self.idx], [at[i + hours] for i in self.idx])
+        get = cum.__getitem__
+        posted = map(_sub, map(get, ev[1]), map(get, ev[0]))
+        if not hist.plain:
+            posted = [x if x > 0.0 else 0.0 for x in posted]
+        return list(map(_sub, self.demands, map(_mul, posted, self.scales)))
+
+
+_WEIGHTS: dict = {}  # half-life -> [weight of a window that started k hours ago]
+
+
+def _weights(upto: int) -> list[float]:
+    table = _WEIGHTS.get(HALF_LIFE_H)
+    if table is None or len(table) <= upto:
+        if len(_WEIGHTS) > 8:
+            _WEIGHTS.clear()
+        table = _WEIGHTS[HALF_LIFE_H] = [0.5 ** (k / HALF_LIFE_H) for k in range(upto + 200)]
+    return table
+
+
+def windows(series: Series, hours: int, all_hours: bool = False,
+            at_least: int = 0) -> Windows:
     """Past windows of `hours` hours inside the last ENGINE_DAYS days that
     start within +-HOUR_SPREAD of the current hour of the day (every hour
     with all_hours) and ended before the latest scan. Each window is the
     difference of two running totals (_History), kept in series.memo and
     shared by every model of the same item (the shifted ones of 13.2 and the
-    past ones of calibration)."""
-    last_start = series.now_hour - hours  # the window [start, start + hours) is over
-    first = series.now_hour - ENGINE_DAYS * 24
+    past ones of calibration). at_least: no windows at all when fewer than
+    that many could exist (the caller would not use them)."""
+    now = series.now_hour
+    last_start = now - hours  # the window [start, start + hours) is over
+    first = now - ENGINE_DAYS * 24
     first_cov = series.first_hour if series.first_hour is not None else (
         min(series.covered) if series.covered else first)
     first = max(first, first_cov)
     if first > last_start:
-        return []
+        return Windows(hours, None, [], [], [], [])
     if all_hours:
-        starts = range(first, last_start + 1)
+        hour_starts: list | range = range(first, last_start + 1)
     else:
-        starts = sorted(series.now_hour - 24 * d + o for d in range(ENGINE_DAYS + 1)
-                        for o in range(-HOUR_SPREAD, HOUR_SPREAD + 1)
-                        if first <= series.now_hour - 24 * d + o <= last_start)
+        # oldest day first: already in time order unless the spread wraps a day
+        spread = range(-HOUR_SPREAD, HOUR_SPREAD + 1)
+        hour_starts = [h for d in range(min(ENGINE_DAYS, (now - first + HOUR_SPREAD) // 24),
+                                        -1, -1)
+                       for o in spread if first <= (h := now - 24 * d + o) <= last_start]
+        if HOUR_SPREAD >= 12:
+            hour_starts.sort()
+    if len(hour_starts) < at_least:
+        return Windows(hours, None, [], [], [], [])
     # one day more than needed: the models shifted up to 21 hours back
     # (13.2) then use the same totals
-    hist = _history(series, max(first_cov, first - 24), series.now_hour)
+    hist = _history(series, max(first_cov, first - 24), now)
     dem, cov, lo = hist.dem, hist.cov, hist.lo
-    now = series.now_hour
+    starts = [h - lo for h in hour_starts]
     need = MIN_COVERAGE * hours
-    out = []
-    for start in starts:
-        i, j = start - lo, start + hours - lo
-        have = cov[j] - cov[i]
-        if have < need:
-            continue
-        scale = hours / have
-        out.append(Window(start, start + hours, 0.5 ** ((now - start) / HALF_LIFE_H),
-                          max(0.0, dem[j] - dem[i]) * scale, scale, hist))
-    return out
+    kept = [(i, have) for i in starts if (have := cov[i + hours] - cov[i]) >= need]
+    idx = [i for i, _ in kept]
+    scales = [hours / have for _, have in kept]
+    age = now - lo
+    table = _weights(age)
+    weights = [table[age - i] for i in idx]
+    demands = [(x if (x := dem[i + hours] - dem[i]) > 0.0 else 0.0) * s
+               for i, s in zip(idx, scales)]
+    return Windows(hours, hist, idx, weights, demands, scales)
 
 
 @dataclass
@@ -350,8 +452,10 @@ class Model:
         self.p50 = p50
         self._windows: dict = {}
         self._total: dict = {}    # horizon -> sum of the window weights
-        self._below: dict = {}    # (horizon, price step) -> [(weight, D, D - C(p))]
-        self._eta: dict = {}      # (horizon, units needed, price step) -> eta
+        self._left: dict = {}     # (horizon, rank of the price step) -> [D - C(p)]
+        self._eta: dict = {}      # (horizon, units needed, rank of the price step) -> eta
+        self._sorted: dict = {}   # horizon -> (windows by units bought, sum of weights)
+        self._low: tuple | None = None  # market_low() and the settings it was made with
         self.grade_c: dict = {}   # horizon -> True when too few windows
         # 12.3 / 12.10: corrections from what really sold. recal: {horizon:
         # Recal} (isotonic map of the raw chance), offset: log-odds added
@@ -362,10 +466,10 @@ class Model:
         # of now (same order book), set here so it is not computed again
         self.fixed_low: int | None = None
 
-    def windows(self, hours: int) -> list[Window]:
+    def windows(self, hours: int) -> Windows:
         ws = self._windows.get(hours)
         if ws is None:
-            ws = windows(self.series, hours)
+            ws = windows(self.series, hours, at_least=MIN_WINDOWS)
             if len(ws) < MIN_WINDOWS:
                 ws = windows(self.series, hours, all_hours=True)
             self.grade_c[hours] = len(ws) < MIN_WINDOWS
@@ -381,23 +485,30 @@ class Model:
         """The share of past windows (weighted) where the stack would have sold."""
         total = self._total.get(hours)
         if total is None:
-            total = self._total[hours] = sum(w.weight for w in self.windows(hours))
+            total = self._total[hours] = sum(self.windows(hours).weights)
         if not total:
             return 0.0
         need = self.book.ahead(price, exclude) + qty
-        rb = r_bucket(price, self.p50)
-        # D and D - C(p) of every window depend only on the price step: kept
-        # for the next prices of the same step (the binary searches ask many).
-        rows = self._below.get((hours, rb))
-        if rows is None:
-            ws = self.windows(hours)
-            # Window.posted_below written out (all windows share one history)
-            cum = ws[0]._hist.below(rb) if ws else []
-            rows = self._below[(hours, rb)] = [
-                (w.weight, w.demand, w.demand - max(0.0, cum[w._j] - cum[w._i]) * w.scale)
-                for w in ws]
-        ok = sum(wt for wt, d, left in rows if d >= need and left >= need)
+        ws = self._windows[hours]
+        left = self.left(hours, r_bucket(price, self.p50))
+        # A window sold when D - C(p) >= need (then D >= need too: C(p) >= 0).
+        # The weights of those windows, added up in time order.
+        ok = sum(compress(ws.weights, map(float(need).__le__, left)))
         return ok / total
+
+    def left(self, hours: int, rb: int) -> list[float]:
+        """D - C(p) of every window of the horizon for the price step `rb`.
+        It depends only on the posts below the step: kept by the rank of the
+        step among the steps with posts, for the next prices that share it
+        (the binary searches ask many)."""
+        ws = self.windows(hours)
+        if ws.hist is None:
+            return ws.demands
+        key = (hours, ws.hist.rank(rb))
+        left = self._left.get(key)
+        if left is None:
+            left = self._left[key] = ws.left(rb)
+        return left
 
     def adjust(self, p: float, hours: int) -> float:
         """The raw chance corrected by calibration (isotonic) and own results."""
@@ -415,9 +526,9 @@ class Model:
 
     def n_eff(self, hours: int) -> float:
         """Effective number of windows: (sum w)^2 / sum w^2."""
-        ws = self.windows(hours)
-        s1 = sum(w.weight for w in ws)
-        s2 = sum(w.weight ** 2 for w in ws)
+        ws = self.windows(hours).weights
+        s1 = sum(ws)
+        s2 = sum(w ** 2 for w in ws)
         return s1 * s1 / s2 if s2 else 0.0
 
     def price_band(self, qty: float, hours: int, candidates: list[int], target: float,
@@ -459,33 +570,38 @@ class Model:
             return None
         need = self.book.ahead(price) + qty
         rb = r_bucket(price, self.p50)
-        key = (hours, need, rb)  # the same answer for every price of the step
+        hist = ws.hist
+        key = (hours, need, hist.rank(rb))  # the same answer for every price of the step
         if key in self._eta:
             return self._eta[key]
         # The units that reach the stack, added up hour by hour: the first
         # hour where they cover the units ahead and the stack. Read from the
         # running totals of the item (_History.net) instead of summing the
         # hours of every window again.
-        hist = ws[0]._hist
-        net, lo = hist.net(rb), hist.lo
+        net = hist.net(rb)
         unsold = hours * 10
         times = []
-        for w in ws:
-            i0 = w.start - lo
+        for i0, weight in zip(ws.idx, ws.weights):
             target = net[i0] + need
             when = unsold
-            for j in range(i0 + 1, i0 + hours + 1):
-                if net[j] >= target:
-                    when = j - i0
-                    break
-            times.append((when, w.weight))
+            # most windows never get there: one look at the best hour first
+            if max(net[i0 + 1:i0 + hours + 1]) >= target:
+                for j in range(i0 + 1, i0 + hours + 1):
+                    if net[j] >= target:
+                        when = j - i0
+                        break
+            times.append((when, weight))
         median = weighted_quantile(times, 0.5)
         out = self._eta[key] = None if median is None or median > hours else float(median)
         return out
 
     def demand_quantiles(self, hours: int, qs=(0.1, 0.5, 0.9)) -> list[float | None]:
-        pairs = [(w.demand, w.weight) for w in self.windows(hours)]
-        return [weighted_quantile(pairs, q) for q in qs]
+        done = self._sorted.get(hours)
+        if done is None:  # sorted once for every share asked of the horizon
+            ws = self.windows(hours)
+            pairs = sorted(zip(ws.demands, ws.weights))
+            done = self._sorted[hours] = (pairs, sum(w for _, w in pairs))
+        return [_quantile(done[0], done[1], q) for q in qs]
 
     def inflow_below(self, rb: int = 0, days: int = 7) -> float | None:
         """New units per hour posted below P50 in the last `days` days, at
@@ -519,12 +635,18 @@ def market_low(model: "Model") -> int | None:
         return None
     if model.fixed_low is not None:
         return model.fixed_low
+    made_with = (MAX_UNDERCUT, BAIT_SKIP)
+    if model._low is not None and model._low[0] == made_with:
+        return model._low[1]   # asked again for every horizon and price search
     daily = model.demand_quantiles(24, (0.5,))[0] if model.windows(24) else None
     anchor = market_anchor(model.book, daily)
     if anchor is None:
-        return None
-    low = int(anchor * (1 - MAX_UNDERCUT)) if MAX_UNDERCUT > 0 else anchor - 1
-    return max(1, min(low, anchor - 1)) if anchor > 1 else 1
+        low = None
+    else:
+        low = int(anchor * (1 - MAX_UNDERCUT)) if MAX_UNDERCUT > 0 else anchor - 1
+        low = max(1, min(low, anchor - 1)) if anchor > 1 else 1
+    model._low = (made_with, low)
+    return low
 
 
 def candidates(book: Book, percentiles: list, cap: int | None) -> list[int]:
