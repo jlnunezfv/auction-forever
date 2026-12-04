@@ -1,0 +1,47 @@
+name: Clean artifacts
+
+# GitHub's artifact storage is small and filled up once (224 exes, 8 GB), which
+# made every build fail to upload. This keeps it small by itself: for each
+# artifact name the 3 newest builds of main are kept (the app and the updater
+# only use main's newest one) and everything else is deleted.
+on:
+  schedule:
+    - cron: "17 3 * * *"   # every day
+  workflow_run:
+    workflows: ["Build downloader", "Build addon"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+concurrency:
+  group: clean-artifacts
+  cancel-in-progress: false
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete old artifacts (keep the 3 newest of main per name)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          KEEP: 3
+        run: |
+          : > all.json
+          for page in 1 2 3 4 5 6 7 8 9 10; do
+            gh api "repos/$REPO/actions/artifacts?per_page=100&page=$page" --jq '.artifacts[]' > page.json
+            [ -s page.json ] || break
+            cat page.json >> all.json
+          done
+          jq -s --argjson keep "$KEEP" '
+            (map(select(.expired | not)) | group_by(.name)
+             | map(map(select(.workflow_run.head_branch == "main"))
+                   | sort_by(.created_at) | reverse | .[:$keep] | map(.id)) | add // []) as $kept
+            | map(select(.expired | not) | select(.id as $id | $kept | index($id) | not) | .id) | .[]' \
+            all.json > delete.txt
+          echo "Artifacts: $(jq -s length all.json), to delete: $(wc -l < delete.txt)"
+          while read -r id; do
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id" || echo "::warning::could not delete $id"
+          done < delete.txt

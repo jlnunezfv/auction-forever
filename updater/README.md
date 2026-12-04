@@ -75,7 +75,9 @@ Update-AuctionForever.bat -ResetToken     :: forget the token and ask again
 ```
 
 Without `-Branch`, the newest build from `main` is used. GitHub only keeps
-the exe of `main` builds (for 14 days), because its artifact storage is small.
+the 3 newest exes of `main` builds, because its artifact storage is small.
+The `Clean artifacts` workflow deletes every other build (addons included)
+every day.
 
 ## Files it creates
 
