@@ -359,6 +359,14 @@ ends within 2 h is left to run (cancelling it loses the deposit). The data is
 **old** after 90: the status bar and the Today page then warn that the
 prices may be out of date.
 
+**Which auctions are listed.** Your auctions come from the in-game scans (the game
+names the seller only there) and are then followed in every API download. An auction posted
+with Price Broker after the latest in-game scan of its faction's auction house is listed
+from Price Broker's post log ("Seen in: your post"), with the time left counted from the
+post (2, 8 or 24 h), until a scan sees it; when the post carries the game's auction id and
+the API saw that auction end, it moves to Ended lately. The game writes the addons' files
+only on /reload or logout, so a post or a scan reaches the app only after one of them.
+
 **Selling results** (My auctions, Selling results): what your posts made with Price
 Broker Forever earned and what the auction house kept. At every post the addon (1.8.0 or
 newer) records the cheapest unit price of the other sellers at that moment (your own
