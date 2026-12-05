@@ -56,7 +56,7 @@ def test_collect(tmp_path):
     # the floor is the lowest price worth posting at (sell_floor, P4); the
     # min price (P25 of the sales) travels apart
     assert entry["p25"] == 800 and entry.get("floor") is None
-    assert data["objective"] == "chance"
+    assert data["objective"] == "balanced"
     assert 777 not in m["items"]  # no price at all
     assert m["variants"][15000]["of the Bear"][1] == 40000
     assert data["realms"] == {"Firemaw": "pvp", "Nethergarde": "pve"}
@@ -218,7 +218,7 @@ def test_new_fields_and_journal(tmp_path):
     entry = dict(zip(data["fields"], data["markets"]["pve_horde"]["items"][2589]))
     assert entry["floor"] == 850 and entry["rec"] == 990 and entry["c2"] == 0.412
     assert entry["mine"] == 3 and entry["d24"] == 41.3 and entry["res"] == 840
-    assert 'objective = "chance",' in be.to_lua(data)
+    assert 'objective = "balanced",' in be.to_lua(data)
     # T3: the items you list are written to the journal, once per data time
     assert be.journal(db.conn, "eu", now=1767225600) == 1
     be.journal(db.conn, "eu", now=1767225600)

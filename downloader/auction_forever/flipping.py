@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from . import sellmodel as sm
 
 # Settings (tuning.py)
-Z_MIN = 2.0
+Z_MIN = 3.0           # quant review 3 (was 2: 23 % of items were 'deals')
 MIN_ROI = 0.10
 MIN_PROFIT = 10000
 MAX_HALF_LIFE_H = 48.0
@@ -59,6 +59,14 @@ FILL_DAYS = 30        # F1: days of Broker Buy searches counted
 FAIR_ROBUST = True    # F4: drop one-off bait dips before the fair value (Hampel filter)
 FAIR_HAMPEL_WINDOW = 3  # F4: neighbours each side compared
 FAIR_HAMPEL_K = 3.0   # F4: robust deviations that count as a dip
+# quant review 3 and 8
+MIN_HISTORY_DAYS = 14  # days of prices needed before an item can be a flip
+KELLY_CAP = 1.0        # never bet more than this share of the capital (after the fraction)
+KENDALL = True         # correct the small-sample bias of the AR(1) estimate (half-life)
+KELLY_Z = 1.28         # Kelly uses the low end of the resale chance (Wilson, this z)
+FAIR_SOURCE = 1        # 0 lowest price per hour, 1 average price of the real sales per day
+FAIR_SALES_DAYS = 10   # days with sales needed to use them (else the lowest price)
+FDR = 0.10             # false discovery rate of the flips of a market (Benjamini-Hochberg)
 
 
 def capital() -> int:
@@ -76,6 +84,8 @@ class Fair:
     sigma: float          # sd of one observation around the level (ln)
     half_life_h: float | None
     points: int
+    days: float = 0.0     # span of the price history (days)
+    source: str = "lowest"
 
     @property
     def price(self) -> int:
@@ -124,6 +134,9 @@ def ar1_half_life(gaps: list[float], step_hours: float) -> float | None:
     if sxx <= 0:
         return None
     phi = sum(a * b for a, b in zip(x, y)) / sxx
+    if KENDALL:   # E[phi^] = phi - (1 + 3 phi) / n (Kendall 1954): solved for phi
+        n = len(gaps)
+        phi = (phi * n + 1) / (n - 3) if n > 3 else phi
     if phi <= 0:
         return step_hours / 2      # gone within one step
     if phi >= 1:
@@ -150,17 +163,46 @@ def hampel(ys: list[float], half: int, k: float) -> list[float]:
     return out
 
 
-def fair_value(points: list[tuple[int, float]], step_hours: float) -> Fair | None:
+def fair_value(points: list[tuple[int, float]], step_hours: float,
+               source: str = "lowest") -> Fair | None:
     """points: (time index, price) in order (hours or days)."""
-    ys = [math.log(p) for _, p in points if p and p > 0]
+    used = [(t, p) for t, p in points if p and p > 0]
+    ys = [math.log(p) for _, p in used]
     if len(ys) < 5:
         return None
+    span = (used[-1][0] - used[0][0]) * step_hours / 24
     if FAIR_ROBUST:
         ys = hampel(ys, FAIR_HAMPEL_WINDOW, FAIR_HAMPEL_K)
     levels, p_last, q, r = kalman_level(ys, step_hours)
     gaps = [y - m for y, m in zip(ys, levels)]
     sigma = math.sqrt(p_last + q + r)
-    return Fair(levels[-1], sigma, ar1_half_life(gaps, step_hours), len(ys))
+    return Fair(levels[-1], sigma, ar1_half_life(gaps, step_hours), len(ys), span, source)
+
+
+def wilson_low(p: float, n: float, z: float) -> float:
+    """Low end of the Wilson interval of a share p seen on n cases."""
+    if n <= 0:
+        return 0.0
+    d = 1 + z * z / n
+    c = p + z * z / (2 * n)
+    r = z * math.sqrt(max(p * (1 - p) / n + z * z / (4 * n * n), 0.0))
+    return max(0.0, (c - r) / d)
+
+
+def normal_cdf(x: float) -> float:
+    return 0.5 * math.erfc(-x / math.sqrt(2))
+
+
+def fdr_cut(zs: list[float], q: float) -> float | None:
+    """Benjamini-Hochberg: the largest one-sided p-value Phi(z) kept at false
+    discovery rate q among the m tests (None: none kept)."""
+    ps = sorted(normal_cdf(z) for z in zs)
+    m = len(ps)
+    cut = None
+    for i, p in enumerate(ps, 1):
+        if p <= q * i / m:
+            cut = p
+    return cut
 
 
 # ---------------------------------------------------------------- the sweep
@@ -286,8 +328,10 @@ def sweep(model: sm.Model, book: dict, pct: dict, k: dict, cut: float,
     f.cvar = int(round(c)) if c is not None else None
     gain = (units * resell * (1 - cut) - cost) / cost if cost else 0
     loss = -(units * unsold_unit - deposit_h * HORIZON * units - cost) / cost if cost else 0
-    kf = kelly(prob, gain, loss)
-    f.kelly = KELLY_FRACTION * kf if kf is not None else None
+    # quant review 8: the bet on the low end of the chance (the model is not sure)
+    p_bet = wilson_low(prob, model.n_eff(HORIZON), KELLY_Z) if KELLY_Z > 0 else prob
+    kf = kelly(p_bet, gain, loss)
+    f.kelly = min(KELLY_CAP, KELLY_FRACTION * kf) if kf is not None else None
     return f
 
 
@@ -321,6 +365,8 @@ def analyse(model: sm.Model, book: dict, pct: dict, k: dict, cut: float, target:
     if fair and fair.half_life_h is not None and fair.half_life_h > MAX_HALF_LIFE_H:
         why.append("price gaps do not close fast" if math.isfinite(fair.half_life_h)
                    else "price does not come back")
+    if fair is not None and fair.days < MIN_HISTORY_DAYS:
+        why.append(f"under {MIN_HISTORY_DAYS} days of prices")
     if k.get("regime_change") == -1:
         why.append("falling price (regime change)")
     if f.units:
@@ -390,6 +436,28 @@ def fill_rates(conn, region: str, market: str, now: int) -> dict:
            for item, sfx, h, n in rows}
     out[None] = base   # the market's share: items never searched
     return out
+
+
+def apply_fdr(house_k: dict) -> int:
+    """Quant review 8, second pass over a market: with many items tested,
+    some look cheap by chance. Benjamini-Hochberg on the one-sided p-values
+    Phi(z) of every item with a z: a clear flip whose p-value is above the
+    cut is turned off. Returns the flips turned off."""
+    if not FDR:
+        return 0
+    zs = [k["flip_z"] for k in house_k.values() if k.get("flip_z") is not None]
+    if not zs:
+        return 0
+    cut = fdr_cut(zs, FDR)
+    off = 0
+    for k in house_k.values():
+        if k.get("flip_ok") and (cut is None or k.get("flip_z") is None
+                                 or normal_cdf(k["flip_z"]) > cut):
+            k["flip_ok"] = 0
+            k["flip_why"] = "; ".join(x for x in ((k.get("flip_why") or ""),
+                                                   "could be chance (false discovery rate)") if x)
+            off += 1
+    return off
 
 
 def vendor(book: dict, sell_price: int | None) -> tuple[int, int]:

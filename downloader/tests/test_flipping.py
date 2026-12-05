@@ -93,7 +93,7 @@ def test_sweep_buys_the_cheap_units_and_counts_the_cut():
     assert f.cvar is not None and f.cvar <= f.profit
     # never more than DEMAND_SHARE of a usual day
     assert f.units <= flipping.DEMAND_SHARE * model.demand_quantiles(24)[1] + 1
-    fair = flipping.Fair(math.log(100), 0.1, 6.0, 100)
+    fair = flipping.Fair(math.log(100), 0.1, 6.0, 100, 30.0)
     done = flipping.analyse(model, book, pct, k, 0.05, 0.8, fair, 0.2)
     assert done.ok, done.why
     fields = flipping.to_fields(done, fair, fair.z(50))
@@ -106,7 +106,7 @@ def test_falling_price_is_no_deal():
     model = sm.Model(series(20.0), sm.Book.of(book), p50=100)
     k = {"floor_price": 95, "buy_vwap": 50, "regime_change": -1}
     pct = {"p25": 95, "p50": 100, "p90": 110}
-    fair = flipping.Fair(math.log(100), 0.1, 6.0, 100)
+    fair = flipping.Fair(math.log(100), 0.1, 6.0, 100, 30.0)
     f = flipping.analyse(model, book, pct, k, 0.05, 0.8, fair, None)
     assert not f.ok and any("falling" in w for w in f.why)
 

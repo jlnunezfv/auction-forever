@@ -97,6 +97,11 @@ CK = "auction_forever.checks"
 BT = "auction_forever.backtest"
 H = "auction_forever.history"
 BE = "auction_forever.broker_export"
+SC = "auction_forever.saleclock"
+IH = "auction_forever.intrahour"
+HO = "auction_forever.holdout"
+SV = "auction_forever.survival"
+SP = "auction_forever.sellplan"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -186,15 +191,19 @@ PARAMS: tuple[Param, ...] = (
     Param("cut_neutral", "sell", "Auction house cut (neutral)", 0.15, "pct", 0, 0.5,
           "Cut taken from a sale in the neutral (Blackwater) auction house.",
           ((S, "CUT_NEUTRAL", 1),), section=SEC_COSTS),
-    Param("objective", "sell", "Recommended price aims for", 0, "int", 0, 2,
+    Param("objective", "sell", "Recommended price aims for", 2, "int", 0, 2,
           "The one price Price Broker fills in: 0 = the chance aimed at (the 8 h price),"
           " 1 = the most gold per hour (counting re-posts), 2 = balanced: the most gold per"
-          " hour among the prices that still sell with the chance below.",
+          " hour among the prices and listing times that still sell within that listing"
+          " time with the chances below (quant review 4).",
           ((S, "OBJECTIVE", 1),), section=SEC_AIM),
-    Param("balanced_min_chance", "sell", "Balanced: chance to sell at least", 0.60, "pct", 0.1,
-          0.99, "With 'balanced', the recommended price is the one with the most gold per"
-          " hour among those that sell with at least this chance.",
-          ((S, "BALANCED_MIN_CHANCE", 1),), section=SEC_AIM),
+    Param("min_chance_2h", "sell", "Balanced: 2 h listing sells with at least", 0.25, "pct",
+          0, 0.99, "With 'balanced', a 2 h listing is used only at prices that sell within"
+          " 2 h with at least this chance.", ((S, "MIN_CHANCE_2H", 1),), section=SEC_AIM),
+    Param("min_chance_8h", "sell", "Balanced: 8 h listing sells with at least", 0.40, "pct",
+          0, 0.99, "Same for an 8 h listing.", ((S, "MIN_CHANCE_8H", 1),), section=SEC_AIM),
+    Param("min_chance_24h", "sell", "Balanced: 24 h listing sells with at least", 0.60, "pct",
+          0, 0.99, "Same for a 24 h listing.", ((S, "MIN_CHANCE_24H", 1),), section=SEC_AIM),
     Param("follow_up_limit", "sell", "Follow a dearer market at most (above P90)", 1.0, "pct",
           0, 10, "When the cheapest listing is far above recent sales, the price follows it"
           " only up to this share above P90 (100 % = twice P90). 0 = no limit.",
@@ -312,10 +321,93 @@ PARAMS: tuple[Param, ...] = (
           " does not look like a deal. 0 = the single lowest price.",
           ((K, "BAIT_SHARE", 1),)),
     # -- calibration and own results ---------------------------------------------------
+    Param("dp_scope", "timing", "Price / listing / wait plan for", 1, "int", 0, 2,
+          "Quant review 9: plan the price, listing time and waiting together (dynamic"
+          " programming): 0 = off, 1 = items you hold, list or posted in the last 30 days,"
+          " 2 = every item (slow).", ((SP, "SCOPE", 1),)),
+    Param("dp_horizon", "timing", "Plan: hours ahead", 72, "hours", 8, 336,
+          "How far ahead the plan looks.", ((SP, "HORIZON_H", 1),)),
+    Param("dp_step", "timing", "Plan: hours between decisions", 2, "hours", 1, 12,
+          "Each step either posts or waits this many hours.", ((SP, "STEP_H", 1),)),
+    Param("dp_carry_day", "timing", "Plan: cost of holding a day", 0.01, "pct", 0, 0.5,
+          "Share of the value lost per day of holding (gold tied up, risk).",
+          ((SP, "CARRY_RATE_DAY", 1),)),
+    Param("dp_salvage", "timing", "Plan: value left at the end (share of the floor)", 0.85,
+          "pct", 0, 1, "What the stack is worth when the plan ends unsold: this share of its"
+          " sell floor, after the cut.", ((SP, "SALVAGE", 1),)),
+    Param("exact_clock", "own", "Unknown ends: use the listing time", True, "bool",
+          help="Quant review 1: an auction that vanished between two pictures without a clear"
+               " sign counts as sold with the chance that it vanished before its listing time"
+               " (2, 8 or 24 h from the time it was posted) ran out.",
+          targets=((SC, "EXACT_CLOCK", 1),)),
+    Param("last_share", "own", "Unknown ends: share bought when it could also have run out",
+          0.20, "pct", 0, 1, "Of the auctions that could have run out in the same hour, this"
+          " share is taken as bought.", ((SC, "LAST_SHARE", 1),)),
+    Param("max_post_gap", "own", "Unknown ends: picture gap trusted (hours)", 2.0, "hours", 0.5,
+          24, "When the picture before the first sighting is older than this, the posting time"
+          " is not known well enough and the old weight is used.",
+          ((SC, "MAX_POST_GAP_H", 1),)),
+    Param("ingame_timing", "own", "Time the auctions with the in-game scans", True, "bool",
+          help="Quant review 11: the scans of the in-game addon say, to the minute, which"
+               " auctions were still listed and which were gone: they narrow the moment each"
+               " auction ended and so its chance to have been bought.",
+          targets=((IH, "INGAME_TIMING", 1),)),
+    Param("api_lag_auto", "own", "Measure the delay of the API pictures", True, "bool",
+          help="Compares the in-game scans with the API pictures to measure how old a picture"
+               " is when it is published.", targets=((IH, "API_LAG_AUTO", 1),)),
+    Param("api_lag_min", "own", "Delay of the API pictures when not measured (minutes)", 0.0,
+          "float", 0, 60, "Used until enough in-game scans measure it.",
+          ((IH, "API_LAG_MIN", 1),)),
+    Param("lag_scans", "own", "Delay: in-game scans combined", 10, "int", 1, 200,
+          "The delay is the median of this many latest scans.", ((IH, "LAG_SCANS", 1),)),
+    Param("calib_method", "own", "Correction of the chances", 3, "int", 0, 3,
+          "Quant review 2: 0 = none, 1 = isotonic (steps), 2 = Platt (smooth curve), 3 = auto:"
+          " the one that predicted best the newest auctions kept aside.",
+          ((HO, "CALIB_METHOD", 1),)),
+    Param("holdout_share", "own", "Check: newest share of auctions kept aside", 0.30, "pct",
+          0.05, 0.9, "Corrections are fitted on the older auctions and scored on these.",
+          ((HO, "HOLDOUT_SHARE", 1),)),
+    Param("holdout_min", "own", "Check: kept auctions needed to decide", 40, "int", 5, 10000,
+          "With fewer, the Platt curve is used.", ((HO, "HOLDOUT_MIN", 1),)),
+    Param("survival_mode", "own", "Hazard model of the time to sell", 1, "int", 0, 2,
+          "Quant review 5: 0 = off, 1 = used instead of the queue model when it predicted the"
+          " kept auctions better, 2 = always.", ((HO, "SURVIVAL_MODE", 1),)),
+    Param("survival_min_cases", "own", "Hazard model: auctions needed", 60, "int", 10, 100000,
+          "Replayed auctions needed to fit it.", ((SV, "MIN_CASES", 1),)),
+    Param("survival_ridge", "own", "Hazard model: shrinkage of the slopes", 1.0, "float", 0,
+          100, "Pulls the effects toward 0 (steadier with few cases).", ((SV, "RIDGE", 1),)),
+    Param("grade_mode", "own", "Confidence grade from", 1, "int", 0, 2,
+          "Quant review 7: 0 = the amount of data (class pooling), 1 = how accurate the chances"
+          " proved for items with as many sales a day, 2 = the lower of both.",
+          ((HO, "GRADE_MODE", 1),)),
+    Param("grade_ece_a", "own", "Grade A: chance error at most", 0.05, "pct", 0, 0.5,
+          "Average gap between the chance given and the share sold (kept auctions).",
+          ((HO, "GRADE_ECE_A", 1),)),
+    Param("grade_ece_b", "own", "Grade B: chance error at most", 0.10, "pct", 0, 0.5,
+          "Same for grade B.", ((HO, "GRADE_ECE_B", 1),)),
+    Param("grade_min_a", "own", "Grade A: kept auctions at least", 100, "int", 1, 100000,
+          "Auctions of the group kept aside needed for A.", ((HO, "GRADE_MIN_A", 1),)),
+    Param("grade_min_b", "own", "Grade B: kept auctions at least", 30, "int", 1, 100000,
+          "Same for B.", ((HO, "GRADE_MIN_B", 1),)),
+    Param("journal_match", "own", "Promise check: post price within", 0.02, "pct", 0, 1,
+          "A post counts as following the journal's recommended price within this share.",
+          ((O, "JOURNAL_MATCH", 1),)),
+    Param("backtest_truth", "own", "Backtest: use what really happened", 1, "int", 0, 1,
+          "Quant review 6: 1 = a variant's price is judged by the real outcome of the replayed"
+          " auction where it settles it (sold at a dearer price, or unsold at a cheaper one);"
+          " the queue rule only for the rest. 0 = the queue rule always.",
+          ((BT, "BACKTEST_TRUTH", 1),)),
+    Param("ab_share", "own", "A/B test: share of items in arm B", 0.20, "pct", 0, 0.5,
+          "Each week this share of the items (drawn by item and week) is priced with the"
+          " objective below, to measure which objective earns more on your own auctions.",
+          ((BT, "AB_SHARE", 1),)),
+    Param("ab_objective_b", "own", "A/B test: arm B aims for", 0, "int", 0, 2,
+          "0 = the chance aimed at, 1 = the most gold per hour, 2 = balanced.",
+          ((BT, "AB_OBJECTIVE_B", 1),)),
     Param("isotonic_min_cases", "own", "Cases needed to recalibrate", 60, "int", 10, 5000,
           "Checked auctions needed before the correction is used.",
           ((A, "ISOTONIC_MIN_CASES", 1),)),
-    Param("calibration_cases", "own", "Auctions checked per day", 300, "int", 50, 5000,
+    Param("calibration_cases", "own", "Auctions checked per day", 1000, "int", 50, 5000,
           "Past auctions replayed once a day per auction house to check the chances.",
           ((A, "CALIBRATION_CASES", 1),)),
     Param("calibration_hours", "own", "Check every", 20, "hours", 1, 168,
@@ -396,7 +488,7 @@ PARAMS: tuple[Param, ...] = (
           "Older journal rows are deleted.", ((BE, "JOURNAL_DAYS", 1),)),
 
     # -- flipping ----------------------------------------------------------------------
-    Param("flip_z", "flip", "Cheaper than fair value by (z)", 2.0, "float", 0.5, 6,
+    Param("flip_z", "flip", "Cheaper than fair value by (z)", 3.0, "float", 0.5, 6,
           "A buy is a deal when its price is this many standard deviations below the fair"
           " value (z <= -this).", ((F, "Z_MIN", 1),)),
     Param("flip_min_roi", "flip", "Minimum return", 0.10, "pct", 0, 5,
@@ -466,6 +558,27 @@ PARAMS: tuple[Param, ...] = (
           "A price this many robust deviations (MAD) from its neighbours is a dip.",
           ((F, "FAIR_HAMPEL_K", 1),)),
 
+    Param("flip_min_history", "flip", "Days of prices needed", 14, "days", 0, 90,
+          "Quant review 3: an item with a shorter price history is never a flip.",
+          ((F, "MIN_HISTORY_DAYS", 1),)),
+    Param("flip_kelly_cap", "flip", "Kelly: at most (share of capital)", 1.0, "pct", 0.01, 1,
+          "The Kelly size never goes beyond this share of the capital.", ((F, "KELLY_CAP", 1),)),
+    Param("flip_kelly_z", "flip", "Kelly: bet on the low end of the chance (z)", 1.28, "float",
+          0, 4, "Quant review 8: the chance to sell used for the Kelly size is the low end of"
+          " its interval (0 = the chance itself).", ((F, "KELLY_Z", 1),)),
+    Param("flip_kendall", "flip", "Correct the half-life for short histories", True, "bool",
+          help="The AR(1) estimate of how fast gaps close is biased low on short series"
+               " (Kendall): corrected.", targets=((F, "KENDALL", 1),)),
+    Param("flip_fair_source", "flip", "Fair value from", 1, "int", 0, 1,
+          "0 = the lowest price per hour, 1 = the average price of the real sales per day"
+          " (the price trades happen at), when there are enough days of sales.",
+          ((F, "FAIR_SOURCE", 1),)),
+    Param("flip_fair_sales_days", "flip", "Fair value from sales: days with sales needed", 10,
+          "days", 5, 90, "Fewer: the lowest prices are used.", ((F, "FAIR_SALES_DAYS", 1),)),
+    Param("flip_fdr", "flip", "False flips allowed (share)", 0.10, "pct", 0, 0.5,
+          "Quant review 8: with thousands of items some look cheap by chance. Only flips that"
+          " pass a Benjamini-Hochberg test at this false discovery rate stay clear (0 = off).",
+          ((F, "FDR", 1),)),
     Param("myflip_group_minutes", "flip", "My flips: one flip = purchases within (minutes)",
           60, "int", 0, 1440,
           "Purchases of the same item by the same character this close together are one"
@@ -663,6 +776,16 @@ PARAMS: tuple[Param, ...] = (
           "The deposit of an item you never posted: this share of its vendor sell price per"
           " unit and 12 hours of listing. Items you posted with Price Broker Forever use the"
           " deposit you really paid.", ((CR, "DEPOSIT_RATE", 1),)),
+    Param("craft_held_value", "craft", "Reagents I hold cost what they would sell for", True,
+          "bool", help="Quant review 10: a reagent you hold is not free: it could be sold."
+                       " It counts at its sell price after the cut.",
+          targets=((CR, "HELD_AT_SELL_VALUE", 1),)),
+    Param("craft_batch", "craft", "Find the best number of crafts", True, "bool",
+          help="Each extra craft is valued at what the extra units add (more than the market"
+               " takes in a few days sells for less) against the extra reagents.",
+          targets=((CR, "BATCH", 1),)),
+    Param("craft_batch_max", "craft", "Best batch: most crafts tried", 20, "int", 1, 500,
+          "Upper limit of the batch search.", ((CR, "BATCH_MAX", 1),)),
     Param("perf_keep", "work", "Job runs kept in the performance history", 2000, "int", 100,
           100000, "Download status shows how long each background job took and how long it"
           " waited for the database, from this many latest runs.", ((PL, "PERF_KEEP", 1),)),

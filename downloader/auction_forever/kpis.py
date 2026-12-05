@@ -99,10 +99,16 @@ V2_TYPES = {
     **{f"low_chance_{h}h": "INTEGER" for h in sellmodel.HORIZONS},
     "reserve_price": "INTEGER", "sell_floor": "INTEGER",
     "rec_price": "INTEGER", "rec_listing": "INTEGER", "rec_why": "TEXT",
+    # quant review 6 / 9: the A/B arm and the price / listing / wait plan
+    "ab_arm": "TEXT", "dp_price": "INTEGER", "dp_listing": "INTEGER", "dp_wait_h": "INTEGER",
+    "dp_value": "REAL",
     **{f"rec_prob_{h}h": "REAL" for h in sellmodel.HORIZONS},
     "flip_fill": "REAL",
 }
 V2_COLUMNS = tuple(V2_TYPES)
+# quant review 2 / 5: columns added to kpi_calib_cases (history._migrate)
+CALIB_CASE_TYPES = {"at": "INTEGER", "item_id": "INTEGER", "case_no": "INTEGER",
+                    "ahead": "REAL", "qty": "REAL", "daily": "REAL", "r": "REAL"}
 
 # Columns of item_kpis after (region, scope, item_id, suffix), in order.
 KPI_COLUMNS = (
@@ -256,13 +262,22 @@ SELECT item_id, COALESCE(suffix, '') AS suffix, unit_price, first_seen, ended_at
        CASE WHEN {_CANCELLED} THEN sold_quantity - quantity ELSE sold_quantity END AS genuine,
        CASE WHEN {_CANCELLED} THEN quantity ELSE 0 END AS cancelled,
        CASE WHEN outcome = 'expired' THEN quantity ELSE 0 END AS expired,
-       CASE WHEN outcome = 'unknown' THEN quantity * {_W} ELSE 0 END AS unk_sold,
-       CASE WHEN outcome = 'unknown' THEN quantity * (1 - {_W}) ELSE 0 END AS unk_expired,
+       CASE WHEN outcome = 'unknown' THEN quantity * {{w}} ELSE 0 END AS unk_sold,
+       CASE WHEN outcome = 'unknown' THEN quantity * (1 - {{w}}) ELSE 0 END AS unk_expired,
        CASE WHEN outcome = 'sold' THEN sold_quantity ELSE 0 END AS stored_sold
 FROM auctions INDEXED BY ix_auctions_ended
 WHERE region = ? AND house_id = ? AND ended_at > ? AND ended_at IS NOT NULL
   AND unit_price IS NOT NULL AND ended_at - last_seen <= {MAX_GAP_H * 3600}
 """
+
+
+def _units_sql() -> str:
+    """_UNITS with the weight of an unknown auction: its chance of a sale from
+    the exact expiry clock (saleclock.py, quant review 1) when known and the
+    setting is on, else the uniform weight _W."""
+    from . import saleclock
+    w = f"COALESCE(p_sold, {_W})" if saleclock.EXACT_CLOCK else _W
+    return _UNITS.replace("{w}", w)
 
 # ---------------------------------------------------------------- daily summaries
 # Reading every auction of 14 days at every download would get slow (a busy
@@ -356,7 +371,10 @@ CREATE TABLE IF NOT EXISTS kpi_calibration (
 -- when each was posted and whether it sold in time (p, y), per horizon.
 CREATE TABLE IF NOT EXISTS kpi_calib_cases (
     region TEXT NOT NULL, scope TEXT NOT NULL, horizon INTEGER NOT NULL,
-    p REAL NOT NULL, y REAL NOT NULL
+    p REAL NOT NULL, y REAL NOT NULL,
+    -- quant review 2 / 5: when it was posted (time holdout), the item, the
+    -- case (rows of one auction), and what the hazard model reads
+    at INTEGER, item_id INTEGER, case_no INTEGER, ahead REAL, qty REAL, daily REAL, r REAL
 );
 CREATE INDEX IF NOT EXISTS ix_kpi_calib_cases ON kpi_calib_cases (region, scope, horizon);
 -- 12.3 / 12.10: isotonic map of the chances per market and horizon (JSON list
@@ -458,14 +476,14 @@ def _update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> Non
             f"INSERT INTO kpi_daily SELECT ?, ?, item_id, suffix, ended_at / 86400,"
             f" kpi_bucket(unit_price), COUNT(*), SUM(genuine + unk_sold > 0),"
             f" SUM(genuine), SUM(unk_sold), SUM(expired), SUM(unk_expired), SUM(cancelled),"
-            f" SUM(stored_sold), SUM(unit_price * (genuine + unk_sold)) FROM ({_UNITS})"
+            f" SUM(stored_sold), SUM(unit_price * (genuine + unk_sold)) FROM ({_units_sql()})"
             f" WHERE true GROUP BY 3, 4, 5, 6 ON CONFLICT ({key}, bucket) DO UPDATE SET "
             + ", ".join(f"{c} = {c} + excluded.{c}" for c in sums),
             (region, house_id, *args))
         conn.execute(
             f"INSERT INTO kpi_hours SELECT ?, ?, item_id, suffix, ended_at / 86400,"
             f" CAST(ended_at / 3600 AS INTEGER) % 24, SUM(genuine + unk_sold)"
-            f" FROM ({_UNITS}) WHERE genuine + unk_sold > 0 GROUP BY 3, 4, 5, 6"
+            f" FROM ({_units_sql()}) WHERE genuine + unk_sold > 0 GROUP BY 3, 4, 5, 6"
             f" ON CONFLICT ({key}, hour) DO UPDATE SET units = units + excluded.units",
             (region, house_id, *args))
         first_scan = conn.execute("SELECT MIN(taken_at) FROM snapshots WHERE region=?"
@@ -473,7 +491,7 @@ def _update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> Non
         conn.execute(
             f"INSERT INTO kpi_to_sell SELECT ?, ?, item_id, suffix, ended_at / 86400,"
             f" CAST(ROUND((ended_at - first_seen) / 360.0) AS INTEGER), COUNT(*)"
-            f" FROM ({_UNITS}) WHERE outcome = 'sold' AND COALESCE(cancel_signal, '') = ''"
+            f" FROM ({_units_sql()}) WHERE outcome = 'sold' AND COALESCE(cancel_signal, '') = ''"
             f" AND first_seen > ? GROUP BY 3, 4, 5, 6"
             f" ON CONFLICT ({key}, tenths) DO UPDATE SET n = n + excluded.n",
             (region, house_id, *args, first_scan or 0))
@@ -906,6 +924,22 @@ def _faction_normals(conn: sqlite3.Connection, region: str, t_start: int) -> dic
     return out
 
 
+def _meta(conn: sqlite3.Connection, key: str) -> str | None:
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return row[0] if row else None
+
+
+def _del_meta(conn: sqlite3.Connection, key: str) -> None:
+    if _meta(conn, key) is None:
+        return
+    from .history import write_tx
+    with write_tx(conn):
+        conn.execute("DELETE FROM meta WHERE key=?", (key,))
+
+
 def prepare_kpis(conn: sqlite3.Connection, region: str | None = None,
                  progress=None) -> None:
     """The incremental part of the statistics, written in place in short
@@ -917,6 +951,14 @@ def prepare_kpis(conn: sqlite3.Connection, region: str | None = None,
     if reclassify_auctions(conn, progress=lambda done, total: progress and progress(
             done, total, "checking stored auctions for cancellations")):
         reset_rollups(conn)  # results changed: add the ended auctions up again
+    from . import intrahour, migrations
+    if progress:
+        progress(0, None, "using the in-game scans to time the auctions")
+    if intrahour.refine(conn):
+        reset_rollups(conn)  # sale chances changed: add the ended auctions up again
+    elif _meta(conn, migrations.REBUILD_ROLLUPS_KEY):
+        reset_rollups(conn)
+    _del_meta(conn, migrations.REBUILD_ROLLUPS_KEY)
     houses = conn.execute("SELECT DISTINCT region, house_id FROM snapshots"
                           + (" WHERE region = ?" if region else "") + " ORDER BY 1, 2",
                           (region,) if region else ()).fetchall()

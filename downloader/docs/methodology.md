@@ -111,9 +111,11 @@ than the app's price (cheaper auctions sold since the download), raising the pri
 most 50 %.
 
 **Recommended price** (one price, three chances): Price Broker fills in one price,
-chosen by 0 (0 = the 8 h price, 1 = the most gold per hour of section 6,
-2 = balanced: the most gold per hour among the prices that sell within 8 h with at least
-60 %). It is exported with its chance to sell within 2, 8 and 24 h
+chosen by 2 (0 = the 8 h price, 1 = the most gold per hour of section 6,
+2 = balanced: the most gold per hour among the prices and listing times that sell within
+that listing time with at least 25 % (2 h), 40 % (8 h) and
+60 % (24 h); section 16, quant review 4). Each item is in arm A (this
+objective) or, for 20 % of the items each week, arm B (0). It is exported with its chance to sell within 2, 8 and 24 h
 (listed for the time of section 13), the reason when it waits, and a warning when you post
 more units than about a day of sales.
 
@@ -123,7 +125,7 @@ almost surely), the high price the one at t - z se (may still sell), z = 1.28.
 
 ## 4. Calibration against what really sold (12.3)
 
-Every 20 h the model is replayed on 300 auctions
+Every 20 h the model is replayed on 1000 auctions
 posted in the market during the last weeks: the chance it would have given when each was posted (only
 data from before that moment) against whether it sold in time. Two corrections come out:
 
@@ -211,7 +213,7 @@ step / 168, so the level drifts at most about one R per week. It gives the level
 spread sigma.
 
 - **Signal**: z = (ln buy price - mu) / sigma, buy price = average of the few cheapest
-units. A flip needs z <= -2.
+units. A flip needs z <= -3.
 
 - **Mean reversion**: an AR(1) on the gaps to the fair value gives the half-life of a
 gap, -ln 2 / ln phi. Gaps that take more than 48 h to close, or a
@@ -797,3 +799,120 @@ bought - units posted cheaper >= units ahead + stack). Per variant: share sold, 
 moment (sold stacks after the cut; an unsold stack costs 5 % of its
 P50 value) and the average price against the current settings. Limits: the floor uses
 today's reserve price, and your own auctions of that moment count as competition.
+
+## 16. Quant review (2026-12): sale timing, out-of-sample checks, plans
+
+Eleven changes from the quant review of the method. Each has its setting.
+
+**1. Exact expiry clock** (on). An auction that vanished between two
+pictures without a clear sign used to count as sold with one weight. Listings on WoW:
+Forever last 2, 8 or 24 h, read from the time-left bucket of its first sighting (SHORT /
+MEDIUM 2 h, LONG 8 h, VERY_LONG 24 h). It was posted at T, uniform between the picture
+before its first sighting and that sighting (when they are at most 2 h
+apart), so it would run out at E = T + L. With A = last picture that saw it and G = first
+that did not:
+
+```
+p_after = P(E > G | E > A)   p_sold = p_after + (1 - p_after) x last share
+```
+
+(it vanished before it could run out: bought, or cancelled; when it could also have run
+out, 20 % of them are taken as bought). Every summary (demand, sell rates)
+counts an unknown end with this p_sold; p_sold >= 0.999 is a sale.
+
+**11. In-game scans inside the hour** (on). An in-game scan says,
+to the minute, which auctions were still listed and which were gone. For an unknown end
+between pictures T0 and T1, a scan at s in between that still saw it moves A to s; one
+that no longer saw its item and price moves G to s; a new auction seen at s moves its
+posting bound. The pictures of the API are some minutes old when published; the delay is
+measured from the share f of the auctions new at T1 that the scan already held:
+delay = f (T1 - T0) - (s - T0), the median of the last 10 scans
+(on; else 0 minutes).
+
+**2. Promises and out-of-sample calibration** (3). The replayed
+auctions of section 4 now also count an unknown end with its p_sold (a soft outcome) and
+leave out an auction cancelled before the horizon (censored). They are split by time: the
+newest 30 % are kept aside, the corrections fitted on the older ones and
+scored on the kept ones with the Brier score (mean of (chance - outcome)^2) and the
+calibration error ECE (gap between chance and share sold over 10 bins). Platt scaling
+
+```
+P = logistic(a + b logit(p)),  b >= 0
+```
+
+is a smooth two-parameter curve; isotonic regression the step map of section 4. Auto
+picks the lower Brier score (with fewer than 40 kept auctions: Platt), then
+fits it again on every auction. Your own auctions join every fit. The promise check (T1)
+adds "8h journal": the chance the journal held when you posted at its recommended price
+(within 2 %) against what happened.
+
+**5. Hazard model** (1). A discrete-time survival model learns
+the chance to sell from the replayed auctions directly:
+
+```
+h_j = logistic(a_j + b1 ln((ahead + stack + 1) / (sales per day + 1)) + b2 ln(price / P50) + b3 ln(1 + sales per day))
+```
+
+```
+P(sold within H) = 1 - prod over the steps (0-2 h, 2-8 h, 8-24 h) up to H of (1 - h_j)
+```
+
+fitted by weighted logistic regression on the steps each auction was watched (censored
+ones stop), with a ridge of 1 and b1, b2 <= 0 (the chance never rises
+with the price). It needs 60 auctions and replaces the queue model
+only when it scored better on the kept auctions (or always with 2). Your own offset (section
+5) still applies on top.
+
+**7. Grades by measured accuracy** (1). The kept auctions are grouped
+by sales per day (under 1, 1-10, 10-100, over 100); a group with ECE <=
+5 % on 100 auctions is A, <= 10 % on
+30 is B, else C. An item takes the grade of its group (C when the
+sell-time model has too few windows).
+
+**3. Stricter flips.** z <= -3, at least 14 days of
+price history, Kelly size at most 100 % of the capital.
+
+**8. Fair value and false flips.** With 1 the fair value is
+filtered from the average price of the units really sold each day (sold value / units,
+sales_hourly), when there are 10 days of them; else the lowest
+prices. The AR(1) of the gaps is corrected for short series (on, Kendall:
+phi = (phi^ n + 1) / (n - 3)). Kelly bets on the low end of the resale chance (Wilson,
+z = 1.28, on the effective windows). Then, per market, Benjamini-Hochberg
+on the one-sided p-values Phi(z) of every item with a z: with p(1) <= ... <= p(m),
+the cut is the largest p(i) <= q i / m, q = 10 %; a clear flip above it is
+turned off ("could be chance").
+
+**6. Backtest on real outcomes and A/B arms.** With 1 the
+backtest judges a variant by what really happened to the replayed auction where that
+settles it (the chance only falls with the price): sold at its real price p_r means sold
+at any price <= p_r, unsold at p_r means unsold at any price >= p_r; the queue rule
+decides the rest and the detail gives the share sold if all of those sold or none did.
+A/B: each week a hash of item and week puts 20 % of the items in arm B; the
+checks compare, on your own auctions, the share sold and the gold per hour listed of
+each arm.
+
+**9. Price, listing and waiting planned together** (1). Dynamic
+programming over 72 h in steps of 2 h:
+
+```
+V(T) = salvage = share x sell floor x (1 - cut)
+```
+
+```
+post(p, L) = P_t(p, L) p (1 - cut) (1 - c L / 2) + (1 - P_t(p, L)) [V(t + L) (1 - c L) - d L]
+```
+
+```
+V(t) = max( V(t + step) (1 - c step),  max over p, L of post(p, L) )
+```
+
+P_t is the chance of a post made t hours from now (past windows from that hour of the
+day), c = 1 % a day, salvage share 85 %, d the deposit per
+hour. The plan is the first post on the best path: its price, listing time and the hours
+to wait before it.
+
+**10. Batch crafting.** Reagents you hold count at what they would sell for after the
+cut (on). With on the best number of crafts (up to
+20) adds crafts while the next one pays: the extra value of its units
+(liquidation value of section 8: a few days of sales at the price, the units beyond at a
+share of the floor) against the extra reagents (the order book walked further).

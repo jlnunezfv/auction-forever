@@ -377,6 +377,50 @@ class ToolsPage(Page):
         return ("<table cellspacing=6><tr>" + "".join(f"<th>{h}</th>" for h in head)
                 + "</tr>" + cells + "</table>")
 
+    def _quant_checks(self, result: dict) -> list[str]:
+        """Quant review (section 16): out-of-sample scores, grades by accuracy,
+        the A/B arms and the in-game timing."""
+        import html as _html
+        parts = []
+        ho = result.get("holdout") or {}
+        if ho.get("scores"):
+            ch = ho.get("choice") or {}
+            rows = [[_html.escape(r["part"]), fmt.num(int(r.get("cases") or 0)),
+                     f"{r['brier']:.3f}" if r.get("brier") is not None else "–",
+                     fmt.pct(r["ece"]) if r.get("ece") is not None else "–"]
+                    for r in sorted(ho["scores"], key=lambda r: r["part"])]
+            parts.append(
+                "<b>Chances on auctions kept aside</b> (lower is better): correction in use"
+                f" <b>{_html.escape(str(ch.get('calibration', '–')))}</b>"
+                f" ({_html.escape(str(ch.get('why', '')))}), hazard model"
+                f" {'in use' if ch.get('survival') else 'not used'}."
+                + self._table(["Horizon and method", "Auctions", "Brier", "Error"], rows))
+        if ho.get("tiers"):
+            rows = [[_html.escape(r["tier"]), fmt.num(int(r.get("cases") or 0)),
+                     fmt.pct(r["ece"]) if r.get("ece") is not None else "–",
+                     _html.escape(str(r.get("grade") or "C"))] for r in ho["tiers"]]
+            parts.append("<b>Grade by measured accuracy</b>"
+                         + self._table(["Sales a day", "Auctions", "Error", "Grade"], rows))
+        ab = result.get("ab") or []
+        if ab:
+            rows = [[_html.escape(r["part"]), fmt.num(int(r.get("cases") or 0)),
+                     fmt.pct(r["value"]) if r.get("value") is not None else "–",
+                     fmt.format_money(int(r["value2"])) if r.get("value2") is not None
+                     else "–"] for r in sorted(ab, key=lambda r: r["part"])]
+            parts.append("<b>A/B test of the recommended price</b> (your own auctions)"
+                         + self._table(["Arm", "Auctions", "Sold", "Gold per hour listed"],
+                                       rows))
+        ih = result.get("intrahour") or {}
+        if ih.get("scans"):
+            parts.append(
+                f"<b>In-game timing</b>: last pass used {fmt.num(int(ih['scans']))} scans"
+                f" ({fmt.num(int(ih.get('alive') or 0))} still listed,"
+                f" {fmt.num(int(ih.get('gone') or 0))} gone,"
+                f" {fmt.num(int(ih.get('posted') or 0))} new), sale chance changed for"
+                f" {fmt.num(int(ih.get('changed') or 0))} auctions; API pictures are about"
+                f" {ih.get('lag_minutes', 0)} minutes old.")
+        return parts
+
     def _show_checks(self, result: dict) -> None:
         import html as _html
         parts = []
@@ -428,6 +472,7 @@ class ToolsPage(Page):
                 " most gold per moment at a sell rate you are happy with."
                 + self._table(["Settings", "Posted", "Sold in time", "Gold per moment",
                                "Price vs current", "Waited"], rows))
+        parts += self._quant_checks(result)
         self.checks_text.setText("<br>".join(parts) if parts else
                                  "No checks yet: they appear after the next statistics run"
                                  " (the sale check needs your own auctions with mailbox"

@@ -119,3 +119,38 @@ def _v16(conn: sqlite3.Connection) -> None:
 def _v17(conn: sqlite3.Connection) -> None:
     if "auction_id" not in _columns(conn, "my_posts"):
         conn.execute("ALTER TABLE my_posts ADD COLUMN auction_id INTEGER")
+
+
+REBUILD_ROLLUPS_KEY = "rollups_rebuild"  # meta: add the ended auctions up again (kpis)
+
+
+@step(18, "the listing time of each auction and the chance an unknown one sold"
+          " (quant review, exact expiry clock)")
+def _v18(conn: sqlite3.Connection) -> None:
+    from bisect import bisect_left
+
+    from . import saleclock
+    have = _columns(conn, "auctions")
+    for name, kind in (("listed_h", "INTEGER"), ("posted_after", "INTEGER"),
+                       ("p_sold", "REAL")):
+        if name not in have:
+            conn.execute(f"ALTER TABLE auctions ADD COLUMN {name} {kind}")
+    pictures: dict = {}
+    for region, house, taken in conn.execute(
+            "SELECT region, house_id, taken_at FROM snapshots ORDER BY 1, 2, 3"):
+        pictures.setdefault((region, house), []).append(taken)
+    rows = []
+    for region, house, auction, first, last, ended in conn.execute(
+            "SELECT region, house_id, auction_id, first_seen, last_seen, ended_at FROM auctions"
+            " WHERE outcome = 'unknown' AND ended_at IS NOT NULL").fetchall():
+        times = pictures.get((region, house)) or []
+        i = bisect_left(times, first)
+        before = times[i - 1] if i > 0 else None
+        hours = saleclock.listed_hours_from_life(first, ended)
+        if before is not None and first - before > saleclock.MAX_POST_GAP_H * 3600:
+            before = None
+        p = saleclock.p_sold(before, first, hours, last, ended)
+        rows.append((hours, before, p, region, house, auction))
+    conn.executemany("UPDATE auctions SET listed_h=?, posted_after=?, p_sold=?"
+                     " WHERE region=? AND house_id=? AND auction_id=?", rows)
+    conn.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (REBUILD_ROLLUPS_KEY,))
