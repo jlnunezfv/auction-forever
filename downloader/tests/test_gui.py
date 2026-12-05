@@ -807,3 +807,41 @@ def test_my_auctions_selling_results_tab(window, monkeypatch):
     assert page.sell_cards["posted"].value.text() == "4"
     assert page.sell_cards["extra"].value.text() not in ("", "–")
     assert any(page.tabs.tabText(i) == "Selling results (4)" for i in range(page.tabs.count()))
+
+
+def test_tables_remember_their_column_order(app, tmp_path):
+    from auction_forever.gui.widgets import Col, DataTable, reset_all_column_orders
+
+    cols = [Col("a", "A"), Col("b", "B"), Col("c", "C"), Col("d", "D")]
+    prefs = Prefs(tmp_path / "prefs.json")
+    table = DataTable("demo", list(cols), prefs)
+    assert table.column_order() == ["a", "b", "c", "d"]
+    header = table.view.horizontalHeader()
+    header.moveSection(3, 1)                     # drag the 4th column to 2nd place
+    assert table.column_order() == ["a", "d", "b", "c"]
+    assert prefs["column_order"]["demo"] == ["a", "d", "b", "c"]
+
+    # Next launch: read from prefs.json, shown in the saved order.
+    again = DataTable("demo", list(cols), Prefs(tmp_path / "prefs.json"))
+    assert again.column_order() == ["a", "d", "b", "c"]
+    # Sorting and data still follow the column, not the position.
+    again.set_rows([{"a": 1, "b": 2, "c": 3, "d": 4}])
+    logical = again.view.horizontalHeader().logicalIndex(1)
+    assert again.model.index(0, logical).data() == "4"
+
+    # A newer version adds a column and drops one: the new one goes after its
+    # default neighbour, the dropped one is ignored.
+    newer = [Col("a", "A"), Col("b", "B"), Col("e", "E"), Col("d", "D")]
+    later = DataTable("demo", newer, Prefs(tmp_path / "prefs.json"))
+    assert later.column_order() == ["a", "d", "b", "e"]
+
+    # Back to the default order: the header menu and Settings > Window.
+    again.reset_column_order()
+    assert again.column_order() == ["a", "b", "c", "d"]
+    assert "demo" not in again.prefs["column_order"]
+    table.view.horizontalHeader().moveSection(0, 3)
+    assert table.prefs["column_order"]["demo"] == ["d", "b", "c", "a"]
+    reset_all_column_orders(table.prefs)
+    assert table.column_order() == ["a", "b", "c", "d"]
+    assert table.prefs["column_order"] == {}
+    assert Prefs(tmp_path / "prefs.json")["column_order"] == {}

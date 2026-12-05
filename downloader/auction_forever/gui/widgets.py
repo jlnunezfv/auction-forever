@@ -222,9 +222,20 @@ class TableModel(QAbstractTableModel):
         self.layoutChanged.emit()
 
 
+def reset_all_column_orders(prefs) -> None:
+    """Forget the saved column order of every table and show the open ones in
+    their default order (Settings > Window)."""
+    from PySide6.QtWidgets import QApplication
+    prefs["column_order"] = {}
+    for widget in QApplication.allWidgets():
+        if isinstance(widget, DataTable):
+            widget.reset_column_order()
+
+
 class DataTable(QWidget):
     """A table with sortable columns, a header menu to choose the columns and
-    export them (CSV / Excel), remembered column widths and hidden columns.
+    export them (CSV / Excel), remembered column widths, hidden columns and
+    column order (drag a header to move its column).
 
     server_sort=True: clicking a header emits sort_changed and the page reads
     the rows again sorted by the database (for lists longer than the limit).
@@ -281,8 +292,10 @@ class DataTable(QWidget):
         self.empty.hide()
         self._save_timer = QTimer(self, singleShot=True, interval=600)
         self._save_timer.timeout.connect(self._save_widths)
+        self._restoring_order = False
         self._apply_prefs()
         header.sectionResized.connect(lambda *_a: self._save_timer.start())
+        header.sectionMoved.connect(lambda *_a: self._save_order())
         if sort:
             self._show_indicator()
 
@@ -305,6 +318,53 @@ class DataTable(QWidget):
             width = widths.get(col.key) or col.width or max(
                 70, metrics.horizontalAdvance(col.title) + 34)
             self.view.setColumnWidth(i, width)
+        self._apply_order()
+
+    # -- column order -------------------------------------------------------
+    def _saved_order(self) -> list[str]:
+        if self.prefs is None:
+            return []
+        saved = self.prefs["column_order"].get(self.key)
+        return list(saved) if isinstance(saved, list) else []
+
+    def column_order(self) -> list[str]:
+        """Column keys as shown, left to right (hidden ones included)."""
+        header = self.view.horizontalHeader()
+        return [self.cols[header.logicalIndex(v)].key for v in range(len(self.cols))]
+
+    def _apply_order(self) -> None:
+        """Show the columns in the saved order. A column that is not in the saved
+        order (new in this version) goes right after the column before it in
+        the default order; saved keys of columns that no longer exist are
+        ignored."""
+        keys = [c.key for c in self.cols]
+        order = [k for k in dict.fromkeys(self._saved_order()) if k in keys]
+        for i, key in enumerate(keys):
+            if key in order:
+                continue
+            before = keys[i - 1] if i else None
+            order.insert(order.index(before) + 1 if before in order else 0, key)
+        header = self.view.horizontalHeader()
+        self._restoring_order = True
+        try:
+            for visual, key in enumerate(order):
+                logical = keys.index(key)
+                current = header.visualIndex(logical)
+                if current != visual:
+                    header.moveSection(current, visual)
+        finally:
+            self._restoring_order = False
+
+    def _save_order(self) -> None:
+        if self._restoring_order or self.prefs is None:
+            return
+        orders = dict(self.prefs["column_order"])
+        order = self.column_order()
+        if order == [c.key for c in self.cols]:
+            orders.pop(self.key, None)   # the default order: nothing to remember
+        else:
+            orders[self.key] = order
+        self.prefs["column_order"] = orders
 
     def _save_widths(self) -> None:
         if self.prefs is None:
@@ -326,14 +386,22 @@ class DataTable(QWidget):
     def _header_menu(self, pos) -> None:
         menu = QMenu(self)
         cols_menu = menu.addMenu("Columns")
-        for i, col in enumerate(self.cols):
+        cols_menu.setToolTipsVisible(True)
+        header = self.view.horizontalHeader()
+        for visual in range(len(self.cols)):   # in the order shown
+            i = header.logicalIndex(visual)
+            col = self.cols[i]
             action = QAction(col.title, cols_menu, checkable=True)
             action.setChecked(not self.view.isColumnHidden(i))
             action.toggled.connect(lambda on, k=col.key: self.set_column_visible(k, on))
             cols_menu.addAction(action)
         cols_menu.addSeparator()
         reset = cols_menu.addAction("Default columns")
+        reset.setToolTip("Default columns, widths and order")
         reset.triggered.connect(self.reset_columns)
+        order = cols_menu.addAction("Default column order")
+        order.setEnabled(self.column_order() != [c.key for c in self.cols])
+        order.triggered.connect(self.reset_column_order)
         menu.addAction("Export to Excel / CSV...", self.export_dialog)
         menu.exec(self.view.horizontalHeader().mapToGlobal(pos))
 
@@ -345,6 +413,14 @@ class DataTable(QWidget):
             widths = dict(self.prefs["column_widths"])
             widths.pop(self.key, None)
             self.prefs["column_widths"] = widths
+        self.reset_column_order()
+
+    def reset_column_order(self) -> None:
+        """Back to the default column order (also forgets the saved one)."""
+        if self.prefs is not None and self.key in self.prefs["column_order"]:
+            orders = dict(self.prefs["column_order"])
+            orders.pop(self.key, None)
+            self.prefs["column_order"] = orders
         self._apply_prefs()
 
     # -- sorting ------------------------------------------------------------

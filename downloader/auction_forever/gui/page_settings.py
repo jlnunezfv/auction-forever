@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGroupBox, QHBoxLayout, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSpinBox,
                                QTabWidget, QVBoxLayout, QWidget)
@@ -17,7 +18,7 @@ from .page import Page
 from .settings_analysis import AnalysisTab
 from .settings_pricing import PricingTab
 from .theme import THEMES
-from .widgets import label
+from .widgets import label, reset_all_column_orders
 
 SHORTCUTS = (
     ("Ctrl+F", "Search an item"),
@@ -270,6 +271,13 @@ class SettingsPage(Page):
                                     " them.")
         self.home_market.activated.connect(self._home_market_picked)
         form.addRow("My auction house", self.home_market)
+        self.reset_order = QPushButton("Reset column order of every table")
+        self.reset_order.setToolTip(
+            "Drag a column header to move a column; the app remembers the new order of every"
+            " table. This puts every table back to its default column order (widths and"
+            " hidden columns stay as they are; right-click a header for those).")
+        self.reset_order.clicked.connect(self._reset_column_orders)
+        form.addRow("Tables", self.reset_order)
         keys = label("<br>".join(f"<b>{k}</b>: {t}" for k, t in SHORTCUTS), wrap=True)
         form.addRow("Shortcuts", keys)
         right.addWidget(look)
@@ -281,6 +289,12 @@ class SettingsPage(Page):
         self.add(self.tabs, 1)
 
     # -- WoW: Forever addon ----------------------------------------------------
+    def _reset_column_orders(self) -> None:
+        reset_all_column_orders(self.prefs)
+        self.reset_order.setText("Column order reset")
+        QTimer.singleShot(2500, lambda: self.reset_order.setText(
+            "Reset column order of every table"))
+
     def _addon_group(self) -> QGroupBox:
         box = QGroupBox("WoW: Forever addon (Auction Forever Scanner)")
         form = QFormLayout(box)

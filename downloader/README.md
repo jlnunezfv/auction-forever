@@ -144,8 +144,11 @@ light, dark or the same as Windows (Ctrl+L switches light / dark).
 
 **Every table:** click a column title to sort (again to reverse);
 **right-click a column title** to choose the columns shown or to export;
-column widths and the columns you choose are remembered (in `prefs.json`,
-next to `config.json`). **Export to Excel / CSV** (also Ctrl+E) saves the
+**drag a column title** to move its column. Column widths, the columns you
+choose and their order are remembered (in `prefs.json`, next to
+`config.json`) and come back the next time the app opens. Right-click a
+column title > Columns > **Default column order** puts one table back;
+**Settings > Window > Reset column order of every table** puts them all back. **Export to Excel / CSV** (also Ctrl+E) saves the
 rows and columns as shown: an Excel workbook (`.xlsx`) or a CSV file; money
 is written in gold as a number, so Excel can add it up. Right-click a row for
 its actions (open the item sheet, order book, follow, add to the buy list,
