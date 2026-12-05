@@ -121,54 +121,94 @@ function Buy.Rows(market)
     return rows
 end
 
--- What the app knows about a buy list entry, as the lines of the info box:
--- the market now (cheapest listing, units listed), the usual prices, how
--- fast it sells, and the entry's own limits. `now` is the time (for the
+-- What the app knows about a buy list entry, as the blocks of the info card
+-- (Card.lua): the market now (cheapest listing, units listed), the usual
+-- prices on a bar from floor to max with your limit on it, how fast it
+-- sells, and the entry's own limits and profit. `now` is the time (for the
 -- tests).
-function Buy.InfoText(e, now)
+function Buy.InfoBlocks(e, now)
     now = now or time()
     local money = ns.MoneyString
+    local Card = ns.Card
     local app = ns.Data:App()
     local entry = ns.Data:Entry(e.itemID, e.suffix or "", e.market)
-    local lines = {}
+    local blocks = {}
     local age = app and app.generatedAt and ns.FormatAge(now - app.generatedAt) or "?"
-    lines[#lines + 1] = string.format("|cffffd100What the app knows|r (%s, data %s old)",
-        ns.Data.MarketName(e.market), age)
+    blocks[#blocks + 1] = { kind = "header", text = "What the app knows", icon = "market",
+                            right = ns.Data.MarketName(e.market) .. ", data " .. age .. " old" }
     local seen = entry and entry.minNow and entry.minNow > 0 and entry.minNow or nil
-    if not entry then
-        lines[#lines + 1] = "No price data for this item: it was not listed when the app last looked."
-    else
-        local function m(v)
-            return v and v > 0 and money(v) or "-"
-        end
-        lines[#lines + 1] = string.format("Cheapest listed: %s   ·   units listed: %s",
-            seen and money(seen) or "none", entry.listed and tostring(entry.listed) or "-")
-        lines[#lines + 1] = string.format("Usual sale price: %s   ·   floor: %s   ·   max: %s",
-            m(entry.p50), m(entry.floor), m(entry.max))
-        lines[#lines + 1] = string.format("Sells within 2 h: %s   ·   8 h: %s   ·   24 h: %s",
-            m(entry.p2), m(entry.p8), m(entry.p24))
-        lines[#lines + 1] = string.format("Sales per hour: %s   ·   confidence: %s",
-            entry.vel and string.format("%.2f", entry.vel) or "-", entry.grade or "-")
+    local function m(v)
+        return v and v > 0 and money(v) or "-"
     end
-    lines[#lines + 1] = " "
-    lines[#lines + 1] = "|cffffd100This entry|r (" .. (Buy.SOURCE_TEXT[e.source] or Buy.SOURCE_TEXT.list)
-        .. (e.added and (", added " .. ns.FormatAge(now - e.added) .. " ago") or "") .. ")"
-    local line = "Pay at most: " .. money(e.maxPrice)
+    if not entry then
+        blocks[#blocks + 1] = { kind = "note", color = "gray",
+                                text = "No price data for this item: it was not listed when the app last looked." }
+    else
+        local underLimit = seen and seen <= e.maxPrice
+        blocks[#blocks + 1] = { kind = "tiles", tiles = {
+            { label = "Cheapest listed", value = seen and money(seen) or "none",
+              color = seen and (underLimit and "green" or "orange") or "gray" },
+            { label = "Units listed", value = entry.listed and tostring(entry.listed) or "-", weight = 0.8 },
+            { label = "Usual sale price", value = m(entry.p50), highlight = true },
+            { label = "Sales per hour", value = entry.vel and string.format("%.2f", entry.vel) or "-", weight = 0.9,
+              color = entry.vel and Card.SpeedColor(entry.vel) or "gray" },
+            { label = "Confidence", value = entry.grade or "-", color = Card.GRADE_COLOR[entry.grade] or "gray",
+              weight = 0.8 },
+        } }
+        if entry.floor and entry.max and entry.max > entry.floor then
+            local marks = {
+                { value = entry.p50, label = "Usual", text = m(entry.p50), color = "gold" },
+                { value = e.maxPrice, label = "Your limit", text = m(e.maxPrice), color = "blue" },
+                { value = seen, label = "Cheapest", text = seen and money(seen) or nil,
+                  color = underLimit and "green" or "orange" },
+            }
+            if e.resell and e.resell > 0 then
+                marks[#marks + 1] = { value = e.resell, label = "Resale", text = m(e.resell), color = "purple" }
+            end
+            blocks[#blocks + 1] = { kind = "range", lo = entry.floor, hi = entry.max,
+                                    loLabel = "floor", loText = m(entry.floor),
+                                    hiLabel = "max", hiText = m(entry.max), marks = marks }
+        else
+            blocks[#blocks + 1] = { kind = "grid", columns = 2, rows = {
+                { label = "floor", value = m(entry.floor) }, { label = "max", value = m(entry.max) } } }
+        end
+        blocks[#blocks + 1] = { kind = "grid", columns = 3, rows = {
+            { label = "Sells within 2 h", value = m(entry.p2) },
+            { label = "8 h", value = m(entry.p8) },
+            { label = "24 h", value = m(entry.p24) },
+        } }
+    end
+    blocks[#blocks + 1] = { kind = "space", height = 4 }
+    blocks[#blocks + 1] = { kind = "header", text = "This entry", icon = "entry",
+                            right = (Buy.SOURCE_TEXT[e.source] or Buy.SOURCE_TEXT.list)
+                                .. (e.added and (", added " .. ns.FormatAge(now - e.added) .. " ago") or "") }
+    local rows = { { label = "Pay at most", value = money(e.maxPrice), color = "blue" } }
     if e.resell and e.resell > 0 then
         local _, faction = ns.Data.SplitMarket(e.market)
         local keep = faction == "neutral" and 0.85 or 0.95   -- after the auction house cut
         local profit = math.floor(e.resell * keep - e.maxPrice)
-        line = line .. "   ·   target resale: " .. money(e.resell) .. string.format(
-            "   ·   profit per unit after the cut: %s%s (%+d %%)", profit < 0 and "-" or "",
-            money(math.abs(profit)), math.floor(profit / math.max(1, e.maxPrice) * 100 + 0.5))
+        rows[#rows + 1] = { label = "Target resale", value = money(e.resell), color = "purple" }
+        rows[#rows + 1] = { label = "Profit/unit after cut",
+                            value = string.format("%s%s (%+d %%)", profit < 0 and "-" or "",
+                                money(math.abs(profit)), math.floor(profit / math.max(1, e.maxPrice) * 100 + 0.5)),
+                            color = profit > 0 and "green" or "red" }
     end
-    lines[#lines + 1] = line
+    if e.units then
+        rows[#rows + 1] = { label = "Units still wanted", value = tostring(Buy.Remaining(e) or e.units) }
+    end
+    blocks[#blocks + 1] = { kind = "grid", columns = #rows > 1 and 2 or 1, rows = rows }
     if e.source ~= "flip" and e.source ~= "craft" and app and (not seen or seen > e.maxPrice) then
-        lines[#lines + 1] = "|cffff8040The app did not see it at or under your limit at its last download"
+        blocks[#blocks + 1] = { kind = "banner", tone = "warn",
+            text = "The app did not see it at or under your limit at its last download"
             .. " either: the cheap listing was sold or has expired. The entry stays until you remove"
-            .. " it in the app (Portfolio, Buy list).|r"
+            .. " it in the app (Portfolio, Buy list)." }
     end
-    return table.concat(lines, "\n")
+    return blocks
+end
+
+-- The same as plain text lines.
+function Buy.InfoText(e, now)
+    return ns.Card.Flatten(Buy.InfoBlocks(e, now))
 end
 
 -- Units listed at or under `maxPrice` and their cost: (units, total copper).
@@ -726,14 +766,10 @@ function BuyUI:Build()
     d.message = w.Label(right, "", "GameFontHighlight")
     d.message:SetPoint("TOPLEFT", d.confirm, "BOTTOMLEFT", 0, -12)
     d.message:SetWidth(420)
-    -- What the app knows about the item (Buy.InfoText).
-    d.info = w.Label(right, "", "GameFontHighlightSmall")
+    -- What the app knows about the item (Buy.InfoBlocks), as a card.
+    d.info = ns.Card.New(right, 440)
     d.info:SetPoint("TOPLEFT", d.message, "BOTTOMLEFT", 0, -14)
-    d.info:SetWidth(440)
-    d.info:SetJustifyH("LEFT")
-    if d.info.SetSpacing then
-        d.info:SetSpacing(3)
-    end
+    d.info:SetPoint("RIGHT", right, "RIGHT", -12, 0)
     d.help = w.Label(right, "Buy asks the game for the real price (stackable goods) or picks the"
         .. " cheapest listing (gear and other items); Confirm buys only at or under the price limit."
         .. " The app records the purchase (Portfolio) after /reload or logout.", "GameFontDisableSmall")
@@ -823,11 +859,11 @@ function BuyUI:Refresh()
         d.market:SetText("")
         d.buy:Disable()
         d.message:SetText(Buy.lastMessage or "")
-        d.info:SetText("")
+        d.info:Clear()
         return
     end
     local e = s.entry
-    d.info:SetText(Buy.InfoText(e))
+    d.info:Render(Buy.InfoBlocks(e))
     d.name:SetText(Buy.Name(e) ..
         (e.suffix and e.suffix ~= "" and (" " .. e.suffix) or ""))
     local resell = e.resell and ("  ·  resell at " .. ns.MoneyString(e.resell)) or ""

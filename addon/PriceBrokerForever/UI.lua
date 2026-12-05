@@ -18,6 +18,7 @@ ns.UI = UI
 UI.DISPLAY_MODE = {}     -- our own auction house display mode (shows no Blizzard frame)
 local ROW_HEIGHT = 18
 local LIST_WIDTH = 270
+local AUCTION_ROWS = 7     -- rows of the current auctions list (the info card takes the rest)
 local QUALITY_FALLBACK = { [0] = "ff9d9d9d", "ffffffff", "ff1eff00", "ff0070dd", "ffa335ee", "ffff8000" }
 
 local function QualityColor(quality)
@@ -505,10 +506,10 @@ function UI:CreateDetail(panel)
     name:SetPoint("LEFT", icon, "RIGHT", 6, 6)
     local owned = Label(frame, "", "GameFontHighlightSmall")
     owned:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -2)
-    local stats = Label(frame, "", "GameFontHighlightSmall")
+    -- What the app knows about the item (UI.SellBlocks), as a card.
+    local stats = ns.Card.New(frame, 480)
     stats:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -6)
-    stats:SetPoint("RIGHT", frame, "RIGHT", -6, 0)
-    stats:SetWordWrap(true)
+    stats:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
     self.d = { icon = icon, name = name, owned = owned, stats = stats }
 
     -- Current auctions.
@@ -524,7 +525,7 @@ function UI:CreateDetail(panel)
     local columns = Label(frame, "Unit price                      Quantity      Time left        Seller", "GameFontDisableSmall")
     columns:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 4, -6)
 
-    local list = ScrollList(frame, 9, function(parent)
+    local list = ScrollList(frame, AUCTION_ROWS, function(parent)
         local row = CreateFrame("Button", nil, parent)
         row.price = Label(row, "", "GameFontHighlightSmall")
         row.price:SetPoint("LEFT", row, "LEFT", 4, 0)
@@ -555,7 +556,7 @@ function UI:CreateDetail(panel)
     end)
     list:SetPoint("TOPLEFT", columns, "BOTTOMLEFT", -4, -2)
     list:SetPoint("RIGHT", frame, "RIGHT", -4, 0)
-    list:SetHeight(9 * ROW_HEIGHT)
+    list:SetHeight(AUCTION_ROWS * ROW_HEIGHT)
     self.auctionList = list
 
     -- Post box.
@@ -623,6 +624,52 @@ function UI:CreateDetail(panel)
     self.d.postButton, self.d.lastButton, self.d.postBox = postButton, last, post
 end
 
+-- What the app knows about an item to sell, as the blocks of the info card
+-- (Card.lua): the price to sell within 2 / 8 / 24 h with the chosen one
+-- highlighted, the usual price, floor and max, how fast it sells, the app's
+-- advice on when to sell and how your own auctions of it went.
+function UI.SellBlocks(e, settings, market, timingHours, now)
+    local Card = ns.Card
+    local function m(v)
+        return v and v > 0 and ns.MoneyString(v) or "-"
+    end
+    local blocks = {
+        { kind = "header", text = "App prices", icon = "coins",
+          right = ns.Data.MarketName(market) .. ", 80 % chance to sell" },
+    }
+    local tiles = {}
+    for _, h in ipairs(ns.SELL_WITHIN) do
+        tiles[#tiles + 1] = { label = "Within " .. h .. " h", value = m(e["p" .. h]),
+                              highlight = h == settings.sellWithin, weight = 1.3 }
+    end
+    tiles[#tiles + 1] = { label = "Usual", value = m(e.p50), weight = 1.3 }
+    tiles[#tiles + 1] = { label = "Sold / h", value = e.vel and string.format("%.1f", e.vel) or "-",
+                          color = e.vel and Card.SpeedColor(e.vel) or "gray", weight = 0.8 }
+    tiles[#tiles + 1] = { label = "Confidence", value = e.grade or "-",
+                          color = Card.GRADE_COLOR[e.grade] or "gray", weight = 0.95 }
+    blocks[#blocks + 1] = { kind = "tiles", tiles = tiles }
+    blocks[#blocks + 1] = { kind = "grid", columns = 2, rows = {
+        { label = "Floor (lowest sensible price)", value = m(e.floor) },
+        { label = "Max (above this it rarely sells)", value = m(e.max) } } }
+    local advice, history = ns.Data.Timing(e, timingHours, now)
+    if advice then
+        blocks[#blocks + 1] = { kind = "banner", tone = advice.tone,
+                                text = advice.text .. (advice.forPrice and (" (" .. advice.forPrice .. ")") or "") }
+    end
+    if history then
+        local value = string.format("%d sold, %d expired, %d cancelled", history.sold, history.expired,
+            history.cancelled)
+        if history.unsold > 0 then
+            value = value .. string.format(", %d unsold in a row", history.unsold)
+        end
+        blocks[#blocks + 1] = { kind = "segments", label = "Your auctions", value = value,
+            color = history.unsold > 0 and "orange" or "white",
+            parts = { { count = history.sold, color = "green" }, { count = history.expired, color = "orange" },
+                      { count = history.cancelled, color = "gray" } } }
+    end
+    return blocks
+end
+
 function UI:SetPrice(copper, reason, byUser)
     self.d.money:Set(copper)
     self.d.reason:SetText(reason and ("Suggested: " .. reason .. ".") or "")
@@ -684,7 +731,8 @@ function UI:RefreshDetail()
         d.icon:SetTexture(nil)
         d.name:SetText("Choose an item on the left.")
         d.owned:SetText("")
-        d.stats:SetText(ns.Data:Problem() or "")
+        local problem = ns.Data:Problem()
+        d.stats:Render(problem and { { kind = "note", color = "red", text = problem } } or {})
         d.state:SetText("")
         self.auctionList:SetData({})
         d.money:Set(nil)
@@ -699,27 +747,11 @@ function UI:RefreshDetail()
     local e = item.entry
     local market = ns.Data:CurrentMarket()
     if e then
-        local parts = {}
-        for _, h in ipairs(ns.SELL_WITHIN) do
-            local p = e["p" .. h]
-            local text = h .. " h: " .. (p and ns.MoneyString(p) or "-")
-            if h == ns.settings.sellWithin then
-                text = "|cffffd100" .. text .. "|r"
-            end
-            parts[#parts + 1] = text
-        end
-        local extra = {}
-        if e.floor then extra[#extra + 1] = "floor " .. ns.MoneyString(e.floor) end
-        if e.p50 then extra[#extra + 1] = "usual " .. ns.MoneyString(e.p50) end
-        if e.grade then extra[#extra + 1] = "confidence " .. e.grade end
-        if e.vel then extra[#extra + 1] = string.format("%.1f sold/h", e.vel) end
         local app = ns.Data:App()
-        local timing = ns.Data.TimingText(e, app and app.timingHours)
-        d.stats:SetText(string.format("App prices to sell with 80 %% chance (%s): %s\n%s%s",
-            ns.Data.MarketName(market), table.concat(parts, "   "), table.concat(extra, "   "),
-            timing and ("\n" .. timing) or ""))
+        d.stats:Render(UI.SellBlocks(e, ns.settings, market, app and app.timingHours))
     else
-        d.stats:SetText(ns.Data:Problem() or ("The app has no price for this item in " .. ns.Data.MarketName(market) .. "."))
+        d.stats:Render({ { kind = "note", color = "gray",
+            text = ns.Data:Problem() or ("The app has no price for this item in " .. ns.Data.MarketName(market) .. ".") } })
     end
     if (tonumber(d.qty:GetText()) or 0) > item.count or not self.qtyFor or self.qtyFor ~= item.key then
         d.qty:SetText(tostring(item.count))

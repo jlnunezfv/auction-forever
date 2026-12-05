@@ -2,12 +2,13 @@
 ## Title: Price Broker Forever
 ## Notes: Adds "Price Broker" and "Broker Buy" tabs to the auction house: your bags, the current auctions and the recommended prices from the Auction Forever app, one-click posting, the app's buy list (flips and craft materials), and records your recipes and vendor prices for the app's Crafting page.
 ## Author: Auction Forever
-## Version: 1.8.0
+## Version: 1.9.0
 ## SavedVariables: PriceBrokerForeverDB
 ## OptionalDeps: PriceBrokerForever_Data
 
 Core.lua
 Data.lua
+Card.lua
 Bags.lua
 Search.lua
 Post.lua

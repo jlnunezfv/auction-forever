@@ -575,7 +575,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.8.0")
+        self.assertEqual(meta["Version"], "1.9.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
@@ -604,6 +604,69 @@ class BuyAndInventoryTest(BrokerTestCase):
         log = self.lua.globals().PriceBrokerForeverDB.buyLog[1]
         self.assertEqual((log.itemID, log.quantity, log.unitPrice, log.market, log.character),
                          (2589, 22, 845, "pve_horde", "Tester"))
+
+    def test_sell_tab_info_card(self):
+        sell = self.ns.UI
+        sell.tab.Click(sell.tab)
+        rows = sell.bagList.data
+        sell.SelectItem(sell, next(rows[i].item for i in range(1, len(rows) + 1)
+                                   if rows[i].item and rows[i].item.name == "Linen Cloth"))
+        card = sell.d.stats
+        for part in ("App prices (PvE Horde, 80 % chance to sell)", "Within 2 h: M(1200)",
+                     "Within 8 h: M(1000)", "Usual: M(1000)", "Sold / h: 12.5", "Confidence: A",
+                     "Floor (lowest sensible price): M(800)", "Max (above this it rarely sells): M(1500)"):
+            self.assertIn(part, card.text)
+        tiles = card.blocks[2].tiles
+        self.assertEqual([bool(tiles[i].highlight) for i in range(1, 4)], [False, True, False])
+        self.assertEqual(tiles[6].color, "green")              # grade A
+        self.assertGreater(card.height, 50)
+        self.assertGreater(card.nTextures, 6)                  # tiles, lines: drawn, not text only
+
+    def test_sell_card_timing_banner_and_history(self):
+        blocks = self.ns.UI.SellBlocks(self.lua.eval(
+            "{ p8 = 1000, when = 'stuck', unsold = 3, sold = 1, expired = 2, cancelled = 1 }"),
+            self.lua.eval("{ sellWithin = 8 }"), "pve_horde", 8, 1000)
+        kinds = {blocks[i].kind: blocks[i] for i in range(1, len(blocks) + 1)}
+        self.assertEqual(kinds["banner"].tone, "stuck")
+        self.assertIn("3 of your auctions", kinds["banner"].text)
+        seg = kinds["segments"]
+        self.assertEqual([seg.parts[i].count for i in range(1, 4)], [1, 2, 1])
+        self.assertIn("1 sold, 2 expired, 1 cancelled, 3 unsold in a row", seg.value)
+        blocks = self.ns.UI.SellBlocks(self.lua.eval("{ p8 = 1000, when = 'now' }"),
+                                       self.lua.eval("{ sellWithin = 8 }"), "pve_horde", 8, 1000)
+        kinds = {blocks[i].kind: blocks[i] for i in range(1, len(blocks) + 1)}
+        self.assertEqual(kinds["banner"].tone, "now")
+        self.assertNotIn("segments", kinds)
+
+    def test_card_draws_every_kind_and_reuses_its_parts(self):
+        card = self.lua.eval("function(ns) return ns.Card.New(nil, 400) end")(self.ns)
+        blocks = self.lua.eval("""{
+            { kind = "header", text = "Title", right = "right", icon = "coins" },
+            { kind = "tiles", tiles = { { label = "A", value = "1", highlight = true }, { label = "B", value = "2", weight = 2 } } },
+            { kind = "grid", columns = 2, rows = { { label = "x", value = "1" }, { label = "y", value = "2" }, { label = "z", value = "3" } } },
+            { kind = "range", lo = 100, hi = 200, loLabel = "floor", loText = "100", hiLabel = "max", hiText = "200",
+              marks = { { value = 150, label = "Usual", text = "150", color = "gold" }, { value = 900, label = "Far", text = "900" } } },
+            { kind = "meter", label = "Speed", value = "fast", fraction = 0.5 },
+            { kind = "segments", label = "Mine", value = "1/2", parts = { { count = 1, color = "green" }, { count = 2 } } },
+            { kind = "banner", text = "Sell now", tone = "now" },
+            { kind = "note", text = "note" },
+            { kind = "space", height = 5 },
+        }""")
+        card.Render(card, blocks)
+        for part in ("Title (right)", "A: 1   ·   B: 2", "x: 1   ·   y: 2   ·   z: 3", "floor: 100",
+                     "Usual: 150", "Speed: fast", "Mine: 1/2", "Sell now", "note"):
+            self.assertIn(part, card.text)
+        fonts, textures, height = card.nFonts, card.nTextures, card.height
+        self.assertGreater(height, 150)
+        card.Render(card, blocks)
+        self.assertEqual((len(card.fonts), len(card.textures)), (fonts, textures))   # reused
+        card.Clear(card)
+        self.assertEqual(card.text, "")
+        self.assertFalse(card.fonts[1].shown)
+        self.assertFalse(card.textures[1].shown)
+        position = self.ns.Card.Position
+        self.assertEqual((position(150, 100, 200), position(900, 100, 200), position(1, 100, 200)), (0.5, 1, 0))
+        self.assertEqual(self.ns.Card.Hex("gold"), "ffffd100")
 
     def test_flip_resale_price_reaches_the_sell_tab(self):
         data, sell = self.ns.Data, self.ns.UI
@@ -742,10 +805,10 @@ class BuyAndInventoryTest(BrokerTestCase):
         rows = self.ui.list.data
         self.buy.Select(self.buy, rows[5])                     # Linen Cloth, a flip
         info = self.ui.d.info.text
-        for part in ("What the app knows", "PvE Horde", "Cheapest listed: M(850)", "units listed: 340",
+        for part in ("What the app knows", "PvE Horde", "Cheapest listed: M(850)", "Units listed: 340",
                      "Usual sale price: M(1000)", "floor: M(800)", "max: M(1500)", "8 h: M(1000)",
-                     "Sales per hour: 12.50", "confidence: A", "flip found by the app",
-                     "Pay at most: M(900)", "target resale: M(1200)", "M(240) (+27 %)"):
+                     "Sales per hour: 12.50", "Confidence: A", "flip found by the app",
+                     "Pay at most: M(900)", "Target resale: M(1200)", "M(240) (+27 %)"):
             self.assertIn(part, info)
         self.assertNotIn("did not see it", info)
         self.buy.Select(self.buy, rows[3])                     # Wool Cloth, added by hand
