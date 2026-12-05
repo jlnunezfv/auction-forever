@@ -787,7 +787,10 @@ are counted; 50 % of them are taken as bought, giving
 factor = 1 + hidden units per scan / units sold per hour
 ```
 
-shown always, used to raise the demand only with off.
+shown always, used to raise the demand only with off. A listing counts
+as held when the API first saw the same item, stack and unit price within 2 hours after the
+scan; once those 2 hours of pictures are in, the scan's units never change and are kept
+instead of being counted again at every run.
 
 **Backtest of the settings** (T5, on): once a day,
 200 past moments of the market (auctions posted in the last weeks) are
