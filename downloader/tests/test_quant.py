@@ -3,7 +3,6 @@ survival model, gold-per-hour objective, flips, grades, backtest, DP plan and
 batch crafting."""
 
 import math
-import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from auction_forever import intrahour, saleclock
