@@ -87,6 +87,9 @@ class MyAuctionsPage(Page):
                 " left, after the 5 % cut", 120),
             Col("repost_net", "If reposted", "money", "Expected gold if posted again at the"
                 " suggested price (24 h), after the cut and a new deposit", 120),
+            Col("seen_from", "Seen in", tip="In-game scan: a scan of the Auction Forever"
+                " Scanner listed it. Your post: posted with Price Broker after the latest"
+                " scan, shown from its log until a scan sees it"),
             Col("market", "Auction house", hidden=True),
             Col("seen_at", "Last seen", "time", hidden=True),
             Col("item_id", "Item ID", "id", hidden=True),
@@ -339,8 +342,12 @@ class MyAuctionsPage(Page):
                          None if through is None else "green" if through >= 0.8 else "orange")
         scan = fmt.time_text(result.last_scan) if result.last_scan else "never"
         chars = ", ".join(result.characters) or "none yet"
-        self.note.setText(f"Your characters: {chars}. Latest in-game scan: {scan}. Auctions"
-                          " posted after it show up after your next scan at the auction house.")
+        posted = (f" {result.posted_unscanned} posted after it with Price Broker are listed"
+                  " from its log." if result.posted_unscanned else "")
+        self.note.setText(f"Your characters: {chars}. Latest in-game scan: {scan}.{posted}"
+                          " The game writes the addons' files only on /reload or logout: after"
+                          " posting or scanning, type /reload so the app sees them (a few"
+                          " minutes later).")
         self.listed.set_rows(result.listed)
         for r in result.ended:
             r["outcome_text"] = OUTCOME_TEXT.get(r.get("outcome"), r.get("outcome") or "")

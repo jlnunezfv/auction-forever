@@ -15,6 +15,11 @@ in the time it has left and within 24 h, the price that sells within 24 h
 with the user's chance (80 %), and from that an advice: keep, repost lower,
 priced too low... The mailbox results the addon reads (my_auction_results)
 give the history: what sold, expired or was cancelled, and the gold made.
+
+Auctions posted with Price Broker Forever after the latest in-game scan of
+their auction house (my_posts) are listed too, as "posted, not scanned yet",
+until a scan sees them: the game writes the addons' files only on /reload
+or logout, so without them a fresh post would be missing for hours.
 """
 
 from __future__ import annotations
@@ -48,6 +53,7 @@ class MyAuctions:
     summary: dict = field(default_factory=dict)
     characters: list = field(default_factory=list)
     last_scan: int | None = None                   # latest in-game scan (unix time)
+    posted_unscanned: int = 0                       # listed from Price Broker posts only
 
 
 def character_of(seller: str | None) -> str:
@@ -148,6 +154,17 @@ def load(conn, region: str, now: float | None = None, tz=None, progress=None,
         entries[key] = r
 
     listed, ended = [], []
+    for r in _posts_after_scans(conn, region, now):
+        if r["auction_id"] is not None and r["api_house_id"] is not None:
+            api = conn.execute(
+                "SELECT ended_at, outcome FROM auctions WHERE region=? AND house_id=?"
+                " AND auction_id=?", (region, r["api_house_id"], r["auction_id"])).fetchone()
+            if api is not None and api[0] is not None:
+                r.update(ended_at=api[0], outcome=api[1] or "unknown")
+                ended.append(r)
+                continue
+        listed.append(r)
+        out.posted_unscanned += 1
     for key, r in entries.items():
         house = r["api_house_id"]
         api = None
@@ -201,8 +218,8 @@ def load(conn, region: str, now: float | None = None, tz=None, progress=None,
     # The analysis of each item once per auction house.
     groups: dict = {}
     for r in listed:
-        groups.setdefault((market(r["api_house_id"]), r["item_id"], r["suffix"] or ""),
-                          []).append(r)
+        mkt = r.get("market_key") or market(r["api_house_id"])
+        groups.setdefault((mkt, r["item_id"], r["suffix"] or ""), []).append(r)
     for n, ((mkt, item_id, suffix), group) in enumerate(sorted(groups.items()), 1):
         progress(f"analysing {names.get(item_id) or f'item {item_id}'}", n - 1, len(groups))
         try:
@@ -216,6 +233,13 @@ def load(conn, region: str, now: float | None = None, tz=None, progress=None,
 
     for r in listed + ended:
         r["name"] = names.get(r["item_id"]) or f"Item {r['item_id']}"
+        if r.get("source") == "post":
+            r["seen_from"] = "Your post (not scanned yet)"
+            if "ended_at" not in r:
+                r["why"] = ("Posted with Price Broker after your latest in-game scan: the"
+                            " time left counts from the post. " + (r.get("why") or ""))
+        else:
+            r["seen_from"] = "In-game scan"
         r["total"] = (r["unit_price"] or 0) * (r["quantity"] or 0)
     out.listed = sorted(listed, key=lambda r: (_TONE_ORDER.get(r.get("tone"), 9), r["name"]))
     out.ended = sorted(ended, key=lambda r: -(r.get("ended_at") or r["started_at"]))
@@ -223,6 +247,52 @@ def load(conn, region: str, now: float | None = None, tz=None, progress=None,
     out.characters = sorted({r["character"] for r in listed + ended} | mine)
     out.summary = _summary(out, conn, region, now)
     return out
+
+
+def _posts_after_scans(conn, region: str, now: float) -> list[dict]:
+    """Price Broker posts still running that no in-game scan of their
+    faction's auction house can have seen yet (posted after its latest scan),
+    as listed-auction rows."""
+    from .homehouse import LABEL_FACTION, stored_home
+    try:
+        posts = conn.execute(
+            "SELECT character, posted_at, item_id, suffix, quantity, unit_price, duration_h,"
+            " market, auction_id FROM my_posts WHERE region=? AND posted_at >= ?"
+            " ORDER BY posted_at", (region, int(now - MAX_LISTING_H * 3600))).fetchall()
+        scans = conn.execute(
+            "SELECT house_label, started_at, api_house_id FROM addon_scans WHERE region=?"
+            " AND status='complete' ORDER BY started_at", (region,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    last_scan: dict = {}
+    scan_house: dict = {}   # faction -> API house of its newest matched scan
+    for label, at, house in scans:
+        faction = LABEL_FACTION.get((label or "").lower())
+        if faction:
+            last_scan[faction] = max(last_scan.get(faction, 0), at or 0)
+            if house is not None:
+                scan_house[faction] = house
+    try:
+        home = {**scan_house, **stored_home(conn, region)}
+    except sqlite3.OperationalError:
+        home = scan_house
+    rows = []  # Price Broker logs only your own posts: every character is yours
+    for char, at, item, suffix, qty, unit, dur, mkt, auction_id in posts:
+        mkt = mkt if mkt and markets.is_market(mkt) else markets.DEFAULT_MARKET
+        faction = markets.faction_of(mkt)
+        if at <= last_scan.get(faction, 0):
+            continue  # a scan after the post shows it (or it is gone)
+        left = (min(dur or MAX_LISTING_H, MAX_LISTING_H) * 3600 - (now - at)) / 3600
+        if left <= 0:
+            continue
+        rows.append({
+            "scan_id": None, "row_no": None, "item_id": item, "suffix": suffix or "",
+            "quantity": qty, "unit_price": unit, "buyout": unit * qty, "time_left": None,
+            "seller": char, "match": "posted", "auction_id": auction_id, "started_at": at,
+            "api_house_id": home.get(faction), "character": char, "market_key": mkt,
+            "first_seen": None, "seen_at": at, "api_time_left": None,
+            "hours_low": left, "hours_high": left, "source": "post"})
+    return rows
 
 
 _TONE_ORDER = {"red": 0, "amber": 1, None: 2, "green": 3}

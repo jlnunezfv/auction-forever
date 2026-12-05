@@ -6,7 +6,16 @@ ns.TITLE = "Auction Forever Scanner"
 local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
 ns.VERSION = (GetMetadata and GetMetadata(addonName, "Version")) or "unknown"
 -- Version of the saved file layout. The desktop app checks it before importing.
-ns.FORMAT_VERSION = 1
+-- 2: the rows of a scan are packed in strings of CHUNK_ROWS rows
+-- (scan.auctionChunks) instead of one string per row (scan.auctions).
+ns.FORMAT_VERSION = 2
+-- Rows per packed string. The game loads a saved file as one Lua chunk, and
+-- Lua refuses a chunk with more than 262,143 different constants: with one
+-- string per row, two full scans (about 290,000 different rows) made the
+-- file unloadable, and the game then started the addon with no saved data
+-- at all (every scan and mail result lost). Packed, a scan is a few hundred
+-- strings.
+ns.CHUNK_ROWS = 500
 -- Field order of every auction row string (fields are separated by ";").
 ns.ROW_FORMAT = "itemID;itemString;count;minBid;minIncrement;buyout;bidAmount;timeLeft;quality;level;owner;saleStatus"
 
@@ -17,8 +26,9 @@ local DEFAULTS = {
     -- one full scan about every 15 minutes, so asking sooner returns nothing.
     cooldownSeconds = 15 * 60,
     -- Scans that keep every auction row. Older scans keep only their summary
-    -- (times, count, house) so the file stays small.
-    keepFullScans = 10,
+    -- (times, count, house) so the file stays small. The app imports each
+    -- scan once it is on disk, so a few are enough.
+    keepFullScans = 3,
     -- Scans listed in the history (with or without rows).
     keepHistory = 100,
     -- "auto" picks the house from the auctioneer you talk to.
@@ -44,23 +54,72 @@ function ns.Print(message)
     print("|cff33ff99Auction Forever Scanner:|r " .. message)
 end
 
+-- Packs auction row strings into strings of CHUNK_ROWS rows joined by "\n".
+function ns.PackRows(rows)
+    local chunks = {}
+    for first = 1, #rows, ns.CHUNK_ROWS do
+        chunks[#chunks + 1] = table.concat(rows, "\n", first, math.min(#rows, first + ns.CHUNK_ROWS - 1))
+    end
+    return chunks
+end
+
+-- The old default (10 full scans) made files the game could not load.
+local OLD_KEEP_FULL_SCANS = 10
+
 function ns.InitDB()
+    -- AuctionForeverScannerCheck is saved per character, in another file:
+    -- it tells whether the account file held scans when it was last written.
+    local check = type(AuctionForeverScannerCheck) == "table" and AuctionForeverScannerCheck or {}
+    AuctionForeverScannerCheck = check
+    ns.loadFailed = false
     if type(AuctionForeverScannerDB) ~= "table" then
         AuctionForeverScannerDB = {}
+        -- The file had data last time but the game loaded nothing: it could
+        -- not read the file (too big for the game in addon versions before 1.3.0).
+        ns.loadFailed = (check.savedScans or 0) > 0 or (check.savedMail or 0) > 0
     end
     local db = AuctionForeverScannerDB
     db.formatVersion = ns.FORMAT_VERSION
     db.rowFormat = ns.ROW_FORMAT
     db.settings = db.settings or {}
+    if db.settings.keepFullScans == OLD_KEEP_FULL_SCANS then
+        db.settings.keepFullScans = nil
+    end
     for key, value in pairs(DEFAULTS) do
         if db.settings[key] == nil then
             db.settings[key] = value
         end
     end
     db.scans = db.scans or {}
+    -- Scans saved by addon versions before 1.3.0 (one string per row).
+    for _, scan in ipairs(db.scans) do
+        if type(scan.auctions) == "table" then
+            scan.auctionChunks = ns.PackRows(scan.auctions)
+            scan.auctions = nil
+        end
+    end
     db.mailResults = db.mailResults or {}
     db.lastRequestAt = db.lastRequestAt or 0
     ns.db = db
+end
+
+-- Remembers what the account file holds as the game writes it.
+function ns.UpdateCheck()
+    if ns.db and type(AuctionForeverScannerCheck) == "table" then
+        AuctionForeverScannerCheck.savedScans = #ns.db.scans
+        AuctionForeverScannerCheck.savedMail = #ns.db.mailResults
+        AuctionForeverScannerCheck.savedAt = time()
+    end
+end
+
+function ns.FullScanCount()
+    local full = 0
+    for _, scan in ipairs(ns.db.scans) do
+        if scan.auctionChunks then
+            full = full + 1
+        end
+    end
+    return full
 end
 
 function ns.RegionCode()
@@ -115,6 +174,7 @@ ns.ahOpen = false
 eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("AUCTION_HOUSE_SHOW")
 eventFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
+eventFrame:RegisterEvent("PLAYER_LOGOUT")
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then
@@ -122,8 +182,14 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         if loaded == addonName then
             ns.InitDB()
             eventFrame:UnregisterEvent("ADDON_LOADED")
-            ns.Print(string.format("%s v%s loaded. Type /afs to open the window.", ns.TITLE, ns.VERSION))
+            ns.Print(string.format("%s v%s loaded. Saved: %d scans (%d with every auction), %d mail results. Type /afs to open the window.",
+                ns.TITLE, ns.VERSION, #ns.db.scans, ns.FullScanCount(), #ns.db.mailResults))
+            if ns.loadFailed then
+                ns.Print("|cffff4040The game could not load the saved scans (the file was too big for older versions of this addon). They are lost; new scans are saved in a smaller format. Scan again at the auction house and type /reload.|r")
+            end
         end
+    elseif event == "PLAYER_LOGOUT" then
+        ns.UpdateCheck()
     elseif event == "AUCTION_HOUSE_SHOW" then
         ns.ahOpen = true
         ns.currentHouse, ns.currentHouseSource = ns.DetectHouse()

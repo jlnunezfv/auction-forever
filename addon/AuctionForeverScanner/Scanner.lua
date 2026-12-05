@@ -10,8 +10,9 @@
 --    the game does not freeze on a large auction house.
 -- 4. Some items are not in the game's item cache yet. The addon asks the game
 --    to load them and reads those rows again for a short while.
--- 5. The scan is saved in AuctionForeverScannerDB. The game writes that file
---    to disk on /reload, logout or exit.
+-- 5. The scan is saved in AuctionForeverScannerDB, its rows packed in chunks
+--    of ns.CHUNK_ROWS rows (see ns.PackRows). The game writes that file to
+--    disk on /reload, logout or exit.
 local _, ns = ...
 
 local Scanner = {}
@@ -265,14 +266,14 @@ function Scanner:Finish(status, reason)
     scan.auctionCount = #rows
     scan.missingInfoCount = #self.missing
     if status == "complete" then
-        scan.auctions = rows
+        scan.auctionChunks = ns.PackRows(rows)
     end
     self.scan, self.rows, self.missing, self.total = nil, nil, nil, nil
 
     self:Store(scan)
 
     if status == "complete" then
-        local text = string.format("Scan complete: %d auctions in %s (%s - %s). Use /reload or log out to write the file.",
+        local text = string.format("Scan complete: %d auctions in %s (%s - %s). Type /reload (or log out) now: the game writes the scan to disk only then, and the Auction Forever app sees it a few minutes later.",
             scan.auctionCount, ns.FormatDuration(scan.finishedAt - scan.startedAt),
             ns.FormatTime(scan.startedAt), ns.FormatTime(scan.finishedAt))
         ns.Print(text)
@@ -290,10 +291,10 @@ function Scanner:Store(scan)
     local settings = ns.db.settings
     local full = 0
     for i = 1, #scans do
-        if scans[i].auctions then
+        if scans[i].auctionChunks then
             full = full + 1
             if full > settings.keepFullScans then
-                scans[i].auctions = nil
+                scans[i].auctionChunks = nil
                 scans[i].rowsDropped = true
             end
         end

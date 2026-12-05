@@ -83,10 +83,10 @@ It is a Lua file with one global table:
 
 ```lua
 AuctionForeverScannerDB = {
-    ["formatVersion"] = 1,           -- layout version; the reader rejects others
+    ["formatVersion"] = 2,           -- layout version (2 since 1.3.0; the reader reads 1 and 2)
     ["rowFormat"] = "itemID;itemString;count;minBid;minIncrement;buyout;bidAmount;timeLeft;quality;level;owner;saleStatus",
     ["lastRequestAt"] = 1767225600,  -- Unix time of the last full scan request
-    ["settings"] = { cooldownSeconds = 900, keepFullScans = 10, keepHistory = 100, houseOverride = "auto" },
+    ["settings"] = { cooldownSeconds = 900, keepFullScans = 3, keepHistory = 100, houseOverride = "auto" },
     ["scans"] = {                    -- newest first
         {
             ["id"] = "1767225600-Alliance",   -- unique; use it to skip scans already imported
@@ -102,15 +102,26 @@ AuctionForeverScannerDB = {
             ["finishedAt"] = 1767225671,
             ["auctionCount"] = 48213,
             ["missingInfoCount"] = 0,
-            ["addonVersion"] = "1.2.0",
-            ["auctions"] = { "row", "row", ... }, -- only complete scans; dropped on old scans
+            ["addonVersion"] = "1.3.0",
+            ["auctionChunks"] = { "row\nrow\n...", ... }, -- only complete scans; dropped on old scans
             ["rowsDropped"] = true,           -- set when the rows were trimmed
         },
     },
 }
 ```
 
-Each auction row is one string with 12 fields separated by `;`:
+The rows are packed: each string of `auctionChunks` holds up to 500 rows
+separated by a newline (`\n`). Format 1 (addon 1.2.0 and older) kept one
+string per row in `auctions`; the game loads a saved file as one Lua chunk,
+and Lua refuses a chunk with more than 262,143 different constants, so a file
+with two full scans (about 290,000 different rows) could not be loaded and the
+game started the addon with no saved data: every scan and mail result was
+lost. Version 1.3.0 packs old scans when it loads them, keeps 3 full scans
+instead of 10 (the app imports each scan once it is on disk), and keeps a
+small per-character record (`AuctionForeverScannerCheck`) so that it can say
+in the chat when the game could not load the saved data.
+
+Each auction row has 12 fields separated by `;`:
 
 | # | Field | Meaning |
 |---|-------|---------|
@@ -127,7 +138,7 @@ Each auction row is one string with 12 fields separated by `;`:
 | 11 | owner | Seller name (empty when the game hides it) |
 | 12 | saleStatus | Sale status from the game |
 
-Only the 10 newest complete scans keep their rows; older ones keep the summary
+Only the 3 newest complete scans keep their rows; older ones keep the summary
 (up to 100 scans). Both limits are in `settings`.
 
 ## Mailbox results (real sales)

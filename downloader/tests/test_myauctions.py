@@ -72,3 +72,42 @@ def test_hours_left_and_character():
     assert (low, high) == (10, 22)  # 12 to 48 h two hours ago, at most 24 h listings
     low, high = myauctions.hours_left("LONG", 0, 3600, first_seen=-23 * 3600)
     assert high == 0
+
+
+def _post(conn, at, qty, price, auction_id=None, market="pve_alliance", char="Me"):
+    conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, suffix, quantity,"
+                 " unit_price, duration_h, market, imported_at, auction_id) VALUES"
+                 " ('eu', ?, ?, ?, '', ?, ?, 24, ?, 0, ?)",
+                 (char, at, ORE, qty, price, market, auction_id))
+
+
+def test_posts_after_the_latest_scan_are_listed(tmp_path):
+    db = make(tmp_path)
+    conn = dbfiles.connect(tmp_path / "history.db")
+    last = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE house_id = ?",
+                        (ALLIANCE.id,)).fetchone()[0]
+    sold = conn.execute("SELECT auction_id FROM auctions WHERE house_id=110 AND"
+                        " ended_at IS NOT NULL LIMIT 1").fetchone()[0]
+    _scan(conn, last - 7200, [(ORE, 3, 500, "Me Forever", None)])
+    _post(conn, last - 9000, 2, 130)                  # before the scan: the scan covers it
+    _post(conn, last - 600, 5, 110)                   # after it: not scanned yet
+    _post(conn, last - 500, 1, 105, auction_id=sold)  # after it, but the API saw it end
+    _post(conn, last - 400, 4, 99, char="Alt")        # a character never scanned: still mine
+    _post(conn, last - 30 * 3600, 6, 90)              # too old to still be listed
+    _post(conn, last - 300, 7, 95, market="pve_horde")  # Horde: never scanned there
+    conn.commit()
+    mine = myauctions.load(conn, "eu", now=last + 600)
+    posts = {r["unit_price"]: r for r in mine.listed if r.get("source") == "post"}
+    assert sorted(posts) == [95, 99, 110]
+    assert mine.posted_unscanned == 3
+    assert posts[110]["seen_from"] == "Your post (not scanned yet)"
+    assert posts[110]["why"].startswith("Posted with Price Broker")
+    assert 22 < posts[110]["hours_high"] <= 24 and posts[110]["character"] == "Me"
+    assert posts[110]["market"] == "PvE Alliance" and posts[95]["market"] == "PvE Horde"
+    assert posts[110]["chance_left"] is not None
+    assert any(r["unit_price"] == 105 and r.get("source") == "post" for r in mine.ended)
+    assert "Alt" in mine.characters
+    scanned = [r for r in mine.listed if r.get("source") != "post"]
+    assert [r["seen_from"] for r in scanned] == ["In-game scan"] * len(scanned)
+    conn.close()
+    db.close()
