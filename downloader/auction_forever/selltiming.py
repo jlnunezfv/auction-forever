@@ -120,6 +120,7 @@ def shifted(model: sm.Model, hours_ahead: int) -> sm.Model:
     out = sm.Model(sm.Series(s.demand, s.posts, s.covered, anchor, s.first_hour, s.memo),
                    model.book, model.p50)
     out.recal, out.offset = model.recal, model.offset
+    out.survival = model.survival
     out.fixed_low = sm.market_low(model)
     return out
 

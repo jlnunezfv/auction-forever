@@ -99,10 +99,16 @@ V2_TYPES = {
     **{f"low_chance_{h}h": "INTEGER" for h in sellmodel.HORIZONS},
     "reserve_price": "INTEGER", "sell_floor": "INTEGER",
     "rec_price": "INTEGER", "rec_listing": "INTEGER", "rec_why": "TEXT",
+    # quant review 6 / 9: the A/B arm and the price / listing / wait plan
+    "ab_arm": "TEXT", "dp_price": "INTEGER", "dp_listing": "INTEGER", "dp_wait_h": "INTEGER",
+    "dp_value": "REAL",
     **{f"rec_prob_{h}h": "REAL" for h in sellmodel.HORIZONS},
     "flip_fill": "REAL",
 }
 V2_COLUMNS = tuple(V2_TYPES)
+# quant review 2 / 5: columns added to kpi_calib_cases (history._migrate)
+CALIB_CASE_TYPES = {"at": "INTEGER", "item_id": "INTEGER", "case_no": "INTEGER",
+                    "ahead": "REAL", "qty": "REAL", "daily": "REAL", "r": "REAL"}
 
 # Columns of item_kpis after (region, scope, item_id, suffix), in order.
 KPI_COLUMNS = (
@@ -365,7 +371,10 @@ CREATE TABLE IF NOT EXISTS kpi_calibration (
 -- when each was posted and whether it sold in time (p, y), per horizon.
 CREATE TABLE IF NOT EXISTS kpi_calib_cases (
     region TEXT NOT NULL, scope TEXT NOT NULL, horizon INTEGER NOT NULL,
-    p REAL NOT NULL, y REAL NOT NULL
+    p REAL NOT NULL, y REAL NOT NULL,
+    -- quant review 2 / 5: when it was posted (time holdout), the item, the
+    -- case (rows of one auction), and what the hazard model reads
+    at INTEGER, item_id INTEGER, case_no INTEGER, ahead REAL, qty REAL, daily REAL, r REAL
 );
 CREATE INDEX IF NOT EXISTS ix_kpi_calib_cases ON kpi_calib_cases (region, scope, horizon);
 -- 12.3 / 12.10: isotonic map of the chances per market and horizon (JSON list

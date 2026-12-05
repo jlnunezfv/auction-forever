@@ -107,9 +107,15 @@ class CraftingPage(Page):
             Col("disenchant", "Disenchant value", "money", "Average materials one craft gives"
                 " when disenchanted, at their auction house value after the cut", 120),
             Col("cost", "Material cost", "money", "Reagents of one craft: the cheapest of the"
-                " order book now, or a vendor when cheaper", 120),
+                " order book now, or a vendor when cheaper; reagents you hold count at what"
+                " they would sell for", 120),
             Col("profit", "Profit", "money", "Best use minus material cost", 120),
             Col("margin", "Margin", "signed", "Profit / material cost"),
+            Col("batch_crafts", "Best batch", "num", "Number of crafts with the most profit"
+                " when each extra craft sells for less (more units than the market takes"
+                " in a few days) and its reagents cost more (the order book walked further)",
+                90),
+            Col("batch_profit", "Batch profit", "money", "Profit of the best batch", 120),
             Col("best_use", "Best use", width=100),
             Col("velocity", "Sales / hour", "rate", "Units of the item sold per hour in this"
                 " market"),

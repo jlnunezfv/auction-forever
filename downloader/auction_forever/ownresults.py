@@ -500,23 +500,19 @@ def correct(conn, region: str, scope: str, houses, models: dict, now: int) -> di
             obs[h].append((p, y, c.weight))
             per_item.setdefault((c.item_id, c.suffix), []).append((h, p, y, c.weight))
             stamps.append((c.posted_at, h, p, y))
-    # 1. isotonic map per horizon: API cases (weight 1) + own cases
-    recal: dict = {}
-    rows = []
-    for h in sm.HORIZONS:
-        try:
-            api = [(p, y, 1.0) for p, y in conn.execute(
-                "SELECT p, y FROM kpi_calib_cases WHERE region=? AND scope=? AND horizon=?",
-                (region, scope, h))]
-        except sqlite3.OperationalError:
-            api = []
-        allc = api + obs[h]
-        if sum(w for _, _, w in allc) >= analysis.ISOTONIC_MIN_CASES and len(allc) >= 10:
-            pts = sm.isotonic_fit(allc)
-            if pts:
-                recal[h] = sm.Recal(pts)
-                rows.append((region, scope, h, now, json.dumps([list(p) for p in pts]),
-                             len(api), len(obs[h])))
+    # 1. the correction per horizon, chosen out of sample (quant review 2):
+    #    API cases (weight 1) + own cases; and maybe the hazard model (5)
+    from . import holdout
+    api_cases = holdout.load(conn, region, scope)
+    choice = holdout.choose(api_cases, obs, analysis.ISOTONIC_MIN_CASES)
+    holdout.write(conn, region, scope, choice, now)
+    recal: dict = dict(choice.recal)
+    api_n: dict = {}
+    for api_case in api_cases:
+        for h in api_case["p"]:
+            api_n[h] = api_n.get(h, 0) + 1
+    rows = [(region, scope, h, now, json.dumps([[rc.xs[i], rc.ys[i]] for i in range(len(rc.xs))]),
+             api_n.get(h, 0), len(obs[h])) for h, rc in recal.items()]
     with conn:
         conn.execute("DELETE FROM kpi_recal WHERE region=? AND scope=?", (region, scope))
         conn.executemany("INSERT INTO kpi_recal VALUES (?,?,?,?,?,?,?)", rows)
@@ -549,13 +545,42 @@ def correct(conn, region: str, scope: str, houses, models: dict, now: int) -> di
         conn.execute("DELETE FROM kpi_own_offsets WHERE region=? AND scope=?", (region, scope))
         conn.executemany("INSERT INTO kpi_own_offsets VALUES (?,?,?,?,?,?,?,?,?)", off_rows)
     offs = {(r[2], r[3]): (r[4], r[5], r[6], r[7]) for r in off_rows}
+    hazard = choice.hazard if analysis.USE_ISOTONIC else None
     for key, model in models.items():
         apply_to(model, recal, offs, key)
-    write_promised(conn, region, scope, own, stamps, calibrated, d_market, now)
+        model.survival = hazard
+    write_promised(conn, region, scope, own, stamps, calibrated, d_market, now,
+                   journal_promises(conn, region, own))
+    from . import backtest, markets
+    backtest.write_ab(conn, region, scope, own, sm.cut_of(markets.faction_of(scope)), now)
     return out
 
 
-def promised_rows(own: list, stamps: list, calibrated, d_market: float) -> list:
+JOURNAL_MATCH = 0.02   # a post counts as following the journal within this share of its price
+
+
+def journal_promises(conn, region: str, own: list) -> dict:
+    """Quant review 2: {index of the case in `own`: chance to sell within
+    8 h promised when it was posted}: the newest rec_journal row of the item
+    from the 24 hours before the post, when the post price is the
+    recommended one (within JOURNAL_MATCH)."""
+    out: dict = {}
+    for i, c in enumerate(own):
+        try:
+            row = conn.execute(
+                "SELECT rec_price, rec_prob_8h FROM rec_journal WHERE region=? AND item_id=?"
+                " AND suffix=? AND at <= ? AND at >= ? ORDER BY at DESC LIMIT 1",
+                (region, c.item_id, c.suffix, c.posted_at, c.posted_at - 86400)).fetchone()
+        except sqlite3.OperationalError:
+            return {}
+        if row and row[0] and row[1] is not None \
+                and abs(c.unit_price - row[0]) <= JOURNAL_MATCH * row[0]:
+            out[i] = float(row[1])
+    return out
+
+
+def promised_rows(own: list, stamps: list, calibrated, d_market: float,
+                  journal: dict | None = None) -> list:
     """T1: (part, cases, chance promised, share sold, detail) per horizon and,
     for the 8 h horizon, per week of posting (the last 8): the chance the
     app gives now to each of your past auctions (with its corrections)
@@ -579,6 +604,12 @@ def promised_rows(own: list, stamps: list, calibrated, d_market: float) -> list:
                 detail["median_hours_to_sell"] = hours[len(hours) // 2]
         rows.append((f"{h}h", n, sum(x[1] for x in v) / n, sum(x[2] for x in v) / n,
                      json.dumps(detail)))
+    # the promise in force when you posted (the journal), against what happened
+    jv = [(p, y) for i, p in (journal or {}).items()
+          if (y := own[i].outcome(8)) is not None]
+    if jv:
+        rows.append(("8h journal", len(jv), sum(p for p, _ in jv) / len(jv),
+                     sum(y for _, y in jv) / len(jv), None))
     for week in sorted(weeks)[-8:]:
         v = weeks[week]
         rows.append((f"week {week}", len(v), sum(x[0] for x in v) / len(v),
@@ -587,8 +618,8 @@ def promised_rows(own: list, stamps: list, calibrated, d_market: float) -> list:
 
 
 def write_promised(conn, region: str, scope: str, own: list, stamps: list, calibrated,
-                   d_market: float, now: int) -> None:
-    rows = promised_rows(own, stamps, calibrated, d_market)
+                   d_market: float, now: int, journal: dict | None = None) -> None:
+    rows = promised_rows(own, stamps, calibrated, d_market, journal)
     try:
         with conn:
             conn.execute("DELETE FROM kpi_checks WHERE region=? AND scope=? AND kind='promised'",

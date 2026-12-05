@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 
 MIN_ENGINE_UNITS = 5        # genuine units sold in the window to run the model
 CALIBRATION_HOURS = 20      # calibration at most once a day
-CALIBRATION_CASES = 300     # auctions replayed per house
+CALIBRATION_CASES = 1000    # auctions replayed per house
 CALIB_MIN_CASES = 30        # 80 % cases needed to trust the hit rate
 CALIB_LOW = 0.75            # below this the house uses the 85 % quantile
 MISS_K = 20                 # prior strength of the house rate for an item's miss rate
@@ -433,7 +433,7 @@ def pooled_grade(k: dict, rates: dict, item: int, few: bool) -> str:
 
 
 def recommend_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
-                     deposit_h: float) -> dict:
+                     deposit_h: float, objective: int | None = None) -> dict:
     """P3 / P5: the one recommended price (Price algorithm > What you aim
     for > Recommended price), its listing time and its chance of selling
     within 2, 8 and 24 hours."""
@@ -446,7 +446,7 @@ def recommend_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
     extra = [int(v) for v in (pct.get("p50"), pct.get("p75"), pct.get("p90")) if v]
     plan = selltiming.PLAN_HORIZON if selltiming.PLAN_HORIZON in sm.HORIZONS else 8
     rec = sm.recommend(model, qty, res, cut, deposit_h, extra, sm.sell_floor(k), plan,
-                       k.get(f"listing_{plan}h"))
+                       k.get(f"listing_{plan}h"), objective)
     if rec is None:
         return {"rec_price": None, "rec_listing": None, "rec_why": None,
                 **{f"rec_prob_{h}h": None for h in sm.HORIZONS}}
@@ -541,14 +541,54 @@ def event_days(conn) -> set:
     return out
 
 
+def my_items(conn, region: str, now: int) -> set:
+    """Quant review 9: (item_id, suffix) you hold, list or posted in the last
+    30 days."""
+    out: set = set()
+    for sql, args in (
+            ("SELECT DISTINCT item_id, COALESCE(suffix, '') FROM my_inventory WHERE region=?",
+             (region,)),
+            ("SELECT DISTINCT item_id, COALESCE(suffix, '') FROM my_posts WHERE region=?"
+             " AND posted_at >= ?", (region, now - 30 * 86400))):
+        try:
+            out |= {(i, s) for i, s in conn.execute(sql, args)}
+        except sqlite3.OperationalError:
+            pass
+    return out
+
+
+def sales_daily_all(conn, region: str, houses, since: int) -> dict:
+    """Quant review 8: {item: [(day, average price of the units really
+    sold that day)]} of the market's houses, oldest first (sales_hourly)."""
+    houses = tuple(houses)
+    out: dict = {}
+    try:
+        for item, day, value, units in conn.execute(
+                "SELECT item_id, hour / 86400, SUM(sold_value), SUM(sold) FROM sales_hourly"
+                f" WHERE region=? AND house_id {_in(houses)} AND hour >= ? AND sold > 0"
+                " AND sold_value > 0 GROUP BY 1, 2 ORDER BY 1, 2", (region, *houses, since)):
+            if units:
+                out.setdefault(item, []).append((day, value / units))
+    except sqlite3.OperationalError:
+        return {}
+    return out
+
+
 def fair_of(conn, region: str, market: str, key, days: dict, t_end: int,
-            skip_days: set, hourly: dict | None = None):
-    """The fair value of an item (flipping.py): hourly lowest prices of the
-    market for plain items, daily ones for items with a suffix. hourly: the
-    market's hourly lowest prices already read (hourly_lowest_all)."""
+            skip_days: set, hourly: dict | None = None, sales: dict | None = None):
+    """The fair value of an item (flipping.py): with FAIR_SOURCE 1 the
+    average price of the real sales per day (when there are FAIR_SALES_DAYS
+    of them), else hourly lowest prices of the market for plain items, daily
+    ones for items with a suffix. hourly: the market's hourly lowest prices
+    already read (hourly_lowest_all); sales: sales_daily_all."""
     from . import flipping
     item, sfx = key
     since = t_end - flipping.FAIR_DAYS * 86400
+    if not sfx and flipping.FAIR_SOURCE == 1 and sales:
+        pts = [(d, p) for d, p in sales.get(item, ())
+               if not (flipping.EXCLUDE_EVENTS and d in skip_days)]
+        if len(pts) >= flipping.FAIR_SALES_DAYS:
+            return flipping.fair_value(pts, 24.0, "sales")
     if not sfx:
         if hourly is None:
             pts = hourly_lowest(conn, region, market, item, since)
@@ -700,6 +740,12 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         if flipping.CAPITAL_AUTO and not flipping.CAPITAL else 0
     stage("reading the hourly lowest prices")
     hourly = hourly_lowest_all(conn, region, scope, t_end - flipping.FAIR_DAYS * 86400)
+    from . import sellplan
+    mine = my_items(conn, region, t_end) if sellplan.SCOPE == 1 else set()
+    sales = (sales_daily_all(conn, region, houses, t_end - flipping.FAIR_DAYS * 86400)
+             if flipping.FAIR_SOURCE == 1 else {})
+    from . import holdout
+    tier_grades = holdout.tier_grades(conn, region, scope) if holdout.GRADE_MODE else {}
     stage(f"prices and flips, 0 of {len(active):,} items")
     last_note = time.monotonic()
     for n, key in enumerate(active, 1):
@@ -715,7 +761,8 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         stack = stacks.get(key) or 1
         # trend and fair value first: the reserve price (P4) needs them
         k.update(trend_fields(days.get(key, {}), t_end // 86400))
-        fair = fair_of(conn, region, scope, key, days.get(key, {}), t_end, skip_days, hourly)
+        fair = fair_of(conn, region, scope, key, days.get(key, {}), t_end, skip_days, hourly,
+                       sales)
         if fair and fair.half_life_h is not None and fair.half_life_h != float("inf"):
             k["half_life_h"] = fair.half_life_h
         low_now = sm.market_low(model)
@@ -729,6 +776,10 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
                                dep_hour.get(key[0])))
         if GRADE_POOL:
             k["grade"] = pooled_grade(k, grade_rates, key[0], k.get("engine") != "ok")
+        if tier_grades:   # quant review 7: the accuracy measured for items like it
+            measured = "C" if k.get("engine") != "ok" else \
+                tier_grades.get(holdout.tier_of(model.daily()), "C")
+            k["grade"] = holdout.combine_grades(k.get("grade") or "C", measured)
         k["undercut_minutes"] = undercuts.get(key)
         k["undercut_2h"] = sm.undercut_chance(undercuts.get(key), 2)
         k["velocity_smoothed"] = smoothed_velocity(k, rates, key[0], market.window_hours)
@@ -753,13 +804,23 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         k.update(selltiming.fields(
             model, k, stack, pct, cut, targets, dep_h_item, daily_low, t_end // 86400, t_end,
             unsold.get(key[0]) if not key[1] else None))
-        k.update(recommend_fields(model, k, pct, stack, cut, dep_h_item))
+        k["ab_arm"] = backtest.ab_arm(key[0], t_end)   # quant review 6
+        k.update(recommend_fields(model, k, pct, stack, cut, dep_h_item,
+                                  backtest.ab_objective(key[0], t_end)))
+        if sellplan.SCOPE == 2 or (sellplan.SCOPE == 1 and key in mine):   # quant review 9
+            low = sm.market_low(model)
+            k.update(sellplan.fields(
+                model, k, stack, [k.get("rec_price"), *(k.get(f"price_{h}h_80")
+                                                        for h in sm.HORIZONS),
+                                  pct.get("p50"), pct.get("p75"), pct.get("p90"),
+                                  (low + 1) if low else None], cut, dep_h_item))
         # The item is done: its model, the windows and totals worked out for
         # it and its hours are not read again. Kept until the end they added
         # up to gigabytes over the 30,000 items of a big market.
         del models[key]
         demand.pop(key, None)
         posts.pop(key, None)
+    flipping.apply_fdr(house_k)   # quant review 8: flips that could be chance
     log.info("Market %s: sell-time model for %d items in %.1f s", scope, len(active),
              time.monotonic() - started)
 
@@ -795,6 +856,25 @@ def trend_fields(days: dict, last_day: int) -> dict:
 
 
 # ---------------------------------------------------------------- calibration (12.3)
+def case_label(outcome: str, signal: str, first_seen: int, last_seen: int, ended: int | None,
+               qty: int, sold: int | None, p_sold: float | None, h: int) -> float | None:
+    """Quant review 2: did a replayed auction sell within h hours? 1 / 0, the
+    chance it sold (p_sold) for an unknown end in time, or None when it is
+    not known (cancelled before h: censored; still listed and younger than h)."""
+    in_time = ended is not None and ended - first_seen <= h * 3600
+    if in_time and signal:
+        return None                    # cancelled / relisted before h: censored
+    if in_time and outcome == "unknown":
+        return None if p_sold is None else float(p_sold)
+    if in_time and outcome == "sold":
+        return 1.0 if (sold or 0) >= qty else 0.0
+    if in_time:
+        return 0.0                     # expired (or cancelled with no sign) in time
+    if ended is not None or last_seen - first_seen >= h * 3600:
+        return 0.0                     # still listed after h hours
+    return None
+
+
 def calibrate(conn, region: str, scope: str, houses, models: dict, t_end: int,
               cases: int = CALIBRATION_CASES, seed: int | None = None) -> None:
     """Replays the model on auctions posted in the last ENGINE_DAYS days in
@@ -815,7 +895,7 @@ def calibrate(conn, region: str, scope: str, houses, models: dict, t_end: int,
     rows = conn.execute(
         "SELECT x.item_id, COALESCE(x.suffix, ''), x.first_seen, x.last_seen, x.ended_at,"
         " x.outcome, COALESCE(x.cancel_signal, ''), x.unit_price, x.start_quantity,"
-        " x.sold_quantity FROM auctions x JOIN temp.kpi_active a ON a.item_id = x.item_id"
+        " x.sold_quantity, x.p_sold FROM auctions x JOIN temp.kpi_active a ON a.item_id = x.item_id"
         f" AND a.suffix = COALESCE(x.suffix, '') WHERE x.region=? AND x.house_id {_in(houses)}"
         " AND x.last_seen >= ? AND x.first_seen >= ? AND x.unit_price IS NOT NULL",
         (region, *houses, first, first)).fetchall()
@@ -824,7 +904,8 @@ def calibrate(conn, region: str, scope: str, houses, models: dict, t_end: int,
         rows = rng.sample(rows, cases)
     stats = {h: [0, 0, 0, 0.0] for h in sm.HORIZONS}  # cases, cases_80, hits_80, brier sum
     replay = []
-    for item, sfx, first_seen, last_seen, ended, outcome, signal, price, qty, sold in rows:
+    for case_no, (item, sfx, first_seen, last_seen, ended, outcome, signal, price, qty, sold,
+                  p_sold) in enumerate(rows):
         model = models[(item, sfx)]
         hour = first_seen // 3600
         series = sm.Series(model.series.demand, model.series.posts, model.series.covered, hour,
@@ -837,15 +918,14 @@ def calibrate(conn, region: str, scope: str, houses, models: dict, t_end: int,
             (region, *houses, item, sfx, first_seen, first_seen, price)).fetchone()[0]
         past = sm.Model(series, sm.Book([price - 1], [0, ahead]) if ahead else sm.Book([], [0]),
                         model.p50)
+        daily = sm.daily_demand(model.series.demand, hour)
+        r = price / model.p50 if model.p50 else 1.0
         for h in sm.HORIZONS:
-            sold_in_time = (outcome == "sold" and signal == "" and ended is not None
-                            and ended - first_seen <= h * 3600 and sold >= qty)
-            resolved = sold_in_time or ended is not None or last_seen - first_seen >= h * 3600
-            if not resolved or outcome == "unknown":
+            y = case_label(outcome, signal, first_seen, last_seen, ended, qty, sold, p_sold, h)
+            if y is None:
                 continue
             p = past.prob(price, qty, h, raw=True)
-            y = 1.0 if sold_in_time else 0.0
-            replay.append((region, scope, h, p, y))
+            replay.append((region, scope, h, p, y, first_seen, item, case_no, ahead, qty, daily, r))
             st = stats[h]
             st[0] += 1
             st[3] += (p - y) ** 2
@@ -854,7 +934,9 @@ def calibrate(conn, region: str, scope: str, houses, models: dict, t_end: int,
                 st[2] += y
     with conn:
         conn.execute("DELETE FROM kpi_calib_cases WHERE region=? AND scope=?", (region, scope))
-        conn.executemany("INSERT INTO kpi_calib_cases VALUES (?,?,?,?,?)", replay)
+        conn.executemany(
+            "INSERT INTO kpi_calib_cases (region, scope, horizon, p, y, at, item_id, case_no,"
+            " ahead, qty, daily, r) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", replay)
         for h, (n, n80, hits, brier) in stats.items():
             conn.execute("INSERT OR REPLACE INTO kpi_calibration VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                          (region, scope, h, t_end, n, n80, hits / n80 if n80 else None,

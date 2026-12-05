@@ -349,6 +349,11 @@ class HistoryDB:
         for name, kind in V2_TYPES.items():  # methodology v2 (section 12)
             if name not in kpi_columns:
                 self.conn.execute(f"ALTER TABLE item_kpis ADD COLUMN {name} {kind}")
+        from .kpis import CALIB_CASE_TYPES
+        case_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(kpi_calib_cases)")}
+        for name, kind in CALIB_CASE_TYPES.items():  # quant review 2 / 5
+            if case_columns and name not in case_columns:
+                self.conn.execute(f"ALTER TABLE kpi_calib_cases ADD COLUMN {name} {kind}")
         if self.old_auctions:  # columns compact.upgrade() reads
             auction_columns = {r[1] for r in self.conn.execute("PRAGMA table_info(auctions)")}
             for name in ("suffix", "bonus_lists", "modifiers", "outcome_reason",

@@ -53,6 +53,10 @@ MIN_MARGIN = 0.10       # profit filter "%": profit / material cost at least thi
 DEPOSIT_RATE = 0.15     # deposit when your posts do not tell it: share of the vendor
                         # sell price per unit and 12 hours of listing
 COUNT_DISENCHANT = True  # include the disenchanting value in "best use"
+# quant review 10
+HELD_AT_SELL_VALUE = True  # reagents you hold cost what they would sell for (after the cut)
+BATCH = True             # find the best number of crafts (each next craft sells for less)
+BATCH_MAX = 20           # most crafts tried
 
 QUALITY_NUMBERS = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4,
                    "LEGENDARY": 5, "ARTIFACT": 6, "HEIRLOOM": 7}
@@ -232,15 +236,15 @@ def sell_stats(conn: sqlite3.Connection, region: str, market: str,
         try:
             rows = conn.execute(
                 f"SELECT item_id, suffix, {col}, p50, min_price_now, velocity_per_hour, grade,"
-                " listed_units FROM item_kpis WHERE region = ? AND scope = ?"
+                " listed_units, sell_floor FROM item_kpis WHERE region = ? AND scope = ?"
                 f" AND item_id IN ({marks}) ORDER BY suffix != ''", (region, market, *chunk))
             rows = rows.fetchall()
         except sqlite3.OperationalError:  # older statistics without the 2/8/24 h prices
-            rows = [(i, s, None, p, m, v, g, l) for i, s, p, m, v, g, l in conn.execute(
+            rows = [(i, s, None, p, m, v, g, l, None) for i, s, p, m, v, g, l in conn.execute(
                 "SELECT item_id, suffix, p50, min_price_now, velocity_per_hour, grade,"
                 " listed_units FROM item_kpis WHERE region = ? AND scope = ?"
                 f" AND item_id IN ({marks}) ORDER BY suffix != ''", (region, market, *chunk))]
-        for item, _sfx, p_h, p50, min_now, vel, grade, listed in rows:
+        for item, _sfx, p_h, p50, min_now, vel, grade, listed, floor in rows:
             if item in out:
                 continue
             if p_h:
@@ -252,7 +256,7 @@ def sell_stats(conn: sqlite3.Connection, region: str, market: str,
             else:
                 price, how = None, ""
             out[item] = {"price": price, "how": how, "vel": vel, "grade": grade,
-                         "min_now": min_now, "listed": listed}
+                         "min_now": min_now, "listed": listed, "floor": floor}
     return out
 
 
@@ -335,6 +339,7 @@ class Prices:
     reagents: dict = field(default_factory=dict)   # recipe_id -> [(item, qty)]
     known: dict = field(default_factory=dict)      # recipe_id -> [character]
     skills: dict = field(default_factory=dict)     # (character, profession) -> (skill, max)
+    held: dict = field(default_factory=dict)       # item -> units your characters hold
 
     def net(self, item: int) -> float | None:
         s = self.stats.get(item)
@@ -375,7 +380,7 @@ def load(conn: sqlite3.Connection, region: str, market: str) -> Prices:
                   rules=rules, blocked=not_disenchantable(conn),
                   deposits=_deposits(conn, region),
                   recipes=recipes, reagents=reagents, known=known,
-                  skills=skills)
+                  skills=skills, held=held(conn, region) if HELD_AT_SELL_VALUE else {})
 
 
 def _deposits(conn: sqlite3.Connection, region: str) -> dict:
@@ -400,8 +405,24 @@ def deposit_per_unit(p: Prices, item: int, sell_price: int | None) -> tuple[floa
     return 0.0, "unknown"
 
 
-def reagent_cost(p: Prices, item: int, need: int) -> dict:
-    """The cheapest way to get `need` units of a reagent."""
+def reagent_cost(p: Prices, item: int, need: int, use_held: bool = True) -> dict:
+    """The cheapest way to get `need` units of a reagent. Quant review 10:
+    with HELD_AT_SELL_VALUE the units you hold come first, each at what it
+    would sell for after the cut (what crafting gives up), the rest is bought."""
+    have = min(need, int(p.held.get(item, 0))) if use_held and HELD_AT_SELL_VALUE else 0
+    worth = p.net(item) if have else None
+    if have and worth is None:
+        have = 0
+    if have:
+        rest = need - have
+        row = reagent_cost(p, item, rest, False) if rest else {
+            "item_id": item, "need": 0, "vendor_price": p.vendor.get(item), "ah_units": 0,
+            "ah_average": None, "ah_last": None, "short": 0, "source": "held",
+            "unit_price": None, "cost": 0}
+        row["cost"] = (row.get("cost") or 0) + have * worth
+        row.update(need=need, held_used=have, unit_price=row["cost"] / need,
+                   source="held" if not rest else row["source"] + " + held")
+        return row
     w = walk(p.books.get(item, []), need)
     vendor = p.vendor.get(item)
     ah_avg = w.average
@@ -518,9 +539,60 @@ def analyze(p: Prices, crafts: int = 1) -> list[dict]:
             row["margin"] = row["profit"] / cost if cost else None
         else:
             row["profit"] = row["margin"] = None
+        row["batch_crafts"], row["batch_profit"] = (batch(p, r) if BATCH and row["profit"]
+                                                    and row["profit"] > 0 else (None, None))
         rows.append(row)
     rows.sort(key=lambda x: (x["profit"] is None, -(x["profit"] or 0)))
     return rows
+
+
+def batch_value(p: Prices, recipe: dict, units: float) -> float | None:
+    """What `units` crafted units are worth sold over the next days: the
+    liquidation value of sellmodel (a few days of usual sales at the sell
+    price, the units beyond at a share of the floor), or the vendor price
+    when that is more."""
+    from . import sellmodel
+    item = recipe.get("item_id")
+    stats = p.stats.get(item) or {}
+    info = p.details.get(item) or {}
+    vendor = (info.get("sell_price") or 0) * units
+    if not stats.get("price") or info.get("bind") == BIND_ON_PICKUP:
+        return float(vendor) if vendor else None
+    daily = (stats.get("vel") or 0) * 24
+    ah = sellmodel.liquidation_value(units, stats["price"], stats.get("floor") or stats["price"],
+                                     daily or None, p.cut)
+    return max(ah, float(vendor))
+
+
+def batch(p: Prices, recipe: dict) -> tuple[int | None, float | None]:
+    """Quant review 10: the number of crafts n (at most BATCH_MAX) with the
+    most profit when each next craft is worth its marginal value: value(n
+    crafts) - value(n - 1) from batch_value, against the marginal cost of its
+    reagents (the order book walked further; held units first). Stops when
+    a craft no longer pays. Returns (n, total profit) or (None, None)."""
+    made = ((recipe.get("out_min") or 1) + (recipe.get("out_max") or recipe.get("out_min")
+                                             or 1)) / 2
+    reagents = p.reagents.get(recipe["recipe_id"], [])
+    if not reagents:
+        return None, None
+    best_n, best, total = 0, 0.0, 0.0
+    prev_cost, prev_value = 0.0, 0.0
+    for n in range(1, BATCH_MAX + 1):
+        mats = [reagent_cost(p, item, qty * n) for item, qty in reagents]
+        if any(m["source"] == "no price" for m in mats):
+            break
+        cost = sum(m["cost"] for m in mats)
+        val = batch_value(p, recipe, made * n)
+        if val is None:
+            break
+        gain = (val - prev_value) - (cost - prev_cost)
+        if gain <= 0:
+            break
+        total += gain
+        prev_cost, prev_value = cost, val
+        if total > best:
+            best_n, best = n, total
+    return (best_n, best) if best_n else (None, None)
 
 
 def materials(p: Prices, recipe_id: int, crafts: int) -> list[dict]:
@@ -584,7 +656,7 @@ def list_materials(conn: sqlite3.Connection, region: str, market: str,
     out = []
     for item, n in sorted(need.items()):
         buy = max(0, n - have.get(item, 0))
-        row = reagent_cost(p, item, buy) if buy else {
+        row = reagent_cost(p, item, buy, use_held=False) if buy else {
             "item_id": item, "need": 0, "source": "held", "unit_price": None, "cost": 0,
             "short": 0, "ah_last": None, "vendor_price": p.vendor.get(item)}
         info = p.details.get(item) or {}

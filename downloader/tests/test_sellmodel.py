@@ -335,7 +335,7 @@ def test_recommended_price_and_its_chances():
     pct = {"p25": 800, "p50": 1000, "p75": 1100, "p90": 1200}
     model = sm.Model(series(4.0), book, p50=1000)
     res = sm.sell_prices(model, 1, pct, None, 1200, 0.05)
-    rec = sm.recommend(model, 1, res, 0.05, 0.0, [1000, 1100, 1200], None)
+    rec = sm.recommend(model, 1, res, 0.05, 0.0, [1000, 1100, 1200], None, objective=0)
     assert rec.price == res[8].price and rec.why == "chance"
     assert rec.chances[24] >= rec.chances[8] >= rec.chances[2]
     old = sm.OBJECTIVE

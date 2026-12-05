@@ -60,8 +60,16 @@ QUEUE_TOP_MIN_CHANCE = 0.25  # first in the queue only when it still sells with 
 FLOOR_RULE = False       # wait under the min price (P25 of the sales)
 RESERVE_RULE = True      # wait under the reserve price (what holding is worth, selltiming)
 # 2026-12 review (P5): the one recommended price
-OBJECTIVE = 0            # 0 = chance aimed at, 1 = most gold per hour, 2 = balanced
-BALANCED_MIN_CHANCE = 0.60  # balanced: most gold per hour among prices with this chance
+OBJECTIVE = 2            # 0 = chance aimed at, 1 = most gold per hour, 2 = balanced
+# quant review 4, balanced: most gold per hour among the (price, listing time)
+# that sell within that listing time with at least this chance
+MIN_CHANCE_2H = 0.25
+MIN_CHANCE_8H = 0.40
+MIN_CHANCE_24H = 0.60
+
+
+def min_chances() -> dict:
+    return {2: MIN_CHANCE_2H, 8: MIN_CHANCE_8H, 24: MIN_CHANCE_24H}
 # 2026-12 review (F3): what unsold units are worth (flips, My flips, Portfolio)
 LIQ_DAYS = 3.0           # units a usual day of sales takes in this many days sell at the 24 h price
 LIQ_EXTRA = 0.85         # the units beyond them: this share of the min price
@@ -185,6 +193,12 @@ def isotonic_fit(cases: list[tuple[float, float, float]], bins: int = 20
             for j in range(3):
                 blocks[-1][j] += b[j]
     return [(b[0] / b[2], b[1] / b[2]) for b in blocks]
+
+
+def daily_demand(demand: dict, hour: int, days: int = 7) -> float:
+    """Units bought per day in the `days` days before `hour` (quant review 5)."""
+    get = demand.get
+    return sum(get(h, 0.0) for h in range(hour - days * 24, hour)) / days
 
 
 # ---------------------------------------------------------------- the data of one item
@@ -474,6 +488,10 @@ class Model:
         # after it (from the user's own results, market + item).
         self.recal: dict = {}
         self.offset: float = 0.0
+        # quant review 5: the hazard model (survival.Hazard) used instead of
+        # the queue model when it proved better out of sample (holdout.py)
+        self.survival = None
+        self._daily: float | None = None
         # 13.2: a model shifted to a later start hour keeps the market floor
         # of now (same order book), set here so it is not computed again
         self.fixed_low: int | None = None
@@ -533,8 +551,22 @@ class Model:
 
     def prob(self, price: float, qty: float, hours: int, exclude: dict | None = None,
              raw: bool = False) -> float:
+        if not raw and self.survival is not None and self.p50:
+            p = self.survival_prob(price, qty, hours, exclude)
+            return logistic(logit(p) + self.offset) if self.offset else p
         p = self.raw_prob(price, qty, hours, exclude)
         return p if raw else self.adjust(p, hours)
+
+    def daily(self) -> float:
+        if self._daily is None:
+            self._daily = daily_demand(self.series.demand, self.series.now_hour)
+        return self._daily
+
+    def survival_prob(self, price: float, qty: float, hours: int,
+                      exclude: dict | None = None) -> float:
+        from .survival import features
+        x = features(self.book.ahead(price, exclude), qty, self.daily(), price / self.p50)
+        return self.survival.prob(x, hours)
 
     def n_eff(self, hours: int) -> float:
         """Effective number of windows: (sum w)^2 / sum w^2."""
@@ -798,21 +830,22 @@ class Recommended:
 
 def recommend(model: Model, qty: float, res: dict, cut: float, deposit_per_hour: float,
               extra: list[int], floor: int | None, plan_hours: int = 8,
-              listing: int | None = None) -> Recommended | None:
-    """P3 / P5: one price to post at, as OBJECTIVE asks, with its chance of
-    selling within 2, 8 and 24 hours. res: sell_prices results by horizon."""
+              listing: int | None = None, objective: int | None = None
+              ) -> Recommended | None:
+    """P3 / P5: one price to post at, as OBJECTIVE asks (or `objective`, the
+    A/B arm of the item), with its chance of selling within 2, 8 and 24
+    hours. res: sell_prices results by horizon."""
+    goal = OBJECTIVE if objective is None else objective
     base = res.get(plan_hours) or next((r for r in res.values() if r.price), None)
     low_ok = market_low(model)
-    if OBJECTIVE in (1, 2):
+    if goal in (1, 2):
         cands = allowed([r.price for r in res.values() if r.price] + extra, floor, low_ok)
-        if OBJECTIVE == 2:
-            cands = [p for p in cands
-                     if model.prob(p, qty, plan_hours) >= BALANCED_MIN_CHANCE]
-        best = gold_per_hour(model, qty, cands, cut, deposit_per_hour) if cands else None
+        best = gold_per_hour(model, qty, cands, cut, deposit_per_hour,
+                             min_chances() if goal == 2 else None) if cands else None
         if best is not None:
             return Recommended(best.price, best.listing,
                                {h: model.prob(best.price, qty, h) for h in HORIZONS},
-                               best.rate, "gold per hour" if OBJECTIVE == 1 else "balanced")
+                               best.rate, "gold per hour" if goal == 1 else "balanced")
     if base is None or not base.price:
         return None
     return Recommended(base.price, listing or base.listing,
@@ -835,7 +868,8 @@ class GoldPerHour:
 
 
 def gold_per_hour(model: Model, qty: float, prices: list[int], cut: float,
-                  deposit_per_hour: float = 0.0) -> GoldPerHour | None:
+                  deposit_per_hour: float = 0.0, min_chance: dict | None = None
+                  ) -> GoldPerHour | None:
     """12.9: the price and listing time with the most net gold per hour when
     the stack is posted again each time it does not sell (renewal-reward:
     every listing is a cycle, the long-run rate is the expected net of a cycle
@@ -844,12 +878,14 @@ def gold_per_hour(model: Model, qty: float, prices: list[int], cut: float,
         rate(p, L) = [P p (1 - cut) - (1 - P) d L] / [P t_sold + (1 - P) L]
 
     P = chance to sell within L, t_sold = expected hours to sell when it
-    sells, d = deposit per unit and hour (lost when it does not sell)."""
+    sells, d = deposit per unit and hour (lost when it does not sell).
+    min_chance: {listing hours: least chance to sell within it} (balanced)."""
     best = None
     for L in LISTINGS:
+        least = max(0.02, (min_chance or {}).get(L, 0.0))
         for p in sorted(set(x for x in prices if x and x > 0)):
             prob = model.prob(p, qty, L)
-            if prob <= 0.02:
+            if prob < least or prob <= 0.02:
                 continue
             eta = model.eta(p, qty, L)
             t_sold = eta if eta is not None else L * 0.75

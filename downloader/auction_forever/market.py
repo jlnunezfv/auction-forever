@@ -423,13 +423,17 @@ class MarketData(DashboardData):
     def checks(self, market: str) -> dict:
         """The checks of section 15 for one market: {kind: rows} for the sale
         check, the hidden flow and the backtest (checks.rows)."""
-        from . import checks
+        from . import checks, holdout, intrahour
         conn = self._connect()
         if conn is None:
             return {}
         try:
-            return {kind: checks.rows(conn, self.region, market, kind)
-                    for kind in ("sale_check", "hidden_flow", "backtest")}
+            out: dict = {kind: checks.rows(conn, self.region, market, kind)
+                         for kind in ("sale_check", "hidden_flow", "backtest", "ab")}
+            # quant review 2 / 5 / 7 / 11
+            out["holdout"] = holdout.report(conn, self.region, market)
+            out["intrahour"] = intrahour.stats(conn)
+            return out
         finally:
             conn.close()
 
