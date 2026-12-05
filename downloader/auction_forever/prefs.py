@@ -33,6 +33,7 @@ DEFAULTS = {
     "settings_tab": 0,
     "hidden_columns": {},       # table key -> [column keys]
     "column_widths": {},        # table key -> {column key: width}
+    "column_order": {},         # table key -> [column keys, left to right] (moved by dragging)
     "window": None,             # saved geometry (base64)
     "splitters": {},
 }
