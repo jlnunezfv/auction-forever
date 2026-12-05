@@ -484,25 +484,28 @@ function Data.DurationIndex(settings, entry)
     return 3
 end
 
--- The app's advice on when to sell (app section 13.2) and your unsold
--- auctions (13.3), as one line, or nil. `now` is the time (for the tests).
-function Data.TimingText(entry, timingHours, now)
+-- The app's advice on when to sell (app section 13.2) and your own auctions
+-- of the item (13.3), as data for the info cards: (advice, history), each nil
+-- when the app has nothing to say. advice = { tone = "now" | "wait" | "stuck",
+-- text, forPrice }; history = { sold, expired, cancelled, unsold }. `now` is
+-- the time (for the tests).
+function Data.Timing(entry, timingHours, now)
     if not entry then
-        return nil
+        return nil, nil
     end
     now = now or time()
-    local parts = {}
+    local advice
     local when = entry.when
-    local forPrice = string.format(" (for the %d h price)", timingHours or 8)
+    local forPrice = string.format("for the %d h price", timingHours or 8)
     if when == "now" then
-        parts[#parts + 1] = "|cff40ff40Sell now|r" .. forPrice
+        advice = { tone = "now", text = "Sell now", forPrice = forPrice }
     elseif when == "stuck" then
-        parts[#parts + 1] = string.format("|cffff8040Sell now at the 2 h price: %d of your auctions came back unsold in a row|r",
-            entry.unsold or 0)
+        advice = { tone = "stuck", text = string.format(
+            "Sell now at the 2 h price: %d of your auctions came back unsold in a row", entry.unsold or 0) }
     elseif when == "later" or when == "days" or when == "queue" then
         local at = entry.at
         if at and at <= now then
-            parts[#parts + 1] = "|cff40ff40Sell now|r (the wait the app advised is over)"
+            advice = { tone = "now", text = "Sell now", forPrice = "the wait the app advised is over" }
         else
             local wait = at and (at - now) / 3600 or entry.waitH or 0
             local text
@@ -519,17 +522,40 @@ function Data.TimingText(entry, timingHours, now)
             if entry["then"] and entry["then"] > 0 then
                 text = text .. " (" .. ns.MoneyString(entry["then"]) .. ")"
             end
-            parts[#parts + 1] = "|cffffd100" .. text .. "|r" .. forPrice
+            advice = { tone = "wait", text = text, forPrice = forPrice }
         end
     end
-    local expired, cancelled = entry.expired or 0, entry.cancelled or 0
-    if expired > 0 or cancelled > 0 or (entry.sold or 0) > 0 then
-        local text = string.format("Your auctions: %d sold, %d expired, %d cancelled", entry.sold or 0, expired, cancelled)
-        if (entry.unsold or 0) > 0 then
-            text = text .. string.format(", %d unsold in a row", entry.unsold)
-        end
-        parts[#parts + 1] = text
+    local history
+    local sold, expired, cancelled = entry.sold or 0, entry.expired or 0, entry.cancelled or 0
+    if sold > 0 or expired > 0 or cancelled > 0 then
+        history = { sold = sold, expired = expired, cancelled = cancelled, unsold = entry.unsold or 0 }
     end
+    return advice, history
+end
+
+Data.TONE_COLOR = { now = "ff40ff40", wait = "ffffd100", stuck = "ffff8040" }
+
+-- The same as one line of text (chat, tooltips), or nil.
+function Data.HistoryText(history)
+    if not history then
+        return nil
+    end
+    local text = string.format("Your auctions: %d sold, %d expired, %d cancelled",
+        history.sold, history.expired, history.cancelled)
+    if history.unsold > 0 then
+        text = text .. string.format(", %d unsold in a row", history.unsold)
+    end
+    return text
+end
+
+function Data.TimingText(entry, timingHours, now)
+    local advice, history = Data.Timing(entry, timingHours, now)
+    local parts = {}
+    if advice then
+        parts[#parts + 1] = "|c" .. Data.TONE_COLOR[advice.tone] .. advice.text .. "|r"
+            .. (advice.forPrice and (" (" .. advice.forPrice .. ")") or "")
+    end
+    parts[#parts + 1] = Data.HistoryText(history)
     if #parts == 0 then
         return nil
     end

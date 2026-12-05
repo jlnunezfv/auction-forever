@@ -21,9 +21,11 @@ made.
 | Price [Smart][App][Undercut][Flip]  Undercut % [0]  [x] Never below floor  [x] Never below cheapest  ...  |
 +--------------------------+------------------------------------------------+
 | Your bags        Rescan  | [icon] Linen Cloth          In your bags: 27   |
-| - Trade Goods         2  | App prices to sell with 80 % chance (PvE Horde)|
-|   Linen Cloth x27  10s   |  2 h: 12s   8 h: 10s   24 h: 9s                |
-|   Wool Cloth x4    30s   |  floor 8s  usual 10s  confidence A  12.5 sold/h|
+| - Trade Goods         2  | $ App prices        PvE Horde, 80 % to sell    |
+|   Linen Cloth x27  10s   | [2 h 12s][8 h 10s][24 h 9s][Usual][/h][Grade]  |
+|   Wool Cloth x4    30s   | Floor ........ 8s  | Max ........ 15s          |
+|                          | | Sell now (for the 8 h price)                 |
+|                          | Your auctions [=====green====|=orange=] 6 sold |
 | - Weapon              1  | Current auctions                     Refresh   |
 |   Old Sword     no price |  9s 50c   40   1 h   Bob                       |
 |                          |  9s 90c   10   ...   You                       |
@@ -34,6 +36,18 @@ made.
 |                          |              [Last price] [Suggested] [ Post ] |
 +--------------------------+------------------------------------------------+
 ```
+
+### Info cards (since 1.9.0)
+
+What the app knows about an item is drawn as a card, not as lines of text:
+a titled section with an icon, boxes for the main numbers (the "sell within"
+price you chose is highlighted in gold), label / value pairs in aligned
+columns, colours for good (green) and bad (orange / red) values, a coloured
+band with the app's advice on when to sell (green sell now, gold wait,
+orange sell at the 2 h price) and a bar of how your own auctions of the item
+went (green sold, orange expired, grey cancelled). The cards are in
+`Card.lua`; the tabs only build the list of blocks to draw
+(`UI.SellBlocks`, `Buy.InfoBlocks`).
 
 ## How to use it
 
@@ -121,11 +135,15 @@ list** (what you added in the app; it stays until you remove it there),
 **Craft materials** and **Flips found by the app** (the clear flips of the
 last download; they change with every download).
 
-The box under the buttons shows **what the app knows** about the selected
-item: the cheapest listing and the units listed at its last download, the
-usual sale price, floor and maximum, the prices that sell within 2, 8 and
-24 hours, the sales per hour and the confidence, then the entry itself: the
-most to pay, the target resale price and the profit per unit after the cut.
+The card under the buttons shows **what the app knows** about the selected
+item: boxes with the cheapest listing (green when it is at or under your
+limit, orange when above), the units listed at its last download, the usual
+sale price, the sales per hour (green fast, yellow, orange slow) and the
+confidence (A green, B, C orange); a price bar from the floor to the maximum
+with coloured marks for the usual price, your limit, the cheapest listing
+and the resale price; the prices that sell within 2, 8 and 24 hours; then
+the entry itself: the most to pay, the target resale price, the profit per
+unit after the cut (green or red) and the units still wanted.
 
 **"Not listed" on an item you added yourself** usually means the cheap
 listing you added it for was sold or has expired: your own entries are not
