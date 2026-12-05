@@ -108,7 +108,7 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                      str(state) if state else None, _num(e.get("appPrice")),
                      _num(e.get("sellWithin")),
                      str(e["priceMode"]) if e.get("priceMode") else None,
-                     1 if e.get("commodity") else 0))
+                     1 if e.get("commodity") else 0, _num(e.get("auctionID"))))
     new = 0
     if rows:
         before = conn.total_changes
@@ -117,8 +117,16 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                 "INSERT OR IGNORE INTO my_posts (region, character, posted_at, item_id, suffix,"
                 " name, quantity, unit_price, duration_h, deposit, suggested, market, realm,"
                 " imported_at, lowest, others, ah_state, app_price, sell_within, price_mode,"
-                " commodity) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-        new = conn.total_changes - before
+                " commodity, auction_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                rows)
+            new = conn.total_changes - before
+            # T4: the game names the auction a moment after the post: a post
+            # imported before that gets its id now
+            conn.executemany(
+                "UPDATE my_posts SET auction_id = ? WHERE region=? AND character=?"
+                " AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?"
+                " AND auction_id IS NULL",
+                [(r[-1], r[0], r[1], r[2], r[3], r[6], r[7]) for r in rows if r[-1]])
     buys = []
     for e in _list(db.get("buyLog")):
         if not isinstance(e, dict):
@@ -135,8 +143,25 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                 "INSERT OR IGNORE INTO my_buys (region, market, character, bought_at, item_id,"
                 " suffix, quantity, unit_price, source, paper, target_price)"
                 " VALUES (?,?,?,?,?,?,?,?,?,0,?)", buys)
+    tries = []
+    for e in _list(db.get("buyTries")):
+        if not isinstance(e, dict):
+            continue
+        at, item = _num(e.get("at")), _num(e.get("itemID"))
+        if not (at and item and e.get("result")):
+            continue
+        tries.append((region, str(e.get("character") or ""), at, item,
+                      str(e.get("suffix") or ""), e.get("market"), str(e["result"]),
+                      e.get("kind"), _num(e.get("dataAt")), _num(e.get("maxPrice"))))
+    if tries:
+        with addon_tx(conn):  # addon.db only (F1: the fill rate of flips)
+            conn.executemany(
+                "INSERT OR IGNORE INTO my_buy_tries (region, character, tried_at, item_id,"
+                " suffix, market, result, kind, data_at, max_price)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)", tries)
     inv_rows = []
     chars = []
+    gold = []
     inventory = db.get("inventory")
     if isinstance(inventory, dict):
         for char, data in inventory.items():
@@ -144,6 +169,8 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                 continue
             chars.append(str(char))
             updated = _num(data.get("updatedAt")) or now
+            if _num(data.get("money")) is not None:
+                gold.append((region, str(char), _num(data.get("money")), updated))
             for it in _list(data.get("items")):
                 if not isinstance(it, dict):
                     continue
@@ -162,6 +189,7 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                 " name, location, count, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)"
                 " ON CONFLICT (region, character, item_id, suffix, location)"
                 " DO UPDATE SET count = count + excluded.count", inv_rows)
+            conn.executemany("INSERT OR REPLACE INTO my_gold VALUES (?,?,?,?)", gold)
     return new, len(inv_rows)
 
 
@@ -303,8 +331,8 @@ def cases(conn, region: str, houses, now: int, keys: set | None = None) -> list[
             f" AND (house_id IN ({marks}) OR house_id IS NULL) AND item_id IS NOT NULL",
             (region, since, *houses)).fetchall()
         posts = conn.execute(
-            "SELECT character, posted_at, item_id, suffix, quantity, unit_price, duration_h"
-            " FROM my_posts WHERE region=? AND posted_at >= ? ORDER BY posted_at",
+            "SELECT character, posted_at, item_id, suffix, quantity, unit_price, duration_h,"
+            " auction_id FROM my_posts WHERE region=? AND posted_at >= ? ORDER BY posted_at",
             (region, since)).fetchall()
     except sqlite3.OperationalError:
         return []
@@ -314,7 +342,7 @@ def cases(conn, region: str, houses, now: int, keys: set | None = None) -> list[
         by_key.setdefault((char.lower(), item, qty), []).append(
             [rowid, at, outcome, unit, auction_id, False])
     used_auctions: set = set()
-    for char, at, item, sfx, qty, unit, dur in posts:
+    for char, at, item, sfx, qty, unit, dur, post_id in posts:
         if keys is not None and (item, sfx or "") not in keys:
             continue
         hs = houses_of_char.get(char.lower())
@@ -322,8 +350,9 @@ def cases(conn, region: str, houses, now: int, keys: set | None = None) -> list[
             continue  # posted in another market
         cands = by_key.get((char.lower(), item, qty), [])
         limit = at + (dur or 24) * 3600 + slack
-        pick = None
-        for m in cands:
+        # T4: the mail of the post's own auction first (same auction id)
+        pick = next((m for m in cands if post_id and m[4] == post_id and not m[5]), None)
+        for m in ([] if pick is not None else cands):
             rowid, rat, outcome, munit, auction_id, taken = m
             if taken or rat < at - 600 or rat > limit:
                 continue
@@ -462,6 +491,7 @@ def correct(conn, region: str, scope: str, houses, models: dict, now: int) -> di
     own = cases(conn, region, houses, now, set(models))
     obs: dict = {h: [] for h in sm.HORIZONS}       # (p_raw, y, w) of own cases
     per_item: dict = {}
+    stamps: list = []                              # (posted at, h, p_raw, y): T1 by week
     for c in own:
         model = models.get((c.item_id, c.suffix))
         if model is None:
@@ -469,6 +499,7 @@ def correct(conn, region: str, scope: str, houses, models: dict, now: int) -> di
         for h, (p, y) in raw_chances(conn, region, houses, model, c).items():
             obs[h].append((p, y, c.weight))
             per_item.setdefault((c.item_id, c.suffix), []).append((h, p, y, c.weight))
+            stamps.append((c.posted_at, h, p, y))
     # 1. isotonic map per horizon: API cases (weight 1) + own cases
     recal: dict = {}
     rows = []
@@ -520,6 +551,70 @@ def correct(conn, region: str, scope: str, houses, models: dict, now: int) -> di
     offs = {(r[2], r[3]): (r[4], r[5], r[6], r[7]) for r in off_rows}
     for key, model in models.items():
         apply_to(model, recal, offs, key)
+    write_promised(conn, region, scope, own, stamps, calibrated, d_market, now)
+    return out
+
+
+def promised_rows(own: list, stamps: list, calibrated, d_market: float) -> list:
+    """T1: (part, cases, chance promised, share sold, detail) per horizon and,
+    for the 8 h horizon, per week of posting (the last 8): the chance the
+    app gives now to each of your past auctions (with its corrections)
+    against whether it sold in time. Not weighted: every auction counts once.
+    stamps: (posted at, horizon, raw chance, sold 0/1) of each case."""
+    by_h: dict = {}
+    weeks: dict = {}
+    for at, h, p, y in stamps:
+        promised = sm.logistic(sm.logit(calibrated(h, p)) + d_market)
+        by_h.setdefault(h, []).append((p, promised, y))
+        if h == 8:
+            weeks.setdefault(time.strftime("%G-W%V", time.gmtime(at)), []).append((promised, y))
+    rows = []
+    for h in sorted(by_h):
+        v = by_h[h]
+        n = len(v)
+        detail = {"raw": sum(x[0] for x in v) / n}
+        if h == 8:
+            hours = sorted(c.sold_after for c in own if c.sold_after is not None)
+            if hours:
+                detail["median_hours_to_sell"] = hours[len(hours) // 2]
+        rows.append((f"{h}h", n, sum(x[1] for x in v) / n, sum(x[2] for x in v) / n,
+                     json.dumps(detail)))
+    for week in sorted(weeks)[-8:]:
+        v = weeks[week]
+        rows.append((f"week {week}", len(v), sum(x[0] for x in v) / len(v),
+                     sum(x[1] for x in v) / len(v), None))
+    return rows
+
+
+def write_promised(conn, region: str, scope: str, own: list, stamps: list, calibrated,
+                   d_market: float, now: int) -> None:
+    rows = promised_rows(own, stamps, calibrated, d_market)
+    try:
+        with conn:
+            conn.execute("DELETE FROM kpi_checks WHERE region=? AND scope=? AND kind='promised'",
+                         (region, scope))
+            conn.executemany(
+                "INSERT INTO kpi_checks (region, scope, kind, part, cases, value, value2,"
+                " detail, computed_at) VALUES (?,?,'promised',?,?,?,?,?,?)",
+                [(region, scope, *r, now) for r in rows])
+    except sqlite3.OperationalError:
+        pass
+
+
+def promised(conn, region: str, scope: str) -> list[dict]:
+    """T1 for the window: the rows of write_promised, horizons first."""
+    try:
+        cur = conn.execute(
+            "SELECT part, cases, value, value2, detail FROM kpi_checks WHERE region=?"
+            " AND scope=? AND kind='promised' ORDER BY part LIKE 'week%', part", (region, scope))
+    except sqlite3.OperationalError:
+        return []
+    out = []
+    for part, n, promised_, sold, detail in cur:
+        d = json.loads(detail) if detail else {}
+        out.append({"part": part, "cases": int(n or 0), "promised": promised_, "sold": sold,
+                    "gap": (sold - promised_) if sold is not None and promised_ is not None
+                    else None, "median_hours_to_sell": d.get("median_hours_to_sell")})
     return out
 
 

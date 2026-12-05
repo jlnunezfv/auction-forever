@@ -188,18 +188,30 @@ def load(conn, region: str, home_market: str, now: float | None = None,
         return FlipResults(summary=summarize([]))
     flips = group_buys(buys, GROUP_MINUTES)
     results: dict = {}
-    for r in _rows(conn, "SELECT item_id, received_at, outcome, quantity, net, deposit"
-                   " FROM my_auction_results WHERE region = ? AND item_id IS NOT NULL"
-                   " ORDER BY received_at", (region,)):
+    for r in _rows(conn, "SELECT r.item_id, r.received_at, r.outcome, r.quantity, r.net,"
+                   " r.deposit, a.suffix FROM my_auction_results r LEFT JOIN auctions a"
+                   " ON a.region = r.region AND a.house_id = r.house_id"
+                   " AND a.auction_id = r.auction_id WHERE r.region = ? AND r.item_id IS NOT NULL"
+                   " ORDER BY r.received_at", (region,)) or _rows(
+            conn, "SELECT item_id, received_at, outcome, quantity, net, deposit"
+            " FROM my_auction_results WHERE region = ? AND item_id IS NOT NULL"
+            " ORDER BY received_at", (region,)):
         results.setdefault(r["item_id"], []).append(r)
     by_item: dict = {}
     for f in flips:
-        by_item.setdefault(f["item_id"], []).append(f)
-    for item, fl in by_item.items():
-        follow(fl, results.get(item, []))
+        by_item.setdefault(f["item_id"], {}).setdefault(f.get("suffix") or "", []).append(f)
+    for item, groups in by_item.items():
+        rs = results.get(item, [])
+        if len(groups) == 1:
+            follow(next(iter(groups.values())), rs)
+            continue
+        # T4: random-suffix gear: a mail whose API auction is known goes to the
+        # flips of its suffix; one without goes to the flips without a suffix
+        for sfx, fl in groups.items():
+            follow(fl, [r for r in rs if (r.get("suffix") or "") == sfx])
     prices = {}
-    for r in _rows(conn, "SELECT scope, item_id, suffix, price_24h_80, p50, min_price_now"
-                   " FROM item_kpis WHERE region = ?", (region,)):
+    for r in _rows(conn, "SELECT scope, item_id, suffix, price_24h_80, p50, min_price_now,"
+                   " floor_price, demand_24h_p50 FROM item_kpis WHERE region = ?", (region,)):
         prices[(r["scope"], r["item_id"], r["suffix"])] = r
     names = {r["item_id"]: r["name"] for r in _rows(conn, "SELECT item_id, name FROM items")}
     since = now - days * 86400 if days else 0
@@ -212,7 +224,12 @@ def load(conn, region: str, home_market: str, now: float | None = None,
             prices.get((market, f["item_id"], "")) or {}
         price = k.get("price_24h_80") or k.get("p50") or k.get("min_price_now")
         cut = sm.cut_of(markets.faction_of(market)) if market else sm.CUT_FACTION
-        classify(f, now, price * (1 - cut) if price else None)
+        # F3: the units left at their liquidation value, per unit
+        left = max(1, f["units"] - (f.get("sold") or 0)) if "sold" in f else f["units"]
+        unit_value = (sm.liquidation_value(left, price, k.get("floor_price"),
+                                           k.get("demand_24h_p50"), cut) / left
+                      if price else None)
+        classify(f, now, unit_value)
         f["name"] = names.get(f["item_id"]) or f"Item {f['item_id']}"
         f["unit_price"] = f["cost"] // f["units"] if f["units"] else 0
         f["market_name"] = markets.name(market) if market else ""

@@ -176,6 +176,29 @@ ns.On("AH_CLOSED", function()
     Post.pending = nil
 end)
 
-ns.RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED", function()
+-- The game names the auction it created: kept with the newest post of the
+-- log that has none yet (posted in the last minute), so the app pairs the
+-- post with its mailbox result by auction (2026-12 review T4).
+function Post.NoteAuctionID(auctionID, now)
+    local log = ns.db and ns.db.postLog
+    if not (log and auctionID) then
+        return false
+    end
+    now = now or time()
+    for i = #log, 1, -1 do
+        local e = log[i]
+        if now - (e.at or 0) > 60 then
+            break
+        end
+        if e.status == "posted" and not e.auctionID then
+            e.auctionID = auctionID
+            return true
+        end
+    end
+    return false
+end
+
+ns.RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED", function(_, auctionID)
+    Post.NoteAuctionID(auctionID)
     ns.Fire("AUCTION_CREATED")
 end)

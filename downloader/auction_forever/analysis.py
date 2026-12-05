@@ -32,6 +32,14 @@ CALIB_LOW = 0.75            # below this the house uses the 85 % quantile
 MISS_K = 20                 # prior strength of the house rate for an item's miss rate
 USE_ISOTONIC = True         # correct the chances with what sold (12.3, settings)
 OWN_OUT_OF_BOOK = True      # P1: your own auctions are not competition (batch statistics)
+# D3: confidence grade with strength borrowed from the items of the same class
+GRADE_POOL = True
+GRADE_POOL_K = 20           # ended auctions of weight given to the class's sell rate
+GRADE_A_N = 100             # ended auctions (with the borrowed ones) for A
+GRADE_B_N = 30              # ... for B
+GRADE_A_DAYS = 7            # days of history for A
+GRADE_A_WIDTH = 0.20        # widest 95 % interval of the sell rate for A
+GRADE_B_WIDTH = 0.35        # ... for B
 ISOTONIC_MIN_CASES = 60     # weighted cases needed for the correction
 SMOOTH_HOURS = 72.0         # 12.11: prior strength (hours) of the class rate of sales
 
@@ -377,6 +385,53 @@ def engine_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
     return out
 
 
+def class_sell_rates(conn, house_k: dict) -> dict:
+    """D3: {(item_class, item_subclass): share of ended auctions with a sale}
+    over the items of a market, and "_items": item -> class."""
+    try:
+        cls = {i: (c, sc) for i, c, sc in conn.execute(
+            "SELECT item_id, item_class, item_subclass FROM items WHERE item_class IS NOT NULL")}
+    except sqlite3.OperationalError:
+        cls = {}
+    acc: dict = {}
+    total = [0, 0]
+    for (item, _sfx), k in house_k.items():
+        n, w = k.get("ended_auctions") or 0, k.get("auctions_with_sale") or 0
+        total[0] += w
+        total[1] += n
+        c = cls.get(item)
+        if c is not None:
+            a = acc.setdefault(c, [0, 0])
+            a[0] += w
+            a[1] += n
+    out = {c: w / n for c, (w, n) in acc.items() if n >= GRADE_POOL_K}
+    out["_items"] = cls
+    out["_all"] = total[0] / total[1] if total[1] else None
+    return out
+
+
+def pooled_grade(k: dict, rates: dict, item: int, few: bool) -> str:
+    """D3: the confidence grade from the item's ended auctions plus
+    GRADE_POOL_K of its class (the class's sell rate): A needs GRADE_A_N
+    of them, GRADE_A_DAYS of history and a 95 % interval of the sell rate
+    at most GRADE_A_WIDTH wide; B needs GRADE_B_N, a day and GRADE_B_WIDTH;
+    and the sell-time model enough past windows (else C)."""
+    from .kpis import wilson_width
+    n, w = k.get("ended_auctions") or 0, k.get("auctions_with_sale") or 0
+    rate = rates.get(rates.get("_items", {}).get(item)) or rates.get("_all")
+    if rate is not None:
+        n, w = n + GRADE_POOL_K, w + GRADE_POOL_K * rate
+    width = wilson_width(int(round(w)), int(round(n))) if n else 1.0
+    hours = k.get("history_hours") or k.get("window_hours") or 0
+    if few:
+        return "C"
+    if n >= GRADE_A_N and hours >= GRADE_A_DAYS * 24 and width <= GRADE_A_WIDTH:
+        return "A"
+    if n >= GRADE_B_N and hours >= 24 and width <= GRADE_B_WIDTH:
+        return "B"
+    return "C"
+
+
 def recommend_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
                      deposit_h: float) -> dict:
     """P3 / P5: the one recommended price (Price algorithm > What you aim
@@ -533,6 +588,13 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
     now_hour = t_end // 3600
     window_start = t_end - 14 * 86400
     house_rate, per_item = miss_rates(conn, region, houses, window_start)
+    # 2026-12 review D1 / D4: the sale check and the hidden flow scale the demand
+    from . import checks
+    stage("checking the sale detection against your mailbox")
+    sale_factor = checks.sale_check(conn, region, scope, houses, t_end)
+    sold_ph = sum(k.get("velocity_per_hour") or 0 for k in house_k.values())
+    hidden_factor = checks.hidden_flow(conn, region, scope, houses, t_end, sold_ph)
+    demand_factor = (sale_factor or 1.0) * (hidden_factor or 1.0)
     calib = calibration(conn, region, scope)
     targets = targets_of(calib)
     hit8 = calib.get(8, (None, 0, None, 0))
@@ -552,6 +614,8 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         units, gap = sm.Book.of(books[key]).wall()
         k["wall_units"], k["gap_next_pct"] = units, gap
         miss = item_miss_rate(house_rate, per_item.get(key))
+        if demand_factor != 1.0:
+            miss = 1 - (1 - (miss or 0.0)) * demand_factor
         k["miss_rate"] = miss
         if miss is not None and k.get("velocity_per_hour") is not None:
             k["velocity_per_hour"] *= 1 - miss
@@ -616,6 +680,7 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
     recalibrated = USE_ISOTONIC and bool(ownresults.recal_points(conn, region, scope))
     targets = targets_of(calib, recalibrated)
     rates = class_rates(conn, house_k)
+    grade_rates = class_sell_rates(conn, house_k) if GRADE_POOL else {}
     skip_days = event_days(conn)
     items_vendor = {}
     try:
@@ -656,6 +721,8 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
                                   items_vendor.get(key[0]), crafting.DEPOSIT_RATE)
         k.update(engine_fields(model, k, pct, stack, cut, targets, deposits.get(key) or 0.0,
                                dep_hour.get(key[0])))
+        if GRADE_POOL:
+            k["grade"] = pooled_grade(k, grade_rates, key[0], k.get("engine") != "ok")
         k["undercut_minutes"] = undercuts.get(key)
         k["undercut_2h"] = sm.undercut_chance(undercuts.get(key), 2)
         k["velocity_smoothed"] = smoothed_velocity(k, rates, key[0], market.window_hours)

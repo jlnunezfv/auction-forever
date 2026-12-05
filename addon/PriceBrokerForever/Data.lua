@@ -105,6 +105,10 @@ function Data:LoadReport()
                 self.MarketName(self:CurrentMarket()), app.timingHours, now, wait)
         end
     end
+    if app.objective then
+        lines[#lines + 1] = string.format("Recommended price aims at: %s (app Settings, Price algorithm).",
+            app.objective)
+    end
     local realms = 0
     for _ in pairs(app.realms or {}) do
         realms = realms + 1
@@ -292,10 +296,15 @@ function Data:EntryForLink(itemID, link, market)
 end
 
 -- The recommended price for selling within `hours` (80 % chance), falling
--- back to the nearest other horizon. Returns price, horizon used.
-function Data.AppPrice(entry, hours)
+-- back to the nearest other horizon. Returns price, horizon used. When the
+-- app aims at the most gold per hour or a balance of both (objective, 2026-12
+-- review P5), its one recommended price (rec) is used whatever `hours` is.
+function Data.AppPrice(entry, hours, objective)
     if not entry then
         return nil
+    end
+    if objective and objective ~= "chance" and entry.rec and entry.rec > 0 then
+        return entry.rec, "rec"
     end
     local order = { [2] = { 2, 8, 24 }, [8] = { 8, 24, 2 }, [24] = { 24, 8, 2 } }
     for _, h in ipairs(order[hours] or order[8]) do
@@ -386,7 +395,8 @@ end
 -- (used by the "flip" mode).
 function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom)
     local hours = settings.sellWithin or 8
-    local appPrice, used = Data.AppPrice(entry, hours)
+    local app = Data.App and ns.Data:App() or nil
+    local appPrice, used = Data.AppPrice(entry, hours, app and app.objective)
     local lowest = Data.LowestCompetitor(auctions)
     local undercut = lowest and Data.Undercut(lowest, settings.undercutPercent) or nil
     local mode = settings.priceMode or "smart"
@@ -394,7 +404,9 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom)
 
     local appReason
     if appPrice then
-        if used == hours then
+        if used == "rec" then
+            appReason = string.format("app recommended price (%s)", app and app.objective or "")
+        elseif used == hours then
             appReason = string.format("app price to sell within %d h (80 %%)", hours)
         elseif used then
             appReason = string.format("app price for %d h (no %d h price)", used, hours)
@@ -536,6 +548,34 @@ end
 Data.TONE_COLOR = { now = "ff40ff40", wait = "ffffd100", stuck = "ffff8040" }
 
 -- The same as one line of text (chat, tooltips), or nil.
+-- 2026-12 review P3: the chance of the app's recommended price to sell within
+-- 2, 8 and 24 h, as { {hours, chance} }, or nil when the app sent none.
+function Data.Chances(entry)
+    if not entry or not (entry.c2 or entry.c8 or entry.c24) then
+        return nil
+    end
+    return { { 2, entry.c2 }, { 8, entry.c8 }, { 24, entry.c24 } }
+end
+
+-- True when the three horizons give the same price (then one price and its
+-- three chances say more than three equal prices).
+function Data.OnePrice(entry)
+    return entry and entry.p2 and entry.p2 == entry.p8 and entry.p8 == entry.p24 or false
+end
+
+-- P6: a warning when the stack is more than the market usually buys in a
+-- day (d24): it will take longer than the app's chances say.
+function Data.StackWarning(entry, quantity)
+    if not (entry and entry.d24 and quantity and entry.d24 > 0) then
+        return nil
+    end
+    if quantity > entry.d24 then
+        return string.format("%d is more than the %s units sold on a usual day: it may take days; post part of it.",
+            quantity, entry.d24 >= 10 and string.format("%d", entry.d24) or string.format("%.1f", entry.d24))
+    end
+    return nil
+end
+
 function Data.HistoryText(history)
     if not history then
         return nil

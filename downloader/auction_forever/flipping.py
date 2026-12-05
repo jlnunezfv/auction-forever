@@ -351,7 +351,7 @@ def fill_rates(conn, region: str, market: str, now: int) -> dict:
     Searches of the last FILL_DAYS days; 'none' (no answer) is left out."""
     try:
         rows = conn.execute(
-            "SELECT item_id, suffix, SUM(result = 'bought'), COUNT(*) FROM my_buy_tries"
+            "SELECT item_id, suffix, SUM(result IN ('there', 'bought')), COUNT(*) FROM my_buy_tries"
             " WHERE region=? AND (market=? OR market IS NULL) AND tried_at >= ?"
             " AND result != 'none' GROUP BY 1, 2",
             (region, market, now - int(FILL_DAYS * 86400))).fetchall()

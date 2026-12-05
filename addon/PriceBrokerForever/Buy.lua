@@ -312,7 +312,45 @@ local function Finish(s, noAnswer)
     end
     s.state, s.at = "done", time()
     s.noAnswer = noAnswer and #s.auctions == 0 or nil
+    Buy.LogTry(s)
     ns.Fire("BUY_UPDATED")
+end
+
+-- What a search found, for the app's fill rate of flips (2026-12 review F1):
+-- there (listed at or under the limit), above (only dearer), gone (not
+-- listed) or none (no answer). Kept in PriceBrokerForeverDB.buyTries.
+function Buy.TryResult(s)
+    if s.noAnswer then
+        return "none"
+    end
+    if #(s.auctions or {}) == 0 then
+        return "gone"
+    end
+    local units = Buy.UnderLimit(s.auctions, s.entry.maxPrice or 0)
+    return units > 0 and "there" or "above"
+end
+
+function Buy.LogTry(s)
+    local db = ns.db
+    if not (db and s and s.entry) then
+        return
+    end
+    db.buyTries = db.buyTries or {}
+    local log = db.buyTries
+    local app = ns.Data:App()
+    local market = ns.Data:CurrentMarket()
+    local m = app and app.markets and app.markets[market]
+    log[#log + 1] = {
+        at = time(), itemID = s.entry.itemID,
+        suffix = s.entry.suffix ~= "" and s.entry.suffix or nil,
+        market = market, result = Buy.TryResult(s), kind = s.entry.source,
+        dataAt = m and m.dataAt or (app and app.generatedAt) or nil,
+        maxPrice = s.entry.maxPrice,
+        character = UnitName and UnitName("player") or nil,
+    }
+    while #log > Buy.MAX_LOG do
+        table.remove(log, 1)
+    end
 end
 
 local function Wait(s, seconds, step)
