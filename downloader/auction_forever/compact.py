@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS {NEW_TABLE} (
     quantity INTEGER NOT NULL, sold_quantity INTEGER NOT NULL DEFAULT 0, time_left TEXT,
     first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, ended_at INTEGER, outcome TEXT,
     suffix TEXT, variant_id INTEGER, cancel_signal TEXT, cancel_ref INTEGER,
-    expires_lo INTEGER,
+    expires_lo INTEGER, listed_h INTEGER, posted_after INTEGER, p_sold REAL,
     PRIMARY KEY (region, house_id, auction_id)
 ) WITHOUT ROWID"""
 VARIANTS_SQL = """

@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import background, compact, dbfiles, homehouse, markets, migrations
+from . import background, compact, dbfiles, homehouse, markets, migrations, saleclock
 from .dbtx import (OWN_RESULTS_KEY, STATS_PENDING_KEY, begin_write,  # noqa: F401 (re-exported)
                    consume_stats_pending, mark_own_results, mark_stats_pending,
                    addon_tx, own_results_new, stats_pending, stats_tx, write_tx)
@@ -563,6 +563,7 @@ class HistoryDB:
             "SELECT MAX(taken_at) FROM snapshots WHERE region=? AND house_id=?",
             (region, house.id)).fetchone()
         gap_hours = (ts - row[0]) / 3600 if row and row[0] else 0.0
+        prev_ts = row[0] if row and row[0] else None  # the house's previous picture
         current, details = prepared.current, prepared.details
         with self._tx():
             c = self.conn
@@ -607,7 +608,8 @@ class HistoryDB:
             # database, holding the write lock all that time).
             previous = {row[0]: row[1:] for row in c.execute(
                 "SELECT auction_id, item_id, unit_price, quantity, time_left,"
-                " COALESCE(suffix, ''), expires_lo FROM auctions INDEXED BY ix_auctions_open_item "
+                " COALESCE(suffix, ''), expires_lo, first_seen, last_seen, listed_h, posted_after"
+                " FROM auctions INDEXED BY ix_auctions_open_item "
                 "WHERE region=? AND house_id=? AND ended_at IS NULL", (region, house.id))}
             # For the cancellation checks (Formulas & methodology (methodology.py) 4.2): per item
             # and suffix, the new auctions by quantity, and the cheapest auction
@@ -639,10 +641,18 @@ class HistoryDB:
                     s[3] += qty
 
             ended = []
-            for auction_id, (item_id, price, qty, time_left, suffix, lo) in previous.items():
+            for auction_id, (item_id, price, qty, time_left, suffix, lo, first, last, listed,
+                             posted_after) in previous.items():
                 if auction_id in current:
                     continue
                 outcome = guess_outcome(time_left, gap_hours, ts, lo)
+                p_sold = None
+                if outcome == "unknown" and saleclock.EXACT_CLOCK:
+                    # Quant review 1: the listing time and the posting interval
+                    # tell when it could run out (saleclock.py)
+                    p_sold = saleclock.p_sold(posted_after, first, listed, last, ts)
+                    if p_sold is not None and p_sold >= 0.999:
+                        outcome = "sold"  # gone before it could have run out
                 add(item_id, outcome, qty, price)
                 signal = other = None
                 if outcome == "sold" and price is not None:
@@ -657,10 +667,12 @@ class HistoryDB:
                 # The explanation of the outcome is written when it is shown
                 # (outcome_reason), from these columns.
                 ended.append((ts, outcome, qty if outcome == "sold" else 0, signal,
-                              other[1] if other else None, region, house.id, auction_id))
+                              other[1] if other else None,
+                              p_sold if outcome == "unknown" else None,
+                              region, house.id, auction_id))
             c.executemany(
                 "UPDATE auctions SET ended_at=?, outcome=?, sold_quantity=sold_quantity+?,"
-                " cancel_signal=?, cancel_ref=? "
+                " cancel_signal=?, cancel_ref=?, p_sold=? "
                 "WHERE region=? AND house_id=? AND auction_id=?", ended)
 
             # Auctions still listed: only what changes (quantity, time left,
@@ -680,7 +692,8 @@ class HistoryDB:
                     inserts.append((region, house.id, auction_id, item_id, price, qty, qty,
                                     time_left, ts, ts, suffix,
                                     variants.get(bonus_lists, modifiers),
-                                    low_bound(time_left, ts) if EXPIRY_CLOCK else None))
+                                    low_bound(time_left, ts) if EXPIRY_CLOCK else None,
+                                    saleclock.listed_hours(time_left, ts, prev_ts), prev_ts))
             c.executemany(
                 "UPDATE auctions SET sold_quantity = sold_quantity + MAX(quantity - ?, 0),"
                 " quantity = ?, time_left = ?, last_seen = ?, expires_lo = ?"
@@ -689,7 +702,8 @@ class HistoryDB:
             c.executemany(
                 "INSERT INTO auctions (region, house_id, auction_id, item_id, unit_price,"
                 " start_quantity, quantity, time_left, first_seen, last_seen, suffix,"
-                " variant_id, expires_lo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                " variant_id, expires_lo, listed_h, posted_after)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
                 " ON CONFLICT(region, house_id, auction_id) DO UPDATE SET"
                 " sold_quantity = sold_quantity + MAX(quantity - excluded.quantity, 0),"
                 " quantity = excluded.quantity, time_left = excluded.time_left,"

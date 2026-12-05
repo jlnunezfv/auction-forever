@@ -88,6 +88,10 @@ CREATE TABLE IF NOT EXISTS auctions (
                                            -- cancellation, '' = genuine sale, NULL = not checked
     cancel_ref     INTEGER,                -- the auction that showed the cancellation
     expires_lo     INTEGER,                -- D2: it cannot expire before this (unix time)
+    listed_h       INTEGER,                -- quant review 1: listing time (2 / 8 / 24 h) from
+                                           -- its first sighting, NULL = not known
+    posted_after   INTEGER,                -- the house's picture before its first sighting
+    p_sold         REAL,                   -- for 'unknown': chance it was bought (saleclock.py)
     PRIMARY KEY (region, house_id, auction_id)
 ) WITHOUT ROWID;
 -- The auctions of one item listed now (order book, item sheet): small, only
