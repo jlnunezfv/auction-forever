@@ -45,6 +45,7 @@ CHECK_DAYS = 30             # days of results / in-game scans looked at
 HIDDEN_FLOW = False         # D4: add the demand the hourly API pictures miss
 HIDDEN_SOLD_SHARE = 0.5     # D4: share of the hidden listings that were bought
 FACTOR_LIMITS = (0.5, 2.0)
+HIDDEN_WINDOW = 2 * 3600  # D4: an API picture this soon after the scan shows the listing
 
 
 def _in(houses) -> str:
@@ -127,27 +128,28 @@ def hidden_flow(conn, region: str, scope: str, houses, now: int,
             (region, *houses, since)).fetchall()
     except sqlite3.OperationalError:
         return None
+    # The units of a scan never change once the API pictures of the two hours
+    # after it are in: kept in kpi_checks (kind hidden_scan, part = scan) and
+    # not counted again (about half a minute per run with a month of scans).
+    try:
+        kept = {part: (int(h), int(v)) for part, h, v in conn.execute(
+            "SELECT part, cases, value FROM kpi_checks WHERE region = ? AND scope = ?"
+            " AND kind = 'hidden_scan'", (region, scope))}
+    except sqlite3.OperationalError:
+        kept = {}
     hidden_units = seen_units = 0
+    keep = []
     for scan_id, house, at in scans:
-        try:
-            rows = conn.execute(
-                "SELECT item_id, suffix, quantity, unit_price, match FROM addon_auctions"
-                " WHERE scan_id = ? AND match IN ('matched', 'ambiguous', 'not_found')",
-                (scan_id,)).fetchall()
-        except sqlite3.OperationalError:
-            continue
-        for item, sfx, qty, unit, match in rows:
-            seen_units += qty or 0
-            if match != "not_found" or not unit:
+        units = kept.get(scan_id)
+        if units is None:
+            units = _scan_units(conn, region, house, scan_id, at)
+            if units is None:
                 continue
-            later = conn.execute(
-                "SELECT 1 FROM auctions INDEXED BY ix_auctions_item WHERE region = ?"
-                " AND house_id = ? AND item_id = ? AND first_seen > ? AND first_seen <= ?"
-                " AND COALESCE(suffix, '') = ? AND start_quantity = ? AND unit_price = ?"
-                " LIMIT 1", (region, house, item, at, at + 2 * 3600, sfx or "", qty,
-                             unit)).fetchone()
-            if later is None:
-                hidden_units += qty or 0
+        hidden_units += units[0]
+        seen_units += units[1]
+        if now > at + HIDDEN_WINDOW:  # the pictures after it are all in
+            keep.append((scan_id, units[0], units[1], None, None))
+    _write(conn, region, scope, "hidden_scan", keep, now)
     n = len(scans)
     per_scan = hidden_units * HIDDEN_SOLD_SHARE / n if n else None
     factor = None
@@ -158,6 +160,38 @@ def hidden_flow(conn, region: str, scope: str, houses, now: int,
              json.dumps({"hidden_units": hidden_units, "seen_units": seen_units,
                          "sold_per_hour": sold_per_hour}))], now)
     return factor if HIDDEN_FLOW else None
+
+
+def _scan_units(conn, region: str, house: int, scan_id: str, at: int) -> tuple | None:
+    """(hidden units, seen units) of one in-game scan for hidden_flow: a
+    listing is hidden when no auction of the same item, suffix, stack and
+    unit price was first seen by the API within HIDDEN_WINDOW after it."""
+    try:
+        seen, = conn.execute(
+            "SELECT TOTAL(quantity) FROM addon_auctions WHERE scan_id = ?"
+            " AND match IN ('matched', 'ambiguous', 'not_found')", (scan_id,)).fetchone()
+        rows = conn.execute(
+            "SELECT item_id, suffix, quantity, unit_price FROM addon_auctions"
+            " WHERE scan_id = ? AND match = 'not_found' AND unit_price",
+            (scan_id,)).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    hidden = 0
+    # one query per item (not per listing, 5x fewer): the auctions first
+    # seen in the window, as (suffix, stack, unit price)
+    by_item: dict = {}
+    for item, sfx, qty, unit in rows:
+        by_item.setdefault(item, []).append((sfx or "", qty, unit))
+    for item, listings in by_item.items():
+        later = set(conn.execute(
+            "SELECT COALESCE(suffix, ''), start_quantity, unit_price"
+            " FROM auctions INDEXED BY ix_auctions_item WHERE region = ?"
+            " AND house_id = ? AND item_id = ? AND first_seen > ? AND first_seen <= ?",
+            (region, house, item, at, at + HIDDEN_WINDOW)).fetchall())
+        for key in listings:
+            if key not in later:
+                hidden += key[1] or 0
+    return hidden, int(seen)
 
 
 def rows(conn, region: str, scope: str, kind: str) -> list[dict]:

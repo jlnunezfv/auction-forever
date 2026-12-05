@@ -480,6 +480,8 @@ class Model:
         self._total: dict = {}    # horizon -> sum of the window weights
         self._left: dict = {}     # (horizon, rank of the price step) -> [D - C(p)]
         self._eta: dict = {}      # (horizon, units needed, rank of the price step) -> eta
+        self._raw: dict = {}      # (price, stack, horizon) -> raw_prob without exclude
+        self._reach: dict = {}    # (horizon, rank of the price step) -> best total per window
         self._sorted: dict = {}   # horizon -> (windows by units bought, sum of weights)
         self._low: tuple | None = None  # market_low() and the settings it was made with
         self.grade_c: dict = {}   # horizon -> True when too few windows
@@ -513,6 +515,18 @@ class Model:
     def raw_prob(self, price: float, qty: float, hours: int,
                  exclude: dict | None = None) -> float:
         """The share of past windows (weighted) where the stack would have sold."""
+        if not exclude:
+            # the same price is asked again and again (binary searches, gold
+            # per hour, the recommended price): about half the calls
+            key = (price, qty, hours)
+            p = self._raw.get(key)
+            if p is None:
+                p = self._raw[key] = self._raw_prob(price, qty, hours, exclude)
+            return p
+        return self._raw_prob(price, qty, hours, exclude)
+
+    def _raw_prob(self, price: float, qty: float, hours: int,
+                  exclude: dict | None) -> float:
         total = self._total.get(hours)
         if total is None:
             total = self._total[hours] = sum(self.windows(hours).weights)
@@ -615,7 +629,8 @@ class Model:
         need = self.book.ahead(price) + qty
         rb = r_bucket(price, self.p50)
         hist = ws.hist
-        key = (hours, need, hist.rank(rb))  # the same answer for every price of the step
+        rank = hist.rank(rb)
+        key = (hours, need, rank)  # the same answer for every price of the step
         if key in self._eta:
             return self._eta[key]
         # The units that reach the stack, added up hour by hour: the first
@@ -623,13 +638,18 @@ class Model:
         # running totals of the item (_History.net) instead of summing the
         # hours of every window again.
         net = hist.net(rb)
+        # the best total of each window, the same for every stack size asked
+        reach = self._reach.get((hours, rank))
+        if reach is None:
+            reach = self._reach[(hours, rank)] = [max(net[i0 + 1:i0 + hours + 1])
+                                                  for i0 in ws.idx]
         unsold = hours * 10
         times = []
-        for i0, weight in zip(ws.idx, ws.weights):
+        for i0, weight, best in zip(ws.idx, ws.weights, reach):
             target = net[i0] + need
             when = unsold
             # most windows never get there: one look at the best hour first
-            if max(net[i0 + 1:i0 + hours + 1]) >= target:
+            if best >= target:
                 for j in range(i0 + 1, i0 + hours + 1):
                     if net[j] >= target:
                         when = j - i0

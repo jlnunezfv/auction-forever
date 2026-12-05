@@ -467,11 +467,12 @@ def journal(conn: sqlite3.Connection, region: str, now: float | None = None) -> 
     rows = conn.execute(
         "SELECT k.scope, k.computed_at, k.item_id, k.suffix, k.rec_price, k.rec_prob_8h,"
         " k.price_8h_80, k.sell_floor, k.min_price_now, k.p50, k.sell_when, k.flip_ok"
-        " FROM item_kpis k WHERE k.region = ? AND (k.flip_ok = 1 OR k.my_listed_units > 0"
-        " OR EXISTS (SELECT 1 FROM my_inventory i WHERE i.region = k.region"
-        "  AND i.item_id = k.item_id AND i.suffix = k.suffix)"
-        " OR EXISTS (SELECT 1 FROM my_posts p WHERE p.region = k.region"
-        "  AND p.item_id = k.item_id AND p.suffix = k.suffix AND p.posted_at >= ?))",
+        " FROM item_kpis k WHERE k.region = ?1 AND (k.flip_ok = 1 OR k.my_listed_units > 0"
+        # IN (list) is built once; EXISTS per row asked again for every row (2 s)
+        " OR (k.item_id, k.suffix) IN (SELECT i.item_id, i.suffix FROM my_inventory i"
+        "  WHERE i.region = ?1)"
+        " OR (k.item_id, k.suffix) IN (SELECT p.item_id, p.suffix FROM my_posts p"
+        "  WHERE p.region = ?1 AND p.posted_at >= ?2))",
         (region, since)).fetchall()
     rows = [(region, r[0], int(r[1] or now), *r[2:]) for r in rows if markets.is_market(r[0])]
     with addon_tx(conn):

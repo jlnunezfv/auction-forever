@@ -672,7 +672,10 @@ C.</p>
 between two pictures are never seen. Listings of an in-game scan that no API picture holds
 are counted; {v("hidden_sold_share")} of them are taken as bought, giving</p>
 {f("factor = 1 + hidden units per scan / units sold per hour")}
-<p>shown always, used to raise the demand only with {v("hidden_flow")}.</p>
+<p>shown always, used to raise the demand only with {v("hidden_flow")}. A listing counts
+as held when the API first saw the same item, stack and unit price within 2 hours after the
+scan; once those 2 hours of pictures are in, the scan's units never change and are kept
+instead of being counted again at every run.</p>
 <p><b>Backtest of the settings</b> (T5, {v("backtest")}): once a day,
 {v("backtest_cases")} past moments of the market (auctions posted in the last weeks) are
 priced again for {v("backtest_hours")} with the current settings and with variants that

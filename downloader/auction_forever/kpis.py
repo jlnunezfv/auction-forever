@@ -664,12 +664,17 @@ def house_market(conn: sqlite3.Connection, region: str, house_id: int,
     where = "region=? AND house_id=? AND day >= ?"
 
     # Sales, expiries and cancellations per price step (KPIs 1-5, 9-11).
+    # The rows of one item come together (GROUP BY): its Acc is looked up
+    # once, not for each of the ~800k rows of a house.
+    key = a = None
     for item, sfx, bucket, recent, n, sales, gen, us, ex, ue, ca, st, value in conn.execute(
             f"SELECT item_id, suffix, bucket, day >= ?, SUM(ended), SUM(with_sale),"
             f" SUM(genuine), SUM(unk_sold), SUM(expired), SUM(unk_expired), SUM(cancelled),"
             f" SUM(stored_sold), SUM(sold_value) FROM kpi_daily WHERE {where}"
             f" GROUP BY 1, 2, 3, 4", (short_day, *args)):
-        a = m.acc((item, sfx))
+        if key != (item, sfx):
+            key = (item, sfx)
+            a = m.acc(key)
         a.ended += n
         a.with_sale += sales
         a.genuine += gen
@@ -685,14 +690,22 @@ def house_market(conn: sqlite3.Connection, region: str, house_id: int,
                 _add(a.prices_short, price, gen + us)
         if ex + ue > 0:
             _add(a.expired_at, int(round(bucket_price(bucket))), ex + ue)
+    key = d = None
     for item, sfx, hour, units in conn.execute(
             f"SELECT item_id, suffix, hour, SUM(units) FROM kpi_hours WHERE {where}"
             f" GROUP BY 1, 2, 3", args):
-        _add(m.acc((item, sfx)).hours, hour, units)
+        if key != (item, sfx):
+            key = (item, sfx)
+            d = m.acc(key).hours
+        d[hour] = d.get(hour, 0) + units
+    key = d = None
     for item, sfx, tenths, n in conn.execute(
             f"SELECT item_id, suffix, tenths, SUM(n) FROM kpi_to_sell WHERE {where}"
             f" GROUP BY 1, 2, 3", args):
-        _add(m.acc((item, sfx)).to_sell, tenths * 360, n)
+        if key != (item, sfx):
+            key = (item, sfx)
+            d = m.acc(key).to_sell
+        d[tenths * 360] = d.get(tenths * 360, 0) + n
     for item, sfx, unit_hours, min_sum, min_n in conn.execute(
             f"SELECT item_id, suffix, SUM(unit_hours), SUM(min_sum), SUM(min_n)"
             f" FROM kpi_listed WHERE {where} GROUP BY 1, 2", args):
@@ -978,7 +991,7 @@ class HouseCache:
     The key also holds every setting the reading uses, so a changed setting
     reads again. Only the statistics job uses it (one process)."""
 
-    VERSION = 1  # bump when house_market or Market change
+    VERSION = 2  # bump when house_market or Market change (2: key stored on its own)
 
     def __init__(self, folder):
         from pathlib import Path
@@ -1003,11 +1016,13 @@ class HouseCache:
             return None
         try:
             with self._file(key[1], key[2]).open("rb") as f:
-                stored_key, market = pickle.load(f)
+                # the key is stored first, on its own: after a download the
+                # house changed and the big rest is not read for nothing
+                if pickle.load(f) != key:
+                    return None
+                market = pickle.load(f)
         except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ValueError,
                 TypeError):
-            return None
-        if stored_key != key:
             return None
         self.hits += 1
         return market
@@ -1021,7 +1036,8 @@ class HouseCache:
             file = self._file(key[1], key[2])
             tmp = file.with_name(file.name + ".tmp")
             with tmp.open("wb") as f:
-                pickle.dump((key, market), f, protocol=pickle.HIGHEST_PROTOCOL)
+                pickle.dump(key, f, protocol=pickle.HIGHEST_PROTOCOL)
+                pickle.dump(market, f, protocol=pickle.HIGHEST_PROTOCOL)
             tmp.replace(file)
         except OSError as exc:  # only slower next time
             log.info("Could not keep the house statistics in the cache: %s", exc)
