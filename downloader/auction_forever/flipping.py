@@ -56,6 +56,9 @@ AUTO_CAPITAL = 0      # F2: that amount, set at each statistics run (copper)
 FILL = True           # F1: weigh flips by the share still there when you came to buy
 FILL_PRIOR = 4.0      # F1: weight (tries) of the share of every flip of the market
 FILL_DAYS = 30        # F1: days of Broker Buy searches counted
+FAIR_ROBUST = True    # F4: drop one-off bait dips before the fair value (Hampel filter)
+FAIR_HAMPEL_WINDOW = 3  # F4: neighbours each side compared
+FAIR_HAMPEL_K = 3.0   # F4: robust deviations that count as a dip
 
 
 def capital() -> int:
@@ -128,11 +131,32 @@ def ar1_half_life(gaps: list[float], step_hours: float) -> float | None:
     return -math.log(2) / math.log(phi) * step_hours
 
 
+def hampel(ys: list[float], half: int, k: float) -> list[float]:
+    """F4: replace a point that is more than k robust deviations (1.4826 MAD)
+    away from the median of its neighbours (half points each side) by that
+    median. A bait listing that held the lowest price for an hour or two
+    no longer pulls the fair value down."""
+    if half <= 0 or k <= 0 or len(ys) < 3:
+        return list(ys)
+    out = list(ys)
+    n = len(ys)
+    for i in range(n):
+        w = sorted(ys[max(0, i - half):min(n, i + half + 1)])
+        med = w[len(w) // 2] if len(w) % 2 else (w[len(w) // 2 - 1] + w[len(w) // 2]) / 2
+        dev = sorted(abs(v - med) for v in w)
+        mad = dev[len(dev) // 2] * 1.4826
+        if abs(ys[i] - med) > k * max(mad, 0.02):
+            out[i] = med
+    return out
+
+
 def fair_value(points: list[tuple[int, float]], step_hours: float) -> Fair | None:
     """points: (time index, price) in order (hours or days)."""
     ys = [math.log(p) for _, p in points if p and p > 0]
     if len(ys) < 5:
         return None
+    if FAIR_ROBUST:
+        ys = hampel(ys, FAIR_HAMPEL_WINDOW, FAIR_HAMPEL_K)
     levels, p_last, q, r = kalman_level(ys, step_hours)
     gaps = [y - m for y, m in zip(ys, levels)]
     sigma = math.sqrt(p_last + q + r)

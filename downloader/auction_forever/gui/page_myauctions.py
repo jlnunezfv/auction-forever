@@ -3,6 +3,9 @@ right, and what you sold (myauctions.py)."""
 
 from __future__ import annotations
 
+import html
+
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from .. import fmt
@@ -154,6 +157,10 @@ class MyAuctionsPage(Page):
         lay.addWidget(card_row(list(self.sell_cards.values())))
         self.sell_note = label("", muted=True, wrap=True)
         lay.addWidget(self.sell_note)
+        # T1 / T2 (2026-12 review): promised vs achieved, results by price mode
+        self.sell_checks = label("", wrap=True)
+        self.sell_checks.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(self.sell_checks)
         self.selling = DataTable("my_selling", [
             Col("posted_at", "Posted", "time"),
             Col("name", "Item", width=190), Col("suffix", "Modifier", hidden=True),
@@ -189,7 +196,9 @@ class MyAuctionsPage(Page):
     # -- reading -------------------------------------------------------------
     def refresh(self) -> None:
         if not self.shared.busy(SELL_TASK):
-            self.shared.run_task(SELL_TASK, lambda _report: self.data.sell_results(),
+            market = self.shared.ctx.market
+            self.shared.run_task(SELL_TASK,
+                                 lambda _report: self.data.sell_results(market=market),
                                  self._show_selling,
                                  lambda message: self.sell_note.setText(message))
         if self.shared.busy(TASK):
@@ -250,12 +259,59 @@ class MyAuctionsPage(Page):
         notes.append("Results come from your mailbox (Auction Forever Scanner reads it when you"
                      " open the mailbox).")
         self.sell_note.setText(" ".join(notes))
+        self.sell_checks.setText(self._checks_html(result))
         for r in result.posts:
             r["followed_text"] = ("yes" if r.get("followed") else
                                   "no" if r.get("suggested") else "")
         self.selling.set_rows(result.posts)
         self.tabs.setTabText(self.tabs.indexOf(self.selling.parentWidget()),
                              f"Selling results ({s.get('posts', 0)})")
+
+    @staticmethod
+    def _checks_html(result) -> str:
+        """T1: the chance the app promised against the share that sold in
+        time; T2: what each price mode of Price Broker earned."""
+        parts = []
+        rows = [r for r in getattr(result, "promised", []) if r.get("cases")]
+        if rows:
+            cells = []
+            for r in rows:
+                gap = r.get("gap")
+                tone = ("" if gap is None else "color:#2e9d4f" if gap >= -0.05
+                        else "color:#d9822b" if gap >= -0.15 else "color:#d64545")
+                hours = r.get("median_hours_to_sell")
+                cells.append(
+                    f"<tr><td>{html.escape(str(r['part']))}</td>"
+                    f"<td align=right>{fmt.num(r['cases'])}</td>"
+                    f"<td align=right>{fmt.pct(r.get('promised')) if r.get('promised') is not None else '–'}</td>"
+                    f"<td align=right style='{tone}'>"
+                    f"{fmt.pct(r.get('sold')) if r.get('sold') is not None else '–'}</td>"
+                    f"<td align=right>{f'{hours:.1f} h' if hours is not None else '–'}</td></tr>")
+            parts.append(
+                "<b>Promised vs achieved</b> (your auctions: the chance the app gave when you"
+                " posted against the share that sold in time; Formulas &amp; methodology, 15)"
+                "<table cellspacing=6><tr><th align=left>Horizon / week</th><th>Auctions</th>"
+                "<th>Promised</th><th>Sold in time</th><th>Median time to sell</th></tr>"
+                + "".join(cells) + "</table>")
+        modes = getattr(result, "by_mode", [])
+        if modes:
+            cells = []
+            for m in modes:
+                gph = m.get("gold_per_hour")
+                through = m.get("sell_through")
+                cells.append(
+                    f"<tr><td>{html.escape(str(m.get('mode_name') or ''))}</td>"
+                    f"<td align=right>{fmt.num(m.get('posts', 0))}</td>"
+                    f"<td align=right>{fmt.pct(through) if through is not None else '–'}</td>"
+                    f"<td align=right>{format_money(m.get('net'))}</td>"
+                    f"<td align=right>{format_money(int(gph)) if gph is not None else '–'}</td>"
+                    f"<td align=right>{format_money(m.get('extra'))}</td></tr>")
+            parts.append(
+                "<b>By price mode</b> (which price button of Price Broker earned more)"
+                "<table cellspacing=6><tr><th align=left>Mode</th><th>Posts</th><th>Sold</th>"
+                "<th>Net</th><th>Gold per hour listed</th><th>Extra margin</th></tr>"
+                + "".join(cells) + "</table>")
+        return "<br>".join(parts)
 
     def _show(self, result) -> None:
         self.result = result

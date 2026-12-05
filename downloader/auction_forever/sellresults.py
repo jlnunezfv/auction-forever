@@ -55,6 +55,7 @@ class SellResults:
     posts: list = field(default_factory=list)
     summary: dict = field(default_factory=dict)
     by_mode: list = field(default_factory=list)   # T2: summary per price mode
+    promised: list = field(default_factory=list)  # T1: ownresults.promised rows
 
 
 def _rows(conn, sql: str, args=()) -> list[dict]:

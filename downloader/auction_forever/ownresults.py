@@ -568,7 +568,7 @@ def promised_rows(own: list, stamps: list, calibrated, d_market: float) -> list:
         by_h.setdefault(h, []).append((p, promised, y))
         if h == 8:
             weeks.setdefault(time.strftime("%G-W%V", time.gmtime(at)), []).append((promised, y))
-    rows = []
+    rows: list[tuple] = []
     for h in sorted(by_h):
         v = by_h[h]
         n = len(v)
@@ -615,6 +615,10 @@ def promised(conn, region: str, scope: str) -> list[dict]:
         out.append({"part": part, "cases": int(n or 0), "promised": promised_, "sold": sold,
                     "gap": (sold - promised_) if sold is not None and promised_ is not None
                     else None, "median_hours_to_sell": d.get("median_hours_to_sell")})
+    # horizons by hours (2h, 8h, 24h), then the weeks
+    out.sort(key=lambda r: (r["part"].startswith("week"),
+                            int(r["part"][:-1]) if r["part"].endswith("h")
+                            and r["part"][:-1].isdigit() else 0, r["part"]))
     return out
 
 

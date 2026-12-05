@@ -675,6 +675,12 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
     conn.execute("DROP TABLE IF EXISTS temp.kpi_active")
     stage("checking past prices against what really sold")
     calibrate(conn, region, scope, houses, models, t_end)
+    from . import backtest
+    if backtest.BACKTEST:
+        stage("backtest of the price settings")
+        backtest.run(conn, region, scope, houses, models,
+                     {key: percentiles_of(market.items[key]) for key in active}, house_k,
+                     cut, t_end)
     stage("learning from your own auctions")
     own = ownresults.correct(conn, region, scope, houses, models, t_end)
     recalibrated = USE_ISOTONIC and bool(ownresults.recal_points(conn, region, scope))

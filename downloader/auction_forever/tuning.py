@@ -93,6 +93,10 @@ PR = "auction_forever.profiling"
 FL = "auction_forever.flipresults"
 FB = "auction_forever.flipbudget"
 SR = "auction_forever.sellresults"
+CK = "auction_forever.checks"
+BT = "auction_forever.backtest"
+H = "auction_forever.history"
+BE = "auction_forever.broker_export"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -182,6 +186,51 @@ PARAMS: tuple[Param, ...] = (
     Param("cut_neutral", "sell", "Auction house cut (neutral)", 0.15, "pct", 0, 0.5,
           "Cut taken from a sale in the neutral (Blackwater) auction house.",
           ((S, "CUT_NEUTRAL", 1),), section=SEC_COSTS),
+    Param("objective", "sell", "Recommended price aims for", 0, "int", 0, 2,
+          "The one price Price Broker fills in: 0 = the chance aimed at (the 8 h price),"
+          " 1 = the most gold per hour (counting re-posts), 2 = balanced: the most gold per"
+          " hour among the prices that still sell with the chance below.",
+          ((S, "OBJECTIVE", 1),), section=SEC_AIM),
+    Param("balanced_min_chance", "sell", "Balanced: chance to sell at least", 0.60, "pct", 0.1,
+          0.99, "With 'balanced', the recommended price is the one with the most gold per"
+          " hour among those that sell with at least this chance.",
+          ((S, "BALANCED_MIN_CHANCE", 1),), section=SEC_AIM),
+    Param("follow_up_limit", "sell", "Follow a dearer market at most (above P90)", 1.0, "pct",
+          0, 10, "When the cheapest listing is far above recent sales, the price follows it"
+          " only up to this share above P90 (100 % = twice P90). 0 = no limit.",
+          ((S, "FOLLOW_UP_LIMIT", 1),), section=SEC_LIVE),
+    Param("queue_top_min_chance", "sell", "First in the queue only with a chance of at least",
+          0.25, "pct", 0, 0.99, "When even the first place in the queue sells with less"
+          " than this chance in time, the advice is 'wait' instead of a price. 0 = always"
+          " give the first place.", ((S, "QUEUE_TOP_MIN_CHANCE", 1),), section=SEC_LIVE),
+    Param("own_out_of_book", "sell", "Leave my own auctions out of the competition", True,
+          "bool", help="Your own listings (seller seen by the in-game scan) are not counted as"
+                       " competition in the queue, the market floor and the flips.",
+          targets=((A, "OWN_OUT_OF_BOOK", 1),), section=SEC_LIVE),
+    Param("floor_rule", "sell", "Wait under the min price (P25)", False, "bool",
+          help="A price under the min price (percentile above) is shown as 'wait'. Off by"
+               " default: the reserve price below does this job with today's market.",
+          targets=((S, "FLOOR_RULE", 1),), section=SEC_LIMITS),
+    Param("reserve_rule", "sell", "Wait under the reserve price", True, "bool",
+          help="A price under the reserve price (what keeping the item is worth: the best"
+               " expected price of the next days less the cost of waiting) is shown as"
+               " 'wait'.", targets=((S, "RESERVE_RULE", 1),), section=SEC_LIMITS),
+    Param("reserve_days", "sell", "Reserve price: days looked ahead", 3, "days", 0, 14,
+          "The reserve price is the best of the price now moved by the day of the week"
+          " pattern for each of the next this many days (0 = the price now).",
+          ((T, "RESERVE_DAYS", 1),), section=SEC_LIMITS),
+    Param("reserve_carry_day", "sell", "Reserve price: cost of waiting a day", 0.02, "pct", 0,
+          0.5, "Each day of waiting takes this share off the reserve price (deposit, gold"
+          " tied up, risk).", ((T, "RESERVE_CARRY_DAY", 1),), section=SEC_LIMITS),
+    Param("liq_days", "sell", "Liquidation value: days of sales at the 24 h price", 3.0,
+          "float", 0.5, 30, "Units you hold are valued at the 24 h price for this many usual"
+          " days of sales; the units beyond, at the share below of the floor price. Used by"
+          " the Portfolio, the flip capital, My flips and the unsold units of a flip.",
+          ((S, "LIQ_DAYS", 1),), section=SEC_COSTS),
+    Param("liq_extra", "sell", "Liquidation value: units beyond, share of the floor", 0.85,
+          "pct", 0, 1, "Value of the units held beyond the days above, as a share of the"
+          " floor price (after the cut).", ((S, "LIQ_EXTRA", 1),), section=SEC_COSTS),
+
     # -- duration and timing (selltiming.py) ------------------------------------------
     Param("timing_horizon", "timing", "Timing advice for the price that sells within", 8,
           "hours", 2, 24, "The sell now / wait advice compares the price that sells within"
@@ -286,6 +335,66 @@ PARAMS: tuple[Param, ...] = (
     Param("own_match_hours", "own", "Post and mail: time slack", 2.0, "hours", 0, 12,
           "A posted auction and its mail belong together when the mail arrives at most the"
           " listing time plus this many hours after posting.", ((O, "MATCH_SLACK_H", 1),)),
+    Param("grade_pool", "own", "Confidence: pool items of the same kind", True, "bool",
+          help="The confidence grade (A / B / C) of an item with few sales of its own borrows"
+               " the sell rate of items of the same class, weighted K / (n + K).",
+          targets=((A, "GRADE_POOL", 1),)),
+    Param("grade_pool_k", "own", "Confidence: weight of the item class (K)", 20.0, "float", 0,
+          500, "How many sales the class is worth in the pooled grade.",
+          ((A, "GRADE_POOL_K", 1),)),
+    Param("grade_a_n", "own", "Grade A: sales (pooled) at least", 100, "int", 1, 10000,
+          "Pooled sales needed for grade A.", ((A, "GRADE_A_N", 1),)),
+    Param("grade_b_n", "own", "Grade B: sales (pooled) at least", 30, "int", 1, 10000,
+          "Pooled sales needed for grade B.", ((A, "GRADE_B_N", 1),)),
+    Param("grade_a_days", "own", "Grade A: history at least (days)", 7, "days", 0, 90,
+          "Days of hourly history needed for grade A.", ((A, "GRADE_A_DAYS", 1),)),
+    Param("grade_a_width", "own", "Grade A: price interval at most", 0.20, "pct", 0.01, 2,
+          "Width of the 8 h price interval, as a share of the price, allowed for grade A.",
+          ((A, "GRADE_A_WIDTH", 1),)),
+    Param("grade_b_width", "own", "Grade B: price interval at most", 0.35, "pct", 0.01, 2,
+          "Width of the 8 h price interval allowed for grade B.", ((A, "GRADE_B_WIDTH", 1),)),
+    Param("sale_check_correct", "own", "Sale check: correct the demand", True, "bool",
+          help="Compare what the app guessed for your own auctions (sold / expired /"
+               " cancelled) with your mailbox, and scale the demand of the market by true"
+               " sales / counted sales (between 0.5 and 2).",
+          targets=((CK, "SALE_CHECK_CORRECT", 1),)),
+    Param("sale_check_min", "own", "Sale check: auctions needed", 30, "int", 1, 10000,
+          "Checked auctions needed before the demand is corrected.",
+          ((CK, "SALE_CHECK_MIN", 1),)),
+    Param("check_days", "own", "Checks: days looked at", 30, "days", 1, 365,
+          "Days of results and in-game scans used by the sale check and the hidden flow.",
+          ((CK, "CHECK_DAYS", 1),)),
+    Param("hidden_flow", "own", "Add the demand the hourly downloads miss", False, "bool",
+          help="Auctions posted and bought between two downloads are never seen by the API."
+               " The in-game scans see some of them; on = the demand is raised by that share"
+               " (always shown in Database management).",
+          targets=((CK, "HIDDEN_FLOW", 1),)),
+    Param("hidden_sold_share", "own", "Hidden flow: share bought", 0.5, "pct", 0, 1,
+          "Share of the listings seen only in game that were bought (the rest were taken"
+          " back).", ((CK, "HIDDEN_SOLD_SHARE", 1),)),
+    Param("expiry_clock", "own", "Use the expiry clock", True, "bool",
+          help="The time left bucket of each sighting gives an earliest end; an auction that"
+               " vanished before it cannot have expired and is counted as sold (unless a"
+               " cancel signal says otherwise).", targets=((H, "EXPIRY_CLOCK", 1),)),
+    Param("backtest", "own", "Backtest the price settings", True, "bool",
+          help="Once a day, replay past moments of the market and price them with the current"
+               " settings and a few variants: results in Database management.",
+          targets=((BT, "BACKTEST", 1),)),
+    Param("backtest_cases", "own", "Backtest: moments replayed", 200, "int", 20, 5000,
+          "Past moments (auctions posted) replayed per market.", ((BT, "BACKTEST_CASES", 1),)),
+    Param("backtest_hours", "own", "Backtest: horizon (hours)", 8, "hours", 2, 24,
+          "Each variant prices to sell within this many hours and is checked over them.",
+          ((BT, "BACKTEST_HOURS", 1),)),
+    Param("backtest_unsold_cost", "own", "Backtest: cost of an unsold stack", 0.05, "pct", 0,
+          1, "Share of the stack's P50 value charged when it does not sell (deposit, time).",
+          ((BT, "UNSOLD_COST", 1),)),
+    Param("rec_journal", "own", "Keep a journal of the recommended prices", True, "bool",
+          help="Every export to Price Broker stores the recommended price and its chance, so"
+               " promises can be compared with what happened.",
+          targets=((BE, "JOURNAL", 1),)),
+    Param("rec_journal_days", "own", "Journal kept for (days)", 90, "days", 7, 3650,
+          "Older journal rows are deleted.", ((BE, "JOURNAL_DAYS", 1),)),
+
     # -- flipping ----------------------------------------------------------------------
     Param("flip_z", "flip", "Cheaper than fair value by (z)", 2.0, "float", 0.5, 6,
           "A buy is a deal when its price is this many standard deviations below the fair"
@@ -323,8 +432,8 @@ PARAMS: tuple[Param, ...] = (
           "Days of prices the fair value (Kalman filter) is computed from.",
           ((F, "FAIR_DAYS", 1),)),
     Param("flip_unsold_value", "flip", "Unsold units are worth", 0.85, "pct", 0.1, 1.0,
-          "In a bad case the units left are valued at this share of the min price (P25)"
-          " after the cut.", ((F, "UNSOLD_VALUE", 1),)),
+          "In a bad case the units left are valued at this share of their liquidation"
+          " value (24 h price for a few days of sales, then the floor; after the cut).", ((F, "UNSOLD_VALUE", 1),)),
     Param("flip_auto_buy_list", "flip", "Send every clear flip to the Buy tab", True, "bool",
           help="Besides the items you add yourself, the Buy tab of Price Broker Forever gets"
                " every clear flip with its most to pay and how many.",
@@ -335,6 +444,28 @@ PARAMS: tuple[Param, ...] = (
     Param("spread_min_roi", "flip", "Between auction houses: minimum return", 0.15, "pct", 0,
           5, "Price gap between two auction houses (after the cut) needed.",
           ((F, "SPREAD_MIN_ROI", 1),)),
+    Param("flip_capital_auto", "flip", "Capital 0 = my gold and holdings", True, "bool",
+          help="With the capital above at 0, use your gold (Price Broker inventory) plus your"
+               " holdings at their liquidation value, so the Kelly size applies.",
+          targets=((F, "CAPITAL_AUTO", 1),)),
+    Param("flip_fill", "flip", "Weigh flips by how often they are still there", True, "bool",
+          help="Broker Buy notes whether a flip was still listed at its price when you came to"
+               " buy it; flips are ranked by profit x that share.", targets=((F, "FILL", 1),)),
+    Param("flip_fill_prior", "flip", "Fill share: weight of the market average (tries)", 4.0,
+          "float", 0, 100, "The share of each item leans on the share of the whole market"
+          " as if it were this many tries.", ((F, "FILL_PRIOR", 1),)),
+    Param("flip_fill_days", "flip", "Fill share: Broker Buy searches of the last (days)", 30,
+          "days", 1, 365, "Days of Broker Buy searches counted.", ((F, "FILL_DAYS", 1),)),
+    Param("flip_fair_robust", "flip", "Fair value ignores one-off dips", True, "bool",
+          help="Before the fair value is fitted, an hourly lowest price far below its"
+               " neighbours (bait that held for an hour or two) is replaced by their median"
+               " (Hampel filter).", targets=((F, "FAIR_ROBUST", 1),)),
+    Param("flip_hampel_window", "flip", "Dip filter: neighbours each side", 3, "int", 1, 24,
+          "Hours compared on each side.", ((F, "FAIR_HAMPEL_WINDOW", 1),)),
+    Param("flip_hampel_k", "flip", "Dip filter: robust deviations", 3.0, "float", 1, 10,
+          "A price this many robust deviations (MAD) from its neighbours is a dip.",
+          ((F, "FAIR_HAMPEL_K", 1),)),
+
     Param("myflip_group_minutes", "flip", "My flips: one flip = purchases within (minutes)",
           60, "int", 0, 1440,
           "Purchases of the same item by the same character this close together are one"
@@ -381,6 +512,11 @@ PARAMS: tuple[Param, ...] = (
     Param("budget_only_clear", "flip", "Budget picker: only flips that pass every check",
           True, "bool", help="Off = with Show near misses ticked, the near misses can be"
                              " picked too.", targets=((FB, "ONLY_CLEAR", 1),)),
+    Param("budget_risk_weight", "flip", "Budget picker: weight of the bad case", 0.5, "float",
+          0, 5, "The value of a flip loses this much per gold its bad case (the average of"
+          " the worst outcomes) can lose. 0 = ignore the bad case.",
+          ((FB, "RISK_WEIGHT", 1),)),
+
     # -- my auctions and alerts ----------------------------------------------------------
     Param("cheap_factor", "advice", "Priced low below", 0.85, "pct", 0.3, 1.0,
           "An auction priced under this share of the 24 h price is flagged as too cheap.",
