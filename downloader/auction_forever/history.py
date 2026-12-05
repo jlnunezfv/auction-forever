@@ -47,7 +47,18 @@ TIME_LEFT_HOURS = {
 }
 
 
-def guess_outcome(time_left: str | None, gap_hours: float) -> str:
+EXPIRY_CLOCK = True  # D2: use every scan of an auction to bound when it would expire
+
+
+def low_bound(time_left: str | None, seen_at: int) -> int:
+    """D2: the earliest moment an auction seen at `seen_at` with `time_left`
+    can expire (unix time)."""
+    low, _high = TIME_LEFT_HOURS.get(time_left or "", (0, 48))
+    return int(seen_at + low * 3600)
+
+
+def guess_outcome(time_left: str | None, gap_hours: float,
+                  vanished_by: int | None = None, expires_lo: int | None = None) -> str:
     """What a disappeared auction most likely means.
 
     `time_left` is what the API showed the last time we saw the auction and
@@ -64,6 +75,11 @@ def guess_outcome(time_left: str | None, gap_hours: float) -> str:
         return "sold"
     if gap_hours >= high:
         return "expired"
+    # D2: every scan that showed the auction bounds its end from below (the
+    # latest of seen_at + the shortest time left shown then). Gone before
+    # that moment, it cannot have expired.
+    if EXPIRY_CLOCK and expires_lo and vanished_by and vanished_by <= expires_lo:
+        return "sold"
     return "unknown"
 
 TIME_LEFT_RANGE_TEXT = {
@@ -591,7 +607,7 @@ class HistoryDB:
             # database, holding the write lock all that time).
             previous = {row[0]: row[1:] for row in c.execute(
                 "SELECT auction_id, item_id, unit_price, quantity, time_left,"
-                " COALESCE(suffix, '') FROM auctions INDEXED BY ix_auctions_open_item "
+                " COALESCE(suffix, ''), expires_lo FROM auctions INDEXED BY ix_auctions_open_item "
                 "WHERE region=? AND house_id=? AND ended_at IS NULL", (region, house.id))}
             # For the cancellation checks (Formulas & methodology (methodology.py) 4.2): per item
             # and suffix, the new auctions by quantity, and the cheapest auction
@@ -623,10 +639,10 @@ class HistoryDB:
                     s[3] += qty
 
             ended = []
-            for auction_id, (item_id, price, qty, time_left, suffix) in previous.items():
+            for auction_id, (item_id, price, qty, time_left, suffix, lo) in previous.items():
                 if auction_id in current:
                     continue
-                outcome = guess_outcome(time_left, gap_hours)
+                outcome = guess_outcome(time_left, gap_hours, ts, lo)
                 add(item_id, outcome, qty, price)
                 signal = other = None
                 if outcome == "sold" and price is not None:
@@ -657,25 +673,27 @@ class HistoryDB:
                 if old is not None:
                     if qty < old[2]:
                         add(item_id, "sold", old[2] - qty, price)  # partial purchase
-                    updates.append((qty, qty, time_left, ts, region, house.id, auction_id))
+                    lo = max(old[5] or 0, low_bound(time_left, ts)) if EXPIRY_CLOCK else None
+                    updates.append((qty, qty, time_left, ts, lo, region, house.id, auction_id))
                 else:
                     suffix, bonus_lists, modifiers = details[auction_id]
                     inserts.append((region, house.id, auction_id, item_id, price, qty, qty,
                                     time_left, ts, ts, suffix,
-                                    variants.get(bonus_lists, modifiers)))
+                                    variants.get(bonus_lists, modifiers),
+                                    low_bound(time_left, ts) if EXPIRY_CLOCK else None))
             c.executemany(
                 "UPDATE auctions SET sold_quantity = sold_quantity + MAX(quantity - ?, 0),"
-                " quantity = ?, time_left = ?, last_seen = ?"
+                " quantity = ?, time_left = ?, last_seen = ?, expires_lo = ?"
                 " WHERE region=? AND house_id=? AND auction_id=?", updates)
             # Seen again after it had ended (a scan missed it): listed again.
             c.executemany(
                 "INSERT INTO auctions (region, house_id, auction_id, item_id, unit_price,"
                 " start_quantity, quantity, time_left, first_seen, last_seen, suffix,"
-                " variant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+                " variant_id, expires_lo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
                 " ON CONFLICT(region, house_id, auction_id) DO UPDATE SET"
                 " sold_quantity = sold_quantity + MAX(quantity - excluded.quantity, 0),"
                 " quantity = excluded.quantity, time_left = excluded.time_left,"
-                " last_seen = excluded.last_seen", inserts)
+                " last_seen = excluded.last_seen, expires_lo = excluded.expires_lo", inserts)
 
             new_count = sum(1 for auction_id in current if auction_id not in previous)
             total_value = sum((e[1] or 0) * e[2] for e in current.values())

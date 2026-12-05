@@ -51,7 +51,12 @@ def test_collect(tmp_path):
     assert sorted(data["markets"]) == ["pve_horde", "pvp_horde"]
     m = data["markets"]["pve_horde"]
     assert m["name"] == "PvE Horde"
-    assert m["items"][2589] == [1200, 1000, 900, 800, 1000, 1500, "A", 12.5, 20, 950]
+    entry = dict(zip(data["fields"], m["items"][2589]))
+    assert m["items"][2589][:10] == [1200, 1000, 900, None, 1000, 1500, "A", 12.5, 20, 950]
+    # the floor is the lowest price worth posting at (sell_floor, P4); the
+    # min price (P25 of the sales) travels apart
+    assert entry["p25"] == 800 and entry.get("floor") is None
+    assert data["objective"] == "chance"
     assert 777 not in m["items"]  # no price at all
     assert m["variants"][15000]["of the Bear"][1] == 40000
     assert data["realms"] == {"Firemaw": "pvp", "Nethergarde": "pve"}
@@ -148,7 +153,7 @@ def test_lua_is_read_by_the_addon(tmp_path):
     lua.execute('Mock.FireEvent("ADDON_LOADED", "PriceBrokerForever")')
     assert ns.Data.Problem(ns.Data) is None
     entry = ns.Data.Entry(ns.Data, 2589, "", "pve_horde")
-    assert (entry.p2, entry.p8, entry.p24, entry.floor, entry.grade, entry.minNow) == \
+    assert (entry.p2, entry.p8, entry.p24, entry.p25, entry.grade, entry.minNow) == \
         (1200, 1000, 900, 800, "A", 950)
     link = "|Hitem:15000::::::::60::::1:12722:::|h[Ring]|h"
     assert ns.Data.EntryForLink(ns.Data, 15000, link, "pve_horde").p8 == 40000
@@ -199,3 +204,23 @@ def test_buy_list_entries_carry_resale_and_when_added(tmp_path):
     (row,) = [s for s in data["shopping"] if s["itemID"] == 15000]
     assert (row["source"], row["resell"], row["added"]) == ("list", 31494, 1767000000)
     assert "added = 1767000000" in be.to_lua(data)
+
+
+def test_new_fields_and_journal(tmp_path):
+    db = make_db(tmp_path)
+    db.conn.execute("UPDATE item_kpis SET sell_floor = 850, rec_price = 990, rec_listing = 8,"
+                    " rec_prob_2h = 0.41234, rec_prob_8h = 0.8, rec_prob_24h = 0.93,"
+                    " rec_why = 'chance', followed_up = 0, my_listed_units = 3,"
+                    " demand_24h_p50 = 41.27, reserve_price = 840"
+                    " WHERE scope = 'pve_horde' AND item_id = 2589")
+    db.conn.commit()
+    data = be.collect(db.conn, "eu", now=1767225600)
+    entry = dict(zip(data["fields"], data["markets"]["pve_horde"]["items"][2589]))
+    assert entry["floor"] == 850 and entry["rec"] == 990 and entry["c2"] == 0.412
+    assert entry["mine"] == 3 and entry["d24"] == 41.3 and entry["res"] == 840
+    assert 'objective = "chance",' in be.to_lua(data)
+    # T3: the items you list are written to the journal, once per data time
+    assert be.journal(db.conn, "eu", now=1767225600) == 1
+    be.journal(db.conn, "eu", now=1767225600)
+    rows = db.conn.execute("SELECT item_id, rec_price, rec_prob_8h FROM rec_journal").fetchall()
+    assert rows == [(2589, 990, 0.8)]

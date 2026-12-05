@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import markets, selltiming
+from . import sellmodel as sm
 from .suffixes import BONUS_SUFFIXES
 
 log = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ FIELDS = (
     ("p2", "price_2h_80"),        # copper per unit, sells within 2 h with 80 % chance
     ("p8", "price_8h_80"),
     ("p24", "price_24h_80"),
-    ("floor", "floor_price"),     # cheapest sensible price (P25 of genuine sales)
+    ("floor", "sell_floor"),      # lowest price worth posting at (reserve / min price, P4)
     ("p50", "p50"),               # usual sale price
     ("max", "max_price"),         # recommended maximum
     ("grade", "grade"),           # confidence A / B / C
@@ -69,9 +70,26 @@ FIELDS = (
     ("cancelled", "my_cancelled"),
     ("sold", "my_sold"),
     ("listed", "listed_units"),   # units listed at the last download
+    # 2026-12 review (Price Broker Forever 1.10.0)
+    ("p25", "floor_price"),       # min price: P25 of genuine sales
+    ("rec", "rec_price"),         # P3 / P5: the one recommended price
+    ("recL", "rec_listing"),      # its listing time (hours)
+    ("c2", "rec_prob_2h"),        # its chance to sell within 2 / 8 / 24 h
+    ("c8", "rec_prob_8h"),
+    ("c24", "rec_prob_24h"),
+    ("why", "rec_why"),           # chance / gold per hour / balanced
+    ("up", "followed_up"),        # 1 = the price follows a market dearer than P90
+    ("mine", "my_listed_units"),  # your own units listed (left out of the queue, P1)
+    ("d8", "demand_8h_p50"),      # P6: units bought in a usual 8 h / 24 h
+    ("d24", "demand_24h_p50"),
+    ("res", "reserve_price"),     # P4: what holding the item is worth
 )
 INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow", "l2", "l8", "l24",
-              "at", "then", "unsold", "expired", "cancelled", "sold", "listed"}
+              "at", "then", "unsold", "expired", "cancelled", "sold", "listed",
+              "p25", "rec", "recL", "up", "mine", "res"}
+OBJECTIVE_NAMES = {0: "chance", 1: "gold per hour", 2: "balanced"}
+JOURNAL = True        # T3: keep what the app told the addon, for the items you follow
+JOURNAL_DAYS = 90     # T3: days kept
 
 
 class ExportError(Exception):
@@ -172,8 +190,10 @@ def _value(short: str, value):
         return None
     if short in INT_FIELDS:
         return int(round(value))
-    if short in ("vel", "gain"):
+    if short in ("vel", "gain", "c2", "c8", "c24"):
         return round(float(value), 3)
+    if short in ("d8", "d24"):
+        return round(float(value), 1)
     if short == "waitH":
         return round(float(value), 1)
     return value
@@ -266,6 +286,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "suffixes": dict(BONUS_SUFFIXES),
         "fields": [short for short, _ in FIELDS],
         "timingHours": selltiming.PLAN_HORIZON,
+        "objective": OBJECTIVE_NAMES.get(int(sm.OBJECTIVE), "chance"),
         "markets": by_market,
         "shopping": shopping(conn, region),
         "craftVendor": craft_vendor(conn, region),
@@ -333,6 +354,7 @@ def to_lua(data: dict) -> str:
     lines.append("  },")
     lines.append("  fields = " + _lua_list(data["fields"]) + ",")
     lines.append(f"  timingHours = {int(data.get('timingHours') or 8)},")
+    lines.append(f"  objective = {_lua_string(data.get('objective') or 'chance')},")
     lines.append("  markets = {")
     for key in sorted(data["markets"], key=markets.order):
         m = data["markets"][key]
@@ -423,11 +445,44 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
                           " The prices are sent by themselves once they are ready; the"
                           " previous prices, if any, are kept.")
     write(folder, data)
+    if JOURNAL:
+        try:
+            journal(conn, region, now)
+        except sqlite3.Error as exc:   # the prices did reach the addon
+            log.warning("The recommendation journal could not be written: %s", exc)
     items = sum(len(m["items"]) + sum(len(v) for v in m["variants"].values())
                 for m in data["markets"].values())
     log.info("Price Broker Forever: %d items in %d markets written to %s", items,
              len(data["markets"]), folder)
     return ExportResult(folder, len(data["markets"]), items, data["generatedAt"])
+
+
+def journal(conn: sqlite3.Connection, region: str, now: float | None = None) -> int:
+    """T3: writes what the app advises now for the items you hold, list,
+    posted in the last 30 days or may flip (rec_journal, addon.db), and drops
+    rows older than JOURNAL_DAYS. Returns the rows written."""
+    from .dbtx import addon_tx
+    now = int(now or time.time())
+    since = now - 30 * 86400
+    rows = conn.execute(
+        "SELECT k.scope, k.computed_at, k.item_id, k.suffix, k.rec_price, k.rec_prob_8h,"
+        " k.price_8h_80, k.sell_floor, k.min_price_now, k.p50, k.sell_when, k.flip_ok"
+        " FROM item_kpis k WHERE k.region = ? AND (k.flip_ok = 1 OR k.my_listed_units > 0"
+        " OR EXISTS (SELECT 1 FROM my_inventory i WHERE i.region = k.region"
+        "  AND i.item_id = k.item_id AND i.suffix = k.suffix)"
+        " OR EXISTS (SELECT 1 FROM my_posts p WHERE p.region = k.region"
+        "  AND p.item_id = k.item_id AND p.suffix = k.suffix AND p.posted_at >= ?))",
+        (region, since)).fetchall()
+    rows = [(region, r[0], int(r[1] or now), *r[2:]) for r in rows if markets.is_market(r[0])]
+    with addon_tx(conn):
+        conn.executemany(
+            "INSERT OR IGNORE INTO rec_journal (region, market, at, item_id, suffix,"
+            " rec_price, rec_prob_8h, price_8h, sell_floor, min_now, p50, sell_when, flip_ok)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        if JOURNAL_DAYS:
+            conn.execute("DELETE FROM rec_journal WHERE region = ? AND at < ?",
+                         (region, now - int(JOURNAL_DAYS * 86400)))
+    return len(rows)
 
 
 def preferred_home(base: Path | None) -> str:

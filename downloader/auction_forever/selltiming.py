@@ -63,6 +63,8 @@ WEEKDAY_MIN = 0.03        # smallest weekday effect used
 STUCK_AFTER = 2           # unsold auctions in a row before "sell faster"
 QUEUE_MAX_H = 72          # longest wait for the cheaper units to be bought
 OWN_DAYS = 60             # days of mailbox results counted
+RESERVE_DAYS = 3          # P4: days of holding looked at for the reserve price
+RESERVE_CARRY_DAY = 0.02  # P4: cost of holding an item a day (share of its price)
 
 
 # ---------------------------------------------------------------- 13.1 duration
@@ -171,7 +173,7 @@ def timing(model: sm.Model | None, k: dict, qty: float, pct: dict, cut: float,
         t.code = "none"
         return t
     h = PLAN_HORIZON if PLAN_HORIZON in sm.HORIZONS else sm.listing_hours(PLAN_HORIZON)
-    floor = k.get("floor_price")
+    floor = sm.sell_floor(k)
     cap = pct.get("p90")
     now = sm.sell_prices(model, qty, pct, floor, cap, cut, target, horizons=(h,),
                          light=True)[h]
@@ -190,7 +192,8 @@ def timing(model: sm.Model | None, k: dict, qty: float, pct: dict, cut: float,
         if ahead and vel > 0:
             t.wait_h = min(QUEUE_MAX_H, ahead / vel)
         t.code = "queue"
-        t.reason = ("too many units are listed under the min price; wait until buyers take"
+        t.reason = ("too many units are listed under the lowest price worth posting at; wait"
+                    " until buyers take"
                     " them" + (f" (about {t.wait_h:.0f} h)" if t.wait_h else ""))
         return t
     best_gain, best_h, best_price = 0.0, 0, now.price
@@ -246,6 +249,26 @@ def when_text(code: str | None, wait_h: float | None, at: int | None = None,
             when = datetime.fromtimestamp(at, local)
             base += f" ({when:%a %H:00})" if wait_h >= 24 else f" ({when:%H:00})"
     return base
+
+
+# ---------------------------------------------------------------- P4 reserve
+def reserve_price(k: dict, price_now: int | None, daily: dict | None,
+                  last_day: int | None) -> int | None:
+    """P4 (13.4): what holding the item is worth, as a price: the best of
+    the cheapest price now moved by the expected change of the next
+    RESERVE_DAYS days (return to its usual level, trend, weekday: 13.2),
+    less RESERVE_CARRY_DAY a day of holding. Posting under it earns less
+    than keeping the item and selling later."""
+    if not price_now or price_now <= 0:
+        return None
+    fx = weekday_effects(daily, last_day) if daily and last_day is not None else {}
+    best = None
+    for d in range(1, max(1, int(RESERVE_DAYS)) + 1):
+        g = day_change(k, d, fx, last_day or 0) - RESERVE_CARRY_DAY * d
+        v = price_now * math.exp(g)
+        if best is None or v > best:
+            best = v
+    return int(best) if best else None
 
 
 # ---------------------------------------------------------------- 13.3 unsold

@@ -81,7 +81,7 @@ def test_timing_stuck_after_unsold_in_a_row():
 
 def test_timing_queue_when_only_under_the_floor():
     model = sm.Model(series(lambda h: 1.0), sm.Book.of({50: 500}), 100)
-    k = {"floor_price": 90, "velocity_per_hour": 10.0}
+    k = {"floor_price": 90, "reserve_price": 90, "velocity_per_hour": 10.0}
     t = st.timing(model, k, 10, {"p50": 100, "p90": 140}, 0.05, 0.8)
     assert t.code == "queue" and t.wait_h == 50
 
@@ -123,3 +123,13 @@ def test_fields_and_text():
     assert st.when_text("now", 0) == "Sell now"
     assert st.when_text("later", 6).startswith("Wait 6 h")
     assert st.when_text("days", 48) == "Wait 2 days"
+
+
+def test_reserve_price_follows_the_expected_recovery():
+    # 20 % under its usual level, gaps close with a 24 h half-life: holding pays
+    k = {"price_vs_normal": -0.2, "half_life_h": 24.0}
+    r = st.reserve_price(k, 800, None, None)
+    assert r > 800
+    # a normal market: the reserve is under the price now (posting is fine)
+    assert st.reserve_price({"price_vs_normal": 0.0}, 800, None, None) < 800
+    assert st.reserve_price({}, None, None, None) is None

@@ -53,6 +53,18 @@ MAX_UNDERCUT = 0.0       # at most this share below it (0 = 1 copper below)
 BAIT_SKIP = 0.10         # cheapest units ignored as bait: this share of a day of sales
 FOLLOW_MARKET_UP = True  # allow prices above P90 when the cheapest listing is dearer
 TOP_OF_QUEUE = True      # nothing reaches the chance: post first in the queue anyway
+# 2026-12 review (P2): limits on the two fallbacks above
+FOLLOW_UP_LIMIT = 1.0    # follow a dearer market at most this share above P90 (0 = no limit)
+QUEUE_TOP_MIN_CHANCE = 0.25  # first in the queue only when it still sells with this chance
+# 2026-12 review (P4): what decides "do not post now"
+FLOOR_RULE = False       # wait under the min price (P25 of the sales)
+RESERVE_RULE = True      # wait under the reserve price (what holding is worth, selltiming)
+# 2026-12 review (P5): the one recommended price
+OBJECTIVE = 0            # 0 = chance aimed at, 1 = most gold per hour, 2 = balanced
+BALANCED_MIN_CHANCE = 0.60  # balanced: most gold per hour among prices with this chance
+# 2026-12 review (F3): what unsold units are worth (flips, My flips, Portfolio)
+LIQ_DAYS = 3.0           # units a usual day of sales takes in this many days sell at the 24 h price
+LIQ_EXTRA = 0.85         # the units beyond them: this share of the min price
 
 
 def r_bucket(price: float, p50: float) -> int:
@@ -680,6 +692,8 @@ class HorizonResult:
     queue_top: bool = False       # 12.2c: nothing reached the chance above the market
     #                               floor, so the price is first in the queue (prob lower)
     market_low: int | None = None  # 12.2c: lowest price allowed by the live order book
+    followed_up: bool = False     # the price follows a market dearer than P90
+    low_chance: bool = False      # first in the queue had less than QUEUE_TOP_MIN_CHANCE
 
 
 def sell_prices(model: Model, qty: float, percentiles: dict, floor: int | None,
@@ -691,9 +705,18 @@ def sell_prices(model: Model, qty: float, percentiles: dict, floor: int | None,
     the price and its chance only (no time, net or interval)."""
     target = TARGET if target is None else target
     low_ok = market_low(model)
+    followed = False
     if low_ok and cap and cap < low_ok and FOLLOW_MARKET_UP:
-        cap = low_ok   # the market is dearer than every recent sale: follow it
+        # the market is dearer than every recent sale: follow it, at most
+        # FOLLOW_UP_LIMIT above P90 (a lone greedy listing does not set the price)
+        if FOLLOW_UP_LIMIT <= 0 or low_ok <= cap * (1 + FOLLOW_UP_LIMIT):
+            cap, followed = low_ok, True
+        else:
+            # far dearer: at most the limit, which is first in the queue anyway
+            cap, followed, low_ok = int(cap * (1 + FOLLOW_UP_LIMIT)), True, None
     cands = candidates(model.book, list(percentiles.values()), cap)
+    if followed and low_ok is None and cap:
+        cands.append(cap)
     if low_ok:
         cands = [c for c in cands if c >= low_ok]
         if not cap or low_ok <= cap:
@@ -707,6 +730,14 @@ def sell_prices(model: Model, qty: float, percentiles: dict, floor: int | None,
         if price is None and low_ok and TOP_OF_QUEUE and (not cap or low_ok <= cap):
             price, prob = low_ok, model.prob(low_ok, qty, h)
             r.queue_top = True
+            if prob < QUEUE_TOP_MIN_CHANCE:
+                # even first in the queue it rarely sells in time: wait
+                r.low_chance, r.wait, r.prob = True, True, prob
+                r.queue_top = False
+                out[h] = r
+                continue
+        r.followed_up = followed and price is not None and bool(cap) and price > (
+            percentiles.get("p90") or cap)
         if price is not None and floor and price < floor:
             r.wait, r.below_floor = True, price
             r.queue_top = False
@@ -726,6 +757,66 @@ def sell_prices(model: Model, qty: float, percentiles: dict, floor: int | None,
             r.wait = True
         out[h] = r
     return out
+
+
+def sell_floor(k: dict) -> int | None:
+    """P4: the lowest price worth posting at now: the reserve price (what
+    holding the item is worth, selltiming.reserve_price) and/or the min
+    price (P25 of the sales), as the Price algorithm tab chooses."""
+    vals = []
+    if FLOOR_RULE and k.get("floor_price"):
+        vals.append(int(k["floor_price"]))
+    if RESERVE_RULE and k.get("reserve_price"):
+        vals.append(int(k["reserve_price"]))
+    return max(vals) if vals else None
+
+
+def liquidation_value(units: float, price_24h: float | None, floor: float | None,
+                      day_demand: float | None, cut: float) -> float:
+    """F3: what `units` unsold units are worth after the cut: the units a
+    usual day of sales takes in LIQ_DAYS days at the 24 h price, the rest at
+    LIQ_EXTRA x the min price (more than the market buys at that price)."""
+    if units <= 0:
+        return 0.0
+    price = price_24h or floor or 0
+    extra = (floor or price or 0) * LIQ_EXTRA
+    if day_demand is None or day_demand <= 0:
+        fast = units
+    else:
+        fast = min(units, LIQ_DAYS * day_demand)
+    return (fast * price + (units - fast) * min(extra, price)) * (1 - cut)
+
+
+@dataclass
+class Recommended:
+    price: int
+    listing: int
+    chances: dict          # horizon -> chance of this price
+    rate: float | None     # net copper per hour per unit when re-posted until sold
+    why: str               # chance / gold per hour / balanced
+
+
+def recommend(model: Model, qty: float, res: dict, cut: float, deposit_per_hour: float,
+              extra: list[int], floor: int | None, plan_hours: int = 8,
+              listing: int | None = None) -> Recommended | None:
+    """P3 / P5: one price to post at, as OBJECTIVE asks, with its chance of
+    selling within 2, 8 and 24 hours. res: sell_prices results by horizon."""
+    base = res.get(plan_hours) or next((r for r in res.values() if r.price), None)
+    low_ok = market_low(model)
+    if OBJECTIVE in (1, 2):
+        cands = allowed([r.price for r in res.values() if r.price] + extra, floor, low_ok)
+        if OBJECTIVE == 2:
+            cands = [p for p in cands
+                     if model.prob(p, qty, plan_hours) >= BALANCED_MIN_CHANCE]
+        best = gold_per_hour(model, qty, cands, cut, deposit_per_hour) if cands else None
+        if best is not None:
+            return Recommended(best.price, best.listing,
+                               {h: model.prob(best.price, qty, h) for h in HORIZONS},
+                               best.rate, "gold per hour" if OBJECTIVE == 1 else "balanced")
+    if base is None or not base.price:
+        return None
+    return Recommended(base.price, listing or base.listing,
+                       {h: model.prob(base.price, qty, h) for h in HORIZONS}, None, "chance")
 
 
 def allowed(prices: list, floor: int | None, low_ok: int | None) -> list[int]:

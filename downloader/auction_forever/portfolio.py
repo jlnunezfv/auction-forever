@@ -36,6 +36,25 @@ def _rows(conn, sql: str, args=()) -> list[dict]:
     return [dict(zip(names, r)) for r in cur]
 
 
+def capital(conn, region: str, market: str, cut: float) -> int:
+    """F2: the flip capital taken from your Portfolio: the gold of your
+    characters (Price Broker Forever 1.10.0+) plus what they hold of the
+    market's items at their liquidation value (F3). 0 when nothing is known."""
+    gold = sum(r["money"] or 0 for r in _rows(
+        conn, "SELECT money FROM my_gold WHERE region = ?", (region,)))
+    held = 0.0
+    for r in _rows(conn, "SELECT i.item_id, i.suffix, SUM(i.count) AS n, k.price_24h_80,"
+                   " k.p50, k.floor_price, k.demand_24h_p50 FROM my_inventory i"
+                   " JOIN item_kpis k ON k.region = i.region AND k.scope = ? AND"
+                   " k.item_id = i.item_id AND k.suffix = i.suffix"
+                   " WHERE i.region = ? GROUP BY 1, 2", (market, region)):
+        price = r["price_24h_80"] or r["p50"]
+        if price:
+            held += sm.liquidation_value(r["n"] or 0, price, r["floor_price"],
+                                         r["demand_24h_p50"], cut)
+    return int(gold + held)
+
+
 def fifo_costs(buys: list[tuple[int, int, int]], sales: list[tuple[int, int]]
                ) -> tuple[dict, list]:
     """buys: (time, units, unit price); sales: (time, units). Returns
@@ -78,8 +97,8 @@ def load(conn, region: str, home_market: str, now: float | None = None,
     out = Portfolio()
     since = now - days * 86400
     prices = {}
-    for r in _rows(conn, "SELECT scope, item_id, suffix, price_24h_80, p50, floor_price"
-                   " FROM item_kpis WHERE region = ?", (region,)):
+    for r in _rows(conn, "SELECT scope, item_id, suffix, price_24h_80, p50, floor_price,"
+                   " demand_24h_p50 FROM item_kpis WHERE region = ?", (region,)):
         prices[(r["scope"], r["item_id"], r["suffix"])] = r
     names = {r["item_id"]: r["name"] for r in _rows(conn, "SELECT item_id, name FROM items")}
     # purchases and sales per item (FIFO)
@@ -124,7 +143,10 @@ def load(conn, region: str, home_market: str, now: float | None = None,
         k = prices.get((market, key[0], key[1])) or {}
         price = k.get("price_24h_80") or k.get("p50")
         cut = sm.cut_of(markets.faction_of(market))
-        value = int(units * price * (1 - cut)) if price else None
+        # F3: the liquidation value: more units than the market buys in a few
+        # days are worth less than the 24 h price
+        value = int(sm.liquidation_value(units, price, k.get("floor_price"),
+                                         k.get("demand_24h_p50"), cut)) if price else None
         lots = remaining.get(key, [])
         in_lots = min(units, sum(u for u, _p in lots))
         cost = 0
