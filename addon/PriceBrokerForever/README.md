@@ -49,6 +49,21 @@ went (green sold, orange expired, grey cancelled). The cards are in
 `Card.lua`; the tabs only build the list of blocks to draw
 (`UI.SellBlocks`, `Buy.InfoBlocks`).
 
+### Recommended price and its chances (since 1.10.0)
+
+The sell tab shows one **Recommended** price (what the app's objective in
+Settings > Price algorithm aims for: the 8 h price, the most gold per hour or
+balanced) with three meters: its chance to sell within 2, 8 and 24 hours. A
+note says when the price follows a market dearer than recent sales, when some
+of the units listed are your own (they are not counted as competition), and a
+warning appears when you post more units than about a day of sales. The
+**App** price mode uses the recommended price when the objective is not
+"chance". The floor shown is now the lowest price worth posting at (the
+reserve price of the app). Broker Buy notes for each search whether the flip
+was still there (`buyTries`, used by the app as the fill share of flips),
+each post keeps the auction id the game gives it (`auctionID`, to pair it with
+its mail exactly) and the inventory keeps each character's gold (`money`).
+
 ## How to use it
 
 1. In the desktop app: **Settings > WoW: Forever addon**, set the AddOns
@@ -264,7 +279,9 @@ PriceBrokerForever_AppData = {
   suffixes = { [12722] = "of the Bear" },   -- bonus ID -> random suffix
   fields = { "p2", "p8", "p24", "floor", "p50", "max", "grade", "vel", "stack", "minNow",
              "l2", "l8", "l24", "when", "waitH", "at", "gain", "then", "unsold", "expired",
-             "cancelled", "sold" },
+             "cancelled", "sold", "p25", "rec", "recL", "c2", "c8", "c24", "why", "up",
+             "mine", "d8", "d24", "res" },
+  objective = "chance",                     -- or "gold per hour" / "balanced"
   timingHours = 8,                          -- the price the "when" advice is about
   markets = {
     ["pve_horde"] = { name = "PvE Horde", dataAt = <unix time>,
@@ -300,7 +317,12 @@ your auctions back unsold in a row since the last sale; `expired` /
 `cancelled` / `sold`: your mailbox results of the item. Trailing missing
 values are left out of an item's list. The detail panel shows the advice under
 the prices ("Sell now", "Wait 6 h, until 18:00: about +7 %", ...) and your
-results of the item.
+results of the item. Since 1.10.0: `floor` is the lowest price worth posting
+at (reserve price), `p25` the min price of recent sales, `rec` / `recL` the
+recommended price and its listing hours, `c2` / `c8` / `c24` its chances,
+`why` the reason when the app says wait, `up` = 1 when the price follows a
+dearer market, `mine` your own units listed, `d8` / `d24` the usual units sold
+in 8 / 24 h and `res` the reserve price.
 See the app's **Formulas & methodology** page (or `downloader/docs/methodology.md`)
 for how they are computed.
 

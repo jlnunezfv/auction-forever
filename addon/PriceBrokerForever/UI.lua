@@ -638,9 +638,17 @@ function UI.SellBlocks(e, settings, market, timingHours, now)
           right = ns.Data.MarketName(market) .. ", 80 % chance to sell" },
     }
     local tiles = {}
-    for _, h in ipairs(ns.SELL_WITHIN) do
-        tiles[#tiles + 1] = { label = "Within " .. h .. " h", value = m(e["p" .. h]),
-                              highlight = h == settings.sellWithin, weight = 1.3 }
+    local chances = ns.Data.Chances(e)
+    local app = ns.Data:App()
+    local objective = app and app.objective or "chance"
+    if chances and e.rec and (ns.Data.OnePrice(e) or objective ~= "chance") then
+        -- 2026-12 review P3: one price and its chance to sell in 2, 8 and 24 h
+        tiles[#tiles + 1] = { label = "Recommended", value = m(e.rec), highlight = true, weight = 1.6 }
+    else
+        for _, h in ipairs(ns.SELL_WITHIN) do
+            tiles[#tiles + 1] = { label = "Within " .. h .. " h", value = m(e["p" .. h]),
+                                  highlight = h == settings.sellWithin, weight = 1.3 }
+        end
     end
     tiles[#tiles + 1] = { label = "Usual", value = m(e.p50), weight = 1.3 }
     tiles[#tiles + 1] = { label = "Sold / h", value = e.vel and string.format("%.1f", e.vel) or "-",
@@ -648,8 +656,25 @@ function UI.SellBlocks(e, settings, market, timingHours, now)
     tiles[#tiles + 1] = { label = "Confidence", value = e.grade or "-",
                           color = Card.GRADE_COLOR[e.grade] or "gray", weight = 0.95 }
     blocks[#blocks + 1] = { kind = "tiles", tiles = tiles }
+    if chances then
+        for _, c in ipairs(chances) do
+            local chance = c[2] or 0
+            blocks[#blocks + 1] = { kind = "meter",
+                label = string.format("Sells within %d h at %s", c[1], m(e.rec)),
+                value = string.format("%d %%", math.floor(chance * 100 + 0.5)), fraction = chance,
+                color = chance >= 0.8 and "green" or (chance >= 0.5 and "orange" or "red") }
+        end
+    end
+    if e.up == 1 then
+        blocks[#blocks + 1] = { kind = "note", color = "orange",
+            text = "The cheapest listing is dearer than every recent sale: the app follows it up, so the chance is lower than usual." }
+    end
+    if e.mine and e.mine > 0 then
+        blocks[#blocks + 1] = { kind = "note", color = "white",
+            text = string.format("You have %d listed: the app does not count them as competition.", e.mine) }
+    end
     blocks[#blocks + 1] = { kind = "grid", columns = 2, rows = {
-        { label = "Floor (lowest sensible price)", value = m(e.floor) },
+        { label = "Floor (lowest price worth posting at)", value = m(e.floor) },
         { label = "Max (above this it rarely sells)", value = m(e.max) } } }
     local advice, history = ns.Data.Timing(e, timingHours, now)
     if advice then
@@ -719,6 +744,10 @@ function UI:RefreshTotals()
     local entry = item.entry
     if price and entry and entry.max and entry.max > 0 and price > entry.max then
         parts[#parts + 1] = "|cffff8040above the app's maximum " .. ns.MoneyString(entry.max) .. "|r"
+    end
+    local warning = ns.Data.StackWarning(entry, quantity)
+    if warning then
+        parts[#parts + 1] = "|cffff8040" .. warning .. "|r"
     end
     self.d.totals:SetText(table.concat(parts, "   "))
     self.d.postButton:SetEnabled(price ~= nil and quantity > 0 and ns.ahOpen)

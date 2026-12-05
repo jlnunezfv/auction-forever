@@ -124,6 +124,9 @@ class ItemPage(Page):
         self.add(self.sub)
 
         self.cards = {
+            "rec": Card("Recommended", "The one price Price Broker fills in (Settings > Price"
+                        " algorithm > Recommended price aims for), with its chance to sell"
+                        " within 2, 8 and 24 hours"),
             "p2": Card("Sell in 2 h", "Highest price that sells the usual stack within 2 hours"
                        " with the chance aimed at (80 % by default), and its interval"),
             "p8": Card("Sell in 8 h", "Highest price that sells the usual stack within 8 hours"
@@ -381,6 +384,26 @@ class ItemPage(Page):
     def _fill_cards(self) -> None:
         k = self.stats or {}
         c = self.cards
+        rec = k.get("rec_price")
+        chances = "  ·  ".join(f"{h} h {fmt.pct(k.get(f'rec_prob_{h}h'))}" for h in (2, 8, 24)
+                               if k.get(f"rec_prob_{h}h") is not None)
+        if rec:
+            listing = k.get("rec_listing")
+            c["rec"].set(fmt.format_money(rec),
+                         chances + (f"  ·  post for {listing} h" if listing else ""),
+                         "orange" if k.get("followed_up") else None)
+        else:
+            c["rec"].set("Wait" if k.get("engine") == "ok" else "–",
+                         k.get("rec_why") or "", None)
+        base = getattr(self, "_rec_tip", None)
+        if base is None:
+            base = self._rec_tip = c["rec"].toolTip()
+        c["rec"].setToolTip(" ".join(t for t in (base,
+            "Why: " + k["rec_why"] if k.get("rec_why") else "",
+            "The price follows a market dearer than 90 % of recent sales."
+            if k.get("followed_up") else "",
+            f"{k['my_listed_units']:,} of your own units are listed (not counted as"
+            " competition)." if k.get("my_listed_units") else "") if t))
         for h in (2, 8, 24):
             price = k.get(f"price_{h}h_80")
             lo, hi = k.get(f"low_{h}h"), k.get(f"high_{h}h")

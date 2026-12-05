@@ -10,7 +10,10 @@ makes the most of it:
    any) and, with ONLY_CLEAR, only the flips that pass every check.
 2. Value of a flip = expected net profit x (chance to sell) ^ PROB_WEIGHT.
    The profit is already an expected value; the extra weight makes a sure
-   flip win over a risky one that promises the same gold.
+   flip win over a risky one that promises the same gold. With RISK_WEIGHT,
+   the value also loses RISK_WEIGHT x the loss of the bad case (the average
+   of the worst outcomes, CVaR, when it is a loss): two flips that make the
+   same gold on average are ranked by how much they can lose.
 3. No flip takes more than ITEM_SHARE of the budget. A flip that costs more
    is bought in part (ALLOW_PARTIAL): fewer units, paid at most "Pay at
    most" each, with its profit in proportion to the units (the cheapest
@@ -39,6 +42,7 @@ ITEM_SHARE = 1.0
 ALLOW_PARTIAL = True
 ONLY_CLEAR = True
 FEW_ITEMS_LOSS = 0.10
+RISK_WEIGHT = 0.5     # F5: gold of value taken off per gold of bad case loss (CVaR)
 
 SEARCH_STEPS = 10     # bisection steps of the search for the fewest flips
 SEARCH_BUCKETS = 400  # budget steps of the knapsack during that search
@@ -71,10 +75,14 @@ def flip_key(row: dict) -> tuple:
     return row.get("item_id"), row.get("suffix") or ""
 
 
-def value(profit: float, prob: float | None) -> float:
-    """What a flip is worth to the picker: profit weighted by its chance."""
+def value(profit: float, prob: float | None, bad: float | None = None) -> float:
+    """What a flip is worth to the picker: profit weighted by its chance,
+    less RISK_WEIGHT x the loss of its bad case (F5)."""
     p = min(max(prob if prob is not None else 0.0, 0.0), 1.0)
-    return profit * (p ** PROB_WEIGHT if PROB_WEIGHT > 0 else 1.0)
+    out = profit * (p ** PROB_WEIGHT if PROB_WEIGHT > 0 else 1.0)
+    if RISK_WEIGHT > 0 and bad is not None and bad < 0:
+        out -= RISK_WEIGHT * -bad
+    return out
 
 
 def _whole(row: dict) -> dict | None:
@@ -90,8 +98,16 @@ def _pick(row: dict, units: int, cost: int, profit: int, partial: bool) -> dict:
     out.update(pick_units=units, pick_cost=cost, pick_profit=profit,
                pick_roi=profit / cost if cost else None, pick_partial=partial,
                pick_note="part of the flip" if partial else "",
-               pick_value=value(profit, row.get("flip_prob")))
+               pick_value=value(profit, row.get("flip_prob"), _bad(row, units)))
     return out
+
+
+def _bad(row: dict, units: int) -> float | None:
+    """The flip's bad case (CVaR) for `units` of its units."""
+    bad, all_units = row.get("flip_cvar"), int(row.get("flip_units") or 0)
+    if bad is None or all_units <= 0:
+        return None
+    return bad * units / all_units
 
 
 def _part(row: dict, money: int) -> dict | None:

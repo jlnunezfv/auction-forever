@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 # What the statistics computation writes (kpis.compute + analysis.market_v2
 # + ownresults.correct). Everything else it only reads.
 SHADOW_TABLES = ("item_kpis", "kpi_calibration", "kpi_calib_cases", "kpi_recal",
-                 "kpi_own_offsets")
+                 "kpi_own_offsets", "kpi_checks")
 
 
 uri = dbfiles.uri

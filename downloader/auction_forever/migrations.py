@@ -107,3 +107,15 @@ def _v15(conn: sqlite3.Connection) -> None:
     for name, kind in POST_MARKET_COLUMNS:
         if name not in have:
             conn.execute(f"ALTER TABLE my_posts ADD COLUMN {name} {kind}")
+
+
+@step(16, "the earliest end of every auction listed (sale detection, 2026-12 review D2)")
+def _v16(conn: sqlite3.Connection) -> None:
+    if "expires_lo" not in _columns(conn, "auctions"):
+        conn.execute("ALTER TABLE auctions ADD COLUMN expires_lo INTEGER")
+
+
+@step(17, "the game's id of your posted auctions (selling results, 2026-12 review T4)")
+def _v17(conn: sqlite3.Connection) -> None:
+    if "auction_id" not in _columns(conn, "my_posts"):
+        conn.execute("ALTER TABLE my_posts ADD COLUMN auction_id INTEGER")

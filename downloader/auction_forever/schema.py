@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS auctions (
     cancel_signal  TEXT,                   -- for 'sold': 'relist' / 'undercut' = really a
                                            -- cancellation, '' = genuine sale, NULL = not checked
     cancel_ref     INTEGER,                -- the auction that showed the cancellation
+    expires_lo     INTEGER,                -- D2: it cannot expire before this (unix time)
     PRIMARY KEY (region, house_id, auction_id)
 ) WITHOUT ROWID;
 -- The auctions of one item listed now (order book, item sheet): small, only
@@ -383,6 +384,7 @@ CREATE TABLE IF NOT EXISTS my_posts (
     sell_within INTEGER,          -- hours
     price_mode  TEXT,             -- app / smart / undercut / flip
     commodity   INTEGER,
+    auction_id  INTEGER,          -- T4: the game's id of the auction (addon 1.10.0+)
     PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price)
 ) WITHOUT ROWID;
 -- What your characters carry (bags, bank, mail), saved by Price Broker Forever.
@@ -399,6 +401,52 @@ CREATE TABLE IF NOT EXISTS my_inventory (
     updated_at  INTEGER NOT NULL,
     PRIMARY KEY (region, character, item_id, suffix, location)
 ) WITHOUT ROWID;
+-- F2: the gold of each character (Price Broker Forever 1.10.0+), for the
+-- flip capital taken from your Portfolio.
+CREATE TABLE IF NOT EXISTS my_gold (
+    region      TEXT NOT NULL,
+    character   TEXT NOT NULL,
+    money       INTEGER NOT NULL,  -- copper
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (region, character)
+) WITHOUT ROWID;
+
+-- F1: what each search of the Broker Buy tab found (Price Broker Forever
+-- 1.10.0+): bought, not listed any more, only above the limit... for the
+-- share of flips still there when you came to buy them (fill rate).
+CREATE TABLE IF NOT EXISTS my_buy_tries (
+    region      TEXT NOT NULL,
+    character   TEXT NOT NULL,
+    tried_at    INTEGER NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    market      TEXT,
+    result      TEXT NOT NULL,     -- bought / gone / above / none
+    kind        TEXT,              -- flip / list / craft
+    data_at     INTEGER,           -- time of the app data the entry came from
+    max_price   INTEGER,
+    PRIMARY KEY (region, character, tried_at, item_id, suffix)
+) WITHOUT ROWID;
+
+-- T3: what the app told Price Broker Forever at each export, for the items
+-- you hold, list or follow: to compare later the advice with what happened.
+CREATE TABLE IF NOT EXISTS rec_journal (
+    region      TEXT NOT NULL,
+    market      TEXT NOT NULL,
+    at          INTEGER NOT NULL,  -- time of the data (newest download used)
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    rec_price   INTEGER,           -- the recommended price
+    rec_prob_8h REAL,              -- its chance to sell within 8 h
+    price_8h    INTEGER,           -- the 8 h price at the chance aimed at
+    sell_floor  INTEGER,           -- lowest price worth posting at
+    min_now     INTEGER,           -- cheapest listing then
+    p50         INTEGER,
+    sell_when   TEXT,
+    flip_ok     INTEGER,
+    PRIMARY KEY (region, market, at, item_id, suffix)
+) WITHOUT ROWID;
+
 -- Purchases: bought with the Buy tab of Price Broker Forever, typed by hand
 -- or simulated (paper = 1: a flip followed without spending gold).
 CREATE TABLE IF NOT EXISTS my_buys (

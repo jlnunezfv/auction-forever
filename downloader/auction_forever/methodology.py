@@ -109,10 +109,21 @@ demand), so a few bait units do not set the market (they still count in the queu
 dearer than P90 of recent sales the price may follow it up ({v("follow_market_up")});
 otherwise P90 stays the ceiling. When no price at or above L reaches the chance, the price is
 L itself, first in the queue, shown with its real lower chance ({v("top_of_queue")}; off =
-"wait"). A price under the min price (floor) is still "wait". In the game, Price Broker
+"wait"), unless even that chance is under {v("queue_top_min_chance")}: then "wait". A market
+dearer than P90 is followed at most {v("follow_up_limit")} above P90; further up the price
+stays at that limit. <b>Your own auctions</b> (seller seen by the in-game scans) are left
+out of A(p), of the anchor and of the flips ({v("own_out_of_book")}): you never queue behind
+yourself. A price under the <b>sell floor</b> is "wait": the reserve price
+({v("reserve_rule")}, section 13) and/or the min price P25 ({v("floor_rule")}). In the game, Price Broker
 Forever's Smart mode also undercuts the cheapest auction it sees when that one is dearer
 than the app's price (cheaper auctions sold since the download), raising the price by at
 most 50 %.</p>
+<p><b>Recommended price</b> (one price, three chances): Price Broker fills in one price,
+chosen by {v("objective")} (0 = the 8 h price, 1 = the most gold per hour of section 6,
+2 = balanced: the most gold per hour among the prices that sell within 8 h with at least
+{v("balanced_min_chance")}). It is exported with its chance to sell within 2, 8 and 24 h
+(listed for the time of section 13), the reason when it waits, and a warning when you post
+more units than about a day of sales.</p>
 <p><b>Interval</b> (12.2b): with n_eff = (sum w)^2 / sum w^2 windows, the chance has a
 standard error se = sqrt(t (1 - t) / n_eff). The low price is the price at t + z se (sells
 almost surely), the high price the one at t - z se (may still sell), z = {v("interval_z")}.
@@ -178,7 +189,11 @@ starts from the mean rate of the items of the same class and subclass:</p>
 <p>A flip buys listings below their fair value and posts them again. For each item:</p>
 <ol>
 <li><b>Fair value</b>: a local-level Kalman filter on the log of the lowest price per hour
-(per day for items with a modifier) over {v("flip_fair_days")}. The measurement noise R is
+(per day for items with a modifier) over {v("flip_fair_days")}. First, one-off dips (bait
+that held the lowest price for an hour or two) are taken out ({v("flip_fair_robust")}): a
+point more than {v("flip_hampel_k")} robust deviations (1.4826 MAD, at least 0.02) from the
+median of its {v("flip_hampel_window")} neighbours on each side is replaced by that median
+(Hampel filter). The measurement noise R is
 the robust variance (1.4826 MAD)^2 around a rolling median; the level noise is Q = R x
 step / 168, so the level drifts at most about one R per week. It gives the level mu and its
 spread sigma.</li>
@@ -193,8 +208,12 @@ pays: price &lt; resale x (1 - cut) / (1 + {v("flip_min_roi")}). Never more than
 {v("flip_demand_share")} of a usual day of sales. The resale price is the price that sells
 the whole lot within {v("flip_horizon")} with the target chance, computed with the bought
 units removed from the queue.</li>
-<li><b>Net profit</b> = P x units x resale x (1 - cut) + (1 - P) x units x
-{v("flip_unsold_value")} x resale x (1 - cut) - deposits - cost. A flip needs at least
+<li><b>Net profit</b> = P x units x resale x (1 - cut) + (1 - P) x {v("flip_unsold_value")}
+x liquidation value of the units - deposits - cost (liquidation value: section 11). The
+score of a flip is also multiplied by its <b>fill share</b> ({v("flip_fill")}): how often a
+flip was still listed at its price when you came to buy it with Broker Buy (last
+{v("flip_fill_days")}), as (hits + {v("flip_fill_prior")} x market share) / (tries +
+{v("flip_fill_prior")}). A flip needs at least
 {v("flip_min_profit")} and a return of {v("flip_min_roi")}.</li>
 <li><b>Risk</b>: the past windows of the model are the scenarios; the bad case (CVaR) is
 the mean result of the worst {v("flip_cvar_q")} of them. The stake is a fraction
@@ -246,7 +265,10 @@ chosen and, with "only flips that pass every check" ({v("budget_only_clear")}), 
 miss.</li>
 <li><b>Value</b> of a flip = net profit x (chance to sell) ^ {v("budget_prob_weight")}. The
 net profit is already an expected value (step 4 above); the weight makes a sure flip win over
-a risky one with the same profit (0 = profit only).</li>
+a risky one with the same profit (0 = profit only). Then it loses
+{v("budget_risk_weight")} x the loss of its bad case (CVaR, when negative, in proportion to
+the units picked), so of two flips with the same expected profit the one that can lose less
+comes first.</li>
 <li><b>Limit per flip</b>: {v("budget_item_share")} of the budget. A flip that costs more is
 bought in part ({v("budget_allow_partial")}): units = limit / Pay at most (rounded down),
 cost = units x Pay at most, profit = flip profit x units / flip units. The cheapest units
@@ -271,14 +293,15 @@ the purchase: a sale takes units of the oldest open flip and brings its money af
 (per unit); an expired or cancelled auction charges its lost deposit to the oldest open
 flip (expired ones are counted).</p>
 {f("result = sales after the cut + value of the units left - cost - lost deposits\n"
-   "value of the units left = units left x 24 h price x (1 - cut) x unsold value  (failed only)\n"
+   "value of the units left = liquidation value of the units left x unsold value  (failed only)\n"
    "return = result / cost")}
 <ul>
 <li><b>Succeeded</b>: every unit sold and return above {v("myflip_min_roi")}.</li>
 <li><b>Sold at a loss</b>: every unit sold, return at or below it.</li>
 <li><b>Unsold (failed)</b>: units left {v("myflip_fail_days")} after the purchase, or after
 {v("myflip_max_expiries")} expired auctions (0 = only the days count); the units left are
-valued at {v("myflip_unsold_value")} of the 24 h price after the cut.</li>
+valued at {v("myflip_unsold_value")} of their liquidation value (section 11). When an item
+has several modifiers, each modifier is followed apart.</li>
 <li><b>Pending</b>: anything else; not counted in the money and the rates.</li>
 </ul>
 <p>Summary over the flips bought in the last {v("myflip_history_days")} (0 = all): flips
@@ -331,8 +354,11 @@ and can be left out of the flip statistics.</p>
         ("portfolio", "11. Portfolio and profit (12.14)", """
 <ul>
 <li><b>Holdings</b>: what your characters carry (bags, bank and mail, saved by Price Broker
-Forever), valued at the 24 h price of their auction house after the cut (mark to
-market).</li>
+Forever), valued at their <b>liquidation value</b>: the units a usual day of sales takes in
+LIQ_DAYS days (Price algorithm tab) at the 24 h price, the units beyond at a share of the
+floor price, all after the cut. Many units of a slow item are not worth units x price.
+The same value plus your gold (saved by Price Broker Forever) is the flip capital when the
+capital setting is 0 and "Capital 0 = my gold and holdings" is on.</li>
 <li><b>Cost</b>: your purchases (the Buy tab of Price Broker Forever, typed by hand, or
 recorded from Opportunities) matched first in, first out with the units sold. Units with no
 purchase (farmed, crafted) have no cost, so their profit is not shown.</li>
@@ -432,6 +458,12 @@ the best gain is at least {v("wait_min_gain")}; then the app gives the hour (or 
 expected price. When nothing sells above the min price now, the wait shown is the time for
 buyers to take the units listed under it (units / sales per hour, at most
 {v("queue_max_h")}).</p>
+<p><b>Reserve price</b> (the sell floor of section 3): the lowest price worth posting at now,
+what keeping the item is worth. With price_now = the market floor of the moment (1 copper
+under the cheapest competing listing) and the weekday pattern above,</p>
+{f("reserve = max over d = 0 .. D of  price_now x exp(day effect(d) - c x d)")}
+<p>D = {v("reserve_days")}, c = {v("reserve_carry_day")} a day. A price under it waits:
+selling now would give less than waiting a few days is expected to bring.</p>
 <p><b>13.3 Your unsold auctions.</b> From the mailbox results of the last
 {v("unsold_days")} (the scanner addon reads sold, expired and cancelled mails), per item:
 how many sold, expired and were cancelled, and how many came back unsold in a row since the
@@ -605,6 +637,50 @@ show no background data and stay green.</li>
 <p>The light is checked every {v("light_refresh_seconds")} seconds; work shorter than
 {v("light_delay_seconds")} seconds is not counted (most addon checks find nothing new and
 end at once).</p>
+"""),
+        ("checks", "15. Checks of the method (2026-12 review)", f"""
+<p>These checks compare what the app said with what really happened. Their tables are in
+Maintenance &gt; Checks of the method and My auctions &gt; Selling results.</p>
+<p><b>Promised vs achieved</b>: for each of your own auctions (Price Broker posts with their
+mailbox results), the chance the app gives at the moment it was posted (only older data,
+with every correction of sections 4 and 5) against whether it sold in time, per horizon and
+per week of posting for 8 h. A gap above 5 points shows the chances are too optimistic.</p>
+<p><b>By price mode</b>: the selling results of section 9 summed per price button of Price
+Broker (App, Smart, Undercut, Flip, typed by hand), with the gold per hour listed = net /
+hours the units were listed until they sold or came back.</p>
+<p><b>Recommendation journal</b> ({v("rec_journal")}): every export to Price Broker stores
+the recommended price and its chances, kept {v("rec_journal_days")}.</p>
+<p><b>Pairing by auction id</b>: Price Broker 1.10.0 notes the id the game gives each posted
+auction; a result mail with the same id belongs to that post before any pairing by item,
+price and time.</p>
+<p><b>Sale check</b> (D1): the API never says whether an auction sold. Your own auctions
+matched to an API auction show what the app guessed (sold, expired, relisted...) against
+your mailbox (the truth), over {v("check_days")}. With at least {v("sale_check_min")}
+auctions and {v("sale_check_correct")}, the demand of the market is scaled by</p>
+{f("factor = true sales / sales the app counted   (between 0.5 and 2)")}
+<p><b>Expiry clock</b> (D2, {v("expiry_clock")}): each sighting's time left bucket (short,
+medium, long, very long) gives an earliest end. An auction that vanished before it could
+have expired, and with no cancel signal, is counted as sold.</p>
+<p><b>Pooled confidence</b> (D3, {v("grade_pool")}): an item with few sales borrows the sell
+rate of its item class with weight K = {v("grade_pool_k")}: n_pooled = n + K. Grade A needs
+{v("grade_a_n")} pooled sales, {v("grade_a_days")} of history and an 8 h interval at most
+{v("grade_a_width")} of the price; grade B {v("grade_b_n")} and {v("grade_b_width")}; else
+C.</p>
+<p><b>Hidden flow</b> (D4): the API shows one picture an hour; auctions posted and bought
+between two pictures are never seen. Listings of an in-game scan that no API picture holds
+are counted; {v("hidden_sold_share")} of them are taken as bought, giving</p>
+{f("factor = 1 + hidden units per scan / units sold per hour")}
+<p>shown always, used to raise the demand only with {v("hidden_flow")}.</p>
+<p><b>Backtest of the settings</b> (T5, {v("backtest")}): once a day,
+{v("backtest_cases")} past moments of the market (auctions posted in the last weeks) are
+priced again for {v("backtest_hours")} with the current settings and with variants that
+change one setting each (chance 70 % / 90 %, undercut 2 % / 5 %, bait skip 0 / 25 %, no
+floor, P25 floor, no market floor). Each uses only the history before the moment and the
+order book of the moment; then the real hours that followed say whether it sold (units
+bought - units posted cheaper &gt;= units ahead + stack). Per variant: share sold, gold per
+moment (sold stacks after the cut; an unsold stack costs {v("backtest_unsold_cost")} of its
+P50 value) and the average price against the current settings. Limits: the floor uses
+today's reserve price, and your own auctions of that moment count as competition.</p>
 """),
     ]
 

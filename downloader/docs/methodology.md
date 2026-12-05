@@ -100,10 +100,22 @@ with u = 0 % (rule on: on). When the cheapest listing is
 dearer than P90 of recent sales the price may follow it up (on);
 otherwise P90 stays the ceiling. When no price at or above L reaches the chance, the price is
 L itself, first in the queue, shown with its real lower chance (on; off =
-"wait"). A price under the min price (floor) is still "wait". In the game, Price Broker
+"wait"), unless even that chance is under 25 %: then "wait". A market
+dearer than P90 is followed at most 100 % above P90; further up the price
+stays at that limit. **Your own auctions** (seller seen by the in-game scans) are left
+out of A(p), of the anchor and of the flips (on): you never queue behind
+yourself. A price under the **sell floor** is "wait": the reserve price
+(on, section 13) and/or the min price P25 (off). In the game, Price Broker
 Forever's Smart mode also undercuts the cheapest auction it sees when that one is dearer
 than the app's price (cheaper auctions sold since the download), raising the price by at
 most 50 %.
+
+**Recommended price** (one price, three chances): Price Broker fills in one price,
+chosen by 0 (0 = the 8 h price, 1 = the most gold per hour of section 6,
+2 = balanced: the most gold per hour among the prices that sell within 8 h with at least
+60 %). It is exported with its chance to sell within 2, 8 and 24 h
+(listed for the time of section 13), the reason when it waits, and a warning when you post
+more units than about a day of sales.
 
 **Interval** (12.2b): with n_eff = (sum w)^2 / sum w^2 windows, the chance has a
 standard error se = sqrt(t (1 - t) / n_eff). The low price is the price at t + z se (sells
@@ -189,7 +201,11 @@ with H0 = 72 h of prior weight (Market statistics tab).
 A flip buys listings below their fair value and posts them again. For each item:
 
 - **Fair value**: a local-level Kalman filter on the log of the lowest price per hour
-(per day for items with a modifier) over 30 days. The measurement noise R is
+(per day for items with a modifier) over 30 days. First, one-off dips (bait
+that held the lowest price for an hour or two) are taken out (on): a
+point more than 3 robust deviations (1.4826 MAD, at least 0.02) from the
+median of its 3 neighbours on each side is replaced by that median
+(Hampel filter). The measurement noise R is
 the robust variance (1.4826 MAD)^2 around a rolling median; the level noise is Q = R x
 step / 168, so the level drifts at most about one R per week. It gives the level mu and its
 spread sigma.
@@ -208,8 +224,12 @@ pays: price < resale x (1 - cut) / (1 + 10 %). Never more than
 the whole lot within 24 h with the target chance, computed with the bought
 units removed from the queue.
 
-- **Net profit** = P x units x resale x (1 - cut) + (1 - P) x units x
-85 % x resale x (1 - cut) - deposits - cost. A flip needs at least
+- **Net profit** = P x units x resale x (1 - cut) + (1 - P) x 85 %
+x liquidation value of the units - deposits - cost (liquidation value: section 11). The
+score of a flip is also multiplied by its **fill share** (on): how often a
+flip was still listed at its price when you came to buy it with Broker Buy (last
+30 days), as (hits + 4 x market share) / (tries +
+4). A flip needs at least
 1g 00s 00c and a return of 10 %.
 
 - **Risk**: the past windows of the model are the scenarios; the bad case (CVaR) is
@@ -268,7 +288,10 @@ miss.
 
 - **Value** of a flip = net profit x (chance to sell) ^ 1. The
 net profit is already an expected value (step 4 above); the weight makes a sure flip win over
-a risky one with the same profit (0 = profit only).
+a risky one with the same profit (0 = profit only). Then it loses
+0.5 x the loss of its bad case (CVaR, when negative, in proportion to
+the units picked), so of two flips with the same expected profit the one that can lose less
+comes first.
 
 - **Limit per flip**: 100 % of the budget. A flip that costs more is
 bought in part (on): units = limit / Pay at most (rounded down),
@@ -298,7 +321,7 @@ flip (expired ones are counted).
 
 ```
 result = sales after the cut + value of the units left - cost - lost deposits
-value of the units left = units left x 24 h price x (1 - cut) x unsold value  (failed only)
+value of the units left = liquidation value of the units left x unsold value  (failed only)
 return = result / cost
 ```
 
@@ -308,7 +331,8 @@ return = result / cost
 
 - **Unsold (failed)**: units left 7 days after the purchase, or after
 3 expired auctions (0 = only the days count); the units left are
-valued at 100 % of the 24 h price after the cut.
+valued at 100 % of their liquidation value (section 11). When an item
+has several modifiers, each modifier is followed apart.
 
 - **Pending**: anything else; not counted in the money and the rates.
 
@@ -373,8 +397,11 @@ and can be left out of the flip statistics.
 ## 11. Portfolio and profit (12.14)
 
 - **Holdings**: what your characters carry (bags, bank and mail, saved by Price Broker
-Forever), valued at the 24 h price of their auction house after the cut (mark to
-market).
+Forever), valued at their **liquidation value**: the units a usual day of sales takes in
+LIQ_DAYS days (Price algorithm tab) at the 24 h price, the units beyond at a share of the
+floor price, all after the cut. Many units of a slow item are not worth units x price.
+The same value plus your gold (saved by Price Broker Forever) is the flip capital when the
+capital setting is 0 and "Capital 0 = my gold and holdings" is on.
 
 - **Cost**: your purchases (the Buy tab of Price Broker Forever, typed by hand, or
 recorded from Opportunities) matched first in, first out with the units sold. Units with no
@@ -507,6 +534,17 @@ the best gain is at least 5 %; then the app gives the hour (or day) and the
 expected price. When nothing sells above the min price now, the wait shown is the time for
 buyers to take the units listed under it (units / sales per hour, at most
 72 h).
+
+**Reserve price** (the sell floor of section 3): the lowest price worth posting at now,
+what keeping the item is worth. With price_now = the market floor of the moment (1 copper
+under the cheapest competing listing) and the weekday pattern above,
+
+```
+reserve = max over d = 0 .. D of  price_now x exp(day effect(d) - c x d)
+```
+
+D = 3 days, c = 2 % a day. A price under it waits:
+selling now would give less than waiting a few days is expected to bring.
 
 **13.3 Your unsold auctions.** From the mailbox results of the last
 60 days (the scanner addon reads sold, expired and cancelled mails), per item:
@@ -698,3 +736,64 @@ show no background data and stay green.
 The light is checked every 1 seconds; work shorter than
 0.7 seconds is not counted (most addon checks find nothing new and
 end at once).
+
+## 15. Checks of the method (2026-12 review)
+
+These checks compare what the app said with what really happened. Their tables are in
+Maintenance > Checks of the method and My auctions > Selling results.
+
+**Promised vs achieved**: for each of your own auctions (Price Broker posts with their
+mailbox results), the chance the app gives at the moment it was posted (only older data,
+with every correction of sections 4 and 5) against whether it sold in time, per horizon and
+per week of posting for 8 h. A gap above 5 points shows the chances are too optimistic.
+
+**By price mode**: the selling results of section 9 summed per price button of Price
+Broker (App, Smart, Undercut, Flip, typed by hand), with the gold per hour listed = net /
+hours the units were listed until they sold or came back.
+
+**Recommendation journal** (on): every export to Price Broker stores
+the recommended price and its chances, kept 90 days.
+
+**Pairing by auction id**: Price Broker 1.10.0 notes the id the game gives each posted
+auction; a result mail with the same id belongs to that post before any pairing by item,
+price and time.
+
+**Sale check** (D1): the API never says whether an auction sold. Your own auctions
+matched to an API auction show what the app guessed (sold, expired, relisted...) against
+your mailbox (the truth), over 30 days. With at least 30
+auctions and on, the demand of the market is scaled by
+
+```
+factor = true sales / sales the app counted   (between 0.5 and 2)
+```
+
+**Expiry clock** (D2, on): each sighting's time left bucket (short,
+medium, long, very long) gives an earliest end. An auction that vanished before it could
+have expired, and with no cancel signal, is counted as sold.
+
+**Pooled confidence** (D3, on): an item with few sales borrows the sell
+rate of its item class with weight K = 20: n_pooled = n + K. Grade A needs
+100 pooled sales, 7 days of history and an 8 h interval at most
+20 % of the price; grade B 30 and 35 %; else
+C.
+
+**Hidden flow** (D4): the API shows one picture an hour; auctions posted and bought
+between two pictures are never seen. Listings of an in-game scan that no API picture holds
+are counted; 50 % of them are taken as bought, giving
+
+```
+factor = 1 + hidden units per scan / units sold per hour
+```
+
+shown always, used to raise the demand only with off.
+
+**Backtest of the settings** (T5, on): once a day,
+200 past moments of the market (auctions posted in the last weeks) are
+priced again for 8 h with the current settings and with variants that
+change one setting each (chance 70 % / 90 %, undercut 2 % / 5 %, bait skip 0 / 25 %, no
+floor, P25 floor, no market floor). Each uses only the history before the moment and the
+order book of the moment; then the real hours that followed say whether it sold (units
+bought - units posted cheaper >= units ahead + stack). Per variant: share sold, gold per
+moment (sold stacks after the cut; an unsold stack costs 5 % of its
+P50 value) and the average price against the current settings. Limits: the floor uses
+today's reserve price, and your own auctions of that moment count as competition.

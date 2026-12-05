@@ -95,7 +95,15 @@ def test_price_never_far_below_the_cheapest_listing():
     finally:
         sm.MARKET_FLOOR = True
     assert old[8].price == 411          # the bug: far under the cheapest listing
-    res = sm.sell_prices(model, 1, pct, floor=411, cap=990, cut=0.05)
+    # 2026-12 review (P2): first in the queue only with QUEUE_TOP_MIN_CHANCE;
+    # this stack never sells in time, so by default it waits
+    low = sm.sell_prices(model, 1, pct, floor=411, cap=990, cut=0.05)[8]
+    assert low.wait and low.low_chance and low.price is None
+    sm.QUEUE_TOP_MIN_CHANCE = 0.0
+    try:
+        res = sm.sell_prices(model, 1, pct, floor=411, cap=990, cut=0.05)
+    finally:
+        sm.QUEUE_TOP_MIN_CHANCE = 0.25
     r = res[8]
     assert r.market_low == 799 and r.price == 799 and r.queue_top
     assert r.prob < 0.8 and r.low is None
@@ -284,3 +292,56 @@ def test_market_floor_is_worked_out_once_per_setting(monkeypatch):
     assert sm.market_low(model) == low and not calls
     monkeypatch.setattr(sm, "BAIT_SKIP", 0.5)   # a changed setting: again
     assert sm.market_low(model) == 199 and len(calls) == 1
+
+
+def test_follow_market_up_is_limited_above_p90():
+    """P2: a market dearer than every recent sale is followed at most
+    FOLLOW_UP_LIMIT above P90; further up the item waits."""
+    book = sm.Book.of({3000: 50})
+    pct = {"p25": 800, "p50": 900, "p75": 950, "p90": 1000}
+    model = sm.Model(series(5.0), book, p50=900)
+    r = sm.sell_prices(model, 1, pct, floor=None, cap=1000, cut=0.05)[8]
+    assert r.price == 2000 and r.followed_up   # 3000 > 2 x P90: at most 2 x P90
+    old = sm.FOLLOW_UP_LIMIT
+    sm.FOLLOW_UP_LIMIT = 0.0                   # no limit: follows it as before
+    try:
+        r = sm.sell_prices(model, 1, pct, floor=None, cap=1000, cut=0.05)[8]
+    finally:
+        sm.FOLLOW_UP_LIMIT = old
+    assert r.price == 2999 and r.followed_up
+
+
+def test_sell_floor_rules():
+    k = {"floor_price": 500, "reserve_price": 700}
+    assert sm.sell_floor(k) == 700             # default: the reserve price only
+    sm.FLOOR_RULE = True
+    try:
+        assert sm.sell_floor({"floor_price": 500, "reserve_price": 300}) == 500
+    finally:
+        sm.FLOOR_RULE = False
+    assert sm.sell_floor({"floor_price": 500}) is None
+
+
+def test_liquidation_value():
+    # 10 units, 2 sold a day, 3 days: 6 at the 24 h price, 4 at 85 % of the min price
+    v = sm.liquidation_value(10, 1000, 800, 2.0, 0.05)
+    assert round(v) == round((6 * 1000 + 4 * 680) * 0.95)
+    assert sm.liquidation_value(3, 1000, 800, 2.0, 0.0) == 3000
+    assert sm.liquidation_value(0, 1000, 800, 2.0, 0.0) == 0
+
+
+def test_recommended_price_and_its_chances():
+    book = sm.Book.of({1000: 2, 1100: 5})
+    pct = {"p25": 800, "p50": 1000, "p75": 1100, "p90": 1200}
+    model = sm.Model(series(4.0), book, p50=1000)
+    res = sm.sell_prices(model, 1, pct, None, 1200, 0.05)
+    rec = sm.recommend(model, 1, res, 0.05, 0.0, [1000, 1100, 1200], None)
+    assert rec.price == res[8].price and rec.why == "chance"
+    assert rec.chances[24] >= rec.chances[8] >= rec.chances[2]
+    old = sm.OBJECTIVE
+    sm.OBJECTIVE = 1
+    try:
+        best = sm.recommend(model, 1, res, 0.05, 0.0, [1000, 1100, 1200], None)
+    finally:
+        sm.OBJECTIVE = old
+    assert best.why == "gold per hour" and best.rate is not None

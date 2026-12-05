@@ -1,0 +1,174 @@
+"""Checks of the method against what really happened (2026-12 review,
+Formulas & methodology section 15). Each check writes its rows to
+kpi_checks (stats.db) and may return a correction the statistics use.
+
+D1 sale check: the API never says whether an auction sold; the app guesses
+it (history.guess_outcome and the cancellation checks of section 1). Your
+own auctions have the true answer in your mailbox (sold / expired /
+cancelled), and the ones matched to an API auction show what the app
+guessed for them. Rows (part = guess -> truth, cases = auctions):
+
+    sold -> sold            right
+    sold -> expired/cancel  the app counted a sale that was not one
+    relist/undercut -> sold the app took a real sale for a cancellation
+    expired -> sold         the app took a real sale for an expiry
+    unknown -> sold / ...   left out by the app
+
+With at least SALE_CHECK_MIN checked auctions (and the setting on), the
+demand of the market is scaled by
+
+    factor = true sales / sales the app counted       (between 0.5 and 2)
+
+among those auctions: the same correction as the re-post check of 12.4.
+
+D4 hidden flow: the API shows one picture an hour, so an auction posted and
+bought (or taken back) between two pictures is never seen. An in-game scan
+sees some of them: a listing of the scan that no API picture before or after
+it holds. Their units per in-game scan against the units the app counts as
+sold per hour give the share of the demand the API misses:
+
+    hidden    = units of those listings x HIDDEN_SOLD_SHARE (the share bought)
+    factor    = 1 + hidden per scan / units sold per hour
+
+shown always; used to scale the demand only when HIDDEN_FLOW is on.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+# Settings (tuning.py, Calibration and my results)
+SALE_CHECK_CORRECT = True   # D1: correct the demand with the sale check
+SALE_CHECK_MIN = 30         # D1: checked auctions needed for the correction
+CHECK_DAYS = 30             # days of results / in-game scans looked at
+HIDDEN_FLOW = False         # D4: add the demand the hourly API pictures miss
+HIDDEN_SOLD_SHARE = 0.5     # D4: share of the hidden listings that were bought
+FACTOR_LIMITS = (0.5, 2.0)
+
+
+def _in(houses) -> str:
+    return f"IN ({','.join('?' * len(houses))})"
+
+
+def _write(conn, region: str, scope: str, kind: str, rows: list, now: int) -> None:
+    try:
+        with conn:
+            conn.execute("DELETE FROM kpi_checks WHERE region=? AND scope=? AND kind=?",
+                         (region, scope, kind))
+            conn.executemany(
+                "INSERT INTO kpi_checks (region, scope, kind, part, cases, value, value2,"
+                " detail, computed_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                [(region, scope, kind, *r, now) for r in rows])
+    except sqlite3.OperationalError:
+        pass
+
+
+def _guess(outcome: str | None, signal: str | None) -> str:
+    if outcome == "sold":
+        return signal if signal in ("relist", "undercut") else "sold"
+    return outcome or "listed"
+
+
+def sale_check(conn, region: str, scope: str, houses, now: int) -> float | None:
+    """D1: compares what the app guessed for your own auctions with your
+    mailbox and writes the rows. Returns the demand factor, or None when it
+    is not used (too few auctions or setting off)."""
+    houses = tuple(houses)
+    if not houses:
+        return None
+    try:
+        rows = conn.execute(
+            "SELECT r.outcome, a.outcome, a.cancel_signal, r.quantity FROM my_auction_results r"
+            " JOIN auctions a ON a.region = r.region AND a.house_id = r.house_id"
+            " AND a.auction_id = r.auction_id"
+            f" WHERE r.region = ? AND r.house_id {_in(houses)} AND r.received_at >= ?"
+            " AND r.auction_id IS NOT NULL AND a.ended_at IS NOT NULL",
+            (region, *houses, now - CHECK_DAYS * 86400)).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    counts: dict = {}
+    true_sold = counted_sold = 0
+    for truth, outcome, signal, qty in rows:
+        guess = _guess(outcome, signal)
+        counts[(guess, truth)] = counts.get((guess, truth), 0) + 1
+        true_sold += truth == "sold"
+        counted_sold += guess == "sold"
+    n = sum(counts.values())
+    out = [(f"{g} -> {t}", c, c / n if n else None, None, None)
+           for (g, t), c in sorted(counts.items(), key=lambda kv: -kv[1])]
+    factor = None
+    if n and counted_sold:
+        raw = true_sold / counted_sold
+        factor = min(max(raw, FACTOR_LIMITS[0]), FACTOR_LIMITS[1])
+    right = sum(c for (g, t), c in counts.items()
+                if (g == "sold") == (t == "sold") and g != "unknown")
+    out.append(("total", n, right / n if n else None, factor,
+                json.dumps({"true_sold": true_sold, "counted_sold": counted_sold})))
+    _write(conn, region, scope, "sale_check", out, now)
+    if not SALE_CHECK_CORRECT or n < SALE_CHECK_MIN:
+        return None
+    return factor
+
+
+def hidden_flow(conn, region: str, scope: str, houses, now: int,
+                sold_per_hour: float | None) -> float | None:
+    """D4: the demand the hourly API pictures miss, from the in-game scans
+    (see the module text). Writes the rows and returns the factor when
+    HIDDEN_FLOW is on, else None."""
+    houses = tuple(houses)
+    if not houses:
+        return None
+    since = now - CHECK_DAYS * 86400
+    try:
+        scans = conn.execute(
+            "SELECT scan_id, api_house_id, started_at FROM addon_scans WHERE region = ?"
+            f" AND api_house_id {_in(houses)} AND api_final = 1 AND started_at >= ?",
+            (region, *houses, since)).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    hidden_units = seen_units = 0
+    for scan_id, house, at in scans:
+        try:
+            rows = conn.execute(
+                "SELECT item_id, suffix, quantity, unit_price, match FROM addon_auctions"
+                " WHERE scan_id = ? AND match IN ('matched', 'ambiguous', 'not_found')",
+                (scan_id,)).fetchall()
+        except sqlite3.OperationalError:
+            continue
+        for item, sfx, qty, unit, match in rows:
+            seen_units += qty or 0
+            if match != "not_found" or not unit:
+                continue
+            later = conn.execute(
+                "SELECT 1 FROM auctions INDEXED BY ix_auctions_item WHERE region = ?"
+                " AND house_id = ? AND item_id = ? AND first_seen > ? AND first_seen <= ?"
+                " AND COALESCE(suffix, '') = ? AND start_quantity = ? AND unit_price = ?"
+                " LIMIT 1", (region, house, item, at, at + 2 * 3600, sfx or "", qty,
+                             unit)).fetchone()
+            if later is None:
+                hidden_units += qty or 0
+    n = len(scans)
+    per_scan = hidden_units * HIDDEN_SOLD_SHARE / n if n else None
+    factor = None
+    if per_scan is not None and sold_per_hour:
+        factor = min(1 + per_scan / sold_per_hour, FACTOR_LIMITS[1])
+    _write(conn, region, scope, "hidden_flow",
+           [("total", n, hidden_units / seen_units if seen_units else None, factor,
+             json.dumps({"hidden_units": hidden_units, "seen_units": seen_units,
+                         "sold_per_hour": sold_per_hour}))], now)
+    return factor if HIDDEN_FLOW else None
+
+
+def rows(conn, region: str, scope: str, kind: str) -> list[dict]:
+    """The stored rows of one check, for the window."""
+    try:
+        cur = conn.execute(
+            "SELECT part, cases, value, value2, detail, computed_at FROM kpi_checks"
+            " WHERE region=? AND scope=? AND kind=? ORDER BY cases DESC",
+            (region, scope, kind))
+    except sqlite3.OperationalError:
+        return []
+    return [{"part": p, "cases": c, "value": v, "value2": v2,
+             "detail": json.loads(d) if d else {}, "computed_at": at}
+            for p, c, v, v2, d, at in cur]

@@ -404,15 +404,32 @@ class MarketData(DashboardData):
         finally:
             conn.close()
 
-    def sell_results(self, days: int | None = None):
+    def sell_results(self, days: int | None = None, market: str = ""):
         """Your Price Broker posts, their results and the extra margin over the
-        cheapest auction (sellresults.py)."""
-        from . import sellresults
+        cheapest auction (sellresults.py), with the chances promised against
+        what sold (ownresults.promised) for `market`."""
+        from . import ownresults, sellresults
         conn = self._connect()
         if conn is None:
             return sellresults.SellResults(summary=sellresults.summarize([]))
         try:
-            return sellresults.load(conn, self.region, days=days)
+            out = sellresults.load(conn, self.region, days=days)
+            if market:
+                out.promised = ownresults.promised(conn, self.region, market)
+            return out
+        finally:
+            conn.close()
+
+    def checks(self, market: str) -> dict:
+        """The checks of section 15 for one market: {kind: rows} for the sale
+        check, the hidden flow and the backtest (checks.rows)."""
+        from . import checks
+        conn = self._connect()
+        if conn is None:
+            return {}
+        try:
+            return {kind: checks.rows(conn, self.region, market, kind)
+                    for kind in ("sale_check", "hidden_flow", "backtest")}
         finally:
             conn.close()
 

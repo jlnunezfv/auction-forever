@@ -575,7 +575,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.9.0")
+        self.assertEqual(meta["Version"], "1.10.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
@@ -614,7 +614,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         card = sell.d.stats
         for part in ("App prices (PvE Horde, 80 % chance to sell)", "Within 2 h: M(1200)",
                      "Within 8 h: M(1000)", "Usual: M(1000)", "Sold / h: 12.5", "Confidence: A",
-                     "Floor (lowest sensible price): M(800)", "Max (above this it rarely sells): M(1500)"):
+                     "Floor (lowest price worth posting at): M(800)", "Max (above this it rarely sells): M(1500)"):
             self.assertIn(part, card.text)
         tiles = card.blocks[2].tiles
         self.assertEqual([bool(tiles[i].highlight) for i in range(1, 4)], [False, True, False])
@@ -868,3 +868,68 @@ class BuyAndInventoryTest(BrokerTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewTest(BrokerTestCase):
+    """2026-12 review: recommended price and its chances (P3 / P5), stack
+    warning (P6), Broker Buy search results (F1), auction id of a post (T4)."""
+
+    def setUp(self):
+        super().setUp()
+        self.lua.globals().ns_Data = self.ns.Data
+
+    def test_app_price_follows_the_objective(self):
+        e = self.lua.eval("{ p2 = 900, p8 = 1000, p24 = 1100, rec = 1250 }")
+        self.assertEqual(tuple(self.ns.Data.AppPrice(e, 8)), (1000, 8))
+        self.assertEqual(tuple(self.ns.Data.AppPrice(e, 8, "chance")), (1000, 8))
+        self.assertEqual(tuple(self.ns.Data.AppPrice(e, 8, "gold per hour")), (1250, "rec"))
+
+    def test_chances_one_price_and_stack_warning(self):
+        e = self.lua.eval("{ p2 = 990, p8 = 990, p24 = 990, rec = 990, c2 = 0.4, c8 = 0.8,"
+                          " c24 = 0.95, d24 = 12 }")
+        self.assertTrue(self.ns.Data.OnePrice(e))
+        chances = self.ns.Data.Chances(e)
+        self.assertEqual([chances[i][2] for i in (1, 2, 3)], [0.4, 0.8, 0.95])
+        self.assertIsNone(self.ns.Data.StackWarning(e, 10))
+        self.assertIn("more than the 12 units", self.ns.Data.StackWarning(e, 20))
+        self.assertIsNone(self.ns.Data.Chances(self.lua.eval("{ p8 = 5 }")))
+
+    def test_sell_card_shows_one_price_and_chances(self):
+        blocks = self.ns.UI.SellBlocks(
+            self.lua.eval("{ p2 = 990, p8 = 990, p24 = 990, rec = 990, c2 = 0.4, c8 = 0.8,"
+                          " c24 = 0.95, p50 = 1000, up = 1, mine = 3 }"),
+            self.lua.eval("{ sellWithin = 8 }"), "pve_horde", 8, 0)
+        kinds = [blocks[i].kind for i in range(1, len(blocks) + 1)]
+        self.assertEqual(kinds.count("meter"), 3)
+        self.assertEqual(blocks[2].tiles[1].label, "Recommended")
+        notes = " ".join(blocks[i].text for i in range(1, len(blocks) + 1)
+                         if blocks[i].kind == "note")
+        self.assertIn("dearer than every recent sale", notes)
+        self.assertIn("You have 3 listed", notes)
+
+    def test_buy_search_results_are_logged(self):
+        self.ns.InitDB()
+        buy = self.ns.Buy
+        s = self.lua.eval("{ entry = { itemID = 2589, maxPrice = 850, source = 'flip' },"
+                          " auctions = { { unitPrice = 900, quantity = 3 } } }")
+        self.assertEqual(buy.TryResult(s), "above")
+        s.auctions[1].unitPrice = 800
+        self.assertEqual(buy.TryResult(s), "there")
+        buy.LogTry(s)
+        s2 = self.lua.eval("{ entry = { itemID = 2590, maxPrice = 1 }, auctions = {} }")
+        self.assertEqual(buy.TryResult(s2), "gone")
+        s2.noAnswer = True
+        self.assertEqual(buy.TryResult(s2), "none")
+        tries = self.lua.globals().PriceBrokerForeverDB.buyTries
+        self.assertEqual((tries[1].itemID, tries[1].result, tries[1].kind), (2589, "there", "flip"))
+
+    def test_auction_id_is_kept_with_the_post(self):
+        self.ns.InitDB()
+        self.lua.execute("PriceBrokerForeverDB.postLog = { { at = 1000, status = 'posted' },"
+                         " { at = 1010, status = 'posted' } }")
+        self.ns.InitDB()
+        self.assertTrue(self.ns.Post.NoteAuctionID(777, 1020))
+        log = self.lua.globals().PriceBrokerForeverDB.postLog
+        self.assertEqual(log[2].auctionID, 777)
+        self.assertIsNone(log[1].auctionID)
+        self.assertFalse(self.ns.Post.NoteAuctionID(778, 5000))   # too late: no post

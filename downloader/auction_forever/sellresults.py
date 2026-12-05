@@ -54,6 +54,8 @@ STATUS_TEXT = {"sold": "Sold", "partly": "Partly sold", "expired": "Expired",
 class SellResults:
     posts: list = field(default_factory=list)
     summary: dict = field(default_factory=dict)
+    by_mode: list = field(default_factory=list)   # T2: summary per price mode
+    promised: list = field(default_factory=list)  # T1: ownresults.promised rows
 
 
 def _rows(conn, sql: str, args=()) -> list[dict]:
@@ -74,9 +76,11 @@ def pair(posts: list[dict], mails: list[dict]) -> None:
     that character and item. Fills on every post: sold, back, expired,
     cancelled (units), gross, cut (copper, None parts when unknown)."""
     posts.sort(key=lambda p: p["posted_at"])
+    mail_ids = {m.get("auction_id") for m in mails if m.get("auction_id")}
     for p in posts:
         p.update(left=p["quantity"], sold=0, back=0, expired=0, cancelled=0, gross=0,
                  cut=0, cut_known=True, last_result_at=None)
+    by_id = {p["auction_id"]: p for p in posts if p.get("auction_id")}
     for m in sorted(mails, key=lambda m: m["received_at"]):
         qty = m.get("quantity") or 0
         if qty <= 0:
@@ -85,12 +89,17 @@ def pair(posts: list[dict], mails: list[dict]) -> None:
         sold = m["outcome"] == "sold"
         unit = m.get("unit_price") or ((m.get("gross") or 0) // qty if qty else 0)
         left = qty
-        for p in posts:
+        # T4: the mail of the very auction of a post (same auction id) goes to
+        # that post; the others are paired by time, units and price
+        own = by_id.get(m.get("auction_id")) if m.get("auction_id") else None
+        for p in ([own] if own is not None else []) + posts:
             if left <= 0:
                 break
             if p["left"] <= 0 or p["posted_at"] > at + 600 or at > _window_end(p):
                 continue
-            if sold and unit and abs(unit - p["unit_price"]) > max(
+            if p is not own and p.get("auction_id") and p["auction_id"] in mail_ids:
+                continue   # its own mail is known: not paired by guess
+            if p is not own and sold and unit and abs(unit - p["unit_price"]) > max(
                     1, p["unit_price"] * PRICE_TOLERANCE):
                 continue
             take = min(left, p["left"])
@@ -205,7 +214,7 @@ def load(conn, region: str, now: float | None = None, days: int | None = None) -
     if not posts:
         return SellResults(summary=summarize([]))
     mails = _rows(conn, "SELECT character, received_at, outcome, item_id, quantity,"
-                  " unit_price, gross, cut FROM my_auction_results WHERE region = ?"
+                  " unit_price, gross, cut, auction_id FROM my_auction_results WHERE region = ?"
                   " AND item_id IS NOT NULL AND received_at >= ?", (region, since - 600))
     by_key: dict = {}
     for p in posts:
@@ -232,4 +241,30 @@ def load(conn, region: str, now: float | None = None, days: int | None = None) -
     out.posts.sort(key=lambda p: -p["posted_at"])
     out.summary = summarize(out.posts)
     out.summary["days"] = days
+    out.by_mode = by_mode(out.posts)
     return out
+
+
+MODE_NAMES = {"app": "App", "smart": "Smart", "undercut": "Undercut", "flip": "Flip",
+              None: "Unknown (addon before 1.8.0)"}
+
+
+def by_mode(posts: list[dict]) -> list[dict]:
+    """T2: the summary of the posts made with each price mode of Price
+    Broker Forever (App, Smart, Undercut, Flip), plus the gold per hour:
+    net / hours the units were listed until they sold or came back."""
+    groups: dict = {}
+    for p in posts:
+        groups.setdefault(p.get("price_mode"), []).append(p)
+    rows = []
+    for mode, ps in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+        s = summarize(ps)
+        hours = 0.0
+        for p in ps:
+            end = p.get("last_result_at")
+            if end and p["left"] <= 0:
+                hours += max(0.0, (end - p["posted_at"]) / 3600)
+        s.update(mode=mode, mode_name=MODE_NAMES.get(mode, str(mode)),
+                 gold_per_hour=(s["net"] / hours) if hours > 0 else None)
+        rows.append(s)
+    return rows

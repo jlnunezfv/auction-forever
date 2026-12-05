@@ -154,3 +154,15 @@ def test_posted_stacks_from_the_daily_counts(tmp_path):
     assert analysis.stack_sizes(conn, "eu", (ALLIANCE.id, HORDE.id), since)[(ORE, "")] in (
         3, 5, 10, 11)
     db.close()
+
+
+def test_pooled_grade():
+    from auction_forever import analysis as an
+    rates = {"_items": {1: (7, 0)}, (7, 0): 0.6, "_all": 0.5}
+    k = {"ended_auctions": 15, "auctions_with_sale": 9, "history_hours": 48}
+    assert an.pooled_grade(k, rates, 1, False) == "B"     # 15 + 20 borrowed >= 30
+    assert an.pooled_grade(k, rates, 1, True) == "C"      # the model has too few windows
+    k = {"ended_auctions": 120, "auctions_with_sale": 60, "history_hours": 200}
+    assert an.pooled_grade(k, rates, 1, False) == "A"
+    k = {"ended_auctions": 3, "auctions_with_sale": 1, "history_hours": 200}
+    assert an.pooled_grade(k, rates, 2, False) == "C"     # class unknown: market rate, too few

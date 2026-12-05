@@ -88,7 +88,9 @@ def test_kpis_from_a_simple_market(tmp_path):
     assert 9 < k["velocity_per_hour"] < 12   # about 10.5 units per hour
     assert k["units_below_max"] == 0
     assert 0 < k["sell_prob_8h"] < k["sell_prob_24h"] <= 1
-    assert k["grade"] == "B"        # 39 hours, 78 ended auctions
+    # 39 hours, 78 ended auctions: grade B by the sales, but the sell-time
+    # model has too few past windows for its prices, so C (2026-12 review D3)
+    assert k["grade"] == "C"
     assert k["best_hours_utc"] is None  # needs 7 days
     assert k["median_hours_to_sell"] == 1
     assert k["days_of_supply"] is not None and k["days_of_supply"] < 1
@@ -107,7 +109,7 @@ def test_kpis_from_a_simple_market(tmp_path):
     stats = kpis.load_core(db.conn, "eu")
     assert set(stats) == {"pve_alliance", "pve_horde", "all"}  # houses are not exported
     assert stats["pve_alliance"][(ORE, "")]["max"] == 100
-    assert stats["pve_alliance"][(ORE, "")]["grade"] == "B"
+    assert stats["pve_alliance"][(ORE, "")]["grade"] == "C"
     db.close()
     # The re-posts show as such, with the reasoning.
     r = results(tmp_path / "history.db")

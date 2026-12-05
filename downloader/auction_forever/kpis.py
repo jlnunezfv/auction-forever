@@ -93,6 +93,14 @@ V2_TYPES = {
     "sell_price_then": "INTEGER", "sell_reason": "TEXT",
     "my_sold": "INTEGER", "my_expired": "INTEGER", "my_cancelled": "INTEGER",
     "my_unsold_streak": "INTEGER",
+    # 2026-12 review: own auctions out of the book (P1), why a price (P2), the one
+    # recommended price and its chances (P3 / P5), reserve price (P4), flip fill (F1)
+    "my_listed_units": "INTEGER", "followed_up": "INTEGER",
+    **{f"low_chance_{h}h": "INTEGER" for h in sellmodel.HORIZONS},
+    "reserve_price": "INTEGER", "sell_floor": "INTEGER",
+    "rec_price": "INTEGER", "rec_listing": "INTEGER", "rec_why": "TEXT",
+    **{f"rec_prob_{h}h": "REAL" for h in sellmodel.HORIZONS},
+    "flip_fill": "REAL",
 }
 V2_COLUMNS = tuple(V2_TYPES)
 
@@ -366,6 +374,15 @@ CREATE TABLE IF NOT EXISTS kpi_own_offsets (
     suffix TEXT NOT NULL, delta REAL NOT NULL, cases REAL NOT NULL,
     sold REAL NOT NULL, expected REAL NOT NULL, computed_at INTEGER NOT NULL,
     PRIMARY KEY (region, scope, item_id, suffix)
+);
+-- 2026-12 review: checks of the method against what really happened, per
+-- market. check = promised (T1: chance given vs sold, part = horizon or
+-- week), sale_check (D1: what the app guessed vs your mailbox), hidden_flow
+-- (D4: auctions bought or taken back between two downloads), backtest (T5).
+CREATE TABLE IF NOT EXISTS kpi_checks (
+    region TEXT NOT NULL, scope TEXT NOT NULL, kind TEXT NOT NULL, part TEXT NOT NULL,
+    cases REAL, value REAL, value2 REAL, detail TEXT, computed_at INTEGER NOT NULL,
+    PRIMARY KEY (region, scope, kind, part)
 );
 -- 12.8: patches, content phases... shown on the price chart (weekly resets are automatic).
 CREATE TABLE IF NOT EXISTS events (

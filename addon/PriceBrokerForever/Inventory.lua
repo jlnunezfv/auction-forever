@@ -125,6 +125,7 @@ function Inventory:Save(location, part)
     local e = Entry()
     e.parts[location] = part
     e.updatedAt = time()
+    e.money = GetMoney and GetMoney() or e.money   -- the app's flip capital (2026-12 review F2)
     e.realm = GetRealmName and GetRealmName() or nil
     e.market = (ns.Data:CurrentMarket())
     local items = {}

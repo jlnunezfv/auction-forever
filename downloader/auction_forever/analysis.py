@@ -31,6 +31,15 @@ CALIB_MIN_CASES = 30        # 80 % cases needed to trust the hit rate
 CALIB_LOW = 0.75            # below this the house uses the 85 % quantile
 MISS_K = 20                 # prior strength of the house rate for an item's miss rate
 USE_ISOTONIC = True         # correct the chances with what sold (12.3, settings)
+OWN_OUT_OF_BOOK = True      # P1: your own auctions are not competition (batch statistics)
+# D3: confidence grade with strength borrowed from the items of the same class
+GRADE_POOL = True
+GRADE_POOL_K = 20           # ended auctions of weight given to the class's sell rate
+GRADE_A_N = 100             # ended auctions (with the borrowed ones) for A
+GRADE_B_N = 30              # ... for B
+GRADE_A_DAYS = 7            # days of history for A
+GRADE_A_WIDTH = 0.20        # widest 95 % interval of the sell rate for A
+GRADE_B_WIDTH = 0.35        # ... for B
 ISOTONIC_MIN_CASES = 60     # weighted cases needed for the correction
 SMOOTH_HOURS = 72.0         # 12.11: prior strength (hours) of the class rate of sales
 
@@ -343,9 +352,13 @@ def engine_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
     out: dict = {"stack_size": qty, "sell_target": targets.get(8, sm.TARGET)}
     few = False
     prices = []
+    floor = sm.sell_floor(k)
+    followed = False
     for h in sm.HORIZONS:
-        res = sm.sell_prices(model, qty, pct, k.get("floor_price"), pct.get("p90"), cut,
+        res = sm.sell_prices(model, qty, pct, floor, pct.get("p90"), cut,
                              targets[h], deposit, horizons=(h,))[h]
+        followed = followed or res.followed_up
+        out[f"low_chance_{h}h"] = int(res.low_chance)
         few = few or res.fallback
         out[f"price_{h}h_80"] = res.price
         out[f"prob_{h}h"] = res.prob
@@ -358,17 +371,87 @@ def engine_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
             prices.append(res.price)
         for q, v in zip(("p10", "p50", "p90"), model.demand_quantiles(h)):
             out[f"demand_{h}h_{q}"] = v
+    out["followed_up"] = int(followed)
     out["engine"] = "few windows" if few else "ok"
     out["inflow_below_p50_per_h"] = model.inflow_below(0)
     if sm.EV_PER_HOUR:
         extra = [int(v) for v in (pct.get("p50"), pct.get("p75"), pct.get("p90")) if v]
-        cands = sm.allowed(prices + extra, k.get("floor_price"), sm.market_low(model))
+        cands = sm.allowed(prices + extra, floor, sm.market_low(model))
         dep_h = deposit_h if deposit_h is not None else (deposit or 0.0) / 24
         best = sm.gold_per_hour(model, qty, cands, cut, dep_h)
         if best is not None:
             out.update(evh_price=best.price, evh_listing=best.listing, evh_prob=best.prob,
                        evh_rate=best.rate)
     return out
+
+
+def class_sell_rates(conn, house_k: dict) -> dict:
+    """D3: {(item_class, item_subclass): share of ended auctions with a sale}
+    over the items of a market, and "_items": item -> class."""
+    try:
+        cls = {i: (c, sc) for i, c, sc in conn.execute(
+            "SELECT item_id, item_class, item_subclass FROM items WHERE item_class IS NOT NULL")}
+    except sqlite3.OperationalError:
+        cls = {}
+    acc: dict = {}
+    total = [0, 0]
+    for (item, _sfx), k in house_k.items():
+        n, w = k.get("ended_auctions") or 0, k.get("auctions_with_sale") or 0
+        total[0] += w
+        total[1] += n
+        c = cls.get(item)
+        if c is not None:
+            a = acc.setdefault(c, [0, 0])
+            a[0] += w
+            a[1] += n
+    out = {c: w / n for c, (w, n) in acc.items() if n >= GRADE_POOL_K}
+    out["_items"] = cls
+    out["_all"] = total[0] / total[1] if total[1] else None
+    return out
+
+
+def pooled_grade(k: dict, rates: dict, item: int, few: bool) -> str:
+    """D3: the confidence grade from the item's ended auctions plus
+    GRADE_POOL_K of its class (the class's sell rate): A needs GRADE_A_N
+    of them, GRADE_A_DAYS of history and a 95 % interval of the sell rate
+    at most GRADE_A_WIDTH wide; B needs GRADE_B_N, a day and GRADE_B_WIDTH;
+    and the sell-time model enough past windows (else C)."""
+    from .kpis import wilson_width
+    n, w = k.get("ended_auctions") or 0, k.get("auctions_with_sale") or 0
+    rate = rates.get(rates.get("_items", {}).get(item)) or rates.get("_all")
+    if rate is not None:
+        n, w = n + GRADE_POOL_K, w + GRADE_POOL_K * rate
+    width = wilson_width(int(round(w)), int(round(n))) if n else 1.0
+    hours = k.get("history_hours") or k.get("window_hours") or 0
+    if few:
+        return "C"
+    if n >= GRADE_A_N and hours >= GRADE_A_DAYS * 24 and width <= GRADE_A_WIDTH:
+        return "A"
+    if n >= GRADE_B_N and hours >= 24 and width <= GRADE_B_WIDTH:
+        return "B"
+    return "C"
+
+
+def recommend_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
+                     deposit_h: float) -> dict:
+    """P3 / P5: the one recommended price (Price algorithm > What you aim
+    for > Recommended price), its listing time and its chance of selling
+    within 2, 8 and 24 hours."""
+    from . import selltiming
+    res = {}
+    for h in sm.HORIZONS:
+        r = sm.HorizonResult(h, listing=k.get(f"listing_{h}h") or sm.listing_hours(h))
+        r.price = k.get(f"price_{h}h_80")
+        res[h] = r
+    extra = [int(v) for v in (pct.get("p50"), pct.get("p75"), pct.get("p90")) if v]
+    plan = selltiming.PLAN_HORIZON if selltiming.PLAN_HORIZON in sm.HORIZONS else 8
+    rec = sm.recommend(model, qty, res, cut, deposit_h, extra, sm.sell_floor(k), plan,
+                       k.get(f"listing_{plan}h"))
+    if rec is None:
+        return {"rec_price": None, "rec_listing": None, "rec_why": None,
+                **{f"rec_prob_{h}h": None for h in sm.HORIZONS}}
+    return {"rec_price": rec.price, "rec_listing": rec.listing, "rec_why": rec.why,
+            **{f"rec_prob_{h}h": rec.chances.get(h) for h in sm.HORIZONS}}
 
 
 def class_rates(conn, k_all: dict) -> dict:
@@ -505,17 +588,34 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
     now_hour = t_end // 3600
     window_start = t_end - 14 * 86400
     house_rate, per_item = miss_rates(conn, region, houses, window_start)
+    # 2026-12 review D1 / D4: the sale check and the hidden flow scale the demand
+    from . import checks
+    stage("checking the sale detection against your mailbox")
+    sale_factor = checks.sale_check(conn, region, scope, houses, t_end)
+    sold_ph = sum(k.get("velocity_per_hour") or 0 for k in house_k.values())
+    hidden_factor = checks.hidden_flow(conn, region, scope, houses, t_end, sold_ph)
+    demand_factor = (sale_factor or 1.0) * (hidden_factor or 1.0)
     calib = calibration(conn, region, scope)
     targets = targets_of(calib)
     hit8 = calib.get(8, (None, 0, None, 0))
+    mine_books = own_books(conn, region, houses) if OWN_OUT_OF_BOOK else {}
+    books = {}   # P1: the competition: the order book less your own auctions
     for key, k in house_k.items():
         acc = market.items[key]
         shrink_kpis(k, faction_k.get(key), acc.ended)
         k["history_hours"] = market.history_hours
         k["calib_hit_80"], k["calib_cases"] = hit8[0], hit8[1]
-        units, gap = sm.Book.of(acc.book).wall()
+        own_book = mine_books.get(key)
+        books[key] = without_own(acc.book, own_book)
+        k["my_listed_units"] = sum(own_book.values()) if own_book else 0
+        if own_book and k.get("buy_units"):
+            from .kpis import vwap
+            k["buy_vwap"] = int(round(vwap(books[key], k["buy_units"]) or 0)) or None
+        units, gap = sm.Book.of(books[key]).wall()
         k["wall_units"], k["gap_next_pct"] = units, gap
         miss = item_miss_rate(house_rate, per_item.get(key))
+        if demand_factor != 1.0:
+            miss = 1 - (1 - (miss or 0.0)) * demand_factor
         k["miss_rate"] = miss
         if miss is not None and k.get("velocity_per_hour") is not None:
             k["velocity_per_hour"] *= 1 - miss
@@ -571,15 +671,22 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         acc = market.items[key]
         series = sm.Series(_scaled(demand.get(key, {}), k.get("miss_rate")),
                            posts.get(key, {}), covered, now_hour, first_hour)
-        models[key] = sm.Model(series, sm.Book.of(acc.book), k["p50"])
+        models[key] = sm.Model(series, sm.Book.of(books[key]), k["p50"])
     conn.execute("DROP TABLE IF EXISTS temp.kpi_active")
     stage("checking past prices against what really sold")
     calibrate(conn, region, scope, houses, models, t_end)
+    from . import backtest
+    if backtest.BACKTEST:
+        stage("backtest of the price settings")
+        backtest.run(conn, region, scope, houses, models,
+                     {key: percentiles_of(market.items[key]) for key in active}, house_k,
+                     cut, t_end)
     stage("learning from your own auctions")
     own = ownresults.correct(conn, region, scope, houses, models, t_end)
     recalibrated = USE_ISOTONIC and bool(ownresults.recal_points(conn, region, scope))
     targets = targets_of(calib, recalibrated)
     rates = class_rates(conn, house_k)
+    grade_rates = class_sell_rates(conn, house_k) if GRADE_POOL else {}
     skip_days = event_days(conn)
     items_vendor = {}
     try:
@@ -587,6 +694,10 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
             "SELECT item_id, sell_price FROM items WHERE sell_price > 0")}
     except sqlite3.OperationalError:
         pass
+    fills = flipping.fill_rates(conn, region, scope, t_end) if flipping.FILL else {}
+    from . import portfolio
+    flipping.AUTO_CAPITAL = portfolio.capital(conn, region, scope, cut) \
+        if flipping.CAPITAL_AUTO and not flipping.CAPITAL else 0
     stage("reading the hourly lowest prices")
     hourly = hourly_lowest_all(conn, region, scope, t_end - flipping.FAIR_DAYS * 86400)
     stage(f"prices and flips, 0 of {len(active):,} items")
@@ -597,27 +708,41 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
             note(f"prices and flips, {n:,} of {len(active):,} items")
         k = house_k[key]
         acc = market.items[key]
+        book = books[key]
         model = models[key]
         pct = percentiles_of(acc)
         pct.update({c: k.get(c) for c in ("p25", "p50", "p75", "p90")})
         stack = stacks.get(key) or 1
+        # trend and fair value first: the reserve price (P4) needs them
+        k.update(trend_fields(days.get(key, {}), t_end // 86400))
+        fair = fair_of(conn, region, scope, key, days.get(key, {}), t_end, skip_days, hourly)
+        if fair and fair.half_life_h is not None and fair.half_life_h != float("inf"):
+            k["half_life_h"] = fair.half_life_h
+        low_now = sm.market_low(model)
+        daily_low = {d: v[2] for d, v in days.get(key, {}).items()}
+        k["reserve_price"] = selltiming.reserve_price(
+            k, (low_now + 1) if low_now else k.get("min_price_now"), daily_low, t_end // 86400)
+        k["sell_floor"] = sm.sell_floor(k)
+        dep_h_item = deposit_hour(dep_hour.get(key[0]), deposits.get(key),
+                                  items_vendor.get(key[0]), crafting.DEPOSIT_RATE)
         k.update(engine_fields(model, k, pct, stack, cut, targets, deposits.get(key) or 0.0,
                                dep_hour.get(key[0])))
+        if GRADE_POOL:
+            k["grade"] = pooled_grade(k, grade_rates, key[0], k.get("engine") != "ok")
         k["undercut_minutes"] = undercuts.get(key)
         k["undercut_2h"] = sm.undercut_chance(undercuts.get(key), 2)
-        k.update(trend_fields(days.get(key, {}), t_end // 86400))
         k["velocity_smoothed"] = smoothed_velocity(k, rates, key[0], market.window_hours)
         cases, sold, expected, offset = own.get(key, (None, None, None, model.offset or None))
         k.update(own_cases=cases, own_sold=sold, own_expected=expected, own_offset=offset)
-        units, profit = flipping.vendor(acc.book, items_vendor.get(key[0]))
+        units, profit = flipping.vendor(book, items_vendor.get(key[0]))
         k["vendor_units"], k["vendor_profit"] = units or None, profit or None
-        fair = fair_of(conn, region, scope, key, days.get(key, {}), t_end, skip_days, hourly)
         buy = k.get("buy_vwap") or k.get("min_price_now")
         z = fair.z(buy) if fair and buy else None
         if flipping.is_candidate(k, fair):
-            f = flipping.analyse(model, acc.book, pct, k, cut, targets.get(24, sm.TARGET), fair,
+            f = flipping.analyse(model, book, pct, k, cut, targets.get(24, sm.TARGET), fair,
                                  top1.get(key),
-                                 dep_hour.get(key[0], (deposits.get(key) or 0.0) / 24))
+                                 dep_hour.get(key[0], (deposits.get(key) or 0.0) / 24),
+                                 fills.get(key, fills.get(None)))
             k.update(flipping.to_fields(f, fair, z))
         else:
             k.update(fair_value=fair.price if fair else None,
@@ -626,11 +751,9 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
                                   and fair.half_life_h != float("inf") else None),
                      flip_ok=0)
         k.update(selltiming.fields(
-            model, k, stack, pct, cut, targets,
-            deposit_hour(dep_hour.get(key[0]), deposits.get(key), items_vendor.get(key[0]),
-                         crafting.DEPOSIT_RATE),
-            {d: v[2] for d, v in days.get(key, {}).items()}, t_end // 86400, t_end,
+            model, k, stack, pct, cut, targets, dep_h_item, daily_low, t_end // 86400, t_end,
             unsold.get(key[0]) if not key[1] else None))
+        k.update(recommend_fields(model, k, pct, stack, cut, dep_h_item))
         # The item is done: its model, the windows and totals worked out for
         # it and its hours are not read again. Kept until the end they added
         # up to gigabytes over the 30,000 items of a big market.
@@ -756,6 +879,38 @@ def my_characters(conn) -> set[str]:
         except sqlite3.OperationalError:
             pass
     return names
+
+
+def own_books(conn, region: str, houses, mine: set[str] | None = None) -> dict:
+    """P1: {(item_id, suffix): {unit price: units}} of the user's own
+    auctions listed now (seller known from the in-game scans), so that the
+    queue, the market floor and the flips leave them out."""
+    houses = tuple(houses)
+    mine = my_characters(conn) if mine is None else mine
+    out: dict = {}
+    if not houses or not mine:
+        return out
+    try:
+        rows = conn.execute(
+            "SELECT a.item_id, COALESCE(a.suffix, ''), a.unit_price, a.quantity, s.seller"
+            " FROM addon_sellers s CROSS JOIN auctions a ON a.region = s.region"
+            " AND a.house_id = s.house_id AND a.auction_id = s.auction_id"
+            f" WHERE s.region=? AND s.house_id {_in(houses)} AND a.ended_at IS NULL"
+            " AND a.unit_price IS NOT NULL", (region, *houses)).fetchall()
+    except sqlite3.OperationalError:
+        return out
+    for item, sfx, price, qty, seller in rows:
+        if _is_mine(seller, mine):
+            book = out.setdefault((item, sfx), {})
+            book[price] = book.get(price, 0) + (qty or 0)
+    return out
+
+
+def without_own(book: dict, own: dict | None) -> dict:
+    """The order book less the user's own units (P1)."""
+    if not own:
+        return book
+    return {p: u - own.get(p, 0) for p, u in book.items() if u - own.get(p, 0) > 0}
 
 
 def _is_mine(seller: str | None, mine: set[str]) -> bool:
@@ -895,7 +1050,7 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
         a.deposit = my_deposits(conn, region, houses).get(keys[0]) or 0.0
         res = {}
         for h in sm.HORIZONS:
-            res[h] = sm.sell_prices(a.model, a.stack, a.pct, k.get("floor_price"),
+            res[h] = sm.sell_prices(a.model, a.stack, a.pct, sm.sell_floor(k),
                                     k.get("p90"), a.cut, a.targets[h], a.deposit,
                                     horizons=(h,))[h]
         dep_h = ownresults.deposit_per_hour(conn, region).get(item_id, a.deposit / 24)
@@ -903,7 +1058,7 @@ def item_analysis(conn, region: str, item_id: int, suffix: str, market: str,
             cands = [r.price for r in res.values() if r.price] + [
                 int(v) for v in (a.pct.get("p50"), a.pct.get("p75"), a.pct.get("p90")) if v]
             a.evh = sm.gold_per_hour(a.model, a.stack, sm.allowed(
-                cands, k.get("floor_price"), sm.market_low(a.model)), a.cut, dep_h)
+                cands, sm.sell_floor(k), sm.market_low(a.model)), a.cut, dep_h)
         from . import crafting, selltiming
         vendor = None
         try:

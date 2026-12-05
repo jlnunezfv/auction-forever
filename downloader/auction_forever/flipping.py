@@ -50,6 +50,23 @@ EXCLUDE_EVENTS = True
 AUTO_BUY_LIST = True
 
 MAX_LEVELS = 40       # price levels of the book tried in the sweep
+# 2026-12 review
+CAPITAL_AUTO = True   # F2: capital 0 = your gold + holdings (Portfolio), when known
+AUTO_CAPITAL = 0      # F2: that amount, set at each statistics run (copper)
+FILL = True           # F1: weigh flips by the share still there when you came to buy
+FILL_PRIOR = 4.0      # F1: weight (tries) of the share of every flip of the market
+FILL_DAYS = 30        # F1: days of Broker Buy searches counted
+FAIR_ROBUST = True    # F4: drop one-off bait dips before the fair value (Hampel filter)
+FAIR_HAMPEL_WINDOW = 3  # F4: neighbours each side compared
+FAIR_HAMPEL_K = 3.0   # F4: robust deviations that count as a dip
+
+
+def capital() -> int:
+    """F2: the flip capital in use: the one typed in Settings, else (with
+    CAPITAL_AUTO) your gold and holdings from the Portfolio, else 0 (no limit)."""
+    if CAPITAL:
+        return int(CAPITAL)
+    return int(AUTO_CAPITAL) if CAPITAL_AUTO else 0
 
 
 # ---------------------------------------------------------------- fair value
@@ -114,11 +131,32 @@ def ar1_half_life(gaps: list[float], step_hours: float) -> float | None:
     return -math.log(2) / math.log(phi) * step_hours
 
 
+def hampel(ys: list[float], half: int, k: float) -> list[float]:
+    """F4: replace a point that is more than k robust deviations (1.4826 MAD)
+    away from the median of its neighbours (half points each side) by that
+    median. A bait listing that held the lowest price for an hour or two
+    no longer pulls the fair value down."""
+    if half <= 0 or k <= 0 or len(ys) < 3:
+        return list(ys)
+    out = list(ys)
+    n = len(ys)
+    for i in range(n):
+        w = sorted(ys[max(0, i - half):min(n, i + half + 1)])
+        med = w[len(w) // 2] if len(w) % 2 else (w[len(w) // 2 - 1] + w[len(w) // 2]) / 2
+        dev = sorted(abs(v - med) for v in w)
+        mad = dev[len(dev) // 2] * 1.4826
+        if abs(ys[i] - med) > k * max(mad, 0.02):
+            out[i] = med
+    return out
+
+
 def fair_value(points: list[tuple[int, float]], step_hours: float) -> Fair | None:
     """points: (time index, price) in order (hours or days)."""
     ys = [math.log(p) for _, p in points if p and p > 0]
     if len(ys) < 5:
         return None
+    if FAIR_ROBUST:
+        ys = hampel(ys, FAIR_HAMPEL_WINDOW, FAIR_HAMPEL_K)
     levels, p_last, q, r = kalman_level(ys, step_hours)
     gaps = [y - m for y, m in zip(ys, levels)]
     sigma = math.sqrt(p_last + q + r)
@@ -139,6 +177,7 @@ class Flip:
     cvar: int | None = None
     kelly: float | None = None
     score: float | None = None
+    fill: float | None = None       # F1: share still there when you came to buy
     ok: bool = False
     why: list = field(default_factory=list)
 
@@ -196,7 +235,13 @@ def sweep(model: sm.Model, book: dict, pct: dict, k: dict, cut: float,
         f.why.append("no usual demand")
         return f
     floor = k.get("floor_price") or pct.get("p25") or 0
-    unsold_unit = UNSOLD_VALUE * floor * (1 - cut)
+    day_demand = model.demand_quantiles(24)[1] if model.windows(24) else None
+    p24 = k.get("price_24h_80") or k.get("p50") or floor
+
+    def unsold_per_unit(units: int) -> float:
+        # F3: the liquidation value of the lot, per unit (UNSOLD_VALUE of it)
+        return UNSOLD_VALUE * sm.liquidation_value(units, p24, floor, day_demand, cut) \
+            / max(1, units)
     cands = sm.candidates(model.book, list(pct.values()), pct.get("p90"))
     levels = sorted(p for p, u in book.items() if u > 0)[:MAX_LEVELS]
     bought: dict = {}
@@ -219,6 +264,7 @@ def sweep(model: sm.Model, book: dict, pct: dict, k: dict, cut: float,
         if price > resell * (1 - cut) / (1 + MIN_ROI):
             break  # the units of this level would not pay their return: stop
         dep = deposit_h * HORIZON * units
+        unsold_unit = unsold_per_unit(units)
         profit = prob * units * resell * (1 - cut) + (1 - prob) * (units * unsold_unit - dep) \
             - cost
         if best is None or profit > best[0]:
@@ -229,6 +275,7 @@ def sweep(model: sm.Model, book: dict, pct: dict, k: dict, cut: float,
         f.why.append("no price sells the lot in time")
         return f
     profit, bought, units, cost, max_buy, resell, prob = best
+    unsold_unit = unsold_per_unit(units)
     f.units, f.cost, f.max_buy, f.resell, f.prob = units, int(cost), max_buy, resell, prob
     f.profit = int(round(profit))
     f.roi = profit / cost if cost else None
@@ -245,14 +292,17 @@ def sweep(model: sm.Model, book: dict, pct: dict, k: dict, cut: float,
 
 
 def analyse(model: sm.Model, book: dict, pct: dict, k: dict, cut: float, target: float,
-            fair: Fair | None, top1_share: float | None, deposit_h: float = 0.0) -> Flip:
-    """The whole check of one item (fills k-ready fields through to_fields)."""
+            fair: Fair | None, top1_share: float | None, deposit_h: float = 0.0,
+            fill: float | None = None) -> Flip:
+    """The whole check of one item (fills k-ready fields through to_fields).
+    fill: F1, the share of this item's flips still there when you came to buy."""
     cap = None
-    if CAPITAL:
-        cap = MAX_ITEM_SHARE * CAPITAL
+    money = capital()
+    if money:
+        cap = MAX_ITEM_SHARE * money
     f = sweep(model, book, pct, k, cut, target, deposit_h, cap)
-    if CAPITAL and f.kelly is not None and f.units:
-        size = max(0.0, f.kelly) * CAPITAL
+    if money and f.kelly is not None and f.units:
+        size = max(0.0, f.kelly) * money
         if size < f.cost:
             f2 = sweep(model, book, pct, k, cut, target, deposit_h, min(cap or size, size))
             if f2.units:
@@ -281,8 +331,9 @@ def analyse(model: sm.Model, book: dict, pct: dict, k: dict, cut: float, target:
     penalty = 0.5 if top1_share is not None and top1_share > CONCENTRATION else 0.0
     if penalty:
         why.append("one seller holds most units")
+    f.fill = fill if FILL and fill is not None else None
     if f.units and f.exit_h:
-        f.score = f.profit / max(1.0, f.exit_h) * (1 - penalty)
+        f.score = f.profit / max(1.0, f.exit_h) * (1 - penalty) * (f.fill if f.fill else 1.0)
     f.ok = bool(f.units) and not [w for w in why if w != "one seller holds most units"]
     f.why = why
     return f
@@ -299,6 +350,7 @@ def to_fields(f: Flip, fair: Fair | None, z: float | None) -> dict:
         "flip_resell": f.resell, "flip_prob": f.prob, "flip_profit": f.profit if f.units else None,
         "flip_roi": f.roi, "flip_exit_h": f.exit_h, "flip_cvar": f.cvar, "flip_kelly": f.kelly,
         "flip_score": f.score, "flip_ok": int(f.ok), "flip_why": "; ".join(f.why),
+        "flip_fill": f.fill,
     }
 
 
@@ -314,6 +366,30 @@ def is_candidate(k: dict, fair: Fair | None) -> bool:
             return True
     floor = k.get("floor_price")
     return bool(floor and buy < floor)
+
+
+def fill_rates(conn, region: str, market: str, now: int) -> dict:
+    """F1: {(item_id, suffix): share of the Broker Buy searches of the item
+    that found it still for sale under the limit}, each item pulled toward
+    the share of the whole market with FILL_PRIOR searches of weight.
+    Searches of the last FILL_DAYS days; 'none' (no answer) is left out."""
+    try:
+        rows = conn.execute(
+            "SELECT item_id, suffix, SUM(result IN ('there', 'bought')), COUNT(*) FROM my_buy_tries"
+            " WHERE region=? AND (market=? OR market IS NULL) AND tried_at >= ?"
+            " AND result != 'none' GROUP BY 1, 2",
+            (region, market, now - int(FILL_DAYS * 86400))).fetchall()
+    except Exception:
+        return {}
+    hits = sum(r[2] or 0 for r in rows)
+    tries = sum(r[3] for r in rows)
+    if not tries:
+        return {}
+    base = hits / tries
+    out = {(item, sfx or ""): ((h or 0) + FILL_PRIOR * base) / (n + FILL_PRIOR)
+           for item, sfx, h, n in rows}
+    out[None] = base   # the market's share: items never searched
+    return out
 
 
 def vendor(book: dict, sell_price: int | None) -> tuple[int, int]:
