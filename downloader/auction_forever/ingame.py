@@ -36,7 +36,7 @@ from pathlib import Path
 
 from . import dbfiles
 from .dbtx import addon_tx
-from .scan_reader import (SUPPORTED_FORMAT_VERSION, VARIABLE_NAME, MailResult, Scan,
+from .scan_reader import (READABLE_FORMAT_VERSIONS, VARIABLE_NAME, MailResult, Scan,
                           _mail_from_table, _scan_from_table, parse_saved_variables)
 from .suffixes import BONUS_SUFFIXES
 
@@ -342,7 +342,7 @@ def load_file(data: bytes, stored: frozenset | set = frozenset()
     db = parse_saved_variables(text).get(VARIABLE_NAME)
     if not isinstance(db, dict):
         return [], []
-    if db.get("formatVersion") != SUPPORTED_FORMAT_VERSION:
+    if db.get("formatVersion") not in READABLE_FORMAT_VERSIONS:
         raise ValueError(f"unsupported formatVersion {db.get('formatVersion')!r}")
     scans = [_scan_from_table(t, str(t.get("id", "")) not in stored)
              for t in db.get("scans") or [] if isinstance(t, dict)]

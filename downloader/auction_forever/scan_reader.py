@@ -33,7 +33,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-SUPPORTED_FORMAT_VERSION = 1
+SUPPORTED_FORMAT_VERSION = 2
+# Layouts this reader understands: 1 = one string per row (scan.auctions),
+# 2 = rows packed in strings joined by newlines (scan.auctionChunks, addon
+# 1.3.0+: the game could not load version 1 files of two full scans).
+READABLE_FORMAT_VERSIONS = (1, 2)
 VARIABLE_NAME = "AuctionForeverScannerDB"
 TIME_LEFT_NAMES = {0: "short", 1: "medium", 2: "long", 3: "very_long"}
 
@@ -298,10 +302,23 @@ def parse_row(row: str) -> Auction:
         owner, int(sale_status or 0))
 
 
+def _rows_of(data: dict[str, Any]) -> Optional[list[str]]:
+    """The row strings of a scan table: packed chunks (format 2) or one
+    string per row (format 1). None when the scan has no rows."""
+    chunks = data.get("auctionChunks")
+    if isinstance(chunks, dict):  # a Lua array read back as a dict
+        chunks = [chunks[k] for k in sorted(chunks)]
+    if isinstance(chunks, list):
+        return [row for chunk in chunks if isinstance(chunk, str)
+                for row in chunk.split("\n") if row]
+    rows = data.get("auctions")
+    return rows if isinstance(rows, list) else None
+
+
 def _scan_from_table(data: dict[str, Any], with_rows: bool = True) -> Scan:
     """with_rows=False leaves the auctions out (None): for a scan that is
     stored already, reading its rows again would be wasted time."""
-    rows = data.get("auctions") if with_rows else None
+    rows = _rows_of(data) if with_rows else None
     return Scan(
         id=str(data.get("id", "")),
         status=data.get("status", ""),
@@ -327,7 +344,7 @@ def load_scans_from_text(text: str) -> list[Scan]:
     if not isinstance(db, dict):
         return []
     version = db.get("formatVersion")
-    if version != SUPPORTED_FORMAT_VERSION:
+    if version not in READABLE_FORMAT_VERSIONS:
         raise ValueError(f"unsupported formatVersion {version!r}")
     scans = db.get("scans") or []
     return [_scan_from_table(s) for s in scans if isinstance(s, dict)]

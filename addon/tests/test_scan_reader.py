@@ -74,6 +74,20 @@ class ScanReaderTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             scan_reader.load_scans_from_text(SAMPLE.replace('["formatVersion"] = 1', '["formatVersion"] = 99'))
 
+    def test_reads_packed_rows_of_format_2(self):
+        packed = SAMPLE.replace('["formatVersion"] = 1', '["formatVersion"] = 2').replace(
+            '''["auctions"] = {
+				"2589;item:2589::::::;20;400;20;600;0;3;1;5;Jos\\195\\169-Forever;0", -- [1]
+				"6268;item:6268::::::12722;1;9000;100;0;9500;1;2;22;;0", -- [2]
+			},''',
+            '''["auctionChunks"] = {
+				"2589;item:2589::::::;20;400;20;600;0;3;1;5;Jos\\195\\169-Forever;0\\n6268;item:6268::::::12722;1;9000;100;0;9500;1;2;22;;0", -- [1]
+			},''')
+        self.assertIn("auctionChunks", packed)
+        auctions = scan_reader.load_scans_from_text(packed)[0].auctions
+        self.assertEqual([a.item_id for a in auctions], [2589, 6268])
+        self.assertEqual(auctions[0].owner, "José-Forever")
+
     def test_missing_variable_gives_no_scans(self):
         self.assertEqual(scan_reader.load_scans_from_text("OtherAddonDB = {}\n"), [])
 

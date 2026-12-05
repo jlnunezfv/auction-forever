@@ -99,7 +99,9 @@ class AddonTest(AddonTestCase):
         self.assertEqual(scan.house, "Alliance")
         self.assertEqual(scan.region, "eu")
         self.assertEqual(self.mock.replicateCalls, 1)
-        self.assertEqual(scan.auctions[1], "1001;item:1001::::::12722;2;100;1;500;0;2;1;10;Seller1;0")
+        rows = scan.auctionChunks[1].split("\n")
+        self.assertEqual(len(rows), 50)
+        self.assertEqual(rows[0], "1001;item:1001::::::12722;2;100;1;500;0;2;1;10;Seller1;0")
         self.assertGreaterEqual(scan.finishedAt, scan.startedAt)
 
     def test_rows_are_read_in_batches(self):
@@ -152,7 +154,7 @@ class AddonTest(AddonTestCase):
         self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
         scan = self.db().scans[1]
         self.assertEqual(scan.status, "aborted")
-        self.assertIsNone(scan.auctions)
+        self.assertIsNone(scan.auctionChunks)
         self.assertEqual(self.ns.Scanner.state, "idle")
 
     def test_no_answer_times_out(self):
@@ -175,7 +177,7 @@ class AddonTest(AddonTestCase):
         scan = self.db().scans[1]
         self.assertEqual(scan.status, "complete")
         self.assertEqual(scan.missingInfoCount, 0)
-        self.assertEqual(scan.auctions[5], "1005;item:1005::::::12722;2;100;1;2500;0;2;1;10;Seller5;0")
+        self.assertEqual(scan.auctionChunks[1].split("\n")[4], "1005;item:1005::::::12722;2;100;1;2500;0;2;1;10;Seller5;0")
 
     def test_neutral_auctioneer_is_blackwater(self):
         self.lua.execute("Mock.npcFaction = nil")
@@ -197,10 +199,55 @@ class AddonTest(AddonTestCase):
             self.tick(15 * 60)
         scans = self.db().scans
         self.assertEqual(len(scans), 3)
-        self.assertIsNotNone(scans[1].auctions)
-        self.assertIsNotNone(scans[2].auctions)
-        self.assertIsNone(scans[3].auctions)
+        self.assertIsNotNone(scans[1].auctionChunks)
+        self.assertIsNotNone(scans[2].auctionChunks)
+        self.assertIsNone(scans[3].auctionChunks)
         self.assertTrue(scans[3].rowsDropped)
+
+    def test_rows_are_packed_in_chunks(self):
+        # One string per row made files the game could not load (Lua allows
+        # 262,143 different constants per chunk): rows are packed instead.
+        self.ns.CHUNK_ROWS = 40
+        self.run_scan(count=100)
+        chunks = self.db().scans[1].auctionChunks
+        self.assertEqual([len(chunks[i].split("\n")) for i in (1, 2, 3)], [40, 40, 20])
+        self.assertIsNone(chunks[4])
+        self.assertEqual(self.db().formatVersion, 2)
+
+    def test_default_keeps_three_full_scans(self):
+        self.assertEqual(self.db().settings.keepFullScans, 3)
+
+    def reload(self, db, check=None):
+        """Starts the addon again with these saved variables (as after /reload)."""
+        g = self.lua.globals()
+        g.AuctionForeverScannerDB = db
+        g.AuctionForeverScannerCheck = check
+        self.ns.InitDB()
+
+    def test_old_format_scans_are_packed_and_old_default_lowered(self):
+        old = self.lua.eval("""{
+            formatVersion = 1, settings = { keepFullScans = 10, cooldownSeconds = 900 },
+            scans = { { id = "1-Horde", status = "complete", auctions = { "a", "b", "c" } } },
+            mailResults = {} }""")
+        self.reload(old)
+        scan = self.db().scans[1]
+        self.assertIsNone(scan.auctions)
+        self.assertEqual(scan.auctionChunks[1], "a\nb\nc")
+        self.assertEqual(self.db().settings.keepFullScans, 3)
+        self.assertFalse(self.ns.loadFailed)
+
+    def test_lost_saved_data_is_reported(self):
+        self.run_scan(count=3)
+        self.lua.execute('Mock.FireEvent("PLAYER_LOGOUT")')
+        check = self.lua.globals().AuctionForeverScannerCheck
+        self.assertEqual(check.savedScans, 1)
+        # The game could not read the account file: the addon starts empty.
+        self.reload(None, check)
+        self.assertTrue(self.ns.loadFailed)
+        self.assertEqual(len(self.db().scans), 0)
+        # A new character (no check yet) with no data: nothing to report.
+        self.reload(None, None)
+        self.assertFalse(self.ns.loadFailed)
 
     def test_window_lists_scans(self):
         self.run_scan(count=7)
