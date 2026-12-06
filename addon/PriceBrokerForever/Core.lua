@@ -7,6 +7,8 @@
 --     (with their deposit), the log of purchases and each character's
 --     inventory (bags, bank, mail), and the recipes and vendor prices seen
 --     in the game (Crafting.lua). The app only reads it.
+--   * PriceBrokerForeverGold (SavedVariables too, Ledger.lua): every change
+--     of each character's gold with its source, for the app's Gold page.
 --   * PriceBrokerForever_AppData (the addon folder PriceBrokerForever_Data,
 --     written by the Auction Forever desktop app): recommended prices and
 --     the buy list (with the materials of the app's craft list).
@@ -242,6 +244,9 @@ ns.RegisterEvent("ADDON_LOADED", function(_, loaded)
         if ns.Crafting then
             ns.Print(ns.Crafting.Report())
         end
+        if ns.Ledger and ns.Ledger.db then
+            ns.Print(ns.Ledger.LoadReport())
+        end
     elseif loaded == "Blizzard_AuctionHouseUI" then
         ns.Fire("AH_UI_LOADED")
     end
@@ -273,6 +278,11 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
             ns.Print(ns.Crafting.Report())
         end
         ns.Print("Open the auction house and click the \"Price Broker\" tab. /pbf reset puts the settings back to their defaults.")
+    elseif text == "gold" or text == "ledger" then
+        for _, line in ipairs(ns.Ledger.SessionReport()) do
+            ns.Print(line)
+        end
+        ns.Print(ns.Ledger.LoadReport())
     elseif text == "inventory" or text == "inv" then
         ns.Print(ns.Inventory:Report())
     elseif text == "crafting" or text == "craft" then
@@ -289,6 +299,6 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         ns.Fire("SETTINGS_CHANGED")
         ns.Print("Settings reset.")
     else
-        ns.Print("Commands: /pbf (status), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf reset")
+        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf reset")
     end
 end

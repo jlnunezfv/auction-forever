@@ -77,7 +77,7 @@ progress bar in the status bar shows how far it got.
 ![Home](docs/home.png)
 
 One window with a **sidebar** on the left, in four sections: **Sell** (Today,
-My auctions, Portfolio), **Buy and market** (Opportunities, Watchlist,
+My auctions, Portfolio, Gold), **Buy and market** (Opportunities, Watchlist,
 Market), **Data** (Auction browser, In-game scans, Download status) and
 **App** (Maintenance, Settings, Log, Formulas & methodology), and a **bar at
 the top**
@@ -166,6 +166,21 @@ first; double-click opens the posting assistant), **Flips that pay now**,
 the **price alerts** of your watchlist and the **last days** of profit. Old
 data, new or vanished auction houses and settings problems are shown at the
 top. The market totals and best sellers moved to Market, Overview.
+
+### Gold
+
+The gold of every character and of the account, from Price Broker Forever's
+gold ledger (1.11.0 or newer): every change of gold with its source. Filters
+at the top: period (24 hours to a year, everything, or custom dates),
+characters (tick one or several: they are added together), realm, faction
+and source (a group such as Auction house, or one source such as Repairs).
+Cards: gold now, change in the period, earned, spent, net and net per hour
+played. Tabs: **Overview** (gold over time, each character and the Total;
+earned and spent per hour, day or week with the net), **By source** (where
+the gold comes from and goes, with shares), **Characters**, **Top items**
+(sold and bought the most), **Zones** (loot and quest gold), **By day** and
+the **Ledger** itself. Gold mailed or traded between your own characters is a
+transfer, not income (Settings > Gold).
 
 ### Portfolio
 

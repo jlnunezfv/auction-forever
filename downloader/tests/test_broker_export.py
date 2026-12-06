@@ -224,3 +224,13 @@ def test_new_fields_and_journal(tmp_path):
     be.journal(db.conn, "eu", now=1767225600)
     rows = db.conn.execute("SELECT item_id, rec_price, rec_prob_8h FROM rec_journal").fetchall()
     assert rows == [(2589, 990, 0.8)]
+
+
+def test_gold_ledger_settings_go_to_the_addon(monkeypatch):
+    from auction_forever import goldledger
+    monkeypatch.setattr(goldledger, "ADDON_MATCH_SECONDS", 15)
+    data = {"formatVersion": 1, "generatedAt": 1, "region": "eu", "homeMarket": "pve_horde",
+            "realms": {}, "suffixes": {}, "fields": [], "markets": {}, "shopping": [],
+            "ledger": be.ledger_settings()}
+    text = be.to_lua(data)
+    assert "ledger = { keepDays = 400, matchSeconds = 15, maxRows = 60000 }," in text

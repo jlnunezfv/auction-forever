@@ -927,3 +927,51 @@ cut (on). With on the best number of crafts (up to
 20) adds crafts while the next one pays: the extra value of its units
 (liquidation value of section 8: a few days of sales at the price, the units beyond at a
 share of the floor) against the extra reagents (the order book walked further).
+
+## 17. Gold ledger (Gold page)
+
+**Recording.** Price Broker Forever (1.11.0+) writes a row each time a character's
+gold changes (event PLAYER_MONEY): time, amount (signed), gold after it, source, zone and,
+for trades, the item and units. The source is found in this order: (1) an action the addon
+saw a moment before (a vendor sale or purchase, a buyback, a repair, money taken from a mail,
+a mail sent, an auction posted or bought, a flight, training, a quest turned in), first the
+one whose expected amount is exactly the change, within 10 seconds; (2) the
+window open (or closed less than that ago): loot, merchant, quest reward, mailbox, auction house, trade,
+flight master, trainer, guild bank, barber, transmogrifier; (3) else **Other**. Coins in a
+loot window are split by who dropped them: **mobs** (a creature), **objects** (chests,
+nodes) or **containers** (lockboxes); party shares are **Loot (other)**. A quest reward
+takes the exact amount of the game's QUEST_TURNED_IN. An auction sale mail is split
+exactly:
+
+```
+money in the mail = sale price - auction house cut + deposit returned
+```
+
+so the sale price, the cut and the deposit returned are three sources (the deposit paid
+when posting is **Auction deposits**; deposits lost on unsold auctions = deposits paid -
+deposits returned). A mail sent is split into the gold sent and the postage. At login the gold
+is compared with the gold saved at the last logout; a difference (gold changed while the
+addon was off) is **Untracked**. The game's file keeps rows 400 days and at
+most 60000 per character (the app keeps every row it read).
+
+**Counting.** Earned = sum of the positive amounts, spent = sum of the negative ones,
+net = earned - spent, over the period, characters and sources chosen. Login, logout and
+(with on) gold mailed or traded with one of your own characters (the
+sender, recipient or trade partner is one of them) count as neither: they are
+**transfers**, which only move gold inside the account. Untracked gold counts as income /
+expense: off. Shares are each source over all the gold earned (or
+spent).
+
+**Balances.** The gold of a character at time t is the "gold after" of its last row
+at or before t; before its first row it is that row's gold before the change (the gold it
+had when the addon started). The Total is the sum over the characters chosen, at the end of
+every bar's period. Bars are per hour for periods up to 3 days, per week
+from 120 days, else per day; up to 8 characters (the
+richest) get a line of their own.
+
+**Play time and gold per hour.** A session runs from a login row to the next logout
+row; with no logout (the game closed) it ends 30 minutes after its last
+row. Net per hour played = net / hours played, shown from 0.5 h played.
+**Top items** (25): sold = auction sale prices (before the cut) and
+vendor sales by item; bought = auction purchases, vendor purchases and buybacks.
+**Zones**: loot and quest gold by the zone where it came in.

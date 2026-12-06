@@ -290,9 +290,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
     def broker_imported() -> None:
         """New holdings, posts or purchases: Portfolio and Today read them again."""
-        shared.mark_dirty("portfolio", "home")
+        shared.mark_dirty("portfolio", "home", "gold")
         if window is not None and window.current_page() in (window.pages.get("portfolio"),
-                                                             window.pages.get("home")):
+                                                             window.pages.get("home"),
+                                                             window.pages.get("gold")):
             window.refresh_current()
 
     def addon_folders():

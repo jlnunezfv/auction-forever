@@ -59,7 +59,8 @@ ADDON_TABLES = (
     "addon_scans", "addon_auctions", "addon_sellers", "my_auction_results", "my_posts",
     "my_inventory", "my_buys", "my_shopping", "watchlist", "recipes", "recipe_reagents",
     "recipe_known", "vendor_prices", "game_items", "disenchant_rules",
-    "tsm_not_disenchantable", "craft_queue", "my_gold", "my_buy_tries", "rec_journal")
+    "tsm_not_disenchantable", "craft_queue", "my_gold", "my_buy_tries", "rec_journal",
+    "gold_ledger", "gold_characters")
 
 
 @dataclass(frozen=True)

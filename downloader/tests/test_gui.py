@@ -883,3 +883,41 @@ def test_tables_remember_their_column_order(app, tmp_path):
     assert table.column_order() == ["a", "b", "c", "d"]
     assert table.prefs["column_order"] == {}
     assert Prefs(tmp_path / "prefs.json")["column_order"] == {}
+
+
+def test_gold_page_shows_characters_sources_and_charts(window):
+    from auction_forever import goldledger, ownresults
+    from auction_forever.history import HistoryDB
+    from test_goldledger import SAVED, T0
+
+    db = HistoryDB(window.shared.data.db_path)
+    try:
+        _raw, gold = ownresults.read_broker_file(SAVED)
+        goldledger.import_gold(db.conn, gold, window.shared.data.region)
+    finally:
+        db.close()
+    window.shared.prefs["gold_period"] = -1   # everything
+    window.go("gold")
+    page = window.pages["gold"]
+    page.period.setCurrentIndex(page.period.findData(-1))
+    page.refresh()
+    settle(window)
+    assert page.char_list.count() == 2 and page.chars_button.text() == "All (2)"
+    assert page.cards["income"].value.text() != "–"
+    assert {r["source"] for r in page.sources.rows()} >= {"ah_sale", "ah_cut", "transfer"}
+    assert len(page.chars.rows()) == 2
+    assert page.sold.rows() and page.bought.rows()
+    assert page.balance.lines and page.balance.lines[0][0] == "Total"
+    assert page.flow.buckets
+    assert [page.tabs.tabText(i) for i in range(page.tabs.count())] == [
+        "Overview", "By source", "Characters", "Top items", "Zones", "By day", "Ledger"]
+    # one character only
+    page.char_list.item(0).setCheckState(Qt.Unchecked)
+    settle(window)
+    assert len(page.chars.rows()) == 1
+    assert isinstance(window.shared.prefs["gold_characters"], list)
+    page._check_all(True)
+    settle(window)
+    assert window.shared.prefs["gold_characters"] is None
+    page.grab()   # paint the charts
+    assert T0

@@ -82,8 +82,16 @@ def _list(v) -> list:
 
 
 def read_broker(data: bytes) -> dict:
-    db = parse_saved_variables(data.decode("latin-1")).get(VARIABLE)
-    return db if isinstance(db, dict) else {}
+    return read_broker_file(data)[0]
+
+
+def read_broker_file(data: bytes) -> tuple[dict, dict | None]:
+    """PriceBrokerForeverDB and the gold ledger (PriceBrokerForeverGold, or
+    None) of the file."""
+    found = parse_saved_variables(data.decode("latin-1"))
+    db = found.get(VARIABLE)
+    gold = found.get("PriceBrokerForeverGold")
+    return (db if isinstance(db, dict) else {}), (gold if isinstance(gold, dict) else None)
 
 
 def import_broker(conn, db: dict, region: str, now: float | None = None) -> tuple[int, int]:
@@ -207,7 +215,7 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
     try:
         status = _load_status(db.get_meta(STATUS_KEY))
         status.update(checked_at=int(time.time()), files=[str(f) for f in files])
-        posts = inv = 0
+        posts = inv = gold_rows = 0
         read = 0
         for f in files:
             try:
@@ -219,10 +227,16 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                 log.info("Could not read %s: %s", f, exc)
                 continue
             try:
-                raw = read_broker(data)
+                raw, gold = read_broker_file(data)
                 p, i = import_broker(db.conn, raw, region)
-                from . import crafting
+                from . import crafting, goldledger
                 status["recipes"] = crafting.import_game(db.conn, raw)
+                gold_new = goldledger.import_gold(db.conn, gold, region)
+                gold_rows += gold_new
+                status["gold_characters"] = len((gold or {}).get("chars") or {}) \
+                    if isinstance((gold or {}).get("chars"), dict) else 0
+                if gold_new:
+                    status["gold_imported_at"] = int(time.time())
             except Exception as exc:  # a bad file must not stop the app
                 log.warning("Could not import %s: %s", f, exc)
                 status["error"] = f"{f.name}: {exc}"
@@ -246,7 +260,7 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
         if not read:
             return ""
         return (f"Price Broker file: {posts} new post(s) of yours, {inv} item(s) in your"
-                " bags, bank and mail.")
+                f" bags, bank and mail, {gold_rows} new gold change(s).")
     finally:
         db.close()
 

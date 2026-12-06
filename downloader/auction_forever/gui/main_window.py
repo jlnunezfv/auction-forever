@@ -16,6 +16,7 @@ from .core import Shared
 from .page_auctions import AuctionsPage
 from .page_crafting import CraftingPage
 from .page_downloads import DownloadsPage
+from .page_gold import GoldPage
 from .page_home import HomePage
 from .page_ingame import InGamePage
 from .page_item import ItemPage
@@ -32,7 +33,7 @@ from .page_tools import ToolsPage
 # and Ctrl+0 open the first ten pages.
 SECTIONS = (
     ("Sell", (("home", "⌂   Today"), ("myauctions", "♦   My auctions"),
-              ("portfolio", "$   Portfolio"))),
+              ("portfolio", "$   Portfolio"), ("gold", "◎   Gold"))),
     ("Buy and market", (("opportunities", "★   Opportunities"), ("watchlist", "◉   Watchlist"),
                         ("crafting", "⚗   Crafting"), ("market", "▦   Market"))),
     ("Data", (("auctions", "☰   Auction browser"), ("ingame", "⌖   In-game scans"),
@@ -73,7 +74,7 @@ class MainWindow(QMainWindow):
 
         for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, CraftingPage,
                     MyAuctionsPage,
-                    PortfolioPage,
+                    PortfolioPage, GoldPage,
                     AuctionsPage,
                     InGamePage, DownloadsPage, ToolsPage, SettingsPage, LogPage, MethodologyPage,
                     ItemPage):

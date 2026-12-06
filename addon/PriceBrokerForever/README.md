@@ -250,6 +250,26 @@ cheapest auction you got by selling at the app's prices. Wait until the
 auction list has loaded before you press Post, or the post has no cheapest
 price to compare with.
 
+## Gold ledger (since 1.11.0)
+
+Every time the gold of a character changes, Price Broker Forever writes one
+row with what caused it, for the app's **Gold** page: loot (split into mobs,
+objects such as chests, and containers such as lockboxes), quest rewards,
+vendor sales and purchases, buybacks, repairs, auction sales (split into the
+sale price, the auction house cut and the deposit returned), auction
+deposits, auction purchases, outbid refunds, mail (gold sent and received,
+postage, cash on delivery), trade, flights, training, the guild bank, the
+barber, transmogrification and talent resets. Vendor and auction trades also
+keep the item and units, and every row the zone. How a change is linked to
+its cause is explained in the app (Formulas & methodology, section 17).
+
+`/pbf gold` prints the gold earned and spent this session, by source. The
+rows are saved as a variable of their own, `PriceBrokerForeverGold`, in the
+same SavedVariables file (so `/pbf reset` never touches them), packed 200 per
+string so the file stays small. The app reads them at /reload or logout and
+keeps its own copy; the game's file drops rows older than the app's Settings
+> Gold limits (sent with the prices).
+
 ## Where the data is
 
 There are two separate files, so neither side can overwrite the other:
@@ -257,7 +277,8 @@ There are two separate files, so neither side can overwrite the other:
 | | Written by | Holds |
 | --- | --- | --- |
 | `WTF\Account\<ACCOUNT>\SavedVariables\PriceBrokerForever.lua` (`PriceBrokerForeverDB`) | WoW, for this addon | the settings above, the recipes, learned recipes, vendor prices and item details seen in the game (`recipes`, `known`, `vendorPrices`, `items`, see Crafting data above), the last price per item, the log of your last 500 posts (time, item, quantity, price, duration, deposit, market, suggested price and, since version 1.8.0, what the auction house showed at that moment: the cheapest unit price of the other sellers `lowest`, their units `others`, whether the search had answered `ahState`, the app price `appPrice`, `sellWithin` and `priceMode`), the log of your last 500 purchases in Broker Buy (`buyLog`) and what each character holds (`inventory`, by "Name-Realm": bags at every bag change and logout, the bank while it is open, the mailbox while it is open; soulbound items left out; a reading with no item at all, as while logging out, is ignored so the last one is kept) |
-| `Interface\AddOns\PriceBrokerForever_Data\Data.lua` (`PriceBrokerForever_AppData`) | the desktop app | the recommended prices, per market, and the buy list |
+| same file, `PriceBrokerForeverGold` | WoW, for this addon (since 1.11.0) | the gold ledger: per "Name-Realm" the realm, faction, class, level, gold, and every change of gold as rows `seq;time;source;amount;balance;itemID;count;zone;detail` |
+| `Interface\AddOns\PriceBrokerForever_Data\Data.lua` (`PriceBrokerForever_AppData`) | the desktop app | the recommended prices, per market, the buy list and the gold ledger settings (`ledger`) |
 
 WoW addons cannot read files while the game runs; WoW loads both files when
 you log in or type `/reload`, and writes the SavedVariables file when you log
