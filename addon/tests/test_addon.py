@@ -118,12 +118,14 @@ class AddonTest(AddonTestCase):
         return list(self.mock.printed.values())
 
     def test_load_message_has_name_and_version(self):
-        self.assertEqual(len(self.printed()), 1)
+        # Loaded + version + what is saved, then what was freed (Imported.lua).
+        self.assertEqual(len(self.printed()), 2)
         self.assertIn("Auction Forever Scanner v" + toc_version() + " loaded", self.printed()[0])
+        self.assertIn("Nothing freed yet", self.printed()[1])
 
     def test_console_shows_start_progress_and_end(self):
         self.run_scan(count=200)
-        lines = self.printed()[1:]
+        lines = self.printed()[2:]
         self.assertIn("Scan started for the Alliance auction house", lines[0])
         self.assertIn("Received 200 auctions", lines[1])
         progress = [line for line in lines if "Scan progress:" in line]

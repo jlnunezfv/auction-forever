@@ -24,11 +24,12 @@ class AddonResult:
     broker_line: str = ""  # a line for the Log when the Price Broker file was read
     own_results: int = 0   # new results of your own auctions waiting for a recalibration
     tsm_line: str = ""     # a line for the Log when TradeSkillMaster's tables were read
+    note_line: str = ""    # a line for the Log when the scanner's import note was written
 
 
 def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
         db_path: str, region: str, analysis: dict | None = None,
-        tsm_path: str = "") -> AddonResult:
+        tsm_path: str = "", free_imported: bool = True) -> AddonResult:
     from . import ingame, ownresults, tuning
 
     tuning.apply(analysis)
@@ -42,6 +43,18 @@ def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
     step("looking for a new addon file")
     result.check = ingame.check(addons_path, Path(data_dir), Path(db_path), region,
                                 saved_path=saved_path, log_step=step)
+    step("telling the scanner addon what was imported")
+    try:
+        from . import scanner_note
+        from .history import HistoryDB
+        hdb = HistoryDB(Path(db_path))
+        try:
+            result.note_line = scanner_note.write(hdb.conn, region, addons_path, saved_path,
+                                                  prune=free_imported)
+        finally:
+            hdb.close()
+    except Exception as exc:  # never stop the in-game check for it
+        log.warning("The scanner's import note could not be written: %s", exc)
     step("reading the Price Broker Forever file")
     try:
         result.broker_line = ownresults.check(addons_path, saved_path, Path(db_path), region)

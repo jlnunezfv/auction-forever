@@ -643,6 +643,18 @@ day at its start: the average of its hours (lowest price, median, quantity, auct
 value), the most houses, and the new and ended auctions added up. Combining by market
 ("Unify") never rebuilds those older days from the few scans left. Sales and the daily
 sums of the statistics are kept.</p>
+<p><b>The scanner addon's own file.</b> The game saves the in-game scans and mailbox results in
+the addon's file (AuctionForeverScanner.lua), and the app reads the whole file every time it
+changes. The app never edits that file. After each addon import it writes the small addon
+AuctionForeverScanner_Imported (in the AddOns folder) listing the scans stored with every
+auction (last 30 days) and the mailbox results stored (up to 10,000, newest first). At the
+next /reload or login the scanner frees them: an imported scan keeps only its summary
+(times, house, count), an imported mail result keeps only its key, arrival time and
+signature while the mail can still be in the mailbox (31 days: auction mails last 30), so
+the same mail is never recorded twice under a new key, and is then removed. Scans and mails
+the app has not stored stay whole. The chat says what was freed when the addon loads.
+Settings, box "WoW: Forever addon", "Let the addon free what the app already imported" (on by default)
+switches it off.</p>
 <p><b>Backups</b>: every {v("backup_every_hours")} hours a compact copy of the three files
 (history-..., stats-... and addon-... of the same time, plus your settings in settings-..., without
 the API secret) is made in the background (Settings > Files, Back up now), from one consistent picture of it,

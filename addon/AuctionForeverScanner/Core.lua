@@ -197,8 +197,11 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         if loaded == addonName then
             ns.InitDB()
             eventFrame:UnregisterEvent("ADDON_LOADED")
+            -- Free what the app already imported before counting what is saved.
+            ns.pruneResult = ns.Imported:Prune(ns.db)
             ns.Print(string.format("%s v%s loaded. Saved: %d scans (%d with every auction), %d mail results. Type /afs to open the window.",
                 ns.TITLE, ns.VERSION, #ns.db.scans, ns.FullScanCount(), #ns.db.mailResults))
+            ns.Print(ns.Imported:LoadText(ns.pruneResult))
             if ns.loadFailed then
                 ns.Print("|cffff4040The game could not load the saved scans (the file was too big for older versions of this addon). They are lost; new scans are saved in a smaller format. Scan again at the auction house and type /reload.|r")
             end
