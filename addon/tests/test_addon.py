@@ -256,7 +256,20 @@ class AddonTest(AddonTestCase):
         self.ns.UI.Refresh(self.ns.UI)
         row = frame.rows[1]
         self.assertEqual(row.cells[3].text, "7")
-        self.assertEqual(row.cells[5].text, "complete")
+        self.assertEqual(row.cells[5].text, "Complete")
+
+    def test_window_shows_failed_scan_readably(self):
+        self.open_ah()
+        self.ns.Scanner.scan = self.lua.table_from({"startedAt": 1, "house": "Horde", "status": "running"})
+        self.ns.Scanner.rows = self.lua.table()
+        self.ns.Scanner.missing = self.lua.table()
+        self.ns.Scanner.total = 0
+        self.ns.Scanner.Finish(self.ns.Scanner, "failed", "The server sent no data.")
+        self.assertEqual(self.ns.Scanner.messageKind, "error")
+        self.ns.UI.Show(self.ns.UI)
+        frame = self.lua.globals().AuctionForeverScannerFrame
+        self.assertEqual(frame.rows[1].cells[5].text, "Failed")
+        self.assertTrue(str(frame.status.text).startswith("Scan failed"))
 
     def test_saved_file_round_trip(self):
         self.run_scan(count=30)

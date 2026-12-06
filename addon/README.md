@@ -67,6 +67,15 @@ takes to answer on a busy house.
 3. Click **Write file (reload UI)**, or log out. Only then is the file on disk.
 4. Import the file with the desktop app.
 
+The window (1.4.0+) shows the last message in a box of up to three lines,
+colored by kind: green for a finished scan, red for a failed or aborted one,
+yellow for a hint (for example the cooldown). Below it, the next line says when
+the next full scan is available (green when it is available now). **Recent
+scans** lists each scan with its start time, how long it took, the number of
+auctions and a colored status: *Complete* (green), *Failed* (red), *Aborted*
+(orange) or *Running* (yellow). Hover a row for the character, finish time and
+the reason of a failure.
+
 The house is detected from the auctioneer: Alliance and Horde auctioneers give
 their faction; neutral (goblin) auctioneers give **Blackwater**. **Change
 house** cycles *auto → Alliance → Horde → Blackwater* if detection is wrong.

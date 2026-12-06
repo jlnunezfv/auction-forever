@@ -30,6 +30,8 @@ local MISSING_INFO_RETRY = 1
 
 Scanner.state = "idle" -- idle, waiting, settling, reading, resolving
 Scanner.message = "Ready."
+-- How the window colors the message: "info", "success", "warning" or "error".
+Scanner.messageKind = "info"
 
 local driver = CreateFrame("Frame")
 driver:Hide()
@@ -44,8 +46,9 @@ local function Notify()
     end
 end
 
-local function SetMessage(text)
+local function SetMessage(text, kind)
     Scanner.message = text
+    Scanner.messageKind = kind or "info"
     Notify()
 end
 
@@ -71,7 +74,7 @@ function Scanner:Start(force)
     local ok, reason = self:CanStart(force)
     if not ok then
         ns.Print(reason)
-        SetMessage(reason)
+        SetMessage(reason, "warning")
         return false
     end
 
@@ -277,10 +280,10 @@ function Scanner:Finish(status, reason)
             scan.auctionCount, ns.FormatDuration(scan.finishedAt - scan.startedAt),
             ns.FormatTime(scan.startedAt), ns.FormatTime(scan.finishedAt))
         ns.Print(text)
-        SetMessage(text)
+        SetMessage(text, "success")
     else
         ns.Print("Scan " .. status .. ": " .. (reason or ""))
-        SetMessage("Scan " .. status .. ": " .. (reason or ""))
+        SetMessage("Scan " .. status .. ": " .. (reason or ""), "error")
     end
 end
 
