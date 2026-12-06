@@ -421,8 +421,11 @@ class MarketData(DashboardData):
             conn.close()
 
     def checks(self, market: str) -> dict:
-        """The checks of section 15 for one market: {kind: rows} for the sale
-        check, the hidden flow and the backtest (checks.rows)."""
+        """The checks of sections 15 and 16 for one market (the Checks of the
+        method page): {kind: rows} for the sale check, the hidden flow, the
+        backtest and the A/B arms (checks.rows), the kept-aside scores and
+        grades, the in-game timing, promised vs achieved and the results per
+        price mode."""
         from . import checks, holdout, intrahour
         conn = self._connect()
         if conn is None:
@@ -433,6 +436,13 @@ class MarketData(DashboardData):
             # quant review 2 / 5 / 7 / 11
             out["holdout"] = holdout.report(conn, self.region, market)
             out["intrahour"] = intrahour.stats(conn)
+            # your own auctions: promised vs achieved and results per price mode
+            from . import ownresults, sellresults
+            out["promised"] = ownresults.promised(conn, self.region, market)
+            try:
+                out["by_mode"] = sellresults.by_mode(sellresults.load(conn, self.region).posts)
+            except sqlite3.OperationalError:
+                out["by_mode"] = []
             return out
         finally:
             conn.close()

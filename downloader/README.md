@@ -79,7 +79,8 @@ progress bar in the status bar shows how far it got.
 One window with a **sidebar** on the left, in four sections: **Sell** (Today,
 My auctions, Portfolio), **Buy and market** (Opportunities, Watchlist,
 Market), **Data** (Auction browser, In-game scans, Download status) and
-**App** (Maintenance, Settings, Log, Formulas & methodology), and a **bar at
+**Check the app** (Checks of the method) and **App** (Maintenance, Settings,
+Log, Formulas & methodology), and a **bar at
 the top**
 that every page follows:
 
@@ -630,6 +631,23 @@ started, elapsed time, download time, megabytes and auctions, and the error
 if it failed. Houses being downloaded are orange, finished ones green, failed
 ones red. Below: the auction houses the API listed (new or vanished houses
 are reported) and how many item names are loaded.
+
+### Checks of the method
+
+The app's report card: what it said (prices, chances, sales it believed it
+saw) against what really happened, for the auction house you look at. At the
+top, **At a glance** has one tile per check with its main number and a
+coloured reading (● fine, ▲ worth a look, ■ a problem, ○ no data yet); click a
+tile to jump to the check. **Before you read** explains the six ideas the
+page rests on (Brier score, calibration error, kept-aside cases, margin of
+error...). Then every check (Sale check, Hidden flow, Backtest of the price
+settings, Chances on auctions kept aside, Grade by measured accuracy, A/B
+test, In-game timing, Promised vs achieved, By price mode) shows the question
+it answers, a short explanation, what it means now, its data and what the
+columns are; the **(i)** button opens the long explanation with a worked
+example and what to do. At the end, the **decision guide** marks the rows
+that apply now, followed by a weekly routine and a glossary. Formulas &
+methodology, sections 15 and 16, has the formulas.
 
 ### Maintenance
 

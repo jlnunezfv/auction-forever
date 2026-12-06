@@ -301,7 +301,7 @@ def tier_grades(conn, region: str, scope: str) -> dict:
 
 
 def report(conn, region: str, scope: str) -> dict:
-    """For Maintenance > Checks: {"choice": {...}, "scores": [...], "tiers": [...]}."""
+    """For the Checks of the method page: {"choice": {...}, "scores": [...], "tiers": [...]}."""
     out: dict = {"choice": {}, "scores": [], "tiers": []}
     try:
         for kind, part, n, v, v2, d in conn.execute(
