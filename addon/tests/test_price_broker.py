@@ -102,7 +102,7 @@ class DataTest(BrokerTestCase):
     def test_toc(self):
         files, meta = toc()
         self.assertEqual(meta["Interface"], "16001")
-        self.assertEqual(meta["SavedVariables"], "PriceBrokerForeverDB")
+        self.assertEqual(meta["SavedVariables"], "PriceBrokerForeverDB, PriceBrokerForeverGold")
         self.assertEqual(meta["OptionalDeps"], "PriceBrokerForever_Data")
         for name in files:
             self.assertTrue((ADDON / name).is_file(), name)
@@ -575,7 +575,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.10.0")
+        self.assertEqual(meta["Version"], "1.11.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")

@@ -393,6 +393,29 @@ class MarketData(DashboardData):
         finally:
             conn.close()
 
+    def gold(self, filters):
+        """The Gold page: balances, income and expenses by source, top items
+        (goldledger.py) for goldledger.Filters."""
+        from . import goldledger
+        conn = self._connect()
+        if conn is None:
+            return goldledger.GoldReport(summary=goldledger.summarize_empty())
+        try:
+            def names(ids):
+                if not ids:
+                    return {}
+                import json
+                sql = self._names("SELECT x.item_id, i.name FROM (SELECT CAST(value AS INTEGER)"
+                                  " AS item_id FROM json_each(?)) x"
+                                  " LEFT JOIN items i ON i.item_id = x.item_id")
+                try:
+                    return {r[0]: r[1] for r in conn.execute(sql, (json.dumps(ids),)) if r[1]}
+                except sqlite3.Error:
+                    return {}
+            return goldledger.load(conn, self.region, filters, item_names=names)
+        finally:
+            conn.close()
+
     def flip_results(self, home_market: str, days: int | None = None):
         """The flips you really tried and how they ended (flipresults.py)."""
         from . import flipresults

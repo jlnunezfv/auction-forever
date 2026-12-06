@@ -415,6 +415,38 @@ CREATE TABLE IF NOT EXISTS my_gold (
     PRIMARY KEY (region, character)
 ) WITHOUT ROWID;
 
+-- Every change of each character's gold with its source (Price Broker
+-- Forever 1.11.0+, Ledger.lua), for the Gold page (goldledger.py). Amount is
+-- signed copper, balance the gold after it.
+CREATE TABLE IF NOT EXISTS gold_ledger (
+    region      TEXT NOT NULL,
+    character   TEXT NOT NULL,     -- Name-Realm
+    at          INTEGER NOT NULL,  -- unix time
+    seq         INTEGER NOT NULL,  -- order of the character's rows in the game
+    source      TEXT NOT NULL,     -- loot_mob, quest, vendor_sell, ah_cut... (goldledger.SOURCES)
+    amount      INTEGER NOT NULL,
+    balance     INTEGER NOT NULL,
+    item_id     INTEGER,
+    count       INTEGER,
+    zone        TEXT,
+    detail      TEXT,
+    PRIMARY KEY (region, character, at, seq)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_gold_ledger_at ON gold_ledger (region, at);
+-- The characters of the gold ledger: realm, faction, class, level, gold now.
+CREATE TABLE IF NOT EXISTS gold_characters (
+    region      TEXT NOT NULL,
+    character   TEXT NOT NULL,
+    name        TEXT,
+    realm       TEXT,
+    faction     TEXT,
+    class       TEXT,
+    level       INTEGER,
+    money       INTEGER,
+    updated_at  INTEGER,
+    PRIMARY KEY (region, character)
+) WITHOUT ROWID;
+
 -- F1: what each search of the Broker Buy tab found (Price Broker Forever
 -- 1.10.0+): bought, not listed any more, only above the limit... for the
 -- share of flips still there when you came to buy them (fill rate).

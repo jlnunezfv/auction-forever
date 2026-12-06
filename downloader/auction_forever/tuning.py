@@ -75,6 +75,9 @@ GROUPS = (
     ("craft", "Crafting",
      "How the Crafting page values what you make and prices the reagents, and how the craft"
      " list becomes the Broker Buy list."),
+    ("gold", "Gold",
+     "The Gold page: how the gold ledger of your characters is counted, the periods of its"
+     " charts and how many items and characters it lists."),
     ("work", "Background work",
      "The download, the statistics and the addon import run side by side, each in its own"
      " process: how often, how long a write waits for another one, and how often the Log"
@@ -98,6 +101,7 @@ BT = "auction_forever.backtest"
 H = "auction_forever.history"
 BE = "auction_forever.broker_export"
 SC = "auction_forever.saleclock"
+GL = "auction_forever.goldledger"
 IH = "auction_forever.intrahour"
 HO = "auction_forever.holdout"
 SV = "auction_forever.survival"
@@ -675,6 +679,50 @@ PARAMS: tuple[Param, ...] = (
           help="Days marked as events (Maintenance > Events) and the next 2 days are left"
                " out of the usual price and the fair value.",
           targets=((F, "EXCLUDE_EVENTS", 1),)),
+    # -- gold (goldledger.py) ---------------------------------------------------------
+    Param("gold_days", "gold", "Gold page opens with the last (days)", 30, "days", 1, 3650,
+          "The period the Gold page shows when it opens (you can change it there).",
+          ((GL, "DEFAULT_DAYS", 1),)),
+    Param("gold_own_transfers", "gold", "Gold moved between your characters is a transfer",
+          True, "bool", help="Gold mailed or traded between two of your own characters (its"
+          " sender, recipient or trade partner is one of your characters) is counted as a"
+          " transfer: it changes the balances but is neither income nor expense, so the"
+          " account total is not inflated.", targets=((GL, "OWN_TRANSFERS", 1),)),
+    Param("gold_count_untracked", "gold", "Count untracked gold as income / expense", False,
+          "bool", help="At login the addon compares the gold with the gold at the last"
+          " logout; a difference (gold changed while the addon was off) is a row 'Untracked'."
+          " Off: it changes the balance only.", targets=((GL, "COUNT_UNTRACKED", 1),)),
+    Param("gold_session_idle", "gold", "A session without logout ends after (minutes)", 30.0,
+          "float", 1, 600, "Play time comes from the login and logout rows. When the game"
+          " closed without a logout row (a crash), the session ends this long after its last"
+          " gold change.", ((GL, "SESSION_IDLE_MIN", 1),)),
+    Param("gold_min_play_hours", "gold", "Gold per hour shown from (hours played)", 0.5,
+          "hours", 0, 100, "Gold per hour played (net gold / hours played) is shown only"
+          " with at least this much play time in the period.", ((GL, "MIN_PLAY_HOURS", 1),)),
+    Param("gold_hourly_days", "gold", "Bars per hour for periods up to (days)", 3, "days", 1,
+          30, "The income / expense chart uses one bar per hour for periods up to this"
+          " long.", ((GL, "HOURLY_UP_TO_DAYS", 1),)),
+    Param("gold_weekly_days", "gold", "Bars per week for periods from (days)", 120, "days", 14,
+          3650, "From this long, one bar per week; between both limits one bar per day.",
+          ((GL, "WEEKLY_FROM_DAYS", 1),)),
+    Param("gold_top_items", "gold", "Top items listed", 25, "int", 5, 500,
+          "How many items the Top items sold / bought tables list.", ((GL, "TOP_ITEMS", 1),)),
+    Param("gold_max_lines", "gold", "Characters drawn as lines of their own", 8, "int", 1, 8,
+          "The balance chart draws the Total and up to this many characters (the richest);"
+          " the others are only in the Total.", ((GL, "MAX_LINES", 1),)),
+    Param("gold_match_seconds", "gold", "In game: an action explains a change of gold for"
+          " (seconds)", 10, "int", 1, 120, "Price Broker Forever links a change of gold to"
+          " the action just done (selling to a vendor, taking a mail...) or the window just"
+          " closed (loot, merchant...) within this many seconds. Sent to the addon with the"
+          " prices (used after /reload).", ((GL, "ADDON_MATCH_SECONDS", 1),)),
+    Param("gold_keep_days", "gold", "In game: keep gold changes for (days)", 400, "days", 7,
+          3650, "Older rows are dropped from the game's file (the app keeps its own copy of"
+          " every row it read). Sent to the addon with the prices.",
+          ((GL, "ADDON_KEEP_DAYS", 1),)),
+    Param("gold_max_rows", "gold", "In game: at most rows per character", 60000, "int", 1000,
+          500000, "The oldest rows are dropped beyond this many per character, so the game's"
+          " file stays small. Sent to the addon with the prices.",
+          ((GL, "ADDON_MAX_ROWS", 1),)),
     # -- background work (background.py) ----------------------------------------------
     Param("addon_check_minutes", "work", "Check the addon files every (minutes)", 5, "int",
           1, 120, "How often the in-game scanner and Price Broker files are read. They are"

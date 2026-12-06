@@ -22,6 +22,9 @@ LIGHT = {
     "pick_bg": "#ffe680",
     "bands": ("#8fd18f", "#b5e3b5", "#d6f0d6", "#eef9ee"),
     "chart_lines": ("#c8922a", "#2563eb", "#7c3aed"), "chart_bars": "#9ccfa8",
+    # categorical series (Gold page), fixed order, checked for colour blindness
+    "series": ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2",
+               "#ec4647"),
 }
 DARK = {
     "window": "#17191e", "base": "#1f2228", "alt": "#24282f", "text": "#e6e8eb",
@@ -33,6 +36,8 @@ DARK = {
     "pick_bg": "#5c4a0a",
     "bands": ("#2e6b3a", "#285a32", "#22492a", "#1d3823"),
     "chart_lines": ("#e0a93b", "#7aa7ff", "#b68cff"), "chart_bars": "#3f7a4f",
+    "series": ("#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef",
+               "#eb6263"),
 }
 
 _current = dict(LIGHT)

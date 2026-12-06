@@ -291,7 +291,16 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "shopping": shopping(conn, region),
         "craftVendor": craft_vendor(conn, region),
         "craftList": craft_list(conn, region),
+        "ledger": ledger_settings(),
     }
+
+
+def ledger_settings() -> dict:
+    """The gold ledger's settings of the addon (Settings, Gold tab)."""
+    from . import goldledger
+    return {"matchSeconds": int(goldledger.ADDON_MATCH_SECONDS),
+            "keepDays": int(goldledger.ADDON_KEEP_DAYS),
+            "maxRows": int(goldledger.ADDON_MAX_ROWS)}
 
 
 def craft_list(conn: sqlite3.Connection, region: str) -> list[dict]:
@@ -395,6 +404,10 @@ def to_lua(data: dict) -> str:
             f" name = {_lua_string(r.get('name') or '')},"
             f" profession = {_lua_string(r.get('profession') or '')} }},")
     lines.append("  },")
+    ledger = data.get("ledger") or {}
+    if ledger:
+        lines.append("  ledger = { " + ", ".join(f"{k} = {int(v)}" for k, v in sorted(
+            ledger.items())) + " },")
     lines.append("}")
     return "\n".join(lines) + "\n"
 
