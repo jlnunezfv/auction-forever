@@ -387,6 +387,7 @@ def to_lua(data: dict) -> str:
             f" resell = {_lua_scalar(r.get('resell'))}, name = {_lua_string(r.get('name') or '')},"
             f" source = {_lua_string(r.get('source') or 'list')}"
             + (f", since = {int(r['since'])}" if r.get("since") else "")
+            + (f", chars = {_lua_list(r['chars'])}" if r.get("chars") else "")
             + (f", added = {int(r['added'])}" if r.get("added") else "") + " },")
     lines.append("  },")
     lines.append("  craftVendor = {")

@@ -148,7 +148,9 @@ Select such an item in the Price Broker tab: the line under its name shows
 The list has a section per kind of entry, each under its title: **Your buy
 list** (what you added in the app; it stays until you remove it there),
 **Craft materials** and **Flips found by the app** (the clear flips of the
-last download; they change with every download).
+last download; they change with every download). Craft materials show only
+on the characters chosen in the app (Crafting page, **Buy list for**; none
+chosen = every character); on the others the load message counts them.
 
 The card under the buttons shows **what the app knows** about the selected
 item: boxes with the cheapest listing (green when it is at or under your
@@ -313,7 +315,8 @@ PriceBrokerForever_AppData = {
     { market = "pve_horde", itemID = 2589, suffix = "", maxPrice = 900, units = 30,
       resell = 1200, name = "Linen Cloth", source = "flip" },   -- or "list"
     { market = "pve_horde", itemID = 2589, suffix = "", maxPrice = 105, units = 40,
-      name = "Linen Cloth", source = "craft", since = <unix time> },  -- craft list reagent
+      name = "Linen Cloth", source = "craft", since = <unix time>,
+      chars = { "Name-Realm" } },           -- craft list reagent (chars: only these, 1.12.0+)
   },
   craftVendor = {                           -- craft list reagents to buy from vendors
     { market = "pve_horde", itemID = 2320, units = 6, price = 10, name = "Coarse Thread" },

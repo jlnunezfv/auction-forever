@@ -596,6 +596,12 @@ CREATE TABLE IF NOT EXISTS craft_queue (
     added_at  INTEGER NOT NULL,
     PRIMARY KEY (region, market, recipe_id)
 ) WITHOUT ROWID;
+-- The characters whose Broker Buy tab gets the craft materials (none = all).
+CREATE TABLE IF NOT EXISTS craft_buyers (
+    region    TEXT NOT NULL,
+    character TEXT NOT NULL,      -- Name-Realm, as Price Broker Forever writes it
+    PRIMARY KEY (region, character)
+) WITHOUT ROWID;
 
 -- ---------------------------------------------------------------- views
 -- Prices and listings with readable times.

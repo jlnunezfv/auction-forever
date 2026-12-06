@@ -479,11 +479,25 @@ not a shirt or a tabard and not in TradeSkillMaster's list of exceptions; the av
 units come from its table for its class, quality and item level. Disenchanting counts as a
 use: on.
 
+**The order book of what you make.** The units of the crafted item listed now at or
+below the price used (c, column "Listed at or below") sell before yours. With the usual
+pace s units per hour:
+
+```
+sells in (days) = (c + units you make) / (24 s)
+```
+
+Best batch (section 16, point 10) gives your units only the sales left after them:
+on.
+
 **Only profitable** (a choice on the page): "Profit in gold" shows the recipes whose
 profit per craft is more than 0 and at least 0 (none); "Margin %" those whose
 margin is at least 10 %. Both use the profit after the cut and the
 deposit. The page also filters by material cost per craft (from / to) and by a minimum
 profit per craft typed there; empty means no limit.
+
+**Known and unknown recipes.** The page filters by profession and by "Known": known
+and unknown, known by any of your characters, by none of them, or by one character.
 
 **The craft list and the buy list.** The reagents of every recipe of the craft list
 are added up per market; what your characters hold (bags, bank, mail) is subtracted:
@@ -496,7 +510,10 @@ limit = price of the last unit needed in the book x (1 + slack)
 ```
 
 slack = 5 %. Broker Buy counts what you buy from the moment the craft
-list last changed and shows the units still to buy.
+list last changed and shows the units still to buy. Several recipes can be added at once
+(Ctrl / Shift + click), each with the number typed or its best batch. "Buy list for" picks
+the characters whose Broker Buy tab shows these reagents (none ticked = every character);
+the others see a line about them when the addon loads.
 
 ## 13. Auction duration and when to sell
 
@@ -941,7 +958,9 @@ to wait before it.
 cut (on). With on the best number of crafts (up to
 20) adds crafts while the next one pays: the extra value of its units
 (liquidation value of section 8: a few days of sales at the price, the units beyond at a
-share of the floor) against the extra reagents (the order book walked further).
+share of the floor) against the extra reagents (the order book walked further). With
+on the c units listed now at or below the price sell first, so n units
+of yours are worth L(c + n) - L(c), L the liquidation value.
 
 ## 17. Gold ledger (Gold page)
 

@@ -76,13 +76,42 @@ ns.RegisterEvent("GET_ITEM_INFO_RECEIVED", function(_, itemID)
     end)
 end)
 
--- The buy list for a market (default: the one in use).
+-- Whether an entry is for the character you play: craft materials can be
+-- sent to some characters only (e.chars = { "Name-Realm", ... }; none = all).
+function Buy.ForMe(e, key)
+    if type(e.chars) ~= "table" or #e.chars == 0 then
+        return true
+    end
+    key = key or (ns.Inventory and ns.Inventory.CharKey()) or "?"
+    local name = key:match("^([^-]+)") or key
+    for _, c in ipairs(e.chars) do
+        if c == key or c == name then
+            return true
+        end
+    end
+    return false
+end
+
+-- The craft materials of the market that the app sent to other characters.
+function Buy.ForOthers(market)
+    local app = ns.Data:App()
+    local n = 0
+    market = market or ns.Data:CurrentMarket()
+    for _, e in ipairs(app and app.shopping or {}) do
+        if e.market == market and not Buy.ForMe(e) then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+-- The buy list for a market (default: the one in use), for the character you play.
 function Buy.List(market)
     local app = ns.Data:App()
     local out = {}
     market = market or ns.Data:CurrentMarket()
     for _, e in ipairs(app and app.shopping or {}) do
-        if e.market == market then
+        if e.market == market and Buy.ForMe(e) then
             out[#out + 1] = e
         end
     end

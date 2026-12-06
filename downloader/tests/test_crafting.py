@@ -397,3 +397,38 @@ def test_buy_list_names_fall_back_to_wowhead_and_game(tmp_path):
     names = be.item_names(c)
     assert names[867] == "Gloom Reaper" and names[868] == "Ritual"
     assert names[2589] == "Linen Cloth"   # Blizzard's name wins when there is one
+
+
+def test_output_book_competition(tmp_path):
+    db = make_db(tmp_path)
+    p = crafting.load(db.conn, "eu", "pve_horde")
+    rows = {r["recipe_id"]: r for r in crafting.analyze(p)}
+    bolt = rows[2963]
+    # Bolt of Linen Cloth: 3 units listed at 400, price used 500
+    assert bolt["lowest_now"] == 400 and bolt["competing"] == 3
+    assert bolt["sell_days"] == pytest.approx((3 + 1) / (3.0 * 24))
+    with_book = crafting.batch_value(p, bolt, 10)
+    tuning.apply({"craft_output_book": False})
+    without = crafting.batch_value(p, bolt, 10)
+    assert with_book <= without
+    assert crafting.sell_days(None, 5, None) is None
+
+
+def test_craft_buyers(tmp_path):
+    db = make_db(tmp_path)
+    c = db.conn
+    c.execute("INSERT INTO my_inventory (region, character, item_id, suffix, location, count,"
+              " updated_at) VALUES ('eu', 'Alt-Firemaw', 2589, '', 'bags', 3, 1)")
+    c.commit()
+    assert crafting.my_characters(c, "eu") == ["Alt-Firemaw", "Tester-Firemaw"]
+    crafting.set_queue(c, "eu", "pve_horde", 2963, 4, now=1767225000)
+    entries, _vendor = crafting.shopping_entries(c, "eu")
+    assert entries and all(e["chars"] == [] for e in entries)
+    assert "chars =" not in be.to_lua(be.collect(c, "eu", now=1767225600))
+    crafting.set_buyers(c, "eu", ["Tester-Firemaw"])
+    assert crafting.buyers(c, "eu") == ["Tester-Firemaw"]
+    entries, _vendor = crafting.shopping_entries(c, "eu")
+    assert all(e["chars"] == ["Tester-Firemaw"] for e in entries)
+    assert 'chars = {"Tester-Firemaw"}' in be.to_lua(be.collect(c, "eu", now=1767225600))
+    crafting.set_buyers(c, "eu", [])
+    assert crafting.buyers(c, "eu") == []
