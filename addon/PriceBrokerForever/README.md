@@ -272,6 +272,10 @@ string so the file stays small. The app reads them at /reload or logout and
 keeps its own copy; the game's file drops rows older than the app's Settings
 > Gold limits (sent with the prices).
 
+The game already answers 0 gold during logout, so since 1.13.1 the logout row
+keeps the gold of the last change (1.11.0-1.13.0 saved 0 there; the app
+repairs those rows when it reads them).
+
 ## Where the data is
 
 There are two separate files, so neither side can overwrite the other:

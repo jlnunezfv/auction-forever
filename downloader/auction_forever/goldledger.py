@@ -283,14 +283,46 @@ def sessions(rows: list[dict], start: int, end: int) -> float:
     return total / 3600
 
 
+def repair(rows: list[dict]) -> list[dict]:
+    """Fixes the rows of one character (sorted by time) written by Price Broker
+    1.11.0-1.13.0, where GetMoney() already answered 0 at logout: a logout
+    row keeps the gold of the row before it, and an untracked change is the
+    gold at login minus that gold (dropped when nothing changed)."""
+    out = []
+    prev: int | None = None
+    for r in rows:
+        if r["source"] == "logout":
+            if prev is not None:
+                r["balance"] = prev
+        elif r["source"] == "untracked" and prev is not None:
+            r["amount"] = r["balance"] - prev
+            if r["amount"] == 0:
+                continue
+        prev = r["balance"]
+        out.append(r)
+    return out
+
+
 def characters(conn, region: str) -> list[dict]:
+    """Every character with its gold now: the gold after its last row that saw
+    it (the saved money of 1.11.0-1.13.0 was 0 after a logout)."""
     cur = conn.execute(
         "SELECT c.character, c.name, c.realm, c.faction, c.class, c.level, c.money,"
         " c.updated_at, (SELECT MIN(at) FROM gold_ledger g WHERE g.region = c.region AND"
-        " g.character = c.character) AS first_at FROM gold_characters c WHERE c.region = ?"
-        " ORDER BY c.money DESC, c.character", (region,))
+        " g.character = c.character) AS first_at, (SELECT g.balance FROM gold_ledger g"
+        " WHERE g.region = c.region AND g.character = c.character AND g.source <> 'logout'"
+        " ORDER BY g.at DESC, g.seq DESC LIMIT 1) AS last_balance"
+        " FROM gold_characters c WHERE c.region = ?", (region,))
     cols = [d[0] for d in cur.description]
-    return [dict(zip(cols, r)) for r in cur.fetchall()]
+    out = []
+    for r in cur.fetchall():
+        p = dict(zip(cols, r))
+        last = p.pop("last_balance")
+        if last is not None:
+            p["money"] = last
+        out.append(p)
+    out.sort(key=lambda p: (-(p["money"] or 0), p["character"]))
+    return out
 
 
 def load(conn, region: str, filters: Filters, item_names=None, ledger_limit: int = 5000
@@ -326,6 +358,7 @@ def load(conn, region: str, filters: Filters, item_names=None, ledger_limit: int
         row = dict(zip(cols, r))
         row["kind"] = classify(row, own_names)
         by_char.setdefault(row["character"], []).append(row)
+    by_char = {c: repair(rows) for c, rows in by_char.items()}
 
     size = bucket_size(start, end)
     rep.bucket = size

@@ -154,3 +154,36 @@ def test_check_imports_the_gold_ledger(tmp_path):
         assert db.conn.execute("SELECT COUNT(*) FROM gold_characters").fetchone()[0] == 2
     finally:
         db.close()
+
+
+def test_logout_with_zero_gold_is_repaired(tmp_path):
+    """Price Broker 1.11.0-1.13.0 saved 0 gold at logout (GetMoney() is 0 then):
+    gold now, the balances and untracked must not drop to 0."""
+    rows = [
+        _row(1, 0, "login", 0, 300000),
+        _row(2, 60, "ah_sale", 5000, 305000),
+        _row(3, 600, "logout", 0, 0),
+        _row(4, 7200, "untracked", 305000, 305000),   # 0 -> 305000 is no real change
+        _row(5, 7200, "login", 0, 305000),
+        _row(6, 7300, "loot_mob", 100, 305100),
+        _row(7, 7400, "logout", 0, 0),
+        _row(8, 9000, "untracked", 306100, 306100),   # 1000 really changed
+        _row(9, 9000, "login", 0, 306100),
+        _row(10, 9100, "logout", 0, 0),
+    ]
+    saved = f'''
+PriceBrokerForeverGold = {{ ["chars"] = {{ ["Solo-"] = {{ ["name"] = "Solo", ["money"] = 0,
+  ["chunks"] = {{ }}, ["rows"] = {_lua_list(rows)} }} }} }}
+'''.encode()
+    db = HistoryDB(tmp_path / "history.db")
+    _raw, gold = ownresults.read_broker_file(saved)
+    goldledger.import_gold(db.conn, gold, "eu")
+    rep = goldledger.load(db.conn, "eu", goldledger.Filters(T0 - 3600, T0 + 86400))
+    assert rep.characters[0]["money"] == 306100
+    s = rep.summary
+    assert s["balance_start"] == 300000
+    assert s["balance_end"] == 306100
+    assert s["untracked"] == 1000
+    assert s["change"] == 6100
+    assert [v for _t, v in rep.series[0][1]][-1] == 306100
+    assert all(v >= 300000 for _t, v in rep.series[0][1])

@@ -241,6 +241,34 @@ class LedgerBasics(LedgerTest):
         seqs = [int(r[0]) for r in rows(self.char())]
         self.assertEqual(seqs, list(range(1, len(seqs) + 1)))
 
+    def test_logout_keeps_the_gold_when_getmoney_answers_zero(self):
+        # Forever: GetMoney() already answers 0 at PLAYER_LOGOUT
+        self.money(-2000)
+        self.lua.execute('Mock.money = 0; Mock.FireEvent("PLAYER_LOGOUT")')
+        char = self.char()
+        self.assertEqual(char.money, 98000)
+        last = rows(char)[-1]
+        self.assertEqual((last[2], last[4]), ("logout", "98000"))
+        # next session with the same gold: nothing untracked
+        self.ns.Ledger.money = None
+        self.lua.execute('Mock.money = 98000; Mock.FireEvent("PLAYER_ENTERING_WORLD", true, false)')
+        self.assertEqual(self.sources()[-1], ("login", 0))
+        self.assertNotIn("untracked", [s for s, _ in self.sources()])
+
+    def test_login_after_a_logout_saved_with_zero_gold(self):
+        # files written by 1.11-1.13.0: logout row and money = 0
+        self.money(-2000)
+        self.lua.execute('Mock.money = 0; Mock.FireEvent("PLAYER_LOGOUT")')
+        char = self.char()
+        char.money = 0
+        last = char.chunks[len(char.chunks)]
+        char.chunks[len(char.chunks)] = last.rsplit("\n", 1)[0] + "\n" + ";".join(
+            last.rsplit("\n", 1)[1].split(";")[:4] + ["0"] + last.rsplit("\n", 1)[1].split(";")[5:])
+        self.ns.Ledger.money = None
+        self.lua.execute('Mock.money = 99000; Mock.FireEvent("PLAYER_ENTERING_WORLD", true, false)')
+        # only the real 10s changed while the addon was off
+        self.assertEqual(self.sources()[-2:], [("untracked", 1000), ("login", 0)])
+
     def test_old_rows_are_dropped(self):
         self.lua.execute('PriceBrokerForeverGold.settings.maxRows = 3')
         for _ in range(5):
