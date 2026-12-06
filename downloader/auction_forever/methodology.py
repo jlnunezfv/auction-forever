@@ -432,6 +432,23 @@ deposit. The page also filters by material cost per craft (from / to) and by a m
 profit per craft typed there; empty means no limit.</p>
 <p><b>Known and unknown recipes.</b> The page filters by profession and by "Known": known
 and unknown, known by any of your characters, by none of them, or by one character.</p>
+<p><b>How to learn an unknown recipe</b> (column "Learn from"): (1) at a trainer, when Price
+Broker Forever saw it there (it records every recipe a profession trainer offers when you
+talk to one, by name, with its cost and required skill); (2) with a recipe item: an item
+whose name is a prefix and the recipe ("Pattern: Brown Linen Vest"; Recipe = Alchemy or
+Cooking, Pattern = Tailoring or Leatherworking, Plans = Blacksmithing, Formula =
+Enchanting, Schematic = Engineering, Design = Jewelcrafting, Manual = First Aid, Technique
+= Inscription). A recipe item is <i>sold on the AH</i> when the downloads have seen it in
+auctions or it is not bound on pickup, and is priced at its cheapest auction now when one is
+listed; it is <i>soulbound</i> when it binds on pickup (drop, quest, reputation: it cannot be
+bought). The binding comes from the game (Price Broker Forever) or from Battle.net ("Download
+recipes from Battle.net" also reads every recipe item, with its binding); a recipe item whose
+binding is not known yet is shown as such. (3) Otherwise a trainer recipe when no item
+teaches it: {v("craft_trainer_if_no_item")}. Learn cost is the
+trainer's price or the cheapest recipe auction, and</p>
+{f("pays back after = learn cost / profit per craft   (crafts, rounded up)")}
+<p>The "Known" filter also offers the unknown recipes learnt at a trainer, with a recipe
+sold on the auction house, with a recipe listed there now, and with a soulbound recipe.</p>
 <p><b>The craft list and the buy list.</b> The reagents of every recipe of the craft list
 are added up per market; what your characters hold (bags, bank, mail) is subtracted:
 {v("craft_subtract_held")}. Reagents cheaper at a vendor go to a vendor list: the addon

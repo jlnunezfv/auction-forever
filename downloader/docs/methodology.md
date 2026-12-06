@@ -499,6 +499,28 @@ profit per craft typed there; empty means no limit.
 **Known and unknown recipes.** The page filters by profession and by "Known": known
 and unknown, known by any of your characters, by none of them, or by one character.
 
+**How to learn an unknown recipe** (column "Learn from"): (1) at a trainer, when Price
+Broker Forever saw it there (it records every recipe a profession trainer offers when you
+talk to one, by name, with its cost and required skill); (2) with a recipe item: an item
+whose name is a prefix and the recipe ("Pattern: Brown Linen Vest"; Recipe = Alchemy or
+Cooking, Pattern = Tailoring or Leatherworking, Plans = Blacksmithing, Formula =
+Enchanting, Schematic = Engineering, Design = Jewelcrafting, Manual = First Aid, Technique
+= Inscription). A recipe item is sold on the AH when the downloads have seen it in
+auctions or it is not bound on pickup, and is priced at its cheapest auction now when one is
+listed; it is soulbound when it binds on pickup (drop, quest, reputation: it cannot be
+bought). The binding comes from the game (Price Broker Forever) or from Battle.net ("Download
+recipes from Battle.net" also reads every recipe item, with its binding); a recipe item whose
+binding is not known yet is shown as such. (3) Otherwise a trainer recipe when no item
+teaches it: on. Learn cost is the
+trainer's price or the cheapest recipe auction, and
+
+```
+pays back after = learn cost / profit per craft   (crafts, rounded up)
+```
+
+The "Known" filter also offers the unknown recipes learnt at a trainer, with a recipe
+sold on the auction house, with a recipe listed there now, and with a soulbound recipe.
+
 **The craft list and the buy list.** The reagents of every recipe of the craft list
 are added up per market; what your characters hold (bags, bank, mail) is subtracted:
 on. Reagents cheaper at a vendor go to a vendor list: the addon

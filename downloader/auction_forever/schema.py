@@ -596,6 +596,17 @@ CREATE TABLE IF NOT EXISTS craft_queue (
     added_at  INTEGER NOT NULL,
     PRIMARY KEY (region, market, recipe_id)
 ) WITHOUT ROWID;
+-- Recipes Price Broker Forever saw at profession trainers (by name: the
+-- trainer does not give the recipe ID), with their cost and required skill.
+CREATE TABLE IF NOT EXISTS recipe_trainer (
+    profession TEXT NOT NULL,     -- '?' when the trainer did not say
+    name       TEXT NOT NULL,
+    cost       INTEGER,
+    skill      INTEGER,
+    npc        TEXT,
+    seen_at    INTEGER NOT NULL,
+    PRIMARY KEY (profession, name)
+) WITHOUT ROWID;
 -- The characters whose Broker Buy tab gets the craft materials (none = all).
 CREATE TABLE IF NOT EXISTS craft_buyers (
     region    TEXT NOT NULL,

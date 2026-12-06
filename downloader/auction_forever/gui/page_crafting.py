@@ -16,6 +16,9 @@ from .widgets import Col, DataTable, label
 
 ALL = "All professions"
 KNOWN_ANY, KNOWN_NONE = "\x00any", "\x00none"   # Known by filter choices (not character names)
+# unknown recipes by how they are learnt (crafting.learn)
+KNOWN_TRAINER, KNOWN_AH, KNOWN_AH_NOW, KNOWN_BOP = ("\x00trainer", "\x00ah", "\x00ahnow",
+                                                    "\x00bop")
 
 
 class CraftingPage(Page):
@@ -132,6 +135,16 @@ class CraftingPage(Page):
             Col("sell_days", "Sells in (days)", "rate", "Days until what one craft makes sells"
                 " at the usual pace, after the units listed now at or below the price"),
             Col("best_use", "Best use", width=100),
+            Col("learn_from", "Learn from", tip="How to learn it: a trainer (seen there by"
+                " Price Broker Forever, or likely when no item teaches it), a recipe item sold"
+                " on the auction house (listed now or not) or a soulbound recipe item (drop,"
+                " quest, reputation: cannot be bought)", width=200),
+            Col("learn_cost", "Learn cost", "money", "Trainer price, or the cheapest auction"
+                " of the recipe item now", 110),
+            Col("learn_listed", "Recipes listed", "num", "Recipe items for sale now",
+                hidden=True),
+            Col("payback", "Pays back after", "num", "Crafts needed to earn back the learn"
+                " cost (learn cost / profit per craft)"),
             Col("velocity", "Sales / hour", "rate", "Units of the item sold per hour in this"
                 " market"),
             Col("grade", "Confidence", tip="Of the item's sell price: A reliable, B"
@@ -319,7 +332,9 @@ class CraftingPage(Page):
                 f"{status['recipes']:,} recipes of {status['professions']} professions;"
                 f" {status['known']:,} learned by {status['characters']} character(s)."
                 f" Vendor prices: {status['vendor_game']:,} seen in the game,"
-                f" {status['vendor_tsm']:,} from TradeSkillMaster. {status['tsm']}"
+                f" {status['vendor_tsm']:,} from TradeSkillMaster."
+                f" Trainer recipes seen: {status['trainer']:,} (talk to profession trainers"
+                f" with the addon to record them). {status['tsm']}"
                 f"  ·  {self.shared.context_text()}")
         self._filter()
         self._show_plan(plan, plan_mats)
@@ -335,6 +350,14 @@ class CraftingPage(Page):
             rows = [r for r in rows if r["known"]]
         elif who == KNOWN_NONE:
             rows = [r for r in rows if not r["known"]]
+        elif who == KNOWN_TRAINER:
+            rows = [r for r in rows if not r["known"] and r.get("learn_kind") == "trainer"]
+        elif who == KNOWN_AH:
+            rows = [r for r in rows if not r["known"] and r.get("learn_kind") == "ah"]
+        elif who == KNOWN_AH_NOW:
+            rows = [r for r in rows if not r["known"] and r.get("learn_listed")]
+        elif who == KNOWN_BOP:
+            rows = [r for r in rows if not r["known"] and r.get("learn_kind") == "bop"]
         elif who:
             rows = [r for r in rows if who in r["known_chars"]]
         rule = self.profitable.currentData() or ""
@@ -367,6 +390,10 @@ class CraftingPage(Page):
         self.character.addItem("Known and unknown", "")
         self.character.addItem("Known (any of my characters)", KNOWN_ANY)
         self.character.addItem("Unknown (none of my characters)", KNOWN_NONE)
+        self.character.addItem("Unknown, learnt at a trainer", KNOWN_TRAINER)
+        self.character.addItem("Unknown, recipe sold on the AH", KNOWN_AH)
+        self.character.addItem("Unknown, recipe on the AH now", KNOWN_AH_NOW)
+        self.character.addItem("Unknown, soulbound recipe", KNOWN_BOP)
         for c in chars:
             name, _, realm = c.partition("-")
             self.character.addItem(f"{name} ({realm})" if realm else name, c)
@@ -455,6 +482,9 @@ class CraftingPage(Page):
             items.append(("Open item sheet", lambda r: self.shared.open_item(r["item_id"])))
             items.append(("Order book", lambda r: self.shared.open_item(r["item_id"], None,
                                                                         "book")))
+        if row.get("learn_item"):
+            items.append(("Recipe item: order book", lambda r: self.shared.open_item(
+                r["learn_item"], None, "book")))
         return items
 
     def _add_to_list(self) -> None:

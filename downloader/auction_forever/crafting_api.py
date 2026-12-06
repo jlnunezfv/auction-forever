@@ -35,6 +35,7 @@ class FetchResult:
     failed: int = 0
     problem: str = ""
     names: list = field(default_factory=list)
+    recipe_items: int = 0       # recipe items whose binding was read
 
     def text(self) -> str:
         if not self.supported:
@@ -48,6 +49,8 @@ class FetchResult:
         if self.skipped_game:
             out += f", {self.skipped_game:,} kept as seen in the game"
         out += ")."
+        if self.recipe_items:
+            out += f" Binding of {self.recipe_items:,} recipe items read."
         if self.failed:
             out += f" {self.failed} could not be read ({self.problem}); run it again later."
         return out
@@ -174,4 +177,97 @@ def fetch(client: BattleNetClient, conn: sqlite3.Connection, region: str,
             # names only for items the game has not described yet
             conn.executemany("INSERT OR IGNORE INTO game_items (item_id, name, seen_at)"
                              " VALUES (?,?,?)", [(i, nm, now) for i, nm in names.items()])
+    if not stop():
+        fetch_recipe_items(client, conn, region, res, say, stop)
     return res
+
+
+# Battle.net binding types -> the game's bind type (GetItemInfo): 1 = bind on
+# pickup (soulbound: cannot be sold at the auction house).
+BINDINGS = {"ON_ACQUIRE": 1, "ON_EQUIP": 2, "ON_USE": 3, "QUEST": 4, "TO_ACCOUNT": 7,
+            "TO_BNETACCOUNT": 8}
+RECIPE_CLASS = 9
+
+
+def parse_item(doc: dict) -> dict:
+    """Name, class, subclass and bind type (0 = not bound) of an item document."""
+    preview = doc.get("preview_item") if isinstance(doc.get("preview_item"), dict) else {}
+    binding = preview.get("binding") or doc.get("binding") or {}
+    kind = binding.get("type") if isinstance(binding, dict) else None
+    return {"id": doc.get("id"), "name": _name(doc.get("name")),
+            "klass": _id(doc.get("item_class")), "sub": _id(doc.get("item_subclass")),
+            "bind": BINDINGS.get(str(kind), 0) if kind else 0}
+
+
+def fetch_recipe_items(client: BattleNetClient, conn: sqlite3.Connection, region: str,
+                       res: FetchResult, say, stop) -> None:
+    """Every recipe item (item class 9) the item search offers, then the
+    binding of each recipe item the app knows by name and has never seen on
+    the auction house (crafting.recipe_items): soulbound or tradable."""
+    from . import crafting
+    from .history import addon_tx
+
+    ns = f"static-forever-{region}"
+    now = int(time.time())
+    found: dict[int, dict] = {}
+    page = 1
+    while not stop() and page <= 20:
+        try:
+            doc, _ = client.get(f"/data/wow/search/item?item_class.id={RECIPE_CLASS}"
+                                f"&orderby=id&_pageSize=1000&_page={page}", namespace=ns,
+                                optional=True)
+        except ApiError:
+            break   # no search for Forever: the names the app knows are used
+        results = (doc or {}).get("results") or []
+        for r in results:
+            d = parse_item(r.get("data") or {})
+            if isinstance(d["id"], int) and d["name"]:
+                found[d["id"]] = d
+        if page >= int((doc or {}).get("pageCount") or 1):
+            break
+        page += 1
+    if found:
+        with addon_tx(conn):  # addon.db only
+            conn.executemany(
+                "INSERT INTO game_items (item_id, name, item_class, item_subclass, seen_at)"
+                " VALUES (?,?,?,?,?) ON CONFLICT (item_id) DO UPDATE SET"
+                " name = COALESCE(game_items.name, excluded.name),"
+                " item_class = COALESCE(game_items.item_class, excluded.item_class),"
+                " item_subclass = COALESCE(game_items.item_subclass, excluded.item_subclass)",
+                [(i, d["name"], d["klass"], d["sub"], now) for i, d in found.items()])
+    on_ah = set()
+    try:
+        on_ah = {i for (i,) in conn.execute("SELECT item_id FROM items WHERE name != ''")}
+    except sqlite3.OperationalError:
+        pass
+    bound = {i: b for i, b in conn.execute("SELECT item_id, bind_type FROM game_items")}
+    todo = sorted({i for ids in crafting.recipe_items(conn).values() for i in ids
+                   if i not in on_ah and bound.get(i) is None})
+    rows = []
+    for n, item in enumerate(todo, 1):
+        if stop():
+            break
+        if n % 25 == 0 or n == len(todo):
+            say(f"reading the recipe items ({n:,} of {len(todo):,})", n, len(todo))
+        try:
+            doc, _ = client.get(f"/data/wow/item/{item}", namespace=ns, optional=True)
+        except BudgetError as exc:
+            res.failed += len(todo) - n + 1
+            res.problem = str(exc)
+            break
+        except ApiError as exc:
+            res.failed += 1
+            res.problem = str(exc)
+            continue
+        d = parse_item(doc or {})
+        rows.append((item, d["name"], d["klass"], d["sub"], d["bind"], now))
+    if rows:
+        with addon_tx(conn):  # addon.db only
+            conn.executemany(
+                "INSERT INTO game_items (item_id, name, item_class, item_subclass, bind_type,"
+                " seen_at) VALUES (?,?,?,?,?,?) ON CONFLICT (item_id) DO UPDATE SET"
+                " name = COALESCE(game_items.name, excluded.name),"
+                " item_class = COALESCE(game_items.item_class, excluded.item_class),"
+                " item_subclass = COALESCE(game_items.item_subclass, excluded.item_subclass),"
+                " bind_type = excluded.bind_type", rows)
+    res.recipe_items = len(rows)

@@ -839,6 +839,12 @@ PARAMS: tuple[Param, ...] = (
           help="The units of the crafted item listed now (order book) at or below its price"
                " sell first: Best batch values your units with the sales left after them.",
           targets=((CR, "OUTPUT_BOOK", 1),)),
+    Param("craft_trainer_if_no_item", "craft", "Unknown recipes with no recipe item count as"
+          " trainer recipes", True, "bool",
+          help="A recipe Price Broker Forever has not seen at a trainer yet counts as taught"
+               " by trainers when no item the app knows teaches it (\"Pattern: ...\","
+               " \"Recipe: ...\"...). Visit the trainers with the addon to record theirs.",
+          targets=((CR, "TRAINER_IF_NO_ITEM", 1),)),
     Param("perf_keep", "work", "Job runs kept in the performance history", 2000, "int", 100,
           100000, "Download status shows how long each background job took and how long it"
           " waited for the database, from this many latest runs.", ((PL, "PERF_KEEP", 1),)),
