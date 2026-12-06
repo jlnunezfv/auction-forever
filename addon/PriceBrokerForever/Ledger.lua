@@ -365,6 +365,32 @@ function Ledger.OnMoney()
     Ledger.Write(source, delta, now, nil, nil, source == "trade" and Ledger.tradeWith or nil)
 end
 
+-- The gold after the last row that saw it (logout rows of 1.11-1.13 saved 0:
+-- GetMoney() already answers 0 at PLAYER_LOGOUT on Forever). nil: no row.
+function Ledger.LastBalance(char)
+    local function scan(lines)
+        for i = #lines, 1, -1 do
+            local source, balance = (lines[i] or ""):match("^[^;]*;[^;]*;([^;]*);[^;]*;([^;]*)")
+            if source and source ~= "logout" and tonumber(balance) then
+                return tonumber(balance)
+            end
+        end
+    end
+    local found = scan(char.rows or {})
+    local chunks = char.chunks or {}
+    for c = #chunks, 1, -1 do
+        if found then
+            break
+        end
+        local lines = {}
+        for line in (chunks[c] .. "\n"):gmatch("([^\n]*)\n") do
+            lines[#lines + 1] = line
+        end
+        found = scan(lines)
+    end
+    return found
+end
+
 -- Login: the gold now against the gold at the last logout.
 function Ledger.OnEnterWorld(isLogin)
     if not GetMoney then
@@ -381,8 +407,12 @@ function Ledger.OnEnterWorld(isLogin)
         char.level = ns.Readable(UnitLevel("player")) or char.level
     end
     local first = Ledger.money == nil
-    if char.money and char.money ~= now then
-        Ledger.Write("untracked", now - char.money, now)
+    local known = Ledger.money
+    if known == nil then
+        known = Ledger.LastBalance(char) or char.money
+    end
+    if known and known ~= now then
+        Ledger.Write("untracked", now - known, now)
     end
     Ledger.money = now
     char.money, char.updatedAt = now, time()
@@ -395,12 +425,12 @@ function Ledger.OnLogout()
     if Ledger.money == nil then
         return
     end
+    -- GetMoney() answers 0 at PLAYER_LOGOUT on Forever: keep the gold of the
+    -- last change (PLAYER_MONEY keeps Ledger.money exact).
     local char = Ledger.Char()
-    if GetMoney then
-        char.money = GetMoney()
-    end
+    char.money = Ledger.money
     char.updatedAt = time()
-    Ledger.Write("logout", 0, char.money or 0)
+    Ledger.Write("logout", 0, Ledger.money)
     Ledger.Pack(char)
 end
 

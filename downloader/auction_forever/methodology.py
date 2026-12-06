@@ -836,8 +836,12 @@ exactly:</p>
 <p>so the sale price, the cut and the deposit returned are three sources (the deposit paid
 when posting is <b>Auction deposits</b>; deposits lost on unsold auctions = deposits paid -
 deposits returned). A mail sent is split into the gold sent and the postage. At login the gold
-is compared with the gold saved at the last logout; a difference (gold changed while the
-addon was off) is <b>Untracked</b>. The game's file keeps rows {v("gold_keep_days")} and at
+is compared with the gold after the last change recorded before logout; a difference (gold
+changed while the addon was off) is <b>Untracked</b>. The game already answers 0 gold at
+logout, so the logout row keeps the gold of the last change (Price Broker 1.13.1); for the
+rows of older versions the app does the same, and recomputes Untracked as the gold at login
+minus that gold. A character's <b>gold now</b> is the gold after its last row (not the
+logout row). The game's file keeps rows {v("gold_keep_days")} and at
 most {v("gold_max_rows")} per character (the app keeps every row it read).</p>
 <p><b>Counting.</b> Earned = sum of the positive amounts, spent = sum of the negative ones,
 net = earned - spent, over the period, characters and sources chosen. Login, logout and

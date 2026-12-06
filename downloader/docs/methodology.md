@@ -1006,8 +1006,12 @@ money in the mail = sale price - auction house cut + deposit returned
 so the sale price, the cut and the deposit returned are three sources (the deposit paid
 when posting is **Auction deposits**; deposits lost on unsold auctions = deposits paid -
 deposits returned). A mail sent is split into the gold sent and the postage. At login the gold
-is compared with the gold saved at the last logout; a difference (gold changed while the
-addon was off) is **Untracked**. The game's file keeps rows 400 days and at
+is compared with the gold after the last change recorded before logout; a difference (gold
+changed while the addon was off) is **Untracked**. The game already answers 0 gold at
+logout, so the logout row keeps the gold of the last change (Price Broker 1.13.1); for the
+rows of older versions the app does the same, and recomputes Untracked as the gold at login
+minus that gold. A character's **gold now** is the gold after its last row (not the
+logout row). The game's file keeps rows 400 days and at
 most 60000 per character (the app keeps every row it read).
 
 **Counting.** Earned = sum of the positive amounts, spent = sum of the negative ones,
