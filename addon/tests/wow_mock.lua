@@ -36,6 +36,9 @@ local function NewFrame(frameType, name)
         function fs:GetText() return self.text end
         return setmetatable(fs, { __index = function() return noop end })
     end
+    function frame:CreateTexture()
+        return setmetatable({}, { __index = function() return noop end })
+    end
     function frame:SetText(t) self.text = t end
     function frame:SetEnabled(e) self.enabled = e end
     Mock.frames[#Mock.frames + 1] = frame
