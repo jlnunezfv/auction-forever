@@ -356,6 +356,14 @@ class SettingsPage(Page):
         row.addWidget(self.install_button)
         row.addStretch(1)
         form.addRow(row)
+        free = QCheckBox("Let the addon free what the app already imported")
+        free.setToolTip("After reading the addon's file, the app writes the small addon"
+                        " AuctionForeverScanner_Imported listing the scans and mail results it"
+                        " stored. At the next /reload or login the scanner drops their"
+                        " auctions and details from its saved file, so the file stays small"
+                        " and the import is faster. Nothing the app has not stored is freed.")
+        self.fields["scanner_free_imported"] = free
+        form.addRow("", free)
         ingame = label("The scans the addon saves in the game (when you log out or type"
                        " /reload) are read every 5 minutes from the SavedVariables folder"
                        " (or, when it is empty, from every account of this installation)."
@@ -899,6 +907,7 @@ class SettingsPage(Page):
         f["wow_addons_path"].setText(cfg.wow_addons_path)
         f["wow_savedvariables_path"].setText(cfg.wow_savedvariables_path)
         f["broker_enabled"].setChecked(bool(cfg.broker_enabled))
+        f["scanner_free_imported"].setChecked(bool(getattr(cfg, "scanner_free_imported", True)))
         f["only_my_house"].setChecked(bool(getattr(cfg, "only_my_house", True)))
         f["broker_data_path"].setText(cfg.broker_data_path)
         self._show_installed()
@@ -973,6 +982,7 @@ class SettingsPage(Page):
             wow_addons_path=f["wow_addons_path"].text().strip(),
             wow_savedvariables_path=f["wow_savedvariables_path"].text().strip(),
             broker_enabled=f["broker_enabled"].isChecked(),
+            scanner_free_imported=f["scanner_free_imported"].isChecked(),
             broker_data_path=f["broker_data_path"].text().strip(),
             wowhead_seconds=int(wowhead_seconds) if wowhead_seconds.is_integer()
             else wowhead_seconds,

@@ -172,6 +172,32 @@ Each auction row has 12 fields separated by `;`:
 Only the 3 newest complete scans keep their rows; older ones keep the summary
 (up to 100 scans). Both limits are in `settings`.
 
+### Freeing what the app imported (1.6.0+)
+
+The app never edits this file, and addons cannot read other files while the
+game runs. So after reading the file the app writes a tiny addon,
+`Interface\AddOns\AuctionForeverScanner_Imported` (a `.toc` and
+`Imported.lua`), with the global `AuctionForeverScanner_Imported`:
+
+```lua
+AuctionForeverScanner_Imported = {
+  formatVersion = 1,
+  writtenAt = 1767225600,
+  prune = true,                               -- false: switched off in the app's Settings
+  scans = { "1767225600-Horde", ... },        -- scans the app stored with every auction
+  mails = { ["Character"] = { "mailKey", ... } }, -- mail results the app stored
+}
+```
+
+The scanner loads it first (`## OptionalDeps`) and, when it loads (login or
+`/reload`), frees what is listed: an imported scan loses its `auctionChunks`
+and gets `rowsImported = true` (the summary stays); an imported mail result
+keeps only `mailKey`, `signature`, `receivedAt`, `character`, `realm`,
+`region` and `imported = true`, so the same mail is recognised on the next
+mailbox visit and never recorded twice under a new key. 31 days after it
+arrived (auction mails last 30) that small record is removed. Nothing the app
+has not stored is freed. The chat says what was freed on every load.
+
 ## Mailbox results (real sales)
 
 When the mailbox is open, the addon records every auction house mail once in
