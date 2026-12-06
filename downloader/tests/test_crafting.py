@@ -432,3 +432,82 @@ def test_craft_buyers(tmp_path):
     assert 'chars = {"Tester-Firemaw"}' in be.to_lua(be.collect(c, "eu", now=1767225600))
     crafting.set_buyers(c, "eu", [])
     assert crafting.buyers(c, "eu") == []
+
+
+def test_how_to_learn_unknown_recipes(tmp_path):
+    db = make_db(tmp_path)
+    c = db.conn
+    crafting.import_game(c, {"trainerRecipes": {"Tailoring": {
+        "Bolt of Linen Cloth": {"cost": 50, "skill": 1, "at": 1767225600, "npc": "Trainer"}}}},
+        now=1767225600)
+    # recipe items seen at the auction house (Blizzard names): one listed now
+    c.executemany("INSERT INTO items (item_id, name, quality, fetched_at) VALUES (?, ?, 'COMMON', 1)",
+                  [(5000, "Pattern: Brown Linen Vest"), (5001, "Pattern: Brown Linen Vest"),
+                   (5002, "Plans: Brown Linen Vest")])   # Plans = Blacksmithing: no match
+    c.execute("INSERT INTO auctions (region, house_id, auction_id, item_id, unit_price,"
+              " start_quantity, quantity, first_seen, last_seen) VALUES ('eu', 1, 99, 5000,"
+              " 700, 2, 2, 1, 1)")
+    c.commit()
+    assert crafting.recipe_items(c)[("tailoring", "brown linen vest")] == [5000, 5001]
+    p = crafting.load(c, "eu", "pve_horde")
+    rows = {r["recipe_id"]: r for r in crafting.analyze(p)}
+    bolt, vest, enchant = rows[2963], rows[2385], rows[7418]
+    assert bolt["learn_kind"] == "trainer" and bolt["learn_cost"] == 50
+    assert bolt["learn_from"] == "Trainer (skill 1)"
+    assert bolt["payback"] is None                    # known: nothing to learn
+    assert vest["learn_kind"] == "ah" and vest["learn_from"] == "Recipe on the AH now"
+    assert (vest["learn_item"], vest["learn_cost"], vest["learn_listed"]) == (5000, 700, 2)
+    assert vest["payback"] == -(-700 // vest["profit"])
+    assert enchant["learn_kind"] == "trainer" and enchant["learn_from"].startswith(
+        "Trainer (likely")
+    tuning.apply({"craft_trainer_if_no_item": False})
+    p = crafting.load(c, "eu", "pve_horde")
+    enchant = next(r for r in crafting.analyze(p) if r["recipe_id"] == 7418)
+    assert enchant["learn_kind"] == "unknown" and enchant["learn_from"] == "Unknown source"
+    tuning.apply({})
+    # a soulbound formula (bind on pickup, known from the game or Battle.net)
+    c.execute("INSERT INTO game_items (item_id, name, bind_type, seen_at) VALUES"
+              " (6000, 'Formula: Enchant Bracer', 1, 1)")
+    # the vest pattern not listed now: still sold on the AH
+    c.execute("UPDATE auctions SET ended_at = 2 WHERE auction_id = 99")
+    c.commit()
+    p = crafting.load(c, "eu", "pve_horde")
+    rows = {r["recipe_id"]: r for r in crafting.analyze(p)}
+    assert rows[7418]["learn_kind"] == "bop" and rows[7418]["learn_item"] == 6000
+    assert rows[2385]["learn_kind"] == "ah" and rows[2385]["learn_cost"] is None
+    assert rows[2385]["learn_listed"] == 0
+    c.execute("UPDATE game_items SET bind_type = NULL WHERE item_id = 6000")
+    c.commit()
+    p = crafting.load(c, "eu", "pve_horde")
+    enchant = next(r for r in crafting.analyze(p) if r["recipe_id"] == 7418)
+    assert enchant["learn_kind"] == "unknown" and "binding not known" in enchant["learn_from"]
+    assert crafting.status(c)["trainer"] == 1
+
+
+def test_recipe_item_binding_from_battle_net(tmp_path):
+    from auction_forever import crafting_api
+
+    db = make_db(tmp_path)
+    c = db.conn
+    c.execute("INSERT INTO wowhead_names (item_id, name, imported_at) VALUES"
+              " (6000, 'Formula: Enchant Bracer', 1)")
+    c.execute("INSERT INTO items (item_id, name, quality, fetched_at) VALUES"
+              " (5000, 'Pattern: Brown Linen Vest', 'COMMON', 1)")   # seen on the AH
+    c.commit()
+    docs = dict(API_DOCS)
+    docs["/data/wow/search/item?item_class.id=9&orderby=id&_pageSize=1000&_page=1"] = {
+        "pageCount": 1, "results": [{"data": {"id": 6100, "name": {"en_US": "Recipe: Thing"},
+                                              "item_class": {"id": 9},
+                                              "item_subclass": {"id": 5}}}]}
+    docs["/data/wow/item/6000"] = {"id": 6000, "name": "Formula: Enchant Bracer",
+                                   "item_class": {"id": 9}, "item_subclass": {"id": 8},
+                                   "preview_item": {"binding": {"type": "ON_ACQUIRE"}}}
+    docs["/data/wow/item/6100"] = {"id": 6100, "name": "Recipe: Thing"}
+    res = crafting_api.fetch(FakeClient(docs), c, "eu")
+    assert res.recipe_items == 2
+    assert c.execute("SELECT bind_type, item_class FROM game_items WHERE item_id = 6000"
+                     ).fetchone() == (1, 9)
+    assert c.execute("SELECT name, bind_type FROM game_items WHERE item_id = 6100"
+                     ).fetchone() == ("Recipe: Thing", 0)
+    assert "Binding of 2 recipe items read" in res.text()
+    assert crafting_api.parse_item({"id": 1})["bind"] == 0

@@ -80,7 +80,7 @@ class CraftingTest(BrokerTestCase):
         text = (Path(__file__).resolve().parents[1] / "PriceBrokerForever"
                 / "PriceBrokerForever.toc").read_text()
         self.assertIn("Crafting.lua", text)
-        self.assertIn("## Version: 1.12.0", text)
+        self.assertIn("## Version: 1.13.0", text)
 
     def test_load_message_reports_crafting(self):
         printed = list(self.mock.printed.values())
@@ -165,6 +165,47 @@ class CraftingTest(BrokerTestCase):
         self.assertEqual(prices[2678].price, 8)  # 40 for a stack of 5
         self.assertIsNone(prices[3000])  # limited supply
         self.assertIsNone(prices[3001])  # paid with something else
+
+    def test_trainer_recipes(self):
+        self.lua.execute("""
+            Enum.TrainerType = { General = 0, Tradeskills = 2 }
+            Mock.trainerType = 2
+            C_Trainer = { GetTrainerType = function() return Mock.trainerType end }
+            Mock.filters = { available = true, unavailable = false, used = false }
+            Mock.services = {
+              { name = "Journeyman Tailoring", type = "available", cost = 500, prof = true },
+              { name = "Brown Linen Vest", type = "available", cost = 200, skill = 10 },
+              { name = "Red Linen Robe", type = "unavailable", cost = 400, skill = 40 },
+              { name = "Bolt of Linen Cloth", type = "used", cost = 50, skill = 1 },
+            }
+            local function shown()
+              local out = {}
+              for _, s in ipairs(Mock.services) do
+                if Mock.filters[s.type] then out[#out + 1] = s end
+              end
+              return out
+            end
+            function GetTrainerServiceTypeFilter(f) return Mock.filters[f] end
+            function SetTrainerServiceTypeFilter(f, on) Mock.filters[f] = on and true or false end
+            function GetNumTrainerServices() return #shown() end
+            function GetTrainerServiceInfo(i) local s = shown()[i]; return s.name, s.type end
+            function GetTrainerServiceCost(i) local s = shown()[i]; return s.cost, s.prof or false end
+            function GetTrainerServiceSkillLine(i) return "Tailoring" end
+            function GetTrainerServiceSkillReq(i) return "Tailoring", shown()[i].skill, true end
+            Mock.FireEvent("TRAINER_SHOW"); Mock.RunTimers()
+        """)
+        taught = self.db().trainerRecipes["Tailoring"]
+        self.assertEqual(taught["Red Linen Robe"].cost, 400)
+        self.assertEqual(taught["Red Linen Robe"].skill, 40)
+        self.assertEqual(taught["Bolt of Linen Cloth"].cost, 50)
+        self.assertIsNone(taught["Journeyman Tailoring"])   # learning the profession itself
+        # the filters are put back as they were
+        self.assertFalse(self.lua.eval("Mock.filters.unavailable"))
+        self.assertTrue(self.lua.eval("Mock.filters.available"))
+        self.assertIn("Trainer: 3 recipes of Tailoring recorded", list(self.mock.printed.values())[-1])
+        self.lua.execute('Mock.trainerType = 0; PriceBrokerForeverDB.trainerRecipes = {};'
+                         ' Mock.FireEvent("TRAINER_SHOW"); Mock.RunTimers()')
+        self.assertIsNone(self.db().trainerRecipes["Tailoring"])   # not a profession trainer
 
     def test_vendor_reminder_for_craft_list(self):
         self.lua.execute('PriceBrokerForever_AppData.craftVendor = { { itemID = 2320,'

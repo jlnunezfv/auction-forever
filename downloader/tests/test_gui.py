@@ -734,7 +734,7 @@ def test_crafting_page(window, tmp_path):
     model = page.table.model
     assert model.data(model.index(0, col)) == "\u25cf"
     assert "Tester (Realm)" in model.data(model.index(0, col), Qt.ToolTipRole)
-    assert [page.character.itemData(i) for i in range(page.character.count())][3:] \
+    assert [page.character.itemData(i) for i in range(page.character.count())][7:] \
         == ["Tester-Realm"]
     assert not hasattr(page, "api_button")   # the download is in Settings now
     assert hasattr(window.pages["settings"], "recipes_button")

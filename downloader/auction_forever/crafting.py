@@ -60,6 +60,14 @@ HELD_AT_SELL_VALUE = True  # reagents you hold cost what they would sell for (af
 BATCH = True             # find the best number of crafts (each next craft sells for less)
 BATCH_MAX = 20           # most crafts tried
 OUTPUT_BOOK = True       # value crafted items behind the units listed now at or below your price
+TRAINER_IF_NO_ITEM = True  # an unknown recipe with no recipe item counts as taught by trainers
+
+# Recipe items name what they teach after a prefix: "Pattern: Brown Linen Vest".
+RECIPE_PREFIXES = {
+    "recipe": ("Alchemy", "Cooking"), "pattern": ("Tailoring", "Leatherworking"),
+    "plans": ("Blacksmithing",), "formula": ("Enchanting",), "schematic": ("Engineering",),
+    "design": ("Jewelcrafting",), "manual": ("First Aid",), "technique": ("Inscription",),
+}
 
 QUALITY_NUMBERS = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4,
                    "LEGENDARY": 5, "ARTIFACT": 6, "HEIRLOOM": 7}
@@ -126,7 +134,16 @@ def import_game(conn: sqlite3.Connection, db: dict, now: float | None = None) ->
                           _num(v.get("classID")), _num(v.get("subclassID")),
                           _num(v.get("sellPrice")), _num(v.get("bind")), v.get("equipLoc"),
                           int(_num(v.get("at")) or now)))
-    if not (rrows or vendor or items):
+    trainer = []
+    for prof, by_name in (db.get("trainerRecipes") or {}).items() if isinstance(
+            db.get("trainerRecipes"), dict) else []:
+        if not isinstance(by_name, dict):
+            continue
+        for name, v in by_name.items():
+            if isinstance(name, str) and isinstance(v, dict):
+                trainer.append((str(prof), name, _num(v.get("cost")), _num(v.get("skill")),
+                                v.get("npc"), int(_num(v.get("at")) or now)))
+    if not (rrows or vendor or items or trainer):
         return 0
     from .history import addon_tx
     with addon_tx(conn):  # addon.db only
@@ -144,6 +161,7 @@ def import_game(conn: sqlite3.Connection, db: dict, now: float | None = None) ->
         conn.executemany("INSERT OR REPLACE INTO recipe_known VALUES (?,?,?,?,?,?)", known)
         conn.executemany("INSERT OR REPLACE INTO vendor_prices VALUES (?, 'game', ?, ?)", vendor)
         conn.executemany("INSERT OR REPLACE INTO game_items VALUES (?,?,?,?,?,?,?,?,?,?)", items)
+        conn.executemany("INSERT OR REPLACE INTO recipe_trainer VALUES (?,?,?,?,?,?)", trainer)
     return len(rrows)
 
 
@@ -343,6 +361,9 @@ class Prices:
     known: dict = field(default_factory=dict)      # recipe_id -> [character]
     skills: dict = field(default_factory=dict)     # (character, profession) -> (skill, max)
     held: dict = field(default_factory=dict)       # item -> units your characters hold
+    trainer: dict = field(default_factory=dict)    # (profession, name) -> {cost, skill, npc}
+    recipe_items: dict = field(default_factory=dict)  # (profession, name) -> [item_id]
+    on_ah: set = field(default_factory=set)        # recipe items seen in auctions (tradable)
 
     def net(self, item: int) -> float | None:
         s = self.stats.get(item)
@@ -370,20 +391,146 @@ def load(conn: sqlite3.Connection, region: str, market: str) -> Prices:
         known.setdefault(rid, []).append(char)
         skills[(char, prof)] = (skill, top)
     rules = disenchant_rules(conn)
+    trainer = trainer_recipes(conn)
+    teaching = recipe_items(conn)
+    teach_ids = {i for ids in teaching.values() for i in ids}
     outputs = {r["item_id"] for r in recipes if r["item_id"]}
     mats = {i for rows in reagents.values() for i, _ in rows}
     de_mats = {r[0] for r in rules}
     houses = house_ids(conn, region, market)
     return Prices(region=region, market=market,
                   cut=sellmodel.cut_of(markets.faction_of(market)),
-                  books=books(conn, region, houses, mats | outputs),
+                  books=books(conn, region, houses, mats | outputs | teach_ids),
                   vendor=vendor_prices(conn, mats),
                   stats=sell_stats(conn, region, market, outputs | de_mats | mats),
-                  details=item_details(conn, outputs | mats | de_mats),
+                  details=item_details(conn, outputs | mats | de_mats | teach_ids),
                   rules=rules, blocked=not_disenchantable(conn),
                   deposits=_deposits(conn, region),
                   recipes=recipes, reagents=reagents, known=known,
-                  skills=skills, held=held(conn, region) if HELD_AT_SELL_VALUE else {})
+                  skills=skills, held=held(conn, region) if HELD_AT_SELL_VALUE else {},
+                  trainer=trainer, recipe_items=teaching, on_ah=seen_on_ah(conn, teach_ids))
+
+
+def _key(profession, name) -> tuple[str, str]:
+    return (str(profession or "").strip().lower(), str(name or "").strip().lower())
+
+
+def trainer_recipes(conn: sqlite3.Connection) -> dict:
+    """{(profession, recipe name): {cost, skill, npc}} of the recipes Price
+    Broker Forever saw at profession trainers (lowercase keys; profession ""
+    when the trainer did not say)."""
+    out: dict = {}
+    try:
+        rows = conn.execute("SELECT profession, name, cost, skill, npc FROM recipe_trainer")
+        for prof, name, cost, skill, npc in rows:
+            key = _key(prof if prof != "?" else "", name)
+            old = out.get(key)
+            if old is None or (cost is not None and (old["cost"] is None or cost < old["cost"])):
+                out[key] = {"cost": cost, "skill": skill, "npc": npc}
+    except sqlite3.OperationalError:
+        pass
+    return out
+
+
+def recipe_items(conn: sqlite3.Connection) -> dict:
+    """{(profession, recipe name): [item_id]}: the items that teach a recipe,
+    found by their name ("Pattern: Brown Linen Vest" teaches Brown Linen
+    Vest of Tailoring or Leatherworking) among every item name the app knows
+    (Blizzard's, Wowhead's and the game's)."""
+    out: dict = {}
+    for table in ("items", "wowhead_names", "game_items"):
+        try:
+            rows = conn.execute(f"SELECT item_id, name FROM {table} WHERE name LIKE '%: %'")
+            rows = rows.fetchall()
+        except sqlite3.OperationalError:
+            continue
+        for item, name in rows:
+            prefix, _, taught = str(name or "").partition(": ")
+            profs = RECIPE_PREFIXES.get(prefix.strip().lower())
+            if not profs or not taught:
+                continue
+            for prof in profs:
+                ids = out.setdefault(_key(prof, taught), [])
+                if item not in ids:
+                    ids.append(item)
+    return out
+
+
+def seen_on_ah(conn: sqlite3.Connection, item_ids) -> set[int]:
+    """The items of `item_ids` the downloads have seen in auctions (named in
+    the items table, which only holds items seen at the auction house)."""
+    ids = sorted({int(i) for i in item_ids if i})
+    out: set[int] = set()
+    for start in range(0, len(ids), 400):
+        chunk = ids[start:start + 400]
+        try:
+            out.update(i for (i,) in conn.execute(
+                f"SELECT item_id FROM items WHERE item_id IN ({','.join('?' * len(chunk))})",
+                chunk))
+        except sqlite3.OperationalError:
+            break
+    return out
+
+
+LEARN_KINDS = {"trainer": "Trainer", "ah": "Recipe sold on the AH",
+               "bop": "Soulbound recipe", "unknown": "Unknown"}
+
+
+def learn(p: Prices, recipe: dict) -> dict:
+    """How to learn a recipe (learn_kind):
+    "trainer" - Price Broker Forever saw it at a trainer (with its cost), or
+                TRAINER_IF_NO_ITEM and no item teaches it;
+    "ah"      - a recipe item that can be sold at the auction house (seen in
+                auctions or not bound on pickup), priced at its cheapest
+                auction now when one is listed;
+    "bop"     - only soulbound (bind on pickup) recipe items teach it;
+    "unknown" - a recipe item whose binding is not known yet.
+    {learn_kind, learn_from, learn_cost, learn_item, learn_listed, trainer}"""
+    key = _key(recipe.get("profession"), recipe.get("name"))
+    out = {"learn_kind": "unknown", "learn_from": "", "learn_cost": None, "learn_item": None,
+           "learn_listed": 0, "trainer": False}
+    seen = p.trainer.get(key) or p.trainer.get(("", key[1]))
+    items = p.recipe_items.get(key) or []
+    if seen:
+        cost = seen.get("cost")
+        out.update(learn_kind="trainer", trainer=True, learn_cost=cost,
+                   learn_from="Trainer" + (f" (skill {seen['skill']})" if seen.get("skill")
+                                           else ""))
+        return out
+    if items:
+        tradable, soulbound = [], []
+        for item in items:
+            bind = (p.details.get(item) or {}).get("bind")
+            if item in p.on_ah or p.books.get(item) or (bind is not None and bind != 1):
+                tradable.append(item)
+            elif bind == 1:
+                soulbound.append(item)
+        if tradable:
+            best = None
+            for item in tradable:
+                book = p.books.get(item) or []
+                units = sum(q for _price, q in book)
+                if book and (best is None or book[0][0] < best[1]):
+                    best = (item, book[0][0], units)
+            if best:
+                out.update(learn_kind="ah", learn_from="Recipe on the AH now",
+                           learn_item=best[0], learn_cost=best[1], learn_listed=best[2])
+            else:
+                out.update(learn_kind="ah", learn_from="Recipe sold on the AH (none listed now)",
+                           learn_item=tradable[0])
+        elif soulbound:
+            out.update(learn_kind="bop", learn_from="Soulbound recipe (drop, quest or"
+                       " reputation)", learn_item=soulbound[0])
+        else:
+            out.update(learn_from="Recipe item (binding not known: Settings, Download recipes"
+                       " from Battle.net)", learn_item=items[0])
+        return out
+    if TRAINER_IF_NO_ITEM:
+        out.update(learn_kind="trainer", trainer=True,
+                   learn_from="Trainer (likely: no recipe item known)")
+    else:
+        out["learn_from"] = "Unknown source"
+    return out
 
 
 def _deposits(conn: sqlite3.Connection, region: str) -> dict:
@@ -558,6 +705,7 @@ def analyze(p: Prices, crafts: int = 1) -> list[dict]:
             known_chars=list(p.known.get(r["recipe_id"], [])),
             known=bool(p.known.get(r["recipe_id"])),
             known_tip=known_tip(p, r))
+        row.update(learn(p, r))
         if row["best"] is not None and mats and not missing:
             row["profit"] = row["best"] - cost
             row["margin"] = row["profit"] / cost if cost else None
@@ -565,6 +713,9 @@ def analyze(p: Prices, crafts: int = 1) -> list[dict]:
             row["profit"] = row["margin"] = None
         row["batch_crafts"], row["batch_profit"] = (batch(p, r) if BATCH and row["profit"]
                                                     and row["profit"] > 0 else (None, None))
+        row["payback"] = (math.ceil(row["learn_cost"] / row["profit"])
+                          if not row["known"] and row["learn_cost"] and row["profit"]
+                          and row["profit"] > 0 else None)
         row["batch_days"] = (sell_days(row["competing"], row["made"] * row["batch_crafts"],
                                        row["velocity"]) if row["batch_crafts"] else None)
         rows.append(row)
@@ -816,4 +967,5 @@ def status(conn: sqlite3.Connection) -> dict:
             "characters": one("SELECT COUNT(DISTINCT character) FROM recipe_known"),
             "vendor_game": one("SELECT COUNT(*) FROM vendor_prices WHERE source = 'game'"),
             "vendor_tsm": one("SELECT COUNT(*) FROM vendor_prices WHERE source = 'tsm'"),
-            "rules": one("SELECT COUNT(*) FROM disenchant_rules")}
+            "rules": one("SELECT COUNT(*) FROM disenchant_rules"),
+            "trainer": one("SELECT COUNT(*) FROM recipe_trainer")}

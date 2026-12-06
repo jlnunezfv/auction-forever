@@ -423,6 +423,14 @@ of what you make counts too: **Lowest listed** is its cheapest auction now,
 before yours) and **Sells in (days)** how long one craft takes to sell after
 them at the usual pace; **Best batch** gives your units only the sales left
 after those listings.
+**Learn from** says how an unknown recipe is learnt: at a trainer (seen
+there by Price Broker Forever 1.13.0+ when you talk to a profession trainer,
+with its cost and skill; *likely* when no item teaches it), with a recipe
+sold on the auction house (with its cheapest auction now when listed) or
+with a soulbound recipe (drop, quest, reputation). **Learn cost** and
+**Pays back after** (crafts) go with it, and the **Known** filter picks each
+kind. "Download recipes from Battle.net" (Settings) also reads the binding
+of the recipe items.
 
 Pick a recipe and set **Crafts**: the reagents below are priced by walking
 the order book unit by unit for that many crafts (the **Last unit** column is

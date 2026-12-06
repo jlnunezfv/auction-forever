@@ -21,6 +21,10 @@
 --       details of the recipe items and reagents (GetItemInfo): vendor sell
 --       price, item level and class (disenchanting), bind type (bind on
 --       pickup items cannot be sold at the auction house).
+--   trainerRecipes[profession][recipe name] = { cost, skill, at, npc }
+--       the recipes a profession trainer offers (every one, learned or not),
+--       recorded when you talk to the trainer: the app shows which unknown
+--       recipes a trainer teaches and for how much.
 --
 -- Read from the app's data (PriceBrokerForever_Data, Send to addon on the
 -- app's Crafting page): craftList (what to make: printed when you open the
@@ -56,6 +60,7 @@ function Crafting.InitDB(db)
     db.known = db.known or {}
     db.vendorPrices = db.vendorPrices or {}
     db.items = db.items or {}
+    db.trainerRecipes = db.trainerRecipes or {}
 end
 
 local function GetItemInfoAny(itemID)
@@ -340,6 +345,93 @@ local function QueueMerchant()
     end)
 end
 
+-- Trainers ------------------------------------------------------------------------
+
+local trainerQueued, trainerBusy = false, false
+local TRAINER_FILTERS = { "available", "unavailable", "used" }
+
+local function IsProfessionTrainer()
+    if C_Trainer and C_Trainer.GetTrainerType and Enum and Enum.TrainerType
+        and Enum.TrainerType.Tradeskills ~= nil then
+        return C_Trainer.GetTrainerType() == Enum.TrainerType.Tradeskills
+    end
+    return IsTradeskillTrainer and IsTradeskillTrainer() or false
+end
+
+-- Reads every recipe the open profession trainer offers (all filters on
+-- while reading, then put back). Returns the number of recipes recorded.
+function Crafting:ScanTrainer()
+    if trainerBusy or not (ns.db and GetNumTrainerServices and GetTrainerServiceInfo)
+        or not IsProfessionTrainer() then
+        return 0
+    end
+    trainerBusy = true
+    local saved = {}
+    if GetTrainerServiceTypeFilter and SetTrainerServiceTypeFilter then
+        for _, f in ipairs(TRAINER_FILTERS) do
+            saved[f] = GetTrainerServiceTypeFilter(f)
+            if not saved[f] then
+                SetTrainerServiceTypeFilter(f, true)
+            end
+        end
+    end
+    local npc = UnitName and UnitName("npc") or nil
+    local n, profs = 0, {}
+    for i = 1, GetNumTrainerServices() or 0 do
+        local name, serviceType = GetTrainerServiceInfo(i)
+        local cost, isProfession = 0, false
+        if GetTrainerServiceCost then
+            cost, isProfession = GetTrainerServiceCost(i)
+        end
+        if name and serviceType ~= "header" and not isProfession then
+            local profession = GetTrainerServiceSkillLine and GetTrainerServiceSkillLine(i)
+            local skill
+            if GetTrainerServiceSkillReq then
+                local reqProfession, rank = GetTrainerServiceSkillReq(i)
+                profession = (profession and profession ~= "") and profession or reqProfession
+                skill = rank
+            end
+            if not profession or profession == "" then
+                profession = "?"
+            end
+            ns.db.trainerRecipes[profession] = ns.db.trainerRecipes[profession] or {}
+            ns.db.trainerRecipes[profession][name] = { cost = cost or 0, skill = skill,
+                                                       at = time(), npc = npc }
+            profs[profession] = true
+            n = n + 1
+        end
+    end
+    if SetTrainerServiceTypeFilter then
+        for _, f in ipairs(TRAINER_FILTERS) do
+            if saved[f] == false then
+                SetTrainerServiceTypeFilter(f, false)
+            end
+        end
+    end
+    trainerBusy = false
+    if n > 0 then
+        local names = {}
+        for p in pairs(profs) do
+            names[#names + 1] = p
+        end
+        table.sort(names)
+        ns.Print(string.format("Trainer: %d recipes of %s recorded for the app (what they cost and the skill they need).",
+            n, table.concat(names, ", ")))
+    end
+    return n
+end
+
+local function QueueTrainer()
+    if trainerQueued or trainerBusy then
+        return
+    end
+    trainerQueued = true
+    C_Timer.After(0.5, function()
+        trainerQueued = false
+        Crafting:ScanTrainer()
+    end)
+end
+
 -- Craft list ----------------------------------------------------------------------
 
 -- The app's craft list (what to make), merged by recipe: { { recipeID, name,
@@ -407,11 +499,17 @@ function Crafting.Report()
     for _ in pairs(db.vendorPrices or {}) do
         prices = prices + 1
     end
-    if recipes == 0 then
-        return string.format("Crafting: no recipe recorded yet (open a profession window to record its recipes for the app); %d vendor prices.", prices)
+    local taught = 0
+    for _, byName in pairs(db.trainerRecipes or {}) do
+        for _ in pairs(byName) do
+            taught = taught + 1
+        end
     end
-    return string.format("Crafting: %d recipes recorded (%s), %d vendor prices.", recipes,
-        table.concat(names, ", "), prices)
+    if recipes == 0 then
+        return string.format("Crafting: no recipe recorded yet (open a profession window to record its recipes for the app); %d vendor prices, %d trainer recipes.", prices, taught)
+    end
+    return string.format("Crafting: %d recipes recorded (%s), %d vendor prices, %d trainer recipes.", recipes,
+        table.concat(names, ", "), prices, taught)
 end
 
 -- Events -------------------------------------------------------------------------------
@@ -428,6 +526,7 @@ ns.RegisterEvent("TRADE_SKILL_CLOSE", function()
     remindedFor = nil
 end)
 
+ns.RegisterEvent("TRAINER_SHOW", QueueTrainer)
 ns.RegisterEvent("MERCHANT_SHOW", QueueMerchant)
 ns.RegisterEvent("MERCHANT_UPDATE", QueueMerchant)
 
