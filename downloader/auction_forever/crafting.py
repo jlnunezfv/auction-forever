@@ -24,7 +24,9 @@ For each recipe (section "Crafting" of Formulas & methodology):
                 (same price and cut);
   best        = the highest of the three (AH only when the item can be sold
                 there: not bind on pickup);
-  profit      = best - cost, margin = profit / cost.
+  profit      = best - cost, margin = profit / cost;
+  competing   = units of the item listed now at or below the AH price (they
+                sell first), sell_days = (competing + units) / sales a day.
 
 Every number is per craft in the table; materials() walks the book for any
 number of crafts, and the craft list (craft_queue) turns into the buy list
@@ -57,6 +59,7 @@ COUNT_DISENCHANT = True  # include the disenchanting value in "best use"
 HELD_AT_SELL_VALUE = True  # reagents you hold cost what they would sell for (after the cut)
 BATCH = True             # find the best number of crafts (each next craft sells for less)
 BATCH_MAX = 20           # most crafts tried
+OUTPUT_BOOK = True       # value crafted items behind the units listed now at or below your price
 
 QUALITY_NUMBERS = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4,
                    "LEGENDARY": 5, "ARTIFACT": 6, "HEIRLOOM": 7}
@@ -373,7 +376,7 @@ def load(conn: sqlite3.Connection, region: str, market: str) -> Prices:
     houses = house_ids(conn, region, market)
     return Prices(region=region, market=market,
                   cut=sellmodel.cut_of(markets.faction_of(market)),
-                  books=books(conn, region, houses, mats),
+                  books=books(conn, region, houses, mats | outputs),
                   vendor=vendor_prices(conn, mats),
                   stats=sell_stats(conn, region, market, outputs | de_mats | mats),
                   details=item_details(conn, outputs | mats | de_mats),
@@ -455,10 +458,17 @@ def value(p: Prices, recipe: dict) -> dict:
            "ah": None, "ah_fees": None, "deposit": None, "vendor": None, "disenchant": None, "bop": info.get("bind") ==
            BIND_ON_PICKUP, "velocity": stats.get("vel"), "grade": stats.get("grade"),
            "listed": stats.get("listed"), "quality": info.get("quality"),
-           "item_level": info.get("level")}
+           "item_level": info.get("level"), "lowest_now": None, "competing": None,
+           "sell_days": None}
     if not item:
         out["best"], out["best_use"] = None, "no item"
         return out
+    book = p.books.get(item) or []
+    if book:
+        out["lowest_now"] = book[0][0]
+    if stats.get("price"):
+        out["competing"] = competing(p, item, stats["price"])
+        out["sell_days"] = sell_days(out["competing"], made, stats.get("vel"))
     if stats.get("price") and not out["bop"]:
         from . import sellmodel
 
@@ -486,6 +496,20 @@ def value(p: Prices, recipe: dict) -> dict:
     else:
         out["best_use"], out["best"] = "no price", None
     return out
+
+
+def competing(p: Prices, item: int, price: float) -> int:
+    """Units of the item listed now (the order book of the market) at or
+    below `price`: they sell before yours."""
+    return sum(q for unit, q in p.books.get(item) or [] if unit <= price)
+
+
+def sell_days(ahead: int | None, units: float, per_hour: float | None) -> float | None:
+    """Days until `units` new units sell at the usual pace, behind `ahead`
+    units listed at or below the same price."""
+    if not per_hour or per_hour <= 0:
+        return None
+    return ((ahead or 0) + units) / (per_hour * 24)
 
 
 def known_tip(p: Prices, r: dict) -> str:
@@ -541,6 +565,8 @@ def analyze(p: Prices, crafts: int = 1) -> list[dict]:
             row["profit"] = row["margin"] = None
         row["batch_crafts"], row["batch_profit"] = (batch(p, r) if BATCH and row["profit"]
                                                     and row["profit"] > 0 else (None, None))
+        row["batch_days"] = (sell_days(row["competing"], row["made"] * row["batch_crafts"],
+                                       row["velocity"]) if row["batch_crafts"] else None)
         rows.append(row)
     rows.sort(key=lambda x: (x["profit"] is None, -(x["profit"] or 0)))
     return rows
@@ -559,8 +585,18 @@ def batch_value(p: Prices, recipe: dict, units: float) -> float | None:
     if not stats.get("price") or info.get("bind") == BIND_ON_PICKUP:
         return float(vendor) if vendor else None
     daily = (stats.get("vel") or 0) * 24
-    ah = sellmodel.liquidation_value(units, stats["price"], stats.get("floor") or stats["price"],
-                                     daily or None, p.cut)
+    floor = stats.get("floor") or stats["price"]
+
+    def lv(n):
+        return sellmodel.liquidation_value(n, stats["price"], floor, daily or None, p.cut)
+
+    if OUTPUT_BOOK and daily:
+        # the units listed now at or below the price sell first: yours take
+        # the demand that is left after them
+        ahead = competing(p, item, stats["price"])
+        ah = lv(ahead + units) - lv(ahead)
+    else:
+        ah = lv(units)
     return max(ah, float(vendor))
 
 
@@ -630,6 +666,38 @@ def set_queue(conn: sqlite3.Connection, region: str, market: str, recipe_id: int
                          (region, market, recipe_id, int(crafts), int(now or time.time())))
 
 
+def buyers(conn: sqlite3.Connection, region: str) -> list[str]:
+    """The characters whose Broker Buy tab gets the craft materials ([] = every
+    character)."""
+    try:
+        return [c for (c,) in conn.execute("SELECT character FROM craft_buyers WHERE region = ?"
+                                           " ORDER BY character", (region,))]
+    except sqlite3.OperationalError:
+        return []
+
+
+def set_buyers(conn: sqlite3.Connection, region: str, chars) -> None:
+    from .history import addon_tx
+    with addon_tx(conn):  # addon.db only
+        conn.execute("DELETE FROM craft_buyers WHERE region = ?", (region,))
+        conn.executemany("INSERT OR IGNORE INTO craft_buyers VALUES (?, ?)",
+                         [(region, str(c)) for c in chars])
+
+
+def my_characters(conn: sqlite3.Connection, region: str) -> list[str]:
+    """Every character Price Broker Forever has seen ("Name-Realm"): the ones
+    with recipes, an inventory or gold."""
+    out: set[str] = set()
+    for sql, args in (("SELECT DISTINCT character FROM recipe_known", ()),
+                      ("SELECT DISTINCT character FROM my_inventory WHERE region = ?", (region,)),
+                      ("SELECT DISTINCT character FROM my_gold WHERE region = ?", (region,))):
+        try:
+            out.update(c for (c,) in conn.execute(sql, args) if c and "-" in c)
+        except sqlite3.OperationalError:
+            pass
+    return sorted(out, key=str.lower)
+
+
 def held(conn: sqlite3.Connection, region: str) -> dict[int, int]:
     """Units of each item your characters hold (bags, bank, mail)."""
     try:
@@ -677,6 +745,7 @@ def shopping_entries(conn: sqlite3.Connection, region: str) -> tuple[list[dict],
     most to pay, `since` = when the list last changed, so the addon counts
     what you bought since); vendor reagents go to the vendor list."""
     entries, vendor = [], []
+    chars = buyers(conn, region)
     try:
         mkts = [m for (m,) in conn.execute("SELECT DISTINCT market FROM craft_queue WHERE"
                                            " region = ?", (region,))]
@@ -695,7 +764,7 @@ def shopping_entries(conn: sqlite3.Connection, region: str) -> tuple[list[dict],
                 entries.append({"market": market, "itemID": m["item_id"], "suffix": "",
                                 "name": m["name"], "maxPrice": m["max_price"],
                                 "units": m["to_buy"], "resell": None, "source": "craft",
-                                "since": int(since)})
+                                "since": int(since), "chars": list(chars)})
     return entries, vendor
 
 

@@ -575,7 +575,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.11.0")
+        self.assertEqual(meta["Version"], "1.12.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
@@ -868,6 +868,31 @@ class BuyAndInventoryTest(BrokerTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+CRAFT_FOR = """
+PriceBrokerForever_AppData.shopping = {
+  { market = "pve_horde", itemID = 2589, suffix = "", maxPrice = 900, units = 30,
+    name = "Linen Cloth", source = "craft", since = 1, chars = {"Tester-Testrealm"} },
+  { market = "pve_horde", itemID = 2592, suffix = "", maxPrice = 2000, units = 4,
+    name = "Wool Cloth", source = "craft", since = 1, chars = {"Other-Testrealm"} },
+  { market = "pve_horde", itemID = 2320, suffix = "", maxPrice = 50, units = 2,
+    name = "Coarse Thread", source = "craft", since = 1 },
+}
+"""
+
+
+class CraftBuyersTest(BrokerTestCase):
+    """Craft materials go to the Broker Buy tab of the chosen characters only."""
+    app_data = APP_DATA + CRAFT_FOR
+
+    def test_only_my_entries(self):
+        items = [e.itemID for e in self.ns.Buy.List("pve_horde").values()]
+        self.assertEqual(sorted(items), [2320, 2589])
+        self.assertEqual(self.ns.Buy.ForOthers("pve_horde"), 1)
+        printed = "\n".join(self.mock.printed.values())
+        self.assertIn("Buy list: 2 here (3 in every market)", printed)
+        self.assertIn("Craft materials: 1 entry is for your other characters", printed)
 
 
 class ReviewTest(BrokerTestCase):

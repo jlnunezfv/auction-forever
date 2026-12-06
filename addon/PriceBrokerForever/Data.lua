@@ -131,6 +131,11 @@ function Data:LoadReport()
     end
     lines[#lines + 1] = string.format("Buy list: %d here (%d in every market). Purchases logged: %d (%s). Inventory saved for %d character(s), %d items.",
         toBuy, allToBuy, bought, ns.MoneyText(spent), chars, held)
+    local others = ns.Buy and ns.Buy.ForOthers and ns.Buy.ForOthers(self:CurrentMarket()) or 0
+    if others > 0 then
+        lines[#lines + 1] = string.format("Craft materials: %d %s for your other characters (app, Crafting page, \"Buy list for\").",
+            others, others == 1 and "entry is" or "entries are")
+    end
     if time() - (app.generatedAt or 0) > 86400 then
         lines[#lines + 1] = "|cffff8040The prices are more than a day old: run the app, then /reload.|r"
     end

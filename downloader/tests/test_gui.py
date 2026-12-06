@@ -766,6 +766,41 @@ def test_crafting_page(window, tmp_path):
     settle(window)
     assert [r["crafts"] for r in page.plan.rows()] == [3]
     assert page.plan_mats.rows()[0]["total"] == 6
+    # several recipes at once, then change one number on the craft list
+    page.profession.setCurrentIndex(0)
+    page.character.setCurrentIndex(0)
+    page.table.view.selectAll()
+    assert len(page.table.selected()) == 2
+    page.crafts.setValue(2)
+    page._add_to_list()
+    settle(window)
+    assert sorted(r["crafts"] for r in page.plan.rows()) == [2, 2]
+    page.plan.view.selectRow(0)
+    page.plan_crafts.setValue(5)
+    page._set_plan_crafts()
+    settle(window)
+    assert sorted(r["crafts"] for r in page.plan.rows()) == [2, 5]
+    # the buy list goes to the characters ticked
+    assert page.buyers_button.text() == "Every character"
+    tester = next(a for a in page.buyers_menu.actions() if a.data() == "Tester-Realm")
+    tester.setChecked(True)
+    settle(window)
+    assert page.buyers_button.text() == "Tester"
+    conn = window.shared.data.connect() if hasattr(window.shared.data, "connect") else None
+    from auction_forever import dbfiles
+    conn = conn or dbfiles.connect_ro(window.shared.data.db_path)
+    try:
+        assert crafting.buyers(conn, window.shared.data.region) == ["Tester-Realm"]
+    finally:
+        conn.close()
+    page.refresh()
+    settle(window)
+    tester = next(a for a in page.buyers_menu.actions() if a.data() == "Tester-Realm")
+    assert tester.isChecked()
+    everyone = page.buyers_menu.actions()[0]
+    everyone.trigger()
+    settle(window)
+    assert page.buyers_button.text() == "Every character"
 
 
 def test_every_page_has_a_data_status_light(window):

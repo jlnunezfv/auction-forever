@@ -834,6 +834,11 @@ PARAMS: tuple[Param, ...] = (
           targets=((CR, "BATCH", 1),)),
     Param("craft_batch_max", "craft", "Best batch: most crafts tried", 20, "int", 1, 500,
           "Upper limit of the batch search.", ((CR, "BATCH_MAX", 1),)),
+    Param("craft_output_book", "craft", "Crafted items sell after the listings at or below"
+          " their price", True, "bool",
+          help="The units of the crafted item listed now (order book) at or below its price"
+               " sell first: Best batch values your units with the sales left after them.",
+          targets=((CR, "OUTPUT_BOOK", 1),)),
     Param("perf_keep", "work", "Job runs kept in the performance history", 2000, "int", 100,
           100000, "Download status shows how long each background job took and how long it"
           " waited for the database, from this many latest runs.", ((PL, "PERF_KEEP", 1),)),

@@ -419,11 +419,19 @@ disenchanted when it is armor, a weapon or a profession item of quality uncommon
 not a shirt or a tabard and not in TradeSkillMaster's list of exceptions; the average
 units come from its table for its class, quality and item level. Disenchanting counts as a
 use: {v("craft_count_disenchant")}.</p>
+<p><b>The order book of what you make.</b> The units of the crafted item listed now at or
+below the price used (c, column "Listed at or below") sell before yours. With the usual
+pace s units per hour:</p>
+{f("sells in (days) = (c + units you make) / (24 s)")}
+<p>Best batch (section 16, point 10) gives your units only the sales left after them:
+{v("craft_output_book")}.</p>
 <p><b>Only profitable</b> (a choice on the page): "Profit in gold" shows the recipes whose
 profit per craft is more than 0 and at least {v("craft_min_profit")}; "Margin %" those whose
 margin is at least {v("craft_min_margin")}. Both use the profit after the cut and the
 deposit. The page also filters by material cost per craft (from / to) and by a minimum
 profit per craft typed there; empty means no limit.</p>
+<p><b>Known and unknown recipes.</b> The page filters by profession and by "Known": known
+and unknown, known by any of your characters, by none of them, or by one character.</p>
 <p><b>The craft list and the buy list.</b> The reagents of every recipe of the craft list
 are added up per market; what your characters hold (bags, bank, mail) is subtracted:
 {v("craft_subtract_held")}. Reagents cheaper at a vendor go to a vendor list: the addon
@@ -431,7 +439,10 @@ names them when you talk to a vendor that sells them. The others go to the Broke
 with the units to buy and a price limit:</p>
 {f("limit = price of the last unit needed in the book x (1 + slack)")}
 <p>slack = {v("craft_buy_slack")}. Broker Buy counts what you buy from the moment the craft
-list last changed and shows the units still to buy.</p>
+list last changed and shows the units still to buy. Several recipes can be added at once
+(Ctrl / Shift + click), each with the number typed or its best batch. "Buy list for" picks
+the characters whose Broker Buy tab shows these reagents (none ticked = every character);
+the others see a line about them when the addon loads.</p>
 """),
         ("selltiming", "13. Auction duration and when to sell", f"""
 <p>Next to its 2 / 8 / 24 h prices every item gets three answers (selltiming.py). They are
@@ -787,7 +798,9 @@ to wait before it.</p>
 cut ({v("craft_held_value")}). With {v("craft_batch")} the best number of crafts (up to
 {v("craft_batch_max")}) adds crafts while the next one pays: the extra value of its units
 (liquidation value of section 8: a few days of sales at the price, the units beyond at a
-share of the floor) against the extra reagents (the order book walked further).</p>
+share of the floor) against the extra reagents (the order book walked further). With
+{v("craft_output_book")} the c units listed now at or below the price sell first, so n units
+of yours are worth L(c + n) - L(c), L the liquidation value.</p>
 """),
         ("gold", "17. Gold ledger (Gold page)", f"""
 <p><b>Recording.</b> Price Broker Forever (1.11.0+) writes a row each time a character's

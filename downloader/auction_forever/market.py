@@ -738,5 +738,12 @@ class WatchlistStore:
     def clear_crafts(self, region: str, market: str) -> None:
         self._write("DELETE FROM craft_queue WHERE region = ? AND market = ?", (region, market))
 
+    def set_craft_buyers(self, region: str, chars) -> None:
+        """The characters whose Broker Buy tab gets the craft materials (none = all)."""
+        self._write("DELETE FROM craft_buyers WHERE region = ?", (region,))
+        for c in chars:
+            self._write("INSERT OR IGNORE INTO craft_buyers (region, character) VALUES (?, ?)",
+                        (region, str(c)))
+
     def remove_buy(self, buy_id: int) -> None:
         self._write("DELETE FROM my_buys WHERE id = ?", (buy_id,))

@@ -492,6 +492,19 @@ class DataTable(QWidget):
             return None
         return self.model.rows[index.row()] if index.row() < len(self.model.rows) else None
 
+    def set_multi(self, on: bool = True) -> None:
+        """Let the user pick several rows (Ctrl / Shift + click)."""
+        self.view.setSelectionMode(QAbstractItemView.ExtendedSelection if on
+                                   else QAbstractItemView.SingleSelection)
+
+    def selected(self) -> list[dict]:
+        """The selected rows, in the order shown (the current one when none)."""
+        rows = sorted({i.row() for i in self.view.selectionModel().selectedRows()})
+        out = [self.model.rows[i] for i in rows if i < len(self.model.rows)]
+        if not out and self.current() is not None:
+            out = [self.current()]
+        return out
+
     def select(self, match) -> bool:
         for i, row in enumerate(self.model.rows):
             if match(row):

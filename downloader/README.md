@@ -411,23 +411,31 @@ vendor when it sells the reagent for less), the **Profit** of the best use
 and the **Margin**. The **Known** column shows a green dot when one
 of your characters knows the recipe and a red one when none does; point at
 the dot to see who knows it and their skill. Filter by **Profession**,
-**Known by** (any of your characters, none of them, or one character) and **Only profitable**: *Profit in gold* (profit
+**Known** (known and unknown, known by any of your characters, by none of them, or by one character) and **Only profitable**: *Profit in gold* (profit
 per craft at least the minimum of Settings, Crafting) or *Margin %* (profit /
 material cost at least the minimum %); both count the auction house cut and
 the deposit. Below them, **Material cost from / to** and **Profit at least**
 take amounts like `12g 50s` (empty = no limit): material cost per craft and
 profit per craft after the cut and the deposit. Double-click opens the
-item sheet. Green rows make a profit; grey rows miss a price.
+item sheet. Green rows make a profit; grey rows miss a price. The order book
+of what you make counts too: **Lowest listed** is its cheapest auction now,
+**Listed at or below** the units listed at or below the price used (they sell
+before yours) and **Sells in (days)** how long one craft takes to sell after
+them at the usual pace; **Best batch** gives your units only the sales left
+after those listings.
 
 Pick a recipe and set **Crafts**: the reagents below are priced by walking
 the order book unit by unit for that many crafts (the **Last unit** column is
 the dearest unit you would buy; **Missing in the book** the units nobody
-sells now). **Add to craft list** puts it on the **Craft list** tab, which
+sells now). Select one or several recipes (Ctrl / Shift + click), choose
+*this many each* or *best batch each* and click **Add to craft list**: they
+go on the **Craft list** tab (change a number there with **Crafts** + **Set**), which
 adds up the reagents of every recipe of the list, subtracts what your
 characters hold and splits them into vendor reagents and auction house
 reagents. The auction house ones go to the **Broker Buy** tab of Price
 Broker Forever, with the units to buy and a price limit (last unit + the
-slack in Settings, Crafting). **Send to addon** (at the top of the page and
+slack in Settings, Crafting). **Buy list for** picks the characters whose
+Broker Buy tab shows them (none ticked = every character). **Send to addon** (at the top of the page and
 on the Craft list tab) writes the whole craft list for the addon at once (it
 is also written after every download), then `/reload` in the game: Broker
 Buy shows the auction house reagents to buy, the chat names the vendor
