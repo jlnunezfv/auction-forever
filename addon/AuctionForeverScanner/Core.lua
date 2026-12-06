@@ -22,9 +22,18 @@ ns.ROW_FORMAT = "itemID;itemString;count;minBid;minIncrement;buyout;bidAmount;ti
 ns.HOUSES = { "Alliance", "Horde", "Blackwater" }
 
 local DEFAULTS = {
-    -- Minimum seconds between two full scan requests. The server only answers
-    -- one full scan about every 15 minutes, so asking sooner returns nothing.
+    -- The server sends a full scan at most once every 15 minutes per ACCOUNT:
+    -- every character and every addon (Auctionator, TSM...) shares it.
+    -- The addon counts this time from the last full scan data it saw arrive.
     cooldownSeconds = 15 * 60,
+    -- While waiting for the server, ask again this often (a throttled request
+    -- is simply ignored by the server, it does not reset the 15 minutes).
+    retrySeconds = 60,
+    -- Give up when the server has sent nothing for this long.
+    maxWaitSeconds = 16 * 60,
+    -- A full scan another addon received less than this long ago (auction
+    -- house still open) is saved directly, without asking the server again.
+    reuseSeconds = 5 * 60,
     -- Scans that keep every auction row. Older scans keep only their summary
     -- (times, count, house) so the file stays small. The app imports each
     -- scan once it is on disk, so a few are enough.
@@ -145,8 +154,11 @@ function ns.DetectHouse()
     return ns.Readable(UnitFactionGroup("player")) or "unknown", "player"
 end
 
+-- Seconds until the server sends this account another full scan, counted
+-- from the last full scan data the addon saw arrive (its own or another
+-- addon's). Failed requests do not count: the server ignores them.
 function ns.CooldownLeft()
-    local wait = ns.db.lastRequestAt + ns.db.settings.cooldownSeconds - time()
+    local wait = (ns.db.lastReplicateAt or 0) + ns.db.settings.cooldownSeconds - time()
     if wait < 0 then
         return 0
     end
@@ -175,6 +187,9 @@ eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("AUCTION_HOUSE_SHOW")
 eventFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
 eventFrame:RegisterEvent("PLAYER_LOGOUT")
+-- Always listened to: it also tells when another addon (Auctionator, TSM...)
+-- got a full scan, which uses the account's full scan for 15 minutes.
+eventFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then
@@ -192,6 +207,9 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         ns.UpdateCheck()
     elseif event == "AUCTION_HOUSE_SHOW" then
         ns.ahOpen = true
+        if ns.Scanner then
+            ns.Scanner:OnAuctionHouseShow()
+        end
         ns.currentHouse, ns.currentHouseSource = ns.DetectHouse()
         -- Wait one frame so the auction house window exists and we can dock to it.
         C_Timer.After(0, function()
@@ -219,7 +237,7 @@ SLASH_AUCTIONFOREVERSCANNER1 = "/afs"
 SlashCmdList.AUCTIONFOREVERSCANNER = function(message)
     local command, argument = strsplit(" ", (message or ""):lower(), 2)
     if command == "scan" then
-        ns.Scanner:Start(argument == "force")
+        ns.Scanner:Start(argument == "force", "the /afs scan command")
     elseif ns.UI then
         ns.UI:Toggle()
     end

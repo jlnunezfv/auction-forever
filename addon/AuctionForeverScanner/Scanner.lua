@@ -2,8 +2,12 @@
 --
 -- How a scan works:
 -- 1. C_AuctionHouse.ReplicateItems() asks the server for every auction at
---    once. The server answers at most about once every 15 minutes, so the
---    addon keeps its own cooldown (settings.cooldownSeconds).
+--    once. The server sends a full scan at most once every 15 minutes per
+--    account, shared by all characters and by other addons (Auctionator,
+--    TSM...). A throttled request is ignored, so the addon asks again every
+--    settings.retrySeconds until settings.maxWaitSeconds.
+--    If another addon received a full scan a few minutes ago (auction house
+--    still open), that data is saved directly without a new request.
 -- 2. REPLICATE_ITEM_LIST_UPDATE fires when the data arrives. The addon waits
 --    until the number of auctions stops changing.
 -- 3. The rows are read in small batches, a few milliseconds per frame, so
@@ -18,8 +22,6 @@ local _, ns = ...
 local Scanner = {}
 ns.Scanner = Scanner
 
--- Seconds to wait for the server to answer the full scan request.
-local REQUEST_TIMEOUT = 120
 -- The auction count must stay the same this long before reading starts.
 local SETTLE_SECONDS = 1.5
 -- Milliseconds of work per frame while reading rows.
@@ -56,6 +58,23 @@ function Scanner:IsBusy()
     return self.state ~= "idle"
 end
 
+-- Full scan data already in the game that no scan of this addon has read:
+-- another addon (Auctionator, TSM...) received it while the auction house is
+-- open, a short while ago. Saving it costs no request to the server.
+function Scanner:ReusableData()
+    local at = self.replicateAt
+    if not ns.ahOpen or not at or at <= (self.consumedAt or 0) then
+        return nil
+    end
+    if time() - at > ns.db.settings.reuseSeconds then
+        return nil
+    end
+    if C_AuctionHouse.GetNumReplicateItems() <= 0 then
+        return nil
+    end
+    return at
+end
+
 function Scanner:CanStart(force)
     if self:IsBusy() then
         return false, "A scan is already running."
@@ -63,14 +82,24 @@ function Scanner:CanStart(force)
     if not ns.ahOpen then
         return false, "Open the auction house first."
     end
+    if self:ReusableData() then
+        return true
+    end
     local wait = ns.CooldownLeft()
     if wait > 0 and not force then
-        return false, "Next full scan available in " .. ns.FormatDuration(wait) .. "."
+        local text = "Next full scan available in " .. ns.FormatDuration(wait) .. "."
+        if ns.db.lastReplicateBy == "other" then
+            text = text .. " Another addon (Auctionator, TSM...) got a full scan at "
+                .. ns.FormatTime(ns.db.lastReplicateAt) .. "; the server sends one per account every 15 minutes."
+        end
+        return false, text
     end
     return true
 end
 
-function Scanner:Start(force)
+-- trigger: what started the scan, saved with it and shown in the chat, so a
+-- scan nobody remembers starting can be traced.
+function Scanner:Start(force, trigger)
     local ok, reason = self:CanStart(force)
     if not ok then
         ns.Print(reason)
@@ -79,7 +108,9 @@ function Scanner:Start(force)
     end
 
     local house, houseSource = ns.DetectHouse()
-    local startedAt = time()
+    local reuseAt = self:ReusableData()
+    local startedAt = reuseAt or time()
+    local by = trigger and (" by " .. trigger) or ""
     self.scan = {
         id = string.format("%d-%s", startedAt, house),
         status = "running",
@@ -91,35 +122,80 @@ function Scanner:Start(force)
         house = house,
         houseSource = houseSource,
         startedAt = startedAt,
+        trigger = trigger,
+        dataSource = reuseAt and "other addon" or "request",
         auctionCount = 0,
         missingInfoCount = 0,
     }
     self.rows = {}
     self.missing = {}
-    self.requestedAt = Now()
-    self.state = "waiting"
+    driver:Show()
 
+    if reuseAt then
+        -- The data is already here: read it like a normal answer.
+        self.state = "settling"
+        self.lastCount = C_AuctionHouse.GetNumReplicateItems()
+        self.countChangedAt = Now()
+        ns.Print(string.format("Scan started%s for the %s auction house: saving the full scan another addon received at %s (no new request to the server).",
+            by, house, ns.FormatTime(reuseAt)))
+        SetMessage("Saving the full scan another addon received...")
+        return true
+    end
+
+    self.requestedAt = Now()
+    self.lastAskAt = Now()
+    self.askCount = 1
+    self.baseCount = C_AuctionHouse.GetNumReplicateItems()
+    self.state = "waiting"
     ns.db.lastRequestAt = startedAt
-    ns.eventFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
     C_AuctionHouse.ReplicateItems()
 
-    driver:Show()
-    ns.Print(string.format("Scan started for the %s auction house (%s). Waiting for the server...",
-        house, ns.FormatTime(startedAt)))
+    ns.Print(string.format("Scan started%s for the %s auction house (%s). Waiting for the server...",
+        by, house, ns.FormatTime(startedAt)))
     SetMessage("Waiting for the server to send all auctions...")
     return true
 end
 
+-- Remembers that full scan data arrived now (the server's 15 minutes start).
+function Scanner:MarkReplicate(count, by)
+    self.replicateCount = count
+    self.replicateAt = time()
+    ns.db.lastReplicateAt = self.replicateAt
+    ns.db.lastReplicateBy = by
+end
+
 function Scanner:OnReplicateListUpdate()
     if self.state == "waiting" then
-        self.state = "settling"
-        self.lastCount = C_AuctionHouse.GetNumReplicateItems()
-        self.countChangedAt = Now()
-        SetMessage("Receiving auctions...")
+        self:BeginSettling()
+    elseif self.state == "idle" and ns.ahOpen then
+        -- Not our request. The event also fires while items load into the
+        -- cache, so only a new number of auctions means a new full scan.
+        local count = C_AuctionHouse.GetNumReplicateItems()
+        if count > 0 and count ~= self.replicateCount then
+            self:MarkReplicate(count, "other")
+            local text = string.format("Another addon (Auctionator, TSM...) got a full scan of %d auctions. The server sends one per account every 15 minutes; click Scan all auctions within %d minutes to save this one too.",
+                count, math.floor(ns.db.settings.reuseSeconds / 60))
+            ns.Print(text)
+            SetMessage(text, "warning")
+        end
     end
 end
 
+function Scanner:BeginSettling()
+    self.state = "settling"
+    self.lastCount = C_AuctionHouse.GetNumReplicateItems()
+    self.countChangedAt = Now()
+    SetMessage("Receiving auctions...")
+end
+
+function Scanner:OnAuctionHouseShow()
+    -- Data left from an earlier visit is not a new full scan.
+    self.replicateCount = C_AuctionHouse.GetNumReplicateItems()
+    self.replicateAt = nil
+end
+
 function Scanner:OnAuctionHouseClosed()
+    self.replicateAt = nil
     if self:IsBusy() then
         -- The full scan data is gone once the auction house closes.
         self:Finish("aborted", "The auction house was closed during the scan.")
@@ -220,8 +296,22 @@ end
 
 function Scanner:OnUpdate()
     if self.state == "waiting" then
-        if Now() - self.requestedAt > REQUEST_TIMEOUT then
-            self:Finish("failed", "The server sent no data. It allows one full scan about every 15 minutes; try again later.")
+        local settings = ns.db.settings
+        local waited = Now() - self.requestedAt
+        local count = C_AuctionHouse.GetNumReplicateItems()
+        if count > 0 and count ~= self.baseCount then
+            -- Data arrived without the event (or the event came first).
+            self:BeginSettling()
+        elseif waited > settings.maxWaitSeconds then
+            self:Finish("failed", string.format("The server sent no full scan in %s (asked %d times). The account gets one every 15 minutes, shared by all your characters and by addons such as Auctionator or TSM; one of them probably used it. Try again later.",
+                ns.FormatDuration(waited), self.askCount))
+        elseif Now() - self.lastAskAt >= settings.retrySeconds then
+            -- A request the server throttled is ignored: ask again.
+            self.lastAskAt = Now()
+            self.askCount = self.askCount + 1
+            C_AuctionHouse.ReplicateItems()
+            SetMessage(string.format("Waiting for the server (%s). The 15-minute full scan limit is per account (other characters, Auctionator, TSM). Asking again every %d s; keep the auction house open.",
+                ns.FormatDuration(waited), settings.retrySeconds), "warning")
         end
     elseif self.state == "settling" then
         local count = C_AuctionHouse.GetNumReplicateItems()
@@ -230,6 +320,11 @@ function Scanner:OnUpdate()
             self.countChangedAt = Now()
         elseif Now() - self.countChangedAt >= SETTLE_SECONDS then
             self.total = count
+            if self.scan.dataSource == "request" then
+                self:MarkReplicate(count, "self")
+            end
+            self.consumedAt = self.replicateAt
+            self.replicateCount = count
             self.nextIndex = 0
             self.nextProgressPercent = 10
             self.state = "reading"
@@ -251,7 +346,6 @@ end)
 function Scanner:Finish(status, reason)
     local scan = self.scan
     driver:Hide()
-    ns.eventFrame:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE")
     self.state = "idle"
 
     -- Remove holes (rows the game could not read at all).
