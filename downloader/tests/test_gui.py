@@ -444,6 +444,44 @@ def test_log_page_shows_what_the_app_is_doing(window):
     assert page.text.toPlainText() == "" and not shared.log_lines
 
 
+def test_log_page_colours_started_and_finished_lines(window):
+    from auction_forever.gui import theme
+    from auction_forever.gui.page_log import line_kind
+
+    assert line_kind("07:48:10  Started: Statistics") == "Started"
+    assert line_kind("07:52:31  Finished: Statistics (4:21)") == "Finished"
+    assert line_kind("07:50:00  Statistics: 2,000 of 9,000 items") is None
+    assert line_kind("07:50:00  Warning: download Started: no") is None
+
+    window.go("log")
+    page = window.pages["log"]
+    page.clear()
+    shared = window.shared
+    shared.add_log("07:00:00  something else")
+    report = shared.start_task("Statistics")
+    report.end()
+
+    def colour(n):
+        block = page.text.document().findBlockByNumber(n)
+        return block.begin().fragment().charFormat().foreground().color().name()
+
+    c = dict(theme.colors())
+    assert page.text.document().blockCount() == 3
+    assert colour(1) == c["blue"] and colour(2) == c["green"]
+    assert colour(0) not in (c["blue"], c["green"])
+
+    # Switching the theme paints the kept lines in the new theme's colours.
+    other = theme.DARK if c["blue"] == theme.LIGHT["blue"] else theme.LIGHT
+    theme._current.clear()
+    theme._current.update(other)
+    try:
+        page.refresh()
+        assert colour(1) == other["blue"] and colour(2) == other["green"]
+    finally:
+        theme._current.clear()
+        theme._current.update(c)
+
+
 def test_settings_show_the_data_folder_and_its_size(window, tmp_path):
     import time
 
