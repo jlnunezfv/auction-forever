@@ -157,12 +157,73 @@ class AddonTest(AddonTestCase):
         self.assertIsNone(scan.auctionChunks)
         self.assertEqual(self.ns.Scanner.state, "idle")
 
-    def test_no_answer_times_out(self):
+    def test_no_answer_asks_again_then_times_out(self):
         self.set_auctions(5)
         self.open_ah()
         self.ns.Scanner.Start(self.ns.Scanner, False)
         self.tick(1, times=130)
-        self.assertEqual(self.db().scans[1].status, "failed")
+        # Still waiting after 2 minutes, and the request was repeated.
+        self.assertEqual(self.ns.Scanner.state, "waiting")
+        self.assertEqual(self.mock.replicateCalls, 3)
+        self.tick(10, times=90)
+        scan = self.db().scans[1]
+        self.assertEqual(scan.status, "failed")
+        self.assertIn("Auctionator", scan.reason)
+        # A failed request does not start the 15 minutes.
+        self.assertEqual(self.ns.CooldownLeft(), 0)
+
+    def test_late_answer_after_retries_is_saved(self):
+        self.set_auctions(0)
+        self.open_ah()
+        self.ns.Scanner.Start(self.ns.Scanner, False)
+        self.tick(1, times=200)
+        self.set_auctions(30)  # the server answers, no event needed
+        self.tick(1, times=50)
+        scan = self.db().scans[1]
+        self.assertEqual(scan.status, "complete")
+        self.assertEqual(scan.auctionCount, 30)
+        self.assertGreater(self.ns.CooldownLeft(), 14 * 60)
+
+    def test_trigger_is_saved_and_printed(self):
+        self.set_auctions(5)
+        self.open_ah()
+        self.ns.Scanner.Start(self.ns.Scanner, False, "the /afs scan command")
+        self.assertIn("Scan started by the /afs scan command", self.printed()[-1])
+        self.lua.execute('Mock.FireEvent("REPLICATE_ITEM_LIST_UPDATE")')
+        self.tick(1, times=50)
+        self.assertEqual(self.db().scans[1].trigger, "the /afs scan command")
+
+    def test_other_addon_full_scan_is_detected_and_reused(self):
+        self.set_auctions(0)
+        self.open_ah()
+        # Another addon (e.g. Auctionator) gets a full scan.
+        self.set_auctions(40)
+        self.lua.execute('Mock.FireEvent("REPLICATE_ITEM_LIST_UPDATE")')
+        self.assertIn("Another addon", self.printed()[-1])
+        self.assertGreater(self.ns.CooldownLeft(), 14 * 60)
+        # Item cache events with the same count are not a new scan.
+        before = len(self.printed())
+        self.lua.execute('Mock.FireEvent("REPLICATE_ITEM_LIST_UPDATE")')
+        self.assertEqual(len(self.printed()), before)
+        self.tick(60)
+        self.assertTrue(self.ns.Scanner.Start(self.ns.Scanner, False))
+        self.assertEqual(self.mock.replicateCalls, 0)
+        self.tick(1, times=50)
+        scan = self.db().scans[1]
+        self.assertEqual(scan.status, "complete")
+        self.assertEqual(scan.auctionCount, 40)
+        self.assertEqual(scan.dataSource, "other addon")
+        # The same data is not saved twice.
+        self.assertFalse(self.ns.Scanner.Start(self.ns.Scanner, False))
+
+    def test_old_other_addon_scan_is_not_reused(self):
+        self.set_auctions(0)
+        self.open_ah()
+        self.set_auctions(40)
+        self.lua.execute('Mock.FireEvent("REPLICATE_ITEM_LIST_UPDATE")')
+        self.tick(6 * 60)
+        self.assertFalse(self.ns.Scanner.Start(self.ns.Scanner, False))
+        self.assertIn("Another addon", self.printed()[-1])
 
     def test_missing_item_data_is_retried(self):
         self.set_auctions(20, missing_every=5)

@@ -32,12 +32,13 @@ takes to answer on a busy house.
 
 ## How throttling works
 
-1. **Server limit.** The server answers one full scan about every 15 minutes.
-   The addon remembers when it last asked (`lastRequestAt`) and disables the
-   button until the cooldown ends. Shift-click the button (or type
-   `/afs scan force`) to ask anyway.
-2. **No answer.** If no data arrives within 120 seconds the scan is saved as
-   `failed`.
+1. **Server limit.** The server sends one full scan every 15 minutes per
+   account (all characters and addons share it). The addon remembers when full
+   scan data last arrived (`lastReplicateAt`, `lastReplicateBy` = `self` or
+   `other`) and disables the button until the cooldown ends. Shift-click the
+   button (or type `/afs scan force`) to ask anyway.
+2. **No answer.** The addon asks again every minute; if no data arrives within
+   16 minutes the scan is saved as `failed`.
 3. **Reading.** Rows are read in batches of about 8 ms per frame, so the game
    does not freeze on a large house.
 4. **Item cache.** Rows whose item data is not cached yet are re-read every
@@ -76,6 +77,25 @@ auctions and a colored status: *Complete* (green), *Failed* (red), *Aborted*
 (orange) or *Running* (yellow). Hover a row for the character, finish time and
 the reason of a failure.
 
+### The 15-minute limit (1.5.0+)
+
+The server sends a full scan at most **once every 15 minutes per account**.
+That limit is shared by all your characters and by every addon that makes full
+scans, such as Auctionator or TradeSkillMaster. When one of them used it, the
+server silently ignores the next requests until the 15 minutes are over.
+
+- While it waits, the scanner asks the server again every minute
+  (`retrySeconds`) for up to 16 minutes (`maxWaitSeconds`). Keep the auction
+  house open; the scan continues as soon as the server answers.
+- The addon always watches for full scans received by other addons. It prints
+  a line in the chat when one arrives, and if you click **Scan all auctions**
+  within 5 minutes (`reuseSeconds`, auction house still open) it saves that
+  data directly, without a new request.
+- The cooldown line counts from the last full scan data that arrived (yours or
+  another addon's), not from a request the server ignored.
+- Every scan saves what started it (`trigger`: the button, a Shift-click or
+  `/afs scan`), shown in the chat and in the tooltip of the scan row.
+
 The house is detected from the auctioneer: Alliance and Horde auctioneers give
 their faction; neutral (goblin) auctioneers give **Blackwater**. **Change
 house** cycles *auto → Alliance → Horde → Blackwater* if detection is wrong.
@@ -95,6 +115,8 @@ AuctionForeverScannerDB = {
     ["formatVersion"] = 2,           -- layout version (2 since 1.3.0; the reader reads 1 and 2)
     ["rowFormat"] = "itemID;itemString;count;minBid;minIncrement;buyout;bidAmount;timeLeft;quality;level;owner;saleStatus",
     ["lastRequestAt"] = 1767225600,  -- Unix time of the last full scan request
+    ["lastReplicateAt"] = 1767225660,  -- last full scan data that arrived (1.5.0+)
+    ["lastReplicateBy"] = "self",      -- "self" or "other" (another addon)
     ["settings"] = { cooldownSeconds = 900, keepFullScans = 3, keepHistory = 100, houseOverride = "auto" },
     ["scans"] = {                    -- newest first
         {
