@@ -749,8 +749,23 @@ end at once).
 
 ## 15. Checks of the method (2026-12 review)
 
-These checks compare what the app said with what really happened. Their tables are in
-Maintenance > Checks of the method and My auctions > Selling results.
+These checks compare what the app said with what really happened. They have their own
+page, **Checks of the method** (sidebar, "Check the app"); promised vs achieved and the
+results per price mode are also in My auctions > Selling results.
+
+**The page.** At the top one tile per check gives its main number and what it means
+now; then six reading ideas (chance on many auctions, outcome 1/0, Brier score, ECE, out of
+sample, margin of error about 1/sqrt(N)); then each check with its question, a short
+explanation, its reading, its data and what the columns are, and an (i) button with the
+long explanation and a worked example; last a decision guide (the rows that apply now are
+marked) and a glossary. The readings only colour the page (green fine, orange worth a look,
+red a problem) and change no number. Their rules of thumb: demand factor above 1.2 or under
+0.8; a backtest variant 10 % or more above the current settings in gold per moment; a Brier
+score above 0.25 (always saying 50 %) or an error above 10 points on a horizon of the method
+in use; grade C groups; an A/B arm whose sold share is 2 margins of error or more apart,
+with margin = sqrt(pA (1 - pA) / nA + pB (1 - pB) / nB), and 30 arm B auctions at least;
+no in-game scans, or an API delay outside 3-50 minutes; 8 h sold in time 5 (orange) or 15
+(red) points under the promise.
 
 **Promised vs achieved**: for each of your own auctions (Price Broker posts with their
 mailbox results), the chance the app gives at the moment it was posted (only older data,

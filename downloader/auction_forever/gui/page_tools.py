@@ -28,11 +28,6 @@ def _group(title: str, text: str, *buttons) -> QGroupBox:
     return box
 
 
-def _variants():
-    from .. import backtest
-    return backtest.VARIANTS
-
-
 class ToolsPage(Page):
     key = "tools"
     title = "Maintenance"
@@ -91,16 +86,6 @@ class ToolsPage(Page):
                                 " and the files for the addon.", folder, log))
 
         layout.addWidget(self._downloads_group())
-
-        self.checks_text = label("", wrap=True)
-        self.checks_text.setTextFormat(Qt.RichText)
-        box = _group(
-            "Checks of the method",
-            "How the app's guesses compare with what really happened, for the auction house"
-            " you look at (Formulas & methodology, 15). They are worked out with the"
-            " statistics; the backtest at most once a day.")
-        box.layout().addWidget(self.checks_text)
-        layout.addWidget(box)
 
         clear = QPushButton("Clear database...", objectName="Danger")
         clear.clicked.connect(self._confirm_clear)
@@ -365,115 +350,3 @@ class ToolsPage(Page):
         self._show_crawler()
         self._show_events()
         self._load_downloads()
-        self.load_async(self.shared.ctx.market, self.shared.data.checks, self._show_checks,
-                        channel="checks")
-
-    # -- checks of the method (section 15) -----------------------------------
-    @staticmethod
-    def _table(head: list[str], rows: list[list[str]]) -> str:
-        cells = "".join("<tr>" + "".join(
-            f"<td{' align=right' if i else ''}>{c}</td>" for i, c in enumerate(r)) + "</tr>"
-            for r in rows)
-        return ("<table cellspacing=6><tr>" + "".join(f"<th>{h}</th>" for h in head)
-                + "</tr>" + cells + "</table>")
-
-    def _quant_checks(self, result: dict) -> list[str]:
-        """Quant review (section 16): out-of-sample scores, grades by accuracy,
-        the A/B arms and the in-game timing."""
-        import html as _html
-        parts = []
-        ho = result.get("holdout") or {}
-        if ho.get("scores"):
-            ch = ho.get("choice") or {}
-            rows = [[_html.escape(r["part"]), fmt.num(int(r.get("cases") or 0)),
-                     f"{r['brier']:.3f}" if r.get("brier") is not None else "–",
-                     fmt.pct(r["ece"]) if r.get("ece") is not None else "–"]
-                    for r in sorted(ho["scores"], key=lambda r: r["part"])]
-            parts.append(
-                "<b>Chances on auctions kept aside</b> (lower is better): correction in use"
-                f" <b>{_html.escape(str(ch.get('calibration', '–')))}</b>"
-                f" ({_html.escape(str(ch.get('why', '')))}), hazard model"
-                f" {'in use' if ch.get('survival') else 'not used'}."
-                + self._table(["Horizon and method", "Auctions", "Brier", "Error"], rows))
-        if ho.get("tiers"):
-            rows = [[_html.escape(r["tier"]), fmt.num(int(r.get("cases") or 0)),
-                     fmt.pct(r["ece"]) if r.get("ece") is not None else "–",
-                     _html.escape(str(r.get("grade") or "C"))] for r in ho["tiers"]]
-            parts.append("<b>Grade by measured accuracy</b>"
-                         + self._table(["Sales a day", "Auctions", "Error", "Grade"], rows))
-        ab = result.get("ab") or []
-        if ab:
-            rows = [[_html.escape(r["part"]), fmt.num(int(r.get("cases") or 0)),
-                     fmt.pct(r["value"]) if r.get("value") is not None else "–",
-                     fmt.format_money(int(r["value2"])) if r.get("value2") is not None
-                     else "–"] for r in sorted(ab, key=lambda r: r["part"])]
-            parts.append("<b>A/B test of the recommended price</b> (your own auctions)"
-                         + self._table(["Arm", "Auctions", "Sold", "Gold per hour listed"],
-                                       rows))
-        ih = result.get("intrahour") or {}
-        if ih.get("scans"):
-            parts.append(
-                f"<b>In-game timing</b>: last pass used {fmt.num(int(ih['scans']))} scans"
-                f" ({fmt.num(int(ih.get('alive') or 0))} still listed,"
-                f" {fmt.num(int(ih.get('gone') or 0))} gone,"
-                f" {fmt.num(int(ih.get('posted') or 0))} new), sale chance changed for"
-                f" {fmt.num(int(ih.get('changed') or 0))} auctions; API pictures are about"
-                f" {ih.get('lag_minutes', 0)} minutes old.")
-        return parts
-
-    def _show_checks(self, result: dict) -> None:
-        import html as _html
-        parts = []
-        sale = result.get("sale_check") or []
-        if sale:
-            from .. import checks
-            total = next((r for r in sale if r["part"] == "total"), None)
-            rows = [[_html.escape(r["part"]), fmt.num(int(r["cases"] or 0)),
-                     fmt.pct(r["value"]) if r.get("value") is not None else "–"]
-                    for r in sale if r["part"] != "total"]
-            text = "<b>Sale check</b>: what the app guessed for your auctions against your mailbox"
-            if total and total.get("cases"):
-                n = int(total["cases"])
-                text += f": {fmt.pct(total.get('value'))} right on {fmt.num(n)} auctions"
-                if total.get("value2") is not None:
-                    used = checks.SALE_CHECK_CORRECT and n >= checks.SALE_CHECK_MIN
-                    text += (f", demand factor {total['value2']:.2f}"
-                             + (" (used)" if used else " (not used: too few auctions or off)"))
-            parts.append(text + self._table(["Guess -> truth", "Auctions", "Share"], rows))
-        hidden = result.get("hidden_flow") or []
-        if hidden:
-            from .. import checks
-            r = hidden[0]
-            parts.append(
-                "<b>Hidden flow</b>: listings seen only in game (bought or taken back between two"
-                f" downloads): {fmt.pct(r.get('value')) if r.get('value') is not None else '–'}"
-                f" of the units seen in {fmt.num(int(r.get('cases') or 0))} in-game scans"
-                + (f", demand factor {r['value2']:.2f}" if r.get("value2") is not None else "")
-                + (" (used)" if checks.HIDDEN_FLOW else " (shown only)"))
-        bt = result.get("backtest") or []
-        if bt:
-            order = {name: i for i, (name, _, _) in enumerate(_variants())}
-            bt = sorted(bt, key=lambda r: order.get(r["part"], 99))
-            rows = []
-            for r in bt:
-                d = r.get("detail") or {}
-                ratio = d.get("price_vs_current")
-                rows.append([_html.escape(r["part"]), fmt.num(int(r.get("cases") or 0)),
-                             fmt.pct(r["value"]) if r.get("value") is not None else "–",
-                             fmt.format_money(int(r["value2"])) if r.get("value2") is not None
-                             else "–",
-                             f"{ratio:.2f} x" if ratio else "–",
-                             fmt.num(int(d.get("waited") or 0))])
-            hours = (bt[0].get("detail") or {}).get("hours")
-            when = fmt.time_text(bt[0]["computed_at"]) if bt[0].get("computed_at") else ""
-            parts.append(
-                f"<b>Backtest of the price settings</b> ({hours} h, {when}): each row changes"
-                " one setting and prices the same past moments again; the best row earns the"
-                " most gold per moment at a sell rate you are happy with."
-                + self._table(["Settings", "Posted", "Sold in time", "Gold per moment",
-                               "Price vs current", "Waited"], rows))
-        parts += self._quant_checks(result)
-        self.checks_text.setText("<br>".join(parts) if parts else
-                                 "No checks yet: they appear after the next statistics run"
-                                 " (the sale check needs your own auctions with mailbox"
-                                 " results).")

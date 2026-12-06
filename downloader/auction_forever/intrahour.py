@@ -279,7 +279,7 @@ def _apply(conn) -> int:
 
 
 def stats(conn) -> dict:
-    """What the last pass found (Maintenance > Checks of the method)."""
+    """What the last pass found (the Checks of the method page)."""
     try:
         return json.loads(_meta(conn, STATS_KEY) or "{}")
     except ValueError:

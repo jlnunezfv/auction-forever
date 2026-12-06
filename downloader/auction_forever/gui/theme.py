@@ -103,6 +103,14 @@ QWidget {{ font-size: 10pt; }}
 #Notice {{ background: {orange_bg}; color: {orange}; border-radius: 6px; padding: 6px 10px; }}
 #Good {{ background: {green_bg}; color: {green}; border-radius: 6px; padding: 6px 10px; }}
 #Bad {{ background: {red_bg}; color: {red}; border-radius: 6px; padding: 6px 10px; }}
+#Plain {{ background: {alt}; color: {muted}; border-radius: 6px; padding: 6px 10px; }}
+#GroupHead {{ font-size: 13pt; font-weight: 600; color: {accent}; padding-top: 10px; }}
+#BlockTitle {{ font-size: 12pt; font-weight: 600; }}
+QToolButton#InfoButton {{ border: 1px solid {accent}; border-radius: 10px; color: {accent};
+    background: transparent; font-weight: 700; min-width: 20px; max-width: 20px;
+    min-height: 20px; max-height: 20px; padding: 0; }}
+QToolButton#InfoButton:hover {{ background: {accent}; color: {accent_text}; }}
+#Card[link="true"]:hover {{ border-color: {accent}; }}
 QPushButton {{ padding: 5px 12px; border: 1px solid {border}; border-radius: 6px;
     background: {button}; }}
 QPushButton:hover {{ border-color: {accent}; }}

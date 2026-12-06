@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QComboBox, QProgressBar, QCompleter, QFrame, QHBo
 from .. import __version__, fmt, markets
 from .core import Shared
 from .page_auctions import AuctionsPage
+from .page_checks import ChecksPage
 from .page_crafting import CraftingPage
 from .page_downloads import DownloadsPage
 from .page_gold import GoldPage
@@ -38,6 +39,7 @@ SECTIONS = (
                         ("crafting", "⚗   Crafting"), ("market", "▦   Market"))),
     ("Data", (("auctions", "☰   Auction browser"), ("ingame", "⌖   In-game scans"),
               ("downloads", "⇩   Download status"))),
+    ("Check the app", (("checks", "✓   Checks of the method"),)),
     ("App", (("tools", "⚒   Maintenance"), ("settings", "⚙   Settings"), ("log", "≡   Log"),
              ("methodology", "∑   Formulas & methodology"))),
 )
@@ -76,7 +78,7 @@ class MainWindow(QMainWindow):
                     MyAuctionsPage,
                     PortfolioPage, GoldPage,
                     AuctionsPage,
-                    InGamePage, DownloadsPage, ToolsPage, SettingsPage, LogPage, MethodologyPage,
+                    InGamePage, DownloadsPage, ChecksPage, ToolsPage, SettingsPage, LogPage, MethodologyPage,
                     ItemPage):
             page = cls(shared)
             self.pages[cls.key] = page
