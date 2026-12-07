@@ -24,6 +24,14 @@ e.sold, e.expired, e.cancelled, e.unsold = 7, 3, 1, 2
 """
 
 
+def lay_out_problems(case):
+    return Layout(case.lua, case.ui.panel, *PANEL).run().overlaps()
+
+
+def lay_ok(case):
+    return lay_out_problems(case) == []
+
+
 class SellTabLayoutTest(tpb.BrokerTestCase):
     select = tpb.FlowTest.select
 
@@ -83,6 +91,25 @@ class SellTabLayoutTest(tpb.BrokerTestCase):
         self.check(lay, "wait")
         self.assertGreaterEqual(self.ui.auctionList.visible, 3)
         self.assertEqual(self.ui.d.postButton.text, "Post (wait)")
+
+    def test_wait_without_price_says_type_a_price(self):
+        """1.16.1: a Wait suggestion leaves no price; Post says so, then posts once typed."""
+        self.ns.SetSetting("respectFloor", True)
+        self.ui.tab.Click(self.ui.tab)
+        self.lua.execute("""Mock.results[2589] = { { unitPrice = 700, quantity = 5, owners = {"Bob"},
+            numOwnerItems = 0, containsOwnerItem = false } }""")
+        self.select("Linen Cloth")
+        self.lua.execute('Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)')
+        b = self.ui.d.postButton
+        self.assertIsNone(self.ui.d.money.Get(self.ui.d.money))
+        self.assertEqual((b.text, b.enabled), ("Type a price", False))
+        self.assertIn("type a unit price", b.toneTip)
+        self.assertIn("better to wait", b.toneTip)
+        m = self.ui.d.money
+        m.silver.SetText(m.silver, "9")
+        m.silver.scripts.OnTextChanged(m.silver, True)
+        self.assertEqual((b.text, b.enabled), ("Post (wait)", True))
+        self.assertTrue(lay_ok(self))
 
     def test_no_item_selected(self):
         self.ui.tab.Click(self.ui.tab)

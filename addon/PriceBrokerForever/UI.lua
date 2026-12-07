@@ -683,6 +683,9 @@ function UI:CreateDetail(panel)
 
     local postButton = Button(post, "Post", 96, function() UI:DoPost() end)
     postButton:SetHeight(46)
+    if postButton.SetMotionScriptsWhileDisabled then
+        postButton:SetMotionScriptsWhileDisabled(true)   -- the tooltip says why it is off
+    end
     postButton:SetScript("OnEnter", function(self)
         if self.toneTip then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -880,9 +883,34 @@ function UI:RefreshPostTone()
     self.postTone = tone
     local style = tone and UI.POST_TONES[tone]
     local b = self.d.postButton
-    b:SetText(style and style.text or "Post")
+    local tips = {}
+    -- Post needs a price: with none (a Wait suggestion leaves the price
+    -- empty) the button says so instead of looking like a Post you cannot click.
+    local missing = item and UI.PostBlocker(self.d.money:Get(), tonumber(self.d.qty:GetText()) or 0, ns.ahOpen)
+    if missing then
+        b:SetText(missing.text)
+        tips[#tips + 1] = missing.tip
+    else
+        b:SetText(style and style.text or "Post")
+    end
+    if style then
+        tips[#tips + 1] = style.tip
+    end
     TintButton(b, style and style.color)
-    b.toneTip = style and style.tip
+    b.toneTip = #tips > 0 and table.concat(tips, "\n") or nil
+end
+
+-- Why Post cannot be clicked now ({ text, tip }), or nil when it can.
+function UI.PostBlocker(price, quantity, ahOpen)
+    if not price then
+        return { text = "Type a price", tip = "No price yet: type a unit price (or click Last price)"
+            .. " to post. A Wait suggestion leaves the price empty on purpose." }
+    elseif quantity <= 0 then
+        return { text = "Set quantity", tip = "Type how many to post." }
+    elseif not ahOpen then
+        return { text = "Post", tip = "The auction house is closed." }
+    end
+    return nil
 end
 
 function UI:SetPrice(copper, reason, byUser)
@@ -943,6 +971,7 @@ function UI:RefreshTotals()
     end
     self.d.totals:SetText(table.concat(parts, "  |cff777777·|r  "))
     self.d.postButton:SetEnabled(price ~= nil and quantity > 0 and ns.ahOpen)
+    self:RefreshPostTone()
 end
 
 function UI:RefreshDetail()

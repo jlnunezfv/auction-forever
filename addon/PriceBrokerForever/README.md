@@ -61,6 +61,28 @@ The window is laid out so no text runs over another one, whatever the item:
   totals, one line each (hover them for the whole text); **Post** is the big
   button on the right.
 
+### Layout check and Post button (since 1.16.0)
+
+In 1.14.0 several boxes were anchored at a top corner *and* at a side
+("TOPLEFT" + "RIGHT"). The game then takes their height from those two
+points and ignores the height they ask for, so the info card, the auctions
+title and the list ran over each other in game. Every box now uses matching
+corners, and `addon/tests/layout.py` lays the mock frames out with the
+game's anchor rules: `test_layout.py` fails on such anchors, on any two texts
+drawn over each other and on texts sticking out of their box. Run it with
+`PREVIEW_DIR=<folder>` to save a picture of each case (a drawing of the
+layout, not a game screenshot).
+
+The **Post** button follows the app's advice: green **Post now** when the
+app says sell now, orange **Post (wait)** when it says wait, plain **Post**
+without advice. The colour never blocks posting: Post works whenever there
+is a price and a quantity. When the suggestion itself is Wait (the floor is
+above the cheapest auction) the price is left empty on purpose, and since
+1.16.1 the button then says **Type a price** (its tooltip says why, also
+while it is off) instead of looking like a Post you cannot click.
+"Within N h" boxes say "no data" when the app has too few sales for that
+price.
+
 ### Info cards (since 1.9.0)
 
 What the app knows about an item is drawn as a card, not as lines of text:
