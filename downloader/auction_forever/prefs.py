@@ -31,7 +31,8 @@ DEFAULTS = {
     "flip_budget_hours": 0,     # ... and the flip time: 2, 8, 24 or 0 = any
     "craft_profit_rule": "",    # Crafting: profit filter ("", "gold" or "pct")
     "gold_characters": None,    # Gold page: characters chosen (None = all)
-    "gold_period": 0,           # Gold page: days shown (0 = the Settings default)
+    "gold_period": 0,           # Gold page: days shown (0 = the Settings default, -3 today)
+    "gold_bucket": "",          # Gold page: chart bars ("" automatic, hour, day, week)
     "settings_tab": 0,
     "hidden_columns": {},       # table key -> [column keys]
     "column_widths": {},        # table key -> {column key: width}

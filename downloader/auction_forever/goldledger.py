@@ -35,6 +35,7 @@ SESSION_IDLE_MIN = 30.0      # a session with no logout ends this long after its
 MIN_PLAY_HOURS = 0.5         # gold per hour shown from this much play time
 HOURLY_UP_TO_DAYS = 3        # bars per hour for periods up to this many days
 WEEKLY_FROM_DAYS = 120       # bars per week for periods from this many days (else per day)
+MAX_BARS = 2000              # most bars in a chart (a finer bar size chosen by hand is widened)
 OWN_TRANSFERS = True         # gold moved between your characters is a transfer, not income
 COUNT_UNTRACKED = False      # count gold changed while the addon was off as income / expense
 # Sent to the addon with the prices (broker_export.ledger_settings)
@@ -178,6 +179,7 @@ class Filters:
     sources: list[str] | None = None      # None: every source
     realm: str = ""                       # "" any
     faction: str = ""                     # "" any
+    bucket: str = ""                      # bar size: "" automatic, "hour", "day" or "week"
 
 
 @dataclass
@@ -190,6 +192,7 @@ class GoldReport:
     series: list[tuple[str, list[tuple[int, float]]]] = field(default_factory=list)
     buckets: list[dict] = field(default_factory=list)
     bucket: str = "day"
+    bucket_widened: bool = False          # the bar size asked for gave too many bars
     days: list[dict] = field(default_factory=list)
     items_sold: list[dict] = field(default_factory=list)
     items_bought: list[dict] = field(default_factory=list)
@@ -199,7 +202,19 @@ class GoldReport:
     factions: list[str] = field(default_factory=list)
 
 
-def bucket_size(start: int, end: int) -> str:
+BUCKET_SECONDS = {"hour": 3600, "day": 86400, "week": 7 * 86400}
+
+
+def bucket_size(start: int, end: int, wanted: str = "") -> str:
+    """The bar size of the charts: the one asked for ("hour", "day", "week"),
+    widened to the next one while it would give more than MAX_BARS bars, or
+    with "" the automatic one from the length of the period."""
+    if wanted in BUCKET_SECONDS:
+        order = list(BUCKET_SECONDS)
+        for size in order[order.index(wanted):]:
+            if (end - start) / BUCKET_SECONDS[size] < MAX_BARS:
+                return size
+        return "week"
     days = (end - start) / 86400
     if days <= HOURLY_UP_TO_DAYS:
         return "hour"
@@ -360,8 +375,9 @@ def load(conn, region: str, filters: Filters, item_names=None, ledger_limit: int
         by_char.setdefault(row["character"], []).append(row)
     by_char = {c: repair(rows) for c, rows in by_char.items()}
 
-    size = bucket_size(start, end)
+    size = bucket_size(start, end, filters.bucket)
     rep.bucket = size
+    rep.bucket_widened = bool(filters.bucket) and size != filters.bucket
     edges: list[int] = []
     t = bucket_start(start, size)
     while t <= end and len(edges) < 5000:
