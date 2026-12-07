@@ -187,3 +187,19 @@ PriceBrokerForeverGold = {{ ["chars"] = {{ ["Solo-"] = {{ ["name"] = "Solo", ["m
     assert s["change"] == 6100
     assert [v for _t, v in rep.series[0][1]][-1] == 306100
     assert all(v >= 300000 for _t, v in rep.series[0][1])
+
+
+def test_bar_size_chosen_by_hand(tmp_path, monkeypatch):
+    db = _db(tmp_path)
+    rep = goldledger.load(db.conn, "eu", goldledger.Filters(T0 - 3600, T0 + 86400, bucket="day"))
+    assert rep.bucket == "day" and not rep.bucket_widened
+    assert sum(b["income"] for b in rep.buckets) == rep.summary["income"]
+    rep = goldledger.load(db.conn, "eu", goldledger.Filters(
+        T0 - 30 * 86400, T0 + 86400, bucket="hour"))
+    assert rep.bucket == "hour" and len(rep.buckets) > 24 * 30
+    # too many bars: widened to the next size
+    monkeypatch.setattr(goldledger, "MAX_BARS", 100)
+    rep = goldledger.load(db.conn, "eu", goldledger.Filters(
+        T0 - 30 * 86400, T0 + 86400, bucket="hour"))
+    assert rep.bucket == "day" and rep.bucket_widened
+    assert goldledger.bucket_size(0, 10 ** 9, "hour") == "week"

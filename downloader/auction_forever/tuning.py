@@ -705,6 +705,9 @@ PARAMS: tuple[Param, ...] = (
     Param("gold_weekly_days", "gold", "Bars per week for periods from (days)", 120, "days", 14,
           3650, "From this long, one bar per week; between both limits one bar per day.",
           ((GL, "WEEKLY_FROM_DAYS", 1),)),
+    Param("gold_max_bars", "gold", "Most bars in a chart", 2000, "int", 100, 20000,
+          "When the bar size chosen on the Gold page (per hour, per day) would give more bars"
+          " than this, the next larger size is used.", ((GL, "MAX_BARS", 1),)),
     Param("gold_top_items", "gold", "Top items listed", 25, "int", 5, 500,
           "How many items the Top items sold / bought tables list.", ((GL, "TOP_ITEMS", 1),)),
     Param("gold_max_lines", "gold", "Characters drawn as lines of their own", 8, "int", 1, 8,

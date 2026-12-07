@@ -2,6 +2,7 @@
 
 Skipped when PySide6 is not installed. Runs without a screen
 (QT_QPA_PLATFORM=offscreen)."""
+from datetime import datetime
 import os
 import zipfile
 
@@ -955,4 +956,16 @@ def test_gold_page_shows_characters_sources_and_charts(window):
     settle(window)
     assert window.shared.prefs["gold_characters"] is None
     page.grab()   # paint the charts
+    # bars per day / per hour, and the period Today
+    page.bucket.setCurrentIndex(page.bucket.findData("hour"))
+    page._bucket_changed()
+    settle(window)
+    assert window.shared.prefs["gold_bucket"] == "hour" and page._report.bucket == "hour"
+    page.period.setCurrentIndex(page.period.findData(-3))
+    page._period_changed()
+    settle(window)
+    start, end = page._range()
+    assert window.shared.prefs["gold_period"] == -3
+    assert datetime.fromtimestamp(start).strftime("%H:%M:%S") == "00:00:00" and end - start <= 86400
+    page.grab()
     assert T0

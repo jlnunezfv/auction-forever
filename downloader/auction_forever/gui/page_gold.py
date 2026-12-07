@@ -16,8 +16,10 @@ from .goldcharts import BalanceChart, BarList, FlowChart
 from .page import Page
 from .widgets import Card, Col, DataTable, card_row, label
 
-PERIODS = ((1, "Last 24 hours"), (7, "Last 7 days"), (30, "Last 30 days"),
+TODAY = -3
+PERIODS = ((TODAY, "Today"), (1, "Last 24 hours"), (7, "Last 7 days"), (30, "Last 30 days"),
            (90, "Last 90 days"), (365, "Last year"), (-1, "Everything"), (-2, "Custom..."))
+BUCKETS = (("", "Automatic"), ("hour", "Per hour"), ("day", "Per day"), ("week", "Per week"))
 CLASS_NAMES = {"DEATHKNIGHT": "Death Knight", "DEMONHUNTER": "Demon Hunter"}
 
 
@@ -100,6 +102,16 @@ class GoldPage(Page):
                                " gold)")
         self.source.activated.connect(lambda _i: self.refresh())
         bar.addWidget(self.source)
+        bar.addWidget(label("Bars:"))
+        self.bucket = QComboBox()
+        for code, text in BUCKETS:
+            self.bucket.addItem(text, code)
+        self.bucket.setToolTip("Size of the chart bars and balance points: per hour, per day,"
+                               " per week, or automatic from the length of the period")
+        index = self.bucket.findData(self.prefs["gold_bucket"] or "")
+        self.bucket.setCurrentIndex(max(0, index))
+        self.bucket.activated.connect(self._bucket_changed)
+        bar.addWidget(self.bucket)
         bar.addStretch(1)
         self.layout_.addLayout(bar)
         self.info = label(muted=True, wrap=True)
@@ -245,8 +257,12 @@ class GoldPage(Page):
     def _period_changed(self) -> None:
         self._show_dates()
         days = self.period.currentData()
-        if days and days > 0:
+        if days and (days > 0 or days == TODAY):
             self.prefs["gold_period"] = days
+        self.refresh()
+
+    def _bucket_changed(self) -> None:
+        self.prefs["gold_bucket"] = self.bucket.currentData() or ""
         self.refresh()
 
     def _range(self) -> tuple[int, int]:
@@ -258,6 +274,9 @@ class GoldPage(Page):
             start = int(datetime(a.year, a.month, a.day).timestamp())
             end = int((datetime(b.year, b.month, b.day) + timedelta(days=1)).timestamp()) - 1
             return min(start, end), max(start, end)
+        if days == TODAY:
+            d = datetime.fromtimestamp(now)
+            return int(datetime(d.year, d.month, d.day).timestamp()), now
         if days == -1:
             first = [c.get("first_at") for c in self._known if c.get("first_at")]
             return (min(first) if first else now - 30 * 86400), now
@@ -331,7 +350,8 @@ class GoldPage(Page):
         filters = goldledger.Filters(start=start, end=end, characters=self._chosen(),
                                      sources=self.source.currentData(),
                                      realm=self.realm.currentData() or "",
-                                     faction=self.faction.currentData() or "")
+                                     faction=self.faction.currentData() or "",
+                                     bucket=self.bucket.currentData() or "")
         self.load_async(filters, self.data.gold, self._show)
 
     def _show(self, rep) -> None:
@@ -375,7 +395,9 @@ class GoldPage(Page):
         else:
             self.info.setText(
                 f"{len(rep.selected)} of {len(rep.characters)} character(s), {s['rows']:,} gold"
-                f" changes in the period. Bars {span}. Untracked (changed while the addon was"
+                f" changes in the period. Bars {span}"
+                f"{' (too many bars for the size chosen)' if rep.bucket_widened else ''}."
+                f" Untracked (changed while the addon was"
                 f" off): {money(s['untracked'])}.")
         self.balance.set_data(rep.series)
         self.flow.set_data(rep.buckets, rep.bucket)

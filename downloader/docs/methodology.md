@@ -1038,9 +1038,13 @@ spent).
 **Balances.** The gold of a character at time t is the "gold after" of its last row
 at or before t; before its first row it is that row's gold before the change (the gold it
 had when the addon started). The Total is the sum over the characters chosen, at the end of
-every bar's period. Bars are per hour for periods up to 3 days, per week
-from 120 days, else per day; up to 8 characters (the
-richest) get a line of their own.
+every bar's period. The **Bars** list of the page chooses the size of the bars (and of
+the balance points): per hour, per day or per week, or **Automatic**: per hour for periods
+up to 3 days, per week from 120 days, else per day. A size
+chosen by hand that would give more than 2000 bars is widened to the next one
+(the page says so). Hours and days are local time; a week starts on Monday. The period
+**Today** runs from midnight (local time) to now. Up to 8 characters
+(the richest) get a line of their own.
 
 **Play time and gold per hour.** A session runs from a login row to the next logout
 row; with no logout (the game closed) it ends 30 minutes after its last
