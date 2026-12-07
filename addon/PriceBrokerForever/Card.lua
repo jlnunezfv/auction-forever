@@ -13,6 +13,8 @@
 --   { kind = "range", lo, hi, loLabel, hiLabel, marks = { { value, label, color } } }
 --                                                  a price bar from lo to hi with marks
 --   { kind = "meter", label, value, fraction, color }   a filled bar
+--   { kind = "chances", label, items = { { label, value, fraction, color } } }
+--                                                  small filled bars side by side, one row
 --   { kind = "segments", label, value, parts = { { count, color } } }
 --                                                  a bar split in coloured parts
 --   { kind = "banner", text, tone }                a coloured advice band
@@ -117,6 +119,12 @@ function Card.Flatten(blocks)
                 parts[#parts + 1] = Pair(m.label, m.text)
             end
             lines[#lines + 1] = table.concat(parts, "   ·   ")
+        elseif k == "chances" then
+            local parts = {}
+            for _, it in ipairs(b.items) do
+                parts[#parts + 1] = Pair(it.label, it.value)
+            end
+            lines[#lines + 1] = (b.label and (b.label .. ": ") or "") .. table.concat(parts, "   ·   ")
         elseif k == "meter" or k == "segments" then
             lines[#lines + 1] = Pair(b.label, b.value)
         elseif k == "banner" or k == "note" then
@@ -279,13 +287,16 @@ function Draw.grid(card, b, y, width)
         local row = math.floor((i - 1) / columns)
         rows = row + 1
         local top = y + row * ROW_H
-        local label = card:Font("GameFontDisableSmall", "gray")
-        label:SetText(r.label)
-        label:SetPoint("TOPLEFT", card, "TOPLEFT", col * colW + 2, -(top + 1))
         local value = card:Font("GameFontHighlightSmall", r.color or "white")
         value:SetText(r.value or "-")
         value:SetJustifyH("RIGHT")
         value:SetPoint("TOPRIGHT", card, "TOPLEFT", (col + 1) * colW - 10, -top)
+        -- the label never runs under the value: it is cut ("...") instead
+        local valueW = TextWidth(value, 5.6 * #tostring(r.value or "-"))
+        local label = card:Font("GameFontDisableSmall", "gray")
+        label:SetText(r.label)
+        label:SetWidth(math.max(20, colW - valueW - 18))
+        label:SetPoint("TOPLEFT", card, "TOPLEFT", col * colW + 2, -(top + 1))
         if col < columns - 1 then
             local sep = card:Texture("white", 0.08)
             card:Box(sep, (col + 1) * colW - 4, top + 1, 1, ROW_H - 3)
@@ -346,10 +357,14 @@ function Draw.range(card, b, y, width)
 end
 
 local function BarRow(card, b, y, width)
-    local labelW = 110
     local label = card:Font("GameFontDisableSmall", "gray")
     label:SetText(b.label)
     label:SetPoint("TOPLEFT", card, "TOPLEFT", 2, -(y + 1))
+    -- the bar starts after the label (at least 110 px, at most 45 % of the
+    -- card), so a long label never runs under the bar
+    local maxLabelW = math.floor(width * 0.45)
+    local labelW = math.max(110, math.min(maxLabelW, TextWidth(label, 5.2 * #(b.label or "")) + 10))
+    label:SetWidth(labelW - 6)
     local value = card:Font("GameFontHighlightSmall", b.color or "white")
     value:SetText(b.value or "-")
     value:SetJustifyH("RIGHT")
@@ -369,6 +384,36 @@ function Draw.meter(card, b, y, width)
         card:Box(fill, barX, y + 3, barW * f, BAR_H)
     end
     return ROW_H
+end
+
+-- "Sells within 2 h  13 %" cells side by side, each with its bar under it.
+function Draw.chances(card, b, y, width)
+    local n = #b.items
+    if n == 0 then
+        return 0
+    end
+    local gap = 8
+    local cellW = (width - gap * (n - 1)) / n
+    local x = 0
+    for _, it in ipairs(b.items) do
+        local value = card:Font("GameFontHighlightSmall", it.color or "white")
+        value:SetText(it.value or "-")
+        value:SetJustifyH("RIGHT")
+        value:SetPoint("TOPRIGHT", card, "TOPLEFT", x + cellW, -y)
+        local label = card:Font("GameFontDisableSmall", "gray")
+        label:SetText(it.label)
+        label:SetWidth(math.max(20, cellW - TextWidth(value, 30) - 6))
+        label:SetPoint("TOPLEFT", card, "TOPLEFT", x + 2, -(y + 1))
+        local track = card:Texture("white", 0.12, "BACKGROUND")
+        card:Box(track, x, y + 14, cellW, 6)
+        local f = math.max(0, math.min(1, it.fraction or 0))
+        if f > 0 then
+            local fill = card:Texture(it.color or "gold", 0.85)
+            card:Box(fill, x, y + 14, cellW * f, 6)
+        end
+        x = x + cellW + gap
+    end
+    return 25
 end
 
 function Draw.segments(card, b, y, width)
