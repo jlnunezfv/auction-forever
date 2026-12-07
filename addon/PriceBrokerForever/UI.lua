@@ -920,6 +920,17 @@ function UI:SetPrice(copper, reason, byUser)
     self:RefreshTotals()
 end
 
+-- The deposit of one unit of the item for the duration Post would use (nil
+-- when the game cannot tell), for the crafting cost floor.
+function UI.DepositPerUnit(item)
+    if not (ns.Post and item and item.location) then
+        return nil
+    end
+    local durationIndex = ns.Data.DurationIndex(ns.settings, item.entry)
+    local isCommodity = ns.Search.IsCommodity(item.location)
+    return ns.Post.Deposit(item, item.location, durationIndex, 1, isCommodity)
+end
+
 function UI:ApplySuggestion()
     local item = self.selected
     if not item then
@@ -928,7 +939,8 @@ function UI:ApplySuggestion()
     local search = ns.Search.current
     local auctions = search and search.item and search.item.key == item.key and search.auctions or {}
     local flip, flipFrom = ns.Data:FlipPrice(item.itemID, item.suffix)
-    local price, reason = ns.Data.Suggest(item.entry, auctions, ns.settings, flip, flipFrom)
+    local craft = ns.CraftCost and ns.CraftCost.Floor(item.itemID, UI.DepositPerUnit(item)) or nil
+    local price, reason = ns.Data.Suggest(item.entry, auctions, ns.settings, flip, flipFrom, craft)
     if search and search.state ~= "done" and price then
         reason = reason .. " (still reading the auctions)"
     end

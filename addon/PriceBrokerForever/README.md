@@ -287,6 +287,36 @@ app's Crafting page also sends what to craft: when you open a profession
 window, the chat prints the recipes of the list for that profession and how
 many times to craft each (`/pbf crafting` prints the whole list).
 
+## Never sell a craft below its cost (since 1.18.0)
+
+Price Broker Forever never suggests selling an item you craft for less than
+what it cost to make plus the auction house costs:
+
+    floor = (cost x (1 + margin) + deposit of one unit) / (1 - auction house cut)
+
+* **Cost when you crafted it.** Every craft is recorded (the game's crafting
+  result: item and units made, multicraft included) with the price of the
+  recipe's reagents at that moment: what you paid for them in **Broker Buy**
+  in the last 30 days, else the app's material price, else the vendor price
+  seen in the game. Farmed reagents count at their market price (what you
+  could have sold them for). The cost of an item is the average of your crafts
+  of the last 30 days, for every character of the account (mailing the item
+  to another character keeps it). The recipe must have been recorded once
+  (open the profession window).
+* **Else today's material cost**, sent by the app, for items with no recorded
+  craft (made before this version, or given to you) that one of your
+  characters can craft.
+
+When the suggested price is below the floor it is raised to it, and the
+reason line says so. When the floor is above the cheapest other auction,
+Price Broker suggests **Wait** (no price) instead, since your item would sit
+behind cheaper ones. You can always type a price yourself. The rules (on/off,
+which cost, days, minimum profit, deposit, Wait) are in the app: **Settings >
+Crafting**. `/pbf craftfloor` shows what is recorded, `/pbf craftfloor off`
+switches the floor off in this addon. The crafts are saved in
+`PriceBrokerForeverDB.craftCosts[itemID]` (`at`, `units`, `cost` per unit,
+`recipe`; the last 50 per item).
+
 ## Selling results in the app
 
 Since version 1.8.0 every post made in the Price Broker tab also records the
@@ -374,7 +404,7 @@ There are two separate files, so neither side can overwrite the other:
 | `WTF\Account\<ACCOUNT>\SavedVariables\PriceBrokerForever.lua` (`PriceBrokerForeverDB`) | WoW, for this addon | the settings above, the recipes, learned recipes, vendor prices and item details seen in the game (`recipes`, `known`, `vendorPrices`, `items`, see Crafting data above), the last price per item, the log of your last 500 posts (time, item, quantity, price, duration, deposit, market, suggested price and, since version 1.8.0, what the auction house showed at that moment: the cheapest unit price of the other sellers `lowest`, their units `others`, whether the search had answered `ahState`, the app price `appPrice`, `sellWithin` and `priceMode`), the log of your last 500 purchases in Broker Buy (`buyLog`) and what each character holds (`inventory`, by "Name-Realm": bags at every bag change and logout, the bank while it is open, the mailbox while it is open; soulbound items left out; a reading with no item at all, as while logging out, is ignored so the last one is kept) |
 | same file, `PriceBrokerForeverDB.trainerRecipes` | WoW, for the app (since 1.13.0) | per profession and recipe name the trainer's cost, required skill, time and trainer name, recorded when you talk to a profession trainer |
 | same file, `PriceBrokerForeverGold` | WoW, for this addon (since 1.11.0) | the gold ledger: per "Name-Realm" the realm, faction, class, level, gold, and every change of gold as rows `seq;time;source;amount;balance;itemID;count;zone;detail` |
-| `Interface\AddOns\PriceBrokerForever_Data\Data.lua` (`PriceBrokerForever_AppData`) | the desktop app | the recommended prices, per market, the buy list and the gold ledger settings (`ledger`) |
+| `Interface\AddOns\PriceBrokerForever_Data\Data.lua` (`PriceBrokerForever_AppData`) | the desktop app | the recommended prices, per market, the buy list, the gold ledger settings (`ledger`) and the crafting floor rules and today's crafting costs (`craftFloor`) |
 
 WoW addons cannot read files while the game runs; WoW loads both files when
 you log in or type `/reload`, and writes the SavedVariables file when you log

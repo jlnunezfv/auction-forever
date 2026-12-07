@@ -292,7 +292,14 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "craftVendor": craft_vendor(conn, region),
         "craftList": craft_list(conn, region),
         "ledger": ledger_settings(),
+        "craftFloor": craft_floor(conn, region, home_market(conn, region, preferred_home)),
     }
+
+
+def craft_floor(conn: sqlite3.Connection, region: str, market: str) -> dict:
+    """The crafting cost floor's rules and today's crafting costs (craftfloor.py)."""
+    from . import craftfloor
+    return craftfloor.collect(conn, region, market)
 
 
 def ledger_settings() -> dict:
@@ -405,6 +412,9 @@ def to_lua(data: dict) -> str:
             f" name = {_lua_string(r.get('name') or '')},"
             f" profession = {_lua_string(r.get('profession') or '')} }},")
     lines.append("  },")
+    if data.get("craftFloor"):
+        from . import craftfloor
+        lines.extend(craftfloor.to_lua(data["craftFloor"]))
     ledger = data.get("ledger") or {}
     if ledger:
         lines.append("  ledger = { " + ", ".join(f"{k} = {int(v)}" for k, v in sorted(

@@ -397,8 +397,9 @@ end
 
 -- The price to fill in. Returns price (copper per unit or nil) and the
 -- reason as a short sentence. flipPrice, flipFrom: Data:FlipPrice of the item
--- (used by the "flip" mode).
-function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom)
+-- (used by the "flip" mode). craft: CraftCost.Floor of the item (the
+-- crafting cost floor, checked after every other rule), or nil.
+function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft)
     local hours = settings.sellWithin or 8
     local app = Data.App and ns.Data:App() or nil
     local appPrice, used = Data.AppPrice(entry, hours, app and app.objective)
@@ -476,6 +477,23 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom)
                 ns.MoneyString and ns.MoneyString(lowest) or tostring(lowest))
         end
         price, reason = entry.floor, "raised to the app's floor price (cheapest sensible price)"
+    end
+    if craft and craft.price and craft.price > 0 then
+        local source = ns.CraftCost and ns.CraftCost.SOURCE_TEXT[craft.source] or craft.source or "cost"
+        local money = ns.MoneyString or tostring
+        if not price then
+            price, reason = craft.price, "no app price and no auctions: your crafting cost ("
+                .. source .. ") + AH costs"
+        elseif price < craft.price then
+            -- Never below what the item cost to make plus the AH costs. Above
+            -- the cheapest other auction it would hardly sell: Wait.
+            if lowest and craft.price > lowest and craft.wait ~= false then
+                return nil, string.format("Wait: your crafting cost + AH costs (%s, %s) is above"
+                    .. " the cheapest auction (%s). Type a price to post anyway.",
+                    money(craft.price), source, money(lowest))
+            end
+            price, reason = craft.price, "raised to your crafting cost + AH costs (" .. source .. ")"
+        end
     end
     if not price then
         return nil, "No app price and no auctions to compare with: type a price."
