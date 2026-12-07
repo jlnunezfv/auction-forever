@@ -40,6 +40,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import time
 from bisect import bisect_left
 
 from . import saleclock
@@ -52,6 +53,7 @@ API_LAG_AUTO = True      # measure the delay of the API pictures with the in-gam
 API_LAG_MIN = 0.0        # delay used when it cannot be measured (minutes)
 LAG_SCANS = 10           # in-game scans whose delays are combined (median)
 MAX_INTERVAL_H = 2.0     # API pictures further apart: the scan is not used
+WAIT_FINAL_H = 6.0       # a scan not matched for good yet holds back the later ones this long
 
 DONE_KEY = "intrahour_done_to"     # meta: started_at of the last scan used
 # meta: delays (seconds) of the last scans, newest last. "intrahour_lags" held
@@ -109,6 +111,22 @@ def scan_lag(new_in: int, new_out: int, t0: int, t1: int, s: int) -> float | Non
     if n < 50 or t1 <= t0:
         return None
     return new_in / n * (t1 - t0) - (s - t0)
+
+
+def ready_scans(pending: list, now: int) -> tuple[list, int]:
+    """The scans to use now, in time order, and how many wait. A scan is used
+    once the API picture after it is in (api_final): its house and matches
+    no longer change. The scans after one that still waits wait too (the
+    pass remembers only the last scan it used), unless it waited more than
+    WAIT_FINAL_H hours: then it never had an API picture near it and is
+    left out."""
+    ready = []
+    for i, (scan_id, region, house, started, finished, final) in enumerate(pending):
+        if final and house is not None:
+            ready.append((scan_id, region, house, started, finished))
+        elif now - started < WAIT_FINAL_H * 3600:
+            return ready, len(pending) - i
+    return ready, 0
 
 
 def bracket(times: list[int], at: float) -> tuple[int, int] | None:
@@ -237,13 +255,13 @@ def refine(conn, now: int | None = None, days: dict | None = None) -> int:
         return 0
     try:
         done_to = int(_meta(conn, DONE_KEY) or 0)
-        scans = conn.execute(
+        pending = conn.execute(
             "SELECT scan_id, region, api_house_id, started_at, COALESCE(finished_at,"
-            " started_at) FROM addon_scans WHERE status = 'complete' AND api_final = 1"
-            " AND api_house_id IS NOT NULL AND started_at > ? ORDER BY started_at",
-            (done_to,)).fetchall()
+            " started_at), api_final FROM addon_scans WHERE status = 'complete'"
+            " AND started_at > ? ORDER BY started_at", (done_to,)).fetchall()
     except sqlite3.OperationalError:
         return 0
+    scans, waiting = ready_scans(pending, int(now or time.time()))
     times_of: dict = {}
     if API_LAG_AUTO and _meta(conn, LAG_KEY) is None:
         _measure_past(conn, done_to, times_of)
@@ -255,7 +273,7 @@ def refine(conn, now: int | None = None, days: dict | None = None) -> int:
         lags = json.loads(_meta(conn, LAG_KEY) or "[]")
     except ValueError:
         lags = []
-    totals = {"scans": 0, "alive": 0, "gone": 0, "posted": 0}
+    totals = {"scans": 0, "alive": 0, "gone": 0, "posted": 0, "waiting": waiting}
     for scan_id, region, house, started, finished in scans:
         ids, prices = _scan_rows(conn, scan_id)
         times = _times(conn, times_of, region, house)
@@ -288,6 +306,13 @@ def refine(conn, now: int | None = None, days: dict | None = None) -> int:
     med, n = measured_lag(conn)
     totals["lag_measured"] = None if med is None else round(med / 60, 1)
     totals["lag_samples"] = n
+    try:
+        totals["scans_total"] = conn.execute(
+            "SELECT COUNT(*) FROM addon_scans WHERE status = 'complete' AND api_final = 1"
+            " AND api_house_id IS NOT NULL AND started_at <= ?",
+            (int(_meta(conn, DONE_KEY) or 0),)).fetchone()[0]
+    except sqlite3.OperationalError:
+        pass
     with write_tx(conn):
         conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (STATS_KEY, json.dumps(totals)))
     log.info("In-game timing: %s", totals)

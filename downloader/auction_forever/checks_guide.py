@@ -362,12 +362,18 @@ go faster raise the arm B share in Settings (e.g. 50 %); 0 turns the test off.</
         "How much do your in-game scans sharpen the clock of the sales?",
         "Between two API pictures there is a dark hour. A scan in between is a third, sharper"
         " picture: it tells which auctions were still there and which had gone, to the minute.",
-        "Scans used; still listed / gone / new auctions; sale chances changed; how old the API"
+        "New scans used in the last pass (and in all); still listed / gone / new auctions;"
+        " sale chances changed; how old the API"
         " pictures are when published.",
         """<p><b>What it means.</b> Between two API pictures (say 10:00 and 11:00) there is an
 hour in the dark. If you scan in game at 10:30, your scan is a third picture in between,
 much sharper:</p>
-<ul><li><b>still listed</b>: auctions your scan still saw; they were alive at 10:30, not
+<ul><li><b>scans used</b>: each scan is used once, in the first pass after the next API
+picture is in (about an hour later; before that its matches can still change). So a pass
+shows only the scans new since the pass before; every earlier scan was used in an earlier
+pass and still counts. "Since you started" counts them all; "waiting" are the scans that
+wait for their next API picture.</li>
+<li><b>still listed</b>: auctions your scan still saw; they were alive at 10:30, not
 only at 10:00.</li>
 <li><b>gone</b>: no longer there at 10:30; their end is between 10:00 and 10:30, not 10:00
 and 11:00.</li>
@@ -727,8 +733,11 @@ def intrahour(result: dict) -> Verdict:
     # lag_measured: the median as measured (it can be below 0); older passes
     # only stored lag_minutes, the delay in use (never below 0)
     lag = ih.get("lag_measured", ih.get("lag_minutes"))
-    v = Verdict(headline=f"{fmt.num(scans)} scans", tone="green")
-    v.text = (f"Your scans changed the sale chance of {fmt.num(int(ih.get('changed') or 0))}"
+    v = Verdict(headline=f"{fmt.num(scans)} new scans", tone="green")
+    total = ih.get("scans_total")
+    v.text = (f"{fmt.num(scans)} new scans in this pass"
+              + (f" ({fmt.num(int(total))} since you started)" if total else "")
+              + f" changed the sale chance of {fmt.num(int(ih.get('changed') or 0))}"
               " auctions; ")
     if lag is None:
         v.text += "the age of the API pictures is not measured yet (too few new prices)."
