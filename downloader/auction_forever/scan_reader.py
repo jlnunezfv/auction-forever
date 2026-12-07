@@ -388,13 +388,20 @@ class MailResult:
         """Sale or purchase price of the whole stack (sold and won only)."""
         if self.outcome not in ("sold", "won"):
             return None
-        return self.buyout or self.bid or None
+        # The bid is what the buyer paid. On WoW Forever the "buyout" field of
+        # a commodity invoice holds the unit count, not the price.
+        return self.bid or self.buyout or None
 
     @property
     def net(self) -> Optional[int]:
-        """Gold earned by a sale: price minus the cut (the deposit is refunded)."""
+        """Gold earned by a sale: price minus the cut (the deposit is refunded).
+        From the invoice, so a mail whose gold was already taken (money 0)
+        still gives the right amount."""
         if self.outcome != "sold":
             return None
+        gross = self.gross
+        if gross and self.cut is not None:
+            return gross - self.cut
         return self.money - (self.deposit or 0)
 
     @property

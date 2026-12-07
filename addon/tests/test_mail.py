@@ -92,6 +92,30 @@ class MailTest(AddonTestCase):
         self.assertEqual(len(results), 2)
         self.assertNotEqual(results[0].mailKey, results[1].mailKey)
 
+    def test_taking_the_gold_or_items_does_not_record_the_mail_again(self):
+        self.set_mails(self.SAMPLE)
+        self.open_mailbox()
+        # The gold of the sale and the items of the expired / cancelled mails taken.
+        self.lua.execute("""
+            for _, m in ipairs(Mock.mails) do
+                m.money = 0; m.itemCount = 0; m.firstItemQuantity = nil; m.firstItemLink = nil
+            end
+        """)
+        self.open_mailbox()
+        self.assertEqual(len(self.results()), 5)
+
+    def test_commodity_sale_price_is_the_bid(self):
+        # WoW Forever: the buyout field of a commodity invoice holds the unit count.
+        mail = """{ sender = "Horde Auction House", subject = "Auction successful: Wool Cloth (7)",
+          money = 1270, daysLeft = 29,
+          invoice = { type = "seller", item = "Wool Cloth", player = "B", bid = 1288,
+                      buyout = 7, deposit = 46, cut = 64, count = 7 } }"""
+        self.set_mails("{" + mail + "}")
+        self.open_mailbox()
+        text = "AuctionForeverScannerDB = " + self.lua.eval("Mock.Serialize(AuctionForeverScannerDB)") + "\n"
+        sold = scan_reader.load_mail_results_from_text(text)[0]
+        self.assertEqual((sold.gross, sold.net, round(sold.unit_price)), (1288, 1224, 184))
+
     def test_reader_loads_mail_results(self):
         self.set_mails(self.SAMPLE)
         self.open_mailbox()

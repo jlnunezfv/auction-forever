@@ -143,11 +143,33 @@ function Mail.ReadMail(index, now)
 end
 
 -- The same mail read again gives the same signature and nearly the same time.
+-- The signature is part of the mail key the desktop app stores: its form
+-- must not change.
 local function Signature(result)
     return table.concat({
         result.outcome, result.subject, result.money, result.quantity or "",
         result.bid or "", result.buyout or "", result.otherPlayer or "",
     }, "|")
+end
+
+-- What stays the same when the gold or the items of the mail are taken: the
+-- signature without its money and quantity (fields 3 and 4). Recognises the
+-- mail again then, so it is not recorded a second time (before 1.7.0 it was).
+function Mail.StableSignature(signature)
+    if type(signature) ~= "string" then
+        return nil
+    end
+    local parts = {}
+    for part in (signature .. "|"):gmatch("(.-)|") do
+        parts[#parts + 1] = part
+    end
+    local n = #parts
+    if n < 7 then
+        return signature
+    end
+    -- the subject may hold "|": the last five fields are counted from the end
+    local head = table.concat(parts, "|", 1, n - 5)
+    return table.concat({ head, parts[n - 2], parts[n - 1], parts[n] }, "|")
 end
 
 function Mail:ScanInbox()
@@ -162,11 +184,12 @@ function Mail:ScanInbox()
     -- Index known results of this character by signature.
     local known = {}
     for _, record in ipairs(db.mailResults) do
-        if record.character == character and record.realm == realm then
-            local list = known[record.signature]
+        local stable = Mail.StableSignature(record.signature)
+        if record.character == character and record.realm == realm and stable then
+            local list = known[stable]
             if not list then
                 list = {}
-                known[record.signature] = list
+                known[stable] = list
             end
             list[#list + 1] = record
         end
@@ -180,7 +203,7 @@ function Mail:ScanInbox()
         if result then
             local signature = Signature(result)
             local match
-            for _, record in ipairs(known[signature] or {}) do
+            for _, record in ipairs(known[Mail.StableSignature(signature)] or {}) do
                 if not used[record] and math.abs(record.receivedAt - result.receivedAt) <= SAME_MAIL_SECONDS then
                     match = record
                     break

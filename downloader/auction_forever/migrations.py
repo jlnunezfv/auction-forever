@@ -154,3 +154,57 @@ def _v18(conn: sqlite3.Connection) -> None:
     conn.executemany("UPDATE auctions SET listed_h=?, posted_after=?, p_sold=?"
                      " WHERE region=? AND house_id=? AND auction_id=?", rows)
     conn.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (REBUILD_ROLLUPS_KEY,))
+
+
+@step(19, "repair your sales read from the mailbox (commodity prices, mails counted twice)"
+          " and look for their API auctions again (sale check)")
+def _v19(conn: sqlite3.Connection) -> None:
+    """Scanner addons before 1.7.0 recorded a mail again once its gold or items
+    were taken, and the app read the price of a commodity sale from the
+    invoice's buyout field, which holds the unit count on WoW Forever. The
+    invoice's bid is in the mail key: prices are read again from it, the
+    second reads go to my_mail_skipped, and the sales get their API auction
+    with the wider window of ingame._mail_auction."""
+    from . import ingame
+
+    rows = conn.execute(
+        "SELECT rowid, region, character, mail_key, outcome, quantity, gross, cut, net,"
+        " imported_at FROM my_auction_results").fetchall()
+    fixes = []
+    for rowid, _region, _char, key, outcome, qty, gross, cut, net, _imp in rows:
+        fields = ingame.mail_key_fields(key)
+        if outcome != "sold" or not fields or not fields["bid"] or fields["bid"] == gross:
+            continue
+        bid = fields["bid"]
+        fixes.append((bid, int(round(bid / qty)) if qty else None,
+                      bid - cut if cut is not None else net, rowid))
+    conn.executemany("UPDATE my_auction_results SET gross=?, unit_price=?, net=?,"
+                     " auction_id=NULL WHERE rowid=?", fixes)
+    # second reads: each paired with one first read of the same mail close in time
+    groups: dict = {}
+    for rowid, region, char, key, _o, _q, _g, _c, _n, imported in rows:
+        fields = ingame.mail_key_fields(key)
+        ident = ingame.mail_identity(fields)
+        if ident is not None:
+            groups.setdefault((region, (char or "").lower(), ident), []).append(
+                (int(key.partition(":")[0]), ingame.mail_taken(fields), rowid, region, char,
+                 key, imported))
+    gone = []
+    for items in groups.values():
+        firsts = [i for i in items if not i[1]]
+        used: set = set()
+        for second in sorted((i for i in items if i[1]), key=lambda i: i[0]):
+            pick = min((f for f in firsts if f[2] not in used
+                        and abs(f[0] - second[0]) <= ingame.SAME_MAIL_SECONDS),
+                       key=lambda f: abs(f[0] - second[0]), default=None)
+            if pick is not None:
+                used.add(pick[2])
+                gone.append(second)
+    conn.executemany("INSERT OR IGNORE INTO my_mail_skipped (region, character, mail_key,"
+                     " imported_at) VALUES (?,?,?,?)", [(g[3], g[4], g[5], g[6]) for g in gone])
+    conn.executemany("DELETE FROM my_auction_results WHERE rowid=?", [(g[2],) for g in gone])
+    for (region,) in conn.execute("SELECT DISTINCT region FROM my_auction_results").fetchall():
+        try:
+            ingame.match_mails(conn, region, 0, in_tx=True)
+        except sqlite3.OperationalError as exc:  # no auctions index yet (old layout)
+            log.warning("Sales not matched with the API: %s", exc)

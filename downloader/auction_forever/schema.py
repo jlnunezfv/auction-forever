@@ -281,6 +281,16 @@ CREATE TABLE IF NOT EXISTS my_auction_results (
     PRIMARY KEY (region, character, mail_key)
 );
 CREATE INDEX IF NOT EXISTS ix_my_results_item ON my_auction_results (item_id, received_at);
+-- Mails the scanner addon recorded twice (before 1.7.0): the second read of a
+-- mail after its gold or items were taken. Kept only so they are not imported
+-- again and the addon is told it may free them (scanner_note.py).
+CREATE TABLE IF NOT EXISTS my_mail_skipped (
+    region      TEXT NOT NULL,
+    character   TEXT NOT NULL,
+    mail_key    TEXT NOT NULL,
+    imported_at INTEGER NOT NULL,
+    PRIMARY KEY (region, character, mail_key)
+);
 
 -- Items you follow in the window (Watchlist), with optional price alerts:
 -- a tray notice when the lowest price listed is at or below alert_price, or

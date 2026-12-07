@@ -220,9 +220,17 @@ many new results were recorded.
 | attachments | Number of attached items (expired, cancelled, won) |
 | bid, buyout, deposit, cut, otherPlayer | Only for `sold` and `won` (from the invoice). Copper, whole stack. `otherPlayer` is the buyer (sold) or seller (won) |
 
-A sale's gross price is `buyout` (or `bid` when the buyout is 0) and its net
-gold is `money - deposit`. Pending sales ("Sale pending", money not yet
+A sale's gross price is `bid`, what the buyer paid (`buyout` when the bid is
+0): on WoW Forever the `buyout` field of a commodity invoice holds the unit
+count, not a price. Its net gold is `bid - cut` (`money - deposit` while the
+gold is still in the mail). Pending sales ("Sale pending", money not yet
 delivered) are skipped; the final "Auction successful" mail is recorded.
+
+Since 1.7.0 a mail is recognised by its signature without the money and the
+quantity, so taking its gold or items does not record it again. Versions
+before recorded such a mail a second time; the app keeps only the key of
+those second reads (not counted as results) and lists it in the import note,
+so the addon frees it.
 
 Keep the file in place after importing: the addon de-duplicates mails against
 the records it holds, so deleting the file would record mails still in the

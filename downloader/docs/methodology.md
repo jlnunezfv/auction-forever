@@ -140,7 +140,9 @@ the map moves 80 % to 70 %, so the 80 % price goes down.
 ## 5. My auctions as ground truth (12.10)
 
 Your own results are the most valuable data: the mailbox results the scanner addon reads
-(sold / expired / cancelled) and the posts made with Price Broker Forever (price, stack,
+(sold / expired / cancelled; the price of a sale is the invoice's bid, what the buyer paid:
+on WoW Forever the buyout field of a commodity invoice holds the unit count) and the posts
+made with Price Broker Forever (price, stack,
 listing time and moment of posting). A post and its mail are paired (same character, item
 and stack; the mail within the listing time plus 2 h). Each pair is a
 case: the raw chance the model gave when you posted, and whether it sold within 2, 8 and 24
@@ -759,7 +761,10 @@ auction (last 30 days) and the mailbox results stored (up to 10,000, newest firs
 next /reload or login the scanner frees them: an imported scan keeps only its summary
 (times, house, count), an imported mail result keeps only its key, arrival time and
 signature while the mail can still be in the mailbox (31 days: auction mails last 30), so
-the same mail is never recorded twice under a new key, and is then removed. Scans and mails
+the same mail is never recorded twice under a new key, and is then removed.
+Since scanner 1.7.0 a mail is recognised without its gold and items, so taking them does
+not record it again; for the second reads the older versions recorded, the app keeps only
+their keys (not counted as results) and tells the addon it may free them too. Scans and mails
 the app has not stored stay whole. The chat says what was freed when the addon loads.
 Settings, box "WoW: Forever addon", "Let the addon free what the app already imported" (on by default)
 switches it off.
@@ -835,10 +840,13 @@ the recommended price and its chances, kept 90 days.
 auction; a result mail with the same id belongs to that post before any pairing by item,
 price and time.
 
-**Sale check** (D1): the API never says whether an auction sold. Your own auctions
-matched to an API auction show what the app guessed (sold, expired, relisted...) against
-your mailbox (the truth), over 30 days. With at least 30
-auctions and on, the demand of the market is scaled by
+**Sale check** (D1): the API never says whether an auction sold. Your posts made with
+Price Broker keep the id the game gave the auction; once all their mails came, the API
+auction with that id shows what the app guessed (sold, expired, relisted...) against your
+mailbox (the truth), over 30 days. Sold and unsold posts are taken alike: a sale
+mail matched to an API auction by price would only add sales and push the factor up, so it
+is not used here. With at least 30 auctions and
+on, the demand of the market is scaled by
 
 ```
 factor = true sales / sales the app counted   (between 0.5 and 2)

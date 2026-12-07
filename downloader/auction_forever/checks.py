@@ -6,7 +6,12 @@ D1 sale check: the API never says whether an auction sold; the app guesses
 it (history.guess_outcome and the cancellation checks of section 1). Your
 own auctions have the true answer in your mailbox (sold / expired /
 cancelled), and the ones matched to an API auction show what the app
-guessed for them. Rows (part = guess -> truth, cases = auctions):
+guessed for them. The auctions checked are your posts made with Price
+Broker, which keeps the game's auction id, once all their mails came
+(sellresults pairing). They are taken whatever happened to them: a sale
+mail matched to an API auction by price (ingame._mail_auction) would only
+add sales and push the factor up, so it is not used here.
+Rows (part = guess -> truth, cases = auctions):
 
     sold -> sold            right
     sold -> expired/cancel  the app counted a sale that was not one
@@ -71,6 +76,31 @@ def _guess(outcome: str | None, signal: str | None) -> str:
     return outcome or "listed"
 
 
+def _post_rows(conn, region: str, houses: tuple, now: int, since: int) -> list:
+    """(auction id, truth, app outcome, cancel signal) of your posts made with
+    Price Broker whose game auction id is an ended API auction and whose
+    mails all came (sellresults pairing), sold or not."""
+    from . import sellresults
+
+    posts = [p for p in sellresults.load(conn, region, now, days=CHECK_DAYS).posts
+             if p.get("auction_id") and p["posted_at"] >= since
+             and p.get("status") in ("sold", "expired", "cancelled")]
+    if not posts:
+        return []
+    out = []
+    for p in posts:
+        try:
+            row = conn.execute(
+                "SELECT outcome, cancel_signal FROM auctions WHERE region=? AND auction_id=?"
+                f" AND house_id {_in(houses)} AND ended_at IS NOT NULL",
+                (region, p["auction_id"], *houses)).fetchone()
+        except sqlite3.OperationalError:
+            return []
+        if row:
+            out.append((p["auction_id"], p["status"], row[0], row[1]))
+    return out
+
+
 def sale_check(conn, region: str, scope: str, houses, now: int) -> float | None:
     """D1: compares what the app guessed for your own auctions with your
     mailbox and writes the rows. Returns the demand factor, or None when it
@@ -78,19 +108,14 @@ def sale_check(conn, region: str, scope: str, houses, now: int) -> float | None:
     houses = tuple(houses)
     if not houses:
         return None
+    since = now - CHECK_DAYS * 86400
     try:
-        rows = conn.execute(
-            "SELECT r.outcome, a.outcome, a.cancel_signal, r.quantity FROM my_auction_results r"
-            " JOIN auctions a ON a.region = r.region AND a.house_id = r.house_id"
-            " AND a.auction_id = r.auction_id"
-            f" WHERE r.region = ? AND r.house_id {_in(houses)} AND r.received_at >= ?"
-            " AND r.auction_id IS NOT NULL AND a.ended_at IS NOT NULL",
-            (region, *houses, now - CHECK_DAYS * 86400)).fetchall()
+        rows = [r[1:] for r in _post_rows(conn, region, houses, now, since)]
     except sqlite3.OperationalError:
         return None
     counts: dict = {}
     true_sold = counted_sold = 0
-    for truth, outcome, signal, qty in rows:
+    for truth, outcome, signal in rows:
         guess = _guess(outcome, signal)
         counts[(guess, truth)] = counts.get((guess, truth), 0) + 1
         true_sold += truth == "sold"
