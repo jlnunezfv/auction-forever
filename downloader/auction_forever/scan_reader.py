@@ -56,7 +56,7 @@ _TOKEN_RE = re.compile(
     (?P<ws>\s+)
   | (?P<comment>--\[(?P<eq>=*)\[.*?\](?P=eq)\]|--[^\n]*)
   | (?P<number>-?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?))
-  | (?P<string>"(?:[^"\\\n]|\\.|\\\n)*"|'(?:[^'\\\n]|\\.|\\\n)*')
+  | (?P<string>"[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\\\n]*(?:\\.[^'\\\n]*)*')
   | (?P<name>[A-Za-z_][A-Za-z0-9_]*)
   | (?P<punct>[{}\[\]=,;])
     """,
@@ -80,7 +80,15 @@ def _escape(match: re.Match) -> str:
 def _unescape(body: str) -> str:
     # One regular expression pass, and none for the many strings without a
     # backslash (character by character took about half of reading a file).
-    text = _ESCAPE_RE.sub(_escape, body) if "\\" in body else body
+    # The scanner's row chunks hold only "\n" escapes (rows joined by
+    # newlines): those are replaced in one step. Any backslash left after it
+    # (another escape, or "\\" before an n) takes the general pass.
+    if "\\" not in body:
+        text = body
+    else:
+        text = body.replace("\\n", "\n")
+        if "\\" in text:
+            text = _ESCAPE_RE.sub(_escape, body)
     # WoW strings are UTF-8 bytes; \ddd escapes produce single bytes.
     try:
         return text.encode("latin-1").decode("utf-8")

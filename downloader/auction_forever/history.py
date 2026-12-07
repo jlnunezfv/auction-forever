@@ -757,7 +757,7 @@ class HistoryDB:
             it = tuple(it) + (None,) * (7 - len(it))
             item_id, name, quality, sell, klass, sub, level = it[:7]
             rows.append((item_id, name, quality, ts, sell, klass, sub, level))
-        with self.conn:
+        with self._tx():  # history.db's lock only (see prune_auctions)
             self.conn.executemany(
                 "INSERT OR REPLACE INTO items (item_id, name, quality, fetched_at, sell_price,"
                 " item_class, item_subclass, item_level) VALUES (?,?,?,?,?,?,?,?)", rows)
@@ -1051,7 +1051,7 @@ class HistoryDB:
         for t in timestamps:
             minute = int(t) - int(t) % 60
             per_minute[minute] = per_minute.get(minute, 0) + 1
-        with self.conn:
+        with self._tx():  # history.db's lock only (see prune_auctions)
             self.conn.executemany(
                 "INSERT INTO api_requests VALUES (?, ?) ON CONFLICT(minute)"
                 " DO UPDATE SET count = count + excluded.count", per_minute.items())
@@ -1065,7 +1065,7 @@ class HistoryDB:
             self.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
 
     def set_last_run_requests(self, count: int, when: datetime) -> None:
-        with self.conn:
+        with self._tx():  # history.db's lock only (see prune_auctions)
             self.conn.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", [
                 ("last_run_requests", str(count)),
                 ("last_run_at", str(int(when.timestamp())))])
@@ -1092,7 +1092,11 @@ class HistoryDB:
         houses = self.conn.execute(
             "SELECT region, house_id FROM snapshots GROUP BY 1, 2"
             " UNION SELECT region, house_id FROM houses").fetchall()
-        with self.conn:
+        # history.db's write lock only (write_tx): Python's implicit BEGIN
+        # IMMEDIATE (`with self.conn:`) locks every attached file, so the
+        # download waited here for the statistics job's stats.db lock (2.5
+        # minutes on 2026-12-07 while the daily sums were added up).
+        with self._tx():
             for region, house_id in houses:
                 self.conn.execute(
                     "DELETE FROM auctions INDEXED BY ix_auctions_ended WHERE region=?"

@@ -226,11 +226,12 @@ def bounds_of_scan(conn, region: str, house: int, times: list[int], started: int
     return rows, counts
 
 
-def refine(conn, now: int | None = None) -> int:
+def refine(conn, now: int | None = None, days: dict | None = None) -> int:
     """Uses the in-game scans not used yet (matched with the API, so their
     house is known) and recomputes the sale chance of the unknown auctions
     they time. Returns the auctions whose chance changed (the daily sums
-    must then be added up again)."""
+    of their days must then be added up again: kpis.redo_rollup_days).
+    `days`, when given, receives {(region, house_id): {day of their end}}."""
     from .history import write_tx
     if not INGAME_TIMING:
         return 0
@@ -247,7 +248,7 @@ def refine(conn, now: int | None = None) -> int:
     if API_LAG_AUTO and _meta(conn, LAG_KEY) is None:
         _measure_past(conn, done_to, times_of)
     if not scans:
-        return _apply(conn)
+        return _apply(conn, days)
     with write_tx(conn):
         conn.execute(BOUNDS_SQL)
     try:
@@ -281,7 +282,7 @@ def refine(conn, now: int | None = None) -> int:
             totals[k] += counts.get(k, 0)
     _NEW.clear()
     _OLD.clear()
-    changed = _apply(conn)
+    changed = _apply(conn, days)
     totals["changed"] = changed
     totals["lag_minutes"] = round(lag_seconds(conn) / 60, 1)
     med, n = measured_lag(conn)
@@ -326,9 +327,10 @@ def _measure_past(conn, done_to: int, times_of: dict) -> None:
     log.info("In-game timing: API delay measured again on %d past scans", len(lags))
 
 
-def _apply(conn) -> int:
+def _apply(conn, days: dict | None = None) -> int:
     """The sale chance of the ended unknown auctions with new bounds; the
-    bounds of every ended auction are then dropped."""
+    bounds of every ended auction are then dropped. `days` receives the
+    days (ended_at // 86400) of the changed auctions per house."""
     from .history import write_tx
     try:
         rows = conn.execute(
@@ -349,6 +351,8 @@ def _apply(conn) -> int:
                              max(last, alive_to or last), min(ended, gone_by or ended))
         if p is not None and (old is None or abs(p - old) > 1e-6):
             updates.append((p, region, house, auction))
+            if days is not None:
+                days.setdefault((region, house), set()).add(ended // 86400)
     if done:
         with write_tx(conn):
             conn.executemany("UPDATE auctions SET p_sold=? WHERE region=? AND house_id=?"

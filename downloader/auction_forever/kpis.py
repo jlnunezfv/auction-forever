@@ -255,7 +255,7 @@ _HI = "(CASE time_left WHEN 'SHORT' THEN 0.5 WHEN 'MEDIUM' THEN 2 WHEN 'LONG' TH
 _W = f"MAX(0.0, MIN(1.0, ({_HI} - (ended_at - last_seen) / 3600.0) / ({_HI} - {_LO})))"
 _CANCELLED = "(outcome = 'sold' AND cancel_signal IN ('relist', 'undercut'))"
 
-# 9.1 cleaning, per auction, as columns (ended auctions after `ended_at > ?`).
+# 9.1 cleaning, per auction, as columns (ended auctions with lo < ended_at <= hi).
 _UNITS = f"""
 SELECT item_id, COALESCE(suffix, '') AS suffix, unit_price, first_seen, ended_at, outcome,
        cancel_signal,
@@ -266,7 +266,7 @@ SELECT item_id, COALESCE(suffix, '') AS suffix, unit_price, first_seen, ended_at
        CASE WHEN outcome = 'unknown' THEN quantity * (1 - {{w}}) ELSE 0 END AS unk_expired,
        CASE WHEN outcome = 'sold' THEN sold_quantity ELSE 0 END AS stored_sold
 FROM auctions INDEXED BY ix_auctions_ended
-WHERE region = ? AND house_id = ? AND ended_at > ? AND ended_at IS NOT NULL
+WHERE region = ? AND house_id = ? AND ended_at > ? AND ended_at <= ?
   AND unit_price IS NOT NULL AND ended_at - last_seen <= {MAX_GAP_H * 3600}
 """
 
@@ -454,11 +454,85 @@ def update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> None
         _update_rollups(conn, region, house_id)
 
 
-def _update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> None:
+def _register(conn: sqlite3.Connection) -> None:
     conn.create_function("kpi_bucket", 1, price_bucket, deterministic=True)
     conn.create_function("kpi_rb", 2, sellmodel.r_bucket, deterministic=True)
     conn.create_function("kpi_ln", 1, lambda v: math.log(v) if v and v > 0 else 0.0,
                          deterministic=True)
+
+
+def _add_ended(conn: sqlite3.Connection, region: str, house_id: int, lo: int, hi: int,
+               first_scan: int) -> None:
+    """Add the auctions of a house that ended in lo < ended_at <= hi to the
+    daily sums (kpi_daily, kpi_hours, kpi_to_sell)."""
+    args = (region, house_id, lo, hi)
+    key = "region, house_id, item_id, suffix, day"
+    sums = ("ended", "with_sale", "genuine", "unk_sold", "expired", "unk_expired",
+            "cancelled", "stored_sold", "sold_value")
+    conn.execute(
+        f"INSERT INTO kpi_daily SELECT ?, ?, item_id, suffix, ended_at / 86400,"
+        f" kpi_bucket(unit_price), COUNT(*), SUM(genuine + unk_sold > 0),"
+        f" SUM(genuine), SUM(unk_sold), SUM(expired), SUM(unk_expired), SUM(cancelled),"
+        f" SUM(stored_sold), SUM(unit_price * (genuine + unk_sold)) FROM ({_units_sql()})"
+        f" WHERE true GROUP BY 3, 4, 5, 6 ON CONFLICT ({key}, bucket) DO UPDATE SET "
+        + ", ".join(f"{c} = {c} + excluded.{c}" for c in sums),
+        (region, house_id, *args))
+    conn.execute(
+        f"INSERT INTO kpi_hours SELECT ?, ?, item_id, suffix, ended_at / 86400,"
+        f" CAST(ended_at / 3600 AS INTEGER) % 24, SUM(genuine + unk_sold)"
+        f" FROM ({_units_sql()}) WHERE genuine + unk_sold > 0 GROUP BY 3, 4, 5, 6"
+        f" ON CONFLICT ({key}, hour) DO UPDATE SET units = units + excluded.units",
+        (region, house_id, *args))
+    conn.execute(
+        f"INSERT INTO kpi_to_sell SELECT ?, ?, item_id, suffix, ended_at / 86400,"
+        f" CAST(ROUND((ended_at - first_seen) / 360.0) AS INTEGER), COUNT(*)"
+        f" FROM ({_units_sql()}) WHERE outcome = 'sold' AND COALESCE(cancel_signal, '') = ''"
+        f" AND first_seen > ? GROUP BY 3, 4, 5, 6"
+        f" ON CONFLICT ({key}, tenths) DO UPDATE SET n = n + excluded.n",
+        (region, house_id, *args, first_scan or 0))
+
+
+def _first_scan(conn: sqlite3.Connection, region: str, house_id: int) -> int:
+    return conn.execute("SELECT MIN(taken_at) FROM snapshots WHERE region=? AND house_id=?",
+                        (region, house_id)).fetchone()[0] or 0
+
+
+def redo_rollup_days(conn: sqlite3.Connection, days: dict) -> int:
+    """Add up again only the days whose ended auctions changed: days maps
+    (region, house_id) to the days (unix time // 86400) of the auctions whose
+    sale chance changed (intrahour.refine). The same sums as reset_rollups
+    followed by a full update, without reading every ended auction of the
+    window again (that took minutes after every in-game scan). Days beyond
+    what was already added (ended_to) are left to update_rollups. Returns
+    the days added up again."""
+    from .history import stats_tx
+
+    redone = 0
+    for (region, house_id), wanted in sorted(days.items()):
+        if not wanted:
+            continue
+        with stats_tx(conn):
+            _register(conn)
+            row = conn.execute("SELECT ended_to FROM kpi_rollup_state WHERE region=?"
+                               " AND house_id=?", (region, house_id)).fetchone()
+            ended_to = row[0] if row else 0
+            if not ended_to:
+                continue  # nothing added yet: update_rollups adds everything
+            first_scan = _first_scan(conn, region, house_id)
+            for day in sorted(d for d in wanted if d <= ended_to // 86400):
+                for table in ("kpi_daily", "kpi_hours", "kpi_to_sell"):
+                    conn.execute(f"DELETE FROM {table} WHERE region=? AND house_id=?"
+                                 " AND day=?", (region, house_id, day))
+                _add_ended(conn, region, house_id, day * 86400 - 1,
+                           min(day * 86400 + 86399, ended_to), first_scan)
+                redone += 1
+            conn.execute("UPDATE kpi_rollup_state SET changed_at = ? WHERE region=?"
+                         " AND house_id=?", (time.time_ns(), region, house_id))
+    return redone
+
+
+def _update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> None:
+    _register(conn)
     row = conn.execute("SELECT ended_to, scans_to, posted_to, prices_to, stacks_to, changed_at"
                        " FROM kpi_rollup_state WHERE region=? AND house_id=?",
                        (region, house_id)).fetchone()
@@ -467,34 +541,10 @@ def _update_rollups(conn: sqlite3.Connection, region: str, house_id: int) -> Non
     before = (ended_to, scans_to, posted_to, prices_to, stacks_to)
     new_ended = conn.execute("SELECT MAX(ended_at) FROM auctions WHERE region=? AND house_id=?"
                              " AND ended_at > ?", (region, house_id, ended_to)).fetchone()[0]
-    args = (region, house_id, ended_to)
     key = "region, house_id, item_id, suffix, day"
     if new_ended is not None:
-        sums = ("ended", "with_sale", "genuine", "unk_sold", "expired", "unk_expired",
-                "cancelled", "stored_sold", "sold_value")
-        conn.execute(
-            f"INSERT INTO kpi_daily SELECT ?, ?, item_id, suffix, ended_at / 86400,"
-            f" kpi_bucket(unit_price), COUNT(*), SUM(genuine + unk_sold > 0),"
-            f" SUM(genuine), SUM(unk_sold), SUM(expired), SUM(unk_expired), SUM(cancelled),"
-            f" SUM(stored_sold), SUM(unit_price * (genuine + unk_sold)) FROM ({_units_sql()})"
-            f" WHERE true GROUP BY 3, 4, 5, 6 ON CONFLICT ({key}, bucket) DO UPDATE SET "
-            + ", ".join(f"{c} = {c} + excluded.{c}" for c in sums),
-            (region, house_id, *args))
-        conn.execute(
-            f"INSERT INTO kpi_hours SELECT ?, ?, item_id, suffix, ended_at / 86400,"
-            f" CAST(ended_at / 3600 AS INTEGER) % 24, SUM(genuine + unk_sold)"
-            f" FROM ({_units_sql()}) WHERE genuine + unk_sold > 0 GROUP BY 3, 4, 5, 6"
-            f" ON CONFLICT ({key}, hour) DO UPDATE SET units = units + excluded.units",
-            (region, house_id, *args))
-        first_scan = conn.execute("SELECT MIN(taken_at) FROM snapshots WHERE region=?"
-                                  " AND house_id=?", (region, house_id)).fetchone()[0]
-        conn.execute(
-            f"INSERT INTO kpi_to_sell SELECT ?, ?, item_id, suffix, ended_at / 86400,"
-            f" CAST(ROUND((ended_at - first_seen) / 360.0) AS INTEGER), COUNT(*)"
-            f" FROM ({_units_sql()}) WHERE outcome = 'sold' AND COALESCE(cancel_signal, '') = ''"
-            f" AND first_seen > ? GROUP BY 3, 4, 5, 6"
-            f" ON CONFLICT ({key}, tenths) DO UPDATE SET n = n + excluded.n",
-            (region, house_id, *args, first_scan or 0))
+        _add_ended(conn, region, house_id, ended_to, new_ended,
+                   _first_scan(conn, region, house_id))
         ended_to = new_ended
     # Scans: each one counts until the next scan of the house (gaps over
     # MAX_GAP_H count nothing), so a scan is added once the next one exists.
@@ -967,10 +1017,13 @@ def prepare_kpis(conn: sqlite3.Connection, region: str | None = None,
     from . import intrahour, migrations
     if progress:
         progress(0, None, "using the in-game scans to time the auctions")
-    if intrahour.refine(conn):
-        reset_rollups(conn)  # sale chances changed: add the ended auctions up again
-    elif _meta(conn, migrations.REBUILD_ROLLUPS_KEY):
+    changed_days: dict = {}
+    if _meta(conn, migrations.REBUILD_ROLLUPS_KEY):
+        intrahour.refine(conn)
         reset_rollups(conn)
+    elif intrahour.refine(conn, days=changed_days):
+        # sale chances changed: add up again only the days of those auctions
+        redo_rollup_days(conn, changed_days)
     _del_meta(conn, migrations.REBUILD_ROLLUPS_KEY)
     houses = conn.execute("SELECT DISTINCT region, house_id FROM snapshots"
                           + (" WHERE region = ?" if region else "") + " ORDER BY 1, 2",
