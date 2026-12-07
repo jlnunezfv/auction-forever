@@ -466,6 +466,15 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom)
 
     if price and settings.respectFloor and entry and entry.floor and entry.floor > 0
         and price < entry.floor then
+        -- The floor above the cheapest other auction: posting at it would sit
+        -- behind cheaper units and hardly sell. Wait instead (no price), unless
+        -- waitAboveCheapest is off.
+        if lowest and entry.floor > lowest and settings.waitAboveCheapest ~= false then
+            return nil, string.format("Wait: the app's floor (%s) is above the cheapest auction"
+                .. " (%s), so it would hardly sell now. Type a price to post anyway.",
+                ns.MoneyString and ns.MoneyString(entry.floor) or tostring(entry.floor),
+                ns.MoneyString and ns.MoneyString(lowest) or tostring(lowest))
+        end
         price, reason = entry.floor, "raised to the app's floor price (cheapest sensible price)"
     end
     if not price then

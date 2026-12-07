@@ -437,6 +437,14 @@ PARAMS: tuple[Param, ...] = (
           "Days of your mailbox results used.", ((O, "OWN_DAYS", 1),)),
     Param("own_half_life", "own", "My results: weight halves every", 21.0, "days", 1, 365,
           "Older results of yours weigh less.", ((O, "OWN_HALF_LIFE_D", 1),)),
+    Param("promise_out_of_sample", "own", "Promised vs achieved: only earlier results", True,
+          "bool", help="Each auction's promise uses the correction learned from your auctions"
+          " that had ended before it was posted. Off: the correction of now, fitted on the"
+          " same auctions it is judged on (the promise then follows what sold).",
+          targets=((O, "PROMISE_OUT_OF_SAMPLE", 1),)),
+    Param("promise_horizon", "own", "Promised vs achieved: tile horizon", 0, "hours", 0, 24,
+          "2, 8 or 24 h for the Checks tile; 0 = the \"Sell within\" you used most in Price"
+          " Broker (else 8 h).", ((O, "PROMISE_HORIZON", 1),)),
     Param("own_match_hours", "own", "Post and mail: time slack", 2.0, "hours", 0, 12,
           "A posted auction and its mail belong together when the mail arrives at most the"
           " listing time plus this many hours after posting.", ((O, "MATCH_SLACK_H", 1),)),

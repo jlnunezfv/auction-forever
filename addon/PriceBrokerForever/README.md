@@ -116,7 +116,7 @@ flip.
 | **Duration** | Auction duration. *Auto* = the listing time the app recommends for the price used (lowest expected cost of posting again, the app's Formulas & methodology section 13), else the shortest one that covers "Sell within". The totals line shows "(app)" when the app chose it. |
 | **Price** | *Smart*: the app's price, but undercut the cheapest other auction when it is cheaper. *App*: always the app's price. *Undercut*: always undercut the cheapest other auction. *Flip*: the resale price the app calculated for the flip (see "Selling a flip" below); items that are not a flip get the Smart price. Your own auctions are never undercut. |
 | **Undercut %** | How much cheaper than the cheapest auction (0 = by the smallest step, 1 copper or 1 silver). |
-| **Never below floor** | The suggested price is never under the app's floor price (the 25th percentile of real sales). |
+| **Never below floor** | The suggested price is never under the app's floor price (the lowest price worth posting at: the reserve price of the app). Since 1.15.0, when that floor is above the cheapest other auction no price is suggested ("Wait"): posting at it would sit behind cheaper units and hardly sell (on real data such posts almost never sold). Type a price to post anyway, or `/pbf floorwait` to go back to posting at the floor. |
 | **Never below cheapest** | In every price mode, when the cheapest other auction on sale now is dearer than the suggested price (cheaper auctions sold since the app's last download, which is up to an hour old), the price undercuts that auction instead, raising it by at most 50 % (`maxRaisePercent` in the saved settings). On by default. |
 | **Priced only** (on the bag list, since 1.14.0) | Hide bag items the app has no price for. |
 

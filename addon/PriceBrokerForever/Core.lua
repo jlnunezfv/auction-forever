@@ -53,8 +53,12 @@ ns.DEFAULTS = {
     neverBelowCheapest = true,
     -- ... raising the price by at most this percentage.
     maxRaisePercent = 50,
-    -- Never suggest less than the app's floor price (P25 of real sales).
+    -- Never suggest less than the app's floor price (the lowest price worth
+    -- posting at, from the app).
     respectFloor = true,
+    -- ... and when that floor is above the cheapest other auction, suggest no
+    -- price ("Wait") instead of posting behind cheaper units (/pbf floorwait).
+    waitAboveCheapest = true,
     -- Market to read prices from: "auto" (this realm and auction house) or a
     -- market key such as "pve_horde".
     market = "auto",
@@ -293,12 +297,18 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         if ns.Crafting:Scan() == nil then
             ns.Print("Open a profession window to record its recipes; talk to a vendor to record its prices.")
         end
+    elseif text == "floorwait" then
+        ns.settings.waitAboveCheapest = ns.settings.waitAboveCheapest == false
+        ns.Fire("SETTINGS_CHANGED")
+        ns.Print(ns.settings.waitAboveCheapest
+            and "Floor above the cheapest auction: suggest Wait (no price)."
+            or "Floor above the cheapest auction: suggest the floor price.")
     elseif text == "reset" then
         ns.db.settings = {}
         ns.InitDB()
         ns.Fire("SETTINGS_CHANGED")
         ns.Print("Settings reset.")
     else
-        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf reset")
+        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf floorwait (floor above the cheapest auction: wait or post at the floor), /pbf reset")
     end
 end
