@@ -375,7 +375,7 @@ function UI:CreateSettingsBar(panel)
     local floor = CheckBox(bar, "Never below floor", function() return ns.settings.respectFloor end,
         function(v) Changed("respectFloor", v) end)
     floor:SetPoint("LEFT", undercut, "RIGHT", 12, 0)
-    Tooltip(floor, "Never suggest less than the app's floor price (the lowest price worth posting at).")
+    Tooltip(floor, "Never suggest less than the app's floor price (the lowest price worth posting at). When the floor is above the cheapest other auction it suggests Wait (no price) instead; /pbf floorwait switches to posting at the floor.")
     controls.floor = floor
 
     local cheapest = CheckBox(bar, "Never below cheapest", function()

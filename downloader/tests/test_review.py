@@ -174,3 +174,50 @@ def test_results_by_price_mode():
     rows = {r["mode"]: r for r in sellresults.by_mode(posts)}
     assert rows["app"]["gold_per_hour"] == 1900 / 2
     assert rows["undercut"]["gold_per_hour"] == 760 / 4
+
+
+def test_promise_out_of_sample_and_tile_horizon():
+    from auction_forever import checks_guide
+    from auction_forever import sellmodel as sm
+    calibrated = lambda h, p: p                                   # noqa: E731
+    # three earlier auctions that never sold, then one posted after they ended
+    stamps = [(T0, 8, 0.5, 0.0, T0 + 8 * H), (T0, 8, 0.5, 0.0, T0 + 8 * H),
+              (T0, 8, 0.5, 0.0, T0 + 8 * H), (T0 + 9 * H, 8, 0.5, 1.0, T0 + 10 * H)]
+    offs = ownresults.offsets_before(stamps, calibrated)
+    assert offs[:3] == [0.0, 0.0, 0.0]          # nothing known yet when they were posted
+    assert offs[3] < 0                          # learned from the three unsold ones
+    rows = {r[0]: r for r in ownresults.promised_rows([], stamps, calibrated, -3.0,
+                                                      horizon=8)}
+    # out of sample: 3 x 0.5 + one lower, not the in-sample offset (-3 -> ~0.05)
+    assert 0.4 < rows["8h"][2] < 0.5
+    assert json.loads(rows["8h"][4])["main"] is True
+    old = ownresults.PROMISE_OUT_OF_SAMPLE
+    try:
+        ownresults.PROMISE_OUT_OF_SAMPLE = False
+        rows = {r[0]: r for r in ownresults.promised_rows([], stamps, calibrated, -3.0)}
+        assert math.isclose(rows["8h"][2], sm.logistic(sm.logit(0.5) - 3.0))
+    finally:
+        ownresults.PROMISE_OUT_OF_SAMPLE = old
+    # the tile reads the main horizon (24 h here), not 8 h
+    v = checks_guide.promised({"promised": [
+        {"part": "8h", "cases": 5, "promised": 0.2, "sold": 0.1, "gap": -0.1, "main": False},
+        {"part": "24h", "cases": 5, "promised": 0.6, "sold": 0.6, "gap": 0.0, "main": True}]})
+    assert v.headline.startswith("60") and v.text.startswith("24 h")
+
+
+def test_promise_horizon_follows_sell_within():
+    import sqlite3
+    import time as _t
+    conn = sqlite3.connect(":memory:")
+    assert ownresults.promise_horizon(conn, "eu") == 8          # no table: 8 h
+    conn.execute("CREATE TABLE my_posts (region, posted_at, sell_within)")
+    now = int(_t.time())
+    conn.executemany("INSERT INTO my_posts VALUES ('eu', ?, ?)",
+                     [(now, 24), (now, 24), (now, 8)])
+    assert ownresults.promise_horizon(conn, "eu") == 24
+    old = ownresults.PROMISE_HORIZON
+    try:
+        ownresults.PROMISE_HORIZON = 2
+        assert ownresults.promise_horizon(conn, "eu") == 2
+    finally:
+        ownresults.PROMISE_HORIZON = old

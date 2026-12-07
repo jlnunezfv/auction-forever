@@ -721,7 +721,13 @@ no in-game scans, or an API delay outside 3-50 minutes; 8 h sold in time 5 (oran
 <p><b>Promised vs achieved</b>: for each of your own auctions (Price Broker posts with their
 mailbox results), the chance the app gives at the moment it was posted (only older data,
 with every correction of sections 4 and 5) against whether it sold in time, per horizon and
-per week of posting for 8 h. A gap above 5 points shows the chances are too optimistic.</p>
+per week of posting for the tile's horizon ({v("promise_horizon")}; 0 = the "Sell within"
+you used most in Price Broker, else 8 h). With "only earlier results"
+({v("promise_out_of_sample")}) the market offset of your results (section 5) added to each
+auction is fitted only on the auctions that had ended before it was posted:</p>
+{f("promise(i) = logistic(logit(calibrated(h, p_raw(i))) + d(results ended before i was posted))")}
+<p>so an auction never corrects its own promise; off, the offset of now is used, fitted on
+the same auctions. A gap above 5 points shows the chances are too optimistic.</p>
 <p><b>By price mode</b>: the selling results of section 9 summed per price button of Price
 Broker (App, Smart, Undercut, Flip, typed by hand), with the gold per hour listed = net /
 hours the units were listed until they sold or came back.</p>

@@ -202,9 +202,19 @@ class DataTest(BrokerTestCase):
 
     def test_suggest_respects_floor(self):
         e = "{ p8 = 1000, floor = 800 }"
+        # the floor above the cheapest other auction: wait (no price)
         price, reason = self.suggest(e, "{ { unitPrice = 500, quantity = 5 } }")
+        self.assertIsNone(price)
+        self.assertIn("Wait", reason)
+        price, reason = self.suggest(e, "{ { unitPrice = 500, quantity = 5 } }",
+                                     waitAboveCheapest=False)
         self.assertEqual(price, 800)
         self.assertIn("floor", reason)
+        # the floor under the cheapest: raised to the floor as before
+        price, reason = self.suggest("{ p8 = 700, floor = 800 }",
+                                     "{ { unitPrice = 900, quantity = 5 } }", priceMode="app",
+                                     neverBelowCheapest=False)
+        self.assertEqual(price, 800)
         price, _ = self.suggest(e, "{ { unitPrice = 500, quantity = 5 } }", respectFloor=False)
         self.assertEqual(price, 499)
 
@@ -605,7 +615,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.14.0")
+        self.assertEqual(meta["Version"], "1.15.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")

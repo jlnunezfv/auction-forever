@@ -393,12 +393,22 @@ minutes for days), say so: something in the measure is wrong.</p>"""),
         "Only your own auctions: the chance the app gives when you posted against the share"
         " that sold in time, per horizon and per week. The easiest check to read.",
         "Horizon / week: 2h, 8h, 24h, \"8h journal\" (the chance you saw when you posted) and"
-        " the last 8 weeks (8 h). Sold in time: green within 5 points of the promise, orange"
+        " the last 8 weeks. The tile reads the horizon you sell with (Price Broker \"Sell"
+        " within\", most used). Sold in time: green within 5 points of the promise, orange"
         " 5-15 under, red more than 15 under.",
         """<p><b>The rows.</b> <i>2h, 8h, 24h</i>: all your auctions, per horizon. <i>8h
 journal</i>: the chance the app gave you when you posted, kept in the recommendation
 journal, only when you posted at that price (within 2 %). <i>week ...</i>: the last 8 weeks,
-for 8 h.</p>
+for the tile's horizon.</p>
+<p><b>Which horizon.</b> The tile reads the "Sell within" you used most in Price Broker
+(2, 8 or 24 h), or the one chosen in Settings. If you aim at 80 % in 24 h, set "Sell within"
+to 24 h in Price Broker: its prices then come from the 24 h column, which the app reaches
+for more items than 8 h.</p>
+<p><b>Out of sample.</b> Each auction's promise uses only the results of your auctions that
+had ended before it was posted. Until 2026-12-07 the correction learned from your auctions
+was fitted on the same auctions it was then judged on, so a run of unsold auctions (or sales
+the app had not paired) lowered the promise itself, and the tile showed low numbers on both
+sides (11 % to 7 % in December 2026).</p>
 <p><b>Columns.</b> Auctions: how many. Promised: the average promised chance. Sold in time:
 the share that really sold in that time; green when at most 5 points under the promise (or
 above), orange 5 to 15 under, red more than 15 under. Median time to sell: half sold faster,
@@ -742,17 +752,20 @@ def promise_tone(gap: float | None) -> str | None:
 
 def promised(result: dict) -> Verdict:
     rows = [r for r in result.get("promised") or [] if r.get("cases")]
-    row = _part(rows, "8h")
+    # the horizon you sell with (Price Broker "Sell within"), else 8 h
+    row = next((r for r in rows if r.get("main")), None) or _part(rows, "8h")
     if not row or row.get("gap") is None:
         return Verdict(text="No results yet: it needs your Price Broker posts with mailbox"
                             " results.")
     gap = float(row["gap"])
+    label = str(row["part"]).replace("h", " h")
     v = Verdict(headline=f"{fmt.pct(row['promised'])} → {fmt.pct(row['sold'])}",
                 tone=promise_tone(gap))
     if v.tone == "green":
-        v.text = f"8 h: the app kept its promise on {fmt.num(row['cases'])} of your auctions."
+        v.text = (f"{label}: the app kept its promise on {fmt.num(row['cases'])} of your"
+                  " auctions.")
     else:
-        v.text = (f"8 h: {abs(gap) * 100:.0f} points under the promise on"
+        v.text = (f"{label}: {abs(gap) * 100:.0f} points under the promise on"
                   f" {fmt.num(row['cases'])} auctions: the app is optimistic with yours.")
         if v.tone == "red":
             v.rules.add("promise_red")

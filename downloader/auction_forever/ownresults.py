@@ -58,6 +58,10 @@ SIGMA_ITEM = 0.7          # prior sd of the item offset on top of it
 OWN_DAYS = 60
 OWN_HALF_LIFE_D = 21.0
 MATCH_SLACK_H = 2.0
+PROMISE_OUT_OF_SAMPLE = True   # promised vs achieved: the own offset only from results
+                               # known before each post (not fitted on the post itself)
+PROMISE_HORIZON = 0       # horizon of the Checks tile (2 / 8 / 24); 0 = your Price
+                          # Broker "Sell within" (the most used one), else 8
 
 
 # ---------------------------------------------------------------- reading the addon file
@@ -314,6 +318,11 @@ class Case:
     weight: float = 1.0
     source: str = "post"
 
+    def end_at(self) -> int | None:
+        """Unix time the result was known (sold or ended), None when not known."""
+        hours = self.sold_after if self.sold_after is not None else self.ended_after
+        return None if hours is None else self.posted_at + int(hours * 3600)
+
     def outcome(self, h: int) -> float | None:
         """1 sold within h hours, 0 not, None unknown (ended early: censored)."""
         if self.sold_after is not None and self.sold_after <= h + 0.25:
@@ -505,7 +514,7 @@ def correct(conn, region: str, scope: str, houses, models: dict, now: int) -> di
     own = cases(conn, region, houses, now, set(models))
     obs: dict = {h: [] for h in sm.HORIZONS}       # (p_raw, y, w) of own cases
     per_item: dict = {}
-    stamps: list = []                              # (posted at, h, p_raw, y): T1 by week
+    stamps: list = []          # (posted at, h, p_raw, y, end): T1 by week
     for c in own:
         model = models.get((c.item_id, c.suffix))
         if model is None:
@@ -513,7 +522,7 @@ def correct(conn, region: str, scope: str, houses, models: dict, now: int) -> di
         for h, (p, y) in raw_chances(conn, region, houses, model, c).items():
             obs[h].append((p, y, c.weight))
             per_item.setdefault((c.item_id, c.suffix), []).append((h, p, y, c.weight))
-            stamps.append((c.posted_at, h, p, y))
+            stamps.append((c.posted_at, h, p, y, c.end_at()))
     # 1. the correction per horizon, chosen out of sample (quant review 2):
     #    API cases (weight 1) + own cases; and maybe the hazard model (5)
     from . import holdout
@@ -564,7 +573,7 @@ def correct(conn, region: str, scope: str, houses, models: dict, now: int) -> di
         apply_to(model, recal, offs, key)
         model.survival = hazard
     write_promised(conn, region, scope, own, stamps, calibrated, d_market, now,
-                   journal_promises(conn, region, own))
+                   journal_promises(conn, region, own), promise_horizon(conn, region))
     from . import backtest, markets
     backtest.write_ab(conn, region, scope, own, sm.cut_of(markets.faction_of(scope)), now)
     return out
@@ -593,26 +602,69 @@ def journal_promises(conn, region: str, own: list) -> dict:
     return out
 
 
+def promise_horizon(conn, region: str) -> int:
+    """The horizon of the Checks tile: PROMISE_HORIZON, else the "Sell within"
+    you used most in Price Broker (2 / 8 / 24) in the last OWN_DAYS, else 8."""
+    if PROMISE_HORIZON in sm.HORIZONS:
+        return int(PROMISE_HORIZON)
+    try:
+        row = conn.execute(
+            "SELECT sell_within, COUNT(*) n FROM my_posts WHERE region=? AND posted_at >= ?"
+            " AND sell_within IN (2, 8, 24) GROUP BY sell_within ORDER BY n DESC, sell_within"
+            " DESC LIMIT 1", (region, int(time.time()) - OWN_DAYS * 86400)).fetchone()
+    except sqlite3.OperationalError:
+        row = None
+    return int(row[0]) if row else 8
+
+
+def offsets_before(stamps: list, calibrated, weights: list | None = None) -> list[float]:
+    """Quant review 2 for the promise: for each stamp, the market offset fitted
+    only on the results known before it was posted (end < posted at), so an
+    auction never corrects its own promise. 0 while none is known."""
+    known = sorted(((st[4], sm.logit(calibrated(st[1], st[2])), st[3],
+                     weights[i] if weights else 1.0)
+                    for i, st in enumerate(stamps) if st[4] is not None), key=lambda x: x[0])
+    out: list[float] = []
+    cache: dict = {}
+    for st in stamps:
+        n = 0
+        while n < len(known) and known[n][0] < st[0]:
+            n += 1
+        if n not in cache:
+            cache[n] = fit_offset([(l, y, w) for _, l, y, w in known[:n]], SIGMA_MARKET) \
+                if n else 0.0
+        out.append(cache[n])
+    return out
+
+
 def promised_rows(own: list, stamps: list, calibrated, d_market: float,
-                  journal: dict | None = None) -> list:
+                  journal: dict | None = None, horizon: int = 8) -> list:
     """T1: (part, cases, chance promised, share sold, detail) per horizon and,
-    for the 8 h horizon, per week of posting (the last 8): the chance the
-    app gives now to each of your past auctions (with its corrections)
-    against whether it sold in time. Not weighted: every auction counts once.
-    stamps: (posted at, horizon, raw chance, sold 0/1) of each case."""
+    for the tile's horizon, per week of posting (the last 8): the chance the
+    app gives to each of your past auctions with the data from before it was
+    posted (its corrections) against whether it sold in time. With
+    PROMISE_OUT_OF_SAMPLE the market offset of each auction is fitted only on
+    the results known when it was posted, else the offset of now (d_market,
+    fitted on these same auctions). Not weighted: every auction counts once.
+    stamps: (posted at, horizon, raw chance, sold 0/1, end) of each case."""
     by_h: dict = {}
     weeks: dict = {}
-    for at, h, p, y in stamps:
-        promised = sm.logistic(sm.logit(calibrated(h, p)) + d_market)
+    offs = offsets_before(stamps, calibrated) if PROMISE_OUT_OF_SAMPLE else None
+    for i, st in enumerate(stamps):
+        at, h, p, y = st[:4]
+        d = offs[i] if offs is not None else d_market
+        promised = sm.logistic(sm.logit(calibrated(h, p)) + d)
         by_h.setdefault(h, []).append((p, promised, y))
-        if h == 8:
+        if h == horizon:
             weeks.setdefault(time.strftime("%G-W%V", time.gmtime(at)), []).append((promised, y))
     rows: list[tuple] = []
     for h in sorted(by_h):
         v = by_h[h]
         n = len(v)
-        detail = {"raw": sum(x[0] for x in v) / n}
-        if h == 8:
+        detail = {"raw": sum(x[0] for x in v) / n,
+                  "out_of_sample": bool(PROMISE_OUT_OF_SAMPLE)}
+        if h == horizon:
+            detail["main"] = True
             hours = sorted(c.sold_after for c in own if c.sold_after is not None)
             if hours:
                 detail["median_hours_to_sell"] = hours[len(hours) // 2]
@@ -632,8 +684,9 @@ def promised_rows(own: list, stamps: list, calibrated, d_market: float,
 
 
 def write_promised(conn, region: str, scope: str, own: list, stamps: list, calibrated,
-                   d_market: float, now: int, journal: dict | None = None) -> None:
-    rows = promised_rows(own, stamps, calibrated, d_market, journal)
+                   d_market: float, now: int, journal: dict | None = None,
+                   horizon: int = 8) -> None:
+    rows = promised_rows(own, stamps, calibrated, d_market, journal, horizon)
     try:
         with conn:
             conn.execute("DELETE FROM kpi_checks WHERE region=? AND scope=? AND kind='promised'",
@@ -659,7 +712,8 @@ def promised(conn, region: str, scope: str) -> list[dict]:
         d = json.loads(detail) if detail else {}
         out.append({"part": part, "cases": int(n or 0), "promised": promised_, "sold": sold,
                     "gap": (sold - promised_) if sold is not None and promised_ is not None
-                    else None, "median_hours_to_sell": d.get("median_hours_to_sell")})
+                    else None, "median_hours_to_sell": d.get("median_hours_to_sell"),
+                    "main": bool(d.get("main"))})
     # horizons by hours (2h, 8h, 24h), then the weeks
     out.sort(key=lambda r: (r["part"].startswith("week"),
                             int(r["part"][:-1]) if r["part"].endswith("h")
