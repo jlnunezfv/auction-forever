@@ -700,6 +700,22 @@ show no background data and stay green.</li>
 <p>The light is checked every {v("light_refresh_seconds")} seconds; work shorter than
 {v("light_delay_seconds")} seconds is not counted (most addon checks find nothing new and
 end at once).</p>
+<p><b>Download API and Import in-game buttons.</b> Both stay at the bottom of the sidebar,
+on every screen. Each shows the time its data last came in (HH:MM today, weekday and time this
+week, day and month before), what comes next (the next automatic download, the next addon
+check) and, while it runs, what it is doing with a thin progress bar; a click then opens Download
+status or In-game scans instead of starting it twice. Right-click for more. The dot says how
+fresh that data is, with the colours of the light:</p>
+<ul>
+<li><b>Download API</b>: green while the downloads arrive on time; orange when the last
+download that worked is older than {v("sync_api_late_intervals")} download intervals; red when
+it is older than the "Data is old after" limit ({v("stale_minutes")} minutes) or the last
+download failed. Grey before the first download.</li>
+<li><b>Import in-game</b>: green while the last addon file imported is under
+{v("sync_ingame_fresh_hours")} hours old, orange up to {v("sync_ingame_old_hours")} hours
+(or when the last check found a problem or failed), red after that. Grey: no
+addon file imported yet; with no AddOns folder chosen, a click opens Settings.</li>
+</ul>
 """),
         ("checks", "15. Checks of the method (2026-12 review)", f"""
 <p>These checks compare what the app said with what really happened. They have their own

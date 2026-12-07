@@ -817,6 +817,23 @@ The light is checked every 1 seconds; work shorter than
 0.7 seconds is not counted (most addon checks find nothing new and
 end at once).
 
+**Download API and Import in-game buttons.** Both stay at the bottom of the sidebar,
+on every screen. Each shows the time its data last came in (HH:MM today, weekday and time this
+week, day and month before), what comes next (the next automatic download, the next addon
+check) and, while it runs, what it is doing with a thin progress bar; a click then opens Download
+status or In-game scans instead of starting it twice. Right-click for more. The dot says how
+fresh that data is, with the colours of the light:
+
+- **Download API**: green while the downloads arrive on time; orange when the last
+download that worked is older than 2 download intervals; red when
+it is older than the "Data is old after" limit (90 minutes) or the last
+download failed. Grey before the first download.
+
+- **Import in-game**: green while the last addon file imported is under
+2 h hours old, orange up to 24 h hours
+(or when the last check found a problem or failed), red after that. Grey: no
+addon file imported yet; with no AddOns folder chosen, a click opens Settings.
+
 ## 15. Checks of the method (2026-12 review)
 
 These checks compare what the app said with what really happened. They have their own

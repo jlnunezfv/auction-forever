@@ -92,6 +92,19 @@ QWidget {{ font-size: 10pt; }}
     padding: 12px 14px 2px; background: transparent; }}
 #AppTitle {{ color: {accent}; font-size: 14pt; font-weight: 600; padding: 14px 16px 10px; }}
 #SidebarFoot {{ color: {sidebar_text}; padding: 8px 16px; font-size: 9pt; }}
+#Sidebar QScrollBar:vertical {{ background: {sidebar}; width: 8px; border: none; }}
+#Sidebar QScrollBar::handle:vertical {{ background: {sidebar_sel}; border-radius: 4px;
+    min-height: 30px; }}
+#Sidebar QScrollBar::add-line, #Sidebar QScrollBar::sub-line {{ height: 0; }}
+#Sidebar QScrollBar::add-page, #Sidebar QScrollBar::sub-page {{ background: none; }}
+#SyncTile {{ background: {sidebar_sel}; border: 1px solid {sidebar_sel}; border-radius: 8px; }}
+#SyncTile:hover {{ border-color: {accent}; }}
+#SyncTile[busy="true"] {{ border-color: {accent}; }}
+#SyncTitle {{ color: {sidebar_text}; font-weight: 600; }}
+#SyncTime {{ color: {accent}; font-size: 11pt; font-weight: 600; }}
+#SyncSub {{ color: {sidebar_text}; font-size: 8pt; }}
+QProgressBar#SyncBar {{ background: {sidebar}; border: none; border-radius: 2px; }}
+QProgressBar#SyncBar::chunk {{ background: {accent}; border-radius: 2px; }}
 #ContextBar {{ background: {base}; border-bottom: 1px solid {border}; }}
 #PageTitle {{ font-size: 16pt; font-weight: 600; }}
 #Muted, QLabel[muted="true"] {{ color: {muted}; }}

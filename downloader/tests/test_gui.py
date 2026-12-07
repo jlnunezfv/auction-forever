@@ -969,3 +969,36 @@ def test_gold_page_shows_characters_sources_and_charts(window):
     assert datetime.fromtimestamp(start).strftime("%H:%M:%S") == "00:00:00" and end - start <= 86400
     page.grab()
     assert T0
+
+
+def test_sync_buttons_pinned_to_the_sidebar(window):
+    """Download API and Import in-game sit under the page list on every page."""
+    calls = []
+    window.shared.actions["download"] = lambda: calls.append("download")
+    window.shared.actions["ingame_check"] = lambda manual=True: calls.append("ingame")
+    window.show()
+    for key in ("home", "methodology"):
+        window.go(key)
+        QApplication.processEvents()
+        assert window.sync_download.isVisible() and window.sync_addon.isVisible()
+    side = window.sync_download.parentWidget()
+    assert side.objectName() == "Sidebar"
+    nav_bottom = window.nav.y() + window.nav.height()
+    assert nav_bottom <= window.sync_download.y() < window.sync_addon.y()  # under the list
+    assert window.sync_addon.geometry().bottom() <= side.height()
+    window.refresh_status()
+    assert window.sync_download.time.text()  # a time, "never" or "running"
+    window.go("home")
+    window.sync_download.clicked.emit()
+    assert calls == ["download"]
+    assert window.sync_download.tile.busy  # "starting..." until the download runs
+    window.sync_download.clicked.emit()   # busy: shows the progress instead
+    assert calls == ["download"] and window.current_page().key == "downloads"
+    # No AddOns folder: the in-game button opens Settings.
+    assert not window.sync_addon.tile.configured
+    window.sync_addon.clicked.emit()
+    assert window.current_page().key == "settings" and calls == ["download"]
+    window.shared.actions["config"]().wow_addons_path = "C:/WoW/AddOns"
+    window.update_sync()
+    window.sync_addon.clicked.emit()
+    assert calls == ["download", "ingame"]
