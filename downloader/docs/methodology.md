@@ -954,7 +954,10 @@ posting bound. The pictures of the API are some minutes old when published; the 
 measured from the share f of the prices new at T1 (an item and unit price no auction had at
 T0) that the scan already held:
 delay = f (T1 - T0) - (s - T0), the median of the last 10 scans
-(on; else 0 minutes).
+(on; else 0 minutes). When a scan changes the
+chance of a sale of some ended auctions, only the days those auctions ended on are added up
+again in the daily sums (the same sums as adding up the whole window again, in seconds
+instead of minutes).
 
 **2. Promises and out-of-sample calibration** (3). The replayed
 auctions of section 4 now also count an unknown end with its p_sold (a soft outcome) and

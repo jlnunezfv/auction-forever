@@ -349,3 +349,44 @@ def test_batch_crafting_stops_when_the_next_craft_does_not_pay():
     p.held = {10: 4}
     row = crafting.reagent_cost(p, 10, 6)
     assert row["held_used"] == 4 and row["cost"] == 4 * 12 + 2 * 10
+
+
+def test_ingame_timing_redoes_only_the_changed_days(tmp_path, monkeypatch):
+    """A scan that changes some sale chances adds up again only their days,
+    with the same daily sums as adding up the whole window again."""
+    from auction_forever import kpis
+    monkeypatch.setattr(intrahour, "API_LAG_AUTO", False)
+    monkeypatch.setattr(intrahour, "API_LAG_MIN", 0.0)
+    db = HistoryDB(tmp_path / "history.db")
+    t = int(T0.timestamp())
+    db.record("eu", HOUSE, [a(9, 1, 9, "LONG", 900)], T0, None)
+    db.record("eu", HOUSE, [a(9, 1, 8, "LONG", 800), a(2, 2589, 1, "MEDIUM", 100),
+                            a(3, 2589, 1, "MEDIUM", 300)], T0 + timedelta(hours=1), None)
+    db.record("eu", HOUSE, [a(9, 1, 7, "LONG", 700), a(2, 2589, 1, "MEDIUM", 100),
+                            a(3, 2589, 1, "MEDIUM", 300)], T0 + timedelta(hours=2), None)
+    db.record("eu", HOUSE, [a(9, 1, 6, "LONG", 600)], T0 + timedelta(hours=3), None)
+    kpis.prepare_kpis(db.conn, "eu")
+
+    def sums():
+        return {table: sorted(db.conn.execute(f"SELECT * FROM {table}").fetchall())
+                for table in ("kpi_daily", "kpi_hours", "kpi_to_sell")}
+
+    _addon_scan(db, "s1", t + 2 * H + 600, 114, [(1, 7, 100, 9), (2589, 1, 300, 3)])
+    calls, redo = [], kpis.redo_rollup_days
+    monkeypatch.setattr(kpis, "reset_rollups",
+                        lambda *args, **kw: calls.append(args) or None)
+    monkeypatch.setattr(kpis, "redo_rollup_days",
+                        lambda conn, days: calls.append(redo(conn, days)) or 0)
+    kpis.prepare_kpis(db.conn, "eu")
+    assert calls == [1]                    # one day added up again, no full rebuild
+    redone = sums()
+    monkeypatch.undo()
+    kpis.reset_rollups(db.conn)
+    kpis.prepare_kpis(db.conn, "eu")
+    full = sums()
+    for table, rows in full.items():
+        assert len(rows) == len(redone[table]), table
+        for x, y in zip(rows, redone[table]):
+            assert x[:6] == y[:6]
+            assert all(math.isclose(p, q, abs_tol=1e-9) for p, q in zip(x[6:], y[6:])), table
+    db.close()
