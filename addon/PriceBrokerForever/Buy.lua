@@ -835,8 +835,10 @@ function BuyUI:Build()
     d.message:SetWidth(420)
     -- What the app knows about the item (Buy.InfoBlocks), as a card.
     d.info = ns.Card.New(right, 440)
+    -- A top corner and a fixed width: with a "RIGHT" point too, the game
+    -- would take its height from both and ignore what the card draws.
     d.info:SetPoint("TOPLEFT", d.message, "BOTTOMLEFT", 0, -14)
-    d.info:SetPoint("RIGHT", right, "RIGHT", -12, 0)
+    d.info:SetWidth(440)
     d.help = w.Label(right, "Buy asks the game for the real price (stackable goods) or picks the"
         .. " cheapest listing (gear and other items); Confirm buys only at or under the price limit."
         .. " The app records the purchase (Portfolio) after /reload or logout.", "GameFontDisableSmall")

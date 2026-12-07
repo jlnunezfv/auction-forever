@@ -34,14 +34,29 @@ function Frame:SetValue(v)
     if self.scripts.OnValueChanged then self.scripts.OnValueChanged(self, v) end
 end
 function Frame:GetValue() return self.value or 0 end
-function Frame:CreateTexture() return Mock.NewFrame("Texture") end
-function Frame:CreateFontString() return Mock.NewFrame("FontString") end
+-- Regions keep their parent (not in GetChildren, as in the game) and the
+-- font template, for the layout check (layout.py).
+function Frame:CreateTexture(_, layer) local t = Mock.NewFrame("Texture"); t.parent = self; t.layer = layer; return t end
+function Frame:CreateFontString(_, _, template) local f = Mock.NewFrame("FontString"); f.parent = self; f.font = template; return f end
+-- Layout: sizes are kept apart from w / h (which the tests use as the
+-- laid-out size the game would answer).
+function Frame:SetSize(w, h) self.lw, self.lh = w, h end
+function Frame:SetWidth(w) self.lw = w end
+function Frame:SetHeight(h) self.lh = h end
+function Frame:SetAllPoints(rel) self.allPoints = rel or self.parent or true end
+function Frame:SetColorTexture(r, g, b, a) self.color = { r, g, b, a or 1 } end
+function Frame:SetFontObject(o) if type(o) == "string" then self.font = o end end
+function Frame:SetWordWrap(v) self.wrap = v end
+function Frame:SetJustifyH(v) self.justify = v end
+function Frame:SetTextColor(r, g, b) self.textColor = { r, g, b } end
 function Frame:Click() if self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end end
 local FrameMeta = { __index = function(t, k) return Frame[k] or noop end }
 
 function Mock.NewFrame(kind, parent)
     local f = setmetatable({ kind = kind, scripts = {}, shown = true, parent = parent, enabled = true,
                              children = {}, points = {} }, FrameMeta)
+    Mock.all = Mock.all or {}
+    Mock.all[#Mock.all + 1] = f
     if parent and type(rawget(parent, "children")) == "table" then
         table.insert(parent.children, f)
     end

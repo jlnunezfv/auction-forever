@@ -208,8 +208,11 @@ local function ScrollList(parent, numRows, createRow, updateRow)
     list.visible = numRows
     for i = 1, numRows do
         local row = createRow(list, i)
+        -- Two points with the same y: a frame anchored at a top corner and at
+        -- a side ("RIGHT") gets its height from both and runs over what is
+        -- under it, so every frame here uses matching corners.
         row:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -(i - 1) * ROW_HEIGHT)
-        row:SetPoint("RIGHT", list, "RIGHT", -14, 0)
+        row:SetPoint("TOPRIGHT", list, "TOPRIGHT", -14, -(i - 1) * ROW_HEIGHT)
         row:SetHeight(ROW_HEIGHT)
         list.rows[i] = row
     end
@@ -335,9 +338,8 @@ function UI:CreateSettingsBar(panel)
     Tooltip(duration.buttons[1], "Auto: the auction duration the app advises for this item.")
     controls.duration = duration
 
-    local status = Line(bar, "", "GameFontDisableSmall")
-    status:SetPoint("LEFT", duration:Last(), "RIGHT", 10, 0)
-    status:SetPoint("RIGHT", bar, "RIGHT", -8, 0)
+    local status = Line(bar, "", "GameFontDisableSmall", 170)
+    status:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -8, -10)
     status:SetJustifyH("RIGHT")
     controls.status = status
 
@@ -559,15 +561,16 @@ function UI:CreateDetail(panel)
     icon:SetSize(30, 30)
     icon:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6)
     local name = Line(frame, "Choose an item on the left.", "GameFontNormalLarge")
-    name:SetPoint("TOPLEFT", icon, "TOPRIGHT", 6, -1)
-    name:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
+    name:SetPoint("TOPLEFT", frame, "TOPLEFT", 42, -7)
+    name:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -8, -7)
     local owned = Line(frame, "", "GameFontHighlightSmall")
-    owned:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -3)
-    owned:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
-    -- What the app knows about the item (UI.SellBlocks), as a card.
+    owned:SetPoint("TOPLEFT", frame, "TOPLEFT", 42, -25)
+    owned:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -8, -25)
+    -- What the app knows about the item (UI.SellBlocks), as a card. Its
+    -- height follows what it draws; the auctions below follow its bottom.
     local stats = ns.Card.New(frame, 480)
-    stats:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -6)
-    stats:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
+    stats:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -42)
+    stats:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -8, -42)
     self.d = { icon = icon, name = name, owned = owned, stats = stats }
 
     -- Post box, fixed at the bottom.
@@ -582,24 +585,25 @@ function UI:CreateDetail(panel)
     postEdge:SetPoint("TOPRIGHT", post, "TOPRIGHT", 0, 0)
     postEdge:SetHeight(1)
 
-    -- Current auctions, between the card and the post box.
-    local header = Label(frame, "Current auctions", "GameFontNormal")
-    header:SetPoint("TOPLEFT", stats, "BOTTOMLEFT", 0, -8)
-    local refresh = Button(frame, "Refresh", 64, function() ns.Search:Refresh() end)
-    refresh:SetPoint("RIGHT", frame, "RIGHT", -6, 0)
-    refresh:SetPoint("TOP", header, "TOP", 0, 4)
+    -- Current auctions: a box from under the card down to the post box.
+    local auctions = CreateFrame("Frame", nil, frame)
+    auctions:SetPoint("TOPLEFT", stats, "BOTTOMLEFT", 0, -6)
+    auctions:SetPoint("BOTTOMRIGHT", post, "TOPRIGHT", -4, 4)
+    self.d.auctions = auctions
+    local header = Label(auctions, "Current auctions", "GameFontNormal")
+    header:SetPoint("TOPLEFT", auctions, "TOPLEFT", 0, -4)
+    local refresh = Button(auctions, "Refresh", 64, function() ns.Search:Refresh() end)
+    refresh:SetPoint("TOPRIGHT", auctions, "TOPRIGHT", 0, 0)
     Tooltip(refresh, "Search the auction house again.")
-    local state = Line(frame, "", "GameFontDisableSmall")
-    state:SetPoint("LEFT", header, "RIGHT", 8, 0)
-    state:SetPoint("RIGHT", refresh, "LEFT", -8, 0)
+    local state = Line(auctions, "", "GameFontDisableSmall", 200)
+    state:SetPoint("TOPLEFT", auctions, "TOPLEFT", 120, -6)
     self.d.state = state
 
     -- Column titles sit at the same x as the row texts.
     local COLS = { price = { 4, 112 }, qty = { 120, 52 }, left = { 182, 84 }, owner = { 274 } }
-    local columns = CreateFrame("Frame", nil, frame)
-    columns:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -6)
-    columns:SetPoint("RIGHT", frame, "RIGHT", -18, 0)
-    columns:SetHeight(12)
+    local columns = CreateFrame("Frame", nil, auctions)
+    columns:SetPoint("TOPLEFT", auctions, "TOPLEFT", 0, -24)
+    columns:SetPoint("BOTTOMRIGHT", auctions, "TOPRIGHT", -14, -36)
     for key, title in pairs({ price = "Unit price", qty = "Quantity", left = "Time left", owner = "Seller" }) do
         local fs = Line(columns, title, "GameFontDisableSmall", COLS[key][2])
         fs:SetPoint("LEFT", columns, "LEFT", COLS[key][1], 0)
@@ -616,7 +620,7 @@ function UI:CreateDetail(panel)
         end
         return fs
     end
-    local list = ScrollList(frame, AUCTION_ROWS, function(parent)
+    local list = ScrollList(auctions, AUCTION_ROWS, function(parent)
         local row = CreateFrame("Button", nil, parent)
         row.price = Cell(row, "price")
         row.qty = Cell(row, "qty", "RIGHT")
@@ -647,9 +651,8 @@ function UI:CreateDetail(panel)
         row.left:SetText(TimeLeftText(a))
         row.owner:SetText(a.mine and "|cff4fc3f7You|r" or (a.owner or ""))
     end)
-    list:SetPoint("TOPLEFT", columns, "BOTTOMLEFT", 0, -2)
-    list:SetPoint("RIGHT", frame, "RIGHT", -4, 0)
-    list:SetPoint("BOTTOM", post, "TOP", 0, 4)
+    list:SetPoint("TOPLEFT", auctions, "TOPLEFT", 0, -38)
+    list:SetPoint("BOTTOMRIGHT", auctions, "BOTTOMRIGHT", 0, 0)
     if list.SetClipsChildren then
         list:SetClipsChildren(true)
     end
@@ -680,6 +683,14 @@ function UI:CreateDetail(panel)
 
     local postButton = Button(post, "Post", 96, function() UI:DoPost() end)
     postButton:SetHeight(46)
+    postButton:SetScript("OnEnter", function(self)
+        if self.toneTip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(self.toneTip, 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    postButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
     postButton:SetPoint("TOPRIGHT", post, "TOPRIGHT", -6, -6)
 
     -- Row 2: where the price comes from.
@@ -717,10 +728,10 @@ function UI:CreateDetail(panel)
     -- cut with "..." when long; hover the box for the whole text.
     local reason = Line(post, "", "GameFontDisableSmall")
     reason:SetPoint("TOPLEFT", post, "TOPLEFT", 8, -60)
-    reason:SetPoint("RIGHT", post, "RIGHT", -8, 0)
+    reason:SetPoint("TOPRIGHT", post, "TOPRIGHT", -8, -60)
     local totals = Line(post, "", "GameFontHighlightSmall")
-    totals:SetPoint("TOPLEFT", reason, "BOTTOMLEFT", 0, -4)
-    totals:SetPoint("RIGHT", post, "RIGHT", -8, 0)
+    totals:SetPoint("TOPLEFT", post, "TOPLEFT", 8, -76)
+    totals:SetPoint("TOPRIGHT", post, "TOPRIGHT", -8, -76)
     local hover = CreateFrame("Frame", nil, post)
     hover:SetPoint("TOPLEFT", post, "TOPLEFT", 0, -56)
     hover:SetPoint("BOTTOMRIGHT", post, "BOTTOMRIGHT", 0, 0)
@@ -759,7 +770,11 @@ function UI.SellBlocks(e, settings, market, timingHours, now)
         tiles[#tiles + 1] = { label = "Recommended", value = m(e.rec), highlight = true, weight = 1.6 }
     else
         for _, h in ipairs(ns.SELL_WITHIN) do
-            tiles[#tiles + 1] = { label = "Within " .. h .. " h", value = m(e["p" .. h]),
+            local v = e["p" .. h]
+            -- too few sales for an 80 % price at this horizon
+            tiles[#tiles + 1] = { label = "Within " .. h .. " h",
+                                  value = (v and v > 0) and m(v) or "no data",
+                                  color = not (v and v > 0) and "gray" or nil,
                                   highlight = h == settings.sellWithin, weight = 1.3 }
         end
     end
@@ -810,6 +825,66 @@ function UI.SellBlocks(e, settings, market, timingHours, now)
     return blocks
 end
 
+-- The Post button follows the app's advice (1.16.0): green "Post now" when
+-- the app says sell now, orange "Post (wait)" when it says wait (also when
+-- the suggestion is Wait: the floor is above the cheapest auction), plain
+-- "Post" when the app has no advice.
+UI.POST_TONES = {
+    now = { text = "Post now", color = { 0.3, 0.9, 0.3 }, tip = "The app says: sell now." },
+    wait = { text = "Post (wait)", color = { 1, 0.55, 0.1 },
+             tip = "The app says: better to wait. You can still post at the price you typed." },
+}
+
+-- "now", "wait" or nil, from the app's advice and the suggestion.
+function UI.PostTone(entry, waitSuggested, timingHours, now)
+    if waitSuggested then
+        return "wait"
+    end
+    local advice = ns.Data.Timing(entry, timingHours, now)
+    if not advice then
+        return nil
+    end
+    if advice.tone == "wait" then
+        return "wait"
+    end
+    return "now"     -- "now", and "stuck" (sell now at the 2 h price)
+end
+
+local function TintButton(b, color)
+    local parts = { b.Left, b.Middle, b.Right }
+    for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetHighlightTexture" }) do
+        local ok, tex = pcall(b[getter], b)
+        parts[#parts + 1] = ok and tex or nil
+    end
+    for _, tex in pairs(parts) do
+        if type(tex) == "table" and tex.SetVertexColor then
+            if tex.SetDesaturated then
+                tex:SetDesaturated(color ~= nil)
+            end
+            if color then
+                tex:SetVertexColor(color[1], color[2], color[3])
+            else
+                tex:SetVertexColor(1, 1, 1)
+            end
+        end
+    end
+end
+
+function UI:RefreshPostTone()
+    local item = self.selected
+    local tone = nil
+    if item then
+        local app = ns.Data:App()
+        tone = UI.PostTone(item.entry, self.waitSuggested, app and app.timingHours)
+    end
+    self.postTone = tone
+    local style = tone and UI.POST_TONES[tone]
+    local b = self.d.postButton
+    b:SetText(style and style.text or "Post")
+    TintButton(b, style and style.color)
+    b.toneTip = style and style.tip
+end
+
 function UI:SetPrice(copper, reason, byUser)
     self.d.money:Set(copper)
     self.d.reason:SetText(reason and ("Suggested: " .. reason .. ".") or "")
@@ -830,10 +905,12 @@ function UI:ApplySuggestion()
         reason = reason .. " (still reading the auctions)"
     end
     self.suggested = price
+    self.waitSuggested = price == nil and type(reason) == "string" and reason:find("^Wait") ~= nil
     self:SetPrice(price, reason, false)
     if not price then
         self.d.reason:SetText(reason)
     end
+    self:RefreshPostTone()
 end
 
 function UI:RefreshTotals()
@@ -882,6 +959,8 @@ function UI:RefreshDetail()
         d.money:Set(nil)
         d.qty:SetText("")
         d.reason:SetText("")
+        self.waitSuggested = false
+        self:RefreshPostTone()
         self:RefreshTotals()
         return
     end
@@ -912,6 +991,7 @@ function UI:RefreshDetail()
     if not self.priceEdited then
         self:ApplySuggestion()
     end
+    self:RefreshPostTone()
     self:RefreshTotals()
 end
 
