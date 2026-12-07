@@ -1,0 +1,103 @@
+"""Price Broker sell tab: laid out like the game does (layout.py), no text may
+be drawn over another one, whatever the item shows.
+
+Set PREVIEW_DIR to also save a picture of each case (a preview drawn from the
+layout, not a game screenshot).
+"""
+import os
+import unittest
+
+from layout import Layout
+import test_price_broker as tpb
+
+# The Price Broker page inside the auction house window (800 x 538 less the
+# margins of UI:Build).
+PANEL = (786, 480)
+
+HEAVY = """
+local e = PriceBrokerForever_UI_selected.entry
+e.rec, e.c2, e.c8, e.c24 = 1000, 0.13, 0.27, 0.3
+e.p2, e.p8, e.p24 = 1000, 1000, 1000
+e.up, e.mine = 1, 3
+e.when, e.waitH = "queue", 9
+e.sold, e.expired, e.cancelled, e.unsold = 7, 3, 1, 2
+"""
+
+
+class SellTabLayoutTest(tpb.BrokerTestCase):
+    select = tpb.FlowTest.select
+
+    def setUp(self):
+        super().setUp()
+        self.bag(0, 1, 2589, 27, name="Linen Cloth")
+        self.bag(1, 3, 2592, 4, name="Wool Cloth")
+        self.bag(2, 1, 1234, 1, name="Old Sword of the Very Long Item Name")
+        self.lua.execute("Mock.classes[1234] = 2; Mock.commodity[2589] = true; Mock.commodity[2592] = true")
+        self.open_ah()
+        self.ui = self.ns.UI
+
+    def lay_out(self):
+        lay = Layout(self.lua, self.ui.panel, *PANEL).run()
+        # the game tells each list its laid-out height: it shows the rows that fit
+        for lst in (self.ui.auctionList, self.ui.bagList):
+            r = lay.rects[str(lst)]
+            lst.h = r[3] - r[1]
+            lst.scripts.OnSizeChanged(lst)
+        return Layout(self.lua, self.ui.panel, *PANEL).run()
+
+    def open_item(self, name, auctions=30):
+        self.ui.tab.Click(self.ui.tab)
+        self.lua.execute("""Mock.results[2589] = {}
+            for i = 1, %d do Mock.results[2589][i] = { unitPrice = 900 + i, quantity = i,
+              owners = {"Somebody Withalongname"}, numOwnerItems = 0, containsOwnerItem = false,
+              timeLeftSeconds = 3600 * i } end""" % auctions)
+        self.select(name)
+        self.lua.execute('Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)')
+
+    def check(self, lay, case):
+        if os.environ.get("PREVIEW_DIR"):
+            lay.draw(os.path.join(os.environ["PREVIEW_DIR"], f"sell-tab-{case}.png"))
+        self.assertEqual(lay.problems, [])
+        self.assertEqual(lay.overlaps(), [])
+        self.assertEqual(lay.outside(self.ui.d.auctions), [])
+        self.assertEqual(lay.outside(self.ui.d.postBox), [])
+        self.assertEqual(lay.outside(self.ui.settingsBar), [])
+        self.assertEqual(lay.outside(self.ui.bagFrame), [])
+        # the card ends above the auctions box
+        card = lay.rects[str(self.ui.d.stats)]
+        box = lay.rects[str(self.ui.d.auctions)]
+        self.assertLessEqual(card[3], box[1])
+
+    def test_simple_item(self):
+        self.open_item("Linen Cloth")
+        lay = self.lay_out()
+        self.check(lay, "simple")
+        self.assertGreaterEqual(self.ui.auctionList.visible, 6)
+
+    def test_card_with_wait_banner_notes_and_history(self):
+        self.open_item("Linen Cloth")
+        self.lua.globals().PriceBrokerForever_UI_selected = self.ui.selected
+        self.lua.execute(HEAVY)
+        self.ui.RefreshDetail(self.ui)
+        lay = self.lay_out()
+        self.check(lay, "wait")
+        self.assertGreaterEqual(self.ui.auctionList.visible, 3)
+        self.assertEqual(self.ui.d.postButton.text, "Post (wait)")
+
+    def test_no_item_selected(self):
+        self.ui.tab.Click(self.ui.tab)
+        self.check(self.lay_out(), "empty")
+        self.assertEqual(self.ui.d.postButton.text, "Post")
+
+
+class BuyTabLayoutTest(tpb.BrokerTestCase):
+    def test_buy_tab_anchors(self):
+        self.open_ah()
+        buy = self.ns.Buy.UI
+        buy.tab.Click(buy.tab)
+        lay = Layout(self.lua, buy.panel, *PANEL).run()
+        self.assertEqual(lay.problems, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
