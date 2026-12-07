@@ -74,6 +74,9 @@ ns.DEFAULTS = {
     -- Market of the prices TSM gets: "auto" (this realm's server type and
     -- your own faction) or a market key such as "pve_horde" (/pbf tsm <key>).
     tsmMarket = "auto",
+    -- Never suggest less than the crafting cost of an item plus the AH costs
+    -- (CraftCost.lua; the rules come from the app): /pbf craftfloor on|off.
+    craftFloor = true,
 }
 
 local function IsSecret(value)
@@ -254,6 +257,9 @@ ns.RegisterEvent("ADDON_LOADED", function(_, loaded)
         if ns.Crafting then
             ns.Print(ns.Crafting.Report())
         end
+        if ns.CraftCost then
+            ns.Print(ns.CraftCost.Report())
+        end
         if ns.Ledger and ns.Ledger.db then
             ns.Print(ns.Ledger.LoadReport())
         end
@@ -287,6 +293,7 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         if ns.Crafting then
             ns.Print(ns.Crafting.Report())
         end
+        ns.Print(ns.CraftCost.Report())
         ns.Print(ns.TSM.Report())
         ns.Print("Open the auction house and click the \"Price Broker\" tab. /pbf reset puts the settings back to their defaults.")
     elseif text == "gold" or text == "ledger" then
@@ -310,6 +317,16 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         ns.Print(ns.settings.waitAboveCheapest
             and "Floor above the cheapest auction: suggest Wait (no price)."
             or "Floor above the cheapest auction: suggest the floor price.")
+    elseif text == "craftfloor" or text:match("^craftfloor ") then
+        local arg = text:match("^craftfloor%s+(%S+)")
+        if arg == "on" or arg == "off" then
+            ns.settings.craftFloor = arg == "on"
+            ns.Fire("SETTINGS_CHANGED")
+        end
+        ns.Print(ns.CraftCost.Report())
+        if not arg then
+            ns.Print("/pbf craftfloor on|off. The rules (cost when crafted, today's cost, margin, deposit, Wait) are in the app: Settings, Crafting.")
+        end
     elseif text == "tsm" or text:match("^tsm ") then
         local arg = text:match("^tsm%s+(%S+)")
         if arg == "on" or arg == "off" then
@@ -330,6 +347,6 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         ns.Fire("SETTINGS_CHANGED")
         ns.Print("Settings reset.")
     else
-        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf floorwait (floor above the cheapest auction: wait or post at the floor), /pbf tsm (the app's prices in TradeSkillMaster), /pbf reset")
+        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf floorwait (floor above the cheapest auction: wait or post at the floor), /pbf craftfloor (never sell crafts below their cost), /pbf tsm (the app's prices in TradeSkillMaster), /pbf reset")
     end
 end

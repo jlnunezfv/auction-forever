@@ -457,6 +457,31 @@ trainer's price or the cheapest recipe auction, and</p>
 {f("pays back after = learn cost / profit per craft   (crafts, rounded up)")}
 <p>The "Known" filter also offers the unknown recipes learnt at a trainer, with a recipe
 sold on the auction house, with a recipe listed there now, and with a soulbound recipe.</p>
+<p><b>Never sell a craft below its cost</b> (Price Broker Forever, {v("craft_floor")}).
+The addon sees every craft you make (the game's crafting result: item and units made,
+multicraft included) and records its cost from the recipe's reagents, each priced at:</p>
+{f("price of a reagent = average price you paid for it in Broker Buy in the last B days\n"
+   "                   = else its material price now (the app, below)\n"
+   "                   = else the vendor price seen in the game\n"
+   "cost per unit      = sum over reagents (price x quantity) / units made")}
+<p>B = {v("craft_floor_buy_days")}. Reagents you farmed count at their market price: what
+you could have sold them for. The recorded cost of an item is the average per unit of your
+crafts of the last {v("craft_floor_days")}, of every character (so it still holds after you
+mail the item to another one); use it: {v("craft_floor_recorded")}. An item with no
+recorded craft (made before, or given to you) uses today's material cost: the cheapest
+recipe one of your characters knows, each reagent at the vendor price or the cheapest units
+of the order book of your auction house for one craft, divided by the average units made;
+use it: {v("craft_floor_current")}. A craft with a reagent of unknown price is not
+recorded. Then:</p>
+{f("crafting floor = (cost x (1 + margin) + deposit of one unit) / (1 - cut)")}
+<p>margin = {v("craft_floor_margin")}; deposit included: {v("craft_floor_deposit")} (the
+deposit the game asks for one unit and the auction duration chosen); cut = the auction
+house cut of the market. The floor is checked after every other rule of the suggested price
+(every price mode, flips too). When the suggested price is lower, it is raised to the floor;
+but when the floor is above the cheapest other auction, Price Broker suggests Wait (no price)
+instead: {v("craft_floor_wait")}. You can always type a price yourself. What you paid is
+already spent: if the market stays below your cost for good, waiting can cost more than
+selling.</p>
 <p><b>The craft list and the buy list.</b> The reagents of every recipe of the craft list
 are added up per market; what your characters hold (bags, bank, mail) is subtracted:
 {v("craft_subtract_held")}. Reagents cheaper at a vendor go to a vendor list: the addon

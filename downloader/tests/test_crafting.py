@@ -511,3 +511,41 @@ def test_recipe_item_binding_from_battle_net(tmp_path):
                      ).fetchone() == ("Recipe: Thing", 0)
     assert "Binding of 2 recipe items read" in res.text()
     assert crafting_api.parse_item({"id": 1})["bind"] == 0
+
+
+def test_craft_floor_today_costs(tmp_path):
+    from auction_forever import craftfloor
+    db = make_db(tmp_path)
+    p = crafting.load(db.conn, "eu", "pve_horde")
+    items, mats = craftfloor.unit_costs(p)
+    # only the recipe a character knows: bolt = 2 linen at 100 (the book)
+    assert items == {2996: 200}
+    assert mats == {2589: 100}
+    data = craftfloor.collect(db.conn, "eu", "pve_horde")
+    assert data["settings"]["cut"] == pytest.approx(0.05)
+    assert data["settings"]["enabled"] and data["settings"]["wait"]
+    assert data["markets"]["pve_horde"]["items"] == {2996: 200}
+    lua = "\n".join(craftfloor.to_lua(data))
+    assert '["pve_horde"] = {' in lua
+    assert "items = { [2996] = 200 }," in lua
+    assert "mats = { [2589] = 100 }," in lua
+    assert "recordDays = 30" in lua and "margin = 0.0" in lua and "deposit = true" in lua
+
+
+def test_craft_floor_settings_reach_the_export(tmp_path):
+    from auction_forever import craftfloor
+    db = make_db(tmp_path)
+    tuning.apply({"craft_floor_margin": 0.1, "craft_floor_wait": False,
+                  "craft_floor_days": 14})
+    s = craftfloor.collect(db.conn, "eu", "pve_horde")["settings"]
+    assert s["margin"] == pytest.approx(0.1) and s["wait"] is False and s["recordDays"] == 14
+    tuning.apply({"craft_floor": False})
+    data = craftfloor.collect(db.conn, "eu", "pve_horde")
+    assert data["settings"]["enabled"] is False and data["markets"] == {}
+
+
+def test_craft_floor_in_broker_export(tmp_path):
+    db = make_db(tmp_path)
+    data = be.collect(db.conn, "eu")
+    assert data["craftFloor"]["markets"]["pve_horde"]["items"] == {2996: 200}
+    assert "craftFloor = {" in be.to_lua(data)

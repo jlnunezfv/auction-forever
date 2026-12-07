@@ -86,6 +86,7 @@ GROUPS = (
 GROUP_NAMES = {k: name for k, name, _ in GROUPS}
 
 CR = "auction_forever.crafting"
+CF = "auction_forever.craftfloor"
 T = "auction_forever.selltiming"
 W = "auction_forever.background"
 B = "auction_forever.backup"
@@ -877,6 +878,42 @@ PARAMS: tuple[Param, ...] = (
                " by trainers when no item the app knows teaches it (\"Pattern: ...\","
                " \"Recipe: ...\"...). Visit the trainers with the addon to record theirs.",
           targets=((CR, "TRAINER_IF_NO_ITEM", 1),)),
+    Param("craft_floor", "craft", "Price Broker: never sell what I craft below its cost",
+          True, "bool",
+          help="Price Broker Forever never suggests less than the crafting cost of an item you"
+               " can craft plus the auction house costs: (cost x (1 + margin) + deposit) /"
+               " (1 - cut). Type a price yourself to post lower anyway.",
+          targets=((CF, "ENABLED", 1),)),
+    Param("craft_floor_recorded", "craft", "Crafting floor: use the cost when I crafted it",
+          True, "bool",
+          help="Price Broker Forever records each craft with the price of its reagents at"
+               " that moment (what you paid in Broker Buy, else the market price) and uses"
+               " the average cost of your recent crafts of the item.",
+          targets=((CF, "USE_RECORDED", 1),)),
+    Param("craft_floor_current", "craft", "Crafting floor: else today's material cost",
+          True, "bool",
+          help="Items with no recorded craft (made before, or given to you) use what their"
+               " reagents cost now, for recipes one of your characters knows.",
+          targets=((CF, "USE_CURRENT", 1),)),
+    Param("craft_floor_days", "craft", "Crafting floor: crafts remembered for", 30, "days", 1,
+          365, "The recorded cost is the average of your crafts of the item in this many"
+          " days.", ((CF, "RECORD_DAYS", 1),)),
+    Param("craft_floor_buy_days", "craft", "Crafting floor: reagents bought count at the"
+          " price paid for", 30, "days", 0, 365,
+          "A reagent bought in the Broker Buy tab in this many days counts at the average"
+          " price you paid; older ones (and farmed ones) at the market price of the moment."
+          " 0 = always the market price.", ((CF, "BUY_DAYS", 1),)),
+    Param("craft_floor_margin", "craft", "Crafting floor: minimum profit over the cost", 0.0,
+          "pct", 0, 10, "Raise the floor by this share of the cost (0.10 = at least 10 %"
+          " profit after the cut).", ((CF, "MARGIN", 1),)),
+    Param("craft_floor_deposit", "craft", "Crafting floor: include the deposit", True, "bool",
+          help="Add the deposit of one unit (kept by the auction house when the auction does"
+               " not sell) to the floor.", targets=((CF, "INCLUDE_DEPOSIT", 1),)),
+    Param("craft_floor_wait", "craft", "Crafting floor above the cheapest auction: Wait",
+          True, "bool",
+          help="When the floor is above the cheapest other auction, Price Broker suggests"
+               " Wait (no price) instead of posting at the floor behind cheaper units.",
+          targets=((CF, "WAIT_ABOVE_CHEAPEST", 1),)),
     Param("perf_keep", "work", "Job runs kept in the performance history", 2000, "int", 100,
           100000, "Download status shows how long each background job took and how long it"
           " waited for the database, from this many latest runs.", ((PL, "PERF_KEEP", 1),)),

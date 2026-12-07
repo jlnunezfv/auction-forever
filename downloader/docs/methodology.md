@@ -530,6 +530,40 @@ pays back after = learn cost / profit per craft   (crafts, rounded up)
 The "Known" filter also offers the unknown recipes learnt at a trainer, with a recipe
 sold on the auction house, with a recipe listed there now, and with a soulbound recipe.
 
+**Never sell a craft below its cost** (Price Broker Forever, on).
+The addon sees every craft you make (the game's crafting result: item and units made,
+multicraft included) and records its cost from the recipe's reagents, each priced at:
+
+```
+price of a reagent = average price you paid for it in Broker Buy in the last B days
+= else its material price now (the app, below)
+= else the vendor price seen in the game
+cost per unit      = sum over reagents (price x quantity) / units made
+```
+
+B = 30 days. Reagents you farmed count at their market price: what
+you could have sold them for. The recorded cost of an item is the average per unit of your
+crafts of the last 30 days, of every character (so it still holds after you
+mail the item to another one); use it: on. An item with no
+recorded craft (made before, or given to you) uses today's material cost: the cheapest
+recipe one of your characters knows, each reagent at the vendor price or the cheapest units
+of the order book of your auction house for one craft, divided by the average units made;
+use it: on. A craft with a reagent of unknown price is not
+recorded. Then:
+
+```
+crafting floor = (cost x (1 + margin) + deposit of one unit) / (1 - cut)
+```
+
+margin = 0 %; deposit included: on (the
+deposit the game asks for one unit and the auction duration chosen); cut = the auction
+house cut of the market. The floor is checked after every other rule of the suggested price
+(every price mode, flips too). When the suggested price is lower, it is raised to the floor;
+but when the floor is above the cheapest other auction, Price Broker suggests Wait (no price)
+instead: on. You can always type a price yourself. What you paid is
+already spent: if the market stays below your cost for good, waiting can cost more than
+selling.
+
 **The craft list and the buy list.** The reagents of every recipe of the craft list
 are added up per market; what your characters hold (bags, bank, mail) is subtracted:
 on. Reagents cheaper at a vendor go to a vendor list: the addon
