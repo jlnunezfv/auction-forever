@@ -768,7 +768,8 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         low_now = sm.market_low(model)
         daily_low = {d: v[2] for d, v in days.get(key, {}).items()}
         k["reserve_price"] = selltiming.reserve_price(
-            k, (low_now + 1) if low_now else k.get("min_price_now"), daily_low, t_end // 86400)
+            k, (low_now + 1) if low_now else k.get("min_price_now"), daily_low, t_end // 86400,
+            fair.price if fair else None)
         k["sell_floor"] = sm.sell_floor(k)
         dep_h_item = deposit_hour(dep_hour.get(key[0]), deposits.get(key),
                                   items_vendor.get(key[0]), crafting.DEPOSIT_RATE)

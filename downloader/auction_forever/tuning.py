@@ -235,6 +235,15 @@ PARAMS: tuple[Param, ...] = (
     Param("reserve_carry_day", "sell", "Reserve price: cost of waiting a day", 0.02, "pct", 0,
           0.5, "Each day of waiting takes this share off the reserve price (deposit, gold"
           " tied up, risk).", ((T, "RESERVE_CARRY_DAY", 1),), section=SEC_LIMITS),
+    Param("reserve_sales_anchor", "sell", "Reserve price: usual level from the sales", True,
+          "bool", help="The reserve price expects the price to return to the fair value of"
+          " the sales. Off: to the usual cheapest listing, which a lone dear listing can hold"
+          " far above every sale (posts then sat unsold at several times the market).",
+          targets=((T, "RESERVE_SALES_ANCHOR", 1),), section=SEC_LIMITS),
+    Param("reserve_cap_q", "sell", "Reserve price: at most this sales percentile", 75, "int",
+          0, 90, "The reserve price is never above this percentile of the sales (25, 50, 75"
+          " or 90; the next one up is used), or the cheapest price now when higher. 0 = no"
+          " cap.", ((T, "RESERVE_CAP_Q", 1),), section=SEC_LIMITS),
     Param("liq_days", "sell", "Liquidation value: days of sales at the 24 h price", 3.0,
           "float", 0.5, 30, "Units you hold are valued at the 24 h price for this many usual"
           " days of sales; the units beyond, at the share below of the floor price. Used by"

@@ -500,7 +500,16 @@ what keeping the item is worth. With price_now = the market floor of the moment 
 under the cheapest competing listing) and the weekday pattern above,</p>
 {f("reserve = max over d = 0 .. D of  price_now x exp(day effect(d) - c x d)")}
 <p>D = {v("reserve_days")}, c = {v("reserve_carry_day")} a day. A price under it waits:
-selling now would give less than waiting a few days is expected to bring.</p>
+selling now would give less than waiting a few days is expected to bring. The day effect
+includes the return to the usual level; with "usual level from the sales"
+({v("reserve_sales_anchor")}) that level is the fair value of the sales, not the usual
+cheapest listing (a lone dear listing held for days is not a price buyers pay). The reserve
+is then capped:</p>
+{f("reserve = min(reserve, max(sales percentile q, price_now))")}
+<p>q = {v("reserve_cap_q")} (0 = no cap). Without these two limits the floor reached several
+times every sale (real data, December 2026: Scroll of Spirit III floor 16.4s against sales
+around 2.4s), and Price Broker's "Never below floor" posted at it, so those auctions sold
+almost never and pulled the promised chance down.</p>
 <p><b>13.3 Your unsold auctions.</b> From the mailbox results of the last
 {v("unsold_days")} (the scanner addon reads sold, expired and cancelled mails), per item:
 how many sold, expired and were cancelled, and how many came back unsold in a row since the

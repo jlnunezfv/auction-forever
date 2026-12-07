@@ -65,6 +65,10 @@ QUEUE_MAX_H = 72          # longest wait for the cheaper units to be bought
 OWN_DAYS = 60             # days of mailbox results counted
 RESERVE_DAYS = 3          # P4: days of holding looked at for the reserve price
 RESERVE_CARRY_DAY = 0.02  # P4: cost of holding an item a day (share of its price)
+RESERVE_SALES_ANCHOR = True  # P4: the usual level is the sales fair value, not the usual
+                             # cheapest listing (a lone dear listing is not a price)
+RESERVE_CAP_Q = 75        # P4: reserve at most this percentile of the sales (or the
+                          # price now when higher); 0 = no cap
 
 
 # ---------------------------------------------------------------- 13.1 duration
@@ -254,14 +258,20 @@ def when_text(code: str | None, wait_h: float | None, at: int | None = None,
 
 # ---------------------------------------------------------------- P4 reserve
 def reserve_price(k: dict, price_now: int | None, daily: dict | None,
-                  last_day: int | None) -> int | None:
+                  last_day: int | None, usual: float | None = None) -> int | None:
     """P4 (13.4): what holding the item is worth, as a price: the best of
     the cheapest price now moved by the expected change of the next
     RESERVE_DAYS days (return to its usual level, trend, weekday: 13.2),
     less RESERVE_CARRY_DAY a day of holding. Posting under it earns less
-    than keeping the item and selling later."""
+    than keeping the item and selling later.
+    usual: the fair value of the sales; with RESERVE_SALES_ANCHOR the price
+    returns to it instead of to the usual cheapest listing (which a lone
+    dear listing can hold far above every sale). The result is at most the
+    RESERVE_CAP_Q percentile of the sales, or the price now when higher."""
     if not price_now or price_now <= 0:
         return None
+    if RESERVE_SALES_ANCHOR and usual and usual > 0:
+        k = dict(k, price_vs_normal=price_now / usual - 1)
     fx = weekday_effects(daily, last_day) if daily and last_day is not None else {}
     best = None
     for d in range(1, max(1, int(RESERVE_DAYS)) + 1):
@@ -269,6 +279,10 @@ def reserve_price(k: dict, price_now: int | None, daily: dict | None,
         v = price_now * math.exp(g)
         if best is None or v > best:
             best = v
+    q = next((q for q in (25, 50, 75, 90) if q >= RESERVE_CAP_Q), 90) if RESERVE_CAP_Q else None
+    cap = k.get(f"p{q}") if q else None
+    if best and cap:
+        best = min(best, max(cap, price_now))
     return int(best) if best else None
 
 
