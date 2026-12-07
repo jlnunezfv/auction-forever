@@ -129,8 +129,10 @@ example: if the seller posts the same thing cheaper, it was a cancellation to un
 <i>relist</i>). Everything else (price, chances) is built on the demand, the units the
 market buys per hour, so a wrong demand makes everything wrong.</p>
 <p><b>Where the truth comes from.</b> Your own auctions: your mailbox knows whether they
-sold (the gold comes) or came back (the item comes). The app pairs each mail of the last
-30 days with the auction it saw in the API and compares.</p>
+sold (the gold comes) or came back (the item comes). Price Broker notes the id the game
+gives each auction you post; once all the mails of a post of the last 30 days came, the
+app finds that auction in the API and compares. Sold and unsold posts count alike (taking
+only sales would push the factor up), so only posts made with Price Broker count.</p>
 <p><b>Columns.</b> <i>Guess -> truth</i>: the guess (sold; relist or undercut = taken for
 a cancellation to post again; expired; cancelled; unknown = did not decide), an arrow, and
 the truth (sold, expired or cancelled). <i>Auctions</i>: how many fell in that pair.
@@ -750,10 +752,18 @@ def by_mode(result: dict) -> Verdict:
     rows = [m for m in result.get("by_mode") or [] if m.get("posts")]
     if not rows:
         return Verdict(text="No Price Broker posts with a result yet.")
-    best = max((m for m in rows if m.get("gold_per_hour") is not None),
+    # The posts of Price Broker before 1.8.0 have no mode: they cannot win.
+    known = [m for m in rows if m.get("mode") is not None]
+    best = max((m for m in known if m.get("gold_per_hour") is not None),
                key=lambda m: m["gold_per_hour"], default=None)
     if best is None:
-        return Verdict(headline=f"{len(rows)} modes", text="No gold per hour yet.")
+        return Verdict(headline=f"{len(known)} modes" if known else "",
+                       text="No post with a known price mode has come back sold or"
+                            " unsold yet (posts made before Price Broker 1.8.0 have no mode).")
+    if len(known) == 1:
+        return Verdict(headline=str(best.get("mode_name") or ""),
+                       text=f"Only the {best.get('mode_name')} button has results so far:"
+                            " nothing to compare it with yet.")
     return Verdict(headline=str(best.get("mode_name") or ""),
                    text=f"{best.get('mode_name')} earned the most gold per hour listed (you pick"
                         " the button, so the comparison may be biased).")

@@ -146,7 +146,9 @@ the map moves 80 % to 70 %, so the 80 % price goes down.</li>
 """),
         ("own", "5. My auctions as ground truth (12.10)", f"""
 <p>Your own results are the most valuable data: the mailbox results the scanner addon reads
-(sold / expired / cancelled) and the posts made with Price Broker Forever (price, stack,
+(sold / expired / cancelled; the price of a sale is the invoice's bid, what the buyer paid:
+on WoW Forever the buyout field of a commodity invoice holds the unit count) and the posts
+made with Price Broker Forever (price, stack,
 listing time and moment of posting). A post and its mail are paired (same character, item
 and stack; the mail within the listing time plus {v("own_match_hours")}). Each pair is a
 case: the raw chance the model gave when you posted, and whether it sold within 2, 8 and 24
@@ -660,7 +662,10 @@ auction (last 30 days) and the mailbox results stored (up to 10,000, newest firs
 next /reload or login the scanner frees them: an imported scan keeps only its summary
 (times, house, count), an imported mail result keeps only its key, arrival time and
 signature while the mail can still be in the mailbox (31 days: auction mails last 30), so
-the same mail is never recorded twice under a new key, and is then removed. Scans and mails
+the same mail is never recorded twice under a new key, and is then removed.
+Since scanner 1.7.0 a mail is recognised without its gold and items, so taking them does
+not record it again; for the second reads the older versions recorded, the app keeps only
+their keys (not counted as results) and tells the addon it may free them too. Scans and mails
 the app has not stored stay whole. The chat says what was freed when the addon loads.
 Settings, box "WoW: Forever addon", "Let the addon free what the app already imported" (on by default)
 switches it off.</p>
@@ -725,10 +730,13 @@ the recommended price and its chances, kept {v("rec_journal_days")}.</p>
 <p><b>Pairing by auction id</b>: Price Broker 1.10.0 notes the id the game gives each posted
 auction; a result mail with the same id belongs to that post before any pairing by item,
 price and time.</p>
-<p><b>Sale check</b> (D1): the API never says whether an auction sold. Your own auctions
-matched to an API auction show what the app guessed (sold, expired, relisted...) against
-your mailbox (the truth), over {v("check_days")}. With at least {v("sale_check_min")}
-auctions and {v("sale_check_correct")}, the demand of the market is scaled by</p>
+<p><b>Sale check</b> (D1): the API never says whether an auction sold. Your posts made with
+Price Broker keep the id the game gave the auction; once all their mails came, the API
+auction with that id shows what the app guessed (sold, expired, relisted...) against your
+mailbox (the truth), over {v("check_days")}. Sold and unsold posts are taken alike: a sale
+mail matched to an API auction by price would only add sales and push the factor up, so it
+is not used here. With at least {v("sale_check_min")} auctions and
+{v("sale_check_correct")}, the demand of the market is scaled by</p>
 {f("factor = true sales / sales the app counted   (between 0.5 and 2)")}
 <p><b>Expiry clock</b> (D2, {v("expiry_clock")}): each sighting's time left bucket (short,
 medium, long, very long) gives an earliest end. An auction that vanished before it could

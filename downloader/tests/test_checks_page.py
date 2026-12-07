@@ -39,9 +39,9 @@ RESULT = {
                   "lag_minutes": 17},
     "promised": [{"part": "8h", "cases": 60, "promised": 0.72, "sold": 0.58, "gap": -0.14,
                   "median_hours_to_sell": 3.5}],
-    "by_mode": [{"mode_name": "App", "posts": 10, "sell_through": 0.5, "net": 1000,
+    "by_mode": [{"mode": "app", "mode_name": "App", "posts": 10, "sell_through": 0.5, "net": 1000,
                  "gold_per_hour": 50, "extra": 10},
-                {"mode_name": "Undercut", "posts": 5, "sell_through": 0.8, "net": 900,
+                {"mode": "undercut", "mode_name": "Undercut", "posts": 5, "sell_through": 0.8, "net": 900,
                  "gold_per_hour": 80, "extra": 0}],
 }
 

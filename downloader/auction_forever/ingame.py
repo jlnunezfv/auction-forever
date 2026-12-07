@@ -377,28 +377,120 @@ def _item_by_name(conn, name: str) -> int | None:
     return ids.pop() if len(ids) == 1 else None
 
 
+# A sale mail and its API auction: the API shows the auction gone in the first
+# hourly picture after the sale, and the mail time is estimated from the days
+# left, so the auction may end this long before or after the mail.
+MAIL_MATCH_BEFORE = 3 * 3600
+MAIL_MATCH_AFTER = 3 * 3600
+MAIL_REMATCH_DAYS = 3      # sales without an API auction looked for again at every check
+SAME_MAIL_SECONDS = 600    # two reads of one mail give times this close (the addon's own)
+
+
 def _mail_auction(conn, region: str, house_id: int | None, item_id: int | None,
-                  qty: int | None, unit: int | None, at: int) -> int | None:
+                  qty: int | None, unit: int | None, at: int, taken=frozenset()) -> int | None:
     """The API auction a sale mail belongs to: same item, stack and price,
-    gone as sold shortly before the mail. Only when exactly one fits."""
+    ended around the mail (whatever the app guessed for it: the sale check
+    compares that guess with the mail). Only when exactly one fits among the
+    auctions not already given to another mail (`taken`)."""
     if house_id is None or item_id is None or not qty or not unit:
         return None
-    rows = conn.execute(
+    rows = [r[0] for r in conn.execute(
         "SELECT auction_id FROM auctions INDEXED BY ix_auctions_item"
         " WHERE region=? AND house_id=? AND item_id=?"
-        " AND start_quantity=? AND unit_price BETWEEN ? AND ? AND outcome='sold'"
-        " AND ended_at BETWEEN ? AND ?", (region, house_id, item_id, qty, unit - 1, unit + 1,
-                                           at - 3 * 3600, at + 3600)).fetchall()
-    return rows[0][0] if len(rows) == 1 else None
+        " AND start_quantity=? AND unit_price BETWEEN ? AND ? AND ended_at IS NOT NULL"
+        " AND ended_at BETWEEN ? AND ?",
+        (region, house_id, item_id, qty, unit - 1, unit + 1, at - MAIL_MATCH_BEFORE,
+         at + MAIL_MATCH_AFTER)) if r[0] not in taken]
+    return rows[0] if len(rows) == 1 else None
+
+
+def mail_key_fields(key: str) -> dict | None:
+    """The fields of a mail key of the scanner addon:
+    "<receivedAt>:<outcome>|<subject>|<money>|<quantity>|<bid>|<buyout>|<other>"
+    (+ "+" for each identical mail before it). None when it has another form."""
+    head, sep, rest = (key or "").partition(":")
+    if not sep or not head.isdigit():
+        return None
+    parts = rest.rstrip("+").split("|")
+    if len(parts) < 7:
+        return None
+
+    def num(text):
+        return int(text) if text.lstrip("-").isdigit() else None
+
+    return {"outcome": parts[0], "subject": "|".join(parts[1:-5]), "money": num(parts[-5]),
+            "quantity": num(parts[-4]), "bid": num(parts[-3]), "buyout": num(parts[-2]),
+            "other": parts[-1]}
+
+
+def mail_identity(fields: dict | None) -> tuple | None:
+    """What stays the same when the gold or the items of a mail are taken."""
+    if not fields:
+        return None
+    return (fields["outcome"], fields["subject"], fields["bid"], fields["buyout"],
+            fields["other"])
+
+
+def mail_taken(fields: dict | None) -> bool:
+    """True for the read of a mail after its gold (sale) or its items (expired,
+    cancelled) were taken: scanner addons before 1.7.0 recorded it again as a
+    new mail."""
+    if not fields:
+        return False
+    if fields["outcome"] == "sold":
+        return not fields["money"]
+    return fields["quantity"] is None
+
+
+class _MailIndex:
+    """The mails of each character already known, to tell a second read of a
+    mail whose gold or items were taken from a new mail."""
+
+    def __init__(self, conn, region: str):
+        self.by_id: dict = defaultdict(list)
+        for table in ("my_auction_results", "my_mail_skipped"):
+            try:
+                rows = conn.execute(f"SELECT character, mail_key FROM {table} WHERE region=?",
+                                    (region,)).fetchall()
+            except sqlite3.OperationalError:
+                continue
+            for character, key in rows:
+                self.add(character, key)
+
+    def add(self, character: str, key: str) -> None:
+        fields = mail_key_fields(key)
+        ident = mail_identity(fields)
+        if ident is not None:
+            at = int(key.partition(":")[0])
+            self.by_id[((character or "").lower(), ident)].append((at, mail_taken(fields)))
+
+    def is_second_read(self, character: str, key: str) -> bool:
+        """A taken mail with more untaken reads close to it than taken ones."""
+        fields = mail_key_fields(key)
+        if not mail_taken(fields):
+            return False
+        at = int(key.partition(":")[0])
+        near = [t for a, t in self.by_id.get(((character or "").lower(),
+                                              mail_identity(fields)), [])
+                if abs(a - at) <= SAME_MAIL_SECONDS]
+        return near.count(False) > near.count(True)
 
 
 def import_mails(conn, mails: list[MailResult], region: str, now: float) -> int:
     """Stores the sold / expired / cancelled mails not stored yet (12.5).
-    Returns how many were new."""
-    have = {(c, k) for c, k in conn.execute(
-        "SELECT character, mail_key FROM my_auction_results WHERE region=?", (region,))}
-    rows = []
-    for m in mails:
+    A second read of a stored mail, after its gold or items were taken, goes
+    to my_mail_skipped instead (scanner addons before 1.7.0 recorded it as a
+    new mail). Returns how many were new."""
+    have = {(c, k) for table in ("my_auction_results", "my_mail_skipped")
+            for c, k in conn.execute(f"SELECT character, mail_key FROM {table} WHERE region=?",
+                                     (region,))}
+    index = _MailIndex(conn, region)
+    taken_ids = {a for (a,) in conn.execute(
+        "SELECT auction_id FROM my_auction_results WHERE region=? AND auction_id IS NOT NULL",
+        (region,))}
+    rows, skipped = [], []
+    # untaken reads first: a taken read is then compared with all of them
+    for m in sorted(mails, key=lambda m: mail_taken(mail_key_fields(m.mail_key))):
         if m.outcome not in MAIL_OUTCOMES or not m.mail_key or not m.character:
             continue
         if m.region and m.region.lower() != region:
@@ -406,23 +498,61 @@ def import_mails(conn, mails: list[MailResult], region: str, now: float) -> int:
         if (m.character, m.mail_key) in have:
             continue
         have.add((m.character, m.mail_key))
+        if index.is_second_read(m.character, m.mail_key):
+            skipped.append((region, m.character, m.mail_key, int(now)))
+            index.add(m.character, m.mail_key)
+            continue
+        index.add(m.character, m.mail_key)
         house_id = _mail_house(conn, region, m)
         item_id = m.item_id or _item_by_name(conn, m.item_name)
         gross = m.gross
         unit = int(round(gross / m.quantity)) if gross and m.quantity else None
         auction_id = _mail_auction(conn, region, house_id, item_id, m.quantity, unit,
-                                   m.received_at) if m.outcome == "sold" else None
+                                   m.received_at, taken_ids) if m.outcome == "sold" else None
+        if auction_id is not None:
+            taken_ids.add(auction_id)
         rows.append((region, house_id, m.house, m.realm, m.character, m.mail_key,
                      m.received_at, m.outcome, item_id, m.item_name, m.quantity, unit, gross,
                      m.cut, m.deposit, m.net, m.other_player, auction_id, int(now)))
-    if rows:
+    if rows or skipped:
         with addon_tx(conn):
             conn.executemany(
                 "INSERT OR IGNORE INTO my_auction_results (region, house_id, house_label,"
                 " realm, character, mail_key, received_at, outcome, item_id, item_name,"
                 " quantity, unit_price, gross, cut, deposit, net, buyer, auction_id,"
                 " imported_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            conn.executemany(
+                "INSERT OR IGNORE INTO my_mail_skipped (region, character, mail_key,"
+                " imported_at) VALUES (?,?,?,?)", skipped)
     return len(rows)
+
+
+def match_mails(conn, region: str, since: int, in_tx: bool = False) -> int:
+    """Looks again for the API auction of the sales received since `since`
+    that have none yet (the API download showing the auction gone often
+    comes after the mail was imported). Returns how many were found.
+    in_tx: the caller's transaction is open (no transaction of its own)."""
+    todo = conn.execute(
+        "SELECT rowid, house_id, item_id, quantity, unit_price, received_at"
+        " FROM my_auction_results WHERE region=? AND outcome='sold' AND auction_id IS NULL"
+        " AND received_at >= ? ORDER BY received_at", (region, since)).fetchall()
+    if not todo:
+        return 0
+    taken = {a for (a,) in conn.execute(
+        "SELECT auction_id FROM my_auction_results WHERE region=? AND auction_id IS NOT NULL",
+        (region,))}
+    found = []
+    for rowid, house_id, item_id, qty, unit, at in todo:
+        auction_id = _mail_auction(conn, region, house_id, item_id, qty, unit, at, taken)
+        if auction_id is not None:
+            taken.add(auction_id)
+            found.append((auction_id, rowid))
+    if found and in_tx:
+        conn.executemany("UPDATE my_auction_results SET auction_id=? WHERE rowid=?", found)
+    elif found:
+        with addon_tx(conn):
+            conn.executemany("UPDATE my_auction_results SET auction_id=? WHERE rowid=?", found)
+    return len(found)
 
 
 KEEP_COPIES = 10  # copies of the addon file kept per account in data/addon-files
@@ -535,6 +665,8 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
                 from .history import mark_own_results, write_tx
                 with write_tx(conn):
                     mark_own_results(conn, result.new_mails)
+        step("matching your sales with the API")
+        match_mails(conn, region, int(now) - MAIL_REMATCH_DAYS * 86400)
     finally:
         db.close()
     return result
