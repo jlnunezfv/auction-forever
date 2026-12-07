@@ -27,7 +27,7 @@ AB_MIN_B = 30            # arm B auctions before the A/B says anything
 AB_Z = 2.0               # margins of error for a clear A/B difference
 PROMISE_ORANGE = 0.05    # sold in time this far under the promise: orange
 PROMISE_RED = 0.15       # ... and this far: red
-LAG_ODD = (3, 50)        # API delay (minutes) outside this range looks wrong
+LAG_ODD = (1, 50)        # API delay (minutes) outside this range looks wrong
 
 
 @dataclass
@@ -376,8 +376,11 @@ know whether it sold or expired) was worked out again. On Forever an auction las
 24 h: if it vanished before it could expire, it almost surely sold or was cancelled, so the
 exact minute separates "expired" from "sold" better.</li>
 <li><b>API pictures are about N minutes old</b>: a picture is some minutes old when it is
-published. The app measures it from the share of the next picture's new auctions that your
-scan already held (median of the last 10 scans). In your data it was about 17 minutes.</li>
+published. The app measures it from the share of the next picture's new prices (an item at
+a unit price nobody listed in the picture before) that your scan already held, median of
+the last 10 scans. In your data (December 2026) it is about 3 minutes. Until 2026-12-07 the
+app measured it on the auctions matched one to one, which jumped between -20 and +27
+minutes and often showed 0.</li>
 </ul>
 <p><b>What to do.</b> The more you scan in game, the sharper the app. With 0 or very few
 scans the app depends only on the hourly pictures. If the delay jumps to odd values (0 or 60
@@ -709,11 +712,19 @@ def intrahour(result: dict) -> Verdict:
                          " Scan more in game.")
         v.rules.add("scans_none")
         return v
-    lag = ih.get("lag_minutes")
+    # lag_measured: the median as measured (it can be below 0); older passes
+    # only stored lag_minutes, the delay in use (never below 0)
+    lag = ih.get("lag_measured", ih.get("lag_minutes"))
     v = Verdict(headline=f"{fmt.num(scans)} scans", tone="green")
     v.text = (f"Your scans changed the sale chance of {fmt.num(int(ih.get('changed') or 0))}"
-              f" auctions; API pictures are about {lag} minutes old.")
-    if lag is not None and not LAG_ODD[0] <= float(lag) <= LAG_ODD[1]:
+              " auctions; ")
+    if lag is None:
+        v.text += "the age of the API pictures is not measured yet (too few new prices)."
+        return v
+    v.text += f"API pictures are about {lag} minutes old."
+    if float(lag) < 0:
+        v.text += " (below 0 cannot be: 0 is used)."
+    if not LAG_ODD[0] <= float(lag) <= LAG_ODD[1]:
         v.tone = "orange"
         v.text += " That delay looks odd: if it stays so for days, report it."
     return v
