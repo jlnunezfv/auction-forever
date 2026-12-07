@@ -540,6 +540,36 @@ class FlowTest(BrokerTestCase):
             seen.append(self.ns.settings.market)
         self.assertEqual(seen, ["pve_horde", "pve_neutral", "pvp_horde", "auto"])
 
+    def test_layout_lists_fit_their_height_and_labels_are_cut(self):
+        """1.14.0: lists show only the rows that fit, texts are cut, not overlapped."""
+        self.ui.tab.Click(self.ui.tab)
+        lst = self.ui.auctionList
+        self.assertEqual(lst.visible, 14)          # not laid out yet: every row
+        lst.h = 5 * 18 + 7
+        lst.scripts.OnSizeChanged(lst)
+        self.assertEqual(lst.visible, 5)
+        self.lua.execute("""Mock.results[2589] = {}
+            for i = 1, 9 do Mock.results[2589][i] = { unitPrice = 900 + i, quantity = 1, owners = {"Bob"},
+              numOwnerItems = 0, containsOwnerItem = false } end""")
+        self.select("Linen Cloth")
+        self.lua.execute('Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)')
+        shown = [lst.rows[i].shown for i in range(1, 15)]
+        self.assertEqual(shown, [True] * 5 + [False] * 9)
+        self.assertEqual(lst.bar.max, 4)           # scrolls through the other 4
+        # the bag list row: name between the icon and the count column
+        row = self.ui.bagList.rows[2]
+        name_ends_at_count = self.lua.eval("""function(row)
+            for _, p in ipairs(row.name.points) do
+                if p[1] == "RIGHT" and p[2] == row.count then return true end
+            end
+            return false end""")
+        self.assertTrue(name_ends_at_count(row))
+
+    def test_duration_labels_are_short(self):
+        self.lua.execute('AUCTION_DURATION_TWO = "8 Hours"')
+        self.assertEqual(self.ui.DurationLabel(2), "8 h")
+        self.assertEqual(self.ui.DurationLabel(3), "24 h")
+
 
 SHOPPING = """
 PriceBrokerForever_AppData.shopping = {
@@ -575,7 +605,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.13.1")
+        self.assertEqual(meta["Version"], "1.14.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
@@ -614,7 +644,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         card = sell.d.stats
         for part in ("App prices (PvE Horde, 80 % chance to sell)", "Within 2 h: M(1200)",
                      "Within 8 h: M(1000)", "Usual: M(1000)", "Sold / h: 12.5", "Confidence: A",
-                     "Floor (lowest price worth posting at): M(800)", "Max (above this it rarely sells): M(1500)"):
+                     "Floor (lowest worth posting): M(800)", "Max (rarely sells above): M(1500)"):
             self.assertIn(part, card.text)
         tiles = card.blocks[2].tiles
         self.assertEqual([bool(tiles[i].highlight) for i in range(1, 4)], [False, True, False])
@@ -647,6 +677,8 @@ class BuyAndInventoryTest(BrokerTestCase):
             { kind = "range", lo = 100, hi = 200, loLabel = "floor", loText = "100", hiLabel = "max", hiText = "200",
               marks = { { value = 150, label = "Usual", text = "150", color = "gold" }, { value = 900, label = "Far", text = "900" } } },
             { kind = "meter", label = "Speed", value = "fast", fraction = 0.5 },
+            { kind = "chances", label = "Chance", items = { { label = "2 h", value = "40 %", fraction = 0.4 },
+              { label = "8 h", value = "80 %", fraction = 0.8, color = "green" } } },
             { kind = "segments", label = "Mine", value = "1/2", parts = { { count = 1, color = "green" }, { count = 2 } } },
             { kind = "banner", text = "Sell now", tone = "now" },
             { kind = "note", text = "note" },
@@ -654,7 +686,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         }""")
         card.Render(card, blocks)
         for part in ("Title (right)", "A: 1   ·   B: 2", "x: 1   ·   y: 2   ·   z: 3", "floor: 100",
-                     "Usual: 150", "Speed: fast", "Mine: 1/2", "Sell now", "note"):
+                     "Usual: 150", "Speed: fast", "Chance: 2 h: 40 %   ·   8 h: 80 %", "Mine: 1/2", "Sell now", "note"):
             self.assertIn(part, card.text)
         fonts, textures, height = card.nFonts, card.nTextures, card.height
         self.assertGreater(height, 150)
@@ -925,7 +957,11 @@ class ReviewTest(BrokerTestCase):
                           " c24 = 0.95, p50 = 1000, up = 1, mine = 3 }"),
             self.lua.eval("{ sellWithin = 8 }"), "pve_horde", 8, 0)
         kinds = [blocks[i].kind for i in range(1, len(blocks) + 1)]
-        self.assertEqual(kinds.count("meter"), 3)
+        self.assertEqual(kinds.count("chances"), 1)
+        chances = next(blocks[i] for i in range(1, len(blocks) + 1) if blocks[i].kind == "chances")
+        self.assertEqual([chances["items"][i].value for i in (1, 2, 3)], ["40 %", "80 %", "95 %"])
+        self.assertEqual(chances["items"][3].color, "green")
+        self.assertIn("Chance to sell at", chances.label)
         self.assertEqual(blocks[2].tiles[1].label, "Recommended")
         notes = " ".join(blocks[i].text for i in range(1, len(blocks) + 1)
                          if blocks[i].kind == "note")

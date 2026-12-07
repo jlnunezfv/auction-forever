@@ -17,25 +17,49 @@ made.
 
 ```
 +---------------------------------------------------------------------------+
-| Market [PvE Horde (auto)]  Sell within [2 h][8 h][24 h]  Duration [Auto]..|
-| Price [Smart][App][Undercut][Flip]  Undercut % [0]  [x] Never below floor  [x] Never below cheapest  ...  |
+|  Market [PvE Horde (auto)]  Sell within [2 h][8 h][24 h]  Duration [Auto][2 h][8 h][24 h]   Prices 24 min old |
+|   Price [Smart][App][Undercut][Flip]  Undercut % [0]  [x] Never below floor  [x] Never below cheapest |
 +--------------------------+------------------------------------------------+
-| Your bags        Rescan  | [icon] Linen Cloth          In your bags: 27   |
-| - Trade Goods         2  | $ App prices        PvE Horde, 80 % to sell    |
-|   Linen Cloth x27  10s   | [2 h 12s][8 h 10s][24 h 9s][Usual][/h][Grade]  |
-|   Wool Cloth x4    30s   | Floor ........ 8s  | Max ........ 15s          |
-|                          | | Sell now (for the 8 h price)                 |
+| Your bags  [x]Priced only [Rescan] | [icon] Linen Cloth                   |
+|--------------------------|        In your bags: 27                       |
+| - Trade Goods    2 items | $ App prices        PvE Horde, 80 % to sell    |
+|   Linen Cloth  x27   10s | [Recommended 10s][Usual][Sold / h][Confidence] |
+|   Wool Cloth    x4   30s | Sells within 2 h 13 % | 8 h 27 % | 24 h 30 %   |
+| - Weapon         1 items | Floor (lowest worth posting) 8s | Max ... 15s  |
+|   Old Sword     no price | | Sell now (for the 8 h price)                 |
 |                          | Your auctions [=====green====|=orange=] 6 sold |
-| - Weapon              1  | Current auctions                     Refresh   |
-|   Old Sword     no price |  9s 50c   40   1 h   Bob                       |
-|                          |  9s 90c   10   ...   You                       |
-|                          | Quantity [27] [Max]  Unit price [0]g [9]s [49]c|
-|                          | Suggested: the cheapest auction is below the   |
-|                          | app price: undercut it.                        |
-|                          | Duration 8 h  total ...  deposit ...           |
-|                          |              [Last price] [Suggested] [ Post ] |
+|                          | Current auctions  50 on sale         [Refresh] |
+|                          | Unit price   Quantity  Time left  Seller       |
+|                          |  9s 50c          40    1 h        Bob          |
+|                          |  (as many rows as fit; scroll for the rest)    |
+|                          |------------------------------------------------|
+|                          | Quantity [27][Max]  Unit price [0]g [9]s [49]c  [      ] |
+|                          | Use [Suggested][Last price][Flip price]  [ Post ] |
+|                          | Suggested: undercut the cheapest auction.      |
+|                          | Duration 8 h · total ... · deposit ...         |
 +--------------------------+------------------------------------------------+
 ```
+
+### Layout (since 1.14.0)
+
+The window is laid out so no text runs over another one, whatever the item:
+
+* the settings are two rows, "where and how long" (market, sell within,
+  duration, with the age of the app's prices on the right) and "how the
+  price is chosen" (price mode, undercut, safety limits); durations are
+  short ("8 h") so they fit their buttons; every control has a tooltip;
+* the "priced only" filter sits on the bag list it filters; bag rows have a
+  name column (cut with "..." when long; the item tooltip has it all), a
+  count column and the price column;
+* the chance to sell within 2, 8 and 24 hours is one row of three small
+  bars; long labels in the card are cut instead of running under values;
+* the current auctions list shows only the rows that fit between the card
+  and the post box (scroll for the rest), with column titles over their
+  columns; hovering a row says a click undercuts it;
+* the post box is fixed at the bottom: quantity and price, then the price
+  sources (Suggested, Last price, Flip price), then why this price and the
+  totals, one line each (hover them for the whole text); **Post** is the big
+  button on the right.
 
 ### Info cards (since 1.9.0)
 
@@ -53,7 +77,8 @@ went (green sold, orange expired, grey cancelled). The cards are in
 
 The sell tab shows one **Recommended** price (what the app's objective in
 Settings > Price algorithm aims for: the 8 h price, the most gold per hour or
-balanced) with three meters: its chance to sell within 2, 8 and 24 hours. A
+balanced) with its chance to sell within 2, 8 and 24 hours (one row of three bars since
+1.14.0). A
 note says when the price follows a market dearer than recent sales, when some
 of the units listed are your own (they are not counted as competition), and a
 warning appears when you post more units than about a day of sales. The
@@ -77,9 +102,10 @@ its mail exactly) and the inventory keeps each character's gold (`money`).
    and the price is filled in. Change the price or the quantity if you want,
    then click **Post**.
 
-Click a row of the current auctions to undercut that auction. **Suggested**
-puts the suggested price back, **Last price** the price you used last time
-for that item.
+Click a row of the current auctions to undercut that auction. Under the
+price, **Suggested** puts the suggested price back, **Last price** the price
+you used last time for that item and **Flip price** the resale price of a
+flip.
 
 ## The settings at the top
 
@@ -92,7 +118,7 @@ for that item.
 | **Undercut %** | How much cheaper than the cheapest auction (0 = by the smallest step, 1 copper or 1 silver). |
 | **Never below floor** | The suggested price is never under the app's floor price (the 25th percentile of real sales). |
 | **Never below cheapest** | In every price mode, when the cheapest other auction on sale now is dearer than the suggested price (cheaper auctions sold since the app's last download, which is up to an hour old), the price undercuts that auction instead, raising it by at most 50 % (`maxRaisePercent` in the saved settings). On by default. |
-| **Only items with app price** | Hide bag items the app has no price for. |
+| **Priced only** (on the bag list, since 1.14.0) | Hide bag items the app has no price for. |
 
 Without an app price the suggestion is an undercut of the cheapest auction;
 with no auctions either, type the price yourself.

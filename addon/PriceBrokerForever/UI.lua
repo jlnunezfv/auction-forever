@@ -18,7 +18,9 @@ ns.UI = UI
 UI.DISPLAY_MODE = {}     -- our own auction house display mode (shows no Blizzard frame)
 local ROW_HEIGHT = 18
 local LIST_WIDTH = 270
-local AUCTION_ROWS = 7     -- rows of the current auctions list (the info card takes the rest)
+local AUCTION_ROWS = 14    -- most rows of the current auctions list (it shows the ones that fit)
+local BAG_PRICE_WIDTH = 78 -- the price column of the bag list
+local POST_HEIGHT = 92     -- the post box at the bottom of the item detail
 local QUALITY_FALLBACK = { [0] = "ff9d9d9d", "ffffffff", "ff1eff00", "ff0070dd", "ffa335ee", "ffff8000" }
 
 local function QualityColor(quality)
@@ -28,10 +30,14 @@ local function QualityColor(quality)
     return "|c" .. (QUALITY_FALLBACK[quality or 1] or "ffffffff")
 end
 
+-- Short duration labels ("8 h"), from the game's own ("8 Hours") so they
+-- follow the durations of this server, short so they fit their buttons.
 local function DurationLabel(index)
     local text = ({ AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE })[index]
-    return text or ({ "2 h", "8 h", "24 h" })[index]
+    local hours = type(text) == "string" and text:match("%d+")
+    return hours and (hours .. " h") or ({ "2 h", "8 h", "24 h" })[index]
 end
+UI.DurationLabel = DurationLabel
 
 local function TimeLeftText(a)
     if a.timeLeftSeconds then
@@ -55,6 +61,31 @@ local function Label(parent, text, template)
     fs:SetText(text or "")
     fs:SetJustifyH("LEFT")
     return fs
+end
+
+-- A one-line text that is cut ("...") at `width` instead of running over
+-- what is next to it.
+local function Line(parent, text, template, width)
+    local fs = Label(parent, text, template)
+    if fs.SetWordWrap then
+        fs:SetWordWrap(false)
+    end
+    if width then
+        fs:SetWidth(width)
+    end
+    return fs
+end
+
+local function Tooltip(frame, title, body)
+    frame:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText(type(title) == "function" and title() or title, 1, 1, 1, 1, true)
+        if body then
+            GameTooltip:AddLine(body, 1, 1, 1, true)
+        end
+        GameTooltip:Show()
+    end)
+    frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
 local function Button(parent, text, width, onClick)
@@ -132,13 +163,13 @@ end
 local function MoneyInput(parent, onChanged)
     local m = {}
     local previous
-    for _, part in ipairs({ { "gold", 60, "g" }, { "silver", 26, "s" }, { "copper", 26, "c" } }) do
+    for _, part in ipairs({ { "gold", 50, "g" }, { "silver", 24, "s" }, { "copper", 24, "c" } }) do
         local eb = NumberBox(parent, part[2], onChanged)
         eb:SetMaxLetters(part[1] == "gold" and 7 or 2)
         local unit = Label(parent, part[3], "GameFontHighlightSmall")
         unit:SetPoint("LEFT", eb, "RIGHT", 2, 0)
         if previous then
-            eb:SetPoint("LEFT", previous, "RIGHT", 14, 0)
+            eb:SetPoint("LEFT", previous, "RIGHT", 10, 0)
         end
         m[part[1]] = eb
         previous = unit
@@ -167,11 +198,14 @@ local function MoneyInput(parent, onChanged)
     return m
 end
 
--- A list that shows `numRows` rows and scrolls with the mouse wheel or the
--- bar on its right.
+-- A list that shows up to `numRows` rows and scrolls with the mouse wheel or
+-- the bar on its right. When it is anchored top and bottom, it shows only
+-- the rows that fit its height (UI 1.14.0), so it never runs over what is
+-- under it.
 local function ScrollList(parent, numRows, createRow, updateRow)
     local list = CreateFrame("Frame", nil, parent)
     list.rows, list.data, list.offset = {}, {}, 0
+    list.visible = numRows
     for i = 1, numRows do
         local row = createRow(list, i)
         row:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -(i - 1) * ROW_HEIGHT)
@@ -200,9 +234,22 @@ local function ScrollList(parent, numRows, createRow, updateRow)
     list:SetScript("OnMouseWheel", function(_, delta)
         bar:SetValue(math.max(0, list.offset - delta * 3))
     end)
+    -- How many rows fit the list's height (all of them when not laid out).
+    function list:FitRows()
+        local h = self.GetHeight and self:GetHeight() or 0
+        local n = numRows
+        if type(h) == "number" and h >= ROW_HEIGHT then
+            n = math.max(1, math.min(numRows, math.floor(h / ROW_HEIGHT)))
+        end
+        if n ~= self.visible then
+            self.visible = n
+            self:SetData(self.data)
+        end
+    end
+    list:SetScript("OnSizeChanged", function(self) self:FitRows() end)
     function list:SetData(data)
         self.data = data or {}
-        local maxOffset = math.max(0, #self.data - numRows)
+        local maxOffset = math.max(0, #self.data - self.visible)
         self.bar:SetMinMaxValues(0, maxOffset)
         if self.offset > maxOffset then
             self.offset = maxOffset
@@ -212,7 +259,7 @@ local function ScrollList(parent, numRows, createRow, updateRow)
     end
     function list:Update()
         for i, row in ipairs(self.rows) do
-            local entry = self.data[i + self.offset]
+            local entry = i <= self.visible and self.data[i + self.offset]
             if entry then
                 updateRow(row, entry)
                 row:Show()
@@ -225,7 +272,7 @@ local function ScrollList(parent, numRows, createRow, updateRow)
 end
 
 -- Shared with the Buy tab (Buy.lua).
-ns.Widgets = { Background = Background, Label = Label, Button = Button, NumberBox = NumberBox,
+ns.Widgets = { Background = Background, Label = Label, Line = Line, Tooltip = Tooltip, Button = Button, NumberBox = NumberBox,
                MoneyInput = MoneyInput, ScrollList = ScrollList, QualityColor = QualityColor,
                ROW_HEIGHT = ROW_HEIGHT }
 
@@ -238,16 +285,15 @@ function UI:CreateSettingsBar(panel)
     bar:SetHeight(54)
     Background(bar)
     self.settingsBar = bar
-    local s = ns.settings
     local controls = {}
     local function Changed(key, value)
         ns.SetSetting(key, value)
     end
 
-    -- Row 1: market, sell within, duration.
-    local marketLabel = Label(bar, "Market:")
-    marketLabel:SetPoint("TOPLEFT", bar, "TOPLEFT", 8, -8)
-    local market = Button(bar, "", 130, function()
+    -- Row 1: where and how long: market, sell within, duration; the age of
+    -- the app's prices on the right.
+    local marketLabel = Label(bar, "Market")
+    local market = Button(bar, "", 124, function()
         -- Cycles: auto -> every market in the app data -> auto.
         local keys = ns.Data:MarketKeys()
         local current = ns.settings.market
@@ -262,95 +308,84 @@ function UI:CreateSettingsBar(panel)
         end
         Changed("market", nextValue)
     end)
-    market:SetPoint("LEFT", marketLabel, "RIGHT", 4, 0)
-    market:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText("Market (server type + auction house)")
-        GameTooltip:AddLine("Auto uses this realm and the auctioneer's faction. Click to choose another market of the app's data.", 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    market:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    market:SetPoint("TOPLEFT", bar, "TOPLEFT", 50, -5)
+    marketLabel:SetPoint("RIGHT", market, "LEFT", -6, 0)
+    Tooltip(market, "Market (server type + auction house)",
+        "Auto uses this realm and the auctioneer's faction. Click to choose another market of the app's data.")
     controls.market = market
 
-    local sellLabel = Label(bar, "Sell within:")
-    sellLabel:SetPoint("LEFT", market, "RIGHT", 14, 0)
-    local sell = Segmented(bar, { { text = "2 h", value = 2 }, { text = "8 h", value = 8 }, { text = "24 h", value = 24 } },
+    local sellLabel = Label(bar, "Sell within")
+    sellLabel:SetPoint("LEFT", market, "RIGHT", 16, 0)
+    local sell = Segmented(bar, { { text = "2 h", value = 2, width = 40 }, { text = "8 h", value = 8, width = 40 },
+                                  { text = "24 h", value = 24, width = 42 } },
         function() return ns.settings.sellWithin end, function(v) Changed("sellWithin", v) end)
-    sell:SetPoint("LEFT", sellLabel, "RIGHT", 4, 0)
+    sell:SetPoint("LEFT", sellLabel, "RIGHT", 6, 0)
+    for _, b in ipairs(sell.buttons) do
+        Tooltip(b, "The app's price to sell within " .. b.value .. " hours (80 % chance).")
+    end
     controls.sell = sell
 
-    local durationLabel = Label(bar, "Duration:")
-    durationLabel:SetPoint("LEFT", sell:Last(), "RIGHT", 14, 0)
+    local durationLabel = Label(bar, "Duration")
+    durationLabel:SetPoint("LEFT", sell:Last(), "RIGHT", 16, 0)
     local duration = Segmented(bar, {
-        { text = "Auto", value = 0, width = 44 }, { text = DurationLabel(1), value = 1, width = 52 },
-        { text = DurationLabel(2), value = 2, width = 52 }, { text = DurationLabel(3), value = 3, width = 52 },
+        { text = "Auto", value = 0, width = 44 }, { text = DurationLabel(1), value = 1, width = 40 },
+        { text = DurationLabel(2), value = 2, width = 40 }, { text = DurationLabel(3), value = 3, width = 42 },
     }, function() return ns.settings.duration end, function(v) Changed("duration", v) end)
-    duration:SetPoint("LEFT", durationLabel, "RIGHT", 4, 0)
+    duration:SetPoint("LEFT", durationLabel, "RIGHT", 6, 0)
+    Tooltip(duration.buttons[1], "Auto: the auction duration the app advises for this item.")
     controls.duration = duration
 
-    -- Row 2: price mode, undercut, floor, filter, data status.
-    local modeLabel = Label(bar, "Price:")
-    modeLabel:SetPoint("TOPLEFT", marketLabel, "BOTTOMLEFT", 0, -14)
+    local status = Line(bar, "", "GameFontDisableSmall")
+    status:SetPoint("LEFT", duration:Last(), "RIGHT", 10, 0)
+    status:SetPoint("RIGHT", bar, "RIGHT", -8, 0)
+    status:SetJustifyH("RIGHT")
+    controls.status = status
+
+    -- Row 2: how the price is chosen: price mode, undercut, safety limits.
     local mode = Segmented(bar, {
         { text = "Smart", value = "smart", width = 54 }, { text = "App", value = "app", width = 44 },
-        { text = "Undercut", value = "undercut", width = 66 }, { text = "Flip", value = "flip", width = 40 },
+        { text = "Undercut", value = "undercut", width = 70 }, { text = "Flip", value = "flip", width = 40 },
     }, function() return ns.settings.priceMode end, function(v) Changed("priceMode", v) end)
-    mode:SetPoint("LEFT", modeLabel, "RIGHT", 4, 0)
+    -- lined up with the market button above, its label right-aligned before it
+    mode:SetPoint("TOPLEFT", market, "BOTTOMLEFT", 0, -6)
+    local modeLabel = Label(bar, "Price")
+    modeLabel:SetPoint("RIGHT", mode.buttons[1], "LEFT", -6, 0)
+    local help = {
+        smart = "Smart: the app's price, but undercut the cheapest other auction when it is cheaper.",
+        app = "App: always the app's recommended price.",
+        undercut = "Undercut: always undercut the cheapest other auction.",
+        flip = "Flip: the resale price the app calculated for the flip (items you bought from"
+            .. " the buy list). Items that are not a flip get the Smart price.",
+    }
     for _, b in ipairs(mode.buttons) do
-        b:SetScript("OnEnter", function(self)
-            local help = {
-                smart = "The app's price, but undercut the cheapest other auction when it is cheaper.",
-                app = "Always the app's recommended price.",
-                undercut = "Always undercut the cheapest other auction.",
-                flip = "The resale price the app calculated for the flip (items you bought from"
-                    .. " the buy list). Items that are not a flip get the Smart price.",
-            }
-            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-            GameTooltip:SetText(help[self.value], 1, 1, 1, 1, true)
-            GameTooltip:Show()
-        end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        Tooltip(b, help[b.value])
     end
     controls.mode = mode
 
-    local undercutLabel = Label(bar, "Undercut %:")
-    undercutLabel:SetPoint("LEFT", mode:Last(), "RIGHT", 14, 0)
-    local undercut = NumberBox(bar, 30, function(self)
+    local undercutLabel = Label(bar, "Undercut %")
+    undercutLabel:SetPoint("LEFT", mode:Last(), "RIGHT", 16, 0)
+    local undercut = NumberBox(bar, 28, function(self)
         Changed("undercutPercent", math.min(50, tonumber(self:GetText()) or 0))
     end)
     undercut:SetMaxLetters(2)
-    undercut:SetPoint("LEFT", undercutLabel, "RIGHT", 8, 0)
+    undercut:SetPoint("LEFT", undercutLabel, "RIGHT", 10, 0)
+    Tooltip(undercut, "How much to undercut the cheapest other auction, in % (0 = by the smallest step).")
     controls.undercut = undercut
 
     local floor = CheckBox(bar, "Never below floor", function() return ns.settings.respectFloor end,
         function(v) Changed("respectFloor", v) end)
-    floor:SetPoint("LEFT", undercut, "RIGHT", 10, 0)
+    floor:SetPoint("LEFT", undercut, "RIGHT", 12, 0)
+    Tooltip(floor, "Never suggest less than the app's floor price (the lowest price worth posting at).")
     controls.floor = floor
 
     local cheapest = CheckBox(bar, "Never below cheapest", function()
         return ns.settings.neverBelowCheapest ~= false end,
         function(v) Changed("neverBelowCheapest", v) end)
     cheapest:SetPoint("LEFT", floor.label, "RIGHT", 10, -1)
-    cheapest:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText("In every price mode: when the cheapest other auction on sale now is"
-            .. " dearer than the suggested price (cheaper ones sold since the app's last"
-            .. " download), undercut it instead (at most +50 % over the app's price).", 1, 1, 1, 1,
-            true)
-        GameTooltip:Show()
-    end)
-    cheapest:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    Tooltip(cheapest, "In every price mode: when the cheapest other auction on sale now is"
+        .. " dearer than the suggested price (cheaper ones sold since the app's last"
+        .. " download), undercut it instead (at most +50 % over the app's price).")
     controls.cheapest = cheapest
-
-    local hide = CheckBox(bar, "Only with app price", function() return ns.settings.hideNoData end,
-        function(v) Changed("hideNoData", v) end)
-    hide:SetPoint("LEFT", cheapest.label, "RIGHT", 10, 0)
-    controls.hide = hide
-
-    local status = Label(bar, "", "GameFontDisableSmall")
-    status:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -8, -10)
-    status:SetJustifyH("RIGHT")
-    controls.status = status
 
     self.controls = controls
 end
@@ -371,12 +406,14 @@ function UI:RefreshSettings()
     end
     c.floor:Refresh()
     c.cheapest:Refresh()
-    c.hide:Refresh()
+    if self.hideBox then
+        self.hideBox:Refresh()
+    end
     local app = ns.Data:App()
     if ns.Data:Problem() then
-        c.status:SetText("|cffff6060No app prices|r (see /pbf)")
+        c.status:SetText("|cffff6060No app prices|r (/pbf)")
     else
-        c.status:SetText("App prices: " .. ns.FormatAge(time() - (app.generatedAt or 0)) .. " old")
+        c.status:SetText("Prices " .. ns.FormatAge(time() - (app.generatedAt or 0)) .. " old")
     end
 end
 
@@ -388,13 +425,26 @@ function UI:CreateBagList(panel)
     frame:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 0, 0)
     frame:SetWidth(LIST_WIDTH)
     Background(frame)
+    -- Header: title, the "priced only" filter, rescan.
     local title = Label(frame, "Your bags", "GameFontNormal")
-    title:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6)
-    local refresh = Button(frame, "Rescan", 64, function() UI:RefreshBags() end)
-    refresh:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -2)
+    title:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -7)
+    local refresh = Button(frame, "Rescan", 58, function() UI:RefreshBags() end)
+    refresh:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -3)
+    Tooltip(refresh, "Read your bags again.")
+    local hide = CheckBox(frame, "Priced only", function() return ns.settings.hideNoData end,
+        function(v) ns.SetSetting("hideNoData", v) end)
+    hide:SetPoint("RIGHT", refresh, "LEFT", -70, 0)
+    Tooltip(hide, "Show only the items the app has a price for.")
+    self.hideBox = hide
+    local divider = frame:CreateTexture(nil, "ARTWORK")
+    divider:SetColorTexture(1, 0.82, 0, 0.25)
+    divider:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -26)
+    divider:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -26)
+    divider:SetHeight(1)
 
-    local rowsShown = 20
-    local list = ScrollList(frame, rowsShown, function(parent)
+    -- Rows: icon, name (cut with "..." when long; the tooltip has it all),
+    -- count, the app's price.
+    local list = ScrollList(frame, 30, function(parent)
         local row = CreateFrame("Button", nil, parent)
         row:RegisterForClicks("LeftButtonUp")
         row.highlight = row:CreateTexture(nil, "HIGHLIGHT")
@@ -406,13 +456,15 @@ function UI:CreateBagList(panel)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(16, 16)
         row.icon:SetPoint("LEFT", row, "LEFT", 4, 0)
-        row.name = Label(row, "", "GameFontHighlightSmall")
-        row.name:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
-        row.name:SetWidth(140)
-        row.name:SetWordWrap(false)
-        row.price = Label(row, "", "GameFontHighlightSmall")
+        row.price = Line(row, "", "GameFontHighlightSmall", BAG_PRICE_WIDTH)
         row.price:SetPoint("RIGHT", row, "RIGHT", -2, 0)
         row.price:SetJustifyH("RIGHT")
+        row.count = Line(row, "", "GameFontHighlightSmall", 30)
+        row.count:SetPoint("RIGHT", row.price, "LEFT", -4, 0)
+        row.count:SetJustifyH("RIGHT")
+        row.name = Line(row, "", "GameFontHighlightSmall")
+        row.name:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
+        row.name:SetPoint("RIGHT", row.count, "LEFT", -4, 0)
         row:SetScript("OnClick", function(self)
             if self.entry.header then
                 local collapsed = ns.settings.collapsed
@@ -437,24 +489,25 @@ function UI:CreateBagList(panel)
         if entry.header then
             row.icon:SetTexture(entry.collapsed and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
             row.name:SetText("|cffffd100" .. entry.group.name .. "|r")
-            row.price:SetText("|cff9d9d9d" .. #entry.group.items .. "|r")
+            row.count:SetText("")
+            row.price:SetText("|cff9d9d9d" .. #entry.group.items .. " items|r")
             row.selected:Hide()
         else
             local item = entry.item
             row.icon:SetTexture(item.icon)
-            row.name:SetText(QualityColor(item.quality) .. (item.name or "?") .. "|r" ..
-                (item.count > 1 and (" |cffffffffx" .. item.count .. "|r") or ""))
+            row.name:SetText(QualityColor(item.quality) .. (item.name or "?") .. "|r")
+            row.count:SetText(item.count > 1 and ("|cffbbbbbbx" .. item.count .. "|r") or "")
             local price = ns.Data.AppPrice(item.entry, ns.settings.sellWithin)
             row.price:SetText(price and ns.MoneyString(price) or "|cff9d9d9dno price|r")
             row.selected:SetShown(UI.selected ~= nil and UI.selected.key == item.key)
         end
     end)
-    list:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -26)
+    list:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -30)
     list:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 4)
     self.bagList = list
     self.bagFrame = frame
     self.empty = Label(frame, "", "GameFontDisableSmall")
-    self.empty:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -30)
+    self.empty:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -34)
     self.empty:SetWidth(LIST_WIDTH - 16)
 end
 
@@ -499,43 +552,77 @@ function UI:CreateDetail(panel)
     Background(frame)
     self.detail = frame
 
+    -- From top to bottom: the item, what the app knows (card), the current
+    -- auctions (as many rows as fit), the post box (fixed at the bottom).
+    -- Each part is anchored to the one above or below it, never on top.
     local icon = frame:CreateTexture(nil, "ARTWORK")
     icon:SetSize(30, 30)
     icon:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6)
-    local name = Label(frame, "Choose an item on the left.", "GameFontNormalLarge")
-    name:SetPoint("LEFT", icon, "RIGHT", 6, 6)
-    local owned = Label(frame, "", "GameFontHighlightSmall")
-    owned:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -2)
+    local name = Line(frame, "Choose an item on the left.", "GameFontNormalLarge")
+    name:SetPoint("TOPLEFT", icon, "TOPRIGHT", 6, -1)
+    name:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
+    local owned = Line(frame, "", "GameFontHighlightSmall")
+    owned:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -3)
+    owned:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
     -- What the app knows about the item (UI.SellBlocks), as a card.
     local stats = ns.Card.New(frame, 480)
     stats:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -6)
     stats:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
     self.d = { icon = icon, name = name, owned = owned, stats = stats }
 
-    -- Current auctions.
+    -- Post box, fixed at the bottom.
+    local post = CreateFrame("Frame", nil, frame)
+    post:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 4, 4)
+    post:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -4, 4)
+    post:SetHeight(POST_HEIGHT)
+    Background(post, 0.45)
+    local postEdge = post:CreateTexture(nil, "ARTWORK")
+    postEdge:SetColorTexture(1, 0.82, 0, 0.35)
+    postEdge:SetPoint("TOPLEFT", post, "TOPLEFT", 0, 0)
+    postEdge:SetPoint("TOPRIGHT", post, "TOPRIGHT", 0, 0)
+    postEdge:SetHeight(1)
+
+    -- Current auctions, between the card and the post box.
     local header = Label(frame, "Current auctions", "GameFontNormal")
-    header:SetPoint("TOPLEFT", stats, "BOTTOMLEFT", 0, -10)
-    local refresh = Button(frame, "Refresh", 70, function() ns.Search:Refresh() end)
+    header:SetPoint("TOPLEFT", stats, "BOTTOMLEFT", 0, -8)
+    local refresh = Button(frame, "Refresh", 64, function() ns.Search:Refresh() end)
     refresh:SetPoint("RIGHT", frame, "RIGHT", -6, 0)
     refresh:SetPoint("TOP", header, "TOP", 0, 4)
-    local state = Label(frame, "", "GameFontDisableSmall")
+    Tooltip(refresh, "Search the auction house again.")
+    local state = Line(frame, "", "GameFontDisableSmall")
     state:SetPoint("LEFT", header, "RIGHT", 8, 0)
+    state:SetPoint("RIGHT", refresh, "LEFT", -8, 0)
     self.d.state = state
 
-    local columns = Label(frame, "Unit price                      Quantity      Time left        Seller", "GameFontDisableSmall")
-    columns:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 4, -6)
+    -- Column titles sit at the same x as the row texts.
+    local COLS = { price = { 4, 112 }, qty = { 120, 52 }, left = { 182, 84 }, owner = { 274 } }
+    local columns = CreateFrame("Frame", nil, frame)
+    columns:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -6)
+    columns:SetPoint("RIGHT", frame, "RIGHT", -18, 0)
+    columns:SetHeight(12)
+    for key, title in pairs({ price = "Unit price", qty = "Quantity", left = "Time left", owner = "Seller" }) do
+        local fs = Line(columns, title, "GameFontDisableSmall", COLS[key][2])
+        fs:SetPoint("LEFT", columns, "LEFT", COLS[key][1], 0)
+        if key == "qty" then
+            fs:SetJustifyH("RIGHT")
+        end
+    end
 
+    local function Cell(row, key, justify)
+        local fs = Line(row, "", "GameFontHighlightSmall", COLS[key][2])
+        fs:SetPoint("LEFT", row, "LEFT", COLS[key][1], 0)
+        if justify then
+            fs:SetJustifyH(justify)
+        end
+        return fs
+    end
     local list = ScrollList(frame, AUCTION_ROWS, function(parent)
         local row = CreateFrame("Button", nil, parent)
-        row.price = Label(row, "", "GameFontHighlightSmall")
-        row.price:SetPoint("LEFT", row, "LEFT", 4, 0)
-        row.price:SetWidth(130)
-        row.qty = Label(row, "", "GameFontHighlightSmall")
-        row.qty:SetPoint("LEFT", row, "LEFT", 140, 0)
-        row.left = Label(row, "", "GameFontHighlightSmall")
-        row.left:SetPoint("LEFT", row, "LEFT", 210, 0)
-        row.owner = Label(row, "", "GameFontHighlightSmall")
-        row.owner:SetPoint("LEFT", row, "LEFT", 300, 0)
+        row.price = Cell(row, "price")
+        row.qty = Cell(row, "qty", "RIGHT")
+        row.left = Cell(row, "left")
+        row.owner = Cell(row, "owner")
+        row.owner:SetPoint("RIGHT", row, "RIGHT", -4, 0)
         row.highlight = row:CreateTexture(nil, "HIGHLIGHT")
         row.highlight:SetAllPoints()
         row.highlight:SetColorTexture(1, 1, 1, 0.08)
@@ -546,6 +633,12 @@ function UI:CreateDetail(panel)
                     "undercut the auction you clicked", true)
             end
         end)
+        row:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Click to undercut this auction.", 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave", function() GameTooltip:Hide() end)
         return row
     end, function(row, a)
         row.auction = a
@@ -554,31 +647,29 @@ function UI:CreateDetail(panel)
         row.left:SetText(TimeLeftText(a))
         row.owner:SetText(a.mine and "|cff4fc3f7You|r" or (a.owner or ""))
     end)
-    list:SetPoint("TOPLEFT", columns, "BOTTOMLEFT", -4, -2)
+    list:SetPoint("TOPLEFT", columns, "BOTTOMLEFT", 0, -2)
     list:SetPoint("RIGHT", frame, "RIGHT", -4, 0)
-    list:SetHeight(AUCTION_ROWS * ROW_HEIGHT)
+    list:SetPoint("BOTTOM", post, "TOP", 0, 4)
+    if list.SetClipsChildren then
+        list:SetClipsChildren(true)
+    end
     self.auctionList = list
 
-    -- Post box.
-    local post = CreateFrame("Frame", nil, frame)
-    post:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 6, 6)
-    post:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -6, 6)
-    post:SetHeight(84)
-    Background(post, 0.3)
-
-    local qtyLabel = Label(post, "Quantity:")
-    qtyLabel:SetPoint("TOPLEFT", post, "TOPLEFT", 8, -10)
-    local qty = NumberBox(post, 50, function() UI:RefreshTotals() end)
+    -- Post box, row 1: quantity and unit price; the Post button on the right.
+    local qtyLabel = Label(post, "Quantity")
+    qtyLabel:SetPoint("TOPLEFT", post, "TOPLEFT", 8, -12)
+    local qty = NumberBox(post, 40, function() UI:RefreshTotals() end)
     qty:SetPoint("LEFT", qtyLabel, "RIGHT", 10, 0)
-    local maxButton = Button(post, "Max", 44, function()
+    local maxButton = Button(post, "Max", 40, function()
         if UI.selected then
             qty:SetText(tostring(UI.selected.count))
             UI:RefreshTotals()
         end
     end)
     maxButton:SetPoint("LEFT", qty, "RIGHT", 4, 0)
+    Tooltip(maxButton, "Sell all you have in your bags.")
 
-    local priceLabel = Label(post, "Unit price:")
+    local priceLabel = Label(post, "Unit price")
     priceLabel:SetPoint("LEFT", maxButton, "RIGHT", 16, 0)
     local money = MoneyInput(post, function()
         UI.priceEdited = true
@@ -587,27 +678,28 @@ function UI:CreateDetail(panel)
     end)
     money:SetPoint("LEFT", priceLabel, "RIGHT", 10, 0)
 
-    local reason = Label(post, "", "GameFontDisableSmall")
-    reason:SetPoint("TOPLEFT", qtyLabel, "BOTTOMLEFT", 0, -10)
-    reason:SetPoint("RIGHT", post, "RIGHT", -8, 0)
-    local totals = Label(post, "", "GameFontHighlightSmall")
-    totals:SetPoint("TOPLEFT", reason, "BOTTOMLEFT", 0, -6)
+    local postButton = Button(post, "Post", 96, function() UI:DoPost() end)
+    postButton:SetHeight(46)
+    postButton:SetPoint("TOPRIGHT", post, "TOPRIGHT", -6, -6)
 
-    local postButton = Button(post, "Post", 90, function() UI:DoPost() end)
-    postButton:SetPoint("BOTTOMRIGHT", post, "BOTTOMRIGHT", -6, 6)
-    local suggested = Button(post, "Suggested", 80, function()
+    -- Row 2: where the price comes from.
+    local suggested = Button(post, "Suggested", 78, function()
         UI.priceEdited = false
         UI:ApplySuggestion()
     end)
-    suggested:SetPoint("RIGHT", postButton, "LEFT", -4, 0)
-    local last = Button(post, "Last price", 80, function()
+    suggested:SetPoint("TOPLEFT", post, "TOPLEFT", 58, -32)
+    local useLabel = Label(post, "Use")
+    useLabel:SetPoint("LEFT", post, "TOPLEFT", 8, -42)
+    Tooltip(suggested, "The price the add-on suggests (price mode and settings above).")
+    local last = Button(post, "Last price", 74, function()
         local remembered = UI.selected and ns.db.lastPrices[UI.selected.key]
         if remembered then
             UI:SetPrice(remembered.price, "the price you used last time", true)
         end
     end)
-    last:SetPoint("RIGHT", suggested, "LEFT", -4, 0)
-    local flip = Button(post, "Flip price", 76, function()
+    last:SetPoint("LEFT", suggested, "RIGHT", 4, 0)
+    Tooltip(last, "The unit price you posted this item at last time.")
+    local flip = Button(post, "Flip price", 74, function()
         local item = UI.selected
         local price, from = nil, nil
         if item then
@@ -617,8 +709,29 @@ function UI:CreateDetail(panel)
             UI:SetPrice(ns.RoundPrice(price), ns.Data.FLIP_REASON[from], true)
         end
     end)
-    flip:SetPoint("RIGHT", last, "LEFT", -4, 0)
+    flip:SetPoint("LEFT", last, "RIGHT", 4, 0)
+    Tooltip(flip, "The resale price the app calculated when you bought this item as a flip.")
     self.d.flipButton = flip
+
+    -- Rows 3 and 4: why this price, then what the post costs. One line each,
+    -- cut with "..." when long; hover the box for the whole text.
+    local reason = Line(post, "", "GameFontDisableSmall")
+    reason:SetPoint("TOPLEFT", post, "TOPLEFT", 8, -60)
+    reason:SetPoint("RIGHT", post, "RIGHT", -8, 0)
+    local totals = Line(post, "", "GameFontHighlightSmall")
+    totals:SetPoint("TOPLEFT", reason, "BOTTOMLEFT", 0, -4)
+    totals:SetPoint("RIGHT", post, "RIGHT", -8, 0)
+    local hover = CreateFrame("Frame", nil, post)
+    hover:SetPoint("TOPLEFT", post, "TOPLEFT", 0, -56)
+    hover:SetPoint("BOTTOMRIGHT", post, "BOTTOMRIGHT", 0, 0)
+    hover:EnableMouse(true)
+    hover:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(reason:GetText() or "", 1, 1, 1, 1, true)
+        GameTooltip:AddLine(totals:GetText() or "", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     self.d.qty, self.d.money, self.d.reason, self.d.totals = qty, money, reason, totals
     self.d.postButton, self.d.lastButton, self.d.postBox = postButton, last, post
@@ -657,13 +770,15 @@ function UI.SellBlocks(e, settings, market, timingHours, now)
                           color = Card.GRADE_COLOR[e.grade] or "gray", weight = 0.95 }
     blocks[#blocks + 1] = { kind = "tiles", tiles = tiles }
     if chances then
+        -- one row: the chance to sell at the recommended price in 2, 8 and 24 h
+        local items = {}
         for _, c in ipairs(chances) do
             local chance = c[2] or 0
-            blocks[#blocks + 1] = { kind = "meter",
-                label = string.format("Sells within %d h at %s", c[1], m(e.rec)),
+            items[#items + 1] = { label = string.format("Sells within %d h", c[1]),
                 value = string.format("%d %%", math.floor(chance * 100 + 0.5)), fraction = chance,
                 color = chance >= 0.8 and "green" or (chance >= 0.5 and "orange" or "red") }
         end
+        blocks[#blocks + 1] = { kind = "chances", label = "Chance to sell at " .. m(e.rec), items = items }
     end
     if e.up == 1 then
         blocks[#blocks + 1] = { kind = "note", color = "orange",
@@ -674,8 +789,8 @@ function UI.SellBlocks(e, settings, market, timingHours, now)
             text = string.format("You have %d listed: the app does not count them as competition.", e.mine) }
     end
     blocks[#blocks + 1] = { kind = "grid", columns = 2, rows = {
-        { label = "Floor (lowest price worth posting at)", value = m(e.floor) },
-        { label = "Max (above this it rarely sells)", value = m(e.max) } } }
+        { label = "Floor (lowest worth posting)", value = m(e.floor) },
+        { label = "Max (rarely sells above)", value = m(e.max) } } }
     local advice, history = ns.Data.Timing(e, timingHours, now)
     if advice then
         blocks[#blocks + 1] = { kind = "banner", tone = advice.tone,
@@ -734,7 +849,7 @@ function UI:RefreshTotals()
     local isCommodity = ns.Search.IsCommodity(item.location)
     local deposit = ns.Post.Deposit(item, item.location, durationIndex, math.max(1, quantity), isCommodity)
     local auto = (ns.settings.duration or 0) == 0 and item.entry and item.entry["l" .. (ns.settings.sellWithin or 8)]
-    local parts = { "Duration " .. DurationLabel(durationIndex) .. (auto and " (app)" or "") }
+    local parts = { "Duration " .. DurationLabel(durationIndex) .. (auto and " (app advice)" or "") }
     if price and quantity > 0 then
         parts[#parts + 1] = "total " .. ns.MoneyString(price * quantity)
     end
@@ -749,7 +864,7 @@ function UI:RefreshTotals()
     if warning then
         parts[#parts + 1] = "|cffff8040" .. warning .. "|r"
     end
-    self.d.totals:SetText(table.concat(parts, "   "))
+    self.d.totals:SetText(table.concat(parts, "  |cff777777·|r  "))
     self.d.postButton:SetEnabled(price ~= nil and quantity > 0 and ns.ahOpen)
 end
 
