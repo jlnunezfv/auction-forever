@@ -37,6 +37,10 @@ ADDON = "AuctionForeverScanner"
 # Every addon this app can install: folder name -> name shown in the window.
 ADDONS = {"AuctionForeverScanner": "Auction Forever Scanner",
           "PriceBrokerForever": "Price Broker Forever"}
+# The TSM bridge (addon/OribosExchange) is packed in the PriceBrokerForever
+# build and installed with it: TradeSkillMaster reads the app's prices through
+# it (price sources OERealm and OERegion).
+TSM_BRIDGE = "OribosExchange"
 APP_ARTIFACT = "AuctionForever-windows"
 # Only builds of this branch are offered: other branches are work in progress.
 BRANCH = "main"
@@ -275,6 +279,16 @@ def _addon_root(zf: zipfile.ZipFile, addon: str = ADDON) -> str:
         if name.replace("\\", "/").split("/")[-1] == f"{addon}.toc":
             return name[: -len(f"{addon}.toc")]
     raise InstallError("The download does not contain the addon (no .toc file).")
+
+
+def has_addon(zip_bytes: bytes, addon: str) -> bool:
+    """True when the downloaded build contains the addon (its .toc)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            _addon_root(zf, addon)
+    except (zipfile.BadZipFile, InstallError):
+        return False
+    return True
 
 
 def install(zip_bytes: bytes, addons_dir: Path, backup_dir: Path, addon: str = ADDON) -> str:

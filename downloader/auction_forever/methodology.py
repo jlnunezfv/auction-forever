@@ -126,6 +126,12 @@ that listing time with at least {v("min_chance_2h")} (2 h), {v("min_chance_8h")}
 objective) or, for {v("ab_share")} of the items each week, arm B ({v("ab_objective_b")}). It is exported with its chance to sell within 2, 8 and 24 h
 (listed for the time of section 13), the reason when it waits, and a warning when you post
 more units than about a day of sales.</p>
+<p><b>TradeSkillMaster</b> (Price Broker Forever 1.17.0 and its TSM bridge, the addon
+OribosExchange): TSM gets two price sources per item, read at /reload for the market of your
+own faction (or the one chosen with /pbf tsm): <b>OERealm</b> = the same app price the
+sell tab starts from ("Sell within" and the objective above, no undercut) and <b>OERegion</b>
+= the app's sell floor. TSM's Auctioning operation then does its own undercutting, for
+example Normal price first(OERealm, DBMarket), Minimum price OERegion.</p>
 <p><b>Interval</b> (12.2b): with n_eff = (sum w)^2 / sum w^2 windows, the chance has a
 standard error se = sqrt(t (1 - t) / n_eff). The low price is the price at t + z se (sells
 almost surely), the high price the one at t - z se (may still sell), z = {v("interval_z")}.

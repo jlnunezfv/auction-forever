@@ -383,6 +383,16 @@ class SettingsPage(Page):
         enabled = QCheckBox("Send the prices to the addon after every download")
         self.fields["broker_enabled"] = enabled
         form.addRow("", enabled)
+        bridge = QCheckBox("Also install the TSM bridge (TradeSkillMaster posts at the app's"
+                           " prices)")
+        bridge.setToolTip("Installing Price Broker Forever also installs the small addon"
+                          " OribosExchange. TradeSkillMaster then has two price sources:"
+                          " OERealm = the app's recommended price, OERegion = the app's floor."
+                          " Use them in a TSM Auctioning operation, for example Normal price"
+                          " first(OERealm, DBMarket) and Minimum price OERegion. To remove the"
+                          " bridge, untick this and delete the AddOns folder OribosExchange.")
+        self.fields["broker_tsm_bridge"] = bridge
+        form.addRow("", bridge)
         path = QLineEdit(placeholderText=r"empty = <AddOns folder>\PriceBrokerForever_Data")
         self.fields["broker_data_path"] = path
         browse = QPushButton("Browse...")
@@ -566,6 +576,7 @@ class SettingsPage(Page):
         token = self._token()
         backup = self.data.db_path.parent / "addon-backup"
         addon = broker_export.ADDON
+        with_bridge = self.fields["broker_tsm_bridge"].isChecked()
         self.broker_install.setEnabled(False)
         self.broker_status.setText("Downloading the newest Price Broker Forever from GitHub...")
 
@@ -578,7 +589,12 @@ class SettingsPage(Page):
             report("downloading it", 1, 3)
             data = addon_install.download(build, token)
             report("copying it into the AddOns folder", 2, 3)
-            return build, addon_install.install(data, Path(path), backup, addon)
+            version = addon_install.install(data, Path(path), backup, addon)
+            bridge = ""
+            if with_bridge and addon_install.has_addon(data, addon_install.TSM_BRIDGE):
+                bridge = addon_install.install(data, Path(path), backup,
+                                               addon_install.TSM_BRIDGE)
+            return build, version, bridge
 
         def done(result):
             self.broker_install.setEnabled(True)
@@ -586,12 +602,14 @@ class SettingsPage(Page):
             if not ok:
                 self.broker_status.setText(value)
                 return
-            build, version = value
+            build, version, bridge = value
             self._show_broker()
+            extra = (f" and its TSM bridge {bridge} (TSM price sources OERealm and OERegion)"
+                     if bridge else "")
             self.broker_status.setText(
-                f"Installed Price Broker Forever {version}, built {build.created_at[:10]}"
-                f" ({build.branch}, {build.commit}). In the game type /reload, or restart WoW. "
-                + self.broker_status.text())
+                f"Installed Price Broker Forever {version}{extra}, built"
+                f" {build.created_at[:10]} ({build.branch}, {build.commit}). In the game type"
+                " /reload, or restart WoW. " + self.broker_status.text())
 
         def failed(message):
             self.broker_install.setEnabled(True)
@@ -907,6 +925,7 @@ class SettingsPage(Page):
         f["wow_addons_path"].setText(cfg.wow_addons_path)
         f["wow_savedvariables_path"].setText(cfg.wow_savedvariables_path)
         f["broker_enabled"].setChecked(bool(cfg.broker_enabled))
+        f["broker_tsm_bridge"].setChecked(bool(getattr(cfg, "broker_tsm_bridge", True)))
         f["scanner_free_imported"].setChecked(bool(getattr(cfg, "scanner_free_imported", True)))
         f["only_my_house"].setChecked(bool(getattr(cfg, "only_my_house", True)))
         f["broker_data_path"].setText(cfg.broker_data_path)
@@ -982,6 +1001,7 @@ class SettingsPage(Page):
             wow_addons_path=f["wow_addons_path"].text().strip(),
             wow_savedvariables_path=f["wow_savedvariables_path"].text().strip(),
             broker_enabled=f["broker_enabled"].isChecked(),
+            broker_tsm_bridge=f["broker_tsm_bridge"].isChecked(),
             scanner_free_imported=f["scanner_free_imported"].isChecked(),
             broker_data_path=f["broker_data_path"].text().strip(),
             wowhead_seconds=int(wowhead_seconds) if wowhead_seconds.is_integer()

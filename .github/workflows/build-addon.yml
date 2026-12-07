@@ -2,7 +2,8 @@ name: Build addon
 
 # Packs the WoW: Forever addons so the desktop app (Settings > Install / update
 # addon) can download their newest version: one artifact per addon,
-# "AuctionForeverScanner" and "PriceBrokerForever". Only main (and manual runs)
+# "AuctionForeverScanner" and "PriceBrokerForever" (with its TSM bridge,
+# addon/OribosExchange). Only main (and manual runs)
 # is packed: the app installs main's newest build. Other branches and pull
 # requests only run the tests.
 on:
@@ -45,6 +46,10 @@ jobs:
         if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && hashFiles('addon/PriceBrokerForever/PriceBrokerForever.toc') != ''
         with:
           name: PriceBrokerForever
-          path: addon/PriceBrokerForever/
+          # The TSM bridge (OribosExchange) travels in the same build: the zip
+          # holds the folders PriceBrokerForever/ and OribosExchange/.
+          path: |
+            addon/PriceBrokerForever/
+            addon/OribosExchange/
           if-no-files-found: error
           retention-days: 90
