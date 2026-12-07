@@ -102,6 +102,7 @@ H = "auction_forever.history"
 BE = "auction_forever.broker_export"
 SC = "auction_forever.saleclock"
 GL = "auction_forever.goldledger"
+SY = "auction_forever.syncstate"
 IH = "auction_forever.intrahour"
 HO = "auction_forever.holdout"
 SV = "auction_forever.survival"
@@ -747,6 +748,17 @@ PARAMS: tuple[Param, ...] = (
     Param("addon_check_minutes", "work", "Check the addon files every (minutes)", 5, "int",
           1, 120, "How often the in-game scanner and Price Broker files are read. They are"
           " also read after every saved download.", ((W, "ADDON_CHECK_MINUTES", 1),)),
+    Param("sync_api_late_intervals", "work", "Download button orange after (intervals)", 2.0,
+          "float", 1, 20, "The Download API button at the bottom of the sidebar turns orange"
+          " when the last download is older than this many download intervals (it turns red"
+          " after \"Data is old after\", Advice).", ((SY, "API_LATE_INTERVALS", 1),)),
+    Param("sync_ingame_fresh_hours", "work", "Import in-game button green for", 2.0, "hours",
+          0.1, 168, "The Import in-game button at the bottom of the sidebar stays green while"
+          " the last addon file imported is newer than this.",
+          ((SY, "INGAME_FRESH_HOURS", 1),)),
+    Param("sync_ingame_old_hours", "work", "Import in-game button red after", 24.0, "hours",
+          0.5, 720, "The Import in-game button turns red when the last addon file imported is"
+          " older than this (orange in between).", ((SY, "INGAME_OLD_HOURS", 1),)),
     Param("stats_min_gap_minutes", "work", "Pause between two statistics runs (minutes)", 0,
           "int", 0, 240, "The statistics start as soon as a download is saved. A pause"
           " saves computer time when downloads come often; downloads saved meanwhile are"

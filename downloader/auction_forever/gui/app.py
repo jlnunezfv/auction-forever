@@ -573,6 +573,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     shared.actions.update({
         "work_state": jobs_now,
         "download": scheduler.run_now,
+        "download_error": lambda: (scheduler.last_status.split(": ", 1)[-1]
+                                   if scheduler.last_status.startswith("Last run failed")
+                                   else ""),
         "progress": scheduler.progress_snapshot,
         "interval": lambda: state["cfg"].interval_minutes,
         "problems": lambda: state["problems"],

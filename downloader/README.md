@@ -96,13 +96,20 @@ that every page follows:
   ID and pick the item to open its sheet (Ctrl+F).
 - **Blizzard names / Wowhead names:** which item names the lists show
   (Wowhead's where known, else Blizzard's).
-- **Download now** (Ctrl+D).
+
+**Download API and Import in-game** are pinned to the bottom of the sidebar,
+always visible. Each shows the time its data last came in (HH:MM), what comes
+next (the next automatic download or addon check) and, while it runs, what it
+is doing with a thin progress bar. Its dot says how fresh the data is (green,
+orange, red; thresholds in Settings > Background work; see Formulas &
+methodology). Click to start it (Download API: Ctrl+D); while it runs a click
+opens Download status or In-game scans; right-click for more. With no AddOns
+folder chosen, Import in-game opens Settings.
 
 The **status bar** at the bottom shows **⚠ Old data** in red when the newest
 data is older than the "Data is old after" setting (90 minutes by default):
 the prices and chances may then be out of date. It also shows the last message of the downloader,
-the time the in-game addon file was last copied (click it to open In-game
-scans), the time of the latest data and of the next download, the API
+the time of the latest data, the API
 requests of the last hour and, while it runs, how many Wowhead names were
 found.
 

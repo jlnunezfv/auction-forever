@@ -1,5 +1,6 @@
-"""The window: sidebar of pages on the left, context bar on top (auction
-house, search, Download now), the page in the middle, status bar below."""
+"""The window: sidebar of pages on the left with the Download API and Import
+in-game buttons pinned at its bottom, context bar on top (auction house,
+search), the page in the middle, status bar below."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from PySide6.QtCore import QByteArray, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QComboBox, QProgressBar, QCompleter, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-                               QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import __version__, fmt, markets
 from .core import Shared
@@ -29,6 +30,7 @@ from .page_methodology import MethodologyPage
 from .page_portfolio import PortfolioPage
 from .page_settings import SHORTCUTS, SettingsPage
 from .page_tools import ToolsPage
+from .syncbuttons import SyncButton
 
 # The sidebar: sections of pages, what you do most first. Ctrl+1 ... Ctrl+9
 # and Ctrl+0 open the first ten pages.
@@ -59,6 +61,9 @@ class MainWindow(QMainWindow):
         self.history: list[str] = []
         self._search_hits: dict[str, int] = {}
         self._data_time: float | None = None  # newest scan (the light's tooltip)
+        self._last_run_at: float | None = None  # end of the last download (sync button)
+        self._ingame_status: dict = {}
+        self._download_asked = 0.0  # Download API clicked: "starting" until it runs
 
         central = QWidget()
         root = QHBoxLayout(central)
@@ -131,11 +136,29 @@ class MainWindow(QMainWindow):
         # gets the focus with no current row (on the item sheet) and Qt makes
         # its first row (Home) current by itself.
         self.nav.setFocusPolicy(Qt.NoFocus)
+        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # long names are elided
         self.nav.itemClicked.connect(lambda item: self._nav_clicked(item.data(Qt.UserRole)))
         layout.addWidget(self.nav, 1)
         self.side_foot = QLabel("", objectName="SidebarFoot")
         self.side_foot.setWordWrap(True)
         layout.addWidget(self.side_foot)
+        # Always visible at the bottom: get new data and see when it last came in.
+        self.sync_download = SyncButton("Download API", [
+            ("Download now", self._download_clicked),
+            ("Open Download status", lambda: self.go("downloads"))])
+        self.sync_download.clicked.connect(self._download_clicked)
+        self.sync_addon = SyncButton("Import in-game", [
+            ("Check the addon files now", self._addon_clicked),
+            ("Open In-game scans", lambda: self.go("ingame")),
+            ("Open the addon files folder", lambda: self.shared.action("ingame_folder")),
+            ("Choose the folders in Settings", lambda: self.go("settings"))])
+        self.sync_addon.clicked.connect(self._addon_clicked)
+        tiles = QVBoxLayout()
+        tiles.setContentsMargins(8, 0, 8, 0)
+        tiles.setSpacing(6)
+        tiles.addWidget(self.sync_download)
+        tiles.addWidget(self.sync_addon)
+        layout.addLayout(tiles)
         return side
 
     def nav_row(self, key: str) -> int:
@@ -177,10 +200,6 @@ class MainWindow(QMainWindow):
         self.names.currentIndexChanged.connect(
             lambda: self.shared.set_names(self.names.currentData()))
         layout.addWidget(self.names)
-        download = QPushButton("Download now", objectName="Primary")
-        download.setToolTip("Ctrl+D")
-        download.clicked.connect(lambda: self.shared.action("download"))
-        layout.addWidget(download)
         self._fill_context()
         return bar
 
@@ -205,12 +224,7 @@ class MainWindow(QMainWindow):
         self.data_label = QLabel("")
         self.api_label = QLabel("")
         self.wowhead_label = QLabel("")
-        self.ingame_label = QLabel("")
-        self.ingame_label.setToolTip("Last time the file of the in-game scanner addon was copied"
-                                     " (checked every 5 minutes). Click to see the scans.")
-        self.ingame_label.setCursor(Qt.PointingHandCursor)
-        self.ingame_label.mousePressEvent = lambda _e: self.go("ingame")
-        for w in (self.wowhead_label, self.ingame_label, self.data_label, self.api_label):
+        for w in (self.wowhead_label, self.data_label, self.api_label):
             bar.addPermanentWidget(w)
         self.refresh_status()
 
@@ -220,7 +234,7 @@ class MainWindow(QMainWindow):
 
         key("Ctrl+F", lambda: (self.search.setFocus(), self.search.selectAll()))
         key("F5", self.refresh_all)
-        key("Ctrl+D", lambda: self.shared.action("download"))
+        key("Ctrl+D", self._download_clicked)
         key("Ctrl+E", self.export_current)
         key("Alt+Left", self.back)
         key("Ctrl+L", lambda: self.shared.action("toggle_theme"))
@@ -369,8 +383,13 @@ class MainWindow(QMainWindow):
         self.refresh_status()
 
     def ingame_busy_changed(self) -> None:
-        """Only the check button and the line of the in-game page (no tables)."""
+        """Only the check button and the line of the in-game page (no tables)
+        and the Import in-game button."""
         self.pages["ingame"].show_check_state()
+        state = self.shared.actions.get("ingame_state", lambda: {})()
+        if not state.get("busy"):
+            self._ingame_status = self.shared.data.ingame_status()  # the new copy time
+        self.update_sync()
 
     def refresh_ingame(self) -> None:
         """The in-game page shows the state of the file check (busy, next check)."""
@@ -422,6 +441,7 @@ class MainWindow(QMainWindow):
     def show_tasks(self) -> None:
         """The long tasks running now: a progress bar (moving when the steps
         cannot be counted), what is being done and for how long."""
+        self.update_sync()
         now = time.monotonic()
         lines = [(t.line(now), t.done, t.total) for t in self.shared.tasks.values()
                  if now - t.started >= self.TASK_DELAY]
@@ -487,11 +507,8 @@ class MainWindow(QMainWindow):
         data_time = data.latest_totals()[0]
         self._data_time = data_time
         usage = data.api_usage()
-        interval = self.shared.actions.get("interval", lambda: 15)()
+        self._last_run_at = usage.last_run_at
         text = f"Data: {fmt.time_text(data_time)}" if data_time else "No data yet"
-        if usage.last_run_at:
-            nxt = max(usage.last_run_at + interval * 60, time.time())
-            text += f"  ·  next download ~{fmt.time_text(nxt)[-5:]}"
         from .. import alerts
         from .theme import colors
         stale = alerts.is_stale(data_time)
@@ -503,11 +520,7 @@ class MainWindow(QMainWindow):
             f"The newest data is older than {alerts.STALE_MINUTES} minutes: prices and chances"
             " may be out of date (Settings, Advice)." if stale else "")
         self.api_label.setText(f"API: {usage.last_hour:,} requests in the last hour")
-        ingame = data.ingame_status()
-        self.ingame_label.setVisible(bool(ingame["last_copy_at"] or ingame["last_check_at"]))
-        self.ingame_label.setText(
-            f"In-game file: {fmt.time_text(ingame['last_copy_at'])[-5:]}"
-            if ingame["last_copy_at"] else "In-game file: none yet")
+        self._ingame_status = data.ingame_status()
         self._ingame_new = data.ingame_new_scans(self.shared.prefs["ingame_seen"])
         self._flips = data.flip_count(self.shared.ctx.scope)
         crawler = self.shared.crawler
@@ -516,6 +529,79 @@ class MainWindow(QMainWindow):
         if running:
             self.wowhead_label.setText(f"Wowhead names: {crawler.found:,} found")
         self._update_badges()
+        self.update_sync()
+
+    # -- sync buttons (syncstate.py) ----------------------------------------
+    def _addon_configured(self) -> bool:
+        get = self.shared.actions.get("config")
+        cfg = get() if get else None
+        return bool(cfg is not None and (getattr(cfg, "wow_addons_path", "")
+                                         or getattr(cfg, "wow_savedvariables_path", "")))
+
+    def _download_running(self):
+        """(what it does, done, total) of the download running now, or None."""
+        get = self.shared.actions.get("progress")
+        state = get() if get else None
+        run = state[0] if state else None
+        if run is not None and run.started and not run.finished:
+            from ..progress import FINAL
+
+            seconds = int(time.time() - run.started)
+            houses = run.houses
+            done = sum(1 for h in houses if h.stage in FINAL)
+            text = run.phase
+            if houses:
+                text += f" · {done}/{len(houses)}"
+            return f"{text} · {seconds // 60}:{seconds % 60:02d}", done, len(houses) or None
+        if self._download_asked and time.time() - self._download_asked < 15:
+            if run is None or not run.started or run.started < self._download_asked - 1:
+                return "starting...", None, None  # clicked: the download starts in a moment
+        self._download_asked = 0.0
+        return None
+
+    def update_sync(self) -> None:
+        """Paint the Download API and Import in-game buttons (no database read:
+        the times come from refresh_status / ingame_busy_changed)."""
+        from .. import background, syncstate
+
+        if not hasattr(self, "sync_download"):
+            return
+        try:
+            interval = self.shared.actions.get("interval", lambda: 15)()
+            error = self.shared.actions.get("download_error", lambda: "")()
+            self.sync_download.show_tile(syncstate.download_tile(
+                self._last_run_at, interval, self._download_running(), error))
+            state = self.shared.actions.get("ingame_state", lambda: {})()
+            task = next((t for t in self.shared.tasks.values() if t.title == "In-game scans"),
+                        None)
+            progress = (task.done, task.total) if task is not None else (None, None)
+            status = self._ingame_status or {}
+            self.sync_addon.show_tile(syncstate.addon_tile(
+                status.get("last_copy_at"), status.get("last_check_at"),
+                self._addon_configured(), background.ADDON_CHECK_MINUTES, state, progress))
+        except Exception:  # the buttons must never break the window
+            import logging
+
+            logging.getLogger(__name__).exception("Sync buttons failed")
+
+    def _download_clicked(self) -> None:
+        tile = self.sync_download.tile
+        if tile is not None and tile.busy:
+            self.go("downloads")  # running: show its progress instead
+            return
+        self._download_asked = time.time()
+        self.shared.action("download")
+        self.update_sync()
+
+    def _addon_clicked(self) -> None:
+        tile = self.sync_addon.tile
+        if tile is not None and not tile.configured:
+            self.go("settings")
+        elif tile is not None and tile.busy:
+            self.go("ingame")
+        else:
+            self.shared.action("ingame_check", True)
+            self.update_sync()
 
     def _update_badges(self) -> None:
         alerts = len(self.shared.alerts)
