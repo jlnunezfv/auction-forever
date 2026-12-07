@@ -133,3 +133,33 @@ def test_reserve_price_follows_the_expected_recovery():
     # a normal market: the reserve is under the price now (posting is fine)
     assert st.reserve_price({"price_vs_normal": 0.0}, 800, None, None) < 800
     assert st.reserve_price({}, None, None, None) is None
+
+
+def test_reserve_price_returns_to_the_sales_not_to_a_dear_listing():
+    # real case (Scroll of Spirit III): cheapest now 237, the usual cheapest
+    # listing ~1,670 (a lone dear listing), sales around 240, fair value 149
+    k = {"price_vs_normal": -0.858, "half_life_h": 1.3, "p50": 239, "p75": 329}
+    old_anchor = st.RESERVE_SALES_ANCHOR
+    try:
+        st.RESERVE_SALES_ANCHOR = False
+        assert st.reserve_price(k, 237, None, None, 149) == 329   # only the cap holds it
+        st.RESERVE_SALES_ANCHOR = True
+        assert st.reserve_price(k, 237, None, None, 149) < 237    # posting now is fine
+    finally:
+        st.RESERVE_SALES_ANCHOR = old_anchor
+
+
+def test_reserve_price_cap_by_sales_percentile():
+    # a steep 7-day trend of a rare item: never above P75 of the sales, or
+    # above the cheapest price now when that is higher
+    k = {"trend_7d": 3.58, "p50": 29999, "p75": 43000, "p90": 49999}
+    old = st.RESERVE_CAP_Q
+    try:
+        assert st.reserve_price(k, 35000, None, None) == 43000
+        assert st.reserve_price(dict(k, p75=20000), 35000, None, None) == 35000
+        st.RESERVE_CAP_Q = 80                         # next percentile up: P90
+        assert st.reserve_price(k, 35000, None, None) > 43000
+        st.RESERVE_CAP_Q = 0
+        assert st.reserve_price(k, 35000, None, None) > 45000
+    finally:
+        st.RESERVE_CAP_Q = old

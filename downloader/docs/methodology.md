@@ -593,7 +593,20 @@ reserve = max over d = 0 .. D of  price_now x exp(day effect(d) - c x d)
 ```
 
 D = 3 days, c = 2 % a day. A price under it waits:
-selling now would give less than waiting a few days is expected to bring.
+selling now would give less than waiting a few days is expected to bring. The day effect
+includes the return to the usual level; with "usual level from the sales"
+(on) that level is the fair value of the sales, not the usual
+cheapest listing (a lone dear listing held for days is not a price buyers pay). The reserve
+is then capped:
+
+```
+reserve = min(reserve, max(sales percentile q, price_now))
+```
+
+q = 75 (0 = no cap). Without these two limits the floor reached several
+times every sale (real data, December 2026: Scroll of Spirit III floor 16.4s against sales
+around 2.4s), and Price Broker's "Never below floor" posted at it, so those auctions sold
+almost never and pulled the promised chance down.
 
 **13.3 Your unsold auctions.** From the mailbox results of the last
 60 days (the scanner addon reads sold, expired and cancelled mails), per item:
