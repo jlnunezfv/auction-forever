@@ -783,7 +783,8 @@ to the minute, which auctions were still listed and which were gone. For an unkn
 between pictures T0 and T1, a scan at s in between that still saw it moves A to s; one
 that no longer saw its item and price moves G to s; a new auction seen at s moves its
 posting bound. The pictures of the API are some minutes old when published; the delay is
-measured from the share f of the auctions new at T1 that the scan already held:
+measured from the share f of the prices new at T1 (an item and unit price no auction had at
+T0) that the scan already held:
 delay = f (T1 - T0) - (s - T0), the median of the last {v("lag_scans")} scans
 ({v("api_lag_auto")}; else {v("api_lag_min")} minutes).</p>
 <p><b>2. Promises and out-of-sample calibration</b> ({v("calib_method")}). The replayed

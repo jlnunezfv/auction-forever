@@ -138,6 +138,31 @@ def test_ingame_scan_times_unknown_auctions(tmp_path, monkeypatch):
     db.close()
 
 
+def test_lag_is_measured_on_new_prices(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    t = int(T0.timestamp())
+    old = [a(1000 + i, 5000 + i, 1, "LONG", 100) for i in range(10)]
+    new = [a(2000 + i, 6000 + i, 1, "LONG", 100) for i in range(100)]
+    db.record("eu", HOUSE, old, T0, None)
+    # 100 new prices at T1; one more new auction at an old price does not count
+    db.record("eu", HOUSE, old + new + [a(3000, 5000, 1, "LONG", 100)],
+              T0 + timedelta(hours=1), None)
+    times = [t, t + H]
+    # scan at 30 min holding 60 of the new prices, none matched to an auction id:
+    # f = 0.6 => delay = 0.6 h - 0.5 h = 6 min
+    prices = {(6000 + i, 100) for i in range(60)} | {(5000 + i, 100) for i in range(10)}
+    lag = intrahour.lag_of_scan(db.conn, "eu", 114, times, t + H // 2, prices)
+    assert math.isclose(lag, 360)
+    db.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                    (intrahour.LAG_KEY, "[-600, 120, 300]"))
+    assert intrahour.measured_lag(db.conn) == (120.0, 3)
+    db.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                    (intrahour.LAG_KEY, "[-600, -120, 300]"))
+    assert intrahour.measured_lag(db.conn)[0] == -120.0
+    assert intrahour.lag_seconds(db.conn) == 0.0        # never below 0 when used
+    db.close()
+
+
 # ---------------------------------------------------------------- 2. labels and Platt
 def test_case_label_censors_cancels_and_uses_p_sold():
     from auction_forever.analysis import case_label

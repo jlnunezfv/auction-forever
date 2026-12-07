@@ -19,10 +19,17 @@ saleclock.py: an unknown auction's chance of a sale is computed again with
 them.
 
 The API pictures are late: Blizzard publishes data some minutes after the
-moment it shows. The scan measures that delay. Among the auctions new at T1
-(posted in the API interval), the share already listed at s is
+moment it shows. The scan measures that delay. Among the prices (item, unit
+price) new at T1 (listed at T1 but by no auction at T0, so posted in the API
+interval), the share already listed at s is
 
     f = (s - T0 + delay) / (T1 - T0)   =>   delay = f (T1 - T0) - (s - T0)
+
+Prices, not auction ids: only about a quarter of the in-game rows match one
+API auction, and which ones do depends on the other stacks at the same price,
+so a share of matched ids moved with the matching and not with the time (it
+even fell between two scans of the same hour). A price new at T1 is in the
+scan or not, whatever the matching.
 
 The median of the last LAG_SCANS scans (between 0 and 60 minutes) converts
 the time of a scan to the API's clock (s + delay) before it is compared.
@@ -47,7 +54,9 @@ LAG_SCANS = 10           # in-game scans whose delays are combined (median)
 MAX_INTERVAL_H = 2.0     # API pictures further apart: the scan is not used
 
 DONE_KEY = "intrahour_done_to"     # meta: started_at of the last scan used
-LAG_KEY = "intrahour_lags"         # meta: delays (seconds) of the last scans, newest last
+# meta: delays (seconds) of the last scans, newest last. "intrahour_lags" held
+# the samples of the old id-based measure (2026-12): they are left unused.
+LAG_KEY = "intrahour_lags_v2"
 STATS_KEY = "intrahour_stats"      # meta: what the last pass found (for the checks page)
 
 BOUNDS_SQL = """
@@ -69,24 +78,33 @@ def _meta(conn, key: str) -> str | None:
     return row[0] if row else None
 
 
+def measured_lag(conn) -> tuple[float | None, int]:
+    """(median delay of the last LAG_SCANS samples in seconds, not clamped,
+    or None without samples; number of samples)."""
+    try:
+        lags = json.loads(_meta(conn, LAG_KEY) or "[]")[-max(1, int(LAG_SCANS)):]
+    except ValueError:
+        lags = []
+    if not lags:
+        return None, 0
+    lags = sorted(lags)
+    mid = len(lags) // 2
+    med = lags[mid] if len(lags) % 2 else (lags[mid - 1] + lags[mid]) / 2
+    return float(med), len(lags)
+
+
 def lag_seconds(conn) -> float:
     """The delay of the API pictures in use (seconds)."""
     if API_LAG_AUTO:
-        try:
-            lags = json.loads(_meta(conn, LAG_KEY) or "[]")[-max(1, int(LAG_SCANS)):]
-        except ValueError:
-            lags = []
-        if lags:
-            lags = sorted(lags)
-            mid = len(lags) // 2
-            med = lags[mid] if len(lags) % 2 else (lags[mid - 1] + lags[mid]) / 2
+        med, _ = measured_lag(conn)
+        if med is not None:
             return min(max(med, 0.0), 3600.0)
     return max(0.0, API_LAG_MIN) * 60
 
 
 def scan_lag(new_in: int, new_out: int, t0: int, t1: int, s: int) -> float | None:
     """The API delay one scan shows (see the module text), or None with too
-    few new auctions to tell."""
+    few new prices to tell."""
     n = new_in + new_out
     if n < 50 or t1 <= t0:
         return None
@@ -138,23 +156,51 @@ def _new_at(conn, region: str, house: int, t1: int) -> list:
     return rows
 
 
+_OLD: dict = {}   # (region, house, t0) -> prices listed at t0
+
+
+def _prices_at(conn, region: str, house: int, t0: int) -> set:
+    """(item, unit price) of every auction the picture t0 showed."""
+    key = (region, house, t0)
+    if key in _OLD:
+        return _OLD[key]
+    if len(_OLD) > 4:
+        _OLD.clear()
+    out = set(conn.execute(
+        "SELECT item_id, unit_price FROM auctions INDEXED BY ix_auctions_ended"
+        " WHERE region=? AND house_id=? AND ended_at IS NULL AND first_seen <= ?"
+        " AND unit_price IS NOT NULL", (region, house, t0)))
+    out.update(conn.execute(
+        "SELECT item_id, unit_price FROM auctions INDEXED BY ix_auctions_ended"
+        " WHERE region=? AND house_id=? AND ended_at > ? AND first_seen <= ? AND last_seen >= ?"
+        " AND unit_price IS NOT NULL", (region, house, t0, t0, t0)))
+    _OLD[key] = out
+    return out
+
+
+def lag_of_scan(conn, region: str, house: int, times: list[int], started: int,
+                prices: set) -> float | None:
+    """The delay one scan shows: the share of the prices new at T1 (no
+    auction at that item and unit price at T0) that the scan already held."""
+    raw = bracket(times, started)
+    if not raw:
+        return None
+    t0, t1 = raw
+    old = _prices_at(conn, region, house, t0)
+    new = {(item, unit) for _, item, unit in _new_at(conn, region, house, t1)} - old
+    new_in = len(new & prices)
+    return scan_lag(new_in, len(new) - new_in, t0, t1, started)
+
+
 def bounds_of_scan(conn, region: str, house: int, times: list[int], started: int,
                    finished: int, lag: float, ids: set, prices: set
                    ) -> tuple[list, dict]:
     """(bounds rows, counts) for one scan: rows (auction, posted_by, alive_to,
     gone_by); counts of what was found and the scan's own delay sample."""
-    counts = {"alive": 0, "gone": 0, "posted": 0, "new_in": 0, "new_out": 0}
+    counts = {"alive": 0, "gone": 0, "posted": 0}
     rows: list = []
     # the delay this scan shows, on the API pictures around its raw time
-    raw = bracket(times, started)
-    if raw:
-        t0, t1 = raw
-        for auction, item, unit in _new_at(conn, region, house, t1):
-            if auction in ids:
-                counts["new_in"] += 1
-            elif (item, unit) not in prices:
-                counts["new_out"] += 1
-        counts["lag"] = scan_lag(counts["new_in"], counts["new_out"], t0, t1, started)
+    counts["lag"] = lag_of_scan(conn, region, house, times, started, prices)
     alive_at, gone_at = started + lag, finished + lag   # on the API's clock
     br = bracket(times, alive_at)
     if not br:
@@ -197,24 +243,22 @@ def refine(conn, now: int | None = None) -> int:
             (done_to,)).fetchall()
     except sqlite3.OperationalError:
         return 0
+    times_of: dict = {}
+    if API_LAG_AUTO and _meta(conn, LAG_KEY) is None:
+        _measure_past(conn, done_to, times_of)
     if not scans:
         return _apply(conn)
     with write_tx(conn):
         conn.execute(BOUNDS_SQL)
-    times_of: dict = {}
     try:
         lags = json.loads(_meta(conn, LAG_KEY) or "[]")
     except ValueError:
         lags = []
     totals = {"scans": 0, "alive": 0, "gone": 0, "posted": 0}
     for scan_id, region, house, started, finished in scans:
-        key = (region, house)
-        if key not in times_of:
-            times_of[key] = [t for (t,) in conn.execute(
-                "SELECT taken_at FROM snapshots WHERE region=? AND house_id=? ORDER BY 1",
-                key)]
         ids, prices = _scan_rows(conn, scan_id)
-        rows, counts = bounds_of_scan(conn, region, house, times_of[key], started, finished,
+        times = _times(conn, times_of, region, house)
+        rows, counts = bounds_of_scan(conn, region, house, times, started, finished,
                                       lag_seconds(conn), ids, prices)
         with write_tx(conn):
             if counts.get("lag") is not None:
@@ -236,13 +280,50 @@ def refine(conn, now: int | None = None) -> int:
         for k in ("alive", "gone", "posted"):
             totals[k] += counts.get(k, 0)
     _NEW.clear()
+    _OLD.clear()
     changed = _apply(conn)
     totals["changed"] = changed
     totals["lag_minutes"] = round(lag_seconds(conn) / 60, 1)
+    med, n = measured_lag(conn)
+    totals["lag_measured"] = None if med is None else round(med / 60, 1)
+    totals["lag_samples"] = n
     with write_tx(conn):
         conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (STATS_KEY, json.dumps(totals)))
     log.info("In-game timing: %s", totals)
     return changed
+
+
+def _times(conn, times_of: dict, region: str, house: int) -> list[int]:
+    key = (region, house)
+    if key not in times_of:
+        times_of[key] = [t for (t,) in conn.execute(
+            "SELECT taken_at FROM snapshots WHERE region=? AND house_id=? ORDER BY 1", key)]
+    return times_of[key]
+
+
+def _measure_past(conn, done_to: int, times_of: dict) -> None:
+    """Measures the delay again on the last scans already used (once, when the
+    measure changed), so the median does not start from nothing."""
+    from .history import write_tx
+    try:
+        past = conn.execute(
+            "SELECT scan_id, region, api_house_id, started_at FROM addon_scans"
+            " WHERE status = 'complete' AND api_final = 1 AND api_house_id IS NOT NULL"
+            " AND started_at <= ? ORDER BY started_at DESC LIMIT ?",
+            (done_to, max(1, int(LAG_SCANS)))).fetchall()
+    except sqlite3.OperationalError:
+        past = []
+    lags = []
+    for scan_id, region, house, started in reversed(past):
+        _, prices = _scan_rows(conn, scan_id)
+        lag = lag_of_scan(conn, region, house, _times(conn, times_of, region, house),
+                          started, prices)
+        if lag is not None:
+            lags.append(lag)
+    with write_tx(conn):
+        conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                     (LAG_KEY, json.dumps([round(x) for x in lags])))
+    log.info("In-game timing: API delay measured again on %d past scans", len(lags))
 
 
 def _apply(conn) -> int:

@@ -69,6 +69,12 @@ def test_readings_without_data_and_edges():
     assert set(v) == set(guide.BLOCKS) and all(x.tone is None for k, x in v.items()
                                                if k != "intrahour")
     assert "scans_none" in v["intrahour"].rules
+    neg = guide.intrahour({"intrahour": {"scans": 1, "lag_minutes": 0.0, "lag_measured": -3.2,
+                                         "lag_samples": 10}})
+    assert neg.tone == "orange" and "-3.2 minutes" in neg.text and "0 is used" in neg.text
+    none = guide.intrahour({"intrahour": {"scans": 1, "lag_minutes": 0.0, "lag_measured": None,
+                                          "lag_samples": 0}})
+    assert none.tone == "green" and "not measured yet" in none.text
     few = {"sale_check": [{"part": "total", "cases": 10, "value": 0.7, "value2": 0.6}]}
     assert "Only 10 checked" in guide.sale_check(few).text
     low = {"sale_check": [{"part": "total", "cases": 40, "value": 0.7, "value2": 0.6}]}

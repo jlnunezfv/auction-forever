@@ -79,6 +79,15 @@ def _pct(v) -> str:
     return fmt.pct(v) if v is not None else "–"
 
 
+def _measured_lag(ih: dict) -> str:
+    lag = ih.get("lag_measured", ih.get("lag_minutes"))
+    if lag is None:
+        return "not measured yet"
+    if "lag_samples" in ih:
+        return f"{lag} minutes (median of {_n(ih['lag_samples'])} scans)"
+    return f"{lag} minutes"
+
+
 def _n(v) -> str:
     return fmt.num(int(v or 0))
 
@@ -394,7 +403,8 @@ class ChecksPage(Page):
             ["Auctions gone", _n(ih.get("gone"))],
             ["New auctions seen before the API", _n(ih.get("posted"))],
             ["Sale chances changed", _n(ih.get("changed"))],
-            ["Age of the API pictures", f"{ih.get('lag_minutes', 0)} minutes"]])
+            ["Age of the API pictures (measured)", _measured_lag(ih)],
+            ["Age of the API pictures (used)", f"{ih.get('lag_minutes', 0)} minutes"]])
 
     @staticmethod
     def _data_promised(r: dict) -> str:
