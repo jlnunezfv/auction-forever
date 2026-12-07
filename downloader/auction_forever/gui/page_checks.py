@@ -397,8 +397,12 @@ class ChecksPage(Page):
         ih = r.get("intrahour") or {}
         if not ih.get("scans"):
             return ""
-        return html_table(["Last pass", "Value"], [
-            ["In-game scans used", _n(ih.get("scans"))],
+        rows = [["New in-game scans used in this pass", _n(ih.get("scans"))]]
+        if "scans_total" in ih:
+            rows.append(["In-game scans used since you started", _n(ih["scans_total"])])
+        if "waiting" in ih:
+            rows.append(["Scans waiting for the next API picture", _n(ih["waiting"])])
+        return html_table(["Last pass", "Value"], rows + [
             ["Auctions still listed", _n(ih.get("alive"))],
             ["Auctions gone", _n(ih.get("gone"))],
             ["New auctions seen before the API", _n(ih.get("posted"))],

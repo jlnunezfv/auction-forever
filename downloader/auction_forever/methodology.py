@@ -817,7 +817,9 @@ delay = f (T1 - T0) - (s - T0), the median of the last {v("lag_scans")} scans
 ({v("api_lag_auto")}; else {v("api_lag_min")} minutes). When a scan changes the
 chance of a sale of some ended auctions, only the days those auctions ended on are added up
 again in the daily sums (the same sums as adding up the whole window again, in seconds
-instead of minutes).</p>
+instead of minutes). Each scan is used once, in the first pass after the API picture
+that follows it is in; a scan still waiting for it holds back the later ones for up to
+{v("wait_final_h")}.</p>
 <p><b>2. Promises and out-of-sample calibration</b> ({v("calib_method")}). The replayed
 auctions of section 4 now also count an unknown end with its p_sold (a soft outcome) and
 leave out an auction cancelled before the horizon (censored). They are split by time: the

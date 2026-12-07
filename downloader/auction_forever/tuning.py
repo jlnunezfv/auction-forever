@@ -374,6 +374,10 @@ PARAMS: tuple[Param, ...] = (
           ((IH, "API_LAG_MIN", 1),)),
     Param("lag_scans", "own", "Delay: in-game scans combined", 10, "int", 1, 200,
           "The delay is the median of this many latest scans.", ((IH, "LAG_SCANS", 1),)),
+    Param("wait_final_h", "own", "In-game scans: wait for the next API picture (hours)", 6.0,
+          "hours", 1, 48, "A scan is used once the API picture after it is in; one still"
+          " waiting holds back the later scans this long, then it is left out.",
+          ((IH, "WAIT_FINAL_H", 1),)),
     Param("calib_method", "own", "Correction of the chances", 3, "int", 0, 3,
           "Quant review 2: 0 = none, 1 = isotonic (steps), 2 = Platt (smooth curve), 3 = auto:"
           " the one that predicted best the newest auctions kept aside.",

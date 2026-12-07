@@ -138,6 +138,17 @@ def test_ingame_scan_times_unknown_auctions(tmp_path, monkeypatch):
     db.close()
 
 
+def test_ready_scans_wait_in_order():
+    now = 100 * H
+    pending = [("a", "eu", 114, now - 3 * H, 0, 1),
+               ("b", "eu", None, now - 20 * H, 0, 0),   # never matched: left out
+               ("c", "eu", 114, now - 2 * H, 0, 1),
+               ("d", "eu", 114, now - H, 0, 0),         # waits: holds back e
+               ("e", "eu", 114, now - H // 2, 0, 1)]
+    ready, waiting = intrahour.ready_scans(sorted(pending, key=lambda r: r[3]), now)
+    assert [r[0] for r in ready] == ["a", "c"] and waiting == 2
+
+
 def test_lag_is_measured_on_new_prices(tmp_path):
     db = HistoryDB(tmp_path / "history.db")
     t = int(T0.timestamp())
