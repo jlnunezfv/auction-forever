@@ -119,6 +119,13 @@ objective) or, for 20 % of the items each week, arm B (0). It is exported with i
 (listed for the time of section 13), the reason when it waits, and a warning when you post
 more units than about a day of sales.
 
+**TradeSkillMaster** (Price Broker Forever 1.17.0 and its TSM bridge, the addon
+OribosExchange): TSM gets two price sources per item, read at /reload for the market of your
+own faction (or the one chosen with /pbf tsm): **OERealm** = the same app price the
+sell tab starts from ("Sell within" and the objective above, no undercut) and **OERegion**
+= the app's sell floor. TSM's Auctioning operation then does its own undercutting, for
+example Normal price first(OERealm, DBMarket), Minimum price OERegion.
+
 **Interval** (12.2b): with n_eff = (sum w)^2 / sum w^2 windows, the chance has a
 standard error se = sqrt(t (1 - t) / n_eff). The low price is the price at t + z se (sells
 almost surely), the high price the one at t - z se (may still sell), z = 1.28.

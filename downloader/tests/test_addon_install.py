@@ -139,3 +139,25 @@ def test_version_check_text():
     assert t("PriceBrokerForever", "1.4.0", "1.4.0").endswith("| up to date")
     assert t("PriceBrokerForever", None, "1.4.0").endswith("in game not installed | newest 1.4.0 | install it")
     assert t("PriceBrokerForever", "1.4.0", None).endswith("| cannot tell")
+
+
+def test_price_broker_build_with_tsm_bridge(tmp_path):
+    """The PriceBrokerForever build holds two folders: the addon and its TSM
+    bridge (OribosExchange); each installs into its own AddOns folder."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("PriceBrokerForever/PriceBrokerForever.toc", "## Version: 1.17.0\n")
+        zf.writestr("PriceBrokerForever/Core.lua", "-- core")
+        zf.writestr("OribosExchange/OribosExchange.toc", "## Version: 1.0.0\n")
+        zf.writestr("OribosExchange/Bridge.lua", "-- bridge")
+    data = buf.getvalue()
+    folder = addons(tmp_path)
+    assert ai.has_addon(data, ai.TSM_BRIDGE)
+    assert not ai.has_addon(make_zip(), ai.TSM_BRIDGE)
+    assert ai.install(data, folder, tmp_path / "backup", "PriceBrokerForever") == "1.17.0"
+    assert ai.install(data, folder, tmp_path / "backup", ai.TSM_BRIDGE) == "1.0.0"
+    assert sorted(p.name for p in (folder / "PriceBrokerForever").iterdir()) == [
+        "Core.lua", "PriceBrokerForever.toc"]
+    assert sorted(p.name for p in (folder / "OribosExchange").iterdir()) == [
+        "Bridge.lua", "OribosExchange.toc"]
+    assert ai.zip_version(data, "PriceBrokerForever") == "1.17.0"

@@ -68,6 +68,12 @@ ns.DEFAULTS = {
     collapsed = {},
     -- Remember the last price you posted an item at and offer it again.
     rememberPrices = true,
+    -- Give TradeSkillMaster the app's prices (TSM.lua, through the bridge
+    -- addon OribosExchange): /pbf tsm on|off.
+    tsmPrices = true,
+    -- Market of the prices TSM gets: "auto" (this realm's server type and
+    -- your own faction) or a market key such as "pve_horde" (/pbf tsm <key>).
+    tsmMarket = "auto",
 }
 
 local function IsSecret(value)
@@ -281,6 +287,7 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         if ns.Crafting then
             ns.Print(ns.Crafting.Report())
         end
+        ns.Print(ns.TSM.Report())
         ns.Print("Open the auction house and click the \"Price Broker\" tab. /pbf reset puts the settings back to their defaults.")
     elseif text == "gold" or text == "ledger" then
         for _, line in ipairs(ns.Ledger.SessionReport()) do
@@ -303,12 +310,26 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         ns.Print(ns.settings.waitAboveCheapest
             and "Floor above the cheapest auction: suggest Wait (no price)."
             or "Floor above the cheapest auction: suggest the floor price.")
+    elseif text == "tsm" or text:match("^tsm ") then
+        local arg = text:match("^tsm%s+(%S+)")
+        if arg == "on" or arg == "off" then
+            ns.settings.tsmPrices = arg == "on"
+            ns.Print("TSM prices are now " .. arg .. ". Type /reload so TSM reads them again.")
+        elseif arg then
+            ns.settings.tsmMarket = arg
+            ns.Print("TSM prices now come from the " .. (arg == "auto" and "automatic"
+                or ns.Data.MarketName(arg)) .. " market. Type /reload so TSM reads them again.")
+        end
+        ns.Print(ns.TSM.Report())
+        if not arg then
+            ns.Print("/pbf tsm on|off, /pbf tsm auto, /pbf tsm <market such as pve_horde>.")
+        end
     elseif text == "reset" then
         ns.db.settings = {}
         ns.InitDB()
         ns.Fire("SETTINGS_CHANGED")
         ns.Print("Settings reset.")
     else
-        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf floorwait (floor above the cheapest auction: wait or post at the floor), /pbf reset")
+        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf floorwait (floor above the cheapest auction: wait or post at the floor), /pbf tsm (the app's prices in TradeSkillMaster), /pbf reset")
     end
 end

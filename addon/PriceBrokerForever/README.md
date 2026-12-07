@@ -324,6 +324,47 @@ The game already answers 0 gold during logout, so since 1.13.1 the logout row
 keeps the gold of the last change (1.11.0-1.13.0 saved 0 there; the app
 repairs those rows when it reads them).
 
+## TradeSkillMaster posts at the app's prices (since 1.17.0)
+
+TradeSkillMaster (TSM) has no way for another addon to add a price source of
+its own. It only reads prices from a few addons it knows, by calling a
+function with a fixed name. One of them is Oribos Exchange, so the small
+addon **OribosExchange** in this repository (`addon/OribosExchange`, the
+"TSM bridge") has that name and that function, and answers with Price
+Broker Forever's prices. It is not the real Oribos Exchange addon.
+
+TSM then has two price sources for every item the app prices:
+
+| TSM source | Value |
+|---|---|
+| `OERealm` | the app's recommended price, the same one the sell tab starts from ("Sell within" and the app's objective, without undercutting) |
+| `OERegion` | the app's floor price (the lowest price worth posting at) |
+
+Use them in a TSM Auctioning operation, for example:
+
+- Normal price: `first(OERealm, DBMarket)`
+- Minimum price: `OERegion`
+- Maximum price: `OERealm * 1.5`
+
+TSM does its own undercutting between the minimum and maximum price.
+
+Install: the app's **Install / update Price Broker Forever** button installs
+the bridge too (Settings, "Also install the TSM bridge", on by default). The
+bridge needs Price Broker Forever (it does not load without it) and prints
+one line in chat at login.
+
+Things to know:
+
+- TSM keeps every price it reads until the next `/reload`, so the bridge
+  uses the market of **your own faction** (server type from the app, as the
+  sell tab), not the one of the auctioneer you stand at. `/pbf tsm pve_neutral`
+  (any market key) chooses another one, `/pbf tsm auto` goes back.
+- `/pbf tsm off` gives TSM no prices (`/pbf tsm on` again); `/pbf tsm` shows
+  what TSM gets. Type `/reload` after a change.
+- Nothing of TSM is read, copied or changed: only the global function
+  `OEMarketInfo` that TSM itself calls. A TSM update that drops Oribos
+  Exchange support would stop the bridge.
+
 ## Where the data is
 
 There are two separate files, so neither side can overwrite the other:

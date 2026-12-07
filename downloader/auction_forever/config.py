@@ -123,6 +123,9 @@ class Config:
     broker_enabled: bool = True
     # Folder of the price data addon. Empty = <wow_addons_path>/PriceBrokerForever_Data.
     broker_data_path: str = ""
+    # Installing Price Broker Forever also installs its TSM bridge (the addon
+    # folder OribosExchange), so TradeSkillMaster can post at the app's prices.
+    broker_tsm_bridge: bool = True
     # TradeSkillMaster's addon folder, read for its disenchanting and vendor
     # tables (tsm_data.py). Empty = <wow_addons_path>/TradeSkillMaster.
     tsm_path: str = ""
@@ -204,6 +207,8 @@ HELP = {
                              " results the app already imported (smaller file, faster import)",
     "broker_enabled": "Send the recommended prices to the Price Broker Forever addon after"
                       " every download",
+    "broker_tsm_bridge": "Install the TSM bridge with Price Broker Forever (TradeSkillMaster"
+                         " price sources OERealm = app price, OERegion = app floor)",
     "broker_data_path": "Folder for the Price Broker Forever prices (an addon folder named"
                         " PriceBrokerForever_Data); empty = inside the AddOns folder",
     "tsm_path": "TradeSkillMaster's addon folder, read (never changed) for its disenchanting and"

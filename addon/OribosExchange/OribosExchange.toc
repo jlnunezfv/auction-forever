@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: Price Broker Forever - TSM bridge
+## Notes: Gives TradeSkillMaster the Auction Forever app's prices from Price Broker Forever: TSM price sources OERealm (app price) and OERegion (app floor). It is not the real Oribos Exchange addon: TSM only reads prices from addons it knows, so the bridge uses that addon's name.
+## Author: Auction Forever
+## Version: 1.0.0
+## Dependencies: PriceBrokerForever
+
+Bridge.lua
