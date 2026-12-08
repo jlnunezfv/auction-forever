@@ -86,3 +86,18 @@ def test_each_backup_keeps_the_settings(tmp_path):
     kept = sorted(folder.glob("settings-*.json"))
     assert len(kept) == 2
     assert "client_secret" not in json.loads(kept[-1].read_text())["config"]
+
+
+def test_risk_presets():
+    from auction_forever import riskpreset, tuning
+    assert riskpreset.values(riskpreset.NORMAL) == {k: tuning.BY_KEY[k].default
+                                                     for k in riskpreset.KEYS}
+    assert riskpreset.detect({}) == riskpreset.NORMAL
+    for preset in (riskpreset.CAREFUL, riskpreset.BOLD):
+        vals = riskpreset.values(preset)
+        assert riskpreset.detect(vals) == preset
+        for k, v in vals.items():          # every value is inside its range
+            assert tuning.BY_KEY[k].clean(v) == v
+    careful, bold = riskpreset.values(riskpreset.CAREFUL), riskpreset.values(riskpreset.BOLD)
+    assert careful["flip_z"] > bold["flip_z"] and careful["flip_kelly"] < bold["flip_kelly"]
+    assert riskpreset.detect({"flip_z": 4.2}) == riskpreset.CUSTOM

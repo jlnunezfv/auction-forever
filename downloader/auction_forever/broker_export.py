@@ -294,7 +294,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "ledger": ledger_settings(),
         "craftFloor": craft_floor(conn, region, home_market(conn, region, preferred_home)),
         "sellQueue": sell_queue(conn, region),
-        # Broker Buy header: the budget of the Opportunities budget picker
+        # Broker Buy header: the budget of the budget picker (Buy, Flips)
         "budget": max(0, int(budget or 0)),
     }
 
@@ -538,7 +538,7 @@ def journal(conn: sqlite3.Connection, region: str, now: float | None = None) -> 
 
 
 def flip_budget(base: Path | None) -> int:
-    """The gold budget of the Opportunities budget picker (prefs.json), in copper; 0 = none."""
+    """The gold budget of the budget picker (Buy, Flips) (prefs.json), in copper; 0 = none."""
     if base is None:
         return 0
     from .settings import _read_json, prefs_path

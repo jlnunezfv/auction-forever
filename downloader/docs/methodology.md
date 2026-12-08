@@ -269,7 +269,7 @@ auction house of the same server type; the net there is the 24 h price x (1 - it
 times (1 - neutral cut) to move goods between factions, and needs a return of
 15 %.
 
-**Decision column** (Opportunities, Flips): **+ Buy** when the flip passes every
+**Decision column** (Buy, Flips): **+ Buy** when the flip passes every
 check above; **– Skip** when it fails one (near misses only; Why not says which).
 The table shows the columns needed to decide (Simple view); "Pro columns" (page head, a
 table header's right-click menu or Settings > Window) also shows the analyst columns:
@@ -308,12 +308,12 @@ price button fills it in, and the price mode Flip uses it for every flip (other 
 the Smart price). The Smart, App and Undercut prices stay available for the same item.
 
 **Broker Buy budget** (Price Broker Forever 2.0.0): the gold typed in the budget picker
-below goes to the addon with the buy list. The Broker Buy header shows the budget left today
+(Buy, Flips) goes to the addon with the buy list. The Broker Buy header shows the budget left today
 (budget minus what Broker Buy bought since midnight, game time of your computer) and the
 profit expected from what is still to buy (units left x (resale x (1 - cut) - most to pay),
 entries with a resale price only). After Confirm the next item of the list opens by itself.
 
-**Budget picker** (Opportunities, under the Flips list): you type the gold to spend and
+**Budget picker** (Buy, Flips, under the list): you type the gold to spend and
 the flip time (2, 8 or 24 hours, or any) and it picks the flips of the list above that make
 the most of that gold; they are highlighted in the list and can be sent to the buy list.
 
@@ -346,8 +346,8 @@ fewest flips is taken (0 % = off). Every flip taken pays a fixed penalty P in th
 raised by bisection (10 steps) while the selection still keeps the value needed. Flips worth
 less than P are left out, also when filling the gold left.
 
-**My flips** (Opportunities, My flips): the flips you really tried and how they ended.
-A flip is a real purchase (Broker Buy tab, typed by hand or recorded from Opportunities;
+**My flips** (Results, My flips): the flips you really tried and how they ended.
+A flip is a real purchase (Broker Buy tab, typed by hand or recorded from Buy, Flips;
 off = only purchases with a planned resale price). Purchases of the
 same item by the same character within 60 of each other are one
 flip. Its units are followed first in, first out with the mailbox results of the item after
@@ -455,7 +455,7 @@ The same value plus your gold (saved by Price Broker Forever) is the flip capita
 capital setting is 0 and "Capital 0 = my gold and holdings" is on.
 
 - **Cost**: your purchases (the Buy tab of Price Broker Forever, typed by hand, or
-recorded from Opportunities) matched first in, first out with the units sold. Units with no
+recorded from Buy, Flips) matched first in, first out with the units sold. Units with no
 purchase (farmed, crafted) have no cost, so their profit is not shown.
 
 - **Profit by item** = sales after the cut - FIFO cost of the units sold; return =
@@ -1184,3 +1184,31 @@ row. Net per hour played = net / hours played, shown from 0.5 h played.
 **Top items** (25): sold = auction sale prices (before the cut) and
 vendor sales by item; bought = auction purchases, vendor purchases and buybacks.
 **Zones**: loot and quest gold by the zone where it came in.
+
+## 18. Settings: Simple view, Risk preset and first-time setup
+
+Settings has two views. **Simple** shows the settings most players need: your auction
+house and the characters found, the WoW AddOns folder and the addons installed, sell within
+(8 h), the chance to sell aimed at (80 %), never selling a
+craft below its cost (on), the flipping budget of the Opportunities page, the
+Risk preset, the theme and the item names. They are the same settings as in **Advanced**,
+not copies. Advanced keeps every setting in its tab, with a search over names and
+descriptions, a dot on each value changed from the recommended one (and on the title of its
+tab) and **Reset to recommended** on every tab.
+
+**Risk preset.** One choice moves these Flipping settings together; Normal is the
+recommended values. When the values match no preset (one changed by hand in Advanced) the
+Simple view shows **Custom**.
+
+- Cheaper than fair value by (z): Careful 3.5, Normal 3, Bold 2.5
+- Minimum return: Careful 20 %, Normal 10 %, Bold 5 %
+- False flips allowed (share): Careful 5 %, Normal 10 %, Bold 20 %
+- Kelly fraction: Careful 15 %, Normal 25 %, Bold 40 %
+- At most per item (share of capital): Careful 15 %, Normal 25 %, Bold 40 %
+- Buy at most (share of a day): Careful 20 %, Normal 30 %, Bold 50 %
+- Budget picker: chance to sell at least: Careful 70 %, Normal 50 %, Bold 35 %
+- Budget picker: weight of the bad case: Careful 1, Normal 0.5, Bold 0.25
+**First-time setup** opens by itself while the Battle.net API keys are missing, and
+from Settings at any time: 1. the WoW AddOns folder, 2. install Auction Forever Scanner and
+Price Broker Forever, 3. the Battle.net API client ID and secret (saved here), 4. one auction
+house scan in the game, which finds your auction house (section 1).

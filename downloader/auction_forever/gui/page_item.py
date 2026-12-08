@@ -111,7 +111,7 @@ class ItemPage(Page):
             wowhead.item_url(self.item_id)))
         trade = QPushButton("Buy / track ▾")
         trade.setToolTip("Add the item to the buy list of Price Broker Forever, follow a flip on"
-                         " paper or record a purchase (Portfolio)")
+                         " paper or record a purchase (Buy, Buy list)")
         menu = QMenu(trade)
         for text, kind in (("Add to the buy list...", "shopping"),
                            ("Follow on paper...", "paper"),
@@ -140,7 +140,7 @@ class ItemPage(Page):
                         " single bait unit), against the usual lowest price"),
             "vel": Card("Sales / hour", "Units bought per hour, and days of stock listed"),
             "flip": Card("Flip", "Buy the cheap units and post them again: expected net profit"
-                         " after the cut and the deposit (Opportunities page)"),
+                         " after the cut and the deposit (Buy, Flips)"),
         }
         self.add(card_row(list(self.cards.values())))
 

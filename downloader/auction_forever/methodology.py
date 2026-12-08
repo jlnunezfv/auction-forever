@@ -13,7 +13,7 @@ from __future__ import annotations
 import html as _html
 import re
 
-from . import homehouse, tuning
+from . import homehouse, riskpreset, tuning
 
 
 def _v(key: str) -> str:
@@ -248,7 +248,7 @@ the mean result of the worst {v("flip_cvar_q")} of them. The stake is a fraction
 auction house of the same server type; the net there is the 24 h price x (1 - its cut),
 times (1 - neutral cut) to move goods between factions, and needs a return of
 {v("spread_min_roi")}.</p>
-<p><b>Decision column</b> (Opportunities, Flips): <b>+ Buy</b> when the flip passes every
+<p><b>Decision column</b> (Buy, Flips): <b>+ Buy</b> when the flip passes every
 check above; <b>\u2013 Skip</b> when it fails one (near misses only; Why not says which).
 The table shows the columns needed to decide (Simple view); "Pro columns" (page head, a
 table header's right-click menu or Settings &gt; Window) also shows the analyst columns:
@@ -283,11 +283,11 @@ purchase made in Broker Buy, for 14 days, and offers it when you post the item: 
 price button fills it in, and the price mode Flip uses it for every flip (other items get
 the Smart price). The Smart, App and Undercut prices stay available for the same item.</p>
 <p><b>Broker Buy budget</b> (Price Broker Forever 2.0.0): the gold typed in the budget picker
-below goes to the addon with the buy list. The Broker Buy header shows the budget left today
+(Buy, Flips) goes to the addon with the buy list. The Broker Buy header shows the budget left today
 (budget minus what Broker Buy bought since midnight, game time of your computer) and the
 profit expected from what is still to buy (units left x (resale x (1 - cut) - most to pay),
 entries with a resale price only). After Confirm the next item of the list opens by itself.</p>
-<p><b>Budget picker</b> (Opportunities, under the Flips list): you type the gold to spend and
+<p><b>Budget picker</b> (Buy, Flips, under the list): you type the gold to spend and
 the flip time (2, 8 or 24 hours, or any) and it picks the flips of the list above that make
 the most of that gold; they are highlighted in the list and can be sent to the buy list.</p>
 <ol>
@@ -316,8 +316,8 @@ fewest flips is taken (0 % = off). Every flip taken pays a fixed penalty P in th
 raised by bisection (10 steps) while the selection still keeps the value needed. Flips worth
 less than P are left out, also when filling the gold left.</li>
 </ol>
-<p><b>My flips</b> (Opportunities, My flips): the flips you really tried and how they ended.
-A flip is a real purchase (Broker Buy tab, typed by hand or recorded from Opportunities;
+<p><b>My flips</b> (Results, My flips): the flips you really tried and how they ended.
+A flip is a real purchase (Broker Buy tab, typed by hand or recorded from Buy, Flips;
 {v("myflip_only_planned")} = only purchases with a planned resale price). Purchases of the
 same item by the same character within {v("myflip_group_minutes")} of each other are one
 flip. Its units are followed first in, first out with the mailbox results of the item after
@@ -405,7 +405,7 @@ floor price, all after the cut. Many units of a slow item are not worth units x 
 The same value plus your gold (saved by Price Broker Forever) is the flip capital when the
 capital setting is 0 and "Capital 0 = my gold and holdings" is on.</li>
 <li><b>Cost</b>: your purchases (the Buy tab of Price Broker Forever, typed by hand, or
-recorded from Opportunities) matched first in, first out with the units sold. Units with no
+recorded from Buy, Flips) matched first in, first out with the units sold. Units with no
 purchase (farmed, crafted) have no cost, so their profit is not shown.</li>
 <li><b>Profit by item</b> = sales after the cut - FIFO cost of the units sold; return =
 profit / cost.</li>
@@ -986,6 +986,25 @@ row. Net per hour played = net / hours played, shown from {v("gold_min_play_hour
 <b>Top items</b> ({v("gold_top_items")}): sold = auction sale prices (before the cut) and
 vendor sales by item; bought = auction purchases, vendor purchases and buybacks.
 <b>Zones</b>: loot and quest gold by the zone where it came in.</p>
+"""),
+        ("settings", "18. Settings: Simple view, Risk preset and first-time setup", f"""
+<p>Settings has two views. <b>Simple</b> shows the settings most players need: your auction
+house and the characters found, the WoW AddOns folder and the addons installed, sell within
+({v("timing_horizon")}), the chance to sell aimed at ({v("sell_target")}), never selling a
+craft below its cost ({v("craft_floor")}), the flipping budget of the Opportunities page, the
+Risk preset, the theme and the item names. They are the same settings as in <b>Advanced</b>,
+not copies. Advanced keeps every setting in its tab, with a search over names and
+descriptions, a dot on each value changed from the recommended one (and on the title of its
+tab) and <b>Reset to recommended</b> on every tab.</p>
+<p><b>Risk preset.</b> One choice moves these Flipping settings together; Normal is the
+recommended values. When the values match no preset (one changed by hand in Advanced) the
+Simple view shows <b>Custom</b>.</p>
+<ul>{"".join(f"<li>{_html.escape(a)}: Careful {b}, Normal {c}, Bold {d}</li>"
+             for a, b, c, d in riskpreset.table())}</ul>
+<p><b>First-time setup</b> opens by itself while the Battle.net API keys are missing, and
+from Settings at any time: 1. the WoW AddOns folder, 2. install Auction Forever Scanner and
+Price Broker Forever, 3. the Battle.net API client ID and secret (saved here), 4. one auction
+house scan in the game, which finds your auction house (section 1).</p>
 """),
     ]
 

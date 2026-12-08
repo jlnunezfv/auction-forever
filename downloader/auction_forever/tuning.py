@@ -628,10 +628,10 @@ PARAMS: tuple[Param, ...] = (
           " (0 = all).", ((FL, "HISTORY_DAYS", 1),)),
     Param("myflip_only_planned", "flip", "My flips: only purchases with a resale price", False,
           "bool", help="Count only purchases made with a planned resale price (Broker Buy"
-                       " list, Opportunities); leave off to count every real purchase.",
+                       " list, Buy, Flips); leave off to count every real purchase.",
           targets=((FL, "ONLY_PLANNED", 1),)),
     Param("budget_min_prob", "flip", "Budget picker: chance to sell at least", 0.50, "pct", 0,
-          1, "The budget picker of the Opportunities page only takes flips whose chance to"
+          1, "The budget picker of Buy, Flips only takes flips whose chance to"
           " sell in time (Sells in time) is at least this.", ((FB, "MIN_PROB", 1),)),
     Param("budget_prob_weight", "flip", "Budget picker: weight of the chance to sell", 1.0,
           "float", 0, 5, "Flips are ranked by net profit x chance ^ this. 0 = profit only,"

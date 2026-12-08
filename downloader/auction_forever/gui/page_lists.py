@@ -123,7 +123,7 @@ class OpportunitiesPage(Page):
             Col("unit_price", "Paid / unit", "money", "Average unit price paid", 115),
             Col("cost", "Cost", "money", width=120),
             Col("target", "Planned resale", "money", "Resale price planned when bought (Broker"
-                " Buy list or Opportunities)", 115),
+                " Buy list or Flips)", 115),
             Col("sold", "Sold", "num", "Units sold so far (mailbox)"),
             Col("left", "Left", "num", "Units not sold yet"),
             Col("revenue", "Sales (after cut)", "money", width=130),
@@ -303,7 +303,7 @@ class OpportunitiesPage(Page):
                                            int(r["flip_resell"]) if r.get("flip_resell")
                                            else None, note="budget picker")
         self.shared.mark_dirty("portfolio")
-        self.pick_done.setText(f"{len(rows)} added to the buy list (Portfolio, Buy list).")
+        self.pick_done.setText(f"{len(rows)} added to the buy list (Buy, Buy list).")
 
     def _style(self, row):
         c = colors()
@@ -332,9 +332,9 @@ class OpportunitiesPage(Page):
     def _trade(self, row, kind) -> None:
         if trade(self, row, kind):
             self.shared.mark_dirty("portfolio")
-            self.count.setText({"shopping": "Added to the buy list (Portfolio, Buy list).",
-                                "paper": "Paper trade opened (Portfolio, Paper trades).",
-                                "buy": "Purchase recorded (Portfolio)."}[kind])
+            self.count.setText({"shopping": "Added to the buy list (Buy, Buy list).",
+                                "paper": "Paper trade opened (Results, Profit, Paper trades).",
+                                "buy": "Purchase recorded (Buy, Buy list, Purchases)."}[kind])
 
     def _near_changed(self) -> None:
         self.prefs["flips_near"] = self.near.isChecked()

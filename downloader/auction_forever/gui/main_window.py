@@ -9,7 +9,7 @@ import time
 from PySide6.QtCore import QByteArray, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QComboBox, QProgressBar, QCompleter, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
+                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QTabBar,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import __version__, fmt, markets
@@ -32,21 +32,58 @@ from .page_settings import SHORTCUTS, SettingsPage
 from .page_tools import ToolsPage
 from .syncbuttons import SyncButton
 
-# The sidebar: sections of pages, what you do most first. Ctrl+1 ... Ctrl+9
-# and Ctrl+0 open the first ten pages.
-SECTIONS = (
-    ("Sell", (("home", "⌂   Today"), ("myauctions", "♦   My auctions"),
-              ("portfolio", "$   Portfolio"), ("gold", "◎   Gold"))),
-    ("Buy and market", (("opportunities", "★   Opportunities"), ("watchlist", "◉   Watchlist"),
-                        ("crafting", "⚗   Crafting"), ("market", "▦   Market"))),
-    ("Data", (("auctions", "☰   Auction browser"), ("ingame", "⌖   In-game scans"),
-              ("downloads", "⇩   Download status"))),
-    ("Check the app", (("checks", "✓   Checks of the method"),)),
-    ("App", (("tools", "⚒   Maintenance"), ("settings", "⚙   Settings"), ("log", "≡   Log"),
-             ("methodology", "∑   Formulas & methodology"))),
+# The sidebar (2.0): five destinations for the daily work, then three for
+# looking after the app. Each destination has sub pages, shown as tabs above
+# the page: (sub key, label, page key, inner tabs of that page shown there).
+# A page split between destinations (Portfolio, Opportunities) shows only its
+# own inner tabs in each. Ctrl+1 ... Ctrl+8 open the destinations.
+DESTINATIONS = (
+    ("today", "\u2302   Today", (("today", "Today", "home", ()),)),
+    ("sell", "$   Sell", (
+        ("auctions", "My auctions", "myauctions", ()),
+        ("bags", "In your bags", "portfolio", ("Holdings",)))),
+    ("buy", "+   Buy", (
+        ("flips", "Flips", "opportunities", ("Flips", "Vendor", "Between auction houses")),
+        ("list", "Buy list", "portfolio", ("Buy list", "Purchases")),
+        ("crafting", "Crafting", "crafting", ()),
+        ("watchlist", "Watchlist", "watchlist", ()))),
+    ("results", "\u25ce   Results", (
+        ("profit", "Profit", "portfolio", ("Profit by item", "Profit by day", "Paper trades")),
+        ("gold", "Gold", "gold", ()),
+        ("myflips", "My flips", "opportunities", ("My flips",)),
+        ("accuracy", "App accuracy", "checks", ()))),
+    ("explore", "\u25a6   Explore", (
+        ("market", "Market", "market", ()),
+        ("browser", "Auction browser", "auctions", ()))),
 )
-SIDEBAR = tuple(page for _section, pages in SECTIONS for page in pages)
-SIDEBAR_TEXT = dict(SIDEBAR)
+FOOTER = (
+    ("data", "\u2261   Data & health", (
+        ("downloads", "Downloads", "downloads", ()),
+        ("ingame", "In-game scans", "ingame", ()),
+        ("log", "Log", "log", ()),
+        ("database", "Database", "tools", ()))),
+    ("settings", "\u2699   Settings", (("settings", "Settings", "settings", ()),)),
+    ("help", "?   Help", (("methodology", "Formulas & methodology", "methodology", ()),)),
+)
+ALL_DESTINATIONS = DESTINATIONS + FOOTER
+DEST_TEXT = {d: text for d, text, _subs in ALL_DESTINATIONS}
+# Every sub page: "dest/sub" -> (dest, sub, label, page key, inner tabs)
+SUBS = {f"{d}/{k}": (d, k, label, page, tabs)
+        for d, _t, subs in ALL_DESTINATIONS for k, label, page, tabs in subs}
+# Every page of the sidebar once: (page key, label of its first sub page)
+SIDEBAR = tuple({page: label for _d, _k, label, page, _t in reversed(list(SUBS.values()))}
+                .items())[::-1]
+PAGE_KEYS = tuple(dict.fromkeys(v[3] for v in SUBS.values()))
+
+
+def resolve(key: str) -> str | None:
+    """"dest/sub", a destination or a page key -> the sub page id, or None."""
+    if key in SUBS:
+        return key
+    for d, _t, subs in ALL_DESTINATIONS:
+        if key == d:
+            return f"{d}/{subs[0][0]}"
+    return next((sid for sid, v in SUBS.items() if v[3] == key), None)
 
 
 class MainWindow(QMainWindow):
@@ -74,6 +111,17 @@ class MainWindow(QMainWindow):
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(0)
         right.addWidget(self._context_bar())
+        self._badges: dict[str, int] = {}
+        self._subnav_dest = None
+        self.current_sub = None
+        self.last_sub: dict[str, str] = {}
+        self.subnav_holder = QFrame(objectName="SubNavBar")
+        sub_layout = QHBoxLayout(self.subnav_holder)
+        sub_layout.setContentsMargins(16, 4, 16, 0)
+        self.subnav = self._subnav()
+        sub_layout.addWidget(self.subnav)
+        sub_layout.addStretch(1)
+        right.addWidget(self.subnav_holder)
         self.stack = QStackedWidget()
         right.addWidget(self.stack, 1)
         root.addLayout(right, 1)
@@ -100,8 +148,8 @@ class MainWindow(QMainWindow):
         geometry = shared.prefs["window"]
         if geometry:
             self.restoreGeometry(QByteArray.fromBase64(geometry.encode()))
-        start = shared.prefs["page"]
-        self.go(start if start in self.pages and start != "item" else "home")
+        start = resolve(shared.prefs["page"] or "") if shared.prefs["page"] != "item" else None
+        self.go(start or "today")
         self.tick = QTimer(self, interval=30_000)
         self.tick.timeout.connect(self.refresh_status)
         self.tick.start()
@@ -111,6 +159,8 @@ class MainWindow(QMainWindow):
         self.light_timer.start()
         shared.tasks_changed.connect(self.update_light)
         self.update_light()
+        # First start (no Battle.net API keys yet): First-time setup.
+        QTimer.singleShot(0, self.pages["settings"].first_run_check)
 
     # -- building -----------------------------------------------------------
     def _sidebar(self) -> QWidget:
@@ -120,18 +170,15 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 8)
         layout.addWidget(QLabel("Auction Forever", objectName="AppTitle"))
         self.nav = QListWidget()
-        number = 0
-        for section, pages in SECTIONS:
-            head = QListWidgetItem(section.upper())
-            head.setFlags(Qt.NoItemFlags)  # a title: not clickable (styled in theme.py)
-            self.nav.addItem(head)
-            for key, text in pages:
-                number += 1
-                item = QListWidgetItem(text)
-                item.setData(Qt.UserRole, key)
-                if number <= 10:
-                    item.setToolTip(f"Ctrl+{number % 10}")
-                self.nav.addItem(item)
+        for n, (dest, text, _subs) in enumerate(ALL_DESTINATIONS):
+            if n == len(DESTINATIONS):   # the app's own pages under a quiet title
+                head = QListWidgetItem("APP")
+                head.setFlags(Qt.NoItemFlags)  # a title: not clickable (styled in theme.py)
+                self.nav.addItem(head)
+            item = QListWidgetItem(text)
+            item.setData(Qt.UserRole, dest)
+            item.setToolTip(f"Ctrl+{n + 1}")
+            self.nav.addItem(item)
         # Clicks only: following the current row would also react when the list
         # gets the focus with no current row (on the item sheet) and Qt makes
         # its first row (Home) current by itself.
@@ -147,11 +194,11 @@ class MainWindow(QMainWindow):
         # Always visible at the bottom: get new data and see when it last came in.
         self.sync_download = SyncButton("Download API", [
             ("Download now", self._download_clicked),
-            ("Open Download status", lambda: self.go("downloads"))])
+            ("Open Downloads (Data & health)", lambda: self.go("downloads"))])
         self.sync_download.clicked.connect(self._download_clicked)
         self.sync_addon = SyncButton("Import in-game", [
             ("Check the addon files now", self._addon_clicked),
-            ("Open In-game scans", lambda: self.go("ingame")),
+            ("Open In-game scans (Data & health)", lambda: self.go("ingame")),
             ("Open the addon files folder", lambda: self.shared.action("ingame_folder")),
             ("Choose the folders in Settings", lambda: self.go("settings"))])
         self.sync_addon.clicked.connect(self._addon_clicked)
@@ -164,11 +211,64 @@ class MainWindow(QMainWindow):
         return side
 
     def nav_row(self, key: str) -> int:
-        """The sidebar row of a page (-1: not in the sidebar, the item sheet)."""
+        """The sidebar row of a destination, sub page or page (-1: not in the
+        sidebar, the item sheet)."""
+        sid = resolve(key)
+        dest = SUBS[sid][0] if sid else None
         for i in range(self.nav.count()):
-            if self.nav.item(i).data(Qt.UserRole) == key:
+            if dest is not None and self.nav.item(i).data(Qt.UserRole) == dest:
                 return i
         return -1
+
+    def _subnav(self) -> QTabBar:
+        """The sub pages of the destination shown, as tabs above the page."""
+        bar = QTabBar(objectName="SubNav")
+        bar.setExpanding(False)
+        bar.setDrawBase(False)
+        bar.setDocumentMode(True)
+        bar.setFocusPolicy(Qt.NoFocus)
+        bar.tabBarClicked.connect(self._subnav_clicked)
+        return bar
+
+    def _fill_subnav(self, sid: str) -> None:
+        dest = SUBS[sid][0]
+        subs = next(s for d, _t, s in ALL_DESTINATIONS if d == dest)
+        bar = self.subnav
+        bar.blockSignals(True)
+        if self._subnav_dest != dest:
+            while bar.count():
+                bar.removeTab(0)
+            for key, label, _page, _tabs in subs:
+                i = bar.addTab(self._sub_text(f"{dest}/{key}", label))
+                bar.setTabData(i, f"{dest}/{key}")
+            self._subnav_dest = dest
+        bar.setCurrentIndex(next(i for i in range(bar.count()) if bar.tabData(i) == sid))
+        bar.blockSignals(False)
+        self.subnav_holder.setVisible(len(subs) > 1)
+
+    def _sub_text(self, sid: str, label: str) -> str:
+        count = self._badges.get(sid, 0)
+        return f"{label}  ({count})" if count else label
+
+    def _subnav_clicked(self, index: int) -> None:
+        sid = self.subnav.tabData(index)
+        if sid and sid != self.current_sub:
+            self.go(sid)
+
+    @staticmethod
+    def _show_inner_tabs(page, label: str, tabs: tuple) -> None:
+        """A page split between destinations shows only the inner tabs of the
+        sub page, under the sub page's name."""
+        page.title_label.setText(label)
+        inner = getattr(page, "tabs", None)
+        if inner is None or not hasattr(inner, "setTabVisible"):
+            return
+        wanted = [i for i in range(inner.count()) if not tabs or inner.tabText(i) in tabs]
+        for i in range(inner.count()):
+            inner.setTabVisible(i, i in wanted)
+        if wanted and inner.currentIndex() not in wanted:
+            inner.setCurrentIndex(wanted[0])
+        inner.tabBar().setVisible(len(wanted) > 1)
 
     def _context_bar(self) -> QWidget:
         bar = QFrame(objectName="ContextBar")
@@ -233,8 +333,8 @@ class MainWindow(QMainWindow):
         key("Ctrl+L", lambda: self.shared.action("toggle_theme"))
         key("F1", self.show_shortcuts)
         key("Ctrl+Q", lambda: self.shared.action("quit"))
-        for i, (page, _t) in enumerate(SIDEBAR[:10], 1):
-            key(f"Ctrl+{i % 10}", lambda p=page: self.go(p))  # the 10th is Ctrl+0
+        for i, (dest, _t, _s) in enumerate(ALL_DESTINATIONS, 1):
+            key(f"Ctrl+{i}", lambda d=dest: self.go(self.last_sub.get(d, d)))
 
     # -- context ------------------------------------------------------------
     def _fill_context(self) -> None:
@@ -292,30 +392,48 @@ class MainWindow(QMainWindow):
             self._search_picked(next(iter(self._search_hits)))
 
     # -- pages --------------------------------------------------------------
-    def _nav_clicked(self, key: str | None) -> None:
-        if key is None:
+    def _nav_clicked(self, dest: str | None) -> None:
+        if dest is None:
             return  # a section title
-        if self.stack.currentWidget() is not self.pages.get(key):
-            self.go(key)
+        if self.current_sub is None or SUBS[self.current_sub][0] != dest \
+                or self.current_page().key == "item":
+            self.go(self.last_sub.get(dest, dest))
 
-    def go(self, key: str) -> None:
-        page = self.pages[key]
+    def go(self, key: str, remember: bool = True) -> None:
+        """Show a page: "item", a sub page "dest/sub", a destination or a page
+        key (its first sub page)."""
+        if key == "item":
+            sid = None
+            page = self.pages["item"]
+        else:
+            sid = resolve(key)
+            if sid is None:
+                raise KeyError(key)
+            page = self.pages[SUBS[sid][3]]
         current = self.stack.currentWidget()
-        if current is not None and current is not page:
-            self.history.append(current.key)
+        here = "item" if current is self.pages.get("item") else self.current_sub
+        if remember and here is not None and here != (sid or "item"):
+            self.history.append(here)
             self.history = self.history[-30:]
+        if sid is not None:
+            dest, _sub, label, _page, tabs = SUBS[sid]
+            self.current_sub = sid
+            self.last_sub[dest] = sid
+            self._show_inner_tabs(page, label, tabs)
+            self._fill_subnav(sid)
+            self.shared.prefs.values["page"] = sid  # saved with the next preference
+        else:
+            self.subnav_holder.hide()
         self._show_page(page)
-        if key != "item":
-            self.shared.prefs.values["page"] = key  # saved with the next preference
         self.nav.blockSignals(True)
-        row = self.nav_row(key)
+        row = self.nav_row(sid) if sid else -1
         self.nav.setCurrentRow(row)
         if row < 0:
             self.nav.clearSelection()
         self.nav.blockSignals(False)
-        if key in self.dirty:
+        if page.key in self.dirty:
             self.refresh_current()
-        if key == "ingame":
+        if page.key == "ingame":
             self.mark_ingame_seen()
 
     def mark_ingame_seen(self) -> None:
@@ -335,16 +453,8 @@ class MainWindow(QMainWindow):
         page.update()
 
     def back(self) -> None:
-        while self.history:
-            key = self.history.pop()
-            if key in self.pages:
-                self._show_page(self.pages[key])
-                self.nav.blockSignals(True)
-                self.nav.setCurrentRow(self.nav_row(key))
-                self.nav.blockSignals(False)
-                if key in self.dirty:
-                    self.refresh_current()
-                return
+        if self.history:
+            self.go(self.history.pop(), remember=False)
 
     def show_item(self, item_id: int, suffix: str | None = None, tab: str | None = None) -> None:
         page = self.pages["item"]
@@ -597,18 +707,35 @@ class MainWindow(QMainWindow):
             self.update_sync()
 
     def _update_badges(self) -> None:
-        alerts = len(self.shared.alerts)
-        item = self.nav.item(self.nav_row("watchlist"))
-        item.setText(SIDEBAR_TEXT["watchlist"] + (f"  ({alerts})" if alerts else ""))
-        new = getattr(self, "_ingame_new", 0)
-        item = self.nav.item(self.nav_row("ingame"))
-        item.setText(SIDEBAR_TEXT["ingame"] + (f"  ({new} new)" if new else ""))
-        flips = getattr(self, "_flips", 0)
-        item = self.nav.item(self.nav_row("opportunities"))
-        item.setText(SIDEBAR_TEXT["opportunities"] + (f"  ({flips})" if flips else ""))
-        attention = getattr(self, "my_attention", 0)
-        item = self.nav.item(self.nav_row("myauctions"))
-        item.setText(SIDEBAR_TEXT["myauctions"] + (f"  ({attention})" if attention else ""))
+        """Counts beside the destinations and their sub pages: auctions that
+        need attention, flips that pass, price alerts, new in-game scans."""
+        self._badges = {
+            "sell/auctions": getattr(self, "my_attention", 0),
+            "buy/flips": getattr(self, "_flips", 0),
+            "buy/watchlist": len(self.shared.alerts),
+            "data/ingame": getattr(self, "_ingame_new", 0),
+        }
+        for i in range(self.nav.count()):
+            item = self.nav.item(i)
+            dest = item.data(Qt.UserRole)
+            if dest is None:
+                continue
+            counts = [(sid, n) for sid, n in self._badges.items() if n and sid.startswith(dest + "/")]
+            text = DEST_TEXT[dest]
+            if dest == "data" and counts:
+                text += f"  ({counts[0][1]} new)"
+            elif counts:
+                text += f"  ({sum(n for _s, n in counts)})"
+            item.setText(text)
+        for i in range(self.subnav.count()):
+            sid = self.subnav.tabData(i)
+            if sid in SUBS:
+                label = SUBS[sid][2]
+                count = self._badges.get(sid, 0)
+                if sid == "data/ingame" and count:
+                    self.subnav.setTabText(i, f"{label}  ({count} new)")
+                else:
+                    self.subnav.setTabText(i, self._sub_text(sid, label))
         self.side_foot.setText(f"Showing: {self.shared.context_text()}")
 
     # -- window -------------------------------------------------------------

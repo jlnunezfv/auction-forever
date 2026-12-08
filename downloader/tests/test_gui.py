@@ -96,7 +96,8 @@ def test_sidebar_from_the_item_sheet_goes_where_clicked(window):
     settle(window)
     assert window.nav.focusPolicy() == Qt.NoFocus
     window.nav.itemClicked.emit(window.nav.item(window.nav_row("auctions")))
-    assert window.current_page().key == "auctions"
+    assert window.current_sub.startswith("explore/")   # the Explore destination
+    assert window.current_page().key in ("market", "auctions")
     settle(window)
 
 
@@ -258,12 +259,11 @@ def test_ingame_page(app, tmp_path):
     w = MainWindow(shared)
     try:
         nav = [w.nav.item(i).text() for i in range(w.nav.count())]
-        assert any("In-game scans  (1 new)" in t for t in nav)
+        assert any("Data & health  (1 new)" in t for t in nav)
         w.go("ingame")
         settle(w)
         page = w.pages["ingame"]
-        assert not any("new)" in w.nav.item(i).text() for i in range(w.nav.count())
-                       if "In-game" in w.nav.item(i).text())
+        assert not any("new)" in w.nav.item(i).text() for i in range(w.nav.count()))
         assert [s["status"] for s in page.scans.rows()] == ["complete", "aborted"]
         rows = page.auctions.rows()
         assert [r["mark"] for r in rows][:2] == ["✓", "✓"] and len(rows) == 5
@@ -518,17 +518,41 @@ def test_sidebar_sections_and_my_auctions(window):
 
     from PySide6.QtCore import Qt
 
-    from auction_forever.gui.main_window import SECTIONS
+    from auction_forever.gui.main_window import ALL_DESTINATIONS, DESTINATIONS
 
     titles = [window.nav.item(i).text() for i in range(window.nav.count())
               if window.nav.item(i).data(Qt.UserRole) is None]
-    assert titles == [s.upper() for s, _p in SECTIONS]
+    assert titles == ["APP"]
+    dests = [window.nav.item(i).data(Qt.UserRole) for i in range(window.nav.count())
+             if window.nav.item(i).data(Qt.UserRole) is not None]
+    assert dests == [d for d, _t, _s in ALL_DESTINATIONS]
+    assert [d for d, _t, _s in DESTINATIONS] == ["today", "sell", "buy", "results", "explore"]
     head = next(i for i in range(window.nav.count()) if window.nav.item(i).data(Qt.UserRole)
                 is None)
     window.go("market")
     window.nav.itemClicked.emit(window.nav.item(head))   # a title does nothing
     assert window.current_page().key == "market"
     assert window.nav_row("myauctions") < window.nav_row("market")   # selling first
+    # a destination opens its last sub page; the sub tabs switch inside it
+    window.nav.itemClicked.emit(window.nav.item(window.nav_row("buy")))
+    assert window.current_sub == "buy/flips" and window.subnav.count() == 4
+    window._subnav_clicked(3)
+    assert window.current_sub == "buy/watchlist" and window.current_page().key == "watchlist"
+    window.go("explore")
+    window.nav.itemClicked.emit(window.nav.item(window.nav_row("buy")))
+    assert window.current_sub == "buy/watchlist"
+    # Portfolio is split: Sell shows Holdings only, Results its profit tabs
+    window.go("sell/bags")
+    portfolio = window.pages["portfolio"]
+    shown = [portfolio.tabs.tabText(i) for i in range(portfolio.tabs.count())
+             if portfolio.tabs.isTabVisible(i)]
+    assert shown == ["Holdings"] and portfolio.title_label.text() == "In your bags"
+    window.go("results/profit")
+    shown = [portfolio.tabs.tabText(i) for i in range(portfolio.tabs.count())
+             if portfolio.tabs.isTabVisible(i)]
+    assert shown == ["Profit by item", "Profit by day", "Paper trades"]
+    window.back()
+    assert window.current_sub == "sell/bags"
     window.go("myauctions")
     page = window.pages["myauctions"]
     end = time.time() + 5
@@ -1043,3 +1067,85 @@ def test_redesign_phase1_simple_view_and_decisions(window):
     assert "flip_z" not in window.shared.prefs.hidden("flips")
     page = window.pages["opportunities"]
     assert page.more_label is not None and not page.more_label.isVisible()
+
+
+def test_settings_simple_view_writes_the_advanced_settings(window):
+    from auction_forever import riskpreset
+    window.go("settings")
+    page = window.pages["settings"]
+    page.set_view(0)
+    assert page.views.currentIndex() == 0 and page.prefs["settings_view"] == "simple"
+    simple = page.simple
+    # Normal = the recommended values
+    assert simple.risk.currentData() == riskpreset.NORMAL
+    simple.target.setValue(90)
+    simple.sell_within.setCurrentIndex(simple.sell_within.findData(24))
+    simple.craft_floor.setChecked(False)
+    simple.risk.setCurrentIndex(simple.risk.findData(riskpreset.CAREFUL))
+    simple.risk.activated.emit(simple.risk.currentIndex())
+    values = page.analysis_values()
+    assert values["sell_target"] == 0.9 and values["timing_horizon"] == 24
+    assert values["craft_floor"] is False
+    for key, value in riskpreset.values(riskpreset.CAREFUL).items():
+        assert abs(values[key] - value) < 1e-6
+    # changing one preset setting by hand in Advanced makes it Custom
+    flip = next(t for t in page.analysis_tabs if t.group == "flip")
+    flip.editors["flip_z"].setValue(4.0)
+    assert simple.risk.currentData() == riskpreset.CUSTOM
+    # the tab titles carry a dot when one of their settings changed
+    i = [page.tabs.tabText(n) for n in range(page.tabs.count())].index("Flipping ●")
+    assert i > 0
+    flip.reset_all.click()
+    assert "Flipping" in [page.tabs.tabText(n) for n in range(page.tabs.count())]
+    assert not flip.dots["flip_z"].isVisible() and flip.changed_keys() == []
+    # budget is a window preference, kept at once
+    simple.budget.set_value(123456, emit=True)
+    assert page.prefs["flip_budget"] == 123456
+    page.save()
+    assert window.saved[-1].analysis["sell_target"] == 0.9
+
+
+def test_settings_advanced_search(window):
+    window.go("settings")
+    page = window.pages["settings"]
+    page.show_advanced("kelly")
+    assert page.views.currentIndex() == 1
+    visible = [page.tabs.tabText(i) for i in range(page.tabs.count())
+               if page.tabs.isTabVisible(i)]
+    assert visible == ["Flipping"]
+    flip = next(t for t in page.analysis_tabs if t.group == "flip")
+    assert flip.filter("kelly") == 4
+    assert "match" in page.search_result.text()
+    assert page.filter("download every") >= 1
+    assert page.tabs.isTabVisible(0)
+    assert page.filter("zzzz no such setting") == 0
+    assert page.search_result.text() == "Nothing matches"
+    page.search.clear()
+    assert all(page.tabs.isTabVisible(i) for i in range(page.tabs.count()))
+
+
+def test_first_time_setup(window, tmp_path):
+    from auction_forever.config import Config
+    page = window.pages["settings"]
+    assert not page.needs_setup()          # the fixture has API keys
+    cfg = Config()
+    page.shared.actions["config"] = lambda: cfg
+    assert page.needs_setup()
+    wizard = page.open_setup()
+    folder, addons, api, scan = wizard.steps
+    assert not folder.isComplete()
+    addons_dir = tmp_path / "World of Warcraft" / "_forever_" / "Interface" / "AddOns"
+    addons_dir.mkdir(parents=True)
+    folder.path.setText(str(addons_dir))
+    assert folder.isComplete()
+    assert folder.validatePage()
+    assert page.fields["wow_addons_path"].text() == str(addons_dir)
+    assert not api.isComplete()
+    api.client_id.setText("abc")
+    api.secret.setText("def")
+    assert api.isComplete() and api.validatePage(), api.status.text()
+    assert window.saved[-1].client_id == "abc"
+    assert window.saved[-1].wow_addons_path == str(addons_dir)
+    assert "house" in scan.found_text() or "No scan" in scan.found_text()
+    wizard.reject()
+    assert page.prefs["setup_done"] and not page.needs_setup()

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QGroupBox, QHBoxLayout,
                                QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
 from .. import fmt, tuning
-from .settings_analysis import _editor, _get, _set
+from .settings_analysis import DOT, _editor, _get, _set, changed_from_default, matches
 from .theme import colors
 from .widgets import label
 
@@ -88,7 +88,8 @@ class FactorRow(QObject):
         holder.setLayout(value)
         name_box = QWidget()
         name_box.setLayout(head)
-        for col, w in enumerate((name_box, holder, self.range, self.recommended, self.reset)):
+        self.cells = (name_box, holder, self.range, self.recommended, self.reset)
+        for col, w in enumerate(self.cells):
             if col != 1:
                 w.setFixedWidth(COLUMN_WIDTHS[col])
             grid.addWidget(w, row, col)
@@ -137,10 +138,11 @@ class FactorRow(QObject):
         self._mark()
 
     def is_changed(self) -> bool:
-        v, d = self.value(), self.p.default
-        if self.p.kind == "bool":
-            return bool(v) != bool(d)
-        return abs(float(v) - float(d)) > 1e-9 * max(1.0, abs(float(d)))
+        return changed_from_default(self.p, self.value())
+
+    def set_shown(self, on: bool) -> None:
+        for w in self.cells:
+            w.setVisible(on)
 
     def to_recommended(self) -> None:
         self.set_value(self.p.default)
@@ -148,6 +150,7 @@ class FactorRow(QObject):
     def _mark(self) -> None:
         changed = self.is_changed()
         self.reset.setEnabled(changed)
+        self.name.setText(f"{DOT} {self.p.label}" if changed else self.p.label)
         self.name.setStyleSheet(f"color: {colors()['orange']}; font-weight: 600;"
                                 if changed else "")
         self.name.setToolTip("Changed from the recommended value" if changed else "")
@@ -156,7 +159,9 @@ class FactorRow(QObject):
 
 class PricingTab(QWidget):
     """The Price algorithm tab (tuning group "sell"). Same interface as
-    AnalysisTab: group, editors, set_values(), values(), defaults()."""
+    AnalysisTab: group, editors, set_values(), values(), defaults(),
+    changed_keys(), filter(), changed."""
+    changed = Signal()
 
     def __init__(self, group: str, text: str, page=None, parent=None):
         super().__init__(parent)
@@ -174,7 +179,7 @@ class PricingTab(QWidget):
             " are the ones the method was designed and tested with; change one at a time and"
             " use \"Try it on an item\" to see its effect before you save.", muted=True,
             wrap=True), 1)
-        self.reset_all = QPushButton("Reset all to recommended")
+        self.reset_all = QPushButton("Reset to recommended")
         self.reset_all.setToolTip("Put every factor of this tab back to its recommended value"
                                   " (save to keep it)")
         self.reset_all.clicked.connect(self.defaults)
@@ -188,8 +193,10 @@ class PricingTab(QWidget):
         lay.addWidget(self._preview_box())
         sections = [s for s in tuning.SECTIONS if any(p.section == s for p in self.params)]
         sections += sorted({p.section for p in self.params} - set(sections))
+        self.boxes: list[tuple[QGroupBox, list[str]]] = []
         for n, section in enumerate(sections, 1):
             box = QGroupBox(f"{n}. {section or 'Other'}")
+            self.boxes.append((box, [p.key for p in self.params if p.section == section]))
             grid = QGridLayout(box)
             grid.setHorizontalSpacing(14)
             grid.setColumnStretch(1, 1)
@@ -326,12 +333,31 @@ class PricingTab(QWidget):
         return f"{h['prob']:.0%}" if h and h.get("prob") is not None else ""
 
     # -- values --------------------------------------------------------------
+    def changed_keys(self) -> list[str]:
+        return [key for key, r in self.rows.items() if r.is_changed()]
+
+    def filter(self, query: str) -> int:
+        """Show only the factors whose name or description has every word of
+        the search; returns how many are shown."""
+        shown = 0
+        for box, keys in self.boxes:
+            here = 0
+            for key in keys:
+                p = self.rows[key].p
+                ok = not query or matches(query, p.label, p.help, p.key, p.section)
+                self.rows[key].set_shown(ok)
+                here += ok
+            box.setVisible(here > 0)
+            shown += here
+        return shown
+
     def _count(self) -> None:
+        self.changed.emit()
         n = sum(1 for r in self.rows.values() if r.is_changed())
         self.reset_all.setEnabled(n > 0)
         if n:
             self.summary.setText(f"{n} of {len(self.rows)} factors differ from the recommended"
-                                 " values (marked in orange). Save to use them.")
+                                 f" values (marked {DOT} in orange). Save to use them.")
         else:
             self.summary.setText(f"All {len(self.rows)} factors are at their recommended"
                                  " values.")

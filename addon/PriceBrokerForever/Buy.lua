@@ -584,7 +584,7 @@ end
 
 function Buy.BudgetText(b)
     if not b then
-        return "|cff9d9d9dNo budget: type one in the app (Opportunities, budget picker).|r"
+        return "|cff9d9d9dNo budget: type one in the app (Buy, Flips, budget picker).|r"
     end
     local color = b.left > 0 and "|cff4dff4d" or "|cffff6060"
     local text = string.format("Budget left today: %s%s|r of %s", color, ns.MoneyString(b.left), ns.MoneyString(b.budget))
