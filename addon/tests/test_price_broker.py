@@ -108,7 +108,11 @@ class DataTest(BrokerTestCase):
             self.assertTrue((ADDON / name).is_file(), name)
 
     def test_loaded_message_and_defaults(self):
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("")')
         printed = "\n".join(self.mock.printed.values())
+        # 2.0.0: one load line, the same shape as the other addons'
+        self.assertEqual(self.mock.printed[1], "|cff4fc3f7Price Broker Forever|r vtest loaded - prices 2.0 h old"
+                         " (PvE Horde) - sell queue empty - buy list 0 - Smart, 8 h, duration Auto - /pbf for details.")
         self.assertIn("vtest loaded", printed)
         self.assertIn("exported 2025-12-31 22:00 (2.0 h ago), region eu", printed)
         self.assertIn("Items with a price: 5 (PvE Horde 3, PvE Neutral 1, PvP Horde 1)", printed)
@@ -414,17 +418,25 @@ class FlowTest(BrokerTestCase):
         kinds = []
         for i in range(1, len(rows) + 1):
             r = rows[i]
-            kinds.append(("H", r.group.name) if r.header else (r.item.name, r.item.count))
-        self.assertEqual(kinds, [("H", "Trade Goods"), ("Linen Cloth", 27), ("Wool Cloth", 4),
+            kinds.append(("H", r.text or r.group.name) if r.header else (r.item.name, r.item.count))
+        # 2.0.0: no sell queue from the app: the items with the most gold expected first
+        # (27 x 1000c, 4 x 3000c), then every bag item by class, open
+        self.assertEqual(kinds, [("H", "Best to sell now"), ("Linen Cloth", 27), ("Wool Cloth", 4),
+                                 ("H", "Other bag items"),
+                                 ("H", "Trade Goods"), ("Linen Cloth", 27), ("Wool Cloth", 4),
                                  ("H", "Weapon"), ("Old Sword", 1)])
 
     def test_hide_items_without_app_price_and_collapse(self):
         self.ui.tab.Click(self.ui.tab)
         self.ns.SetSetting("hideNoData", True)
-        self.assertEqual(len(self.ui.bagList.data), 3)
-        header = self.ui.bagList.rows[1]
+        self.assertEqual(len(self.ui.bagList.data), 7)   # best 2 + "Other bag items" + 3
+        header = self.ui.bagList.rows[5]
         header.Click(header)
-        self.assertEqual(len(self.ui.bagList.data), 1)
+        self.assertEqual(len(self.ui.bagList.data), 5)
+        others = self.ui.bagList.rows[4]
+        self.assertEqual(others.entry.text, "Other bag items")
+        others.Click(others)                             # fold the rest of the bags
+        self.assertEqual(len(self.ui.bagList.data), 4)
 
     def select(self, name):
         rows = self.ui.bagList.data
@@ -612,10 +624,11 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.lua.execute(f'Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", {item_id})')
 
     def test_load_report_and_toc(self):
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("")')
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "1.19.0")
+        self.assertEqual(meta["Version"], "2.0.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
@@ -932,6 +945,7 @@ class CraftBuyersTest(BrokerTestCase):
         items = [e.itemID for e in self.ns.Buy.List("pve_horde").values()]
         self.assertEqual(sorted(items), [2320, 2589])
         self.assertEqual(self.ns.Buy.ForOthers("pve_horde"), 1)
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("")')
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 2 here (3 in every market)", printed)
         self.assertIn("Craft materials: 1 entry is for your other characters", printed)

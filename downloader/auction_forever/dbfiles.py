@@ -60,7 +60,8 @@ ADDON_TABLES = (
     "my_inventory", "my_buys", "my_shopping", "watchlist", "recipes", "recipe_reagents",
     "recipe_known", "vendor_prices", "game_items", "disenchant_rules",
     "tsm_not_disenchantable", "craft_queue", "my_gold", "my_buy_tries", "rec_journal",
-    "gold_ledger", "gold_characters", "craft_buyers", "recipe_trainer", "my_mail_skipped")
+    "gold_ledger", "gold_characters", "craft_buyers", "recipe_trainer", "my_mail_skipped",
+    "my_sell_queue")
 
 
 @dataclass(frozen=True)

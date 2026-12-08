@@ -494,6 +494,22 @@ class MarketData(DashboardData):
             r["for_sale"] = "no" if not low else ("yes" if low <= r["max_price"] else "above")
         return rows
 
+    def sell_queue(self, market: str | None = None) -> list[dict]:
+        """The sell queue in order (sellqueue.entries): market, item_id, suffix,
+        name, units, price, position, added_at, posted (units posted since)."""
+        from . import sellqueue
+        conn = self._connect()
+        if conn is None:
+            return []
+        try:
+            return sellqueue.entries(conn, self.region, market)
+        finally:
+            conn.close()
+
+    def in_sell_queue(self, market: str, item_id: int, suffix: str = "") -> bool:
+        return any(r["item_id"] == item_id and (r["suffix"] or "") == (suffix or "")
+                   for r in self.sell_queue(market))
+
     def buys(self, limit: int = 500) -> list[dict]:
         return self._query(
             "SELECT b.id, b.market, b.character, b.bought_at, b.item_id, b.suffix,"
@@ -712,6 +728,29 @@ class WatchlistStore:
     def remove_shopping(self, region: str, market: str, item_id: int, suffix: str = "") -> None:
         self._write("DELETE FROM my_shopping WHERE region = ? AND market = ? AND item_id = ?"
                     " AND suffix = ?", (region, market, item_id, suffix or ""))
+
+    # -- sell queue (sellqueue.py), sent to the sell tab of Price Broker Forever
+    def add_to_sell_queue(self, region: str, market: str, item_id: int, suffix: str = "",
+                          units: int | None = None, price: int | None = None) -> None:
+        """Put an item at the end of the sell queue (units None = all you hold,
+        price None = the price Price Broker suggests). An item already queued
+        keeps its place and gets the new units and price."""
+        from . import sellqueue
+        self._write(sellqueue.ADD_SQL,
+                    sellqueue.add_args(region, market, item_id, suffix, units, price))
+
+    def remove_from_sell_queue(self, region: str, market: str, item_id: int,
+                               suffix: str = "") -> None:
+        from . import sellqueue
+        self._write(sellqueue.REMOVE_SQL, (region, market, int(item_id), suffix or ""))
+
+    def clear_sell_queue(self, region: str, market: str | None = None) -> None:
+        """Empty the sell queue (of one market, or of every market)."""
+        from . import sellqueue
+        if market:
+            self._write(sellqueue.CLEAR_MARKET_SQL, (region, market))
+        else:
+            self._write(sellqueue.CLEAR_SQL, (region,))
 
     def add_buy(self, region: str, market: str, item_id: int, suffix: str, quantity: int,
                 unit_price: int, paper: bool = False, target_price: int | None = None,

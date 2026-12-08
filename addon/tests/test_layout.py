@@ -71,25 +71,75 @@ class SellTabLayoutTest(tpb.BrokerTestCase):
         self.assertEqual(lay.outside(self.ui.d.postBox), [])
         self.assertEqual(lay.outside(self.ui.settingsBar), [])
         self.assertEqual(lay.outside(self.ui.bagFrame), [])
-        # the card ends above the auctions box
-        card = lay.rects[str(self.ui.d.stats)]
         box = lay.rects[str(self.ui.d.auctions)]
-        self.assertLessEqual(card[3], box[1])
+        why = lay.rects[str(self.ui.d.why)]
+        self.assertLessEqual(why[3], box[1])
+        if self.ns.settings.showDetails:
+            # Details on: the card ends above the auctions box
+            card = lay.rects[str(self.ui.d.stats)]
+            self.assertLessEqual(card[3], box[1])
+        else:
+            self.assertFalse(self.ui.d.stats.shown)
+        if self.ui.settingsBox.shown:
+            self.assertEqual(lay.outside(self.ui.settingsBox), [])
+            settings = lay.rects[str(self.ui.settingsBox)]
+            self.assertLessEqual(settings[3], lay.rects[str(self.ui.bagFrame)][1])
+
+    def details(self, on=True):
+        self.ns.SetSetting("showDetails", on)
 
     def test_simple_item(self):
         self.open_item("Linen Cloth")
         lay = self.lay_out()
         self.check(lay, "simple")
+        self.assertGreaterEqual(self.ui.auctionList.visible, 10)
+        self.assertIn("SELL", self.ui.d.decision.text)
+        self.assertTrue(self.ui.d.reason.text.startswith("Why: "))
+        self.details()
+        lay = self.lay_out()
+        self.check(lay, "simple-details")
         self.assertGreaterEqual(self.ui.auctionList.visible, 6)
+
+    def test_settings_open(self):
+        """2.0.0: the gear opens the settings under the bar; nothing overlaps."""
+        self.open_item("Linen Cloth")
+        gear = self.ui.controls.gear
+        gear.Click(gear)
+        self.assertTrue(self.ui.settingsBox.shown)
+        self.assertEqual(gear.text, "Close")
+        lay = self.lay_out()
+        self.check(lay, "settings")
+        self.assertGreaterEqual(self.ui.auctionList.visible, 6)
+        gear.Click(gear)
+        self.assertFalse(self.ui.settingsBox.shown)
+
+    def test_scanner_strip_and_sell_queue(self):
+        """2.0.0: the scanner strip and the app's sell queue fit the tab."""
+        self.lua.execute("""AuctionForeverScanner_API = { Status = function() return {
+            busy = false, lastFullAt = Mock.now - 840, lastFullHouse = "Horde", cooldownLeft = 60,
+            house = "Horde", houseSource = "auto" } end }
+            PriceBrokerForever_AppData.sellQueue = {
+              { market = "pve_horde", itemID = 2592, suffix = "", added = 1, name = "Wool Cloth" },
+              { market = "pve_horde", itemID = 2589, suffix = "", units = 10, price = 990, added = 1,
+                name = "Linen Cloth" },
+              { market = "pve_horde", itemID = 4444, suffix = "", added = 1, name = "Not Here" } }""")
+        self.open_item("Linen Cloth")
+        self.assertIn("Full scan: 14 min ago (Horde)", self.ui.strip.text.text)
+        lay = self.lay_out()
+        self.check(lay, "queue")
 
     def test_card_with_wait_banner_notes_and_history(self):
         self.open_item("Linen Cloth")
         self.lua.globals().PriceBrokerForever_UI_selected = self.ui.selected
         self.lua.execute(HEAVY)
         self.ui.RefreshDetail(self.ui)
+        self.assertIn("WAIT", self.ui.d.decision.text)
+        self.check(self.lay_out(), "wait")
+        self.details()
         lay = self.lay_out()
-        self.check(lay, "wait")
-        self.assertGreaterEqual(self.ui.auctionList.visible, 3)
+        self.check(lay, "wait-details")
+        # 2.0.0: the decision and Why lines sit over the card (Details is optional)
+        self.assertGreaterEqual(self.ui.auctionList.visible, 2)
         self.assertEqual(self.ui.d.postButton.text, "Post (wait)")
 
     def test_card_with_craft_cost_lines(self):
@@ -102,10 +152,14 @@ class SellTabLayoutTest(tpb.BrokerTestCase):
         self.ui.RefreshDetail(self.ui)
         self.assertIn("Craft cost (today's mats)", self.ui.d.stats.text)
         self.assertIn("Floor (your craft cost)", self.ui.d.stats.text)
+        self.assertIn("Craft cost", self.ui.cardText)     # the Why line's tooltip has it
+        self.details()
         lay = self.lay_out()
         self.check(lay, "craft")
         # the heaviest card (banner, notes, history and craft rows) still leaves auctions to see
-        self.assertGreaterEqual(self.ui.auctionList.visible, 2)
+        self.assertGreaterEqual(self.ui.auctionList.visible, 1)
+        self.details(False)
+        self.assertGreaterEqual(self.lay_out() and self.ui.auctionList.visible, 10)
 
     def test_wait_without_price_says_type_a_price(self):
         """1.16.1: a Wait suggestion leaves no price; Post says so, then posts once typed."""
@@ -139,6 +193,7 @@ class BuyTabLayoutTest(tpb.BrokerTestCase):
         buy.tab.Click(buy.tab)
         lay = Layout(self.lua, buy.panel, *PANEL).run()
         self.assertEqual(lay.problems, [])
+        self.assertEqual(lay.overlaps(), [])
 
 
 if __name__ == "__main__":

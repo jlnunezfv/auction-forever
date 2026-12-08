@@ -126,6 +126,18 @@ sell tab starts from ("Sell within" and the objective above, no undercut) and **
 = the app's sell floor. TSM's Auctioning operation then does its own undercutting, for
 example Normal price first(OERealm, DBMarket), Minimum price OERegion.
 
+**Sell queue** (Price Broker Forever 2.0.0): the items you add with Add to sell queue
+reach the addon in order with the prices. The Price Broker tab lists the queue first (the
+rest of your bags folded under it), opens its first item and, after each Post, opens the next
+one by itself. An entry with a price posts at that price, otherwise at the price the addon
+suggests. An entry leaves the queue once Price Broker posted its units after it was added
+(all you held when no units were set); in the game it is marked done at the post, in the app
+at the next export after the addon's file is imported. With no queue the tab lists first the
+five items of your bags with the most gold expected (price x units held, the ones the app
+says to wait for left out). The item shows one decision line (SELL or WAIT, the price, the
+chance to sell within the "Sell within" time and the gold after the 5 % cut, 15 % in the
+neutral auction house) and one Why line; the full card is behind Details.
+
 **Interval** (12.2b): with n_eff = (sum w)^2 / sum w^2 windows, the chance has a
 standard error se = sqrt(t (1 - t) / n_eff). The low price is the price at t + z se (sells
 almost surely), the high price the one at t - z se (may still sell), z = 1.28.
@@ -294,6 +306,12 @@ within 24 h with the target chance, step 3). The addon keeps it with each
 purchase made in Broker Buy, for 14 days, and offers it when you post the item: the Flip
 price button fills it in, and the price mode Flip uses it for every flip (other items get
 the Smart price). The Smart, App and Undercut prices stay available for the same item.
+
+**Broker Buy budget** (Price Broker Forever 2.0.0): the gold typed in the budget picker
+below goes to the addon with the buy list. The Broker Buy header shows the budget left today
+(budget minus what Broker Buy bought since midnight, game time of your computer) and the
+profit expected from what is still to buy (units left x (resale x (1 - cut) - most to pay),
+entries with a resale price only). After Confirm the next item of the list opens by itself.
 
 **Budget picker** (Opportunities, under the Flips list): you type the gold to spend and
 the flip time (2, 8 or 24 hours, or any) and it picks the flips of the list above that make

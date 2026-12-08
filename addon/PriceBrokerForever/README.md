@@ -17,99 +17,61 @@ made.
 
 ```
 +---------------------------------------------------------------------------+
-|  Market [PvE Horde (auto)]  Sell within [2 h][8 h][24 h]  Duration [Auto][2 h][8 h][24 h]   Prices 24 min old |
-|   Price [Smart][App][Undercut][Flip]  Undercut % [0]  [x] Never below floor  [x] Never below cheapest |
+| [Settings] Smart, 8 h, duration Auto          PvE Horde (auto) · prices 24 min old |
+| Full scan: 14 min ago (Horde) · next in 1 min  [Scan now] [Send to the app (reloads the game UI)] |
 +--------------------------+------------------------------------------------+
-| Your bags  [x]Priced only [Rescan] | [icon] Linen Cloth                   |
+| Your bags  [x]Priced only [Rescan] | [icon] Linen Cloth          [Details] |
 |--------------------------|        In your bags: 27                       |
-| - Trade Goods    2 items | $ App prices        PvE Horde, 80 % to sell    |
-|   Linen Cloth  x27   10s | [Recommended 10s][Usual][Sold / h][Confidence] |
-|   Wool Cloth    x4   30s | Sells within 2 h 13 % | 8 h 27 % | 24 h 30 %   |
-| - Weapon         1 items | Floor (lowest worth posting) 8s | Max ... 15s  |
-|   Old Sword     no price | | Sell now (for the 8 h price)                 |
-|                          | Your auctions [=====green====|=orange=] 6 sold |
-|                          | Current auctions  50 on sale         [Refresh] |
-|                          | Unit price   Quantity  Time left  Seller       |
-|                          |  9s 50c          40    1 h        Bob          |
+| - Sell queue (from the app) 3 items | SELL 27 at 9s 40c · 80 % in 8 h · ~241g after the cut |
+|   1. Wool Cloth  x4  30s | Why: the cheapest auction is below the app price |
+|   2. Not In Bags  not in bags | Current auctions  50 on sale     [Refresh] |
+|   3. Linen Cloth x27 10s | Unit price   Quantity  Time left  Seller       |
+| + Other bag items 3 items|  9s 50c          40    1 h        Bob          |
 |                          |  (as many rows as fit; scroll for the rest)    |
 |                          |------------------------------------------------|
 |                          | Quantity [27][Max]  Unit price [0]g [9]s [49]c  [      ] |
 |                          | Use [Suggested][Last price][Flip price]  [ Post ] |
-|                          | Suggested: undercut the cheapest auction.      |
 |                          | Duration 8 h · total ... · deposit ...         |
 +--------------------------+------------------------------------------------+
 ```
 
-### Layout (since 1.14.0)
+### Redesign (since 2.0.0)
 
-The window is laid out so no text runs over another one, whatever the item:
-
-* the settings are two rows, "where and how long" (market, sell within,
-  duration, with the age of the app's prices on the right) and "how the
-  price is chosen" (price mode, undercut, safety limits); durations are
-  short ("8 h") so they fit their buttons; every control has a tooltip;
-* the "priced only" filter sits on the bag list it filters; bag rows have a
-  name column (cut with "..." when long; the item tooltip has it all), a
-  count column and the price column;
-* the chance to sell within 2, 8 and 24 hours is one row of three small
-  bars; long labels in the card are cut instead of running under values;
-* the current auctions list shows only the rows that fit between the card
-  and the post box (scroll for the rest), with column titles over their
-  columns; hovering a row says a click undercuts it;
-* the post box is fixed at the bottom: quantity and price, then the price
-  sources (Suggested, Last price, Flip price), then why this price and the
-  totals, one line each (hover them for the whole text); **Post** is the big
-  button on the right.
-
-### Layout check and Post button (since 1.16.0)
-
-In 1.14.0 several boxes were anchored at a top corner *and* at a side
-("TOPLEFT" + "RIGHT"). The game then takes their height from those two
-points and ignores the height they ask for, so the info card, the auctions
-title and the list ran over each other in game. Every box now uses matching
-corners, and `addon/tests/layout.py` lays the mock frames out with the
-game's anchor rules: `test_layout.py` fails on such anchors, on any two texts
-drawn over each other and on texts sticking out of their box. Run it with
-`PREVIEW_DIR=<folder>` to save a picture of each case (a drawing of the
-layout, not a game screenshot).
-
-The **Post** button follows the app's advice: green **Post now** when the
-app says sell now, orange **Post (wait)** when it says wait, plain **Post**
-without advice. The colour never blocks posting: Post works whenever there
-is a price and a quantity. When the suggestion itself is Wait (the floor is
-above the cheapest auction) the price is left empty on purpose, and since
-1.16.1 the button then says **Type a price** (its tooltip says why, also
-while it is off) instead of looking like a Post you cannot click.
-"Within N h" boxes say "no data" when the app has too few sales for that
-price.
-
-### Info cards (since 1.9.0)
-
-What the app knows about an item is drawn as a card, not as lines of text:
-a titled section with an icon, boxes for the main numbers (the "sell within"
-price you chose is highlighted in gold), label / value pairs in aligned
-columns, colours for good (green) and bad (orange / red) values, a coloured
-band with the app's advice on when to sell (green sell now, gold wait,
-orange sell at the 2 h price) and a bar of how your own auctions of the item
-went (green sold, orange expired, grey cancelled). The cards are in
-`Card.lua`; the tabs only build the list of blocks to draw
-(`UI.SellBlocks`, `Buy.InfoBlocks`).
-
-### Recommended price and its chances (since 1.10.0)
-
-The sell tab shows one **Recommended** price (what the app's objective in
-Settings > Price algorithm aims for: the 8 h price, the most gold per hour or
-balanced) with its chance to sell within 2, 8 and 24 hours (one row of three bars since
-1.14.0). A
-note says when the price follows a market dearer than recent sales, when some
-of the units listed are your own (they are not counted as competition), and a
-warning appears when you post more units than about a day of sales. The
-**App** price mode uses the recommended price when the objective is not
-"chance". The floor shown is now the lowest price worth posting at (the
-reserve price of the app). Broker Buy notes for each search whether the flip
-was still there (`buyTries`, used by the app as the fill share of flips),
-each post keeps the auction id the game gives it (`auctionID`, to pair it with
-its mail exactly) and the inventory keeps each character's gold (`money`).
+* **Sell queue.** The items you add with *Add to sell queue* in the app reach
+  the addon in order (Data.lua `sellQueue`: market, itemID, suffix, units,
+  price, added). The list starts with the queue, the rest of your bags folded
+  under *Other bag items*; the first item of the queue opens by itself and,
+  after each **Post**, the next one opens (turn it off with `autoNext = false`
+  in the saved settings). An entry with units posts those units, an entry with
+  a price posts at it. An entry is done once its units were posted after the
+  app added it (read from the post log; the app takes it off at its next
+  export). Without a queue the list starts with *Best to sell now*: the five
+  items with the most gold expected (app price x units), leaving out the ones
+  the app says to wait for, with the rest of the bags open under them.
+* **Settings behind the gear.** The top bar shows the settings in a few words
+  ("Smart, 8 h, duration Auto"); **Settings** opens them under the bar.
+  Market, price mode, undercut and sell within are kept for each character.
+* **One decision line and one Why line.** SELL (green) or WAIT (orange), how
+  many, the price, the chance to sell within the "Sell within" time and the
+  gold after the auction house cut (5 %, 15 % in the neutral house); under it,
+  why this price. Hover them for the app's numbers; **Details** shows the full
+  card (the 2 / 8 / 24 h prices, usual price, sales per hour, confidence,
+  floor, maximum, craft cost and your auctions).
+* **Scanner strip.** With Auction Forever Scanner enabled, its window no longer
+  opens: the strip under the bar says when the last full scan was and when
+  the next one is possible, with **Scan now** and **Send to the app (reloads
+  the game UI)**. After a scan it says "Scan saved. Send it to the app now?".
+  The scanner's auction house (normally found by itself) is set in Settings.
+  `/afs` still opens the scanner's own window.
+* **Broker Buy** shows the budget of the app's budget picker at the top
+  ("Budget left today: 1,240g of 5,000g", what Broker Buy bought since
+  midnight taken off) and the profit expected from what is left to buy; the
+  list says *Not listed*, *Above your limit* or *Bought 30/30*; after a
+  purchase that completes an entry, the next item opens by itself.
+* **One load line**, the same shape for every addon of Auction Forever:
+  "Price Broker Forever v2.0.0 loaded - prices 24 min old (PvE Horde) - sell
+  queue 12 items - buy list 3 - Smart, 8 h, duration Auto - /pbf for details".
+  `/pbf` prints the details (app data, markets, crafting, TSM, gold ledger).
 
 ## How to use it
 
@@ -129,7 +91,7 @@ price, **Suggested** puts the suggested price back, **Last price** the price
 you used last time for that item and **Flip price** the resale price of a
 flip.
 
-## The settings at the top
+## The settings (Settings button at the top)
 
 | Setting | What it does |
 | --- | --- |
@@ -145,11 +107,12 @@ flip.
 Without an app price the suggestion is an undercut of the cheapest auction;
 with no auctions either, type the price yourself.
 
-When it loads, the addon prints in chat its version and settings, when the
-app exported the prices (and how long ago, with a warning past one day), how
-many items have a price per market, this realm's server type and how it was
-found, and the app's home market. Opening the auction house prints which
-market's prices are used.
+When it loads, the addon prints one line in chat: its version, how old the
+app's prices are and for which market (orange past one day), the sell queue,
+the buy list and the settings. `/pbf` prints the rest: when the app exported
+the prices, how many items have a price per market, this realm's server type
+and how it was found, the app's home market, crafting, TSM and the gold
+ledger. Opening the auction house prints which market's prices are used.
 
 ## Selling a flip at its resale price
 

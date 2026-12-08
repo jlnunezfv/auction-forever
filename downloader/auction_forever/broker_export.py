@@ -252,7 +252,7 @@ def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
 
 
 def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
-            now: float | None = None) -> dict:
+            now: float | None = None, budget: int = 0) -> dict:
     """Everything Data.lua holds, as a dict."""
     cols = ", ".join(c for _, c in FIELDS)
     by_market: dict[str, dict] = {}
@@ -293,7 +293,24 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "craftList": craft_list(conn, region),
         "ledger": ledger_settings(),
         "craftFloor": craft_floor(conn, region, home_market(conn, region, preferred_home)),
+        "sellQueue": sell_queue(conn, region),
+        # Broker Buy header: the budget of the Opportunities budget picker
+        "budget": max(0, int(budget or 0)),
     }
+
+
+def sell_queue(conn: sqlite3.Connection, region: str) -> list[dict]:
+    """The sell queue (sellqueue.py), in order; posted entries are taken off first."""
+    from . import sellqueue
+    try:
+        sellqueue.prune_posted(conn, region)
+    except sqlite3.Error as exc:   # read-only or busy: send it as it is
+        log.warning("The sell queue could not be pruned: %s", exc)
+    try:
+        return sellqueue.export_entries(conn, region)
+    except sqlite3.Error as exc:
+        log.warning("The sell queue could not be read: %s", exc)
+        return []
 
 
 def craft_floor(conn: sqlite3.Connection, region: str, market: str) -> dict:
@@ -404,6 +421,16 @@ def to_lua(data: dict) -> str:
             f" units = {int(r['units'])}, price = {_lua_scalar(r.get('price'))},"
             f" name = {_lua_string(r.get('name') or '')} }},")
     lines.append("  },")
+    lines.append("  sellQueue = {")
+    for r in data.get("sellQueue", []):
+        lines.append(
+            f"    {{ market = {_lua_string(r['market'])}, itemID = {int(r['itemID'])},"
+            f" suffix = {_lua_string(r.get('suffix') or '')},"
+            f" units = {_lua_scalar(r.get('units'))}, price = {_lua_scalar(r.get('price'))},"
+            f" added = {int(r.get('added') or 0)}, name = {_lua_string(r.get('name') or '')} }},")
+    lines.append("  },")
+    if data.get("budget"):
+        lines.append(f"  budget = {int(data['budget'])},")
     lines.append("  craftList = {")
     for r in data.get("craftList", []):
         lines.append(
@@ -457,11 +484,11 @@ def write(folder: Path, data: dict) -> None:
 
 
 def export(conn: sqlite3.Connection, region: str, folder: Path | None,
-           preferred_home: str = "", now: float | None = None) -> ExportResult:
+           preferred_home: str = "", now: float | None = None, budget: int = 0) -> ExportResult:
     problem = check_folder(folder)
     if problem:
         raise ExportError(problem)
-    data = collect(conn, region, preferred_home, now)
+    data = collect(conn, region, preferred_home, now, budget)
     if not data["markets"]:
         # Never replace good prices with an empty file.
         raise ExportError("There are no selling statistics yet (they are computed after a"
@@ -508,6 +535,17 @@ def journal(conn: sqlite3.Connection, region: str, now: float | None = None) -> 
             conn.execute("DELETE FROM rec_journal WHERE region = ? AND at < ?",
                          (region, now - int(JOURNAL_DAYS * 86400)))
     return len(rows)
+
+
+def flip_budget(base: Path | None) -> int:
+    """The gold budget of the Opportunities budget picker (prefs.json), in copper; 0 = none."""
+    if base is None:
+        return 0
+    from .settings import _read_json, prefs_path
+    try:
+        return max(0, int(_read_json(prefs_path(base)).get("flip_budget") or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def preferred_home(base: Path | None) -> str:
@@ -596,7 +634,7 @@ def export_after_download(conn: sqlite3.Connection, cfg, base: Path | None,
     if folder is None:
         return None  # not set up: nothing to do, not an error
     try:
-        result = export(conn, cfg.region, folder, preferred_home(base))
+        result = export(conn, cfg.region, folder, preferred_home(base), budget=flip_budget(base))
     except (ExportError, OSError, sqlite3.Error) as exc:
         log.warning("Price Broker Forever: prices not written: %s", exc)
         save_status(data_dir, None, str(exc))
