@@ -755,7 +755,9 @@ end
 -- (Card.lua): the price to sell within 2 / 8 / 24 h with the chosen one
 -- highlighted, the usual price, floor and max, how fast it sells, the app's
 -- advice on when to sell and how your own auctions of it went.
-function UI.SellBlocks(e, settings, market, timingHours, now)
+-- craft: CraftCost.Floor of the item (nil when not a craft you know or the
+-- crafting floor is off): adds its cost and break-even price (1.19.0).
+function UI.SellBlocks(e, settings, market, timingHours, now, craft)
     local Card = ns.Card
     local function m(v)
         return v and v > 0 and ns.MoneyString(v) or "-"
@@ -806,9 +808,18 @@ function UI.SellBlocks(e, settings, market, timingHours, now)
         blocks[#blocks + 1] = { kind = "note", color = "white",
             text = string.format("You have %d listed: the app does not count them as competition.", e.mine) }
     end
-    blocks[#blocks + 1] = { kind = "grid", columns = 2, rows = {
+    local rows = {
         { label = "Floor (lowest worth posting)", value = m(e.floor) },
-        { label = "Max (rarely sells above)", value = m(e.max) } } }
+        { label = "Max (rarely sells above)", value = m(e.max) } }
+    local craftRows, craftRaises = UI.CraftRows(craft, e.floor)
+    if craftRaises then
+        -- the crafting cost is the real floor: show it there, in orange
+        rows[1] = { label = "Floor (your craft cost)", value = m(craft.price), color = "orange" }
+    end
+    for _, r in ipairs(craftRows or {}) do
+        rows[#rows + 1] = r
+    end
+    blocks[#blocks + 1] = { kind = "grid", columns = 2, rows = rows }
     local advice, history = ns.Data.Timing(e, timingHours, now)
     if advice then
         blocks[#blocks + 1] = { kind = "banner", tone = advice.tone,
@@ -826,6 +837,25 @@ function UI.SellBlocks(e, settings, market, timingHours, now)
                       { count = history.cancelled, color = "gray" } } }
     end
     return blocks
+end
+
+-- The crafting cost rows of the sell card (1.19.0): the cost per unit (when
+-- you crafted it, else today's materials) and the break-even price, (cost +
+-- deposit of one unit) / (1 - AH cut), under which the add-on never suggests
+-- posting. Returns the rows (nil without a crafting cost) and whether the
+-- break-even is above the app's floor `appFloor`.
+UI.CRAFT_SOURCE_LABEL = { recorded = "Craft cost (when crafted)", current = "Craft cost (today's mats)" }
+
+function UI.CraftRows(craft, appFloor)
+    if not (craft and craft.price and craft.price > 0 and craft.cost) then
+        return nil, false
+    end
+    local rows = {
+        { label = UI.CRAFT_SOURCE_LABEL[craft.source] or "Craft cost",
+          value = ns.MoneyString(math.floor(craft.cost + 0.5)), color = "yellow" },
+        { label = "Break-even (+ AH costs)", value = ns.MoneyString(craft.price), color = "yellow" },
+    }
+    return rows, not (appFloor and appFloor >= craft.price)
 end
 
 -- The Post button follows the app's advice (1.16.0): green "Post now" when
@@ -1010,12 +1040,18 @@ function UI:RefreshDetail()
     d.owned:SetText(string.format("In your bags: %d", item.count))
     local e = item.entry
     local market = ns.Data:CurrentMarket()
+    local craft = ns.CraftCost and ns.CraftCost.Floor(item.itemID, UI.DepositPerUnit(item), market) or nil
     if e then
         local app = ns.Data:App()
-        d.stats:Render(UI.SellBlocks(e, ns.settings, market, app and app.timingHours))
+        d.stats:Render(UI.SellBlocks(e, ns.settings, market, app and app.timingHours, nil, craft))
     else
-        d.stats:Render({ { kind = "note", color = "gray",
-            text = ns.Data:Problem() or ("The app has no price for this item in " .. ns.Data.MarketName(market) .. ".") } })
+        local blocks = { { kind = "note", color = "gray",
+            text = ns.Data:Problem() or ("The app has no price for this item in " .. ns.Data.MarketName(market) .. ".") } }
+        local craftRows = UI.CraftRows(craft)
+        if craftRows then
+            blocks[#blocks + 1] = { kind = "grid", columns = 2, rows = craftRows }
+        end
+        d.stats:Render(blocks)
     end
     if (tonumber(d.qty:GetText()) or 0) > item.count or not self.qtyFor or self.qtyFor ~= item.key then
         d.qty:SetText(tostring(item.count))

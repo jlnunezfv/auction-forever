@@ -92,6 +92,21 @@ class SellTabLayoutTest(tpb.BrokerTestCase):
         self.assertGreaterEqual(self.ui.auctionList.visible, 3)
         self.assertEqual(self.ui.d.postButton.text, "Post (wait)")
 
+    def test_card_with_craft_cost_lines(self):
+        """1.19.0: craft cost and break-even rows fit without overlapping."""
+        self.open_item("Linen Cloth")
+        self.lua.globals().PriceBrokerForever_UI_selected = self.ui.selected
+        self.lua.execute(HEAVY)
+        self.lua.execute("""PriceBrokerForever_AppData.craftFloor = { markets = {
+            pve_horde = { items = { [2589] = 1234567 }, mats = {} } } }""")
+        self.ui.RefreshDetail(self.ui)
+        self.assertIn("Craft cost (today's mats)", self.ui.d.stats.text)
+        self.assertIn("Floor (your craft cost)", self.ui.d.stats.text)
+        lay = self.lay_out()
+        self.check(lay, "craft")
+        # the heaviest card (banner, notes, history and craft rows) still leaves auctions to see
+        self.assertGreaterEqual(self.ui.auctionList.visible, 2)
+
     def test_wait_without_price_says_type_a_price(self):
         """1.16.1: a Wait suggestion leaves no price; Post says so, then posts once typed."""
         self.ns.SetSetting("respectFloor", True)

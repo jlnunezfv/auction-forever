@@ -564,6 +564,11 @@ instead: on. You can always type a price yourself. What you paid is
 already spent: if the market stays below your cost for good, waiting can cost more than
 selling.
 
+The item card of the Price Broker tab shows it (since 1.19.0): Craft cost (when crafted)
+or Craft cost (today's mats), per unit, and Break-even (+ AH costs), the crafting
+floor above. When the break-even is above the app's floor, the Floor line shows it in orange
+as Floor (your craft cost). Items with no crafting cost show neither line.
+
 **The craft list and the buy list.** The reagents of every recipe of the craft list
 are added up per market; what your characters hold (bags, bank, mail) is subtracted:
 on. Reagents cheaper at a vendor go to a vendor list: the addon
