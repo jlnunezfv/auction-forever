@@ -199,9 +199,10 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
             eventFrame:UnregisterEvent("ADDON_LOADED")
             -- Free what the app already imported before counting what is saved.
             ns.pruneResult = ns.Imported:Prune(ns.db)
-            ns.Print(string.format("%s v%s loaded. Saved: %d scans (%d with every auction), %d mail results. Type /afs to open the window.",
-                ns.TITLE, ns.VERSION, #ns.db.scans, ns.FullScanCount(), #ns.db.mailResults))
-            ns.Print(ns.Imported:LoadText(ns.pruneResult))
+            -- One load line, the same shape as Price Broker Forever's (2.0.0).
+            print(string.format("|cff4fc3f7%s|r v%s loaded - %d scans saved (%d with every auction), %d mail results - %s - /afs for the window.",
+                ns.TITLE, ns.VERSION, #ns.db.scans, ns.FullScanCount(), #ns.db.mailResults,
+                (ns.Imported:LoadText(ns.pruneResult):gsub("%.$", ""))))
             if ns.loadFailed then
                 ns.Print("|cffff4040The game could not load the saved scans (the file was too big for older versions of this addon). They are lost; new scans are saved in a smaller format. Scan again at the auction house and type /reload.|r")
             end
@@ -214,9 +215,11 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
             ns.Scanner:OnAuctionHouseShow()
         end
         ns.currentHouse, ns.currentHouseSource = ns.DetectHouse()
-        -- Wait one frame so the auction house window exists and we can dock to it.
+        -- Wait one frame so the auction house window exists and we can dock to
+        -- it. With Price Broker Forever the scanner is a strip of its tab
+        -- (2.0.0): no window of its own (/afs still opens it).
         C_Timer.After(0, function()
-            if ns.ahOpen and ns.UI then
+            if ns.ahOpen and ns.UI and not ns.ShownByPriceBroker() then
                 ns.UI:Show()
             end
         end)
@@ -234,6 +237,21 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         end
     end
 end)
+
+-- Price Broker Forever shows the scanner as a strip of its tab.
+function ns.ShownByPriceBroker()
+    return PriceBrokerForever_ScannerStrip == true
+end
+
+-- Writes the saved scans to disk by reloading the interface (the game writes
+-- SavedVariables only then, or at logout), so the app can import them.
+function ns.SendToApp()
+    if ns.Scanner and ns.Scanner:IsBusy() then
+        return false, "Wait until the scan finishes."
+    end
+    ReloadUI()
+    return true
+end
 
 -- Slash command: /afs (toggle window), /afs scan, /afs scan force
 SLASH_AUCTIONFOREVERSCANNER1 = "/afs"

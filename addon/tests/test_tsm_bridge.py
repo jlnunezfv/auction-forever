@@ -84,8 +84,8 @@ class TsmBridgeTest(BrokerTestCase):
     def test_load_message(self):
         self.run_lua('Mock.FireEvent("PLAYER_LOGIN")')
         printed = "\n".join(self.mock.printed.values())
-        self.assertIn("Price Broker TSM bridge:", printed)
-        self.assertIn("loaded.", printed)
+        self.assertIn("Price Broker TSM bridge|r v", printed)
+        self.assertIn("loaded - ", printed)
         self.assertIn("TradeSkillMaster is not loaded", printed)
 
     def test_no_price_broker(self):

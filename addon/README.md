@@ -4,11 +4,14 @@ An in-game addon for **World of Warcraft: Forever** that downloads every auction
 of the auction house you are visiting and saves it so the Auction Forever
 desktop app can import it.
 
-- A window opens next to the auction house.
+- With Price Broker Forever (2.0.0+) the scanner is a strip of its tab
+  ("Full scan: 14 min ago [Scan now] [Send to the app]"); without it, a window
+  opens next to the auction house. `/afs` opens the window at any time.
 - **Scan all auctions** downloads the whole auction house in one request.
 - The window lists the recent scans: start time, end time, number of auctions,
   house (Alliance, Horde or Blackwater) and status.
-- **Write file (reload UI)** makes the game write the data to disk at once.
+- **Send to the app (reloads the game UI)** makes the game write the data to
+  disk at once (renamed from "Write file (reload UI)" in 1.8.0).
 - When you open a mailbox it records your auction mails (sold, expired,
   cancelled, outbid, won) so the app knows your real sales.
 
@@ -59,13 +62,16 @@ takes to answer on a busy house.
 
 ## Use
 
-1. Talk to an auctioneer. The scanner window opens to the right of the
-   auction house. `/afs` opens or closes it at any time.
+1. Talk to an auctioneer. With Price Broker Forever, use the strip at the top
+   of its tab; otherwise the scanner window opens to the right of the
+   auction house. `/afs` opens or closes the window at any time.
 2. Click **Scan all auctions**, keep the auction house open and wait until the
-   status says *Scan complete*. The chat window also shows when the scan
-   starts, its progress every 10% and when it ends. On login the addon prints
-   its name and version there.
-3. Click **Write file (reload UI)**, or log out. Only then is the file on disk.
+   status says *Scan saved. Send it to the app now?*. The chat window also
+   shows when the scan starts, its progress every 10% and when it ends. On
+   login the addon prints one line there: its name, version, what is saved
+   and what was freed (the same shape as Price Broker Forever's).
+3. Click **Send to the app (reloads the game UI)**, or log out. Only then is
+   the file on disk.
 4. Import the file with the desktop app.
 
 The window (1.4.0+) shows the last message in a box of up to three lines,

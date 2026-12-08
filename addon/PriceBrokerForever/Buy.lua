@@ -33,6 +33,7 @@ Buy.SECTION_ORDER = { list = 1, craft = 2, flip = 3 }
 Buy.SOURCE_TEXT = { list = "you added it to the buy list", craft = "craft material",
                     flip = "flip found by the app" }
 Buy.current = nil    -- { entry, itemKey, state, isCommodity, auctions }
+Buy.seen = setmetatable({}, { __mode = "k" })  -- entry -> what its last search found (Buy.TryResult)
 Buy.pending = nil    -- { entry, quantity, unitPrice, total, state }
 
 -- Item names ------------------------------------------------------------------------
@@ -341,6 +342,7 @@ local function Finish(s, noAnswer)
     end
     s.state, s.at = "done", time()
     s.noAnswer = noAnswer and #s.auctions == 0 or nil
+    Buy.seen[s.entry] = Buy.TryResult(s)
     Buy.LogTry(s)
     ns.Fire("BUY_UPDATED")
 end
@@ -548,6 +550,106 @@ function Buy.Summary()
     return n, spent
 end
 
+-- The budget (2.0.0): the gold of the app's budget picker (AppData.budget,
+-- copper), what Broker Buy bought today (since midnight) and the profit
+-- expected from what is still to buy (units left x (resale x (1 - cut) -
+-- most to pay), entries with a resale price). nil without a budget.
+function Buy.Budget(market, now)
+    local app = ns.Data:App()
+    local budget = app and tonumber(app.budget)
+    if not budget or budget <= 0 then
+        return nil
+    end
+    now = now or time()
+    local t = date("*t", now)
+    local midnight = now - ((t.hour or 0) * 3600 + (t.min or 0) * 60 + (t.sec or 0))
+    local spent = 0
+    for _, b in ipairs(ns.db and ns.db.buyLog or {}) do
+        if (b.at or 0) >= midnight then
+            spent = spent + (b.quantity or 0) * (b.unitPrice or 0)
+        end
+    end
+    market = market or ns.Data:CurrentMarket()
+    local _, faction = ns.Data.SplitMarket(market)
+    local keep = faction == "neutral" and 0.85 or 0.95
+    local profit = 0
+    for _, e in ipairs(Buy.List(market)) do
+        local units = Buy.Remaining(e)
+        if e.resell and units and units > 0 then
+            profit = profit + math.max(0, units * (e.resell * keep - e.maxPrice))
+        end
+    end
+    return { budget = budget, spent = spent, left = math.max(0, budget - spent), profit = math.floor(profit) }
+end
+
+function Buy.BudgetText(b)
+    if not b then
+        return "|cff9d9d9dNo budget: type one in the app (Buy, Flips, budget picker).|r"
+    end
+    local color = b.left > 0 and "|cff4dff4d" or "|cffff6060"
+    local text = string.format("Budget left today: %s%s|r of %s", color, ns.MoneyString(b.left), ns.MoneyString(b.budget))
+    if b.profit > 0 then
+        text = text .. "  |cff777777·|r  ~" .. ns.MoneyString(b.profit) .. " profit expected from what is left to buy"
+    end
+    return text
+end
+
+-- An entry's state in the list, in words: "Bought 40/40", "Not listed",
+-- "Above your limit"; nil when nothing is known yet.
+Buy.STATUS_TEXT = { gone = "|cffff8040Not listed|r", above = "|cffff8040Above your limit|r",
+                    none = "|cff9d9d9dNo answer|r" }
+
+function Buy.Status(e)
+    local left = Buy.Remaining(e)
+    if e.units and left == 0 then
+        return string.format("|cff4dff4dBought %d/%d|r", e.units, e.units)
+    end
+    return Buy.STATUS_TEXT[Buy.seen[e] or ""]
+end
+
+-- The entry after `e` in the list (the first one after the last), or nil.
+function Buy.NextEntry(e, market)
+    local list = Buy.List(market)
+    local at
+    for i, x in ipairs(list) do
+        if x == e or (x.itemID == e.itemID and (x.suffix or "") == (e.suffix or "") and x.source == e.source) then
+            at = i
+        end
+    end
+    for i = (at or 0) + 1, #list do
+        if Buy.Remaining(list[i]) ~= 0 then
+            return list[i]
+        end
+    end
+    for i = 1, (at or 1) - 1 do
+        if Buy.Remaining(list[i]) ~= 0 then
+            return list[i]
+        end
+    end
+    return nil
+end
+
+-- After a purchase: the next item of the list opens by itself once this one
+-- has all its units (or has no unit limit).
+function Buy.AfterPurchase(e)
+    local left = Buy.Remaining(e)
+    if left and left > 0 then
+        Buy:Refresh()
+        return
+    end
+    local nextEntry = Buy.NextEntry(e)
+    if nextEntry then
+        local message = Buy.lastMessage
+        Buy:Select(nextEntry)
+        Buy.lastMessage = (message and (message .. " ") or "") .. "Next: " .. Buy.Name(nextEntry) .. "."
+        ns.Fire("BUY_UPDATED")
+    else
+        Buy.current = nil
+        Buy.lastMessage = (Buy.lastMessage and (Buy.lastMessage .. " ") or "") .. "Nothing left on the buy list."
+        ns.Fire("BUY_UPDATED")
+    end
+end
+
 -- Game events -------------------------------------------------------------------------
 
 ns.RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED", function(_, itemID)
@@ -671,7 +773,7 @@ ns.RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", function(_, auctionID)
         ns.MoneyText(p.total))
     ns.Print(Buy.lastMessage)
     Buy.pending = nil
-    Buy:Refresh()
+    Buy.AfterPurchase(p.entry)
 end)
 
 ns.RegisterEvent("AUCTION_HOUSE_SHOW_ERROR", function()
@@ -717,7 +819,7 @@ ns.RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED", function()
         ns.MoneyText(p.unitPrice))
     ns.Print(Buy.lastMessage)
     Buy.pending = nil
-    Buy:Refresh()
+    Buy.AfterPurchase(p.entry)
 end)
 
 ns.RegisterEvent("COMMODITY_PURCHASE_FAILED", function()
@@ -797,7 +899,7 @@ function BuyUI:Build()
         end
         row.name:SetText("  " .. Buy.Name(e) ..
             (e.suffix and e.suffix ~= "" and (" " .. e.suffix) or ""))
-        row.price:SetText("<= " .. ns.MoneyString(e.maxPrice))
+        row.price:SetText(Buy.Status(e) or ("<= " .. ns.MoneyString(e.maxPrice)))
         row.selected:SetShown(Buy.current ~= nil and Buy.current.entry == e)
     end)
     list:SetPoint("TOPLEFT", left, "TOPLEFT", 2, -26)
@@ -812,8 +914,15 @@ function BuyUI:Build()
     right:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, 0)
     w.Background(right)
     local d = {}
-    d.name = w.Label(right, "Choose an item of the buy list.", "GameFontNormalLarge")
-    d.name:SetPoint("TOPLEFT", right, "TOPLEFT", 10, -10)
+    d.refresh = w.Button(right, "Refresh", 70, function() Buy:Refresh() end)
+    d.refresh:SetPoint("TOPRIGHT", right, "TOPRIGHT", -6, -6)
+    -- The budget left today and the profit still to make (2.0.0).
+    d.budget = w.Line(right, "", "GameFontHighlightSmall")
+    d.budget:SetPoint("TOPLEFT", right, "TOPLEFT", 10, -10)
+    d.budget:SetPoint("TOPRIGHT", d.refresh, "TOPLEFT", -8, -4)
+    d.name = w.Line(right, "Choose an item of the buy list.", "GameFontNormalLarge")
+    d.name:SetPoint("TOPLEFT", right, "TOPLEFT", 10, -32)
+    d.name:SetPoint("TOPRIGHT", right, "TOPRIGHT", -8, -32)
     d.limits = w.Label(right, "", "GameFontHighlight")
     d.limits:SetPoint("TOPLEFT", d.name, "BOTTOMLEFT", 0, -8)
     d.market = w.Label(right, "", "GameFontHighlight")
@@ -828,8 +937,6 @@ function BuyUI:Build()
     d.confirm:SetPoint("TOPLEFT", d.qtyLabel, "BOTTOMLEFT", 0, -14)
     d.cancel = w.Button(right, "Cancel", 70, function() Buy:Cancel() end)
     d.cancel:SetPoint("LEFT", d.confirm, "RIGHT", 6, 0)
-    d.refresh = w.Button(right, "Refresh", 70, function() Buy:Refresh() end)
-    d.refresh:SetPoint("TOPRIGHT", right, "TOPRIGHT", -6, -6)
     d.message = w.Label(right, "", "GameFontHighlight")
     d.message:SetPoint("TOPLEFT", d.confirm, "BOTTOMLEFT", 0, -12)
     d.message:SetWidth(420)
@@ -920,6 +1027,7 @@ function BuyUI:Refresh()
     self.empty:SetText(#rows == 0 and ("Nothing to buy in this auction house. Add items in the"
         .. " app (Opportunities, right-click) or wait for a clear flip, then /reload.") or "")
     local d, s, p = self.d, Buy.current, Buy.pending
+    d.budget:SetText(Buy.BudgetText(Buy.Budget(market)))
     d.confirm:Hide()
     d.cancel:Hide()
     if not s then

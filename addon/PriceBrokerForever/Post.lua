@@ -138,6 +138,7 @@ function Post:Post(item, quantity, unitPrice, durationIndex, suggested)
         return true, "Confirm the post in the game's dialog."
     end
     Log(p, "posted")
+    ns.Fire("POST_SENT", p)
     return true, string.format("Posted %d x %s at %s each.", quantity, item.name or "?", ns.MoneyText(unitPrice))
 end
 
@@ -155,6 +156,7 @@ function Post.HookWarningDialog()
         if p and time() - (p.at or 0) < 120 then
             Confirm(p)
             ns.Fire("POSTED", p)
+            ns.Fire("POST_SENT", p)
             return
         end
         if onAccept then

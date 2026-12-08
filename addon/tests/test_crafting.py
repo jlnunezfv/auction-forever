@@ -80,9 +80,10 @@ class CraftingTest(BrokerTestCase):
         text = (Path(__file__).resolve().parents[1] / "PriceBrokerForever"
                 / "PriceBrokerForever.toc").read_text()
         self.assertIn("Crafting.lua", text)
-        self.assertIn("## Version: 1.19.0", text)
+        self.assertIn("## Version: 2.0.0", text)
 
     def test_load_message_reports_crafting(self):
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("")')
         printed = list(self.mock.printed.values())
         self.assertTrue(any("Crafting: no recipe recorded yet" in p for p in printed), printed)
 
