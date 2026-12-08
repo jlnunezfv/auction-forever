@@ -81,7 +81,7 @@ One window with a **sidebar** on the left (2.0) built around the daily work:
 | Destination | Its sub pages (tabs above the page) |
 | --- | --- |
 | **Today** | what to do now |
-| **Sell** | My auctions · In your bags |
+| **Sell** | My auctions · In your bags · Sell queue |
 | **Buy** | Flips (with Vendor and Between auction houses) · Buy list · Crafting · Watchlist |
 | **Results** | Profit · Gold · My flips · App accuracy (Checks of the method) |
 | **Explore** | Market · Auction browser |
@@ -196,6 +196,16 @@ selling**, **Flips to buy**, **Made in 7 days** and **In game** (the latest
 in-game scan; orange when it is more than 6 hours old); click one to open its
 page. Old data, new or vanished auction houses and settings problems are
 shown at the top. The market totals and best sellers are in Explore, Market.
+
+### Sell queue
+
+Sell, Sell queue lists the items Price Broker Forever will open first in the
+game, in order. Add items with **Add to sell queue (Price Broker)**: right-click
+a row in Today, My auctions or In your bags, or use the button on the item
+sheet (**Add the Sell rows to the sell queue** in Today adds every $ Sell row).
+The page can remove entries, clear the queue and send it to Price Broker now;
+every change is sent with the prices. Type /reload in the game to read it. An
+entry leaves the queue once Price Broker posted it.
 
 ### Gold
 

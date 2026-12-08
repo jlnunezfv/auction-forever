@@ -126,7 +126,11 @@ class PortfolioPage(Page):
             Col("cost", "Cost", "money", width=120),
             Col("unrealized", "Not yet made", "money", width=120),
             Col("updated_at", "Seen", "time"),
-        ], self.prefs)
+        ], self.prefs, row_menu=lambda _r: [
+            ("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
+                r["item_id"], r.get("suffix"))),
+            ("Sell (posting assistant)", lambda r: shared.open_item(
+                r["item_id"], r.get("suffix"), "assistant"))])
         self.days = DataTable("pf_days", [
             Col("day", "Day"), Col("sales", "Sales (after cut)", "money", width=140),
             Col("deposits", "Lost deposits", "money", width=120),
