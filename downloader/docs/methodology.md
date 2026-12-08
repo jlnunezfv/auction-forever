@@ -257,6 +257,13 @@ auction house of the same server type; the net there is the 24 h price x (1 - it
 times (1 - neutral cut) to move goods between factions, and needs a return of
 15 %.
 
+**Decision column** (Opportunities, Flips): **+ Buy** when the flip passes every
+check above; **– Skip** when it fails one (near misses only; Why not says which).
+The table shows the columns needed to decide (Simple view); "Pro columns" (page head, a
+table header's right-click menu or Settings > Window) also shows the analyst columns:
+return, bad case, exit, signal (z), fair value, half-life, stake, sales per hour and
+confidence. The numbers are the same in both views.
+
 Flips that pass every check go to the buy list of Price Broker Forever
 (on) and, after a download, to a Windows notice when they make at
 least 5g 00s 00c (on).
@@ -367,6 +374,13 @@ gain of a repost = p_new q (1 - cut) P_new - (1 - P_new) deposit q
 ends within 2 h is left to run (cancelling it loses the deposit). The data is
 **old** after 90: the status bar and the Today page then warn that the
 prices may be out of date.
+
+The advice is the **Decision** column, with an icon so it does not rest on colour alone:
+✓ Keep, ! Repost lower, ↓ Priced low, ‖ Wait, ↻ Let it expire, then repost,
+? Not enough data. The Simple view shows the columns needed to act (price, cheapest of others,
+suggested price, chance in 24 h, when to sell); "Pro columns" adds the rest (time left,
+chance in the time left, units cheaper, unsold in a row, usual price, expected gold, if
+reposted, seen in).
 
 **Which auctions are listed.** Your auctions come from the in-game scans (the game
 names the seller only there) and are then followed in every API download. An auction posted

@@ -11,7 +11,7 @@ from typing import Callable
 from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QPointF, QRectF,
                             Qt, QTimer, Signal)
 from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout,
                                QLabel, QMenu, QMessageBox, QSpinBox, QTableView,
                                QToolTip, QVBoxLayout, QWidget)
 
@@ -34,6 +34,53 @@ class Col:
     tip: str = ""
     width: int = 0
     hidden: bool = False    # hidden until chosen in the header menu
+    pro: bool = False       # analyst column: shown only with "Pro columns" on
+
+
+# The Decision column (kind "decision"): the verb of an advice with an icon in
+# front, so the advice does not rest on colour alone. Same verbs as the addon.
+DECISION_ICONS = {
+    "Buy": "+", "Skip": "\u2013", "Sell": "$", "Keep": "\u2713", "Repost lower": "!",
+    "Priced low": "\u2193", "Wait": "\u2016", "Not enough data": "?",
+    "Let it expire, then repost": "\u21bb",
+}
+
+
+def decision_text(value) -> str:
+    """"Repost lower" -> "!  Repost lower" (unknown verbs as they are)."""
+    if not value:
+        return ""
+    icon = DECISION_ICONS.get(str(value))
+    return f"{icon}  {value}" if icon else str(value)
+
+
+def pro_view(prefs) -> bool:
+    """Every column shown (True) or the short Simple view (False)."""
+    return bool(prefs["pro_columns"]) if prefs is not None else True
+
+
+def set_pro_view(prefs, on: bool) -> None:
+    """Switch every table between the Simple view and all its columns."""
+    if prefs is not None:
+        prefs["pro_columns"] = bool(on)
+    for widget in QApplication.allWidgets():
+        if isinstance(widget, DataTable):
+            widget.apply_view()
+        elif isinstance(widget, QCheckBox) and widget.objectName() == "ProToggle":
+            widget.blockSignals(True)
+            widget.setChecked(bool(on))
+            widget.blockSignals(False)
+
+
+def pro_toggle(prefs) -> QCheckBox:
+    """The "Pro columns" switch of a page head (all of them stay in step)."""
+    box = QCheckBox("Pro columns", objectName="ProToggle")
+    box.setToolTip("Off (Simple): only the columns you need to decide. On: every analyst"
+                   " column too (signal, fair value, stake, bad case...). Applies to every"
+                   " table; also in a table header's right-click menu.")
+    box.setChecked(pro_view(prefs))
+    box.toggled.connect(lambda on: set_pro_view(prefs, on))
+    return box
 
 
 def kpi_cols(hidden=("sell_prob_24h", "p25", "p75", "p90", "cancel_share", "best_hours_utc",
@@ -48,6 +95,8 @@ def cell_text(col: Col, row: dict) -> str:
     kind = col.kind
     if kind == "text":
         return "" if value is None else str(value)
+    if kind == "decision":
+        return decision_text(value)
     if kind == "time":
         return fmt.time_text(value)
     if kind == "dur":
@@ -225,7 +274,6 @@ class TableModel(QAbstractTableModel):
 def reset_all_column_orders(prefs) -> None:
     """Forget the saved column order of every table and show the open ones in
     their default order (Settings > Window)."""
-    from PySide6.QtWidgets import QApplication
     prefs["column_order"] = {}
     for widget in QApplication.allWidgets():
         if isinstance(widget, DataTable):
@@ -304,10 +352,26 @@ class DataTable(QWidget):
     def cols(self) -> list[Col]:
         return self.model.cols
 
-    def _hidden(self) -> set[str]:
+    def _user_hidden(self) -> set[str]:
+        """Columns hidden by the user (header menu) or hidden by default."""
         if self.prefs is not None and self.key in self.prefs["hidden_columns"]:
             return self.prefs.hidden(self.key)
         return {c.key for c in self.cols if c.hidden}
+
+    def _pro_masked(self) -> set[str]:
+        """Pro columns hidden by the Simple view."""
+        return set() if pro_view(self.prefs) else {c.key for c in self.cols if c.pro}
+
+    def _hidden(self) -> set[str]:
+        return self._user_hidden() | self._pro_masked()
+
+    def apply_view(self) -> None:
+        """Show or hide the Pro columns after the Simple / Pro switch."""
+        hidden = self._hidden()
+        for i, col in enumerate(self.cols):
+            self.view.setColumnHidden(i, col.key in hidden)
+            if col.key not in hidden and self.view.columnWidth(i) < 30:
+                self.view.setColumnWidth(i, col.width or 100)
 
     def _apply_prefs(self) -> None:
         hidden = self._hidden()
@@ -380,17 +444,26 @@ class DataTable(QWidget):
         if self.view.columnWidth(i) < 30:
             self.view.setColumnWidth(i, 100)
         if self.prefs is not None:
-            self.prefs.set_hidden(self.key, {c.key for j, c in enumerate(self.cols)
-                                             if self.view.isColumnHidden(j)})
+            # The Simple view hides Pro columns without the user asking: keep
+            # their own choice for those.
+            masked, user = self._pro_masked(), self._user_hidden()
+            self.prefs.set_hidden(self.key, {
+                c.key for j, c in enumerate(self.cols)
+                if (c.key in user if c.key in masked else self.view.isColumnHidden(j))})
 
     def _header_menu(self, pos) -> None:
         menu = QMenu(self)
         cols_menu = menu.addMenu("Columns")
         cols_menu.setToolTipsVisible(True)
         header = self.view.horizontalHeader()
+        masked = self._pro_masked()
         for visual in range(len(self.cols)):   # in the order shown
             i = header.logicalIndex(visual)
             col = self.cols[i]
+            if col.key in masked:   # Simple view: turn Pro columns on first
+                action = QAction(f"{col.title} (Pro)", cols_menu, enabled=False)
+                cols_menu.addAction(action)
+                continue
             action = QAction(col.title, cols_menu, checkable=True)
             action.setChecked(not self.view.isColumnHidden(i))
             action.toggled.connect(lambda on, k=col.key: self.set_column_visible(k, on))
@@ -402,6 +475,13 @@ class DataTable(QWidget):
         order = cols_menu.addAction("Default column order")
         order.setEnabled(self.column_order() != [c.key for c in self.cols])
         order.triggered.connect(self.reset_column_order)
+        if any(c.pro for c in self.cols):
+            pro = menu.addAction("Pro columns (every table)")
+            pro.setCheckable(True)
+            pro.setChecked(pro_view(self.prefs))
+            pro.setToolTip("Simple view: the columns needed to decide. Pro: every analyst"
+                           " column too (signal, fair value, stake...)")
+            pro.toggled.connect(lambda on: set_pro_view(self.prefs, on))
         menu.addAction("Export to Excel / CSV...", self.export_dialog)
         menu.exec(self.view.horizontalHeader().mapToGlobal(pos))
 
@@ -537,6 +617,13 @@ class DataTable(QWidget):
             for text, fn in self.row_menu(row):
                 menu.addAction(text, lambda f=fn, r=row: f(r))
             menu.addSeparator()
+        if any(c.pro for c in self.cols):
+            pro = menu.addAction("Pro columns (every table)")
+            pro.setCheckable(True)
+            pro.setChecked(pro_view(self.prefs))
+            pro.setToolTip("Simple view: the columns needed to decide. Pro: every analyst"
+                           " column too (signal, fair value, stake...)")
+            pro.toggled.connect(lambda on: set_pro_view(self.prefs, on))
         menu.addAction("Export to Excel / CSV...", self.export_dialog)
         menu.exec(self.view.viewport().mapToGlobal(pos))
 

@@ -166,7 +166,7 @@ class Block(QFrame):
 class ChecksPage(Page):
     key = "checks"
     title = "Checks of the method"
-    subtitle = ("The app's report card: what it said (prices, chances, sales it believed it"
+    subtitle = ("How often the app was right. The app's report card: what it said (prices, chances, sales it believed it"
                 " saw) against what really happened, for the auction house you look at."
                 " Updated with every statistics run (the backtest at most once a day)."
                 " Press (i) for the full explanation of each part.")

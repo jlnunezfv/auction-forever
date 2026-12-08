@@ -692,7 +692,7 @@ def test_price_broker_check_for_new_version(window, tmp_path, monkeypatch):
         asked.append(addon)
         return "9.9.9"
     monkeypatch.setattr(addon_install, "latest_version", fake_latest)
-    monkeypatch.setattr(addon_install, "latest_app_version", lambda token, opener=None: "1.0.7")
+    monkeypatch.setattr(addon_install, "latest_app_version", lambda token, opener=None: "2.0.7")
     window.go("settings")
     page = window.pages["settings"]
     page.broker_check.click()
@@ -703,7 +703,7 @@ def test_price_broker_check_for_new_version(window, tmp_path, monkeypatch):
     assert asked == ["PriceBrokerForever"]
     text = page.broker_status.text()
     assert text.startswith("Price Broker Forever: in game ") and "| newest 9.9.9 |" in text
-    assert "Auction Forever app: this exe 1.0.dev | newest 1.0.7 |" in text
+    assert "Auction Forever app: this exe 2.0.dev | newest 2.0.7 |" in text
 
 
 def test_crafting_page(window, tmp_path):
@@ -1002,3 +1002,44 @@ def test_sync_buttons_pinned_to_the_sidebar(window):
     window.update_sync()
     window.sync_addon.clicked.emit()
     assert calls == ["download", "ingame"]
+
+
+def test_redesign_phase1_simple_view_and_decisions(window):
+    """2.0 phase 1: Simple / Pro columns, the Decision column, one-line
+    subtitles and no house or names switch in the top bar."""
+    from auction_forever.gui.page import split_subtitle
+    from auction_forever.gui.widgets import decision_text, set_pro_view
+
+    assert split_subtitle("First part. Second part. Third.") == ("First part.",
+                                                                   "Second part. Third.")
+    assert split_subtitle("Only one sentence.") == ("Only one sentence.", "")
+    assert decision_text("Repost lower") == "!  Repost lower"
+    assert decision_text("Buy") == "+  Buy" and decision_text("Something") == "Something"
+    assert decision_text(None) == ""
+
+    # the top bar holds the search and the house as text, not the switches
+    assert window.market.parent() is not None and window.market.parent() is not \
+        window.search.parent()
+    assert "auction house" in window.side_foot.text()
+
+    flips = window.pages["opportunities"].table
+    listed = window.pages["myauctions"].listed
+
+    def shown(table, key):
+        i = next(i for i, c in enumerate(table.cols) if c.key == key)
+        return not table.view.isColumnHidden(i)
+
+    set_pro_view(window.shared.prefs, False)
+    assert flips.cols[0].key == "decision" and shown(flips, "decision")
+    assert shown(flips, "flip_profit") and not shown(flips, "flip_z")
+    assert not shown(listed, "expected_net") and shown(listed, "suggested")
+    set_pro_view(window.shared.prefs, True)
+    assert shown(flips, "flip_z") and shown(listed, "expected_net")
+    assert not shown(flips, "fair_value")   # hidden by default, also in Pro
+    set_pro_view(window.shared.prefs, False)
+    assert window.shared.prefs["pro_columns"] is False
+    # showing a column in Simple view keeps the Pro columns' own choice
+    flips.set_column_visible("item_id", True)
+    assert "flip_z" not in window.shared.prefs.hidden("flips")
+    page = window.pages["opportunities"]
+    assert page.more_label is not None and not page.more_label.isVisible()

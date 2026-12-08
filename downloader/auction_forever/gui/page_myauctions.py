@@ -12,7 +12,7 @@ from .. import fmt
 from ..fmt import format_money
 from .page import Page
 from .theme import colors
-from .widgets import Card, Col, DataTable, card_row, label
+from .widgets import Card, Col, DataTable, card_row, label, pro_toggle
 
 TASK = "Analysing my auctions"
 SELL_TASK = "Reading my selling results"
@@ -35,6 +35,8 @@ class MyAuctionsPage(Page):
         self.update_button = QPushButton("Analyse again", objectName="Primary")
         self.update_button.setToolTip("Read your auctions and analyse them again")
         self.update_button.clicked.connect(self.refresh)
+        self.head_right.addWidget(pro_toggle(self.prefs))
+        self.head_right.addSpacing(12)
         self.head_right.addWidget(self.update_button)
         self.cards = {
             "listed": Card("Listed now", "Your auctions listed now (seen in your in-game"
@@ -56,40 +58,42 @@ class MyAuctionsPage(Page):
         lay = QVBoxLayout(listed)
         lay.setContentsMargins(0, 6, 0, 0)
         self.listed = DataTable("my_listed", [
-            Col("advice", "Advice", width=150),
-            Col("name", "Item", width=190), Col("suffix", "Modifier"),
+            Col("advice", "Decision", "decision", "What to do with this auction (the line under the"
+                " table says why)", 150),
+            Col("name", "Item", width=190), Col("suffix", "Modifier", pro=True),
             Col("character", "Character"),
             Col("quantity", "Units", "num"),
             Col("unit_price", "My price / unit", "money", width=120),
             Col("lowest_other", "Lowest of others", "money", "The cheapest unit other sellers"
                 " list now", 120),
             Col("undercut", "vs lowest", tip="Cheapest: nobody sells cheaper. Otherwise how much"
-                " above the lowest price of others you are"),
+                " above the lowest price of others you are", pro=True),
             Col("cheaper_units", "Units cheaper", "num", "Units of other sellers listed below"
-                " your price: they are bought before yours"),
+                " your price: they are bought before yours", pro=True),
             Col("hours_high", "Time left (up to)", "hours_dur", "From the time left the game"
-                " showed when it was last seen"),
+                " showed when it was last seen", pro=True),
             Col("chance_left", "Sells in time left", "pct", "Chance it sells before it"
-                " expires, from the sell-time model of the item"),
+                " expires, from the sell-time model of the item", pro=True),
             Col("chance_24h", "Sells in 24 h", "pct", "Chance it sells within 24 h at this"
                 " price"),
             Col("suggested", "Suggested price", "money", "Highest price that sells within 24 h"
                 " with your chance (80 %)", 120),
             Col("suggested_chance", "Chance at suggested", "pct", hidden=True),
             Col("repost_listing", "Post for", tip="Listing time to choose when you post it"
-                " again at the suggested price (lowest expected cost of re-posting)"),
+                " again at the suggested price (lowest expected cost of re-posting)", pro=True),
             Col("when", "When to sell", tip="Sell now, or wait for a better hour or day"
                 " (Formulas & methodology, section 13)", width=110),
             Col("unsold_streak", "Unsold in a row", "num", "Your auctions of this item that"
-                " came back unsold (expired or cancelled) since its last sale"),
-            Col("p50", "Usual sale price", "money", "Median price of genuine sales", 120),
+                " came back unsold (expired or cancelled) since its last sale", pro=True),
+            Col("p50", "Usual sale price", "money", "Median price of genuine sales", 120, pro=True),
             Col("expected_net", "Expected gold", "money", "Price x units x chance in the time"
-                " left, after the 5 % cut", 120),
+                " left, after the 5 % cut", 120, pro=True),
             Col("repost_net", "If reposted", "money", "Expected gold if posted again at the"
-                " suggested price (24 h), after the cut and a new deposit", 120),
+                " suggested price (24 h), after the cut and a new deposit", 120,
+                pro=True),
             Col("seen_from", "Seen in", tip="In-game scan: a scan of the Auction Forever"
                 " Scanner listed it. Your post: posted with Price Broker after the latest"
-                " scan, shown from its log until a scan sees it"),
+                " scan, shown from its log until a scan sees it", pro=True),
             Col("market", "Auction house", hidden=True),
             Col("seen_at", "Last seen", "time", hidden=True),
             Col("item_id", "Item ID", "id", hidden=True),

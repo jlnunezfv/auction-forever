@@ -32,7 +32,7 @@ def class_name(code: str | None) -> str:
 class GoldPage(Page):
     key = "gold"
     title = "Gold"
-    subtitle = ("The gold of your characters, alone or together: how it changed, where it came"
+    subtitle = ("The gold of your characters, alone or together. How it changed, where it came"
                 " from (loot, quests, auction sales, vendors...) and where it went (repairs,"
                 " auction house cut and deposits, purchases, flights...). Recorded by Price"
                 " Broker Forever in the game (1.11.0 or newer); WoW saves it at /reload or"

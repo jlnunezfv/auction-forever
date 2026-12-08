@@ -5,9 +5,18 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
 
 from .core import Shared
+
+
+def split_subtitle(text: str) -> tuple[str, str]:
+    """The first sentence of a page's subtitle, and the rest ("" if none)."""
+    text = " ".join(text.split())
+    i = text.find(". ")
+    if i <= 0:
+        return text, ""
+    return text[:i + 1], text[i + 2:].strip()
 
 
 class Page(QWidget):
@@ -49,9 +58,32 @@ class Page(QWidget):
         head.addLayout(self.head_right)
         self.layout_.addLayout(head)
         if self.subtitle:
-            sub = QLabel(self.subtitle, objectName="Muted")
-            sub.setWordWrap(True)
-            self.layout_.addWidget(sub)
+            # One line under the title; the rest of the explanation is behind
+            # "More" (2.0: the head says what the page is for, not how it works).
+            short, more = split_subtitle(self.subtitle)
+            line = QHBoxLayout()
+            self.subtitle_label = QLabel(short, objectName="Muted")
+            line.addWidget(self.subtitle_label)
+            self.more_label = None
+            if more:
+                self.more_label = QLabel(more, objectName="Muted")
+                self.more_label.setWordWrap(True)
+                self.more_label.hide()
+                self.more_button = QToolButton(text="More \u25b8", objectName="MoreButton")
+                self.more_button.setAutoRaise(True)
+                self.more_button.setCursor(Qt.PointingHandCursor)
+                self.more_button.setToolTip("How this page works")
+                self.more_button.clicked.connect(self._toggle_more)
+                line.addWidget(self.more_button, 0, Qt.AlignTop)
+            line.addStretch(1)
+            self.layout_.addLayout(line)
+            if self.more_label is not None:
+                self.layout_.addWidget(self.more_label)
+
+    def _toggle_more(self) -> None:
+        shown = not self.more_label.isVisible()
+        self.more_label.setVisible(shown)
+        self.more_button.setText("Less \u25be" if shown else "More \u25b8")
 
     # Pages that read a lot load in the background (load_async): the
     # database is read in a thread and only the filling of the widgets runs

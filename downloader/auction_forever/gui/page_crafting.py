@@ -24,7 +24,7 @@ KNOWN_TRAINER, KNOWN_AH, KNOWN_AH_NOW, KNOWN_BOP = ("\x00trainer", "\x00ah", "\x
 class CraftingPage(Page):
     key = "crafting"
     title = "Crafting"
-    subtitle = ("Which recipes pay right now: what one craft is worth at the auction house"
+    subtitle = ("Which recipes pay right now. What one craft is worth at the auction house"
                 " (after the units listed below your price sell), at a vendor and disenchanted,"
                 " against its reagents bought from the order book, unit by unit, so buying many"
                 " costs more. Filter by profession, by character and by known or unknown"

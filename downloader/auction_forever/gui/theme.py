@@ -108,6 +108,7 @@ QProgressBar#SyncBar::chunk {{ background: {accent}; border-radius: 2px; }}
 #ContextBar {{ background: {base}; border-bottom: 1px solid {border}; }}
 #PageTitle {{ font-size: 16pt; font-weight: 600; }}
 #Muted, QLabel[muted="true"] {{ color: {muted}; }}
+#MoreButton {{ color: {accent}; border: none; background: transparent; }}
 #Card {{ background: {card}; border: 1px solid {border}; border-radius: 8px; }}
 #CardTitle {{ color: {muted}; font-size: 9pt; }}
 #CardValue {{ font-size: 15pt; font-weight: 600; }}
