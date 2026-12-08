@@ -42,7 +42,7 @@ class Col:
 DECISION_ICONS = {
     "Buy": "+", "Skip": "\u2013", "Sell": "$", "Keep": "\u2713", "Repost lower": "!",
     "Priced low": "\u2193", "Wait": "\u2016", "Not enough data": "?",
-    "Let it expire, then repost": "\u21bb",
+    "Let it expire, then repost": "\u21bb", "Alert": "\u2605",
 }
 
 
@@ -66,6 +66,8 @@ def set_pro_view(prefs, on: bool) -> None:
     for widget in QApplication.allWidgets():
         if isinstance(widget, DataTable):
             widget.apply_view()
+        elif widget.property("pro_only"):   # analyst parts outside tables (item cards)
+            widget.setVisible(bool(on))
         elif isinstance(widget, QCheckBox) and widget.objectName() == "ProToggle":
             widget.blockSignals(True)
             widget.setChecked(bool(on))

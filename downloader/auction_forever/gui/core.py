@@ -95,6 +95,7 @@ class Shared(QObject):
         self._call.connect(lambda fn: fn())
         self.log_lines: deque[str] = deque(maxlen=LOG_LINES)
         self.my_summary: dict | None = None  # of the last My auctions analysis
+        self.my_listed: list = []   # its listed auctions (advice, suggested price...)
         from .. import background
         self.heartbeat = QTimer(self, interval=int(background.LOG_SECONDS * 1000))
         self.heartbeat.timeout.connect(self._heartbeat)

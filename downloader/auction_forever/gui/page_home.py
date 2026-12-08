@@ -5,34 +5,67 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QGridLayout, QPushButton, QVBoxLayout, QWidget
 
 from .. import alerts, broker_export, fmt
 from .page import Page
 from .widgets import Card, Col, DataTable, card_row, label
 
 
-def _box(title: str, widget, button: QPushButton | None = None) -> QWidget:
-    w = QWidget()
-    layout = QVBoxLayout(w)
-    layout.setContentsMargins(0, 0, 0, 0)
-    head = label(title)
-    head.setStyleSheet("font-weight: 600; font-size: 11pt;")
-    layout.addWidget(head)
-    layout.addWidget(widget, 1)
-    if button is not None:
-        layout.addWidget(button)
-    return w
-
-
 PUSH_REFRESH_MS = 15_000  # the "x min ago" of the last price push is redrawn this often
+
+
+ACTION_ORDER = {"Repost lower": 0, "Let it expire, then repost": 1, "Priced low": 1,
+                "Alert": 2, "Sell": 3, "Buy": 3}
+
+
+def actions(listed: list[dict], held: list[dict], flips: list[dict],
+            alerts_now: list[dict]) -> list[dict]:
+    """The Today list: one row per thing to do, auctions to fix first, then
+    the price alerts, then what pays most (selling from the bags, flips).
+    Each row: decision, name, why, price (to post or pay at most), gold
+    (expected after the cut), go (where a double click leads), item_id."""
+    rows = []
+    for r in listed:
+        if r.get("tone") not in ("red", "amber") or r.get("advice") == "Wait":
+            continue
+        why = [r.get("character") or ""]
+        if r.get("cheaper_units"):
+            why.append(f"{fmt.num(r['cheaper_units'])} units cheaper")
+        elif r.get("undercut") and r["undercut"] not in ("Cheapest", "Only you"):
+            why.append(f"{r['undercut']} above the cheapest")
+        rows.append({"decision": r.get("advice"), "item_id": r.get("item_id"),
+                     "suffix": r.get("suffix"), "name": r.get("name"),
+                     "units": r.get("quantity"),
+                     "why": ", ".join(w for w in why if w) or "your auction",
+                     "price": r.get("suggested"),
+                     "gold": r.get("repost_net") or r.get("expected_net"), "go": "auctions"})
+    for a in alerts_now:
+        rows.append({"decision": "Alert", "item_id": a["item_id"], "suffix": a.get("suffix"),
+                     "name": a.get("name"), "units": None, "why": a.get("reason") or "",
+                     "price": a.get("price"), "gold": None, "go": "item"})
+    for h in held:
+        rows.append({"decision": "Sell", "item_id": h["item_id"], "suffix": h.get("suffix"),
+                     "name": h.get("name"), "units": h.get("units"),
+                     "why": "in your bags, bank or mail", "price": h.get("price"),
+                     "gold": h.get("value"), "go": "assistant"})
+    for f in flips:
+        rows.append({"decision": "Buy", "item_id": f["item_id"], "suffix": f.get("suffix"),
+                     "name": f.get("name"), "units": f.get("flip_units"),
+                     "why": f"resell at {fmt.format_money(f.get('flip_resell'))}"
+                            if f.get("flip_resell") else "flip",
+                     "price": f.get("flip_max_buy"), "gold": f.get("flip_profit"),
+                     "go": "item"})
+    rows.sort(key=lambda r: (ACTION_ORDER.get(r["decision"], 3), -(r.get("gold") or 0)))
+    return rows
 
 
 class HomePage(Page):
     key = "home"
     title = "Today"
-    subtitle = ("What to do now: auctions to post again, items in your bags worth selling,"
-                " flips that pay and your price alerts. Market totals are on the Market page.")
+    subtitle = ("What to do now, most valuable first. Auctions to post again come first,"
+                " then your price alerts, then what pays most: items in your bags to sell and"
+                " flips to buy. Double-click a row to act on it (the posting assistant, the"
+                " item sheet or My auctions). Totals of the market are in Explore.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
@@ -49,18 +82,17 @@ class HomePage(Page):
         self.notice = label(wrap=True, name="Notice")
         self.add(self.notice)
         self.cards = {
-            "data": Card("Latest data", "Time of the newest auction house data downloaded and"
-                         " of the next download (Ctrl+D downloads now)"),
-            "mine": Card("My auctions", "Your auctions listed now and how many need attention"
-                         " (repost lower, priced low). Click to open My auctions."),
-            "holdings": Card("In your bags", "What your characters hold, worth after the cut"
-                             " (Price Broker Forever saves it). Click to open Sell, In your bags."),
+            "mine": Card("To fix", "Your auctions listed now and how many need attention"
+                         " (repost lower, priced low). Click to open Sell, My auctions."),
+            "holdings": Card("Worth selling", "What your characters hold, worth after the cut"
+                             " (Price Broker Forever saves it). Click to open Sell, In your"
+                             " bags."),
+            "flips": Card("Flips to buy", "Flips that pass every check now. Click to open Buy,"
+                          " Flips."),
             "profit": Card("Made in 7 days", "Sales after the cut minus lost deposits minus"
                            " purchases, last 7 days. Click to open Results, Profit."),
-            "flips": Card("Flips", "Flips that pass every check now. Click to open Buy,"
-                          " Flips."),
-            "ingame": Card("Latest in-game scan", "Newest scan of the in-game addon and how much"
-                           " of it matched the API. Click to open In-game scans."),
+            "ingame": Card("In game", "Newest scan of the in-game addon and how much of it"
+                           " matched the API. Click to open Data & health, In-game scans."),
         }
         for key, page in (("mine", "sell/auctions"), ("holdings", "sell/bags"),
                           ("profit", "results/profit"), ("flips", "buy/flips"),
@@ -69,62 +101,57 @@ class HomePage(Page):
             self.cards[key].mousePressEvent = lambda _e, p=page: shared.go(p)
         shared.my_auctions_changed.connect(self._fill_mine)
         self.add(card_row(list(self.cards.values())))
-        grid = QGridLayout()
-        grid.setSpacing(14)
-        self.bags = DataTable("today_bags", [
-            Col("name", "Item", width=200), Col("units", "Units", "num"),
-            Col("price", "24 h price", "money", width=120),
-            Col("value", "Worth (after cut)", "money", width=130),
-            Col("market_name", "Sell in"),
+        head = label("What to do now", name="SectionTitle")
+        head.setStyleSheet("font-weight: 600; font-size: 11pt;")
+        self.add(head)
+        self.table = DataTable("today_actions", [
+            Col("decision", "Decision", "decision", "Repost lower / Priced low: one of your"
+                " auctions. Alert: a price alert of your watchlist. Sell: in your bags. Buy:"
+                " a flip that passes every check", 130),
+            Col("name", "Item", width=220),
+            Col("units", "Units", "num"),
+            Col("why", "Why", width=240),
+            Col("price", "Price", "money", "Price to post at (Sell, Repost) or to pay at most"
+                " (Buy); the price now for an alert", 120),
+            Col("gold", "Expected gold", "money", "After the cut: worth of the units (Sell),"
+                " gold if posted again (Repost), net profit (Buy)", 130),
+            Col("item_id", "Item ID", "id", hidden=True),
         ], self.prefs, row_menu=lambda _r: [
-            ("Sell (posting assistant)", lambda r: shared.open_item(r["item_id"], r["suffix"],
-                                                                     "assistant"))])
-        self.bags.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"],
-                                                               "assistant"))
-        self.alerts = DataTable("home_alerts", [
-            Col("name", "Item", width=200), Col("price", "Lowest now", "money", width=130),
-            Col("reason", "Why", width=220), Col("time", "Download", "time"),
-        ], self.prefs)
-        self.alerts.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
-        self.deals = DataTable("today_flips", [
-            Col("name", "Item", width=200), Col("flip_units", "Units", "num"),
-            Col("flip_max_buy", "Pay at most", "money", width=120),
-            Col("flip_resell", "Resell at", "money", width=120),
-            Col("flip_profit", "Net profit", "money", width=120),
-        ], self.prefs)
-        self.deals.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
+            ("Open the item sheet", lambda r: shared.open_item(r["item_id"], r.get("suffix"))),
+            ("Sell (posting assistant)", lambda r: shared.open_item(
+                r["item_id"], r.get("suffix"), "assistant"))])
+        self.table.activated.connect(self._act)
+        self.table.set_empty("Nothing to do now. Your auctions are fine, no alert fired and"
+                             " nothing in your bags or on the market pays enough. Log in with"
+                             " Price Broker Forever so the app sees your bags.")
+        self.add(self.table, 1)
         self.days = DataTable("today_days", [
             Col("day", "Day"), Col("sales", "Sales (after cut)", "money", width=140),
             Col("deposits", "Lost deposits", "money", width=120),
             Col("bought", "Purchases", "money", width=120),
             Col("cash", "Result", "money", width=120),
-        ], self.prefs)
-        buttons = {}
-        for key, text, page in (("bags", "In your bags", "sell/bags"),
-                                ("deals", "All flips", "buy/flips"),
-                                ("alerts", "Watchlist", "buy/watchlist"),
-                                ("days", "Profit", "results/profit")):
-            b = QPushButton(text)
-            b.clicked.connect(lambda _c=False, p=page: shared.go(p))
-            buttons[key] = b
-        grid.addWidget(_box("Sell from your bags (most worth first)", self.bags,
-                            buttons["bags"]), 0, 0)
-        grid.addWidget(_box("Flips that pay now", self.deals, buttons["deals"]), 0, 1)
-        grid.addWidget(_box("Price alerts of your watchlist", self.alerts, buttons["alerts"]),
-                       1, 0)
-        grid.addWidget(_box("Last days", self.days, buttons["days"]), 1, 1)
-        self.bags.set_empty("Nothing saved yet. Install Price Broker Forever (Settings, Files and"
-                            " addons) and log in: it saves your bags, bank and mail.")
-        self.deals.set_empty("No flip passes every check now. Buy, Flips shows the near"
-                             " misses.")
-        self.alerts.set_empty("No price alert. Follow items (right-click any list) and set an"
-                              " alert in the Watchlist.")
-        self.days.set_empty("No sales, deposits or purchases in the last 7 days. Your mailbox"
-                            " results come from the scanner addon.")
-        holder = QWidget()
-        holder.setLayout(grid)
-        self.add(holder, 1)
-        shared.alerts_changed.connect(self._fill_alerts)
+        ], self.prefs)   # kept for Results; not shown on Today
+        self.days.hide()
+        self._listed: list[dict] = []
+        self._held: list[dict] = []
+        self._flips: list[dict] = []
+        shared.alerts_changed.connect(self._fill_actions)
+
+    def _act(self, row: dict) -> None:
+        if row.get("go") == "auctions":
+            self.shared.go("sell/auctions")
+        elif row.get("go") == "assistant":
+            self.shared.open_item(row["item_id"], row.get("suffix"), "assistant")
+        else:
+            self.shared.open_item(row["item_id"], row.get("suffix"))
+
+    def _fill_actions(self) -> None:
+        alerts_now = [{"item_id": a.item_id, "suffix": a.suffix, "name": a.name,
+                       "price": a.price, "reason": a.reason} for a in self.shared.alerts]
+        self.table.set_rows(actions(self._listed, self._held, self._flips, alerts_now))
+
+    def main_table(self):
+        return self.table
 
     def _fill_push(self) -> None:
         """Top line: last time prices went to the addon, and how long ago (live)."""
@@ -135,14 +162,16 @@ class HomePage(Page):
 
     def _fill_mine(self) -> None:
         s = self.shared.my_summary
+        self._listed = self._named(list(getattr(self.shared, "my_listed", None) or []))
         if s is None:
-            self.cards["mine"].set("Open", "to analyse your auctions")
-            return
-        attention = s.get("attention", 0)
-        self.cards["mine"].set(
-            f"{s.get('listed', 0):,} listed",
-            f"{attention} need attention" if attention else "all fine",
-            "red" if s.get("repost") else ("orange" if attention else "green"))
+            self.cards["mine"].set("–", "open My auctions")
+        else:
+            attention = s.get("attention", 0)
+            self.cards["mine"].set(
+                f"{attention} to fix" if attention else "all fine",
+                f"{s.get('listed', 0):,} listed",
+                "red" if s.get("repost") else ("orange" if attention else "green"))
+        self._fill_actions()
 
     @staticmethod
     def _named(rows: list[dict]) -> list[dict]:
@@ -168,26 +197,12 @@ class HomePage(Page):
 
     def _show(self, d: dict) -> None:
         data_time, _auctions, _value = d["totals"]
-        usage = d["usage"]
-        stale = alerts.is_stale(data_time)
-        if data_time:
-            ago = fmt.duration(max(0, time.time() - data_time))
-            data_sub = f"{ago} ago, {fmt.time_text(data_time)[:10]}"
-        else:
-            data_sub = "no download yet"
-        interval = self.shared.actions.get("interval", lambda: 15)()
-        nxt = (fmt.time_text(usage.last_run_at + interval * 60)[-5:] if usage.last_run_at
-               else "soon")
-        self.cards["data"].set(fmt.time_text(data_time)[-5:] if data_time else "–",
-                               f"{data_sub}  ·  next download {nxt}",
-                               "red" if stale and data_time else None)
-        self._fill_mine()
         pf = d["portfolio"]
         s = pf.summary
         held = [h for h in pf.holdings if h.get("value")]
         self.cards["holdings"].set(fmt.format_money(s.get("value")) if s.get("value") else "–",
-                                   f"{len(held)} items worth selling" if held else
-                                   "no inventory saved yet by the addon")
+                                   f"{len(held)} items in your bags" if held else
+                                   "bags not saved yet")
         cash = s.get("cash")
         self.cards["profit"].set(fmt.format_money(cash) if cash else "–",
                                  f"sales {fmt.format_money(s.get('sales'))}" if s.get("sales")
@@ -203,22 +218,19 @@ class HomePage(Page):
         if scan:
             stored = scan["rows_stored"] or 0
             matched = f"{scan['matched'] / stored:.0%} matched" if stored else "summary only"
+            ago = time.time() - (scan["started_at"] or 0)
             self.cards["ingame"].set(fmt.time_text(scan["started_at"])[-5:],
-                                     f"{scan['house_label']}  ·  {fmt.num(scan['auction_count'])}"
-                                     f" auctions  ·  {matched}")
+                                     ("scan again" if ago > 6 * 3600
+                                      else matched),
+                                     "orange" if ago > 6 * 3600 else None)
         else:
-            self.cards["ingame"].set("–", "none yet: scan in the game with the addon")
-        self.bags.set_rows(held[:30])
-        self.deals.set_rows(deals)
+            self.cards["ingame"].set("–", "no scan yet", "orange")
+        self._held = held[:30]
+        self._flips = deals
         self.days.set_rows(pf.days)
-        self._fill_alerts()
+        self._fill_mine()
         self._fill_push()
         self._fill_notice(d["houses"], data_time)
-
-    def _fill_alerts(self) -> None:
-        self.alerts.set_rows([{"item_id": a.item_id, "suffix": a.suffix, "name": a.name,
-                               "price": a.price, "reason": a.reason, "time": a.data_time}
-                              for a in self.shared.alerts])
 
     def _fill_notice(self, houses, data_time) -> None:
         has_data = bool(data_time)

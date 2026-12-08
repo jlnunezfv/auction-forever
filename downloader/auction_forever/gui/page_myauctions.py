@@ -324,6 +324,7 @@ class MyAuctionsPage(Page):
         self.result = result
         s = result.summary
         self.shared.my_summary = s
+        self.shared.my_listed = list(result.listed)   # Today lists the ones to fix
         if self.shared.window is not None:
             self.shared.window.my_attention = s.get("attention", 0)
             self.shared.window._update_badges()

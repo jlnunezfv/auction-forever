@@ -22,7 +22,7 @@ from ..dashboard_data import BOOK_HORIZONS, sells_within
 from .page import Page
 from .theme import colors
 from .item_analysis import AnalysisTab
-from .widgets import Card, Chart, Col, DataTable, MoneyEdit, card_row, label
+from .widgets import Card, Chart, Col, DataTable, MoneyEdit, card_row, label, pro_view
 
 CHART_RANGES = (("Last 24 hours", 1), ("Last 7 days", 7), ("Last 30 days", 30),
                 ("Last 90 days", 90))
@@ -78,6 +78,46 @@ class AlertDialog(QDialog):
         price = self.price.value() or None
         below = self.below.value() / 100 or None
         return price, below
+
+
+# The tabs of the item sheet, in order (2.0: Sell first).
+TAB_KEYS = ("assistant", "chart", "book", "analysis", "compare", "stats")
+
+
+def decision_line(k: dict, velocity=None) -> tuple[str, str | None, str]:
+    """What to do with the item, in one sentence, its colour and a second line
+    about buying (a flip). From the same numbers as the cards."""
+    from .. import selltiming
+
+    rec = k.get("rec_price")
+    when = k.get("sell_when")
+    if rec:
+        chance = k.get("rec_prob_8h")
+        text = f"Sell at {fmt.format_money(rec)} each"
+        if chance is not None:
+            text += f"  \u00b7  {fmt.pct(chance)} chance within 8 h"
+        listing = k.get("rec_listing")
+        if listing:
+            text += f"  \u00b7  post for {listing} h"
+        tone = "green"
+        if when in ("later", "days"):
+            wait = selltiming.when_text(when, k.get("sell_wait_h"), k.get("sell_at"))
+            text = f"Wait: {wait}" if wait else text
+            tone = "orange"
+    elif k.get("engine") == "ok":
+        text, tone = "Wait: " + (k.get("rec_why") or "too many units listed ahead of yours"), \
+            "orange"
+    else:
+        text, tone = "Not enough sales yet to price it.", None
+    if k.get("flip_ok"):
+        flip = (f"Buy: up to {k.get('flip_units') or 0:,} units at"
+                f" {fmt.format_money(k.get('flip_max_buy'))} or less pays"
+                f" {fmt.format_money(k.get('flip_profit'))} net (a flip).")
+    elif k.get("fair_value"):
+        flip = f"No flip now. Fair price {fmt.format_money(k.get('fair_value'))}."
+    else:
+        flip = ""
+    return text, tone, flip
 
 
 class ItemPage(Page):
@@ -142,19 +182,33 @@ class ItemPage(Page):
             "flip": Card("Flip", "Buy the cheap units and post them again: expected net profit"
                          " after the cut and the deposit (Buy, Flips)"),
         }
-        self.add(card_row(list(self.cards.values())))
+        self.decision = label(wrap=True, name="ItemDecision")
+        self.decision.setStyleSheet("font-size: 13pt; font-weight: 600;")
+        self.add(self.decision)
+        self.flip_line = label(muted=True, wrap=True)
+        self.add(self.flip_line)
+        self.card_row = self.add(card_row(list(self.cards.values())))
+
+        # 2.0: the cards are the analyst's view (Pro columns); the decision line
+        # says what to do in one sentence.
+        self.card_row.setProperty("pro_only", True)
+        self.card_row.setVisible(pro_view(self.prefs))
 
         self.tabs = QTabWidget()
         self.add(self.tabs, 1)
         self.analysis = AnalysisTab(self)
-        self.tabs.addTab(self.analysis, "Analysis")
-        self.tabs.addTab(self._assistant_tab(), "Sell")
-        self.tabs.setTabToolTip(1, "Posting assistant: the price to post at for the units"
-                                   " and time you choose")
-        self.tabs.addTab(self._book_tab(), "Order book")
-        self.tabs.addTab(self._chart_tab(), "Price chart")
-        self.tabs.addTab(self._compare_tab(), "Compare auction houses")
-        self.tabs.addTab(self._stats_tab(), "All statistics")
+        # Sell first (what to do), then what the market looks like, then the
+        # analyst's tabs.
+        tabs = {"assistant": (self._assistant_tab, "Sell"), "chart": (self._chart_tab,
+                "Price chart"), "book": (self._book_tab, "Order book"),
+                "analysis": (lambda: self.analysis, "Analysis"),
+                "compare": (self._compare_tab, "Compare auction houses"),
+                "stats": (self._stats_tab, "All statistics")}
+        for key in TAB_KEYS:
+            make, title = tabs[key]
+            self.tabs.addTab(make(), title)
+        self.tabs.setTabToolTip(TAB_KEYS.index("assistant"), "Posting assistant: the price to"
+                                " post at for the units and time you choose")
         self.tabs.currentChanged.connect(lambda _i: self._fill_tab())
         shared.data_changed.connect(self._names_maybe_changed)
 
@@ -297,11 +351,10 @@ class ItemPage(Page):
         self.modifier.setVisible(bool(suffixes))
         self.modifier.blockSignals(False)
         self.suffix = self.modifier.currentData()
-        tabs = {"analysis": 0, "assistant": 1, "book": 2, "chart": 3, "compare": 4, "stats": 5}
-        if tab in tabs:
+        if tab in TAB_KEYS:
             # filled by refresh() below, once the data of the new item is read
             self.tabs.blockSignals(True)
-            self.tabs.setCurrentIndex(tabs[tab])
+            self.tabs.setCurrentIndex(TAB_KEYS.index(tab))
             self.tabs.blockSignals(False)
         self.refresh()
         if self.info.get("wowhead_name") is None:
@@ -384,6 +437,13 @@ class ItemPage(Page):
     def _fill_cards(self) -> None:
         k = self.stats or {}
         c = self.cards
+        text, tone, flip = decision_line(k, self.velocity)
+        color = colors().get(tone) if tone else None
+        self.decision.setText(text)
+        self.decision.setStyleSheet("font-size: 13pt; font-weight: 600;"
+                                    + (f" color: {color};" if color else ""))
+        self.flip_line.setText(flip)
+        self.flip_line.setVisible(bool(flip))
         rec = k.get("rec_price")
         chances = "  ·  ".join(f"{h} h {fmt.pct(k.get(f'rec_prob_{h}h'))}" for h in (2, 8, 24)
                                if k.get(f"rec_prob_{h}h") is not None)
@@ -454,12 +514,20 @@ class ItemPage(Page):
     def _fill_tab(self) -> None:
         if self.item_id is None:
             return
-        i = self.tabs.currentIndex()
-        if i in getattr(self, "_loaded", set()):
+        key = self.tab_key()
+        if key in getattr(self, "_loaded", set()):
             return
-        self._loaded.add(i)
-        [self._fill_analysis, self._fill_assistant, self._fill_book, self._fill_chart,
-         self._fill_compare, self._fill_stats][i]()
+        self._loaded.add(key)
+        {"analysis": self._fill_analysis, "assistant": self._fill_assistant,
+         "book": self._fill_book, "chart": self._fill_chart, "compare": self._fill_compare,
+         "stats": self._fill_stats}[key]()
+
+    def tab_key(self) -> str:
+        """The key of the tab shown (TAB_KEYS)."""
+        return TAB_KEYS[max(0, self.tabs.currentIndex())]
+
+    def show_tab(self, key: str) -> None:
+        self.tabs.setCurrentIndex(TAB_KEYS.index(key))
 
     # -- analysis -----------------------------------------------------------
     def _fill_analysis(self, keep_market: bool = False, for_sell: bool = False) -> None:
@@ -476,7 +544,7 @@ class ItemPage(Page):
             self.analysis.set_result(a)
             if params[2] == self.shared.ctx.market:
                 self._ana, self._ana_key = a, params
-                if self.tabs.currentIndex() == 1 or for_sell:
+                if self.tab_key() == "assistant" or for_sell:
                     self._fill_assistant()
 
         self.load_async(params, lambda p: self.data.item_analysis(*p), got, "analysis",
@@ -715,8 +783,8 @@ class ItemPage(Page):
             self._fill_head()
 
     def main_table(self):
-        return {1: self.assist_table, 2: self.book_table, 4: self.compare_table,
-                5: self.stats_table}.get(self.tabs.currentIndex())
+        return {"assistant": self.assist_table, "book": self.book_table,
+                "compare": self.compare_table, "stats": self.stats_table}.get(self.tab_key())
 
 
 def selltiming_text(t) -> str:
