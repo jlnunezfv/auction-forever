@@ -1102,3 +1102,83 @@ def test_item_decision_line():
     _t, _tone, flip = decision_line({"flip_ok": 1, "flip_units": 40, "flip_max_buy": 1200,
                                      "flip_profit": 21000})
     assert flip.startswith("Buy: up to 40 units at 12s 00c or less")
+def test_settings_simple_view_writes_the_advanced_settings(window):
+    from auction_forever import riskpreset
+    window.go("settings")
+    page = window.pages["settings"]
+    page.set_view(0)
+    assert page.views.currentIndex() == 0 and page.prefs["settings_view"] == "simple"
+    simple = page.simple
+    # Normal = the recommended values
+    assert simple.risk.currentData() == riskpreset.NORMAL
+    simple.target.setValue(90)
+    simple.sell_within.setCurrentIndex(simple.sell_within.findData(24))
+    simple.craft_floor.setChecked(False)
+    simple.risk.setCurrentIndex(simple.risk.findData(riskpreset.CAREFUL))
+    simple.risk.activated.emit(simple.risk.currentIndex())
+    values = page.analysis_values()
+    assert values["sell_target"] == 0.9 and values["timing_horizon"] == 24
+    assert values["craft_floor"] is False
+    for key, value in riskpreset.values(riskpreset.CAREFUL).items():
+        assert abs(values[key] - value) < 1e-6
+    # changing one preset setting by hand in Advanced makes it Custom
+    flip = next(t for t in page.analysis_tabs if t.group == "flip")
+    flip.editors["flip_z"].setValue(4.0)
+    assert simple.risk.currentData() == riskpreset.CUSTOM
+    # the tab titles carry a dot when one of their settings changed
+    i = [page.tabs.tabText(n) for n in range(page.tabs.count())].index("Flipping ●")
+    assert i > 0
+    flip.reset_all.click()
+    assert "Flipping" in [page.tabs.tabText(n) for n in range(page.tabs.count())]
+    assert not flip.dots["flip_z"].isVisible() and flip.changed_keys() == []
+    # budget is a window preference, kept at once
+    simple.budget.set_value(123456, emit=True)
+    assert page.prefs["flip_budget"] == 123456
+    page.save()
+    assert window.saved[-1].analysis["sell_target"] == 0.9
+
+
+def test_settings_advanced_search(window):
+    window.go("settings")
+    page = window.pages["settings"]
+    page.show_advanced("kelly")
+    assert page.views.currentIndex() == 1
+    visible = [page.tabs.tabText(i) for i in range(page.tabs.count())
+               if page.tabs.isTabVisible(i)]
+    assert visible == ["Flipping"]
+    flip = next(t for t in page.analysis_tabs if t.group == "flip")
+    assert flip.filter("kelly") == 4
+    assert "match" in page.search_result.text()
+    assert page.filter("download every") >= 1
+    assert page.tabs.isTabVisible(0)
+    assert page.filter("zzzz no such setting") == 0
+    assert page.search_result.text() == "Nothing matches"
+    page.search.clear()
+    assert all(page.tabs.isTabVisible(i) for i in range(page.tabs.count()))
+
+
+def test_first_time_setup(window, tmp_path):
+    from auction_forever.config import Config
+    page = window.pages["settings"]
+    assert not page.needs_setup()          # the fixture has API keys
+    cfg = Config()
+    page.shared.actions["config"] = lambda: cfg
+    assert page.needs_setup()
+    wizard = page.open_setup()
+    folder, addons, api, scan = wizard.steps
+    assert not folder.isComplete()
+    addons_dir = tmp_path / "World of Warcraft" / "_forever_" / "Interface" / "AddOns"
+    addons_dir.mkdir(parents=True)
+    folder.path.setText(str(addons_dir))
+    assert folder.isComplete()
+    assert folder.validatePage()
+    assert page.fields["wow_addons_path"].text() == str(addons_dir)
+    assert not api.isComplete()
+    api.client_id.setText("abc")
+    api.secret.setText("def")
+    assert api.isComplete() and api.validatePage(), api.status.text()
+    assert window.saved[-1].client_id == "abc"
+    assert window.saved[-1].wow_addons_path == str(addons_dir)
+    assert "house" in scan.found_text() or "No scan" in scan.found_text()
+    wizard.reject()
+    assert page.prefs["setup_done"] and not page.needs_setup()

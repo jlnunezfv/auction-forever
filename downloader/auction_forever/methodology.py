@@ -13,7 +13,7 @@ from __future__ import annotations
 import html as _html
 import re
 
-from . import homehouse, tuning
+from . import homehouse, riskpreset, tuning
 
 
 def _v(key: str) -> str:
@@ -977,6 +977,25 @@ row. Net per hour played = net / hours played, shown from {v("gold_min_play_hour
 <b>Top items</b> ({v("gold_top_items")}): sold = auction sale prices (before the cut) and
 vendor sales by item; bought = auction purchases, vendor purchases and buybacks.
 <b>Zones</b>: loot and quest gold by the zone where it came in.</p>
+"""),
+        ("settings", "18. Settings: Simple view, Risk preset and first-time setup", f"""
+<p>Settings has two views. <b>Simple</b> shows the settings most players need: your auction
+house and the characters found, the WoW AddOns folder and the addons installed, sell within
+({v("timing_horizon")}), the chance to sell aimed at ({v("sell_target")}), never selling a
+craft below its cost ({v("craft_floor")}), the flipping budget of the Opportunities page, the
+Risk preset, the theme and the item names. They are the same settings as in <b>Advanced</b>,
+not copies. Advanced keeps every setting in its tab, with a search over names and
+descriptions, a dot on each value changed from the recommended one (and on the title of its
+tab) and <b>Reset to recommended</b> on every tab.</p>
+<p><b>Risk preset.</b> One choice moves these Flipping settings together; Normal is the
+recommended values. When the values match no preset (one changed by hand in Advanced) the
+Simple view shows <b>Custom</b>.</p>
+<ul>{"".join(f"<li>{_html.escape(a)}: Careful {b}, Normal {c}, Bold {d}</li>"
+             for a, b, c, d in riskpreset.table())}</ul>
+<p><b>First-time setup</b> opens by itself while the Battle.net API keys are missing, and
+from Settings at any time: 1. the WoW AddOns folder, 2. install Auction Forever Scanner and
+Price Broker Forever, 3. the Battle.net API client ID and secret (saved here), 4. one auction
+house scan in the game, which finds your auction house (section 1).</p>
 """),
     ]
 

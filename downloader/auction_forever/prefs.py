@@ -34,6 +34,8 @@ DEFAULTS = {
     "gold_period": 0,           # Gold page: days shown (0 = the Settings default, -3 today)
     "gold_bucket": "",          # Gold page: chart bars ("" automatic, hour, day, week)
     "settings_tab": 0,
+    "settings_view": "simple",  # Settings: simple / advanced
+    "setup_done": False,        # First-time setup finished or closed once
     "pro_columns": False,       # tables: every analyst column (True) or the Simple view
     "hidden_columns": {},       # table key -> [column keys]
     "column_widths": {},        # table key -> {column key: width}

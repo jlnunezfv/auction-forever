@@ -1174,3 +1174,31 @@ row. Net per hour played = net / hours played, shown from 0.5 h played.
 **Top items** (25): sold = auction sale prices (before the cut) and
 vendor sales by item; bought = auction purchases, vendor purchases and buybacks.
 **Zones**: loot and quest gold by the zone where it came in.
+
+## 18. Settings: Simple view, Risk preset and first-time setup
+
+Settings has two views. **Simple** shows the settings most players need: your auction
+house and the characters found, the WoW AddOns folder and the addons installed, sell within
+(8 h), the chance to sell aimed at (80 %), never selling a
+craft below its cost (on), the flipping budget of the Opportunities page, the
+Risk preset, the theme and the item names. They are the same settings as in **Advanced**,
+not copies. Advanced keeps every setting in its tab, with a search over names and
+descriptions, a dot on each value changed from the recommended one (and on the title of its
+tab) and **Reset to recommended** on every tab.
+
+**Risk preset.** One choice moves these Flipping settings together; Normal is the
+recommended values. When the values match no preset (one changed by hand in Advanced) the
+Simple view shows **Custom**.
+
+- Cheaper than fair value by (z): Careful 3.5, Normal 3, Bold 2.5
+- Minimum return: Careful 20 %, Normal 10 %, Bold 5 %
+- False flips allowed (share): Careful 5 %, Normal 10 %, Bold 20 %
+- Kelly fraction: Careful 15 %, Normal 25 %, Bold 40 %
+- At most per item (share of capital): Careful 15 %, Normal 25 %, Bold 40 %
+- Buy at most (share of a day): Careful 20 %, Normal 30 %, Bold 50 %
+- Budget picker: chance to sell at least: Careful 70 %, Normal 50 %, Bold 35 %
+- Budget picker: weight of the bad case: Careful 1, Normal 0.5, Bold 0.25
+**First-time setup** opens by itself while the Battle.net API keys are missing, and
+from Settings at any time: 1. the WoW AddOns folder, 2. install Auction Forever Scanner and
+Price Broker Forever, 3. the Battle.net API client ID and secret (saved here), 4. one auction
+house scan in the game, which finds your auction house (section 1).

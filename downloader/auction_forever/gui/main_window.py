@@ -159,6 +159,8 @@ class MainWindow(QMainWindow):
         self.light_timer.start()
         shared.tasks_changed.connect(self.update_light)
         self.update_light()
+        # First start (no Battle.net API keys yet): First-time setup.
+        QTimer.singleShot(0, self.pages["settings"].first_run_check)
 
     # -- building -----------------------------------------------------------
     def _sidebar(self) -> QWidget:

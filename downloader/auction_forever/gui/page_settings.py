@@ -1,4 +1,9 @@
-"""Settings (inside the app): every setting of config.json, in tabs.
+"""Settings (inside the app): every setting of config.json.
+
+Two views: Simple (the ten settings most players need, settings_simple.py) and
+Advanced (every setting, in tabs, with a search box, a dot on the values
+changed from the recommended one and a reset per tab). First-time setup
+(setup_wizard.py) opens by itself while the Battle.net API keys are missing.
 
 Where each setting is stored: settings.py."""
 
@@ -8,14 +13,16 @@ import dataclasses
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QGroupBox, QHBoxLayout, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSpinBox,
-                               QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCheckBox, QComboBox,
+                               QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+                               QLabel, QLayout, QLineEdit, QMessageBox, QPushButton, QScrollArea,
+                               QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import addon_install, broker_export, datamove, dbfiles, ingame, tuning
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
-from .settings_analysis import AnalysisTab
+from .settings_analysis import DOT, AnalysisTab, matches
+from .settings_simple import SimpleView
 from .settings_pricing import PricingTab
 from .theme import THEMES
 from .widgets import label, pro_toggle, reset_all_column_orders
@@ -36,8 +43,8 @@ SHORTCUTS = (
 class SettingsPage(Page):
     key = "settings"
     title = "Settings"
-    subtitle = ("Saved in config.json next to the app. Hover a setting to see what it does."
-                " Downloads use the new settings at once.")
+    subtitle = ("Simple shows the settings most players need; Advanced shows every setting,"
+                " with a search. Saved in config.json next to the app.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
@@ -50,7 +57,19 @@ class SettingsPage(Page):
         reload = QPushButton("Reload config.json")
         reload.setToolTip("Read config.json again after editing it by hand")
         reload.clicked.connect(lambda: (shared.action("reload"), self.refresh()))
-        for b in (revert, raw, reload, save):
+        self.simple_button = QPushButton("Simple", checkable=True)
+        self.advanced_button = QPushButton("Advanced", checkable=True)
+        self.view_group = QButtonGroup(self)
+        self.view_group.setExclusive(True)
+        for i, b in enumerate((self.simple_button, self.advanced_button)):
+            self.view_group.addButton(b, i)
+            b.setToolTip("Simple: the settings most players need. Advanced: every setting.")
+        self.view_group.idClicked.connect(self.set_view)
+        setup = QPushButton("First-time setup...")
+        setup.setToolTip("WoW folder, addons, Battle.net API keys and your first scan, step by"
+                         " step")
+        setup.clicked.connect(self.open_setup)
+        for b in (self.simple_button, self.advanced_button, setup, revert, raw, reload, save):
             self.head_right.addWidget(b)
         self.message = label(wrap=True)
         self.add(self.message)
@@ -78,6 +97,8 @@ class SettingsPage(Page):
             tab = PricingTab(key, text, self) if key == "sell" else AnalysisTab(key, text)
             self.analysis_tabs.append(tab)
             self.tabs.addTab(tab, title)
+            tab.changed.connect(self._tab_changed)
+        self.tab_titles = [self.tabs.tabText(i) for i in range(self.tabs.count())]
 
         self.fields: dict[str, QWidget] = {}
         api = QGroupBox("Battle.net API")
@@ -292,7 +313,26 @@ class SettingsPage(Page):
         for key, widget in self.fields.items():
             if key in HELP:
                 widget.setToolTip(HELP[key])
-        self.add(self.tabs, 1)
+
+        # Advanced: a search over every setting, then the tabs.
+        advanced = QWidget()
+        lay = QVBoxLayout(advanced)
+        lay.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        self.search = QLineEdit(placeholderText="Search the settings (name or description)")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.filter)
+        self.search_result = label(muted=True)
+        row.addWidget(self.search, 1)
+        row.addWidget(self.search_result)
+        lay.addLayout(row)
+        lay.addWidget(self.tabs, 1)
+        self.simple = SimpleView(self)
+        self.views = QStackedWidget()
+        self.views.addWidget(self.simple)
+        self.views.addWidget(advanced)
+        self.add(self.views, 1)
+        self.set_view(1 if self.prefs["settings_view"] == "advanced" else 0)
 
     # -- WoW: Forever addon ----------------------------------------------------
     def _reset_column_orders(self) -> None:
@@ -477,6 +517,8 @@ class SettingsPage(Page):
                      f"Price Broker Forever installed: version {version or '(no number)'}.")
         last = broker_export.status_text(broker_export.load_status(self.data.db_path.parent))
         self.broker_status.setText(" ".join(t for t in (problem, installed, last) if t))
+        if hasattr(self, "simple"):
+            self.simple.show_addons()
 
     def _download_recipes(self) -> None:
         get = self.shared.actions.get("config")
@@ -946,6 +988,8 @@ class SettingsPage(Page):
         self._fill_home_houses(cfg)
         for tab in self.analysis_tabs:
             tab.set_values(cfg.analysis)
+        self.simple.fill()
+        self.simple.show_characters()
         problems = self.shared.actions.get("problems", lambda: [])()
         self._show_message(" ".join(problems), "Bad" if problems else None)
 
@@ -979,6 +1023,8 @@ class SettingsPage(Page):
                 box.addItem(f"House {wanted} (not downloaded)", wanted)
                 index = box.count() - 1
             box.setCurrentIndex(max(0, index))
+        if hasattr(self, "simple"):
+            self.simple.show_houses(found, chosen)
 
     def _home_market_picked(self, _index=None) -> None:
         market = self.home_market.currentData() or ""
@@ -1048,6 +1094,77 @@ class SettingsPage(Page):
             self.shared.mark_dirty(*[k for k in ("home", "opportunities", "myauctions",
                                                  "portfolio", "methodology", "item")])
 
+    # -- Simple / Advanced ------------------------------------------------------
+    def set_view(self, index: int) -> None:
+        """0 = Simple, 1 = Advanced (remembered in prefs.json)."""
+        self.views.setCurrentIndex(index)
+        (self.simple_button if index == 0 else self.advanced_button).setChecked(True)
+        view = "advanced" if index else "simple"
+        if self.prefs["settings_view"] != view:
+            self.prefs["settings_view"] = view
+        if index == 0:
+            self.simple.fill()
+
+    def show_advanced(self, query: str = "") -> None:
+        """Open the Advanced view, searching for query."""
+        self.set_view(1)
+        self.search.setText(query)
+        self.search.setFocus()
+
+    def _tab_changed(self) -> None:
+        """A dot on the title of every tab with a changed setting; the Simple
+        view follows the Advanced editors."""
+        if not hasattr(self, "tab_titles"):
+            return
+        first = len(self.tab_titles) - len(self.analysis_tabs)
+        for n, tab in enumerate(self.analysis_tabs):
+            title = self.tab_titles[first + n]
+            self.tabs.setTabText(first + n, f"{title} {DOT}" if tab.changed_keys() else title)
+        if hasattr(self, "simple"):
+            self.simple.fill()
+
+    def filter(self, query: str) -> int:
+        """Show only the settings that have every word of the search in their
+        name or description (the tabs without one are hidden). Returns how many
+        settings are shown."""
+        query = query.strip()
+        first = len(self.tab_titles) - len(self.analysis_tabs)
+        total = 0
+        for i in range(self.tabs.count()):
+            if i < first:
+                n = _filter_form_tab(self.tabs.widget(i), query)
+            else:
+                n = self.analysis_tabs[i - first].filter(query)
+            self.tabs.setTabVisible(i, n > 0 or not query)
+            total += n
+        if query and not self.tabs.isTabVisible(self.tabs.currentIndex()):
+            for i in range(self.tabs.count()):
+                if self.tabs.isTabVisible(i):
+                    self.tabs.setCurrentIndex(i)
+                    break
+        self.search_result.setText("" if not query else
+                                   "Nothing matches" if not total else
+                                   f"{total} setting{'s' if total != 1 else ''} match")
+        return total
+
+    # -- first-time setup --------------------------------------------------------
+    def needs_setup(self) -> bool:
+        get = self.shared.actions.get("config")
+        cfg = get() if get else None
+        return (cfg is not None and not self.prefs["setup_done"]
+                and not (cfg.client_id and cfg.client_secret))
+
+    def first_run_check(self) -> None:
+        """Open First-time setup by itself on the first start (no API keys yet)."""
+        if self.needs_setup():
+            self.open_setup()
+
+    def open_setup(self):
+        from .setup_wizard import SetupWizard
+        wizard = SetupWizard(self, self.window())
+        wizard.open()
+        return wizard
+
     def _show_message(self, text: str, kind: str | None) -> None:
         self.message.setObjectName(kind or "")
         self.message.setStyleSheet("")  # re-read the style of the new name
@@ -1055,3 +1172,50 @@ class SettingsPage(Page):
         self.message.style().polish(self.message)
         self.message.setText(text)
         self.message.setVisible(bool(text))
+
+
+def _texts(item) -> list[str]:
+    """The texts and tooltips of a form row's widgets (for the search)."""
+    if isinstance(item, QLayout):
+        out: list[str] = []
+        for i in range(item.count()):
+            sub = item.itemAt(i)
+            target = sub.widget() or sub.layout()
+            if target is not None:
+                out.extend(_texts(target))
+        return out
+    out = []
+    for w in (item, *item.findChildren(QWidget)):
+        if isinstance(w, (QLabel, QAbstractButton)):
+            out.append(w.text())
+        if isinstance(w, QLineEdit):
+            out.append(w.placeholderText())
+        out.append(w.toolTip())
+    return out
+
+
+def _filter_form_tab(tab: QWidget, query: str) -> int:
+    """Filter the rows of every group box of a General / Files / Window tab;
+    a match on the box title shows the whole box. Returns the rows shown."""
+    shown = 0
+    for box in tab.findChildren(QGroupBox):
+        form = box.layout()
+        if not isinstance(form, QFormLayout):
+            continue
+        whole = not query or matches(query, box.title())
+        here = 0
+        for r in range(form.rowCount()):
+            texts = []
+            for role in (QFormLayout.LabelRole, QFormLayout.FieldRole, QFormLayout.SpanningRole):
+                item = form.itemAt(r, role)
+                if item is None:
+                    continue
+                target = item.widget() or item.layout()
+                if target is not None:
+                    texts.extend(_texts(target))
+            ok = whole or matches(query, *texts)
+            form.setRowVisible(r, ok)
+            here += ok
+        box.setVisible(here > 0)
+        shown += here
+    return shown
