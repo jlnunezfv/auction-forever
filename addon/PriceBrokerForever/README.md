@@ -317,6 +317,14 @@ switches the floor off in this addon. The crafts are saved in
 `PriceBrokerForeverDB.craftCosts[itemID]` (`at`, `units`, `cost` per unit,
 `recipe`; the last 50 per item).
 
+Since 1.19.0 the item card shows it: **Craft cost (when crafted)** or **Craft
+cost (today's mats)** is the cost per unit, and **Break-even (+ AH costs)** is
+the floor above, the lowest price the add-on will suggest. When the break-even
+is above the app's floor, the **Floor** line becomes **Floor (your craft
+cost)** in orange. Items you do not craft show neither line. **Max (rarely
+sells above)** is the ceiling: this item has almost never sold above it in your
+auction house.
+
 ## Selling results in the app
 
 Since version 1.8.0 every post made in the Price Broker tab also records the

@@ -133,6 +133,28 @@ class CraftCostTest(BrokerTestCase):
         self.assertEqual(price, 1000)
         self.assertNotIn("crafting", reason)
 
+    def card_rows(self, craft, floor=800):
+        blocks = self.ns.UI.SellBlocks(self.lua.eval(f"{{ p8 = 1000, floor = {floor}, max = 1500 }}"),
+                                       self.lua.eval("{ sellWithin = 8 }"), "pve_horde", 8, 0,
+                                       self.lua.eval(craft) if craft else None)
+        grid = next(blocks[i] for i in range(1, len(blocks) + 1) if blocks[i].kind == "grid")
+        return [(grid.rows[i].label, grid.rows[i].value, grid.rows[i].color)
+                for i in range(1, len(grid.rows) + 1)]
+
+    def test_card_shows_craft_cost_and_break_even(self):
+        rows = self.card_rows("{ price = 2158, cost = 2050, source = 'recorded' }")
+        self.assertEqual(rows[0], ("Floor (your craft cost)", "M(2158)", "orange"))
+        self.assertEqual(rows[1][0], "Max (rarely sells above)")
+        self.assertEqual(rows[2], ("Craft cost (when crafted)", "M(2050)", "yellow"))
+        self.assertEqual(rows[3], ("Break-even (+ AH costs)", "M(2158)", "yellow"))
+        # the app's floor is higher: it stays, the craft lines are still shown
+        rows = self.card_rows("{ price = 700, cost = 600.4, source = 'current' }", floor=800)
+        self.assertEqual(rows[0], ("Floor (lowest worth posting)", "M(800)", None))
+        self.assertEqual(rows[2][:2], ("Craft cost (today's mats)", "M(600)"))
+        # not a craft: only floor and max
+        self.assertEqual([r[0] for r in self.card_rows(None)],
+                         ["Floor (lowest worth posting)", "Max (rarely sells above)"])
+
     def test_load_message_mentions_the_floor(self):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Crafting floor: on (cost when crafted, else today's material cost,"

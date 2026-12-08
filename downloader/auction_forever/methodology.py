@@ -482,6 +482,10 @@ but when the floor is above the cheapest other auction, Price Broker suggests Wa
 instead: {v("craft_floor_wait")}. You can always type a price yourself. What you paid is
 already spent: if the market stays below your cost for good, waiting can cost more than
 selling.</p>
+<p>The item card of the Price Broker tab shows it (since 1.19.0): <i>Craft cost (when crafted)</i>
+or <i>Craft cost (today's mats)</i>, per unit, and <i>Break-even (+ AH costs)</i>, the crafting
+floor above. When the break-even is above the app's floor, the Floor line shows it in orange
+as <i>Floor (your craft cost)</i>. Items with no crafting cost show neither line.</p>
 <p><b>The craft list and the buy list.</b> The reagents of every recipe of the craft list
 are added up per market; what your characters hold (bags, bank, mail) is subtracted:
 {v("craft_subtract_held")}. Reagents cheaper at a vendor go to a vendor list: the addon
