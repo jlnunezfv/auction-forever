@@ -106,6 +106,10 @@ QWidget {{ font-size: 10pt; }}
 QProgressBar#SyncBar {{ background: {sidebar}; border: none; border-radius: 2px; }}
 QProgressBar#SyncBar::chunk {{ background: {accent}; border-radius: 2px; }}
 #ContextBar {{ background: {base}; border-bottom: 1px solid {border}; }}
+#SubNavBar {{ background: {base}; border-bottom: 1px solid {border}; }}
+QTabBar#SubNav::tab {{ padding: 6px 14px; border: none; color: {muted}; background: transparent; }}
+QTabBar#SubNav::tab:selected {{ color: {text}; border-bottom: 2px solid {accent}; font-weight: 600; }}
+QTabBar#SubNav::tab:hover {{ color: {text}; }}
 #PageTitle {{ font-size: 16pt; font-weight: 600; }}
 #Muted, QLabel[muted="true"] {{ color: {muted}; }}
 #MoreButton {{ color: {accent}; border: none; background: transparent; }}

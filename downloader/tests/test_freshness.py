@@ -92,7 +92,6 @@ def test_every_page_has_its_inputs():
     pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
     from auction_forever.gui import main_window
 
-    for _key, pages in main_window.SECTIONS:
-        for key, _text in pages:
-            assert key in freshness.SCREEN_INPUTS
+    for key in main_window.PAGE_KEYS:
+        assert key in freshness.SCREEN_INPUTS
     assert "item" in freshness.SCREEN_INPUTS

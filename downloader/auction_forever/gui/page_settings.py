@@ -22,7 +22,7 @@ from .widgets import label, pro_toggle, reset_all_column_orders
 
 SHORTCUTS = (
     ("Ctrl+F", "Search an item"),
-    ("Ctrl+1 ... Ctrl+0", "Go to the first ten pages of the sidebar"),
+    ("Ctrl+1 ... Ctrl+8", "Go to the destinations of the sidebar (Today ... Help)"),
     ("Alt+Left", "Back (from an item sheet)"),
     ("F5", "Read the data again"),
     ("Ctrl+D", "Download now"),
