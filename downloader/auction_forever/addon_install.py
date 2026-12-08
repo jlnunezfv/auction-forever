@@ -186,7 +186,7 @@ def latest_version(token: str, addon: str = ADDON, opener=_request) -> str | Non
 
 
 def latest_app_version(token: str, opener=_request) -> str | None:
-    """Version of the newest AuctionForever.exe built from main (1.0.<build
+    """Version of the newest AuctionForever.exe built from main (<series>.<build
     number>, the number GitHub gives the build run), or None."""
     build = latest_build(token, BRANCH, opener=opener, artifact=APP_ARTIFACT)
     if build is None or not build.run_id:
@@ -199,7 +199,8 @@ def latest_app_version(token: str, opener=_request) -> str | None:
         raise _http_error(exc) from exc
     except OSError as exc:
         raise InstallError(f"Could not reach GitHub: {exc}") from exc
-    return f"1.0.{run.get('run_number')}" if run.get("run_number") else None
+    from . import SERIES
+    return f"{SERIES}.{run.get('run_number')}" if run.get("run_number") else None
 
 
 def _version_key(version: str) -> tuple:

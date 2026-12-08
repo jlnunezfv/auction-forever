@@ -13,7 +13,7 @@ from .page import Page
 from .page_item import AlertDialog
 from .page_portfolio import trade
 from .theme import colors
-from .widgets import Card, Col, DataTable, card_row, label
+from .widgets import Card, Col, DataTable, card_row, label, pro_toggle
 
 
 def _named(rows: list[dict]) -> list[dict]:
@@ -25,7 +25,7 @@ def _named(rows: list[dict]) -> list[dict]:
 class OpportunitiesPage(Page):
     key = "opportunities"
     title = "Opportunities"
-    subtitle = ("Flips: listings well under their fair value that you can post again with a"
+    subtitle = ("What to buy now and post again for a profit. Flips: listings well under their fair value that you can post again with a"
                 " net profit after the cut and the deposit. Vendor: listings cheaper than a"
                 " vendor pays. Between auction houses: buy here, sell in another auction house"
                 " of your server type. My flips: the flips you really bought and how they"
@@ -52,10 +52,14 @@ class OpportunitiesPage(Page):
         self.near.toggled.connect(self._near_changed)
         bar.addWidget(self.near)
         bar.addStretch(1)
+        bar.addWidget(pro_toggle(self.prefs))
+        bar.addSpacing(12)
         self.count = label(muted=True)
         bar.addWidget(self.count)
         self.layout_.addLayout(bar)
         self.table = DataTable("flips", [
+            Col("decision", "Decision", "decision", "Buy: passes every check now. Skip: fails"
+                " one check (Why not says which; near misses only)", 90),
             Col("item_id", "Item ID", "id", hidden=True),
             Col("name", "Item", width=210), Col("suffix", "Modifier", hidden=True),
             Col("flip_units", "Buy units", "num", "Units to buy: the cheap listings up to the"
@@ -67,20 +71,21 @@ class OpportunitiesPage(Page):
                 " flip's listing time at that price (calibrated)"),
             Col("flip_profit", "Net profit", "money", "Expected profit after the cut, the"
                 " deposits and the unsold units", 120),
-            Col("flip_roi", "Return", "signed", "Net profit / cost"),
+            Col("flip_roi", "Return", "signed", "Net profit / cost", pro=True),
             Col("flip_cvar", "Bad case", "money", "Average result of the worst outcomes"
-                " (CVaR): what you lose when it goes wrong", 120),
-            Col("flip_exit_h", "Exit (h)", "hours_dur", "Expected time to sell them all"),
+                " (CVaR): what you lose when it goes wrong", 120, pro=True),
+            Col("flip_exit_h", "Exit (h)", "hours_dur", "Expected time to sell them all",
+                pro=True),
             Col("flip_z", "Signal (z)", "rate", "How far under fair value, in standard"
-                " deviations: -2 or less is a real gap"),
+                " deviations: -2 or less is a real gap", pro=True),
             Col("fair_value", "Fair value", "money", "Price the market comes back to (Kalman"
-                " filter of the hourly lowest price)", 120, hidden=True),
+                " filter of the hourly lowest price)", 120, hidden=True, pro=True),
             Col("half_life_h", "Half-life (h)", "rate", "Hours a gap usually takes to close"
-                " half way", hidden=True),
+                " half way", hidden=True, pro=True),
             Col("flip_kelly", "Stake", "pct", "Share of your flip capital to put in"
-                " (fractional Kelly)", hidden=True),
-            Col("velocity_per_hour", "Sales / hour", "rate"),
-            Col("grade", "Confidence"),
+                " (fractional Kelly)", hidden=True, pro=True),
+            Col("velocity_per_hour", "Sales / hour", "rate", pro=True),
+            Col("grade", "Confidence", pro=True),
             Col("flip_why", "Why not", width=260),
         ], self.prefs, row_menu=self._menu)
         self.table.set_style(self._style)
@@ -348,6 +353,8 @@ class OpportunitiesPage(Page):
 
     def _show(self, result) -> None:
         flips, vendor, between, mine = result
+        for r in flips:
+            r["decision"] = "Buy" if r.get("flip_ok") else "Skip"
         self.table.set_rows(flips)
         self._pick()
         self.vendor.set_rows(vendor)

@@ -141,6 +141,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.nav, 1)
         self.side_foot = QLabel("", objectName="SidebarFoot")
         self.side_foot.setWordWrap(True)
+        self.side_foot.setToolTip("The auction house the pages show. Change it in"
+                                  " Settings > Window.")
         layout.addWidget(self.side_foot)
         # Always visible at the bottom: get new data and see when it last came in.
         self.sync_download = SyncButton("Download API", [
@@ -172,13 +174,13 @@ class MainWindow(QMainWindow):
         bar = QFrame(objectName="ContextBar")
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(16, 8, 16, 8)
+        # The auction house shown is chosen in Settings > Window (your own
+        # house is found by itself) and named at the foot of the sidebar; the
+        # top bar keeps only the search.
         self.market = QComboBox()
-        self.market.setToolTip("The auction house the pages show: every auction house of a"
-                               " server type and faction added up (all PvE Horde realms...)")
+        self.market.setToolTip("The auction house the pages show (yours by default)")
         self.market.setMinimumWidth(190)
         self.market.currentIndexChanged.connect(self._market_picked)
-        layout.addWidget(self.market)
-        layout.addSpacing(12)
         self.search = QLineEdit(placeholderText="Search an item by name or ID   (Ctrl+F)")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(320)
@@ -191,15 +193,6 @@ class MainWindow(QMainWindow):
         self.search.textEdited.connect(self._search_typed)
         self.search.returnPressed.connect(self._search_enter)
         layout.addWidget(self.search, 1)
-        layout.addSpacing(12)
-        self.names = QComboBox()
-        self.names.addItem("Blizzard names", "blizzard")
-        self.names.addItem("Wowhead names", "wowhead")
-        self.names.setToolTip("Which item names the lists show")
-        self.names.setCurrentIndex(max(0, self.names.findData(self.shared.prefs["names"])))
-        self.names.currentIndexChanged.connect(
-            lambda: self.shared.set_names(self.names.currentData()))
-        layout.addWidget(self.names)
         self._fill_context()
         return bar
 

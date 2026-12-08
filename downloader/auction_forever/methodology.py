@@ -237,6 +237,12 @@ the mean result of the worst {v("flip_cvar_q")} of them. The stake is a fraction
 auction house of the same server type; the net there is the 24 h price x (1 - its cut),
 times (1 - neutral cut) to move goods between factions, and needs a return of
 {v("spread_min_roi")}.</p>
+<p><b>Decision column</b> (Opportunities, Flips): <b>+ Buy</b> when the flip passes every
+check above; <b>\u2013 Skip</b> when it fails one (near misses only; Why not says which).
+The table shows the columns needed to decide (Simple view); "Pro columns" (page head, a
+table header's right-click menu or Settings &gt; Window) also shows the analyst columns:
+return, bad case, exit, signal (z), fair value, half-life, stake, sales per hour and
+confidence. The numbers are the same in both views.</p>
 <p>Flips that pass every check go to the buy list of Price Broker Forever
 ({v("flip_auto_buy_list")}) and, after a download, to a Windows notice when they make at
 least {v("notify_min_profit")} ({v("notify_flips")}).</p>
@@ -329,6 +335,12 @@ it ends is low and posting again at the suggested price pays more after the depo
 ends within {v("ending_hours")} is left to run (cancelling it loses the deposit). The data is
 <b>old</b> after {v("stale_minutes")}: the status bar and the Today page then warn that the
 prices may be out of date.</p>
+<p>The advice is the <b>Decision</b> column, with an icon so it does not rest on colour alone:
+\u2713 Keep, ! Repost lower, \u2193 Priced low, \u2016 Wait, \u21bb Let it expire, then repost,
+? Not enough data. The Simple view shows the columns needed to act (price, cheapest of others,
+suggested price, chance in 24 h, when to sell); "Pro columns" adds the rest (time left,
+chance in the time left, units cheaper, unsold in a row, usual price, expected gold, if
+reposted, seen in).</p>
 <p><b>Which auctions are listed.</b> Your auctions come from the in-game scans (the game
 names the seller only there) and are then followed in every API download. An auction posted
 with Price Broker after the latest in-game scan of its faction's auction house is listed

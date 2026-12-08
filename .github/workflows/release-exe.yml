@@ -50,11 +50,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: exe-1.0.${{ steps.stamp.outputs.build }}-${{ github.run_number }}
+          TAG: exe-2.0.${{ steps.stamp.outputs.build }}-${{ github.run_number }}
         run: |
           gh release create "$TAG" dist/AuctionForever.exe dist/AuctionForever.exe.sha256 \
             --repo "${{ github.repository }}" --target "${{ github.sha }}" \
-            --title "AuctionForever.exe 1.0.${{ steps.stamp.outputs.build }}" \
+            --title "AuctionForever.exe 2.0.${{ steps.stamp.outputs.build }}" \
             --notes "Built from main (${{ github.sha }}). Replace your AuctionForever.exe with this one."
           gh release list --repo "${{ github.repository }}" --limit 50 --json tagName --jq '.[].tagName' |
           { grep '^exe-' || true; } | { grep -vx "$TAG" || true; } | while read -r old; do

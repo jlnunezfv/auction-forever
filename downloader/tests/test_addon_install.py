@@ -125,7 +125,7 @@ def test_latest_version_only_takes_main():
         return io.BytesIO(json.dumps(payload).encode())
 
     assert ai.latest_version("tok", "PriceBrokerForever", opener=opener) == "1.5.0"
-    assert ai.latest_app_version("tok", opener=opener) == "1.0.321"
+    assert ai.latest_app_version("tok", opener=opener) == "2.0.321"
     assert ai.version_check_text(ai.APP_ARTIFACT, "1.0.300", "1.0.321") == (
         "Auction Forever app: this exe 1.0.300 | newest 1.0.321 |"
         " UPDATE NEEDED (run Update-AuctionForever.bat)")

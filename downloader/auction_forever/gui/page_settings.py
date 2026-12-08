@@ -18,7 +18,7 @@ from .page import Page
 from .settings_analysis import AnalysisTab
 from .settings_pricing import PricingTab
 from .theme import THEMES
-from .widgets import label, reset_all_column_orders
+from .widgets import label, pro_toggle, reset_all_column_orders
 
 SHORTCUTS = (
     ("Ctrl+F", "Search an item"),
@@ -267,17 +267,23 @@ class SettingsPage(Page):
         form.addRow("Item names", self.names)
         self.home_market = QComboBox()
         self.home_market.setToolTip("The auction house the app opens on (yours). Every auction"
-                                    " house is analysed anyway; the top bar switches between"
-                                    " them.")
+                                    " house is analysed anyway; \"Auction house shown now\""
+                                    " switches between them.")
         self.home_market.activated.connect(self._home_market_picked)
         form.addRow("My auction house", self.home_market)
+        window = getattr(shared, "window", None)
+        if window is not None and getattr(window, "market", None) is not None:
+            # The switch that used to sit in the top bar (2.0: the top bar is
+            # only the search, the house name shown as text).
+            form.addRow("Auction house shown now", window.market)
+        form.addRow("Tables", pro_toggle(self.prefs))
         self.reset_order = QPushButton("Reset column order of every table")
         self.reset_order.setToolTip(
             "Drag a column header to move a column; the app remembers the new order of every"
             " table. This puts every table back to its default column order (widths and"
             " hidden columns stay as they are; right-click a header for those).")
         self.reset_order.clicked.connect(self._reset_column_orders)
-        form.addRow("Tables", self.reset_order)
+        form.addRow("", self.reset_order)
         keys = label("<br>".join(f"<b>{k}</b>: {t}" for k, t in SHORTCUTS), wrap=True)
         form.addRow("Shortcuts", keys)
         right.addWidget(look)

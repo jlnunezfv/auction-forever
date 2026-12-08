@@ -83,7 +83,7 @@ def trade(page: Page, row: dict, kind: str) -> bool:
 class PortfolioPage(Page):
     key = "portfolio"
     title = "Portfolio"
-    subtitle = ("What your characters hold and what it is worth now, what you made (sales"
+    subtitle = ("What you hold and what you made. What your characters hold and what it is worth now, what you made (sales"
                 " minus what the items cost, first in first out) and your paper trades. Holdings"
                 " and purchases come from Price Broker Forever; you can also type purchases.")
 

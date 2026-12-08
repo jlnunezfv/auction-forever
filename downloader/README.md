@@ -80,22 +80,27 @@ One window with a **sidebar** on the left, in four sections: **Sell** (Today,
 My auctions, Portfolio, Gold), **Buy and market** (Opportunities, Watchlist,
 Market), **Data** (Auction browser, In-game scans, Download status) and
 **Check the app** (Checks of the method) and **App** (Maintenance, Settings,
-Log, Formulas & methodology), and a **bar at
-the top**
-that every page follows:
+Log, Formulas & methodology), and a **bar at the top** with the **search**:
+type part of an item name (Blizzard's or Wowhead's) or an item ID and pick the
+item to open its sheet (Ctrl+F).
 
-- **Auction house:** which auction house the pages show: the **Alliance,
-  Horde or neutral auction house of one server type** (for example "PvE Horde
-  auction house"). In WoW: Forever every realm of the same server type and
-  faction trades in the same auction house, so the app adds up all the realm
-  houses the API lists for it and analyses them as one. Only auction houses
-  with data are offered. The choice is remembered. The separate realm houses
-  only appear in Maintenance → Database management (and Download status), for
-  administration.
-- **Search:** type part of an item name (Blizzard's or Wowhead's) or an item
-  ID and pick the item to open its sheet (Ctrl+F).
-- **Blizzard names / Wowhead names:** which item names the lists show
-  (Wowhead's where known, else Blizzard's).
+**Which auction house the pages show** is named at the foot of the sidebar
+("Showing: PvE Horde auction house"). It is your own house by default (found
+by itself from your in-game scans); switch it in Settings → Window →
+"Auction house shown now". In WoW: Forever every realm of the same server type
+and faction trades in the same auction house; the separate realm houses only
+appear in Maintenance → Database management (and Download status), for
+administration. **Item names** (Blizzard's or Wowhead's) are chosen in
+Settings → Window too.
+
+**Simple view and Pro columns (2.0).** Opportunities and My auctions open in
+a Simple view: a **Decision** column first (+ Buy / – Skip for flips; ✓ Keep,
+! Repost lower, ↓ Priced low, ‖ Wait, ↻ Let it expire, ? Not enough data for
+your auctions; an icon so the advice does not rest on colour alone) and only
+the columns needed to act. Tick **Pro columns** (page head, a table header's
+right-click menu or Settings → Window) to see every analyst column too
+(signal, fair value, stake, bad case...). Each page has a one-line
+explanation under its title; **More ▸** shows the rest.
 
 **Download API and Import in-game** are pinned to the bottom of the sidebar,
 always visible. Each shows the time its data last came in (HH:MM), what comes
@@ -812,8 +817,10 @@ in-game addon with one click.
    or restart WoW. **Check for a new version** shows one short line: the version
    in the game, the newest version on GitHub and whether to update; and a
    second line with the same for the app itself. Only builds of `main` count.
-   The app's version is `1.0.<build number>`: the number goes up by itself
-   with every exe GitHub builds, and the window title shows it.
+   The app's version is `2.0.<build number>`: the number goes up by itself
+   with every exe GitHub builds, and the window title shows it. The 2.0
+   series is the user interface redesign; the app as it was before it is
+   frozen as the GitHub release `v1.0.340`.
 
 The same AddOns folder tells the window where the addon's scans are saved;
 see [In-game scans](#in-game-scans).

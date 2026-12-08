@@ -61,7 +61,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
-      - name: Stamp the version (1.0.<build number>)
+      - name: Stamp the version (<series>.<build number>, series in auction_forever/__init__.py)
         shell: bash
         env:
           BUILD: ${{ github.run_number }}
