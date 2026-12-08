@@ -257,7 +257,7 @@ auction house of the same server type; the net there is the 24 h price x (1 - it
 times (1 - neutral cut) to move goods between factions, and needs a return of
 15 %.
 
-**Decision column** (Opportunities, Flips): **+ Buy** when the flip passes every
+**Decision column** (Buy, Flips): **+ Buy** when the flip passes every
 check above; **– Skip** when it fails one (near misses only; Why not says which).
 The table shows the columns needed to decide (Simple view); "Pro columns" (page head, a
 table header's right-click menu or Settings > Window) also shows the analyst columns:
@@ -295,7 +295,7 @@ purchase made in Broker Buy, for 14 days, and offers it when you post the item: 
 price button fills it in, and the price mode Flip uses it for every flip (other items get
 the Smart price). The Smart, App and Undercut prices stay available for the same item.
 
-**Budget picker** (Opportunities, under the Flips list): you type the gold to spend and
+**Budget picker** (Buy, Flips, under the list): you type the gold to spend and
 the flip time (2, 8 or 24 hours, or any) and it picks the flips of the list above that make
 the most of that gold; they are highlighted in the list and can be sent to the buy list.
 
@@ -328,8 +328,8 @@ fewest flips is taken (0 % = off). Every flip taken pays a fixed penalty P in th
 raised by bisection (10 steps) while the selection still keeps the value needed. Flips worth
 less than P are left out, also when filling the gold left.
 
-**My flips** (Opportunities, My flips): the flips you really tried and how they ended.
-A flip is a real purchase (Broker Buy tab, typed by hand or recorded from Opportunities;
+**My flips** (Results, My flips): the flips you really tried and how they ended.
+A flip is a real purchase (Broker Buy tab, typed by hand or recorded from Buy, Flips;
 off = only purchases with a planned resale price). Purchases of the
 same item by the same character within 60 of each other are one
 flip. Its units are followed first in, first out with the mailbox results of the item after
@@ -437,7 +437,7 @@ The same value plus your gold (saved by Price Broker Forever) is the flip capita
 capital setting is 0 and "Capital 0 = my gold and holdings" is on.
 
 - **Cost**: your purchases (the Buy tab of Price Broker Forever, typed by hand, or
-recorded from Opportunities) matched first in, first out with the units sold. Units with no
+recorded from Buy, Flips) matched first in, first out with the units sold. Units with no
 purchase (farmed, crafted) have no cost, so their profit is not shown.
 
 - **Profit by item** = sales after the cut - FIFO cost of the units sold; return =

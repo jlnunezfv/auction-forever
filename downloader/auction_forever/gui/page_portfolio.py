@@ -176,19 +176,19 @@ class PortfolioPage(Page):
         self.items.set_empty("No sale in the period. Sales come from your mailbox (scanner"
                              " addon); the profit needs the purchases.")
         self.days.set_empty("No sales, deposits or purchases in the period.")
-        self.paper.set_empty("No paper trade. In Opportunities, right-click a flip and choose"
+        self.paper.set_empty("No paper trade. In Buy, Flips, right-click a flip and choose"
                              " Follow on paper: it is checked against what really sold.")
-        self.shopping.set_empty("The buy list is empty. In Opportunities, right-click a row and"
+        self.shopping.set_empty("The buy list is empty. In Buy, Flips, right-click a row and"
                                 " choose Add to the buy list.")
         self.buys.set_empty("No purchase recorded. Buy in the Broker Buy tab of the game, or"
-                            " record one here or from Opportunities.")
+                            " record one here or from Buy, Flips.")
         for table in (self.holdings, self.items, self.paper, self.shopping, self.buys):
             table.activated.connect(lambda r: shared.open_item(r["item_id"], r.get("suffix")))
         shop = QWidget()
         lay = QVBoxLayout(shop)
         lay.setContentsMargins(0, 6, 0, 0)
         lay.addWidget(label("Sent to the Buy tab of Price Broker Forever with the next export."
-                            " Add items from Opportunities (right-click a row). An entry stays"
+                            " Add items from Buy, Flips (right-click a row). An entry stays"
                             " here until you remove it, also when its cheap listing is gone:"
                             " tick entries and click Remove selected, or remove the ones not"
                             " for sale. The game shows the change after the next export and"
@@ -347,7 +347,7 @@ class PortfolioPage(Page):
         row = self.holdings.current() or self.items.current()
         if not row:
             self.count.setText("Select an item in Holdings or Profit by item first, or record"
-                               " purchases from Opportunities or the item sheet.")
+                               " purchases from Buy, Flips or the item sheet.")
             return
         if trade(self, dict(row), "buy"):
             self.refresh()

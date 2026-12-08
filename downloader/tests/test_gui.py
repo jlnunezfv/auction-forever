@@ -96,7 +96,8 @@ def test_sidebar_from_the_item_sheet_goes_where_clicked(window):
     settle(window)
     assert window.nav.focusPolicy() == Qt.NoFocus
     window.nav.itemClicked.emit(window.nav.item(window.nav_row("auctions")))
-    assert window.current_page().key == "auctions"
+    assert window.current_sub.startswith("explore/")   # the Explore destination
+    assert window.current_page().key in ("market", "auctions")
     settle(window)
 
 
@@ -258,12 +259,11 @@ def test_ingame_page(app, tmp_path):
     w = MainWindow(shared)
     try:
         nav = [w.nav.item(i).text() for i in range(w.nav.count())]
-        assert any("In-game scans  (1 new)" in t for t in nav)
+        assert any("Data & health  (1 new)" in t for t in nav)
         w.go("ingame")
         settle(w)
         page = w.pages["ingame"]
-        assert not any("new)" in w.nav.item(i).text() for i in range(w.nav.count())
-                       if "In-game" in w.nav.item(i).text())
+        assert not any("new)" in w.nav.item(i).text() for i in range(w.nav.count()))
         assert [s["status"] for s in page.scans.rows()] == ["complete", "aborted"]
         rows = page.auctions.rows()
         assert [r["mark"] for r in rows][:2] == ["✓", "✓"] and len(rows) == 5
@@ -518,17 +518,41 @@ def test_sidebar_sections_and_my_auctions(window):
 
     from PySide6.QtCore import Qt
 
-    from auction_forever.gui.main_window import SECTIONS
+    from auction_forever.gui.main_window import ALL_DESTINATIONS, DESTINATIONS
 
     titles = [window.nav.item(i).text() for i in range(window.nav.count())
               if window.nav.item(i).data(Qt.UserRole) is None]
-    assert titles == [s.upper() for s, _p in SECTIONS]
+    assert titles == ["APP"]
+    dests = [window.nav.item(i).data(Qt.UserRole) for i in range(window.nav.count())
+             if window.nav.item(i).data(Qt.UserRole) is not None]
+    assert dests == [d for d, _t, _s in ALL_DESTINATIONS]
+    assert [d for d, _t, _s in DESTINATIONS] == ["today", "sell", "buy", "results", "explore"]
     head = next(i for i in range(window.nav.count()) if window.nav.item(i).data(Qt.UserRole)
                 is None)
     window.go("market")
     window.nav.itemClicked.emit(window.nav.item(head))   # a title does nothing
     assert window.current_page().key == "market"
     assert window.nav_row("myauctions") < window.nav_row("market")   # selling first
+    # a destination opens its last sub page; the sub tabs switch inside it
+    window.nav.itemClicked.emit(window.nav.item(window.nav_row("buy")))
+    assert window.current_sub == "buy/flips" and window.subnav.count() == 4
+    window._subnav_clicked(3)
+    assert window.current_sub == "buy/watchlist" and window.current_page().key == "watchlist"
+    window.go("explore")
+    window.nav.itemClicked.emit(window.nav.item(window.nav_row("buy")))
+    assert window.current_sub == "buy/watchlist"
+    # Portfolio is split: Sell shows Holdings only, Results its profit tabs
+    window.go("sell/bags")
+    portfolio = window.pages["portfolio"]
+    shown = [portfolio.tabs.tabText(i) for i in range(portfolio.tabs.count())
+             if portfolio.tabs.isTabVisible(i)]
+    assert shown == ["Holdings"] and portfolio.title_label.text() == "In your bags"
+    window.go("results/profit")
+    shown = [portfolio.tabs.tabText(i) for i in range(portfolio.tabs.count())
+             if portfolio.tabs.isTabVisible(i)]
+    assert shown == ["Profit by item", "Profit by day", "Paper trades"]
+    window.back()
+    assert window.current_sub == "sell/bags"
     window.go("myauctions")
     page = window.pages["myauctions"]
     end = time.time() + 5

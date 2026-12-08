@@ -413,7 +413,7 @@ class AnalysisTab(QWidget):
                 c[key].set("", "")
         if k.get("flip_ok"):
             self.flip_text.setText("<b>A clear flip.</b> Buy the units above and post them"
-                                   " again within 24 h (Opportunities lists every flip).")
+                                   " again within 24 h (Buy, Flips lists every flip).")
         elif k.get("flip_why"):
             self.flip_text.setText("No flip now: " + k["flip_why"] + ".")
         else:

@@ -76,11 +76,26 @@ progress bar in the status bar shows how far it got.
 
 ![Home](docs/home.png)
 
-One window with a **sidebar** on the left, in four sections: **Sell** (Today,
-My auctions, Portfolio, Gold), **Buy and market** (Opportunities, Watchlist,
-Market), **Data** (Auction browser, In-game scans, Download status) and
-**Check the app** (Checks of the method) and **App** (Maintenance, Settings,
-Log, Formulas & methodology), and a **bar at the top** with the **search**:
+One window with a **sidebar** on the left (2.0) built around the daily work:
+
+| Destination | Its sub pages (tabs above the page) |
+| --- | --- |
+| **Today** | what to do now |
+| **Sell** | My auctions · In your bags |
+| **Buy** | Flips (with Vendor and Between auction houses) · Buy list · Crafting · Watchlist |
+| **Results** | Profit · Gold · My flips · App accuracy (Checks of the method) |
+| **Explore** | Market · Auction browser |
+| **Data & health** | Downloads · In-game scans · Log · Database (Maintenance) |
+| **Settings** | Settings |
+| **Help** | Formulas & methodology |
+
+Portfolio and Opportunities are split between destinations: each shows only
+its own inner tabs there (Holdings in Sell, Buy list and Purchases in Buy,
+Profit by item, Profit by day and Paper trades in Results; Flips in Buy, My
+flips in Results). Counts beside a destination: auctions that need attention
+(Sell), flips that pass and price alerts (Buy), new in-game scans (Data &
+health). Ctrl+1 ... Ctrl+8 open the destinations; a destination reopens the
+sub page you used last. There is a **bar at the top** with the **search**:
 type part of an item name (Blizzard's or Wowhead's) or an item ID and pick the
 item to open its sheet (Ctrl+F).
 
@@ -862,7 +877,7 @@ checks that both stay the same, so it is updated with every new analysis.
 | Keys | Does |
 | --- | --- |
 | Ctrl+F | search an item |
-| Ctrl+1 ... Ctrl+0 | go to the first ten pages of the sidebar, in order |
+| Ctrl+1 ... Ctrl+8 | go to the destinations of the sidebar (Today ... Help), in order |
 | Alt+Left | back (from an item sheet) |
 | F5 | read the data again |
 | Ctrl+D | download now |

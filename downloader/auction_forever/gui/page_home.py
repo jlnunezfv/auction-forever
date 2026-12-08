@@ -54,17 +54,17 @@ class HomePage(Page):
             "mine": Card("My auctions", "Your auctions listed now and how many need attention"
                          " (repost lower, priced low). Click to open My auctions."),
             "holdings": Card("In your bags", "What your characters hold, worth after the cut"
-                             " (Price Broker Forever saves it). Click to open Portfolio."),
+                             " (Price Broker Forever saves it). Click to open Sell, In your bags."),
             "profit": Card("Made in 7 days", "Sales after the cut minus lost deposits minus"
-                           " purchases, last 7 days. Click to open Portfolio."),
-            "flips": Card("Flips", "Flips that pass every check now. Click to open"
-                          " Opportunities."),
+                           " purchases, last 7 days. Click to open Results, Profit."),
+            "flips": Card("Flips", "Flips that pass every check now. Click to open Buy,"
+                          " Flips."),
             "ingame": Card("Latest in-game scan", "Newest scan of the in-game addon and how much"
                            " of it matched the API. Click to open In-game scans."),
         }
-        for key, page in (("mine", "myauctions"), ("holdings", "portfolio"),
-                          ("profit", "portfolio"), ("flips", "opportunities"),
-                          ("ingame", "ingame")):
+        for key, page in (("mine", "sell/auctions"), ("holdings", "sell/bags"),
+                          ("profit", "results/profit"), ("flips", "buy/flips"),
+                          ("ingame", "data/ingame")):
             self.cards[key].setCursor(Qt.PointingHandCursor)
             self.cards[key].mousePressEvent = lambda _e, p=page: shared.go(p)
         shared.my_auctions_changed.connect(self._fill_mine)
@@ -100,10 +100,10 @@ class HomePage(Page):
             Col("cash", "Result", "money", width=120),
         ], self.prefs)
         buttons = {}
-        for key, text, page in (("bags", "Portfolio", "portfolio"),
-                                ("deals", "All opportunities", "opportunities"),
-                                ("alerts", "Watchlist", "watchlist"),
-                                ("days", "Profit by item", "portfolio")):
+        for key, text, page in (("bags", "In your bags", "sell/bags"),
+                                ("deals", "All flips", "buy/flips"),
+                                ("alerts", "Watchlist", "buy/watchlist"),
+                                ("days", "Profit", "results/profit")):
             b = QPushButton(text)
             b.clicked.connect(lambda _c=False, p=page: shared.go(p))
             buttons[key] = b
@@ -115,7 +115,7 @@ class HomePage(Page):
         grid.addWidget(_box("Last days", self.days, buttons["days"]), 1, 1)
         self.bags.set_empty("Nothing saved yet. Install Price Broker Forever (Settings, Files and"
                             " addons) and log in: it saves your bags, bank and mail.")
-        self.deals.set_empty("No flip passes every check now. Opportunities shows the near"
+        self.deals.set_empty("No flip passes every check now. Buy, Flips shows the near"
                              " misses.")
         self.alerts.set_empty("No price alert. Follow items (right-click any list) and set an"
                               " alert in the Watchlist.")
