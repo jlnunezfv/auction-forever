@@ -382,6 +382,14 @@ suggested price, chance in 24 h, when to sell); "Pro columns" adds the rest (tim
 chance in the time left, units cheaper, unsold in a row, usual price, expected gold, if
 reposted, seen in).
 
+**Today** lists what to do in one order: your auctions to fix (repost lower, priced
+low, let it expire then repost; Wait and Keep are left out), then the price alerts that
+fired, then the items in your bags (expected gold = their worth after the cut, as in
+Portfolio) and the flips that pass every check (expected gold = net profit), most gold
+first. The **item sheet** says the same in one line: sell at the recommended price with
+its chance within 8 h, or wait (the timing advice of section 13, or the reason no price is
+worth posting), and whether buying now is a flip.
+
 **Which auctions are listed.** Your auctions come from the in-game scans (the game
 names the seller only there) and are then followed in every API download. An auction posted
 with Price Broker after the latest in-game scan of its faction's auction house is listed

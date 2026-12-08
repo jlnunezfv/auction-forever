@@ -184,16 +184,18 @@ record a purchase). An empty table says why it is empty and what to do.
 
 ### Today
 
-What to do now. Cards: the time of the latest data and of the next download
-(red when it is old), **My auctions** (how many need attention), what your
-characters hold (**In your bags**, worth after the cut), what you **made in
-7 days** (sales after the cut minus lost deposits minus purchases), the
-**flips** that pass every check now, and the latest **in-game scan**; click a
-card to open its page. Below: **Sell from your bags** (the items worth most
-first; double-click opens the posting assistant), **Flips that pay now**,
-the **price alerts** of your watchlist and the **last days** of profit. Old
-data, new or vanished auction houses and settings problems are shown at the
-top. The market totals and best sellers moved to Market, Overview.
+What to do now, most valuable first (2.0). One list, **What to do now**, with
+a **Decision** for each row: your auctions to fix first (**! Repost lower**,
+**↓ Priced low**, **↻ Let it expire, then repost**, from My auctions), then
+the **★ Alerts** of your watchlist, then what pays most, sorted by expected
+gold after the cut: items in your bags to **$ Sell** and flips to
+**+ Buy**. Each row says why, the price to post at (or to pay at most) and
+the gold to expect; double-click acts on it (My auctions, the posting
+assistant or the item sheet). Above it, five cards: **To fix**, **Worth
+selling**, **Flips to buy**, **Made in 7 days** and **In game** (the latest
+in-game scan; orange when it is more than 6 hours old); click one to open its
+page. Old data, new or vanished auction houses and settings problems are
+shown at the top. The market totals and best sellers are in Explore, Market.
 
 ### Gold
 
@@ -294,14 +296,19 @@ other name, Blizzard's or Wowhead's), the **modifier** (all modifiers
 together or one of them), **Follow** (adds it to the watchlist), **Alert...**,
 **Buy / track** (add it to the buy list of Price Broker Forever, follow a
 flip on paper or record a purchase, prefilled with its flip) and **Open on
-Wowhead**, and cards with the 2 / 8 / 24 h prices (with their interval),
+Wowhead**. Under the name, **one line says what to do** (2.0): "Sell at
+9s 49c each · 80 % chance within 8 h · post for 8 h" (green), "Wait: ..."
+(orange) or "Not enough sales yet", and a second line about buying ("Buy: up
+to 40 units at 12s or less pays ... net (a flip)" or the fair price). With
+**Pro columns** on, the cards follow: the 2 / 8 / 24 h prices (with their interval),
 **When to sell** (sell now or wait for a better hour or day, the listing time
 for the 8 h price and your unsold auctions in a row), the price to buy a few
 units now against usual, sales per hour and the flip of
-the item when there is one. The tabs, in this order: Analysis, Sell, Order book, Price chart,
+the item when there is one. The tabs, in this order (2.0: Sell first): Sell, Price chart,
+Order book, Analysis,
 Compare auction houses and All statistics:
 
-- **Analysis** (opens first): the full picture of the item in **one auction
+- **Analysis**: the full picture of the item in **one auction
   house** (server type and faction, the market a player really buys in). It
   opens on the auction house chosen at the top and the list at the top
   switches to any other one: every auction house is analysed after each

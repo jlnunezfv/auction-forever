@@ -74,11 +74,11 @@ def test_item_sheet_and_back(window):
     for i in range(page.tabs.count()):
         page.tabs.setCurrentIndex(i)
     settle(window)   # the item is read in the background, then the tab shown is filled
-    page.tabs.setCurrentIndex(2)
+    page.show_tab("book")
     assert [r["auction_id"] for r in page.book_table.rows()] == [5]
-    page.tabs.setCurrentIndex(1)
+    page.show_tab("assistant")
     assert page.assist_table.rows()
-    page.tabs.setCurrentIndex(0)
+    page.show_tab("analysis")
     settle(window)
     assert page.analysis.verdict.text() and page.analysis.market.count() >= 1
     page.follow.click()
@@ -127,13 +127,13 @@ def test_item_analysis_tab(app, tmp_path):
         page = w.pages["item"]
         assert page.cards["p8"].value.text() == fmt.format_money(100)
         # the Sell tab uses the same model: its 8 h price for the usual stack
-        page.tabs.setCurrentIndex(1)
+        page.show_tab("assistant")
         settle(w)
         sell = page.assist_table.rows()
         assert [r["horizon"] for r in sell[:3]] == ["2 h", "8 h", "24 h"]
         page.try_price.set_value(120, emit=True)
         assert "chance to sell all within" in page.try_text.text()
-        page.tabs.setCurrentIndex(0)
+        page.show_tab("analysis")
         assert len(tab.houses.rows()) == 2
         assert [w.market.itemText(i) for i in range(w.market.count())] == [
             "PvE Alliance auction house", "PvE Horde auction house"]
@@ -561,10 +561,11 @@ def test_sidebar_sections_and_my_auctions(window):
         time.sleep(0.01)
     assert page.result is not None and page.listed.rows() == []
     assert window.shared.my_summary["listed"] == 0
-    assert window.pages["home"].cards["mine"].value.text() == "0 listed"
+    assert window.pages["home"].cards["mine"].value.text() == "all fine"
+    assert window.pages["home"].cards["mine"].sub.text() == "0 listed"
     item = window.pages["item"]
     assert [item.tabs.tabText(i) for i in range(item.tabs.count())][:4] == \
-        ["Analysis", "Sell", "Order book", "Price chart"]
+        ["Sell", "Price chart", "Order book", "Analysis"]
 
 
 def test_today_portfolio_and_opportunities_fill(window):
@@ -1067,3 +1068,37 @@ def test_redesign_phase1_simple_view_and_decisions(window):
     assert "flip_z" not in window.shared.prefs.hidden("flips")
     page = window.pages["opportunities"]
     assert page.more_label is not None and not page.more_label.isVisible()
+
+
+def test_today_actions_order():
+    """Today: auctions to fix first, then alerts, then what pays most."""
+    from auction_forever.gui.page_home import actions
+
+    listed = [{"tone": "red", "advice": "Repost lower", "item_id": 1, "name": "A",
+               "quantity": 5, "cheaper_units": 40, "suggested": 900, "repost_net": 4000,
+               "character": "Bob"},
+              {"tone": "green", "advice": "Keep", "item_id": 2, "name": "B"},
+              {"tone": "amber", "advice": "Wait", "item_id": 3, "name": "C"}]
+    held = [{"item_id": 4, "name": "D", "units": 20, "price": 100, "value": 1900},
+            {"item_id": 5, "name": "E", "units": 2, "price": 5000, "value": 9500}]
+    flips = [{"item_id": 6, "name": "F", "flip_units": 10, "flip_max_buy": 50,
+              "flip_resell": 90, "flip_profit": 3000}]
+    alerts = [{"item_id": 7, "name": "G", "price": 10, "reason": "under 12c"}]
+    rows = actions(listed, held, flips, alerts)
+    assert [r["name"] for r in rows] == ["A", "G", "E", "F", "D"]
+    assert rows[0]["decision"] == "Repost lower" and "40 units cheaper" in rows[0]["why"]
+    assert rows[0]["go"] == "auctions" and rows[2]["go"] == "assistant"
+
+
+def test_item_decision_line():
+    from auction_forever.gui.page_item import decision_line
+
+    text, tone, flip = decision_line({"rec_price": 949, "rec_prob_8h": 0.8, "rec_listing": 8})
+    assert text.startswith("Sell at 9s 49c each") and "80" in text and tone == "green"
+    assert flip == ""
+    text, tone, _f = decision_line({"engine": "ok", "rec_why": "floor above the cheapest"})
+    assert text == "Wait: floor above the cheapest" and tone == "orange"
+    assert decision_line({})[0] == "Not enough sales yet to price it."
+    _t, _tone, flip = decision_line({"flip_ok": 1, "flip_units": 40, "flip_max_buy": 1200,
+                                     "flip_profit": 21000})
+    assert flip.startswith("Buy: up to 40 units at 12s 00c or less")
