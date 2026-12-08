@@ -234,3 +234,63 @@ def test_gold_ledger_settings_go_to_the_addon(monkeypatch):
             "ledger": be.ledger_settings()}
     text = be.to_lua(data)
     assert "ledger = { keepDays = 400, matchSeconds = 15, maxRows = 60000 }," in text
+
+
+def test_sell_queue_goes_to_the_addon_in_order_and_leaves_once_posted(tmp_path):
+    from auction_forever import dbfiles, sellqueue
+    from auction_forever.market import MarketData, WatchlistStore
+
+    db = make_db(tmp_path)
+    assert "my_sell_queue" in dbfiles.ADDON_TABLES
+    store = WatchlistStore(tmp_path / "history.db")
+    store.add_to_sell_queue("eu", "pve_horde", 2589, "", 40, 950)
+    store.add_to_sell_queue("eu", "pve_horde", 15000, "of the Bear")
+    store.add_to_sell_queue("eu", "pvp_horde", 2589)
+    store.add_to_sell_queue("eu", "pve_horde", 2589, "", 20)   # keeps its place
+    md = MarketData(tmp_path / "history.db")
+    queue = md.sell_queue("pve_horde")
+    assert [(r["item_id"], r["units"]) for r in queue] == [(2589, 20), (15000, None)]
+    assert md.in_sell_queue("pve_horde", 15000, "of the Bear")
+    assert len(md.sell_queue()) == 3
+
+    data = be.collect(db.conn, "eu", now=1767225600, budget=50_000_000)
+    assert [(r["market"], r["itemID"]) for r in data["sellQueue"]] == [
+        ("pve_horde", 2589), ("pve_horde", 15000), ("pvp_horde", 2589)]
+    lua = be.to_lua(data)
+    assert "sellQueue = {" in lua and "budget = 50000000," in lua
+
+    # Price Broker posted 20 Linen Cloth after it was queued: it leaves the queue
+    added = queue[0]["added_at"]
+    db.conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, suffix,"
+                    " quantity, unit_price, market, imported_at) VALUES ('eu', 'Me', ?, 2589,"
+                    " '', 20, 950, 'pve_horde', ?)", (added + 5, added + 5))
+    db.conn.commit()
+    data = be.collect(db.conn, "eu", now=1767225600)
+    assert [(r["market"], r["itemID"]) for r in data["sellQueue"]] == [
+        ("pve_horde", 15000), ("pvp_horde", 2589)]
+    assert "budget" not in be.to_lua(data)
+    assert len(sellqueue.entries(db.conn, "eu")) == 2
+    store.remove_from_sell_queue("eu", "pve_horde", 15000, "of the Bear")
+    store.clear_sell_queue("eu", "pvp_horde")
+    assert md.sell_queue() == []
+
+
+def test_sell_queue_is_read_by_the_addon(tmp_path):
+    lupa = pytest.importorskip("lupa")
+    from auction_forever import sellqueue
+    db = make_db(tmp_path)
+    sellqueue.add(db.conn, "eu", "pve_horde", 2589, "", 10, 990, now=1767225000)
+    data = be.collect(db.conn, "eu", now=1767225600, budget=10_000)
+    lua = lupa.lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(be.to_lua(data))
+    q = lua.globals().PriceBrokerForever_AppData.sellQueue
+    assert (q[1].itemID, q[1].units, q[1].price, q[1].added) == (2589, 10, 990, 1767225000)
+    assert lua.globals().PriceBrokerForever_AppData.budget == 10_000
+
+
+def test_flip_budget_comes_from_prefs(tmp_path):
+    from auction_forever.settings import prefs_path
+    assert be.flip_budget(None) == 0
+    assert be.flip_budget(tmp_path) == 0
+    prefs_path(tmp_path).write_text(json.dumps({"flip_budget": 5_000_000}))
+    assert be.flip_budget(tmp_path) == 5_000_000

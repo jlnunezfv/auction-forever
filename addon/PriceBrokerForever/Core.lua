@@ -77,7 +77,22 @@ ns.DEFAULTS = {
     -- Never suggest less than the crafting cost of an item plus the AH costs
     -- (CraftCost.lua; the rules come from the app): /pbf craftfloor on|off.
     craftFloor = true,
+    -- Sell tab (2.0.0): show the full card of the item (Details) under the
+    -- decision and Why lines.
+    showDetails = false,
+    -- Sell tab: after a Post, open the next item of the sell queue.
+    autoNext = true,
 }
+
+-- Settings kept per character (2.0.0): each character remembers its own
+-- market, price mode, undercut and sell-within time (db.charSettings).
+ns.PER_CHARACTER = { market = true, priceMode = true, undercutPercent = true, sellWithin = true }
+
+function ns.CharKey()
+    local name = UnitName and UnitName("player") or "?"
+    local realm = GetRealmName and GetRealmName() or "?"
+    return (name or "?") .. "-" .. (realm or "?")
+end
 
 local function IsSecret(value)
     return issecretvalue ~= nil and issecretvalue(value) or false
@@ -125,6 +140,16 @@ function ns.InitDB()
     db.buyLog = db.buyLog or {}
     -- What each character holds (Inventory.lua), by "Name-Realm".
     db.inventory = db.inventory or {}
+    -- This character's own settings (ns.PER_CHARACTER), over the shared ones.
+    db.charSettings = db.charSettings or {}
+    local mine = db.charSettings[ns.CharKey()]
+    if type(mine) == "table" then
+        for key in pairs(ns.PER_CHARACTER) do
+            if mine[key] ~= nil then
+                db.settings[key] = mine[key]
+            end
+        end
+    end
     ns.db = db
     ns.settings = db.settings
 end
@@ -135,7 +160,42 @@ end
 
 function ns.SetSetting(key, value)
     ns.settings[key] = value
+    if ns.PER_CHARACTER[key] and ns.db then
+        local all = ns.db.charSettings
+        all[ns.CharKey()] = all[ns.CharKey()] or {}
+        all[ns.CharKey()][key] = value
+    end
     ns.Fire("SETTINGS_CHANGED", key)
+end
+
+-- The settings in a few words, for the summary next to the gear button:
+-- "Smart, 8 h, duration Auto, undercut 0 %".
+function ns.SettingsSummary(settings)
+    settings = settings or ns.settings
+    local modes = { smart = "Smart", app = "App", undercut = "Undercut", flip = "Flip" }
+    local duration = (settings.duration or 0) == 0 and "Auto"
+        or (ns.UI and ns.UI.DurationLabel(settings.duration)) or tostring(settings.duration)
+    local parts = {
+        modes[settings.priceMode] or tostring(settings.priceMode),
+        (settings.sellWithin or 8) .. " h",
+        "duration " .. duration,
+    }
+    if (settings.undercutPercent or 0) > 0 then
+        parts[#parts + 1] = "undercut " .. settings.undercutPercent .. " %"
+    end
+    return table.concat(parts, ", ")
+end
+
+-- The one load line every addon of Auction Forever prints (2.0.0):
+-- "<Title> v<version> loaded - <status> - <status>."
+function ns.LoadLine(title, version, parts)
+    local text = "|cff4fc3f7" .. title .. "|r v" .. tostring(version) .. " loaded"
+    for _, part in ipairs(parts or {}) do
+        if part and part ~= "" then
+            text = text .. " - " .. part
+        end
+    end
+    return text .. "."
 end
 
 -- Money -----------------------------------------------------------------------
@@ -249,24 +309,40 @@ ns.RegisterEvent("ADDON_LOADED", function(_, loaded)
     if loaded == addonName then
         ns.InitDB()
         ns.Fire("DB_READY")
-        ns.Print(string.format("v%s loaded (settings: sell within %d h, %s prices, market %s). Open the auction house and click the \"Price Broker\" or \"Broker Buy\" tab; /pbf for help.",
-            ns.VERSION, ns.settings.sellWithin, ns.settings.priceMode, ns.settings.market))
-        for _, line in ipairs(ns.Data:LoadReport()) do
-            ns.Print(line)
-        end
-        if ns.Crafting then
-            ns.Print(ns.Crafting.Report())
-        end
-        if ns.CraftCost then
-            ns.Print(ns.CraftCost.Report())
-        end
-        if ns.Ledger and ns.Ledger.db then
-            ns.Print(ns.Ledger.LoadReport())
+        print(ns.LoadLine(ns.TITLE, ns.VERSION, ns.LoadParts()))
+        local problem = ns.Data:Problem()
+        if problem then
+            ns.Print("|cffff6060" .. problem .. "|r")
         end
     elseif loaded == "Blizzard_AuctionHouseUI" then
         ns.Fire("AH_UI_LOADED")
     end
 end)
+
+-- What the load line says after "loaded": the age and market of the app's
+-- prices, the sell queue and the buy list of this market; /pbf has the rest.
+function ns.LoadParts()
+    local parts = {}
+    local app = ns.Data:App()
+    if ns.Data:Problem() then
+        parts[#parts + 1] = "|cffff6060no app prices|r"
+    else
+        local age = time() - (app.generatedAt or 0)
+        local text = "prices " .. ns.FormatAge(age) .. " old (" .. ns.Data.MarketName((ns.Data:CurrentMarket())) .. ")"
+        parts[#parts + 1] = age > 86400 and ("|cffff8040" .. text .. "|r") or text
+        if ns.Queue then
+            local n = #ns.Queue.AppEntries()
+            parts[#parts + 1] = n > 0 and string.format("sell queue %d item%s", n, n == 1 and "" or "s")
+                or "sell queue empty"
+        end
+        if ns.Buy then
+            parts[#parts + 1] = "buy list " .. #ns.Buy.List()
+        end
+    end
+    parts[#parts + 1] = ns.SettingsSummary()
+    parts[#parts + 1] = "/pbf for details"
+    return parts
+end
 
 ns.RegisterEvent("AUCTION_HOUSE_SHOW", function()
     ns.ahOpen = true
@@ -286,15 +362,21 @@ SLASH_PRICEBROKERFOREVER2 = "/pricebroker"
 SlashCmdList.PRICEBROKERFOREVER = function(text)
     text = (text or ""):lower()
     if text == "status" or text == "" then
-        ns.Print("v" .. ns.VERSION .. ".")
+        print(ns.LoadLine(ns.TITLE, ns.VERSION, ns.LoadParts()))
         for _, line in ipairs(ns.Data:LoadReport()) do
             ns.Print(line)
+        end
+        if ns.Queue then
+            ns.Print(ns.Queue.Report())
         end
         if ns.Crafting then
             ns.Print(ns.Crafting.Report())
         end
         ns.Print(ns.CraftCost.Report())
         ns.Print(ns.TSM.Report())
+        if ns.Ledger and ns.Ledger.db then
+            ns.Print(ns.Ledger.LoadReport())
+        end
         ns.Print("Open the auction house and click the \"Price Broker\" tab. /pbf reset puts the settings back to their defaults.")
     elseif text == "gold" or text == "ledger" then
         for _, line in ipairs(ns.Ledger.SessionReport()) do

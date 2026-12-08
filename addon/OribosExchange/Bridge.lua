@@ -18,10 +18,6 @@ local addonName = ...
 local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
 local VERSION = (GetMetadata and GetMetadata(addonName, "Version")) or "unknown"
 
-local function Print(message)
-    print("|cff4fc3f7Price Broker TSM bridge:|r " .. message)
-end
-
 function OEMarketInfo(itemLink, result)
     if type(result) ~= "table" then
         result = {}
@@ -46,11 +42,9 @@ local frame = CreateFrame("Frame")
 frame:RegisterEvent("PLAYER_LOGIN")
 frame:SetScript("OnEvent", function()
     local tsm = IsLoaded("TradeSkillMaster")
-    Print(string.format("v%s loaded. %s", VERSION, tsm
-        and "TradeSkillMaster can use OERealm (app price) and OERegion (app floor) in its operations."
-        or "TradeSkillMaster is not loaded, so nothing uses these prices now."))
-    local api = PriceBrokerForever_TSM
-    if not api then
-        Print("Price Broker Forever is not loaded: TSM gets no prices.")
-    end
+    -- One load line, the same shape as the other Auction Forever addons' (Price Broker 2.0.0).
+    print(string.format("|cff4fc3f7Price Broker TSM bridge|r v%s loaded - %s%s.", VERSION, tsm
+        and "TradeSkillMaster can use OERealm (app price) and OERegion (app floor) in its operations"
+        or "TradeSkillMaster is not loaded, so nothing uses these prices now",
+        PriceBrokerForever_TSM and "" or " - |cffff6060Price Broker Forever is not loaded: TSM gets no prices|r"))
 end)

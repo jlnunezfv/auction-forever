@@ -530,6 +530,20 @@ CREATE TABLE IF NOT EXISTS my_shopping (
     PRIMARY KEY (region, market, item_id, suffix)
 ) WITHOUT ROWID;
 
+-- Sell queue sent to the sell tab of Price Broker Forever (sellqueue.py): what
+-- to post next in the game, in order. Leaves the queue once posted.
+CREATE TABLE IF NOT EXISTS my_sell_queue (
+    region      TEXT NOT NULL,
+    market      TEXT NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    units       INTEGER,              -- NULL = all you hold
+    price       INTEGER,              -- copper per unit; NULL = Price Broker's suggestion
+    position    INTEGER NOT NULL,
+    added_at    INTEGER NOT NULL,
+    PRIMARY KEY (region, market, item_id, suffix)
+) WITHOUT ROWID;
+
 -- Crafting (crafting.py). Recipes seen in the game by Price Broker Forever
 -- (source 'game'): what each makes and its required reagents.
 CREATE TABLE IF NOT EXISTS recipes (

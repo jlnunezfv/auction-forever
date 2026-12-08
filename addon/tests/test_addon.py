@@ -118,14 +118,15 @@ class AddonTest(AddonTestCase):
         return list(self.mock.printed.values())
 
     def test_load_message_has_name_and_version(self):
-        # Loaded + version + what is saved, then what was freed (Imported.lua).
-        self.assertEqual(len(self.printed()), 2)
-        self.assertIn("Auction Forever Scanner v" + toc_version() + " loaded", self.printed()[0])
-        self.assertIn("Nothing freed yet", self.printed()[1])
+        # 2.0.0: one line: loaded + version + what is saved + what was freed (Imported.lua).
+        self.assertEqual(len(self.printed()), 1)
+        self.assertIn("Auction Forever Scanner|r v" + toc_version() + " loaded - 0 scans saved",
+                      self.printed()[0])
+        self.assertIn("Nothing freed yet", self.printed()[0])
 
     def test_console_shows_start_progress_and_end(self):
         self.run_scan(count=200)
-        lines = self.printed()[2:]
+        lines = self.printed()[1:]
         self.assertIn("Scan started for the Alliance auction house", lines[0])
         self.assertIn("Received 200 auctions", lines[1])
         progress = [line for line in lines if "Scan progress:" in line]
@@ -134,7 +135,8 @@ class AddonTest(AddonTestCase):
         percents = [int(line.split("progress: ")[1].split("%")[0]) for line in progress]
         self.assertEqual(percents, sorted(percents))
         self.assertEqual(len({p // 10 for p in percents}), len(percents))
-        self.assertIn("Scan complete: 200 auctions", lines[-1])
+        self.assertIn("Scan saved: 200 auctions", lines[-1])
+        self.assertIn("Send it to the app now?", lines[-1])
 
     def test_cooldown_blocks_second_scan(self):
         self.run_scan(count=5)
@@ -333,6 +335,44 @@ class AddonTest(AddonTestCase):
         frame = self.lua.globals().AuctionForeverScannerFrame
         self.assertEqual(frame.rows[1].cells[5].text, "Failed")
         self.assertTrue(str(frame.status.text).startswith("Scan failed"))
+
+    def test_api_for_price_broker_strip(self):
+        """2.0.0: Price Broker shows the scanner as a strip through this API."""
+        api = self.lua.globals().AuctionForeverScanner_API
+        status = api.Status()
+        self.assertIsNone(status.lastFullAt)
+        self.assertFalse(status.unsent)
+        self.run_scan(count=7)
+        status = api.Status()
+        self.assertEqual((status.lastFullCount, status.lastFullHouse), (7, "Alliance"))
+        self.assertTrue(status.unsent)
+        self.assertGreater(status.cooldownLeft, 0)
+        self.assertFalse(status.busy)
+        self.assertEqual(api.CycleHouse(), "Alliance")
+        self.assertEqual(api.Status().houseSource, "manual")
+        self.assertTrue(api.SendToApp())
+        self.assertTrue(self.mock.reloaded)
+
+    def test_no_window_when_price_broker_shows_the_strip(self):
+        self.lua.execute("PriceBrokerForever_ScannerStrip = true")
+        self.open_ah()
+        frame = self.lua.globals().AuctionForeverScannerFrame
+        self.assertTrue(frame is None or not frame.shown)
+        self.lua.execute('SlashCmdList.AUCTIONFOREVERSCANNER("")')   # /afs still opens it
+        self.assertTrue(self.lua.globals().AuctionForeverScannerFrame.shown)
+
+    def test_send_button_is_named_for_the_app(self):
+        self.open_ah()
+        frame = self.lua.globals().AuctionForeverScannerFrame
+        texts = self.lua.eval("""(function() local o = {}
+            for _, f in ipairs(Mock.frames) do
+              local t = rawget(f, "text")
+              if type(t) == "string" then o[#o + 1] = t end
+            end
+            return table.concat(o, "|") end)()""").split("|")
+        self.assertIn("Send to the app (reloads the game UI)", texts)
+        self.assertNotIn("Write file (reload UI)", texts)
+        self.assertTrue(frame.shown)
 
     def test_saved_file_round_trip(self):
         self.run_scan(count=30)

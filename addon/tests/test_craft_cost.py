@@ -156,6 +156,7 @@ class CraftCostTest(BrokerTestCase):
                          ["Floor (lowest worth posting)", "Max (rarely sells above)"])
 
     def test_load_message_mentions_the_floor(self):
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("")')
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Crafting floor: on (cost when crafted, else today's material cost,"
                       " + AH cut and deposit)", printed)

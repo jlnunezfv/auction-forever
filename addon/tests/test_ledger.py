@@ -102,8 +102,10 @@ LedgerTest.setUp = _setup_with_ledger_mock
 
 class LedgerBasics(LedgerTest):
     def test_load_message_and_login_row(self):
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("")')
         printed = "\n".join(self.mock.printed.values())
-        self.assertIn("Gold ledger: recording every change of your gold from now on", printed)
+        # 2.0.0: the ledger's status is in /pbf (the load line is one line)
+        self.assertIn("Gold ledger: 1 character(s), 1 gold changes saved", printed)
         self.assertIn("Gold ledger: 1 character(s), 1 gold changes saved",
                       self.ns.Ledger.LoadReport())
         char = self.char()

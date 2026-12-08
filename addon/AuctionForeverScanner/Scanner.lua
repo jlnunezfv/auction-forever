@@ -370,7 +370,8 @@ function Scanner:Finish(status, reason)
     self:Store(scan)
 
     if status == "complete" then
-        local text = string.format("Scan complete: %d auctions in %s (%s - %s). Type /reload (or log out) now: the game writes the scan to disk only then, and the Auction Forever app sees it a few minutes later.",
+        ns.unsent = true
+        local text = string.format("Scan saved: %d auctions in %s (%s - %s). Send it to the app now? Click \"Send to the app\" (or type /reload, or log out): the game writes the scan to disk only then, and the Auction Forever app sees it a few minutes later.",
             scan.auctionCount, ns.FormatDuration(scan.finishedAt - scan.startedAt),
             ns.FormatTime(scan.startedAt), ns.FormatTime(scan.finishedAt))
         ns.Print(text)
