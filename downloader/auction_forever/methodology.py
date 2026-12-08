@@ -133,7 +133,8 @@ sell tab starts from ("Sell within" and the objective above, no undercut) and <b
 = the app's sell floor. TSM's Auctioning operation then does its own undercutting, for
 example Normal price first(OERealm, DBMarket), Minimum price OERegion.</p>
 <p><b>Sell queue</b> (Price Broker Forever 2.0.0): the items you add with Add to sell queue
-reach the addon in order with the prices. The Price Broker tab lists the queue first (the
+(right-click a row in Today, My auctions or In your bags, the button on the item sheet, or
+Sell, Sell queue in the app, where you can also remove entries or clear it) reach the addon in order with the prices. The Price Broker tab lists the queue first (the
 rest of your bags folded under it), opens its first item and, after each Post, opens the next
 one by itself. An entry with a price posts at that price, otherwise at the price the addon
 suggests. An entry leaves the queue once Price Broker posted its units after it was added

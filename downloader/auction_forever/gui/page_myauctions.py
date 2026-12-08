@@ -405,7 +405,9 @@ class MyAuctionsPage(Page):
         self.shared.open_item(row["item_id"], row.get("suffix") or "")
 
     def _menu(self, _row):
-        return [("Open item sheet", self._open),
+        return [("Add to sell queue (Price Broker)", lambda r: self.shared.queue_to_sell(
+                    r["item_id"], r.get("suffix") or "", None, r.get("suggested"))),
+                ("Open item sheet", self._open),
                 ("Sell (posting assistant)", lambda r: self.shared.open_item(
                     r["item_id"], r.get("suffix") or "", "assistant"))]
 

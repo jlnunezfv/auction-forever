@@ -63,6 +63,7 @@ SCREEN_INPUTS: dict[str, tuple[str, ...]] = {
     "gold": ("addon",),
     "opportunities": ("stats",),
     "watchlist": ("stats", "download"),
+    "sellqueue": ("addon",),
     "crafting": ("stats", "addon"),
     "market": ("stats", "download"),
     "auctions": ("download", "addon"),

@@ -236,6 +236,22 @@ class Shared(QObject):
         self.prefs["market"] = market
         self.context_changed.emit()
 
+    def queue_to_sell(self, item_id: int, suffix: str | None = "", units: int | None = None,
+                      price: int | None = None) -> None:
+        """Put an item in the sell queue of Price Broker Forever (it shows the
+        queue first in the game) and send it to the addon now."""
+        self.store.add_to_sell_queue(self.data.region, self.ctx.market, int(item_id),
+                                     suffix or "", units, price)
+        self.status.emit("Added to the sell queue. In the game type /reload: Price Broker"
+                         " shows the queue first.")
+        self.mark_dirty("home", "portfolio")
+        settings = self.window.pages.get("settings") if self.window is not None else None
+        if settings is not None and hasattr(settings, "send_broker_prices"):
+            settings.send_broker_prices(
+                lambda ok, text: self.status.emit(
+                    "Sell queue sent to Price Broker Forever (/reload in the game)." if ok
+                    else f"Sell queue saved; not sent to the addon yet: {text}"))
+
     def context_text(self) -> str:
         return self.ctx.name + " auction house"
 

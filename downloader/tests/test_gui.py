@@ -1182,3 +1182,28 @@ def test_first_time_setup(window, tmp_path):
     assert "house" in scan.found_text() or "No scan" in scan.found_text()
     wizard.reject()
     assert page.prefs["setup_done"] and not page.needs_setup()
+
+
+def test_sell_queue_from_the_app(window):
+    """Phase 5 in the app: Add to sell queue (Today, My auctions, In your bags,
+    item sheet) and the Sell > Sell queue page."""
+    import time
+
+    window.shared.queue_to_sell(2589, "", None, 949)
+    end = time.time() + 5
+    while not window.shared.data.sell_queue() and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    window.go("sell/queue")
+    settle(window)
+    page = window.pages["sellqueue"]
+    rows = page.table.rows()
+    assert [(r["item_id"], r["price"]) for r in rows] == [(2589, 949)]
+    assert window.subnav.count() == 3
+    page._remove(rows[0])
+    end = time.time() + 5
+    while window.shared.data.sell_queue() and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    page.refresh()
+    assert page.table.rows() == []

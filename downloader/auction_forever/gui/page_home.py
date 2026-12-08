@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QPushButton
 
 from .. import alerts, broker_export, fmt
 from .page import Page
@@ -117,6 +118,9 @@ class HomePage(Page):
                 " gold if posted again (Repost), net profit (Buy)", 130),
             Col("item_id", "Item ID", "id", hidden=True),
         ], self.prefs, row_menu=lambda _r: [
+            ("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
+                r["item_id"], r.get("suffix"), None,
+                r.get("price") if r.get("decision") != "Buy" else None)),
             ("Open the item sheet", lambda r: shared.open_item(r["item_id"], r.get("suffix"))),
             ("Sell (posting assistant)", lambda r: shared.open_item(
                 r["item_id"], r.get("suffix"), "assistant"))])
@@ -125,6 +129,12 @@ class HomePage(Page):
                              " nothing in your bags or on the market pays enough. Log in with"
                              " Price Broker Forever so the app sees your bags.")
         self.add(self.table, 1)
+        queue = QPushButton("Add the Sell rows to the sell queue", objectName="Primary")
+        queue.setToolTip("Every Sell and Repost row goes to the sell queue of Price Broker"
+                         " Forever at its price: in the game it shows them first and moves"
+                         " to the next one after each Post")
+        queue.clicked.connect(self._queue_all)
+        self.head_right.addWidget(queue)
         self.days = DataTable("today_days", [
             Col("day", "Day"), Col("sales", "Sales (after cut)", "money", width=140),
             Col("deposits", "Lost deposits", "money", width=120),
@@ -144,6 +154,20 @@ class HomePage(Page):
             self.shared.open_item(row["item_id"], row.get("suffix"), "assistant")
         else:
             self.shared.open_item(row["item_id"], row.get("suffix"))
+
+    def _queue_all(self) -> None:
+        rows = [r for r in self.table.rows()
+                if r.get("decision") in ("Sell", "Repost lower", "Priced low",
+                                         "Let it expire, then repost")]
+        for r in rows:
+            self.shared.store.add_to_sell_queue(self.data.region, self.shared.ctx.market,
+                                                int(r["item_id"]), r.get("suffix") or "",
+                                                None, r.get("price"))
+        if rows:
+            self.shared.queue_to_sell(rows[0]["item_id"], rows[0].get("suffix"), None,
+                                      rows[0].get("price"))   # sends the queue
+        else:
+            self.shared.status.emit("Nothing to sell in the list now.")
 
     def _fill_actions(self) -> None:
         alerts_now = [{"item_id": a.item_id, "suffix": a.suffix, "name": a.name,

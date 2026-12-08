@@ -28,6 +28,7 @@ from .page_lists import OpportunitiesPage, WatchlistPage
 from .page_market import MarketPage
 from .page_methodology import MethodologyPage
 from .page_portfolio import PortfolioPage
+from .page_sellqueue import SellQueuePage
 from .page_settings import SHORTCUTS, SettingsPage
 from .page_tools import ToolsPage
 from .syncbuttons import SyncButton
@@ -41,7 +42,8 @@ DESTINATIONS = (
     ("today", "\u2302   Today", (("today", "Today", "home", ()),)),
     ("sell", "$   Sell", (
         ("auctions", "My auctions", "myauctions", ()),
-        ("bags", "In your bags", "portfolio", ("Holdings",)))),
+        ("bags", "In your bags", "portfolio", ("Holdings",)),
+        ("queue", "Sell queue", "sellqueue", ()))),
     ("buy", "+   Buy", (
         ("flips", "Flips", "opportunities", ("Flips", "Vendor", "Between auction houses")),
         ("list", "Buy list", "portfolio", ("Buy list", "Purchases")),
@@ -128,7 +130,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, CraftingPage,
-                    MyAuctionsPage,
+                    MyAuctionsPage, SellQueuePage,
                     PortfolioPage, GoldPage,
                     AuctionsPage,
                     InGamePage, DownloadsPage, ChecksPage, ToolsPage, SettingsPage, LogPage, MethodologyPage,
