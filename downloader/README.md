@@ -739,17 +739,37 @@ methodology, sections 15 and 16, has the formulas.
 
 ### Settings
 
+![Settings, Simple view](docs/settings-simple.png)
+
+Two views (the switch at the top, remembered). **Simple** shows the settings
+most players need: your auction house and the characters found, the WoW AddOns
+folder and the addons installed (one button installs or updates both), sell
+within, the chance to sell aimed at, never selling a craft below its cost, the
+flipping budget, a **Risk** preset (Careful / Normal / Bold, which moves
+several Flipping settings together; Custom when changed by hand), theme and
+item names. They are the same settings as in **Advanced**, not copies.
+
+**Advanced** has a search box over every setting's name and description (the
+tabs and boxes without a match are hidden), a **●** on every value changed
+from the recommended one and on its tab's title, and **Reset to recommended**
+on every tab.
+
+**First-time setup...** (it opens by itself on the first start, while the
+Battle.net API keys are missing) walks through four steps: the WoW AddOns
+folder, installing both addons, the Battle.net API keys, and one scan in the
+game that finds your auction house.
+
 ![Settings](docs/settings.png)
 
-Every setting of `config.json` as a form, in tabs: **General** (API,
+Advanced: every setting of `config.json` as a form, in tabs: **General** (API,
 downloads, what to download, Wowhead), **Files and addons** (data folder and
 both addons), **Window** (theme, names, My auction house, shortcuts), then one
 tab per group of **analysis settings**: Price algorithm, Duration and timing,
 Market statistics,
 Calibration and my results, Flipping, My auctions and alerts, Patterns and
 events, Crafting, Background work. Every threshold, weight and behaviour the
-analyses use is there, with its default and what it does; **Defaults of this
-tab** puts them back.
+analyses use is there, with its recommended value and what it does; **Reset to
+recommended** puts them back.
 
 **Price algorithm** lists every factor of the 2 / 8 / 24 h sell prices,
 grouped by what it does (what you aim for, the live order book, limits from

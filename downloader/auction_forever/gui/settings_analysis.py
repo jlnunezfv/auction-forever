@@ -2,11 +2,38 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QPushButton,
-                               QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
+                               QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import tuning
+from .theme import colors
 from .widgets import MoneyEdit, label
+
+DOT = "●"  # marks a value changed from the recommended one
+
+
+def changed_from_default(p: tuning.Param, v) -> bool:
+    d = p.default
+    if p.kind == "bool":
+        return bool(v) != bool(d)
+    return abs(float(v) - float(d)) > 1e-9 * max(1.0, abs(float(d)))
+
+
+def matches(query: str, *texts: str) -> bool:
+    """Every word of the search is in one of the texts (case ignored)."""
+    words = query.lower().split()
+    hay = " ".join(t for t in texts if t).lower()
+    return all(w in hay for w in words)
+
+
+def on_change(w: QWidget, fn) -> None:
+    """Call fn whenever the editor's value changes."""
+    for name in ("toggled", "valueChanged", "changed", "textChanged"):
+        sig = getattr(w, name, None)
+        if sig is not None and hasattr(sig, "connect"):
+            sig.connect(lambda *_a: fn())
+            return
 
 
 def _editor(p: tuning.Param) -> QWidget:
@@ -49,25 +76,34 @@ def _get(p: tuning.Param, w: QWidget):
 
 
 class AnalysisTab(QWidget):
-    """Every parameter of one group of tuning.GROUPS, with its explanation."""
+    """Every parameter of one group of tuning.GROUPS, with its explanation, a
+    dot on the values changed from the recommended one and a reset."""
+    changed = Signal()
 
     def __init__(self, group: str, text: str, parent=None):
         super().__init__(parent)
         self.group = group
         self.params = [p for p in tuning.PARAMS if p.group == group]
         self.editors: dict[str, QWidget] = {}
+        self.dots: dict[str, QLabel] = {}
+        self._rows: dict[str, int] = {}
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         head = QHBoxLayout()
         head.addWidget(label(text + " The Formulas & methodology page explains how each value"
-                             " is used.", muted=True, wrap=True), 1)
-        reset = QPushButton("Defaults of this tab")
-        reset.setToolTip("Put back the default values of this tab (save to keep them)")
-        reset.clicked.connect(self.defaults)
-        head.addWidget(reset)
+                             f" is used. {DOT} = changed from the recommended value.",
+                             muted=True, wrap=True), 1)
+        self.reset_all = QPushButton("Reset to recommended")
+        self.reset_all.setToolTip("Put every setting of this tab back to its recommended value"
+                                  " (save to keep them)")
+        self.reset_all.clicked.connect(self.defaults)
+        head.addWidget(self.reset_all)
         outer.addLayout(head)
+        self.summary = label(muted=True)
+        outer.addWidget(self.summary)
         body = QWidget()
         form = QFormLayout(body)
+        self.form = form
         for p in self.params:
             w = _editor(p)
             w.setToolTip(p.help)
@@ -77,12 +113,20 @@ class AnalysisTab(QWidget):
             lay.setContentsMargins(0, 0, 0, 6)
             lay.setSpacing(2)
             row = QHBoxLayout()
+            dot = QLabel(DOT)
+            dot.setToolTip("Changed from the recommended value")
+            dot.setStyleSheet(f"color: {colors()['orange']};")
+            dot.hide()
+            self.dots[p.key] = dot
+            row.addWidget(dot)
             row.addWidget(w)
-            row.addWidget(label(f"default {tuning.show(p, p.default)}", muted=True))
+            row.addWidget(label(f"recommended {tuning.show(p, p.default)}", muted=True))
             row.addStretch(1)
             lay.addLayout(row)
             lay.addWidget(label(p.help, muted=True, wrap=True))
+            self._rows[p.key] = form.rowCount()
             form.addRow(p.label, cell)
+            on_change(w, self._mark)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
@@ -93,9 +137,34 @@ class AnalysisTab(QWidget):
         vals = tuning.clean(values)
         for p in self.params:
             _set(p, self.editors[p.key], vals[p.key])
+        self._mark()
 
     def values(self) -> dict:
         return {p.key: _get(p, self.editors[p.key]) for p in self.params}
 
     def defaults(self) -> None:
         self.set_values(tuning.defaults())
+
+    def changed_keys(self) -> list[str]:
+        return [p.key for p in self.params
+                if changed_from_default(p, p.clean(_get(p, self.editors[p.key])))]
+
+    def _mark(self) -> None:
+        keys = set(self.changed_keys())
+        for key, dot in self.dots.items():
+            dot.setVisible(key in keys)
+        self.reset_all.setEnabled(bool(keys))
+        self.summary.setText(f"{DOT} {len(keys)} of {len(self.params)} settings changed from"
+                             " the recommended value." if keys else
+                             "Every setting of this tab is at its recommended value.")
+        self.changed.emit()
+
+    def filter(self, query: str) -> int:
+        """Show only the settings whose name or description has every word of
+        the search; returns how many are shown."""
+        shown = 0
+        for p in self.params:
+            ok = not query or matches(query, p.label, p.help, p.key)
+            self.form.setRowVisible(self._rows[p.key], ok)
+            shown += ok
+        return shown
