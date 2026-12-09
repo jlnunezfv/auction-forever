@@ -1221,3 +1221,46 @@ Simple view shows **Custom**.
 from Settings at any time: 1. the WoW AddOns folder, 2. install Auction Forever Scanner and
 Price Broker Forever, 3. the Battle.net API client ID and secret (saved here), 4. one auction
 house scan in the game, which finds your auction house (section 1).
+
+## 19. Crafting Shuffle (craft, disenchant, sell the materials)
+
+The Crafting Shuffle page (Buy, next to Crafting) lists every recipe that makes an item
+and compares what its reagents cost with what the item gives when it is disenchanted. For N
+crafts (the page's Crafts box), u = average items one craft makes:
+
+```
+craft cost       = material cost of N crafts (section 12: vendor when cheaper, else
+the order book walked unit by unit; reagents you hold at what
+they would sell for)
+disenchant value = N u x sum over materials m (average units of m per item x value m)
+value m          = price of m that sells within H hours x (1 - cut)   (after the cut)
+= price of m that sells within H hours               (otherwise)
+shuffle margin   = disenchant value - craft cost
+margin %         = shuffle margin / craft cost
+```
+
+H = 8 h (the usual sale price P50, then the lowest price listed now,
+when a material has no such price). Materials after the cut: on
+(off when you use the materials yourself). **Where the yields come from:** the
+disenchanting table of your own TradeSkillMaster install (LibTSMData, Destroy/Disenchant.lua,
+table DATA.Forever: for each material, the item class (armor or weapon), quality and item
+level range, and the average units one item gives, matRate x average amount). It is read
+at run time and nothing of it is copied. An item can be disenchanted when it is armor or a
+weapon of quality uncommon to epic, not a shirt or a tabard and not in TradeSkillMaster's
+list of exceptions; the class, quality and item level come from the game (Price Broker
+Forever) or Battle.net. The yields are averages: a few disenchants can give more or less.
+A material with no price counts as 0 and the page says so.
+
+**How fast the materials sell.** For each material, with s units sold per hour:
+
+```
+sells in (days) = N u x average units per item / (24 s)
+```
+
+A paying row is green, or orange when its slowest material needs more than
+3 days days. "Only profitable" shows the rows with a shuffle margin above 0,
+at least 0 (none) per craft and a margin of at least
+0 %. Column "Sell item instead" is the item's auction house value
+(section 12): when it is more than the disenchant value, selling the item beats
+disenchanting it. Disenchanting needs an enchanter with enough skill; the deposit and the
+time to post the materials are not counted.

@@ -29,6 +29,7 @@ from .page_market import MarketPage
 from .page_methodology import MethodologyPage
 from .page_portfolio import PortfolioPage
 from .page_sellqueue import SellQueuePage
+from .page_shuffle import ShufflePage
 from .page_settings import SHORTCUTS, SettingsPage
 from .page_tools import ToolsPage
 from .syncbuttons import SyncButton
@@ -48,6 +49,7 @@ DESTINATIONS = (
         ("flips", "Flips", "opportunities", ("Flips", "Vendor", "Between auction houses")),
         ("list", "Buy list", "portfolio", ("Buy list", "Purchases")),
         ("crafting", "Crafting", "crafting", ()),
+        ("shuffle", "Crafting Shuffle", "shuffle", ()),
         ("watchlist", "Watchlist", "watchlist", ()))),
     ("results", "\u25ce   Results", (
         ("profit", "Profit", "portfolio", ("Profit by item", "Profit by day", "Paper trades")),
@@ -129,7 +131,7 @@ class MainWindow(QMainWindow):
         root.addLayout(right, 1)
         self.setCentralWidget(central)
 
-        for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, CraftingPage,
+        for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, CraftingPage, ShufflePage,
                     MyAuctionsPage, SellQueuePage,
                     PortfolioPage, GoldPage,
                     AuctionsPage,
