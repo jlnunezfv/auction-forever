@@ -8,12 +8,19 @@ name: Build addon
 # requests only run the tests.
 on:
   push:
+    branches: [main]
     paths: ["addon/**", "downloader/auction_forever/scan_reader.py",
             ".github/workflows/build-addon.yml"]
   pull_request:
     paths: ["addon/**", "downloader/auction_forever/scan_reader.py",
             ".github/workflows/build-addon.yml"]
   workflow_dispatch:
+
+# Pull requests already run the tests: branch pushes only run on main. A newer
+# push to the same pull request cancels the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   addon:
