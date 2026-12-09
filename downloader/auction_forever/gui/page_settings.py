@@ -551,6 +551,7 @@ class SettingsPage(Page):
             self.shared.add_log(result.text())
             self.recipes_status.setText(result.text())
             self.shared.mark_dirty("crafting")
+            self.shared.mark_dirty("shuffle")
 
         def failed(message) -> None:
             self.recipes_button.setEnabled(True)

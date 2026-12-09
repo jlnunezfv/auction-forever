@@ -82,7 +82,7 @@ One window with a **sidebar** on the left (2.0) built around the daily work:
 | --- | --- |
 | **Today** | what to do now |
 | **Sell** | My auctions · In your bags · Sell queue |
-| **Buy** | Flips (with Vendor and Between auction houses) · Buy list · Crafting · Watchlist |
+| **Buy** | Flips (with Vendor and Between auction houses) · Buy list · Crafting · Crafting Shuffle · Watchlist |
 | **Results** | Profit · Gold · My flips · App accuracy (Checks of the method) |
 | **Explore** | Market · Auction browser |
 | **Data & health** | Downloads · In-game scans · Log · Database (Maintenance) |
@@ -518,6 +518,19 @@ Where the data comes from:
   read too; prices seen in the game win.
 
 The formulas are in Formulas & methodology, section 12.
+
+### Crafting Shuffle
+
+Buy > Crafting Shuffle lists every recipe that makes an item with its **craft
+cost** (the same reagent prices as the Crafting page), its **disenchant value**
+(the average materials the item gives, from the disenchanting table of your own
+TradeSkillMaster install, at the app's price that sells within the Crafting
+hours, after the auction house cut) and the **shuffle margin** = disenchant
+value - craft cost, best first. Green rows pay; orange rows pay but their
+materials need more days to sell than Settings, Crafting allows. **Crafts**
+prices that many crafts (the order book walked further). The panel below shows
+the reagents and the disenchanting materials of the selected recipe. Formulas:
+Formulas & methodology, section 19.
 
 ### Watchlist and price alerts
 

@@ -108,6 +108,7 @@ IH = "auction_forever.intrahour"
 HO = "auction_forever.holdout"
 SV = "auction_forever.survival"
 SP = "auction_forever.sellplan"
+SH = "auction_forever.shuffle"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -882,6 +883,25 @@ PARAMS: tuple[Param, ...] = (
                " by trainers when no item the app knows teaches it (\"Pattern: ...\","
                " \"Recipe: ...\"...). Visit the trainers with the addon to record theirs.",
           targets=((CR, "TRAINER_IF_NO_ITEM", 1),)),
+    # -- Crafting Shuffle (shuffle.py) ---------------------------------------------
+    Param("shuffle_after_cut", "craft", "Crafting Shuffle: value disenchanting materials after"
+          " the AH cut", True, "bool",
+          help="On: the materials are worth what selling them gives (price x (1 - cut)). Off:"
+               " their full price, when you use them yourself (enchanting).",
+          targets=((SH, "AFTER_CUT", 1),)),
+    Param("shuffle_min_profit", "craft", "Crafting Shuffle: \"Only profitable\" margin per craft"
+          " at least", 0, "money", 0, 1e10,
+          "With \"Only profitable\" ticked on the Crafting Shuffle page: disenchant value minus"
+          " craft cost per craft needed (always more than 0).", ((SH, "MIN_PROFIT", 1),)),
+    Param("shuffle_min_margin", "craft", "Crafting Shuffle: \"Only profitable\" margin % at"
+          " least", 0.0, "pct", 0, 10,
+          "With \"Only profitable\" ticked: shuffle margin / craft cost needed.",
+          ((SH, "MIN_MARGIN", 1),)),
+    Param("shuffle_slow_days", "craft", "Crafting Shuffle: materials are slow to sell after"
+          " (days)", 3.0, "days", 0.1, 60,
+          "A row is marked slow when the disenchanting materials of the crafts shown need more"
+          " than this many days of the material's usual sales to sell.",
+          ((SH, "SLOW_DAYS", 1),)),
     Param("craft_floor", "craft", "Price Broker: never sell what I craft below its cost",
           True, "bool",
           help="Price Broker Forever never suggests less than the crafting cost of an item you"

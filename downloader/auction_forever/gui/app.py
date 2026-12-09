@@ -368,11 +368,13 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             shared.add_log(f"{time.strftime('%H:%M:%S')}  {result.broker_line}")
             broker_imported()
             shared.mark_dirty("crafting")
+            shared.mark_dirty("shuffle")
         if getattr(result, "note_line", ""):
             shared.add_log(f"{time.strftime('%H:%M:%S')}  {result.note_line}")
         if getattr(result, "tsm_line", ""):
             shared.add_log(f"{time.strftime('%H:%M:%S')}  {result.tsm_line}")
             shared.mark_dirty("crafting")
+            shared.mark_dirty("shuffle")
         if getattr(result, "own_results", 0) and statsjob.RECALIBRATE_ON_OWN_RESULTS:
             runners["stats"].request()  # recalibrate with the new results of your auctions
         elif result.check.new_scans:

@@ -535,8 +535,8 @@ def test_sidebar_sections_and_my_auctions(window):
     assert window.nav_row("myauctions") < window.nav_row("market")   # selling first
     # a destination opens its last sub page; the sub tabs switch inside it
     window.nav.itemClicked.emit(window.nav.item(window.nav_row("buy")))
-    assert window.current_sub == "buy/flips" and window.subnav.count() == 4
-    window._subnav_clicked(3)
+    assert window.current_sub == "buy/flips" and window.subnav.count() == 5
+    window._subnav_clicked(4)
     assert window.current_sub == "buy/watchlist" and window.current_page().key == "watchlist"
     window.go("explore")
     window.nav.itemClicked.emit(window.nav.item(window.nav_row("buy")))
@@ -729,6 +729,45 @@ def test_price_broker_check_for_new_version(window, tmp_path, monkeypatch):
     text = page.broker_status.text()
     assert text.startswith("Price Broker Forever: in game ") and "| newest 9.9.9 |" in text
     assert "Auction Forever app: this exe 2.0.dev | newest 2.0.7 |" in text
+
+
+def test_shuffle_page(window, tmp_path):
+    from auction_forever import crafting, tsm_data
+    from auction_forever.history import HistoryDB
+    from test_crafting import tsm_folder
+
+    db = HistoryDB(window.shared.data.db_path)
+    crafting.import_game(db.conn, {
+        "recipes": {2385: {"profession": "Tailoring", "name": "Brown Linen Vest",
+                           "item": 2568, "min": 1, "max": 1, "reagents": [[2589, 2]]},
+                    2963: {"profession": "Tailoring", "name": "Bolt of Linen Cloth",
+                           "item": 2996, "min": 1, "max": 1, "reagents": [[2589, 2]]}},
+        "vendorPrices": {2589: {"price": 10}},
+        "items": {2568: {"name": "Brown Linen Vest", "quality": 2, "level": 10, "classID": 4,
+                         "sellPrice": 15, "bind": 2, "equipLoc": "INVTYPE_CHEST"},
+                  2996: {"name": "Bolt of Linen Cloth", "quality": 1, "classID": 7}}})
+    tsm_data.refresh(db.conn, str(tsm_folder(tmp_path)))
+    db.close()
+    window.go("buy/shuffle")
+    settle(window)
+    page = window.pages["shuffle"]
+    assert window.current_page() is page and page.title_label.text() == "Crafting Shuffle"
+    assert [r["name"] for r in page.table.rows()] == ["Brown Linen Vest"]  # disenchantable
+    row = page.table.rows()[0]
+    assert row["cost"] == 20 and row["disenchantable"]
+    page.only_de.setChecked(False)
+    assert len(page.table.rows()) == 2
+    page.table.view.selectRow(0)
+    assert "Brown Linen Vest" in page.summary.text()
+    assert {m["item_id"] for m in page.de_mats.rows()} == {10940, 10938}
+    page.only_profit.setChecked(True)
+    assert all((r["shuffle"] or 0) > 0 for r in page.table.rows())
+    assert window.shared.prefs["shuffle_only_profit"] is True
+    page.only_profit.setChecked(False)
+    page.crafts.setValue(3)
+    page.refresh()
+    settle(window)
+    assert page.table.rows()[0]["crafts"] == 3
 
 
 def test_crafting_page(window, tmp_path):
