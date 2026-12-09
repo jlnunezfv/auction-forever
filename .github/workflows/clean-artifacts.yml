@@ -21,6 +21,9 @@ concurrency:
 
 jobs:
   clean:
+    # Only builds of main store artifacts: after a pull request build there is
+    # nothing to clean, and a skipped job is not billed.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Delete old artifacts (keep the 3 newest of main per name)
