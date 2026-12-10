@@ -304,6 +304,11 @@ PARAMS: tuple[Param, ...] = (
     Param("queue_max_h", "timing", "Waiting for cheaper units: at most", 72, "hours", 1, 336,
           "When only a price under the min price would sell, the wait shown is the time for"
           " buyers to take the cheaper units, at most this long.", ((T, "QUEUE_MAX_H", 1),)),
+    Param("queue_recheck_h", "timing", "Wait when the time cannot be counted", 6, "hours", 1,
+          72, "Every Wait has a time. When the wait for the cheaper units cannot be counted"
+          " (no sales rate known, or nothing listed under the min price), the advice is to"
+          " wait this long and check again. Price Broker uses it too.",
+          ((T, "QUEUE_RECHECK_H", 1),)),
     Param("unsold_days", "timing", "Count my unsold auctions over", 60, "days", 7, 365,
           "Days of mailbox results (sold / expired / cancelled) counted per item.",
           ((T, "OWN_DAYS", 1),)),

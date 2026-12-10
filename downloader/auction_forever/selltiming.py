@@ -62,6 +62,8 @@ WEEKDAY_AGREE = 0.75      # share of those weeks with the same sign
 WEEKDAY_MIN = 0.03        # smallest weekday effect used
 STUCK_AFTER = 2           # unsold auctions in a row before "sell faster"
 QUEUE_MAX_H = 72          # longest wait for the cheaper units to be bought
+QUEUE_RECHECK_H = 6       # wait shown when the time cannot be counted (no sales rate,
+                          # or nothing listed under the floor): check again then
 OWN_DAYS = 60             # days of mailbox results counted
 RESERVE_DAYS = 3          # P4: days of holding looked at for the reserve price
 RESERVE_CARRY_DAY = 0.02  # P4: cost of holding an item a day (share of its price)
@@ -169,6 +171,16 @@ def day_change(k: dict, days: float, weekday_fx: dict, today: int) -> float:
     return change
 
 
+def sales_per_hour(k: dict) -> float:
+    """Units bought an hour: the smoothed rate, else a usual day of sales / 24
+    (else a usual 8 h / 8), else 0."""
+    for key, hours in (("velocity_per_hour", 1), ("demand_24h_p50", 24), ("demand_8h_p50", 8)):
+        v = k.get(key)
+        if v and v > 0:
+            return float(v) / hours
+    return 0.0
+
+
 def timing(model: sm.Model | None, k: dict, qty: float, pct: dict, cut: float,
            target: float, daily: dict | None = None, last_day: int | None = None,
            unsold_streak: int = 0) -> Timing:
@@ -192,14 +204,18 @@ def timing(model: sm.Model | None, k: dict, qty: float, pct: dict, cut: float,
         return t
     if now.price is None:
         # nothing sells above the min price: wait for the cheaper units to go
-        vel = k.get("velocity_per_hour") or 0
+        vel = sales_per_hour(k)
         ahead = model.book.ahead((floor or 1) - 1) if floor else None
-        if ahead and vel > 0:
-            t.wait_h = min(QUEUE_MAX_H, ahead / vel)
         t.code = "queue"
-        t.reason = ("too many units are listed under the lowest price worth posting at; wait"
-                    " until buyers take"
-                    " them" + (f" (about {t.wait_h:.0f} h)" if t.wait_h else ""))
+        if ahead and vel > 0:
+            # every Wait has a time (2026-12-10): at least 1 h, at most QUEUE_MAX_H
+            t.wait_h = max(1.0, min(QUEUE_MAX_H, ahead / vel))
+            t.reason = ("too many units are listed under the lowest price worth posting at;"
+                        f" wait until buyers take them (about {t.wait_h:.0f} h)")
+        else:
+            t.wait_h = max(1.0, float(QUEUE_RECHECK_H))
+            t.reason = ("nothing sells above the lowest price worth posting at now; check"
+                        f" again in about {t.wait_h:.0f} h")
         return t
     best_gain, best_h, best_price = 0.0, 0, now.price
     # later today: the same search with windows starting at that hour

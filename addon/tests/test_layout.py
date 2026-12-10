@@ -20,6 +20,7 @@ e.rec, e.c2, e.c8, e.c24 = 1000, 0.13, 0.27, 0.3
 e.p2, e.p8, e.p24 = 1000, 1000, 1000
 e.up, e.mine = 1, 3
 e.when, e.waitH = "queue", 9
+e.floor = nil   -- 2.1.0: with a floor under every live auction the queue wait is over
 e.sold, e.expired, e.cancelled, e.unsold = 7, 3, 1, 2
 """
 

@@ -681,6 +681,11 @@ function UI:CreateBagList(panel)
             if self.entry and self.entry.item and self.entry.item.link then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:SetHyperlink(self.entry.item.link)
+                local _, note = UI.BagPriceText(self.entry.item.entry, ns.settings)
+                if note then
+                    GameTooltip:AddLine(" ")
+                    GameTooltip:AddLine("Price Broker: " .. note, 1, 0.82, 0, true)
+                end
                 GameTooltip:Show()
             end
         end)
@@ -711,8 +716,7 @@ function UI:CreateBagList(panel)
             local step = entry.queue and ("|cff4fc3f7" .. entry.queue.step .. ".|r ") or ""
             row.name:SetText(step .. QualityColor(item.quality) .. (item.name or "?") .. "|r")
             row.count:SetText(item.count > 1 and ("|cffbbbbbbx" .. item.count .. "|r") or "")
-            local price = ns.Data.AppPrice(item.entry, ns.settings.sellWithin)
-            row.price:SetText(price and ns.MoneyString(price) or "|cff9d9d9dno price|r")
+            row.price:SetText(UI.BagPriceText(item.entry, ns.settings))
             row.selected:SetShown(UI.selected ~= nil and UI.selected.key == item.key)
         end
     end)
@@ -723,6 +727,32 @@ function UI:CreateBagList(panel)
     self.empty = Label(frame, "", "GameFontDisableSmall")
     self.empty:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -34)
     self.empty:SetWidth(LIST_WIDTH - 16)
+end
+
+-- The price column of the bag list (2.1.0) and a line that explains it:
+-- the app's price for "Sell within" (or its recommended price, like the
+-- suggestion), orange when the app advises to wait, grey when the app has
+-- only the usual sale price (no price sells in time above the floor).
+-- The live auctions can still change the price the tab fills in.
+function UI.BagPriceText(entry, settings, now)
+    local app = ns.Data:App()
+    local hours = settings.sellWithin or 8
+    local price, used = ns.Data.AppPrice(entry, hours, app and app.objective)
+    if not price then
+        return "|cff9d9d9dno price|r", "the app has no price for this item."
+    end
+    local money = ns.MoneyString(price)
+    local advice = ns.Data.Timing(entry, app and app.timingHours, now)
+    local wait = advice and advice.tone == "wait"
+    if used == nil then
+        return "|cff9d9d9d" .. money .. "|r", "grey = the app's usual sale price only: no price sells"
+            .. " within " .. hours .. " h above the app's floor" .. (entry.floor and (" (" .. ns.MoneyString(entry.floor) .. ")") or "")
+            .. (wait and (". " .. advice.text) or ". Open it to see the price to post.")
+    elseif wait then
+        return "|cffff8c1a" .. money .. "|r", "orange = the app's price, but it advises to wait: " .. advice.text
+    end
+    return money, used == "rec" and "the app's recommended price." or
+        string.format("the app's price to sell within %d h (80 %% chance).", type(used) == "number" and used or hours)
 end
 
 function UI:RefreshBags()
@@ -1080,7 +1110,7 @@ end
 -- advice on when to sell and how your own auctions of it went.
 -- craft: CraftCost.Floor of the item (nil when not a craft you know or the
 -- crafting floor is off): adds its cost and break-even price (1.19.0).
-function UI.SellBlocks(e, settings, market, timingHours, now, craft)
+function UI.SellBlocks(e, settings, market, timingHours, now, craft, live)
     local Card = ns.Card
     local function m(v)
         return v and v > 0 and ns.MoneyString(v) or "-"
@@ -1143,7 +1173,7 @@ function UI.SellBlocks(e, settings, market, timingHours, now, craft)
         rows[#rows + 1] = r
     end
     blocks[#blocks + 1] = { kind = "grid", columns = 2, rows = rows }
-    local advice, history = ns.Data.Timing(e, timingHours, now)
+    local advice, history = ns.Data.Timing(e, timingHours, now, live)
     if advice then
         blocks[#blocks + 1] = { kind = "banner", tone = advice.tone,
                                 text = advice.text .. (advice.forPrice and (" (" .. advice.forPrice .. ")") or "") }
@@ -1192,11 +1222,11 @@ UI.POST_TONES = {
 }
 
 -- "now", "wait" or nil, from the app's advice and the suggestion.
-function UI.PostTone(entry, waitSuggested, timingHours, now)
+function UI.PostTone(entry, waitSuggested, timingHours, now, live)
     if waitSuggested then
         return "wait"
     end
-    local advice = ns.Data.Timing(entry, timingHours, now)
+    local advice = ns.Data.Timing(entry, timingHours, now, live)
     if not advice then
         return nil
     end
@@ -1231,7 +1261,7 @@ function UI:RefreshPostTone()
     local tone = nil
     if item then
         local app = ns.Data:App()
-        tone = UI.PostTone(item.entry, self.waitSuggested, app and app.timingHours)
+        tone = UI.PostTone(item.entry, self.waitSuggested, app and app.timingHours, nil, UI.LiveAuctions(item))
     end
     self.postTone = tone
     local style = tone and UI.POST_TONES[tone]
@@ -1259,12 +1289,23 @@ end
 -- app's advice>". tone: UI.PostTone of the item.
 UI.DECISION_COLOR = { SELL = "|cff4dff4d", WAIT = "|cffff8c1a" }
 
-function UI.Decision(entry, price, quantity, settings, market, tone, timingHours, now)
+-- waitEstimate: the wait of the suggestion (Data.Suggest's 3rd value: the
+-- floor or the crafting cost above the cheapest auction), or nil. live: the
+-- auctions of the live search, when done. Every WAIT says how long (2.1.0).
+function UI.Decision(entry, price, quantity, settings, market, tone, timingHours, now, waitEstimate, live)
     local hours = settings.sellWithin or 8
     if tone == "wait" then
-        local advice = entry and ns.Data.Timing(entry, timingHours, now)
-        local text = advice and advice.tone == "wait" and advice.text
-            or "the floor is above the cheapest auction: posting now sells under it"
+        local text
+        if waitEstimate then
+            text = ns.Data.WaitHeadline(waitEstimate) .. ": " .. (waitEstimate.cause or "posting now would hardly sell")
+        else
+            local advice = entry and ns.Data.Timing(entry, timingHours, now, live)
+            text = advice and advice.tone == "wait" and advice.text
+            if not text then
+                local est = ns.Data.WaitEstimate(entry, live, entry and entry.floor, now)
+                text = ns.Data.WaitHeadline(est) .. ": the floor is above the cheapest auction"
+            end
+        end
         return "WAIT", UI.DECISION_COLOR.WAIT .. "WAIT|r  " .. text
     end
     if not price or not quantity or quantity <= 0 then
@@ -1300,7 +1341,8 @@ function UI:RefreshDecision()
     end
     local app = ns.Data:App()
     local _, text = UI.Decision(item.entry, self.d.money:Get(), tonumber(self.d.qty:GetText()) or 0,
-        ns.settings, (ns.Data:CurrentMarket()), self.postTone, app and app.timingHours)
+        ns.settings, (ns.Data:CurrentMarket()), self.postTone, app and app.timingHours, nil,
+        self.waitSuggested and self.waitEstimate or nil, UI.LiveAuctions(item))
     self.d.decision:SetText(text or "")
 end
 
@@ -1344,7 +1386,7 @@ function UI:ApplySuggestion()
     local auctions = search and search.item and search.item.key == item.key and search.auctions or {}
     local flip, flipFrom = ns.Data:FlipPrice(item.itemID, item.suffix)
     local craft = ns.CraftCost and ns.CraftCost.Floor(item.itemID, UI.DepositPerUnit(item)) or nil
-    local price, reason = ns.Data.Suggest(item.entry, auctions, ns.settings, flip, flipFrom, craft)
+    local price, reason, estimate = ns.Data.Suggest(item.entry, auctions, ns.settings, flip, flipFrom, craft)
     if search and search.state ~= "done" and price then
         reason = reason .. " (still reading the auctions)"
     end
@@ -1354,6 +1396,7 @@ function UI:ApplySuggestion()
     end
     self.suggested = price
     self.waitSuggested = price == nil and type(reason) == "string" and reason:find("^Wait") ~= nil
+    self.waitEstimate = self.waitSuggested and estimate or nil
     self:SetPrice(price, reason, false)
     if not price then
         self.d.reason:SetText("Why: " .. tostring(reason))
@@ -1423,7 +1466,8 @@ function UI:RefreshDetail()
     local craft = ns.CraftCost and ns.CraftCost.Floor(item.itemID, UI.DepositPerUnit(item), market) or nil
     if e then
         local app = ns.Data:App()
-        local blocks = UI.SellBlocks(e, ns.settings, market, app and app.timingHours, nil, craft)
+        local blocks = UI.SellBlocks(e, ns.settings, market, app and app.timingHours, nil, craft,
+            UI.LiveAuctions(item))
         d.stats:Render(blocks)
         UI.cardText = ns.Card.Flatten(blocks)
     else
@@ -1455,6 +1499,15 @@ function UI:RefreshDetail()
     end
     self:RefreshPostTone()
     self:RefreshTotals()
+end
+
+-- The auctions of `item` in the live search once it is done, else nil.
+function UI.LiveAuctions(item)
+    local s = ns.Search and ns.Search.current
+    if item and s and s.state == "done" and s.item and s.item.key == item.key then
+        return s.auctions
+    end
+    return nil
 end
 
 function UI:RefreshAuctions()

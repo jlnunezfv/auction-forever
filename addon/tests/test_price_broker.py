@@ -82,8 +82,9 @@ class BrokerTestCase(unittest.TestCase):
         s = {"sellWithin": 8, "priceMode": "smart", "undercutPercent": 0, "respectFloor": True}
         s.update(settings)
         fields = ", ".join(f"{k} = {self.lua_value(v)}" for k, v in s.items())
-        return self.lua.eval(f"(function() return ns_Data.Suggest({entry_lua}, {auctions_lua},"
-                             f" {{ {fields} }}, {flip}, {flip_from}) end)()")
+        price, reason, *_ = self.lua.eval(f"(function() return ns_Data.Suggest({entry_lua}, {auctions_lua},"
+                                          f" {{ {fields} }}, {flip}, {flip_from}) end)()")
+        return price, reason
 
     @staticmethod
     def lua_value(v):
@@ -290,10 +291,80 @@ class DataTest(BrokerTestCase):
         self.assertIn("3 of your auctions", text)
         self.assertIn("0 sold, 2 expired, 1 cancelled, 3 unsold in a row", text)
 
+    def test_every_wait_has_a_time(self):
+        """2.1.0: a floor Wait counts the live units under the floor / sales per hour."""
+        e = "{ p8 = 1000, floor = 800, vel = 10 }"
+        auctions = "{ { unitPrice = 500, quantity = 30 }, { unitPrice = 700, quantity = 20 }," \
+                   " { unitPrice = 900, quantity = 99 }, { unitPrice = 600, quantity = 7, mine = true } }"
+        price, reason, est = self.lua.eval(
+            f"(function() return ns_Data.Suggest({e}, {auctions}, {{ sellWithin = 8,"
+            f" priceMode = 'smart', undercutPercent = 0, respectFloor = true }}, nil, nil, nil, 1000) end)()")
+        self.assertIsNone(price)
+        self.assertTrue(reason.startswith("Wait: the app's floor"))
+        self.assertIn("50 units are listed under", reason)   # own units left out
+        self.assertEqual(est.source, "live")
+        self.assertEqual(est.hours, 5)                        # 50 units / 10 an hour
+        self.assertEqual(est.at, 1000 + 5 * 3600)
+        self.assertIn("Wait about 5 h, until", self.ns.Data.WaitHeadline(est))
+
+    def test_wait_without_a_rate_rechecks(self):
+        est = self.ns.Data.WaitEstimate(self.lua.eval("{ floor = 800 }"),
+                                        self.lua.eval("{ { unitPrice = 500, quantity = 3 } }"), 800, 1000)
+        self.assertEqual(est.source, "recheck")
+        self.assertEqual(est.hours, 6)
+        # capped at waitMaxH (72 h) and said so
+        est = self.ns.Data.WaitEstimate(self.lua.eval("{ vel = 0.01 }"),
+                                        self.lua.eval("{ { unitPrice = 500, quantity = 300 } }"), 800, 1000)
+        self.assertTrue(est.long)
+        self.assertIn("more than 3 days", self.ns.Data.WaitHeadline(est))
+
+    def test_queue_wait_never_turns_into_sell_now(self):
+        """Before 2.1.0 a queue advice with no time (at = download time) said Sell now."""
+        t = self.ns.Data.Timing
+        advice = t(self.lua.eval("{ when = 'queue', waitH = 0, at = 900, floor = 800 }"), 8, 1000)[0]
+        self.assertEqual(advice.tone, "wait")
+        self.assertIn("Wait about 6 h", advice.text)
+        # live auctions: counted again; none left under the floor = sell now
+        live = self.lua.eval("{ { unitPrice = 500, quantity = 40 } }")
+        advice = t(self.lua.eval("{ when = 'queue', floor = 800, vel = 20 }"), 8, 1000, live)[0]
+        self.assertIn("Wait about 2 h", advice.text)
+        live = self.lua.eval("{ { unitPrice = 900, quantity = 40 } }")
+        advice = t(self.lua.eval("{ when = 'queue', floor = 800, vel = 20 }"), 8, 1000, live)[0]
+        self.assertEqual(advice.tone, "now")
+        # a later advice without `at` still has a time
+        advice = t(self.lua.eval("{ when = 'later', waitH = 3 }"), 8, 1000)[0]
+        self.assertIn("Wait 3 h", advice.text)
+
     def test_money_text(self):
         self.assertEqual(self.ns.MoneyText(123456), "12g 34s 56c")
         self.assertEqual(self.ns.MoneyText(10005), "1g 0s 5c")
         self.assertEqual(self.ns.MoneyText(0), "0c")
+
+
+    def test_bag_price_column(self):
+        """2.1.0: the bag list shows the same app price as the tab, and says what it is."""
+        ui = self.ns.UI
+        settings = self.lua.eval("{ sellWithin = 8 }")
+        text, note = ui.BagPriceText(self.lua.eval("{ p8 = 1000 }"), settings, 1000)
+        self.assertNotIn("|cff", text)
+        self.assertIn("within 8 h", note)
+        # only the usual sale price (the app has no price above its floor): grey
+        text, note = ui.BagPriceText(self.lua.eval("{ p50 = 26, floor = 47, when = 'queue' }"), settings, 1000)
+        self.assertTrue(text.startswith("|cff9d9d9d"))
+        self.assertIn("usual sale price", note)
+        self.assertIn("Wait about", note)
+        # a price, but the app says wait: orange
+        text, note = ui.BagPriceText(self.lua.eval("{ p8 = 1000, when = 'later', at = 1000 + 7200 }"),
+                                     settings, 1000)
+        self.assertTrue(text.startswith("|cffff8c1a"))
+        self.assertIn("Wait 2 h", note)
+        text, _ = ui.BagPriceText(None, settings, 1000)
+        self.assertIn("no price", text)
+
+    def test_no_auctions_always_fills_a_price(self):
+        """With nothing on sale the floor never makes it Wait: the field is filled."""
+        price, _ = self.suggest("{ p50 = 26, floor = 47, when = 'queue' }")
+        self.assertEqual(price, 47)
 
 
 class NoAppDataTest(BrokerTestCase):
@@ -628,7 +699,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.0.0")
+        self.assertEqual(meta["Version"], "2.1.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")

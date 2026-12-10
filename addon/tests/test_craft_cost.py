@@ -108,9 +108,10 @@ class CraftCostTest(BrokerTestCase):
         s = {"sellWithin": 8, "priceMode": "smart", "undercutPercent": 0, "respectFloor": True}
         s.update(settings)
         fields = ", ".join(f"{k} = {self.lua_value(v)}" for k, v in s.items())
-        return self.lua.eval(
+        price, reason, *_ = self.lua.eval(
             f"(function() return ns_Data.Suggest({{ p8 = 1000, p50 = 1000 }}, {auctions},"
             f" {{ {fields} }}, nil, nil, {craft}) end)()")
+        return price, reason
 
     def test_suggest_raised_to_the_crafting_floor(self):
         price, reason = self.suggest_with("{ price = 1500, source = 'recorded', wait = true }")
