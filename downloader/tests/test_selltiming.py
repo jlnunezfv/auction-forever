@@ -86,6 +86,22 @@ def test_timing_queue_when_only_under_the_floor():
     assert t.code == "queue" and t.wait_h == 50
 
 
+def test_every_queue_wait_has_a_time():
+    """2026-12-10: no sales rate -> wait QUEUE_RECHECK_H, never 0 h."""
+    model = sm.Model(series(lambda h: 1.0), sm.Book.of({50: 500}), 100)
+    k = {"floor_price": 90, "reserve_price": 90}
+    t = st.timing(model, k, 10, {"p50": 100, "p90": 140}, 0.05, 0.8)
+    assert t.code == "queue" and t.wait_h == st.QUEUE_RECHECK_H
+    assert "check again" in t.reason
+    # a usual day of sales stands in for the hourly rate
+    t = st.timing(model, dict(k, demand_24h_p50=240.0), 10, {"p50": 100, "p90": 140}, 0.05, 0.8)
+    assert t.wait_h == 50
+    # at least 1 h
+    t = st.timing(model, dict(k, velocity_per_hour=10_000.0), 10, {"p50": 100, "p90": 140},
+                  0.05, 0.8)
+    assert t.wait_h == 1.0
+
+
 def test_weekday_effects_find_a_dear_saturday():
     first = 20_000
     daily = {}

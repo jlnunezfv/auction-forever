@@ -395,11 +395,103 @@ function Data.Undercut(price, percent)
     return value
 end
 
+-- How long to wait (2.1.0): every Wait has a time. ------------------------------------
+
+-- Units of other sellers listed under `price` in the live search.
+function Data.UnitsUnder(auctions, price)
+    local n = 0
+    for _, a in ipairs(auctions or {}) do
+        if not a.mine and a.unitPrice and price and a.unitPrice < price then
+            n = n + (a.quantity or 1)
+        end
+    end
+    return n
+end
+
+-- Units bought an hour (the app's sales per hour, else a usual day / 24,
+-- else a usual 8 h / 8), or nil.
+function Data.SalesPerHour(entry)
+    if not entry then
+        return nil
+    end
+    for _, f in ipairs({ { "vel", 1 }, { "d24", 24 }, { "d8", 8 } }) do
+        local v = tonumber(entry[f[1]])
+        if v and v > 0 then
+            return v / f[2]
+        end
+    end
+    return nil
+end
+
+-- The wait before a price `threshold` (the floor, the crafting cost) can
+-- sell: { hours, at, units, rate, source }. source "live": the other
+-- sellers' units under the threshold in the live search / the sales per
+-- hour; "app": the app's own wait (from its last download); "recheck": no
+-- way to count it, wait the app's waitRecheckH and look again.
+function Data.WaitEstimate(entry, auctions, threshold, now)
+    now = now or time()
+    local app = Data.App and ns.Data:App() or nil
+    local maxH = app and tonumber(app.waitMaxH) or 72
+    local est = { source = "recheck" }
+    local units = threshold and Data.UnitsUnder(auctions, threshold) or 0
+    local rate = Data.SalesPerHour(entry)
+    if units > 0 and rate then
+        est.source, est.units, est.rate = "live", units, rate
+        est.hours = units / rate
+    elseif entry and entry.at and entry.at > now and (entry.when == "queue" or entry.when == "later"
+        or entry.when == "days") then
+        est.source, est.hours = "app", (entry.at - now) / 3600
+    end
+    if not est.hours then
+        est.hours = app and tonumber(app.waitRecheckH) or 6
+    end
+    est.long = est.hours > maxH
+    est.hours = math.max(1, math.min(est.hours, maxH))
+    est.at = now + est.hours * 3600
+    return est
+end
+
+local function Count(n)
+    if n >= 10 then
+        local s = tostring(math.floor(n + 0.5))
+        return (s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+    end
+    return string.format("%.1f", n)
+end
+
+-- "Wait about 3 h, until 14:00" / "Wait about 2 days, until Sat 14:00" /
+-- "Wait more than 3 days, check again Sat 14:00".
+function Data.WaitHeadline(est)
+    local h = est.hours
+    if est.long then
+        return string.format("Wait more than %d days, check again %s", math.floor(h / 24 + 0.5),
+            date("%a %H:%M", est.at))
+    elseif h >= 24 then
+        local days = math.floor(h / 24 + 0.5)
+        return string.format("Wait about %d day%s, until %s", days, days == 1 and "" or "s",
+            date("%a %H:%M", est.at))
+    end
+    return string.format("Wait about %d h, until %s", math.max(1, math.floor(h + 0.5)),
+        date("%H:%M", est.at))
+end
+
+-- Why that long, in a few words, or nil.
+function Data.WaitDetail(est, threshold)
+    local money = ns.MoneyString or tostring
+    if est.source == "live" then
+        return string.format("%s units are listed under %s; buyers take about %s an hour",
+            Count(est.units), money(threshold), Count(est.rate))
+    elseif est.source == "app" then
+        return "the app's estimate at its last download"
+    end
+    return "no way to count it (no sales rate known): look again then"
+end
+
 -- The price to fill in. Returns price (copper per unit or nil) and the
 -- reason as a short sentence. flipPrice, flipFrom: Data:FlipPrice of the item
 -- (used by the "flip" mode). craft: CraftCost.Floor of the item (the
 -- crafting cost floor, checked after every other rule), or nil.
-function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft)
+function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now)
     local hours = settings.sellWithin or 8
     local app = Data.App and ns.Data:App() or nil
     local appPrice, used = Data.AppPrice(entry, hours, app and app.objective)
@@ -471,10 +563,13 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft)
         -- behind cheaper units and hardly sell. Wait instead (no price), unless
         -- waitAboveCheapest is off.
         if lowest and entry.floor > lowest and settings.waitAboveCheapest ~= false then
+            local est = Data.WaitEstimate(entry, auctions, entry.floor, now)
+            est.detail = Data.WaitDetail(est, entry.floor)
+            est.cause = "the app's floor is above the cheapest auction"
             return nil, string.format("Wait: the app's floor (%s) is above the cheapest auction"
-                .. " (%s), so it would hardly sell now. Type a price to post anyway.",
+                .. " (%s); %s. Type a price to post anyway.",
                 ns.MoneyString and ns.MoneyString(entry.floor) or tostring(entry.floor),
-                ns.MoneyString and ns.MoneyString(lowest) or tostring(lowest))
+                ns.MoneyString and ns.MoneyString(lowest) or tostring(lowest), est.detail), est
         end
         price, reason = entry.floor, "raised to the app's floor price (cheapest sensible price)"
     end
@@ -488,9 +583,12 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft)
             -- Never below what the item cost to make plus the AH costs. Above
             -- the cheapest other auction it would hardly sell: Wait.
             if lowest and craft.price > lowest and craft.wait ~= false then
+                local est = Data.WaitEstimate(entry, auctions, craft.price, now)
+                est.detail = Data.WaitDetail(est, craft.price)
+                est.cause = "your crafting cost is above the cheapest auction"
                 return nil, string.format("Wait: your crafting cost + AH costs (%s, %s) is above"
-                    .. " the cheapest auction (%s). Type a price to post anyway.",
-                    money(craft.price), source, money(lowest))
+                    .. " the cheapest auction (%s); %s. Type a price to post anyway.",
+                    money(craft.price), source, money(lowest), est.detail), est
             end
             price, reason = craft.price, "raised to your crafting cost + AH costs (" .. source .. ")"
         end
@@ -531,9 +629,10 @@ end
 -- The app's advice on when to sell (app section 13.2) and your own auctions
 -- of the item (13.3), as data for the info cards: (advice, history), each nil
 -- when the app has nothing to say. advice = { tone = "now" | "wait" | "stuck",
--- text, forPrice }; history = { sold, expired, cancelled, unsold }. `now` is
--- the time (for the tests).
-function Data.Timing(entry, timingHours, now)
+-- text, forPrice, estimate }; history = { sold, expired, cancelled, unsold }.
+-- Every "wait" says how long (2.1.0). `now` is the time (for the tests);
+-- `live`: the auctions of the item in the live search, when known.
+function Data.Timing(entry, timingHours, now, live)
     if not entry then
         return nil, nil
     end
@@ -546,19 +645,37 @@ function Data.Timing(entry, timingHours, now)
     elseif when == "stuck" then
         advice = { tone = "stuck", text = string.format(
             "Sell now at the 2 h price: %d of your auctions came back unsold in a row", entry.unsold or 0) }
-    elseif when == "later" or when == "days" or when == "queue" then
+    elseif when == "queue" then
+        -- too many units under the min price: the wait is counted again from
+        -- the live auctions when the tab has them (UI), else the app's time,
+        -- else look again in waitRecheckH. Never "Sell now": the cheaper
+        -- units may still be there.
+        if live and #live > 0 and entry.floor and Data.UnitsUnder(live, entry.floor) == 0
+            and Data.LowestCompetitor(live) then
+            advice = { tone = "now", text = "Sell now", forPrice = "the cheaper units the app saw are gone" }
+        else
+            local est = Data.WaitEstimate(entry, live, entry.floor, now)
+            local text = Data.WaitHeadline(est) .. ": too many units are listed under the min price"
+            advice = { tone = "wait", text = text, forPrice = forPrice, estimate = est }
+        end
+    elseif when == "later" or when == "days" then
         local at = entry.at
+        if not at and entry.waitH and entry.waitH > 0 then
+            at = now + entry.waitH * 3600
+        end
         if at and at <= now then
             advice = { tone = "now", text = "Sell now", forPrice = "the wait the app advised is over" }
+        elseif not at then
+            -- no time from the app: every Wait has one
+            local est = Data.WaitEstimate(entry, nil, nil, now)
+            advice = { tone = "wait", text = Data.WaitHeadline(est), forPrice = forPrice, estimate = est }
         else
-            local wait = at and (at - now) / 3600 or entry.waitH or 0
+            local wait = (at - now) / 3600
             local text
-            if when == "queue" then
-                text = string.format("Wait about %d h: too many units are listed under the min price", math.floor(wait + 0.5))
-            elseif wait >= 24 then
-                text = string.format("Wait %d day(s), until %s", math.floor(wait / 24 + 0.5), at and date("%a %H:00", at) or "?")
+            if wait >= 24 then
+                text = string.format("Wait %d day(s), until %s", math.floor(wait / 24 + 0.5), date("%a %H:00", at))
             else
-                text = string.format("Wait %d h, until %s", math.max(1, math.floor(wait + 0.5)), at and date("%H:00", at) or "?")
+                text = string.format("Wait %d h, until %s", math.max(1, math.floor(wait + 0.5)), date("%H:00", at))
             end
             if entry.gain and entry.gain > 0 then
                 text = text .. string.format(": about +%d %%", math.floor(entry.gain * 100 + 0.5))

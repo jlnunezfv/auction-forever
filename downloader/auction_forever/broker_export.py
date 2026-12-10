@@ -286,6 +286,8 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "suffixes": dict(BONUS_SUFFIXES),
         "fields": [short for short, _ in FIELDS],
         "timingHours": selltiming.PLAN_HORIZON,
+        "waitMaxH": selltiming.QUEUE_MAX_H,          # longest wait Price Broker shows
+        "waitRecheckH": selltiming.QUEUE_RECHECK_H,  # wait when it cannot be counted
         "objective": OBJECTIVE_NAMES.get(int(sm.OBJECTIVE), "chance"),
         "markets": by_market,
         "shopping": shopping(conn, region),
@@ -387,6 +389,8 @@ def to_lua(data: dict) -> str:
     lines.append("  },")
     lines.append("  fields = " + _lua_list(data["fields"]) + ",")
     lines.append(f"  timingHours = {int(data.get('timingHours') or 8)},")
+    lines.append(f"  waitMaxH = {int(data.get('waitMaxH') or 72)},")
+    lines.append(f"  waitRecheckH = {int(data.get('waitRecheckH') or 6)},")
     lines.append(f"  objective = {_lua_string(data.get('objective') or 'chance')},")
     lines.append("  markets = {")
     for key in sorted(data["markets"], key=markets.order):

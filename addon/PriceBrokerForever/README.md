@@ -69,9 +69,36 @@ made.
   list says *Not listed*, *Above your limit* or *Bought 30/30*; after a
   purchase that completes an entry, the next item opens by itself.
 * **One load line**, the same shape for every addon of Auction Forever:
-  "Price Broker Forever v2.0.0 loaded - prices 24 min old (PvE Horde) - sell
+  "Price Broker Forever v2.1.0 loaded - prices 24 min old (PvE Horde) - sell
   queue 12 items - buy list 3 - Smart, 8 h, duration Auto - /pbf for details".
   `/pbf` prints the details (app data, markets, crafting, TSM, gold ledger).
+
+### Every Wait has a time (since 2.1.0)
+
+* **WAIT says how long and until when.** "WAIT  Wait about 3 h, until 14:00:
+  the app's floor is above the cheapest auction". When the app's floor (or
+  your crafting cost + AH costs) is above the cheapest auction, the addon
+  counts the other sellers' units listed under it in the live search and
+  divides them by the app's sales per hour (else a usual day of sales / 24).
+  The Why line gives the numbers ("9,000 units are listed under 47c; buyers
+  take about 3,000 an hour"). Without live auctions it uses the app's own
+  time; when nothing can be counted it says to look again in the app's
+  *Wait when the time cannot be counted* (Settings > Duration and timing, 6 h).
+  A wait is shown at most *Waiting for cheaper units: at most* (72 h) long.
+* **The app's "too many units under the min price" wait** is counted again
+  from the live auctions; when none of them is under the floor any more, the
+  advice turns to Sell now. Before 2.1.0 a wait of this kind without a time
+  turned into "Sell now" by mistake.
+* **The bag list price** is the same price the tab fills in first (the app's
+  price for *Sell within*, or its recommended price): white = the app's
+  price; orange = the app's price, but the app advises to wait; grey = the
+  app has only the usual sale price (no price sells in time above its floor).
+  Hover a row: one line says which. The live auctions can still change the
+  price in the tab (undercut, floor, Wait).
+* **"Type a price"** on the Post button means the price field is empty on
+  purpose: the addon advises to Wait (the floor is above an auction on sale
+  now). With no auctions on sale at all the field is always filled (the app
+  price, or the floor when it is higher).
 
 ## How to use it
 

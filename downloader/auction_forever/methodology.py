@@ -566,8 +566,20 @@ sign and it is at least {v("weekday_min")}. Each option is worth</p>
 <p>with k = {v("wait_cost_day")} (gold tied up, the market may move). Waiting is advised when
 the best gain is at least {v("wait_min_gain")}; then the app gives the hour (or day) and the
 expected price. When nothing sells above the min price now, the wait shown is the time for
-buyers to take the units listed under it (units / sales per hour, at most
-{v("queue_max_h")}).</p>
+buyers to take the units listed under it (units / sales per hour, at least 1 h and at most
+{v("queue_max_h")}; the sales per hour are the smoothed rate, else a usual day of sales / 24).
+<b>Every Wait has a time</b>: when it cannot be counted (no sales rate, or nothing listed
+under the min price) the advice is to wait {v("queue_recheck_h")} and check again.</p>
+<p><b>Wait in the game</b> (Price Broker Forever 2.1.0): every WAIT says how long and until
+when. When the floor (or your crafting cost + AH costs) is above the cheapest auction, Price
+Broker counts the other sellers' units listed under it in the live search and divides them
+by the sales per hour (the same rate as above): "Wait about 3 h, until 14:00: 9,000 units
+are listed under 47c, buyers take about 3,000 an hour". Without live auctions it uses the
+app's time; when neither is known, it waits {v("queue_recheck_h")}. A wait is shown at most
+{v("queue_max_h")} long ("more than ..."). The bag list shows the same price the Price Broker
+tab fills in first: the app's price for "Sell within" (or the recommended price), orange when
+the app advises to wait, grey when the app has only the usual sale price (no price sells in
+time above the floor).</p>
 <p><b>Reserve price</b> (the sell floor of section 3): the lowest price worth posting at now,
 what keeping the item is worth. With price_now = the market floor of the moment (1 copper
 under the cheapest competing listing) and the weekday pattern above,</p>
