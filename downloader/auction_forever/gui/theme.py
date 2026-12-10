@@ -134,6 +134,7 @@ QPushButton {{ padding: 5px 12px; border: 1px solid {border}; border-radius: 6px
 QPushButton:hover {{ border-color: {accent}; }}
 QPushButton#Primary {{ background: {accent}; color: {accent_text}; border-color: {accent};
     font-weight: 600; }}
+QPushButton#Primary:disabled {{ background: {button}; color: {muted}; border-color: {border}; }}
 QPushButton#Danger {{ color: {red}; }}
 QPushButton:checked {{ background: {sidebar_sel}; color: {accent}; }}
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ padding: 4px 6px; border: 1px solid {border};
