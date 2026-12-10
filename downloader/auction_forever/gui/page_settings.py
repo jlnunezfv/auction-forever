@@ -51,7 +51,10 @@ class SettingsPage(Page):
         save = QPushButton("Save settings", objectName="Primary")
         save.clicked.connect(self.save)
         revert = QPushButton("Undo changes")
-        revert.clicked.connect(self.refresh)
+        revert.clicked.connect(self.undo)
+        # Values put into the form by the Reconfigure window of Checks, kept
+        # over a refresh of the page (new data) until saved or undone.
+        self.pending: dict = {}
         raw = QPushButton("Open config.json")
         raw.clicked.connect(lambda: shared.action("edit_config"))
         reload = QPushButton("Reload config.json")
@@ -989,6 +992,8 @@ class SettingsPage(Page):
         self._fill_home_houses(cfg)
         for tab in self.analysis_tabs:
             tab.set_values(cfg.analysis)
+        for key, value in self.pending.items():
+            self._analysis_tab(key).set_value(key, value)
         self.simple.fill()
         self.simple.show_characters()
         problems = self.shared.actions.get("problems", lambda: [])()
@@ -1076,24 +1081,28 @@ class SettingsPage(Page):
                     out[key] = value
         return out
 
-    def save(self) -> None:
+    def save(self) -> bool:
+        """Save the form; True when it was saved."""
         get = self.shared.actions.get("config")
         save = self.shared.actions.get("save_config")
         if get is None or save is None:
-            return
+            return False
         cfg = self.values(get())
         problems = cfg.validate()
         if problems:
             self._show_message("Not saved: " + " ".join(problems), "Bad")
-            return
+            return False
         error = save(cfg)
         if error:
             self._show_message(f"Not saved: {error}", "Bad")
+            return False
         else:
+            self.pending.clear()
             self._show_message("Saved. Downloads use the new settings from now on; the analysis"
                                " settings apply from the next statistics computation.", "Good")
             self.shared.mark_dirty(*[k for k in ("home", "opportunities", "myauctions",
-                                                 "portfolio", "methodology", "item")])
+                                                 "portfolio", "methodology", "item", "checks")])
+            return True
 
     # -- Simple / Advanced ------------------------------------------------------
     def set_view(self, index: int) -> None:
@@ -1111,6 +1120,41 @@ class SettingsPage(Page):
         self.set_view(1)
         self.search.setText(query)
         self.search.setFocus()
+
+    # -- one analysis setting (the Reconfigure window of Checks) ----------------
+    def _analysis_tab(self, key: str):
+        group = tuning.BY_KEY[key].group
+        return next(t for t in self.analysis_tabs if t.group == group)
+
+    def form_value(self, key: str):
+        """The value of an analysis setting in the form (saved or not)."""
+        return self._analysis_tab(key).values()[key]
+
+    def put_values(self, values: dict) -> None:
+        """Write analysis settings into the form (not saved yet)."""
+        for key, value in values.items():
+            self._analysis_tab(key).set_value(key, value)
+            self.pending[key] = value
+
+    def undo(self) -> None:
+        """Undo changes: the form back to config.json."""
+        self.pending.clear()
+        self.refresh()
+
+    def show_setting(self, key: str) -> None:
+        """Advanced view on the tab of one analysis setting, searched by its
+        name so it stands out, with its editor focused."""
+        p = tuning.BY_KEY[key]
+        self.show_advanced(p.label)
+        tab = self._analysis_tab(key)
+        self.tabs.setCurrentWidget(tab)
+        editor = tab.editors[key]
+        scroll = editor.parentWidget()
+        while scroll is not None and not isinstance(scroll, QScrollArea):
+            scroll = scroll.parentWidget()
+        if scroll is not None:
+            scroll.ensureWidgetVisible(editor, 0, 60)
+        editor.setFocus()
 
     def _tab_changed(self) -> None:
         """A dot on the title of every tab with a changed setting; the Simple

@@ -142,6 +142,12 @@ class AnalysisTab(QWidget):
     def values(self) -> dict:
         return {p.key: _get(p, self.editors[p.key]) for p in self.params}
 
+    def set_value(self, key: str, value) -> None:
+        """One setting of the form (the Reconfigure window); save to keep it."""
+        p = tuning.BY_KEY[key]
+        _set(p, self.editors[key], p.clean(value))
+        self._mark()
+
     def defaults(self) -> None:
         self.set_values(tuning.defaults())
 

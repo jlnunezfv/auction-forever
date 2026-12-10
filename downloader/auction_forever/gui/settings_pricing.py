@@ -371,6 +371,11 @@ class PricingTab(QWidget):
     def values(self) -> dict:
         return {key: row.value() for key, row in self.rows.items()}
 
+    def set_value(self, key: str, value) -> None:
+        """One factor of the form (the Reconfigure window); save to keep it."""
+        self.rows[key].set_value(self.rows[key].p.clean(value))
+        self._count()
+
     def defaults(self) -> None:
         for row in self.rows.values():
             row.to_recommended()

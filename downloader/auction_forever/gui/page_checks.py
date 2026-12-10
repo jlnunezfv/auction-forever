@@ -5,7 +5,8 @@ really happened, for the auction house you look at. Layout, top to bottom:
 an "at a glance" row with one tile per check (click: go to it), the five
 ideas needed to read the page, the checks grouped by the question they
 answer (each with its data, a short explanation, what it means now and an
-(i) button with the long explanation), the decision guide (rows that apply
+(i) button with the long explanation, and a Reconfigure button when it is
+orange or red: reconfigure_window.py), the decision guide (rows that apply
 now are marked) and a glossary. Texts and readings: checks_guide.py.
 """
 
@@ -19,7 +20,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFrame, QGridLayout, Q
                                QVBoxLayout, QWidget)
 
 from .. import checks_guide as guide
-from .. import fmt
+from .. import fmt, reconfigure
 from ..fmt import format_money
 from .page import Page
 from .widgets import label
@@ -139,6 +140,13 @@ class Block(QFrame):
         head.addWidget(QLabel(title, objectName="BlockTitle"))
         head.addWidget(info_button(title, detail, page))
         head.addStretch(1)
+        self.reconfigure = QPushButton("Reconfigure")
+        self.reconfigure.setToolTip("Why this check is worth a look or a problem, and what to"
+                                    " change in Settings (opens a window that stays open"
+                                    " while you go to Settings)")
+        self.reconfigure.clicked.connect(lambda: page.open_reconfigure(key))
+        self.reconfigure.hide()
+        head.addWidget(self.reconfigure)
         layout.addLayout(head)
         q = label(question, wrap=True)
         q.setStyleSheet("font-style: italic;")
@@ -158,6 +166,7 @@ class Block(QFrame):
         self.verdict.setText(f"{TONE_ICON[verdict.tone]}  {verdict.text}")
         self.verdict.style().unpolish(self.verdict)
         self.verdict.style().polish(self.verdict)
+        self.reconfigure.setVisible(reconfigure.available(self.key, verdict))
         self.data.setText(data_html)
         self.data.setVisible(bool(data_html))
         self.columns.setVisible(bool(data_html))
@@ -178,7 +187,9 @@ class ChecksPage(Page):
         formulas.clicked.connect(lambda: shared.go("methodology"))
         self.head_right.addWidget(formulas)
         self.result: dict = {}
+        self.verdicts: dict[str, guide.Verdict] = {}
         self.dialog: InfoDialog | None = None
+        self.reconfigure_windows: dict = {}
 
         body = QWidget()
         self.body = QVBoxLayout(body)
@@ -265,6 +276,21 @@ class ChecksPage(Page):
         self.dialog = InfoDialog(title, body, self)
         self.dialog.show()
 
+    def open_reconfigure(self, key: str):
+        """The Reconfigure window of a check (one per check, not modal)."""
+        from .reconfigure_window import ReconfigureWindow
+        plan = reconfigure.plan(key, self.result, verdict=self.verdicts.get(key))
+        win = self.reconfigure_windows.get(key)
+        if win is None:
+            win = ReconfigureWindow(self, key, plan)
+            self.reconfigure_windows[key] = win
+        else:
+            win.set_plan(plan)
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        return win
+
     def go_to(self, key: str) -> None:
         block = self.blocks.get(key)
         if block is not None:
@@ -278,10 +304,13 @@ class ChecksPage(Page):
     # -- showing ---------------------------------------------------------------
     def show_checks(self, result: dict) -> None:
         self.result = result = result or {}
-        verdicts = guide.verdicts(result)
+        self.verdicts = verdicts = guide.verdicts(result)
         for key, v in verdicts.items():
             self.tiles[key].set(v)
             self.blocks[key].set(v, self._data_html(key, result))
+        for key, win in self.reconfigure_windows.items():
+            if win.isVisible():   # new data: the open windows follow
+                win.set_plan(reconfigure.plan(key, result, verdict=verdicts.get(key)))
         self._show_decisions(set().union(*(v.rules for v in verdicts.values())))
 
     def _show_decisions(self, active: set) -> None:

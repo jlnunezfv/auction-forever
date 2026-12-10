@@ -817,6 +817,26 @@ in use; grade C groups; an A/B arm whose sold share is 2 margins of error or mor
 with margin = sqrt(pA (1 - pA) / nA + pB (1 - pB) / nB), and 30 arm B auctions at least;
 no in-game scans, or an API delay outside 3-50 minutes; 8 h sold in time 5 (orange) or 15
 (red) points under the promise.</p>
+<p><b>Reconfigure.</b> A check that is orange or red has a Reconfigure button. It opens a
+window (not modal: it stays open while you go to Settings) that says in plain words why the
+check is worth a look or a problem and why it matters, and proposes settings changes, each
+with the value in use, the value proposed and what the change does; "Show in Settings" opens
+the setting, "Put in Settings" writes the value into the Settings form, and nothing changes
+until the settings are saved. The proposals are rules of thumb that move one thing in the
+direction the check points (reconfigure.py): Sale check factor above 1.2: correct the demand
+(if off), add the hidden flow when Hidden flow is also 1.2 or more, a stricter cancellation
+check (cheaper listing 5 points lower) when 5 % or more of the checked auctions were real
+sales taken for cancellations, the expiry clock when as many were taken for expiries; under
+0.8: correct the demand, a looser cancellation check (2.5 points higher), hidden flow off,
+chance aimed at +5 points (at most 95 %). Hidden flow 1.2 or more: add it only when the Sale
+check factor is above 1. Backtest: the settings of the winning variant (chance 70 / 90 %,
+undercut 2 / 5 %, bait skip 0 / 25 %, floors), to apply only if it wins several days running.
+Kept aside: automatic correction choice, hazard model when better, twice the auctions checked
+per day (at most 5000). Grades C: twice the auctions checked per day; the grade thresholds are
+never lowered. In-game timing: in-game timing on and scanning; an odd delay: the median of
+30 scans. Promised vs achieved: twice the weight of your results (at most 50), recalibration
+after your new results, balanced instead of the most gold per hour; red: chance aimed at +5
+points. Settings already right are listed as such.</p>
 <p><b>Promised vs achieved</b>: for each of your own auctions (Price Broker posts with their
 mailbox results), the chance the app gives at the moment it was posted (only older data,
 with every correction of sections 4 and 5) against whether it sold in time, per horizon and
