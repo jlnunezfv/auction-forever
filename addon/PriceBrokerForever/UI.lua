@@ -1377,6 +1377,29 @@ function UI.DepositPerUnit(item)
     return ns.Post.Deposit(item, item.location, durationIndex, 1, isCommodity)
 end
 
+-- What the gear plan needs from the game (Data.GearPlan): the deposit of one
+-- piece for each listing time and its vendor price. nil for other items.
+function UI.GearContext(item)
+    local e = item and item.entry
+    if not (e and e.gpr and ns.Post and item.location) then
+        return nil
+    end
+    if ns.Search.IsCommodity(item.location) then
+        return nil
+    end
+    local deposits = {}
+    for index, h in ipairs({ 2, 8, 24 }) do
+        deposits[h] = ns.Post.Deposit(item, item.location, index, 1, false)
+    end
+    local vendor
+    local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if getInfo then
+        local ok, _, _, _, _, _, _, _, _, _, _, sell = pcall(getInfo, item.itemID)
+        vendor = ok and sell or nil
+    end
+    return { deposits = deposits, vendor = vendor, cut = 0.05 }
+end
+
 function UI:ApplySuggestion()
     local item = self.selected
     if not item then
@@ -1386,7 +1409,8 @@ function UI:ApplySuggestion()
     local auctions = search and search.item and search.item.key == item.key and search.auctions or {}
     local flip, flipFrom = ns.Data:FlipPrice(item.itemID, item.suffix)
     local craft = ns.CraftCost and ns.CraftCost.Floor(item.itemID, UI.DepositPerUnit(item)) or nil
-    local price, reason, estimate = ns.Data.Suggest(item.entry, auctions, ns.settings, flip, flipFrom, craft)
+    local price, reason, estimate = ns.Data.Suggest(item.entry, auctions, ns.settings, flip, flipFrom,
+        craft, nil, UI.GearContext(item))
     if search and search.state ~= "done" and price then
         reason = reason .. " (still reading the auctions)"
     end

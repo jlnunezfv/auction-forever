@@ -75,6 +75,8 @@ class FactorRow(QObject):
             value.addWidget(self.slider, 1)
             self.editor.valueChanged.connect(self._typed)
             self.editor.setFixedWidth(100)
+        elif p.kind == "money":
+            self.editor.changed.connect(self._typed)
         else:
             self.editor.toggled.connect(self._typed)
         value.addWidget(self.editor)

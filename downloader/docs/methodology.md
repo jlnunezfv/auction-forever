@@ -1444,3 +1444,95 @@ Limits: 14 days of prices so far (more days make the volatility better: up to
 14 days); the lowest listed price stands for the price you pay; the moves
 of the order book for large quantities are in the cost now (section 12) but not in the
 volatility.
+
+## 21. Gear: price and chance by item and suffix
+
+Weapons, armour and every item with a random suffix are priced per **item + suffix**
+(on; Settings, Price algorithm, "Gear: item + suffix"). The same item sells
+differently with each suffix: on your house (12 December 2026, 528,747 suffix listings)
+"of the Gorilla", "of the Prophet" and "of the Elder" sold 7-8 points more often than the
+same items with other suffixes, the five resistances ("of Fire Protection" ...) 10-11 points
+less. A piece sells one at a time and rarely, so the sell-time model of the materials
+(sections 4-6) has too few sales for most of it: gear uses this section instead.
+
+**Chance to sell.** Three layers, each pulled toward the one above it (counts are
+auctions that ended in the 14 days, sold or expired; cancelled ones are left out):
+
+```
+class rate   = sold / auctions of all the gear of the class (weapons, armour)
+```
+
+```
+item rate    = (sold + W_i x class rate) / (auctions + W_i)          W_i = item weight
+```
+
+```
+suffix effect = sum over items of n x (variant rate - rate of the item's other suffixes)
+```
+
+```
+/ (sum of n + S)                                     S = suffix strength
+```
+
+```
+variant rate = (sold + W_v x (item rate + suffix effect)) / (auctions + W_v)
+```
+
+W_i = 10, S = 50, W_v =
+5. Then your own mailbox results: all your gear auctions of the last
+60 days together move every gear chance by a log-odds offset (your sold share vs
+the chances, shrunk with 20 auctions), and each item + suffix by
+its own results (Beta-Binomial: (W_o x chance + your sold) / (W_o + your auctions), W_o =
+10). Sales of suffix items mailed without an item link are matched to
+their item and suffix by name (migration 20), so they count.
+
+**Chance within a listing time.** chance(L) = variant rate x share of the gear sales of
+the market that happened within L hours of the post (2, 8 and 24 h).
+
+**Price.** The usual price mixes the item + suffix's median sale with the median of the
+item's other suffixes times the suffix price factor (the weighted mean log ratio of the
+suffix's sales to its siblings', per class, pulled toward all classes and toward 1 by S):
+
+```
+usual = exp((m x ln P50_variant + W_p x ln(P50_siblings x factor)) / (m + W_p))
+```
+
+m = sales of the variant, W_p = 5. Cap = the variant's P75 of
+sales (with fewer than 3 sales: the usual price x the item's P75 / P50, else x
+1.25). The price is just under the cheapest other auction of the same suffix;
+above the cap it is the cap; below 80 % of the usual price that auction is a dump
+and the price stays at the usual price; with none listed, the usual price. After
+2 of your auctions of the item + suffix came back unsold in a row the
+price goes down 10 % per extra one, never below the dump limit.
+
+**Post or not (Price Broker Forever 2.2.0).** The addon moves the price to just under the
+cheapest auction it sees now (within the dump limit and the cap; not up after steps down),
+asks the game the deposit of each listing time and computes
+
+```
+expected gold(L) = chance(L) x price x (1 - cut) - (1 - chance(L)) x deposit(L)
+```
+
+It uses the listing time with the most expected gold (Duration Auto follows it). When the
+vendor price or the value of the disenchanting materials after the cut (their median sale,
+TSM's average yields) beats it by at least 0 (none), the price is left empty
+with "Sell it to a vendor" / "Disenchant it" (on); typing a price
+still posts.
+
+**Does it work?** Real data of your house (auctions of suffix items, half of them, 14
+days to learn and the next 3 days to test, 166,353 test auctions): Brier score of the sale
+(lower is better) 0.2500 with one rate for all, 0.2424 per item, 0.2404 per item + suffix
+without the suffix effect, 0.2398 with this section's rate. The usual price is 30.9 % away
+from the prices the test sales got (median), against 40.0 % for the item's median alone.
+On your own gear (110 posts to 10 December, real net 18.2 g) the decision rule kept 0.45 g
+more than posting everything (7 posts skipped: 1.6 g of sales lost, 2.0 g of deposits
+saved), while a rule by item only lost 2.6 g.
+
+**How this design was chosen.** The 2026-12 review of the sell prices by a statistics,
+a game theory and a data analysis view (Spanish document of the project) found the gear
+priced like materials (the cheapest auction - 1c whatever the suffix) and its deposits
+eating a third of what it earned. Statistics proposed the shrinkage layers and the
+Beta-Binomial own correction; game theory the same-suffix competition, the dump limit and
+the step down instead of a race to the bottom; data analysis measured the suffix effects and
+the back-test above. Limits: the chance is that of the variant at the market's prices, not a
+curve by price; the addon's live search is by the item's key (the same suffix in the game).

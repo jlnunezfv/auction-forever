@@ -100,6 +100,22 @@ made.
   now). With no auctions on sale at all the field is always filled (the app
   price, or the floor when it is higher).
 
+### Gear by item and suffix (since 2.2.0)
+
+Weapons, armour and items with a random suffix ("of the Gorilla", "of Fire
+Protection") get their own plan from the app (Formulas & methodology,
+section 21): a price per item + suffix (just under the cheapest auction of
+the same suffix, never above the P75 of its sales, never following a dump,
+a step lower after two of your auctions came back unsold) and its chance to
+sell in a 2, 8 and 24 h listing. In Smart and App mode Price Broker adds the
+game's real deposit of each listing time, picks the listing time with the
+most expected gold (chance x price after the cut - chance of no sale x
+deposit; Duration Auto uses it) and shows it in the reason line. When
+selling the piece to a vendor or disenchanting it is worth more, the price is
+left empty with "Sell it to a vendor" / "Disenchant it" and the numbers:
+type a price to post anyway. Settings of the app: Price algorithm, "Gear:
+item + suffix".
+
 ## How to use it
 
 1. In the desktop app: **Settings > WoW: Forever addon**, set the AddOns

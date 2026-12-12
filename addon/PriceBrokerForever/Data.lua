@@ -487,13 +487,105 @@ function Data.WaitDetail(est, threshold)
     return "no way to count it (no sales rate known): look again then"
 end
 
+-- Gear by item + suffix (2.2.0, app section 21) ---------------------------------------
+
+local GEAR_HOURS = { 2, 8, 24 }
+
+-- The plan for one piece of gear (an entry with the app's gear fields), or
+-- nil: { price, hours, chance, ev, alt, altWhat, post, why }.
+-- ctx = { deposits = { [2] = c, [8] = c, [24] = c } (the game's deposit of
+-- each listing time), vendor = what a vendor pays, cut = AH cut }.
+-- The price is the app's (just under the cheapest auction of the same
+-- suffix at its download, capped, stepped down after unsold auctions),
+-- moved to just under the cheapest auction now when that is between the
+-- app's dump limit (its usual price x dump) and its cap. Each listing time
+-- gets its expected gold: chance x price x (1 - cut) - (1 - chance) x deposit;
+-- the best one is used. post = false when the vendor or disenchanting value
+-- is higher (by the app's minMargin) and the app gives that advice.
+function Data.GearPlan(entry, auctions, ctx, app)
+    if not entry or not entry.gpr or entry.gpr <= 0 then
+        return nil
+    end
+    local g = app and app.gear or {}
+    if g.on == false then
+        return nil
+    end
+    ctx = ctx or {}
+    local price, why = entry.gpr, "app's gear price for this item + suffix"
+    local lowest = Data.LowestCompetitor(auctions)
+    if lowest then
+        local under = Data.Undercut(lowest)
+        local dumpLimit = math.floor((entry.gref or entry.gpr) * (g.dump or 0.8))
+        local cap = entry.gcap or entry.gpr
+        local stepped = (entry.gst or 0) >= (g.stepAfter or 2)
+        if under < price and under >= dumpLimit then
+            price, why = under, "just under the cheapest auction of this suffix now"
+        elseif under > price and under <= cap and not stepped then
+            price, why = under, "just under the cheapest auction of this suffix now (above the app's price)"
+        elseif under < dumpLimit then
+            why = "the cheapest auction now is a dump far below the usual price: app's gear price"
+        end
+    end
+    local cut = ctx.cut or 0.05
+    local best
+    for _, h in ipairs(GEAR_HOURS) do
+        local chance = tonumber(entry["g" .. h])
+        if chance then
+            local deposit = ctx.deposits and ctx.deposits[h] or 0
+            local ev = chance * price * (1 - cut) - (1 - chance) * deposit
+            if not best or ev > best.ev + 0.5 then
+                best = { hours = h, chance = chance, ev = ev, deposit = deposit }
+            end
+        end
+    end
+    if not best then
+        return nil
+    end
+    local vendor = tonumber(ctx.vendor) or tonumber(entry.gvend) or 0
+    local de = tonumber(entry.gde) or 0
+    local alt, altWhat = vendor, "vendor"
+    if de > alt then
+        alt, altWhat = de, "disenchant"
+    end
+    local plan = {
+        price = price, hours = best.hours, chance = best.chance, ev = best.ev,
+        deposit = best.deposit, alt = alt, altWhat = altWhat, why = why, post = true,
+    }
+    if g.vendorAdvice ~= false and alt > 0 and best.ev < alt + (g.minMargin or 0) then
+        plan.post = false
+    end
+    return plan
+end
+
 -- The price to fill in. Returns price (copper per unit or nil) and the
 -- reason as a short sentence. flipPrice, flipFrom: Data:FlipPrice of the item
 -- (used by the "flip" mode). craft: CraftCost.Floor of the item (the
 -- crafting cost floor, checked after every other rule), or nil.
-function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now)
+function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now, gear)
     local hours = settings.sellWithin or 8
     local app = Data.App and ns.Data:App() or nil
+    local mode0 = settings.priceMode or "smart"
+    local plan = (mode0 == "smart" or mode0 == "app") and Data.GearPlan(entry, auctions, gear, app) or nil
+    if entry then
+        entry.gearHours = plan and plan.hours or nil
+    end
+    if plan then
+        local money = ns.MoneyString or tostring
+        if not plan.post then
+            local verb = plan.altWhat == "disenchant" and "Disenchant it" or "Sell it to a vendor"
+            return nil, string.format("%s: it is worth %s that way; posting at %s is expected to"
+                .. " bring %s (%d %% chance in %d h, deposit %s). Type a price to post anyway.",
+                verb, money(plan.alt), money(plan.price), money(math.max(0, math.floor(plan.ev))),
+                math.floor(plan.chance * 100 + 0.5), plan.hours, money(plan.deposit or 0)), nil, plan
+        end
+        local price, reason = plan.price, string.format("gear: %s; %d %% chance in %d h,"
+            .. " expected %s", plan.why, math.floor(plan.chance * 100 + 0.5), plan.hours,
+            money(math.max(0, math.floor(plan.ev))))
+        if craft and craft.price and craft.price > 0 and price < craft.price then
+            price, reason = craft.price, "raised to your crafting cost + AH costs"
+        end
+        return ns.RoundPrice(price), reason, nil, plan
+    end
     local appPrice, used = Data.AppPrice(entry, hours, app and app.objective)
     local lowest = Data.LowestCompetitor(auctions)
     local undercut = lowest and Data.Undercut(lowest, settings.undercutPercent) or nil
@@ -611,6 +703,9 @@ function Data.DurationIndex(settings, entry)
         return d
     end
     local hours = settings.sellWithin or 8
+    if entry and entry.gearHours and INDEX_OF_HOURS[entry.gearHours] then
+        return INDEX_OF_HOURS[entry.gearHours]   -- gear: the listing time of the most gold
+    end
     if entry then
         local _, used = Data.AppPrice(entry, hours)
         local listing = entry["l" .. (used or hours)]

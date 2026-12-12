@@ -110,6 +110,7 @@ SV = "auction_forever.survival"
 SP = "auction_forever.sellplan"
 SH = "auction_forever.shuffle"
 MR = "auction_forever.matrisk"
+GP = "auction_forever.gearprice"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -122,7 +123,8 @@ SEC_LIMITS = "Limits from past sales"
 SEC_HISTORY = "How the history is weighted"
 SEC_LEARN = "Learning from what really sold"
 SEC_COSTS = "Costs"
-SECTIONS = (SEC_AIM, SEC_LIVE, SEC_LIMITS, SEC_HISTORY, SEC_LEARN, SEC_COSTS)
+SEC_GEAR = "Gear: item + suffix"
+SECTIONS = (SEC_AIM, SEC_LIVE, SEC_LIMITS, SEC_HISTORY, SEC_LEARN, SEC_COSTS, SEC_GEAR)
 
 PARAMS: tuple[Param, ...] = (
     # -- price algorithm (sellmodel.py and the prices it uses) ---------------------------
@@ -908,6 +910,67 @@ PARAMS: tuple[Param, ...] = (
           "A row is marked slow when the disenchanting materials of the crafts shown need more"
           " than this many days of the material's usual sales to sell.",
           ((SH, "SLOW_DAYS", 1),)),
+    # -- gear by item + suffix (gearprice.py, section 21) -----------------------------
+    Param("gear_prices", "sell", "Gear: prices and chances by item and suffix", True, "bool",
+          help="Weapons, armour and items with a random suffix get their own chance to sell"
+               " and price per item + suffix (\"of the Gorilla\" and \"of Fire Protection\""
+               " of the same item sell differently), and Price Broker posts them only when the"
+               " expected gold beats the vendor or disenchanting value (section 21).",
+          targets=((GP, "ENABLED", 1),), section=SEC_GEAR),
+    Param("gear_variant_weight", "sell", "Gear: auctions of the item + suffix worth its"
+          " estimate", 5.0, "float", 0, 200,
+          "The chance of an item + suffix = (its sold + this x estimate) / (its auctions +"
+          " this); the estimate is the item's chance plus the suffix effect. Higher = trust"
+          " the few auctions of one suffix less.", ((GP, "VARIANT_WEIGHT", 1),),
+          section=SEC_GEAR),
+    Param("gear_item_weight", "sell", "Gear: auctions of the item worth its class", 10.0,
+          "float", 0, 500, "The item's chance is pulled toward that of its class (weapons /"
+          " armour) by this many auctions.", ((GP, "ITEM_WEIGHT", 1),), section=SEC_GEAR),
+    Param("gear_suffix_strength", "sell", "Gear: auctions before a suffix effect counts"
+          " fully", 50.0, "float", 0, 5000,
+          "A suffix effect (its sell rate and price compared with the same items with other"
+          " suffixes) = sum / (auctions + this): few auctions give a small effect.",
+          ((GP, "SUFFIX_STRENGTH", 1),), section=SEC_GEAR),
+    Param("gear_price_weight", "sell", "Gear: sales of the item + suffix worth its price"
+          " estimate", 5.0, "float", 0, 200,
+          "Usual price = geometric mix of the item + suffix's median sale and the item's median"
+          " x the suffix price factor, with this weight on the second.",
+          ((GP, "PRICE_WEIGHT", 1),), section=SEC_GEAR),
+    Param("gear_own_weight", "sell", "Gear: weight of the estimate against my results", 10.0,
+          "float", 0, 500, "Your own mailbox results of an item + suffix move its chance:"
+          " (this x chance + your sold) / (this + your auctions).",
+          ((GP, "OWN_WEIGHT", 1),), section=SEC_GEAR),
+    Param("gear_own_market_weight", "sell", "Gear: my auctions before my offset counts fully",
+          20.0, "float", 0, 1000, "All your gear results together shift every gear chance"
+          " (log-odds), pulled toward 0 by this many auctions.",
+          ((GP, "OWN_MARKET_WEIGHT", 1),), section=SEC_GEAR),
+    Param("gear_own_days", "sell", "Gear: days of my results read", 60, "days", 7, 365,
+          "Mailbox results (sold / expired / cancelled) of this many days.",
+          ((GP, "OWN_DAYS", 1),), section=SEC_GEAR),
+    Param("gear_dump", "sell", "Gear: do not follow a cheapest auction below the usual price"
+          " x", 0.80, "pct", 0, 1,
+          "A cheapest auction of the same suffix below this share of the usual price is a dump:"
+          " the price stays at the usual price instead.", ((GP, "DUMP", 1),),
+          section=SEC_GEAR),
+    Param("gear_cap_ratio", "sell", "Gear: cap without a P75 = usual price x", 1.25, "float",
+          1, 5, "The price is never above the P75 of the item + suffix's sales; with fewer than"
+          " 3 sales, the usual price x this (or the item's P75 / P50).",
+          ((GP, "CAP_RATIO", 1),), section=SEC_GEAR),
+    Param("gear_step_after", "sell", "Gear: unsold in a row before the price steps down", 2,
+          "int", 1, 20, "After this many of your auctions of the item + suffix came back"
+          " unsold in a row, the price goes down one step (and one more for each more).",
+          ((GP, "STEP_AFTER", 1),), section=SEC_GEAR),
+    Param("gear_step", "sell", "Gear: each step down", 0.10, "pct", 0, 0.5,
+          "Never below the dump limit above.", ((GP, "STEP", 1),), section=SEC_GEAR),
+    Param("gear_min_margin", "sell", "Gear: expected gold must beat vendor / disenchant by",
+          0, "money", 0, 1e9, "Price Broker posts a piece only when its expected gold (chance x"
+          " price after the cut - chance of no sale x deposit) is above its vendor price and"
+          " disenchanting value by at least this.", ((GP, "MIN_MARGIN", 1),),
+          section=SEC_GEAR),
+    Param("gear_vendor_advice", "sell", "Gear: say Vendor / Disenchant when posting does not"
+          " pay", True, "bool",
+          help="Off: Price Broker always fills the gear price and only shows the expected"
+               " gold.", targets=((GP, "VENDOR_ADVICE", 1),), section=SEC_GEAR),
     # -- material price risk (matrisk.py, section 20) -------------------------------
     Param("craft_risk", "craft", "Price risk: count how much material prices swing", True,
           "bool", help="Crafting and Crafting Shuffle show the profit reached with the chance"
