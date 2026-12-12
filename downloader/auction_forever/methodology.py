@@ -475,7 +475,8 @@ pace s units per hour:</p>
 {v("craft_output_book")}.</p>
 <p><b>Only profitable</b> (a choice on the page): "Profit in gold" shows the recipes whose
 profit per craft is more than 0 and at least {v("craft_min_profit")}; "Margin %" those whose
-margin is at least {v("craft_min_margin")}. Both use the profit after the cut and the
+margin is at least {v("craft_min_margin")}; "Profit at 80 % chance" those whose profit at the
+confidence of section 20 is above 0 and at least {v("craft_min_profit")}. Both use the profit after the cut and the
 deposit. The page also filters by material cost per craft (from / to) and by a minimum
 profit per craft typed there; empty means no limit.</p>
 <p><b>Known and unknown recipes.</b> The page filters by profession and by "Known": known
@@ -531,8 +532,10 @@ are added up per market; what your characters hold (bags, bank, mail) is subtrac
 {v("craft_subtract_held")}. Reagents cheaper at a vendor go to a vendor list: the addon
 names them when you talk to a vendor that sells them. The others go to the Broker Buy tab
 with the units to buy and a price limit:</p>
-{f("limit = price of the last unit needed in the book x (1 + slack)")}
-<p>slack = {v("craft_buy_slack")}. Broker Buy counts what you buy from the moment the craft
+{f("limit = price of the last unit needed in the book x (1 + slack)\n"
+   "      = at most usual price x (1 + cap)          (section 20)")}
+<p>slack = {v("craft_buy_slack")}; cap = {v("craft_risk_cap")}, used: {v("craft_risk_cap_buy")}
+(only for reagents with enough days of prices; column "Limit" says "Capped at usual"). Broker Buy counts what you buy from the moment the craft
 list last changed and shows the units still to buy. Several recipes can be added at once
 (Ctrl / Shift + click), each with the number typed or its best batch. "Buy list for" picks
 the characters whose Broker Buy tab shows these reagents (none ticked = every character);
@@ -1076,12 +1079,122 @@ A material with no price counts as 0 and the page says so.</p>
 <p><b>How fast the materials sell.</b> For each material, with s units sold per hour:</p>
 {f("sells in (days) = N u x average units per item / (24 s)")}
 <p>A paying row is green, or orange when its slowest material needs more than
-{v("shuffle_slow_days")} days. "Only profitable" shows the rows with a shuffle margin above 0,
+{v("shuffle_slow_days")} days or its margin at the confidence of section 20 is not above 0.
+"Only profitable" shows the rows with a shuffle margin above 0,
 at least {v("shuffle_min_profit")} per craft and a margin of at least
-{v("shuffle_min_margin")}. Column "Sell item instead" is the item's auction house value
+{v("shuffle_min_margin")}; with {v("shuffle_only_robust")} also a margin at the confidence
+above 0. Columns "Margin at 80 %", "Chance of profit", "Mats vs usual" and "Buy mats" are
+explained in section 20. Column "Sell item instead" is the item's auction house value
 (section 12): when it is more than the disenchant value, selling the item beats
 disenchanting it. Disenchanting needs an enchanter with enough skill; the deposit and the
 time to post the materials are not counted.</p>
+"""),
+        ("pricerisk", "20. Material price risk (Crafting and Crafting Shuffle)", f"""
+<p><b>Why.</b> The prices of crafting materials swing a lot, and a profit worked out with
+today's cheapest units is only one draw. Measured on your auction house (house 114, 14 days
+of daily prices, December 2026, kpi_price_daily): the lowest price of a reagent moves about
+19 % from one day to the next (median of 501 reagents; 17 % for the reagents of recipes you
+know), the lowest price of a day is often half of its highest (median ln(high / low) 0.44),
+and the moves come back: 81 % of the reagents (95 % of those of known recipes) have a
+negative day-to-day autocorrelation, and a gap to the usual price keeps 71 % of its size
+after a day. A recipe's cost swings less than its reagents (they do not all move together:
+median correlation 0.15) and partly with the value of what it makes (correlation 0.32 for
+crafted items, 0.46 for disenchanting materials, which are steadier: 11 % a day). Of the
+shuffles that paid on the last day, a third paid on fewer than half of the 14 days.</p>
+<p><b>The price history of an item.</b> For every reagent, crafted item and disenchanting
+material, from its daily prices of the last {v("craft_risk_days")} (each day: the geometric
+mean of the lowest price of every scan of the day, the auction houses of your market, that
+is your own house):</p>
+{f("usual price  m     = median of the daily prices\n"
+   "volatility   sigma = 1.4826 x median |ln(daily price / m)|   (at least the minimum)\n"
+   "gap          g     = ln(cheapest unit now / m)\n"
+   "now vs usual       = e^g - 1")}
+<p>sigma is a robust standard deviation of the log price (one odd day does not change it);
+minimum {v("craft_risk_min_vol")}. An item with fewer than {v("craft_risk_min_days")} days of
+prices uses {v("craft_risk_default_vol")}. Vendor reagents and reagents you hold have no
+price risk.</p>
+<p><b>Prices come back.</b> The log price is treated as drifting back to m (an AR(1)
+process): with r = {v("craft_risk_reversion")} (share of a gap left after a day), after t
+days</p>
+{f("expected gap   = r^t x g\n"
+   "spread         = sigma x sqrt(1 - r^(2 t))\n"
+   "half-life      = ln 0.5 / ln r   days until half of a gap is gone")}
+<p><b>The cost.</b> The reagents are bought t_b = {v("craft_risk_buy_days")} from now (Broker
+Buy takes time; 0 = bought now at the order book: no cost risk). For each reagent bought at
+the auction house (its cost now from the order book, section 12):</p>
+{f("expected cost_i = cost now_i x exp((r^t_b - 1) x g_i)\n"
+   "sd_i            = expected cost_i x sigma_i x sqrt(1 - r^(2 t_b))\n"
+   "expected cost   = sum of expected costs (vendor and held reagents unchanged)\n"
+   "sd_C            = sqrt(sum sd_i^2 + c x sum over i != j of sd_i sd_j)")}
+<p>c = {v("craft_risk_mat_corr")} (how much two reagents move together).</p>
+<p><b>The value.</b> What the crafts make is sold t_s = {v("craft_risk_sell_days")} from now.
+Its value V is the best use of section 12 (Crafting) or the disenchant value of section 19
+(Crafting Shuffle), at the app's prices (they already come from the sales of the last days,
+so they are not moved):</p>
+{f("sd_V = V x sigma_V x sqrt(1 - r^(2 t_s))\n"
+   "sigma_V = sigma of the crafted item        (auction house)\n"
+   "        = spread of the materials / their value, added with c   (disenchant)\n"
+   "        = 0                                (vendor)")}
+<p><b>The profit.</b> With rho = {v("craft_risk_value_corr")} (Crafting: reagents and the
+crafted item) or {v("craft_risk_shuffle_corr")} (Crafting Shuffle: reagents and the
+disenchanting materials), and z the normal quantile of the confidence
+{v("craft_risk_confidence")} (0.84 for 80 %):</p>
+{f("expected profit  = V - expected cost\n"
+   "spread s         = sqrt(sd_V^2 + sd_C^2 - 2 rho sd_V sd_C)\n"
+   "chance of profit = Phi(expected profit / s)\n"
+   "profit at 80 %   = expected profit - z x s")}
+<p>Column "Profit at 80 %" (Crafting) and "Margin at 80 %" (Crafting Shuffle) is that
+profit; "Chance of profit" the chance; both are per row (the crafts shown). The tables are
+sorted by it. A paying row is green when the profit at 80 % is above 0 and orange when it
+pays only at today's prices. The Crafting filter "Profit at 80 % chance" keeps the green
+ones; "Only profitable" of the Crafting Shuffle does too ({v("shuffle_only_robust")}).</p>
+<p><b>When to buy.</b> "Mats vs usual" of a recipe compares its auction house reagents now
+with their usual price (sum of need x cheapest unit now / sum of need x usual price - 1).
+"Buy mats" and each reagent's "Advice" say <i>Cheap now: buy</i> beyond -
+{v("craft_risk_band")}, <i>Expensive now: wait</i> beyond + {v("craft_risk_band")}, else
+<i>Usual price</i>. Waiting pays when a reagent is expensive: on your house the reagents
+that were 30 % or more above their usual price (median 63 % above) were a median 33 % above
+it the next day, while those 30 % or more below it (median 35 % below) were still 36 % below
+it the next day: buy those now. The
+Broker Buy limit of a craft reagent is at most its usual price plus {v("craft_risk_cap")}
+({v("craft_risk_cap_buy")}): your buy orders wait for a spike to pass instead of paying it.
+The selected recipe's reagent table shows each reagent's usual price, now vs usual, swing
+and advice; the Crafting Shuffle also shows them for every disenchanting material.</p>
+<p><b>Does it work?</b> Back-test on the same 14 days (usual price and volatility from the 7
+days before each day only; reagents bought a day later, the item sold two days later, at
+the lowest prices of those days). Crafting: of the cases that paid at that day's prices,
+80 % still paid in the end; of those with a chance of profit of 80 % or more, 85 %; those
+that paid at the day's prices but had a lower chance (orange rows) paid in 56 %. Crafting
+Shuffle: 81 % and 86 %, and orange rows 52 %. The chances are close to what happened (cases
+given 95 % or more paid in 89 %, those given 50-80 % in 55 %). The back-test used the lowest
+price for the crafted item; the app uses its 80 % sell price, which is more careful.</p>
+<p><b>How this design was chosen.</b> Three proposals, each from a different angle, were
+reviewed by the same three views before this final design:</p>
+<ul>
+<li><i>Statistics:</i> treat every reagent price as a random variable: a robust usual price
+and volatility from the daily prices, the cost of a recipe as a sum with correlations, and
+the profit as a distribution: show its 20 % quantile ("profit at 80 %") and the chance of
+any profit instead of a single number.</li>
+<li><i>Game theory:</i> prices are set by other players: farmers and resellers post in
+waves, undercutting pushes the lowest price down for a few hours, and a profitable recipe
+draws other crafters, who buy the same reagents (price up) and sell the same item (price
+down). Do not chase: buy with limit orders at the usual price (patience wins against
+spikes), buy cheap dips, and do not trust a margin that only exists at one moment.</li>
+<li><i>Data analysis:</i> measure before modelling: how big the swings are, whether they
+come back, how reagents move together and with what you make, and back-test the rules on
+real history; show the evidence (now vs usual, days of history) next to each reagent.</li>
+</ul>
+<p>In the review the statistics view kept the distribution but took the data view's
+measurements as defaults (volatility, correlations) and the game theory view's mean
+reversion as a model (prices come back: the AR(1) drift above), so the expected cost is not
+simply today's. The game theory view kept the patient buy limit (capped at the usual price)
+and buy timing, but dropped a crowding score: the data cannot see who else crafts. The data
+view checked the final rule on history (above): a chance of 80 % holds about 85 % of the
+time, and "buy when cheap" alone did not improve results, so it is advice, not a filter.
+Limits: 14 days of prices so far (more days make the volatility better: up to
+{v("craft_risk_days")}); the lowest listed price stands for the price you pay; the moves
+of the order book for large quantities are in the cost now (section 12) but not in the
+volatility.</p>
 """),
     ]
 

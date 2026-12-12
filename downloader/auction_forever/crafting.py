@@ -28,6 +28,11 @@ For each recipe (section "Crafting" of Formulas & methodology):
   competing   = units of the item listed now at or below the AH price (they
                 sell first), sell_days = (competing + units) / sales a day.
 
+Price risk (section 20, matrisk.py): every reagent and crafted item also
+gets its usual price and volatility from the daily prices of the last days;
+expected_cost, chance (of a profit), profit_conf (profit reached with the
+confidence of the settings), vs_usual and buy_timing come from them.
+
 Every number is per craft in the table; materials() walks the book for any
 number of crafts, and the craft list (craft_queue) turns into the buy list
 of the Broker Buy tab (shopping_entries).
@@ -41,7 +46,7 @@ import sqlite3
 import time
 from dataclasses import dataclass, field
 
-from . import markets
+from . import markets, matrisk
 
 log = logging.getLogger(__name__)
 
@@ -431,6 +436,7 @@ class Prices:
     trainer: dict = field(default_factory=dict)    # (profession, name) -> {cost, skill, npc}
     recipe_items: dict = field(default_factory=dict)  # (profession, name) -> [item_id]
     on_ah: set = field(default_factory=set)        # recipe items seen in auctions (tradable)
+    risk: dict = field(default_factory=dict)       # item -> matrisk.Vol (price history)
 
     def net(self, item: int) -> float | None:
         s = self.stats.get(item)
@@ -472,7 +478,9 @@ def load(conn: sqlite3.Connection, region: str, market: str) -> Prices:
     mats = {i for rows in reagents.values() for i, _ in rows}
     de_mats = {r[0] for r in rules}
     houses = house_ids(conn, region, market)
-    return Prices(region=region, market=market,
+    risk = (matrisk.load(conn, region, houses, mats | outputs | de_mats) if matrisk.ENABLED
+            else {})
+    return Prices(risk=risk, region=region, market=market,
                   cut=sellmodel.cut_of(markets.faction_of(market)),
                   books=books(conn, region, houses, mats | outputs | teach_ids),
                   vendor=vendor_prices(conn, mats),
@@ -642,8 +650,9 @@ def reagent_cost(p: Prices, item: int, need: int, use_held: bool = True) -> dict
         row = reagent_cost(p, item, rest, False) if rest else {
             "item_id": item, "need": 0, "vendor_price": p.vendor.get(item), "ah_units": 0,
             "ah_average": None, "ah_last": None, "short": 0, "source": "held",
-            "unit_price": None, "cost": 0}
+            "unit_price": None, "cost": 0, "risky_cost": 0}
         row["cost"] = (row.get("cost") or 0) + have * worth
+        row.setdefault("risky_cost", 0)  # units you hold have no price risk
         row.update(need=need, held_used=have, unit_price=row["cost"] / need,
                    source="held" if not rest else row["source"] + " + held")
         return row
@@ -655,16 +664,18 @@ def reagent_cost(p: Prices, item: int, need: int, use_held: bool = True) -> dict
     row = {"item_id": item, "need": need, "vendor_price": vendor, "ah_units": w.units,
            "ah_average": ah_avg, "ah_last": w.last, "short": w.short}
     if use_vendor:
-        row.update(source="vendor", unit_price=vendor, cost=vendor * need, short=0)
+        row.update(source="vendor", unit_price=vendor, cost=vendor * need, short=0,
+                   risky_cost=0)
     elif w.units:
         missing = w.short
         fallback = (p.stats.get(item) or {}).get("price") or w.last or 0
         row.update(source="auction house", unit_price=(w.cost + missing * fallback) / need,
-                   cost=w.cost + missing * fallback)
+                   cost=w.cost + missing * fallback, risky_cost=w.cost + missing * fallback)
     else:
         fallback = (p.stats.get(item) or {}).get("price")
         row.update(source="no price" if not fallback else "not listed now",
-                   unit_price=fallback, cost=(fallback or 0) * need)
+                   unit_price=fallback, cost=(fallback or 0) * need,
+                   risky_cost=(fallback or 0) * need)
     return row
 
 
@@ -708,6 +719,7 @@ def value(p: Prices, recipe: dict) -> dict:
         if any(v is not None for v in mats_value):
             out["disenchant"] = sum((v or 0) * amount for v, (_m, amount) in
                                     zip(mats_value, de)) * made
+    out["de_vol"] = _de_vol(p, de) if de else None
     choices = [("auction house", out["ah"]), ("vendor", out["vendor"])]
     if COUNT_DISENCHANT:
         choices.append(("disenchant", out["disenchant"]))
@@ -716,6 +728,106 @@ def value(p: Prices, recipe: dict) -> dict:
         out["best_use"], out["best"] = max(choices, key=lambda kv: kv[1])
     else:
         out["best_use"], out["best"] = "no price", None
+    return out
+
+
+def _vol(p: Prices, item) -> matrisk.Vol | None:
+    return p.risk.get(item) if p.risk else None
+
+
+def item_sigma(p: Prices, item) -> float:
+    """Volatility of an item's price (section 20): its own, else the default."""
+    v = _vol(p, item)
+    return v.sigma if v else matrisk.DEFAULT_VOL
+
+
+def _de_vol(p: Prices, de: list[tuple[int, float]]) -> float | None:
+    """Volatility of the disenchanting value of one item: the materials'
+    spreads (value x sigma) added with the reagents' correlation, over the
+    value."""
+    parts = [((p.net(mat) or 0) * amount, item_sigma(p, mat)) for mat, amount in de]
+    total = sum(v for v, _s in parts)
+    if total <= 0:
+        return None
+    return matrisk.combine([v * s for v, s in parts]) / total
+
+
+def value_sigma(p: Prices, item, use: str, v: dict | None = None) -> float:
+    """Volatility of the value of the best use: the crafted item's price
+    (auction house), the materials' (disenchant) or none (vendor)."""
+    if use == "auction house":
+        return item_sigma(p, item)
+    if use == "disenchant":
+        return (v or {}).get("de_vol") or matrisk.DEFAULT_VOL
+    return 0.0
+
+
+def now_price(p: Prices, item) -> float | None:
+    """The cheapest unit listed now, else the item's sell price."""
+    book = p.books.get(item) or []
+    if book:
+        return book[0][0]
+    return (p.stats.get(item) or {}).get("price")
+
+
+def annotate(p: Prices, m: dict) -> dict:
+    """Adds the price history of a reagent row (reagent_cost): usual price,
+    now vs usual, volatility, days of history, buy advice, and its
+    expected cost and spread when bought BUY_DAYS from now (section 20)."""
+    item = m["item_id"]
+    v = _vol(p, item)
+    risky = m.get("risky_cost") or 0
+    now = now_price(p, item)
+    g = matrisk.gap(now, v) if risky else None
+    m["usual_price"] = v.usual if v else None
+    m["vs_usual"] = math.exp(g) - 1 if g is not None else None
+    m["volatility"] = (v.sigma if v else matrisk.DEFAULT_VOL) if risky else None
+    m["history_days"] = v.days if v else 0
+    m["advice"] = (matrisk.advice(g) if risky else
+                   "Vendor: fixed price" if m.get("source") == "vendor" else
+                   "You hold it" if m.get("source") == "held" else "")
+    if risky:
+        exp, sd = matrisk.reagent(risky, now, v)
+        m["expected_cost"] = (m.get("cost") or 0) - risky + exp
+        m["cost_sd"] = sd
+    else:
+        m["expected_cost"] = m.get("cost") or 0
+        m["cost_sd"] = 0.0
+    return m
+
+
+def recipe_risk(p: Prices, mats: list[dict], value: float | None, value_sigma_: float,
+                corr: float) -> dict:
+    """Section 20 for one recipe: expected cost, profit spread, chance of a
+    profit, profit at the confidence, materials now vs usual and buy timing.
+    `mats` are reagent_cost rows; `value` what the crafts are worth."""
+    out = {"expected_cost": None, "cost_sd": None, "profit_sd": None, "chance": None,
+           "profit_conf": None, "margin_conf": None, "vs_usual": None, "buy_timing": "",
+           "cost_risk": None}
+    if not matrisk.ENABLED or not mats:
+        return out
+    for m in mats:
+        if "expected_cost" not in m:
+            annotate(p, m)
+    now_sum = usual_sum = 0.0
+    for m in mats:
+        if m.get("risky_cost") and m.get("usual_price") and m.get("vs_usual") is not None:
+            usual = m["usual_price"] * (m.get("need") or 0)
+            usual_sum += usual
+            now_sum += usual * (1 + m["vs_usual"])
+    if usual_sum > 0:
+        out["vs_usual"] = now_sum / usual_sum - 1
+        out["buy_timing"] = matrisk.advice(math.log(now_sum / usual_sum))
+    exp_cost = sum(m["expected_cost"] for m in mats)
+    cost_sd = matrisk.combine([m["cost_sd"] for m in mats])
+    out.update(expected_cost=exp_cost, cost_sd=cost_sd,
+               cost_risk=cost_sd / exp_cost if exp_cost else None)
+    if value is None or any(m.get("source") == "no price" for m in mats):
+        return out
+    value_sd = value * value_sigma_ * matrisk.spread(matrisk.SELL_DAYS)
+    r = matrisk.profit(value, value_sd, exp_cost, cost_sd, corr)
+    out.update(profit_sd=r.sd, chance=r.chance, profit_conf=r.at_conf,
+               margin_conf=r.at_conf / exp_cost if exp_cost else None)
     return out
 
 
@@ -785,6 +897,9 @@ def analyze(p: Prices, crafts: int = 1) -> list[dict]:
             row["margin"] = row["profit"] / cost if cost else None
         else:
             row["profit"] = row["margin"] = None
+        row.update(recipe_risk(p, mats, row["best"] if mats else None,
+                               value_sigma(p, r.get("item_id"), row.get("best_use") or "", v),
+                               matrisk.VALUE_CORR))
         row["batch_crafts"], row["batch_profit"] = (batch(p, r) if BATCH and row["profit"]
                                                     and row["profit"] > 0 else (None, None))
         row["payback"] = (math.ceil(row["learn_cost"] / row["profit"])
@@ -793,8 +908,15 @@ def analyze(p: Prices, crafts: int = 1) -> list[dict]:
         row["batch_days"] = (sell_days(row["competing"], row["made"] * row["batch_crafts"],
                                        row["velocity"]) if row["batch_crafts"] else None)
         rows.append(row)
-    rows.sort(key=lambda x: (x["profit"] is None, -(x["profit"] or 0)))
+    rows.sort(key=rank)
     return rows
+
+
+def rank(x: dict) -> tuple:
+    """Best first: by the profit at the confidence (section 20) when known,
+    else by the profit."""
+    key = x.get("profit_conf") if x.get("profit_conf") is not None else x.get("profit")
+    return (x.get("profit") is None, -(key or 0))
 
 
 def batch_value(p: Prices, recipe: dict, units: float) -> float | None:
@@ -864,6 +986,8 @@ def materials(p: Prices, recipe_id: int, crafts: int) -> list[dict]:
         row["per_craft"] = qty
         info = p.details.get(item) or {}
         row["name"] = info.get("name") or f"Item {item}"
+        if matrisk.ENABLED:
+            annotate(p, row)
         out.append(row)
     return out
 
@@ -956,10 +1080,19 @@ def list_materials(conn: sqlite3.Connection, region: str, market: str,
         row.update(item_id=item, name=info.get("name") or f"Item {item}", total=n,
                    held=min(n, have.get(item, 0)), to_buy=buy)
         last = row.get("ah_last")
+        row["capped"] = False
         if row["source"] == "auction house" and last:
             row["max_price"] = int(math.ceil(last * (1 + BUY_SLACK)))
+            # section 20: never chase a spike, wait for the usual price
+            top = matrisk.cap(_vol(p, item)) if matrisk.ENABLED else None
+            if top is not None and top < row["max_price"]:
+                row["max_price"] = max(1, int(math.ceil(top)))
+                row["capped"] = True
         else:
             row["max_price"] = None
+        row["limit_note"] = "Capped at usual" if row["capped"] else ""
+        if matrisk.ENABLED and buy:
+            annotate(p, row)
         out.append(row)
     return out
 
@@ -995,14 +1128,19 @@ def shopping_entries(conn: sqlite3.Connection, region: str) -> tuple[list[dict],
 
 def passes(row: dict, rule: str) -> bool:
     """The profit filter of the page: rule "gold" (profit per craft at least
-    MIN_PROFIT, and above 0), "pct" (margin at least MIN_MARGIN) or "" (all).
-    The profit already counts the cut and the deposit."""
+    MIN_PROFIT, and above 0), "pct" (margin at least MIN_MARGIN), "conf" (the
+    profit at the confidence of section 20 above 0 and at least MIN_PROFIT)
+    or "" (all). The profit already counts the cut and the deposit."""
     if not rule:
         return True
     if row.get("profit") is None or row["profit"] <= 0:
         return False
     if rule == "gold":
         return row["profit"] >= MIN_PROFIT
+    if rule == "conf":
+        # section 20: the profit holds with the confidence (CONFIDENCE)
+        return (row.get("profit_conf") is not None and row["profit_conf"] > 0
+                and row["profit_conf"] >= MIN_PROFIT)
     return row.get("margin") is not None and row["margin"] >= MIN_MARGIN
 
 

@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 
 from .. import crafting, dbfiles, fmt, shuffle, tsm_data
 from .page import Page
+from .page_crafting import risk_text
 from .theme import colors
 from .widgets import Col, DataTable, label
 
@@ -27,7 +28,18 @@ class ShufflePage(Page):
                 " that sells within the Crafting hours, after the auction house cut. Green"
                 " rows pay; orange ones pay but their materials need many days to sell."
                 " Choose how many crafts to price: buying many walks the order book further."
-                " Settings, Crafting holds the thresholds.")
+                " Price risk: reagent prices swing a lot from day to day and tend to come back"
+                " to their usual level, while disenchanting materials are steadier, so a margin"
+                " seen at today's prices is often gone tomorrow (on your auction house a third"
+                " of the shuffles that paid on one day paid on fewer than half of the days)."
+                " \"Margin at 80 %\" is the margin you still make with 80 % chance while you buy"
+                " the reagents and sell the materials, and \"Chance of profit\" the chance of"
+                " any margin, from each item's usual price and swing in the daily prices."
+                " Green rows pay even at 80 %; orange ones pay only at today's prices, or their"
+                " materials sell slowly. \"Mats vs usual\" and \"Buy mats\" say whether the"
+                " reagents are cheap or expensive now. \"Only profitable\" also needs the margin"
+                " at 80 % (Settings). Formulas & methodology, sections 19 and 20 explain it"
+                " all; Settings, Crafting holds the thresholds.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
@@ -93,6 +105,18 @@ class ShufflePage(Page):
                 " Settings, Crafting)", 120),
             Col("shuffle", "Shuffle margin", "money", "Disenchant value - craft cost", 120),
             Col("margin", "Margin %", "signed", "Shuffle margin / craft cost"),
+            Col("margin_conf", "Margin at 80 %", "money", "Margin you still make with the chance"
+                " of Settings, Crafting (80 %) while reagent and material prices move as they"
+                " did in the last days (Formulas & methodology, section 20). Below 0: the"
+                " margin depends on today's prices", 120),
+            Col("chance", "Chance of profit", "pct", "Chance the shuffle still pays when the"
+                " reagents are bought and the materials sold (section 20)", 90),
+            Col("vs_usual", "Mats vs usual", "signed", "Reagents bought from the auction house"
+                " now compared with their usual price: above 0 = more expensive than usual"),
+            Col("buy_timing", "Buy mats", tip="Cheap now: buy; Expensive now: wait (prices"
+                " usually come back, half the gap in about two days); Usual price", width=140),
+            Col("expected_cost", "Expected cost", "money", "Craft cost expected when you buy the"
+                " reagents (their gap to the usual price shrinks meanwhile)", 120, hidden=True),
             Col("materials", "Disenchants into", tip="Average materials of what the crafts"
                 " make, per craft", width=260),
             Col("mat_days", "Materials sell in (days)", "rate", "Days the slowest material"
@@ -122,6 +146,10 @@ class ShufflePage(Page):
             Col("cost", "Cost", "money", width=110),
             Col("short", "Missing in the book", "num", "Units the order book cannot give now",
                 hidden=True),
+            Col("usual_price", "Usual price", "money", "Median of the daily lowest prices", 110),
+            Col("vs_usual", "Now vs usual", "signed", "Cheapest unit now / usual price - 1"),
+            Col("volatility", "Swing", "pct", "How much its price moves around the usual price"),
+            Col("advice", "Advice", width=150),
         ], self.prefs)
         self.reagents.activated.connect(lambda r: shared.open_item(r["item_id"]))
         self.de_mats = DataTable("shuffle_materials", [
@@ -135,6 +163,9 @@ class ShufflePage(Page):
             Col("value", "Value", "money", width=110),
             Col("velocity", "Sales / hour", "rate"),
             Col("sell_days", "Sells in (days)", "rate", "Units / sales a day"),
+            Col("usual_price", "Usual price", "money", "Median of the daily lowest prices", 110),
+            Col("vs_usual", "Now vs usual", "signed", "Cheapest unit now / usual price - 1"),
+            Col("volatility", "Swing", "pct", "How much its price moves around the usual price"),
         ], self.prefs)
         self.de_mats.activated.connect(lambda r: shared.open_item(r["item_id"]))
         split.addWidget(self.reagents)
@@ -225,7 +256,8 @@ class ShufflePage(Page):
         if s is None:
             return None, c.get("muted")
         if s > 0:
-            return None, c.get("orange") if row.get("slow") else c.get("green")
+            risky = row.get("margin_conf") is not None and row["margin_conf"] <= 0
+            return None, c.get("orange") if row.get("slow") or risky else c.get("green")
         return None, None
 
     # -- the selected recipe ------------------------------------------------------------
@@ -259,6 +291,11 @@ class ShufflePage(Page):
                          else "Disenchanting beats selling the item.")
         if row.get("slow"):
             parts.append(f"The materials need about {row['mat_days']:,.1f} days to sell.")
+        if row.get("margin_conf") is not None:
+            parts.append(risk_text({"profit_conf": row["margin_conf"], "chance": row["chance"],
+                                    "vs_usual": row["vs_usual"],
+                                    "buy_timing": row["buy_timing"],
+                                    "profit_sd": row["margin_sd"]}, "margin"))
         if row["known_by"]:
             parts.append(f"Known by {row['known_by']}.")
         parts.append("Disenchanting needs an enchanter with enough skill.")
