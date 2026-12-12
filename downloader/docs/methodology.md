@@ -488,7 +488,11 @@ talk to and the details of the items (vendor sell price, quality, item level, cl
 type). The app imports them with the rest of the addon's file. "Download recipes from
 Battle.net" (Settings, Battle.net API) also reads every profession's recipes from the Battle.net
 Profession API when it offers them for WoW: Forever; a recipe seen in the game is never
-replaced by the API's. Disenchanting tables and a
+replaced by the API's. The game names a recipe by its spell id and Battle.net by a recipe id of
+its own, so one recipe can arrive twice: recipes of the same profession with the same name and
+crafted item are one recipe, and only one copy is kept (the one a character knows, else the
+game's, else the lowest id; two game copies are merged only when their reagents match too, so
+ranks of a recipe stay apart). A copy on your craft list moves to the kept one. Disenchanting tables and a
 list of vendor prices are read from your own TradeSkillMaster install (Settings, Price Broker
 Forever addon, TradeSkillMaster folder); nothing of TradeSkillMaster is copied or shipped. Vendor prices
 seen in the game win over TradeSkillMaster's.

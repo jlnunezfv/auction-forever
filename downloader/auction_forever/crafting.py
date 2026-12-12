@@ -162,7 +162,74 @@ def import_game(conn: sqlite3.Connection, db: dict, now: float | None = None) ->
         conn.executemany("INSERT OR REPLACE INTO vendor_prices VALUES (?, 'game', ?, ?)", vendor)
         conn.executemany("INSERT OR REPLACE INTO game_items VALUES (?,?,?,?,?,?,?,?,?,?)", items)
         conn.executemany("INSERT OR REPLACE INTO recipe_trainer VALUES (?,?,?,?,?,?)", trainer)
+        remove_duplicates(conn)
     return len(rrows)
+
+
+# -- duplicate recipes --------------------------------------------------------------------
+def _same_key(profession, name, item) -> tuple:
+    return (*_key(profession, name), item)
+
+
+def duplicate_map(recipes: list[dict], reagents: dict, known: dict) -> dict[int, int]:
+    """Copies of one recipe: {copy recipe_id: kept recipe_id}.
+
+    The game names a recipe by its spell id and Battle.net by its own recipe id,
+    so a recipe read both ways is stored twice. Recipes with the same profession,
+    name and crafted item are one recipe; the kept copy is the one a character
+    knows, else the one seen in the game, else the lowest id. Two copies from the
+    game are only merged when their reagents are the same too (ranks of a recipe
+    can share a name)."""
+    groups: dict[tuple, list[dict]] = {}
+    for r in recipes:
+        if r.get("name"):
+            groups.setdefault(_same_key(r.get("profession"), r["name"], r.get("item_id")),
+                              []).append(r)
+    out: dict[int, int] = {}
+    for rows in groups.values():
+        if len(rows) < 2:
+            continue
+        rows = sorted(rows, key=lambda r: (not known.get(r["recipe_id"]),
+                                           r.get("origin") != "game", r["recipe_id"]))
+        keep = rows[0]
+        mats = sorted(reagents.get(keep["recipe_id"], []))
+        for r in rows[1:]:
+            if (r.get("origin") != "game" or keep.get("origin") != "game"
+                    or sorted(reagents.get(r["recipe_id"], [])) == mats):
+                out[r["recipe_id"]] = keep["recipe_id"]
+    return out
+
+
+def _recipe_rows(conn: sqlite3.Connection) -> tuple[list[dict], dict, dict]:
+    recipes = [dict(zip(("recipe_id", "profession", "name", "item_id", "origin"), r))
+               for r in conn.execute("SELECT recipe_id, profession, name, item_id, source"
+                                     " FROM recipes")]
+    reagents: dict[int, list] = {}
+    for rid, item, qty in conn.execute("SELECT recipe_id, item_id, quantity FROM"
+                                       " recipe_reagents"):
+        reagents.setdefault(rid, []).append((item, qty))
+    known: dict[int, bool] = {rid: True for (rid,) in conn.execute(
+        "SELECT DISTINCT recipe_id FROM recipe_known")}
+    return recipes, reagents, known
+
+
+def remove_duplicates(conn: sqlite3.Connection) -> int:
+    """Deletes the extra copies of each recipe (see duplicate_map) with their
+    reagents; a copy on the craft list moves to the kept one. Call it inside
+    the addon.db transaction. Returns the number of copies removed."""
+    dup = duplicate_map(*_recipe_rows(conn))
+    if not dup:
+        return 0
+    for old, new in dup.items():
+        conn.execute("INSERT OR IGNORE INTO craft_queue SELECT region, market, ?, crafts,"
+                     " added_at FROM craft_queue WHERE recipe_id = ?", (new, old))
+    ids = list(dup)
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        marks = ",".join("?" * len(chunk))
+        for table in ("craft_queue", "recipe_reagents", "recipe_known", "recipes"):
+            conn.execute(f"DELETE FROM {table} WHERE recipe_id IN ({marks})", chunk)
+    return len(dup)
 
 
 # -- prices ---------------------------------------------------------------------------------
@@ -376,9 +443,9 @@ def load(conn: sqlite3.Connection, region: str, market: str) -> Prices:
     from . import sellmodel
 
     recipes = [dict(zip(("recipe_id", "profession", "name", "category", "item_id", "out_min",
-                         "out_max", "seen_at"), r))
+                         "out_max", "seen_at", "origin"), r))
                for r in conn.execute("SELECT recipe_id, profession, name, category, item_id,"
-                                     " out_min, out_max, seen_at FROM recipes")]
+                                     " out_min, out_max, seen_at, source FROM recipes")]
     reagents: dict[int, list] = {}
     for rid, item, qty in conn.execute("SELECT recipe_id, item_id, quantity FROM"
                                        " recipe_reagents"):
@@ -390,6 +457,13 @@ def load(conn: sqlite3.Connection, region: str, market: str) -> Prices:
             " ORDER BY character"):
         known.setdefault(rid, []).append(char)
         skills[(char, prof)] = (skill, top)
+    dup = duplicate_map(recipes, reagents, known)  # until the next import removes them
+    if dup:
+        recipes = [r for r in recipes if r["recipe_id"] not in dup]
+        for old, new in dup.items():
+            for char in known.pop(old, []):
+                if char not in known.setdefault(new, []):
+                    known[new].append(char)
     rules = disenchant_rules(conn)
     trainer = trainer_recipes(conn)
     teaching = recipe_items(conn)
