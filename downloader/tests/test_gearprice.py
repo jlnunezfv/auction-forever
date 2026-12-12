@@ -96,3 +96,13 @@ def test_export_fields_and_settings():
                                 "fields": shorts, "markets": {}})
     assert "gear = { on = true, vendorAdvice = true, minMargin = 0, dump = 0.8, stepAfter = 2 }" \
         in lua
+
+
+def test_wall_settings_exported():
+    shorts = [s for s, _ in broker_export.FIELDS]
+    assert "p75" in shorts
+    lua = broker_export.to_lua({"formatVersion": 1, "generatedAt": 0, "region": "eu",
+                                "homeMarket": "pve_horde", "realms": {}, "suffixes": {},
+                                "fields": shorts, "markets": {}})
+    assert ("wall = { on = true, levels = 10, guard = 0.25, capP75 = true, batch = true,"
+            " duration = true, cover = 1.5 }") in lua

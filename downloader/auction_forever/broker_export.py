@@ -94,11 +94,13 @@ FIELDS = (
     ("gvend", "gear_vendor"),     # gear: what a vendor pays
     ("gde", "gear_de"),           # gear: its disenchanting materials after the cut
     ("gst", "gear_streak"),       # gear: your auctions of it back unsold in a row
+    # 2026-12-12 pricing phase 2: the wall rule for materials (wallrule.py, section 22)
+    ("p75", "p75"),               # P75 of the sales (cap of the wall price)
 )
 INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow", "l2", "l8", "l24",
               "at", "then", "unsold", "expired", "cancelled", "sold", "listed",
               "p25", "rec", "recL", "up", "mine", "res", "gpr", "gref", "gcap", "gvend",
-              "gde", "gst"}
+              "gde", "gst", "p75"}
 OBJECTIVE_NAMES = {0: "chance", 1: "gold per hour", 2: "balanced"}
 JOURNAL = True        # T3: keep what the app told the addon, for the items you follow
 JOURNAL_DAYS = 90     # T3: days kept
@@ -195,6 +197,14 @@ def realm_types(conn: sqlite3.Connection, region: str) -> dict[str, str]:
     except sqlite3.Error:
         return {}
     return out
+
+
+def wall_settings() -> dict:
+    """Settings of the wall rule for materials (section 22)."""
+    from . import wallrule as w
+    return {"on": bool(w.ENABLED), "levels": int(w.LEVELS), "guard": float(w.GUARD),
+            "capP75": bool(w.CAP_P75), "batch": bool(w.BATCH), "duration": bool(w.DURATION),
+            "cover": float(w.COVER)}
 
 
 def gear_settings() -> dict:
@@ -310,6 +320,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "waitRecheckH": selltiming.QUEUE_RECHECK_H,  # wait when it cannot be counted
         "objective": OBJECTIVE_NAMES.get(int(sm.OBJECTIVE), "chance"),
         "gear": gear_settings(),
+        "wall": wall_settings(),
         "markets": by_market,
         "shopping": shopping(conn, region),
         "craftVendor": craft_vendor(conn, region),
@@ -413,6 +424,12 @@ def to_lua(data: dict) -> str:
     lines.append(f"  waitMaxH = {int(data.get('waitMaxH') or 72)},")
     lines.append(f"  waitRecheckH = {int(data.get('waitRecheckH') or 6)},")
     lines.append(f"  objective = {_lua_string(data.get('objective') or 'chance')},")
+    w = data.get("wall") or wall_settings()
+    b = {True: "true", False: "false"}
+    lines.append(f"  wall = {{ on = {b[w['on']]}, levels = {int(w['levels'])},"
+                 f" guard = {float(w['guard']):g}, capP75 = {b[w['capP75']]},"
+                 f" batch = {b[w['batch']]}, duration = {b[w['duration']]},"
+                 f" cover = {float(w['cover']):g} }},")
     g = data.get("gear") or gear_settings()
     lines.append(f"  gear = {{ on = {'true' if g['on'] else 'false'},"
                  f" vendorAdvice = {'true' if g['vendorAdvice'] else 'false'},"

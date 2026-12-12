@@ -1257,6 +1257,39 @@ the step down instead of a race to the bottom; data analysis measured the suffix
 the back-test above. Limits: the chance is that of the variant at the market's prices, not a
 curve by price; the addon's live search is by the item's key (the same suffix in the game).</p>
 """),
+        ("wall", "22. Materials: post under the wall", f"""
+<p>For materials and other commodities Price Broker Forever (2.3.0, Smart mode) reads the live
+order book of the other sellers when you select the item and looks at its first
+{v("wall_levels")} price levels ({v("wall_rule")}). The level with the most units is the
+<b>wall</b>. Buyers take the cheapest units first, so the few units below a big wall are gone
+soon and an auction just under the wall sells right after them:</p>
+{f("units below the wall <= guard x units bought in a usual day  ->  price = wall - 1c")}
+{f("otherwise                                                    ->  price = cheapest - 1c")}
+{f("price <= max(P75 of the sales, cheapest auction)              (cap)")}
+<p>guard = {v("wall_guard")}, cap {v("wall_cap")}. The rest of the rules still apply after it
+(never far below the cheapest, the floor and its Wait, the crafting cost). The usual day of
+sales is the app's demand of a day (P50, section 6) and the P75 that of the 14 days of
+sales.</p>
+<p><b>Listing time and quantity.</b> Expected time to sell = (units at or below your price +
+your quantity) / units bought an hour. Duration Auto takes the shortest of 2, 8 and 24 h that
+covers it x {v("wall_cover")} ({v("wall_duration")}). When your quantity is more than the
+market buys in that time the reason line says so ({v("wall_batch")}): post fewer now and the
+rest later instead of sitting in a long queue.</p>
+<p><b>Does it work?</b> Back-test on your house (211 commodities with enough history, 34,168
+hourly decisions, a unit at price p counted as sold within H hours when at least that many
+units of genuine sales at prices above p happened in those H hours; this test agreed with
+89.5 % of your own posts and was about 9 points optimistic): against the cheapest - 1c the
+rule got +3.5 % gold per unit (median per item; mean +5.3 %), better on 93 % of the items and
+worse on 6 %, while still selling within 2 / 8 / 24 h in 89 / 97 / 99 % of the cases against
+97 / 99 / 100 %. Without the cap the gain was +8.5 % but the cap keeps the price within the
+sales seen. A wall among 5 levels gave +4.6 %; learned markups over the cheapest lost money
+on 25-30 % of the items.</p>
+<p><b>Why.</b> The game theory view of the 2026-12 review: the cheapest level is usually a thin
+one (under 10 % of a day's sales 88 % of the time, the next level a median 1.2 % dearer) and
+undercutting comes a median 1.8 h later by a median 1.8 %; matching the cheapest seller gives
+away the gap to the real queue. Statistics added the guard (only when the cheap units go
+soon) and the cap; data analysis the back-test.</p>
+"""),
     ]
 
 

@@ -111,6 +111,7 @@ SP = "auction_forever.sellplan"
 SH = "auction_forever.shuffle"
 MR = "auction_forever.matrisk"
 GP = "auction_forever.gearprice"
+WR = "auction_forever.wallrule"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -910,6 +911,35 @@ PARAMS: tuple[Param, ...] = (
           "A row is marked slow when the disenchanting materials of the crafts shown need more"
           " than this many days of the material's usual sales to sell.",
           ((SH, "SLOW_DAYS", 1),)),
+    # -- the wall rule for materials (wallrule.py, section 22) -------------------------
+    Param("wall_rule", "sell", "Materials: post under the wall, not the cheapest", True,
+          "bool", help="Price Broker Forever looks at the first price levels of the other"
+          " sellers; when the cheap units before the biggest level (the wall) are few"
+          " (bought soon), it posts just under the wall instead of just under the cheapest"
+          " auction. Back-test on your house: +3.5 % gold per unit, sold within 8 h 97 % vs"
+          " 99 % of the time (section 22).", targets=((WR, "ENABLED", 1),),
+          section=SEC_LIVE),
+    Param("wall_levels", "sell", "Wall rule: price levels looked at", 10, "int", 2, 50,
+          "The wall is the level with the most units among this many cheapest levels.",
+          ((WR, "LEVELS", 1),), section=SEC_LIVE),
+    Param("wall_guard", "sell", "Wall rule: units before the wall at most", 0.25, "pct", 0,
+          2, "Share of a usual day of sales. More cheap units than this before the wall:"
+          " just under the cheapest auction instead.", ((WR, "GUARD", 1),),
+          section=SEC_LIVE),
+    Param("wall_cap", "sell", "Wall rule: never above the P75 of sales", True, "bool",
+          help="The wall price is at most the P75 of the item's sales (or the cheapest"
+               " auction, when that is dearer).", targets=((WR, "CAP_P75", 1),),
+          section=SEC_LIVE),
+    Param("wall_batch", "sell", "Wall rule: warn when posting more than sells in time", True,
+          "bool", help="The reason line says how many units the market buys in the listing"
+          " time when your quantity is more.", targets=((WR, "BATCH", 1),),
+          section=SEC_LIVE),
+    Param("wall_duration", "sell", "Wall rule: Duration Auto covers the expected wait", True,
+          "bool", help="Duration Auto takes the shortest listing time (2, 8, 24 h) that covers"
+          " the expected time to sell (units ahead of you and yours / units bought an hour) x"
+          " the factor below.", targets=((WR, "DURATION", 1),), section=SEC_LIVE),
+    Param("wall_cover", "sell", "Wall rule: listing time covers the expected wait x", 1.5,
+          "float", 1, 5, "See the setting above.", ((WR, "COVER", 1),), section=SEC_LIVE),
     # -- gear by item + suffix (gearprice.py, section 21) -----------------------------
     Param("gear_prices", "sell", "Gear: prices and chances by item and suffix", True, "bool",
           help="Weapons, armour and items with a random suffix get their own chance to sell"

@@ -487,6 +487,80 @@ function Data.WaitDetail(est, threshold)
     return "no way to count it (no sales rate known): look again then"
 end
 
+-- The wall rule for materials (2.3.0, app section 22) --------------------------------
+
+-- The price levels of the other sellers, cheapest first: { {price, units} }.
+function Data.Levels(auctions)
+    local by = {}
+    for _, a in ipairs(auctions or {}) do
+        if not a.mine and a.unitPrice and a.unitPrice > 0 then
+            by[a.unitPrice] = (by[a.unitPrice] or 0) + (a.quantity or 1)
+        end
+    end
+    local levels = {}
+    for price, units in pairs(by) do
+        levels[#levels + 1] = { price, units }
+    end
+    table.sort(levels, function(a, b) return a[1] < b[1] end)
+    return levels
+end
+
+-- The wall price of a commodity, or nil (rule off, no auctions, no daily
+-- sales known). Among the first wall.levels levels the one with the most
+-- units is the wall; when the units below it are at most wall.guard of a
+-- usual day of sales (entry.d24), the price is just under the wall, else just
+-- under the cheapest; never above max(P75 of sales, cheapest) (capP75).
+-- Returns price, info = { atWall, wall, below, daily, hours } (hours: the
+-- expected time to sell `qty` units at that price, when sales per hour are known).
+function Data.WallPrice(entry, auctions, wall, qty)
+    wall = wall or {}
+    if wall.on == false or not entry then
+        return nil
+    end
+    local daily = tonumber(entry.d24)
+    local levels = Data.Levels(auctions)
+    if #levels == 0 or not daily or daily <= 0 then
+        return nil
+    end
+    local n = math.min(#levels, wall.levels or 10)
+    local w = 1
+    for i = 2, n do
+        if levels[i][2] > levels[w][2] then
+            w = i
+        end
+    end
+    local below = 0
+    for i = 1, w - 1 do
+        below = below + levels[i][2]
+    end
+    local level = levels[1][1]
+    local atWall = false
+    if w > 1 and below <= (wall.guard or 0.25) * daily then
+        level, atWall = levels[w][1], true
+    end
+    local capped = false
+    if wall.capP75 ~= false and entry.p75 and entry.p75 > 0 then
+        local cap = math.max(entry.p75, levels[1][1])
+        if cap < level then
+            level, capped = cap, true
+        end
+    end
+    local price = Data.Undercut(level)
+    local ahead = 0
+    for _, l in ipairs(levels) do
+        if l[1] <= price then
+            ahead = ahead + l[2]
+        end
+    end
+    local rate = Data.SalesPerHour(entry)
+    local info = { atWall = atWall, capped = capped, wall = levels[w][1], below = below, daily = daily,
+        ahead = ahead, rate = rate }
+    if rate then
+        info.hours = (ahead + (qty or 1)) / rate
+    end
+    return price, info
+end
+
 -- Gear by item + suffix (2.2.0, app section 21) ---------------------------------------
 
 local GEAR_HOURS = { 2, 8, 24 }
@@ -561,6 +635,8 @@ end
 -- reason as a short sentence. flipPrice, flipFrom: Data:FlipPrice of the item
 -- (used by the "flip" mode). craft: CraftCost.Floor of the item (the
 -- crafting cost floor, checked after every other rule), or nil.
+-- ctx (UI.SuggestContext): { commodity, qty, deposits, vendor, cut } for the
+-- wall rule (commodities) and the gear plan (gear), or nil.
 function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now, gear)
     local hours = settings.sellWithin or 8
     local app = Data.App and ns.Data:App() or nil
@@ -585,6 +661,17 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now
             price, reason = craft.price, "raised to your crafting cost + AH costs"
         end
         return ns.RoundPrice(price), reason, nil, plan
+    end
+    local wallPrice, wallInfo
+    if mode0 == "smart" and gear and gear.commodity then
+        wallPrice, wallInfo = Data.WallPrice(entry, auctions, app and app.wall, gear.qty)
+    end
+    if entry then
+        entry.wallHours = nil
+        if wallInfo and wallInfo.hours and not (app and app.wall and app.wall.duration == false) then
+            local need = wallInfo.hours * (app and app.wall and app.wall.cover or 1.5)
+            entry.wallHours = (need <= 2 and 2) or (need <= 8 and 8) or 24
+        end
     end
     local appPrice, used = Data.AppPrice(entry, hours, app and app.objective)
     local lowest = Data.LowestCompetitor(auctions)
@@ -623,7 +710,15 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now
             price, reason = appPrice, "no other auctions: " .. appReason
         end
     else -- smart
-        if appPrice and undercut and undercut < appPrice then
+        if wallPrice and wallInfo.atWall then
+            local money = ns.MoneyString or tostring
+            price, reason = wallPrice, string.format("%s the wall at %s: only %s units are"
+                .. " cheaper (a usual day sells %s)", wallInfo.capped and "toward" or "just under",
+                money(wallInfo.wall), Count(wallInfo.below), Count(wallInfo.daily))
+            if wallInfo.capped then
+                reason = reason .. "; capped at the P75 of the sales"
+            end
+        elseif appPrice and undercut and undercut < appPrice then
             price, reason = undercut, "the cheapest auction is below the app price: undercut it"
         elseif appPrice then
             price, reason = appPrice, appReason
@@ -688,6 +783,15 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now
     if not price then
         return nil, "No app price and no auctions to compare with: type a price."
     end
+    if wallInfo and wallInfo.rate and gear and gear.qty
+        and not (app and app.wall and app.wall.batch == false) then
+        local hoursL = entry.wallHours or 24
+        local sells = wallInfo.rate * hoursL
+        if gear.qty > sells and sells >= 1 then
+            reason = reason .. string.format(" (the market buys about %s in %d h: post fewer and"
+                .. " the rest later)", Count(sells), hoursL)
+        end
+    end
     return ns.RoundPrice(price), reason
 end
 
@@ -705,6 +809,9 @@ function Data.DurationIndex(settings, entry)
     local hours = settings.sellWithin or 8
     if entry and entry.gearHours and INDEX_OF_HOURS[entry.gearHours] then
         return INDEX_OF_HOURS[entry.gearHours]   -- gear: the listing time of the most gold
+    end
+    if entry and entry.wallHours and INDEX_OF_HOURS[entry.wallHours] then
+        return INDEX_OF_HOURS[entry.wallHours]   -- materials: covers the expected wait
     end
     if entry then
         local _, used = Data.AppPrice(entry, hours)
