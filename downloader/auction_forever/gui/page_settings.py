@@ -656,6 +656,7 @@ class SettingsPage(Page):
                 return
             build, version, bridge = value
             self._show_broker()
+            self.shared.action("addon_versions")  # the sidebar button
             extra = (f" and its TSM bridge {bridge} (TSM price sources OERealm and OERegion)"
                      if bridge else "")
             self.broker_status.setText(
@@ -685,6 +686,7 @@ class SettingsPage(Page):
         if typed and base:
             try:
                 addon_install.save_token(base, typed)
+                self.shared.action("addon_check")  # the sidebar addon buttons, with it
                 self.token.clear()
                 self.token.setPlaceholderText("stored (type a new one to change it)")
             except OSError as exc:
@@ -850,6 +852,7 @@ class SettingsPage(Page):
                 self.addon_status.setText(value)
                 return
             build, version = value
+            self.shared.action("addon_versions")  # the sidebar button
             self.addon_status.setText(
                 f"Installed version {version}, built {build.created_at[:10]} ({build.branch},"
                 f" {build.commit}). In the game type"

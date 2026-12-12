@@ -163,6 +163,15 @@ class MainWindow(QMainWindow):
         self.light_timer.start()
         shared.tasks_changed.connect(self.update_light)
         self.update_light()
+        # The addons' versions: when the app starts, then every few hours (Settings).
+        from .. import addonupdate
+        self.addon_timer = QTimer(self, interval=self._addon_check_ms())
+        self.addon_timer.timeout.connect(self.check_addon_versions)
+        self.addon_timer.start()
+        shared.actions["addon_versions"] = self.refresh_addon_versions
+        shared.actions["addon_check"] = self.check_addon_versions
+        self.refresh_addon_versions()
+        QTimer.singleShot(int(addonupdate.START_DELAY_SECONDS * 1000), self.check_addon_versions)
         # First start (no Battle.net API keys yet): First-time setup.
         QTimer.singleShot(0, self.pages["settings"].first_run_check)
 
@@ -195,7 +204,18 @@ class MainWindow(QMainWindow):
         self.side_foot.setToolTip("The auction house the pages show. Change it in"
                                   " Settings > Window.")
         layout.addWidget(self.side_foot)
-        # Always visible at the bottom: get new data and see when it last came in.
+        # Always visible at the bottom: the addons' versions (a button only when an
+        # update is waiting), then get new data and see when it last came in.
+        from .. import addonupdate
+
+        self._addon_states = {a: addonupdate.AddonState(a) for a in addonupdate.ADDONS}
+        self.addon_buttons: dict[str, SyncButton] = {}
+        for addon in addonupdate.ADDONS:
+            button = SyncButton(addonupdate.TITLES[addon], [
+                ("Check for new versions now", lambda: self.check_addon_versions(True)),
+                ("Open Settings (WoW addon)", lambda: self.go("settings"))])
+            button.clicked.connect(lambda a=addon: self._addon_version_clicked(a))
+            self.addon_buttons[addon] = button
         self.sync_download = SyncButton("Download API", [
             ("Download now", self._download_clicked),
             ("Open Downloads (Data & health)", lambda: self.go("downloads"))])
@@ -209,6 +229,8 @@ class MainWindow(QMainWindow):
         tiles = QVBoxLayout()
         tiles.setContentsMargins(8, 0, 8, 0)
         tiles.setSpacing(6)
+        for button in self.addon_buttons.values():
+            tiles.addWidget(button)
         tiles.addWidget(self.sync_download)
         tiles.addWidget(self.sync_addon)
         layout.addLayout(tiles)
@@ -637,6 +659,7 @@ class MainWindow(QMainWindow):
             self.wowhead_label.setText(f"Wowhead names: {crawler.found:,} found")
         self._update_badges()
         self.update_sync()
+        self.refresh_addon_versions()
 
     # -- sync buttons (syncstate.py) ----------------------------------------
     def _addon_configured(self) -> bool:
@@ -690,6 +713,127 @@ class MainWindow(QMainWindow):
             import logging
 
             logging.getLogger(__name__).exception("Sync buttons failed")
+
+    # -- addon version buttons (addonupdate.py) ---------------------------------
+    @staticmethod
+    def _addon_check_ms() -> int:
+        from .. import addonupdate
+
+        return max(60_000, int(addonupdate.CHECK_HOURS * 3600 * 1000))
+
+    def _addons_path(self) -> str:
+        get = self.shared.actions.get("config")
+        cfg = get() if get else None
+        return (getattr(cfg, "wow_addons_path", "") or "").strip() if cfg is not None else ""
+
+    def _github_token(self) -> str:
+        from .. import addon_install
+
+        get = self.shared.actions.get("base")
+        base = get() if get else None
+        return addon_install.load_token(base) if base else ""
+
+    def refresh_addon_versions(self) -> None:
+        """Re-read the installed versions (no network: the AddOns folder only),
+        e.g. after an install from Settings."""
+        from .. import addonupdate
+        import dataclasses
+
+        path = self._addons_path()
+        for addon, state in self._addon_states.items():
+            self._addon_states[addon] = dataclasses.replace(
+                state, installed=addonupdate.installed_version(path, addon))
+        self.update_addon_buttons()
+
+    def update_addon_buttons(self) -> None:
+        from .. import addonupdate
+
+        if not hasattr(self, "addon_buttons"):
+            return
+        try:
+            path = self._addons_path()
+            has_token = bool(self._github_token())
+            for addon, button in self.addon_buttons.items():
+                button.show_tile(addonupdate.tile(self._addon_states[addon], path, has_token))
+        except Exception:  # the buttons must never break the window
+            import logging
+
+            logging.getLogger(__name__).exception("Addon buttons failed")
+        timer = getattr(self, "addon_timer", None)
+        if timer is not None and timer.interval() != self._addon_check_ms():
+            timer.setInterval(self._addon_check_ms())
+
+    def check_addon_versions(self, manual: bool = False) -> None:
+        """Ask GitHub for the newest version of both addons, in a thread."""
+        from .. import addonupdate
+        import dataclasses
+
+        path = self._addons_path()
+        token = self._github_token()
+        if not path or not token:
+            self.refresh_addon_versions()
+            if manual:
+                self.set_status("Choose the AddOns folder and type the GitHub token in"
+                                " Settings first.")
+            return
+        for addon, state in list(self._addon_states.items()):
+            if state.busy:
+                continue
+            self._addon_states[addon] = dataclasses.replace(state, busy="checking")
+
+            def work(state=self._addon_states[addon]):
+                return addonupdate.check(state, path, token)
+
+            def done(new, addon=addon):
+                if self._addon_states[addon].busy == "checking":
+                    self._addon_states[addon] = new
+                    self.update_addon_buttons()
+
+            def failed(message, addon=addon):
+                self._addon_states[addon] = dataclasses.replace(
+                    self._addon_states[addon], busy="", error=message)
+                self.update_addon_buttons()
+
+            self.shared.background(work, done, f"Checking {addon} version", failed)
+        self.update_addon_buttons()
+
+    def _addon_version_clicked(self, addon: str) -> None:
+        from .. import addonupdate
+        import dataclasses
+
+        button = self.addon_buttons[addon]
+        tile = button.tile
+        if tile is None or not tile.clickable:
+            return
+        if tile.action == addonupdate.SETTINGS:
+            self.go("settings")
+            return
+        if tile.action != addonupdate.INSTALL:
+            return
+        path, token = self._addons_path(), self._github_token()
+        get = self.shared.actions.get("config")
+        cfg = get() if get else None
+        with_bridge = bool(getattr(cfg, "broker_tsm_bridge", True))
+        backup = self.shared.data.db_path.parent / "addon-backup"
+        state = dataclasses.replace(self._addon_states[addon], busy="installing")
+        self._addon_states[addon] = state
+        self.update_addon_buttons()
+
+        def done(result):
+            new, line = result
+            self._addon_states[addon] = new
+            self.update_addon_buttons()
+            self.set_status(line)
+            self.shared.add_log(f"{time.strftime('%H:%M:%S')}  {line}")
+
+        def failed(message):
+            self._addon_states[addon] = dataclasses.replace(state, busy="", error=message)
+            self.update_addon_buttons()
+
+        self.shared.run_task(
+            f"Updating {addonupdate.TITLES[addon]}",
+            lambda report: addonupdate.install(state, path, token, backup, with_bridge, report),
+            done, failed, text="asking GitHub")
 
     def _download_clicked(self) -> None:
         tile = self.sync_download.tile

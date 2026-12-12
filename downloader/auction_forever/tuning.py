@@ -104,6 +104,7 @@ BE = "auction_forever.broker_export"
 SC = "auction_forever.saleclock"
 GL = "auction_forever.goldledger"
 SY = "auction_forever.syncstate"
+AU = "auction_forever.addonupdate"
 IH = "auction_forever.intrahour"
 HO = "auction_forever.holdout"
 SV = "auction_forever.survival"
@@ -776,6 +777,12 @@ PARAMS: tuple[Param, ...] = (
     Param("sync_ingame_old_hours", "work", "Import in-game button red after", 24.0, "hours",
           0.5, 720, "The Import in-game button turns red when the last addon file imported is"
           " older than this (orange in between).", ((SY, "INGAME_OLD_HOURS", 1),)),
+    Param("addon_update_check_hours", "work", "Check GitHub for new addon versions every",
+          1.0, "hours", 0.25, 168, "The two addon buttons at the bottom of the sidebar"
+          " (Scanner, Price Broker) show the installed version and ask GitHub for"
+          " a newer one when the app starts and this often. A button can be clicked only when"
+          " an update is waiting: the click installs it into the AddOns folder.",
+          ((AU, "CHECK_HOURS", 1),)),
     Param("stats_min_gap_minutes", "work", "Pause between two statistics runs (minutes)", 0,
           "int", 0, 240, "The statistics start as soon as a download is saved. A pause"
           " saves computer time when downloads come often; downloads saved meanwhile are"

@@ -43,6 +43,8 @@ class Tile:
     done: int | None = None  # progress while busy (None: steps unknown)
     total: int | None = None
     configured: bool = True  # False: clicking opens Settings
+    clickable: bool = True   # False: only a label (no hand cursor, a click does nothing)
+    action: str = ""         # addon buttons (addonupdate.py): what a click does
 
 
 def clock(when: float | None, now: float | None = None) -> str:

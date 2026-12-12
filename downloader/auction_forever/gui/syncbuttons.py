@@ -1,5 +1,5 @@
-"""The Download API and Import in-game buttons pinned to the bottom of the
-sidebar (their states are computed in syncstate.py)."""
+"""The buttons pinned to the bottom of the sidebar: the two addon buttons
+(addonupdate.py) and Download API / Import in-game (syncstate.py)."""
 
 from __future__ import annotations
 
@@ -64,6 +64,13 @@ class SyncButton(QFrame):
             self.dot.setStyleSheet(f"background: {DOT_COLORS.get(tile.color, DARK['muted'])};"
                                    " border-radius: 4px;")
         self.setToolTip(tile.tooltip)
+        clickable = tile.clickable
+        if self.property("clickable") != clickable:
+            # Only a label when there is nothing to do: arrow cursor, no hover frame.
+            self.setProperty("clickable", clickable)
+            self.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
+            self.style().unpolish(self)
+            self.style().polish(self)
         if tile.busy:
             if tile.total:
                 self.bar.setRange(0, tile.total)
@@ -87,7 +94,8 @@ class SyncButton(QFrame):
         self._elide_sub()
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+        if (event.button() == Qt.LeftButton and self.property("clickable") is not False
+                and self.rect().contains(event.position().toPoint())):
             self.clicked.emit()
         super().mouseReleaseEvent(event)
 

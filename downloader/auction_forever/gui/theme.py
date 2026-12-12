@@ -99,6 +99,8 @@ QWidget {{ font-size: 10pt; }}
 #Sidebar QScrollBar::add-page, #Sidebar QScrollBar::sub-page {{ background: none; }}
 #SyncTile {{ background: {sidebar_sel}; border: 1px solid {sidebar_sel}; border-radius: 8px; }}
 #SyncTile:hover {{ border-color: {accent}; }}
+#SyncTile[clickable="false"], #SyncTile[clickable="false"]:hover {{ background: transparent;
+    border-color: {sidebar_sel}; }}
 #SyncTile[busy="true"] {{ border-color: {accent}; }}
 #SyncTitle {{ color: {sidebar_text}; font-weight: 600; }}
 #SyncTime {{ color: {accent}; font-size: 11pt; font-weight: 600; }}
