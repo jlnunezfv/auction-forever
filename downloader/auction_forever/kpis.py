@@ -109,6 +109,8 @@ V2_TYPES = {
     **gearprice.COLUMNS,
     # 2026-12-12 pricing phase 3: measured chances (filltable.py, section 23)
     **filltable.COLUMNS,
+    # 2026-12-12 pricing phase 4: A/B test of the new rules (rulesab.py, section 24)
+    "rules_arm": "TEXT",
 }
 V2_COLUMNS = tuple(V2_TYPES)
 # quant review 2 / 5: columns added to kpi_calib_cases (history._migrate)

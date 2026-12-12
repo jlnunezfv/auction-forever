@@ -67,3 +67,26 @@ def test_fields_replace_the_shown_chances_and_cache(tmp_path):
     finally:
         filltable.build = orig
     assert not built
+
+
+def test_rules_ab_arms_and_net_per_post(tmp_path):
+    from auction_forever import rulesab
+    from auction_forever.ownresults import Case
+    began = T_END - 86400
+    arms = [rulesab.arm(i, "", T_END, began) for i in range(1000)]
+    assert 400 < arms.count("old") < 600
+    assert rulesab.arm(1, "", began + 15 * 86400, began) == "new"   # the test is over
+    old = next(i for i in range(1000) if arms[i] == "old")
+    new = next(i for i in range(1000) if arms[i] == "new")
+    own = [Case(old, "", T_END - 3600, 100, 10, 24, 2.0, None),
+           Case(old, "", T_END - 7200, 100, 10, 24, None, 24.0),
+           Case(new, "", T_END - 3600, 110, 10, 24, 1.0, None)]
+    rows = {r[0]: r for r in rulesab.rows(own, began, set(),
+                                          {(old, T_END - 7200, 100): 50}, 0.05)}
+    assert rows["old:materials"][1] == 2 and rows["old:materials"][2] == (950 - 50) / 2
+    assert rows["new:materials"][2] == 1045 and rows["new:materials"][3] == 1.0
+    conn = HistoryDB(tmp_path / "history.db").conn
+    k = {(old, ""): {}, (new, ""): {}}
+    rulesab.write(conn, "eu", "pve_horde", (HOUSE,), k, 0.05, T_END)
+    assert k[(old, "")]["rules_arm"] in ("old", "new")
+    assert rulesab.start(conn, "eu", "pve_horde", T_END + 999) == T_END

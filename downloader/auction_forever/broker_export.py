@@ -96,6 +96,8 @@ FIELDS = (
     ("gst", "gear_streak"),       # gear: your auctions of it back unsold in a row
     # 2026-12-12 pricing phase 2: the wall rule for materials (wallrule.py, section 22)
     ("p75", "p75"),               # P75 of the sales (cap of the wall price)
+    # 2026-12-12 pricing phase 4: A/B test of the new rules (rulesab.py, section 24)
+    ("abOld", "rules_arm"),       # 1 = this item is priced the old way during the test
 )
 INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow", "l2", "l8", "l24",
               "at", "then", "unsold", "expired", "cancelled", "sold", "listed",
@@ -218,6 +220,8 @@ def gear_settings() -> dict:
 def _value(short: str, value):
     if value is None:
         return None
+    if short == "abOld":
+        return 1 if value == "old" else None
     if short in INT_FIELDS:
         return int(round(value))
     if short in ("vel", "gain", "c2", "c8", "c24", "g2", "g8", "g24", "gsx"):

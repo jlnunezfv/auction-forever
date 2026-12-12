@@ -15,6 +15,7 @@ import math
 from dataclasses import dataclass, field
 
 from . import fmt
+from .fmt import format_money
 
 # Rules of thumb of the decision guide (not settings: they only colour the
 # readings, they change no number of the app).
@@ -357,6 +358,28 @@ convincing.</p>
 arm wins gold per hour clearly and steadily (several weeks and more than 2 margins on
 Sold), make that target the one in Settings. If both are equal, keep the one you like. To
 go faster raise the arm B share in Settings (e.g. 50 %); 0 turns the test off.</p>"""),
+    "abr": (
+        "A/B test of the new sell rules",
+        "Do the new rules (gear by suffix, the wall for materials) earn more than the old one?",
+        "For two weeks a fixed random draw prices half of your items the old way (just under"
+        " the cheapest auction) and half with the new rules; the net gold of every post you"
+        " make is compared.",
+        "Arm and type: old / new, materials / gear. Posts: yours with a mailbox result. Sold:"
+        " share sold. Net per post: gold after the cut of the sold ones minus the deposits"
+        " lost, divided by the posts.",
+        """<p><b>Why a test.</b> The back-tests said +3.5 % gold per unit for materials and a
+better net for gear, but a back-test only replays the past. Your own posts are the real
+proof: each item is drawn into one arm for the whole test (old rule or new rules) and Price
+Broker prices it that way.</p>
+<p><b>Net per post</b> counts what a post really leaves you: the gold of a sale after the cut,
+or minus the deposit when it comes back unsold. That is what the new gear rule is about:
+posting less gear that only loses its deposit.</p>
+<p><b>Reading it.</b> Compare new against old within each type. With few posts the gap
+wobbles: the margin shown is one standard error of the gap. A gap of two margins or more,
+in favour of the same arm for the whole test, is a result.</p>
+<p><b>What to do.</b> If the new rules win, keep them (nothing to do: after the test every
+item uses them). If the old rule wins for a type, tell Claude: the setting of that rule can
+be turned off (Settings &gt; Price algorithm).</p>"""),
     "intrahour": (
         "In-game timing",
         "How much do your in-game scans sharpen the clock of the sales?",
@@ -452,7 +475,7 @@ GROUPS = (
      " built on it.", ("sale_check", "hidden_flow")),
     ("What if other settings had been used?", "", ("backtest",)),
     ("Can you trust the chances?", "", ("holdout", "tiers")),
-    ("The only real experiment", "", ("ab",)),
+    ("The only real experiment", "", ("ab", "abr")),
     ("The game clock and the kept promise", "", ("intrahour", "promised", "by_mode")),
 )
 
@@ -721,6 +744,27 @@ def ab(result: dict) -> Verdict:
     return v
 
 
+def abr(result: dict) -> Verdict:
+    rows = [r for r in (result.get("abr") or []) if r.get("part") != "start"]
+    if not rows:
+        return Verdict(text="No results yet: your posts of each arm need a mailbox result.")
+    by = {r["part"]: r for r in rows}
+    texts = []
+    for kind in ("materials", "gear"):
+        o, n = by.get(f"old:{kind}"), by.get(f"new:{kind}")
+        if not o or not n:
+            continue
+        no, nn = int(o.get("cases") or 0), int(n.get("cases") or 0)
+        if min(no, nn) < AB_MIN_B:
+            texts.append(f"{kind}: {no} old / {nn} new posts, too few yet (needs {AB_MIN_B})")
+            continue
+        gap = float(n.get("value") or 0) - float(o.get("value") or 0)
+        texts.append(f"{kind}: the new rules {'+' if gap >= 0 else '-'}"
+                     f"{format_money(int(abs(gap)))} net per post")
+    return Verdict(headline=f"{sum(int(r.get('cases') or 0) for r in rows)} posts",
+                   text="; ".join(texts) or "Waiting for posts of both arms.")
+
+
 def intrahour(result: dict) -> Verdict:
     ih = result.get("intrahour") or {}
     scans = int(ih.get("scans") or 0)
@@ -803,7 +847,7 @@ def by_mode(result: dict) -> Verdict:
 
 
 READERS = {"sale_check": sale_check, "hidden_flow": hidden_flow, "backtest": backtest,
-           "holdout": holdout, "tiers": tiers, "ab": ab, "intrahour": intrahour,
+           "holdout": holdout, "tiers": tiers, "ab": ab, "abr": abr, "intrahour": intrahour,
            "promised": promised, "by_mode": by_mode}
 
 

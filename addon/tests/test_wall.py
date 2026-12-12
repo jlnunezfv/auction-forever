@@ -52,6 +52,9 @@ class WallTest(BrokerTestCase):
         self.lua.execute("PriceBrokerForever_AppData.wall = { on = false }")
         self.assertEqual(self.suggest("{ p8 = 90, d24 = 100, p75 = 110 }")[0], 99)
 
+    def test_old_arm_of_the_ab_test_keeps_the_old_rule(self):
+        self.assertEqual(self.suggest("{ p8 = 90, d24 = 100, p75 = 110, abOld = 1 }")[0], 99)
+
 
 if __name__ == "__main__":
     unittest.main()

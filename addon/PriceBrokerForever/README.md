@@ -127,6 +127,15 @@ time that covers the expected wait, and the reason line warns when you post
 more than the market buys in that time. App: Formulas & methodology section
 22; Settings > Price algorithm, "Live order book".
 
+### A/B test of the new rules (since 2.4.0)
+
+For two weeks the app draws half of your items at random into an "old" arm
+(field abOld): Price Broker prices them the old way, just under the cheapest
+auction, without the gear plan or the wall, so the app can compare the net
+gold per post of both ways with your own posts (app: Checks of the method,
+"A/B test of the new sell rules"; Settings > Price algorithm to change or
+stop it).
+
 ## How to use it
 
 1. In the desktop app: **Settings > WoW: Forever addon**, set the AddOns

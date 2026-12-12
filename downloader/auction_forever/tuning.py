@@ -113,6 +113,7 @@ MR = "auction_forever.matrisk"
 GP = "auction_forever.gearprice"
 WR = "auction_forever.wallrule"
 FT = "auction_forever.filltable"
+RA = "auction_forever.rulesab"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -912,6 +913,19 @@ PARAMS: tuple[Param, ...] = (
           "A row is marked slow when the disenchanting materials of the crafts shown need more"
           " than this many days of the material's usual sales to sell.",
           ((SH, "SLOW_DAYS", 1),)),
+    # -- A/B test of the new rules (rulesab.py, section 24) ----------------------------
+    Param("rules_ab", "sell", "A/B test: new sell rules against the old one", True, "bool",
+          help="For the days below a random share of the items is priced the old way (just"
+               " under the cheapest auction, no gear plan, no wall) and the rest with the new"
+               " rules; Checks of the method compares the net gold per post (section 24).",
+          targets=((RA, "ENABLED", 1),), section=SEC_LEARN),
+    Param("rules_ab_share", "sell", "A/B test: share of the items priced the old way", 0.50,
+          "pct", 0, 1, "Half and half gives the fastest answer.", ((RA, "SHARE", 1),),
+          section=SEC_LEARN),
+    Param("rules_ab_days", "sell", "A/B test: length", 14, "days", 1, 90,
+          "From the first statistics run with the test on; afterwards every item uses the new"
+          " rules and the result stays on the Checks page.", ((RA, "DAYS", 1),),
+          section=SEC_LEARN),
     # -- measured chances (filltable.py, section 23) ---------------------------------
     Param("fill_measured", "sell", "Measured chances to sell (materials)", True, "bool",
           help="Measure how often a unit posted with x days of sales ahead of it sold within"

@@ -641,7 +641,11 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now
     local hours = settings.sellWithin or 8
     local app = Data.App and ns.Data:App() or nil
     local mode0 = settings.priceMode or "smart"
-    local plan = (mode0 == "smart" or mode0 == "app") and Data.GearPlan(entry, auctions, gear, app) or nil
+    -- A/B test of the new rules (app section 24): items of the "old" arm are
+    -- priced the old way (no gear plan, no wall), for a fair comparison.
+    local newRules = not (entry and entry.abOld == 1)
+    local plan = newRules and (mode0 == "smart" or mode0 == "app")
+        and Data.GearPlan(entry, auctions, gear, app) or nil
     if entry then
         entry.gearHours = plan and plan.hours or nil
     end
@@ -663,7 +667,7 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now
         return ns.RoundPrice(price), reason, nil, plan
     end
     local wallPrice, wallInfo
-    if mode0 == "smart" and gear and gear.commodity then
+    if newRules and mode0 == "smart" and gear and gear.commodity then
         wallPrice, wallInfo = Data.WallPrice(entry, auctions, app and app.wall, gear.qty)
     end
     if entry then
