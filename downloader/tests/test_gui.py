@@ -1256,3 +1256,41 @@ def test_sell_queue_from_the_app(window):
         time.sleep(0.01)
     page.refresh()
     assert page.table.rows() == []
+
+
+def test_addon_version_buttons_above_the_sync_buttons(window, tmp_path):
+    """One button per addon over Download API; a button only when an update waits."""
+    import dataclasses
+
+    from auction_forever import addonupdate
+
+    window.show()
+    QApplication.processEvents()
+    scanner = window.addon_buttons[addonupdate.SCANNER]
+    broker = window.addon_buttons[addonupdate.BROKER]
+    assert scanner.isVisible() and broker.isVisible()
+    assert scanner.y() < broker.y() < window.sync_download.y()
+    # No AddOns folder: a click opens Settings.
+    window.update_addon_buttons()
+    assert scanner.tile.action == addonupdate.SETTINGS
+    scanner.clicked.emit()
+    assert window.current_page().key == "settings"
+    folder = tmp_path / "WoW" / "_forever_" / "Interface" / "AddOns"
+    (folder / addonupdate.SCANNER).mkdir(parents=True)
+    (folder / addonupdate.SCANNER / f"{addonupdate.SCANNER}.toc").write_text("## Version: 1.7.0\n")
+    window.shared.actions["config"]().wow_addons_path = str(folder)
+    window._github_token = lambda: "tok"
+    window.refresh_addon_versions()
+    states = window._addon_states
+    states[addonupdate.SCANNER] = dataclasses.replace(
+        states[addonupdate.SCANNER], latest="1.7.0", checked_at=1.0)
+    window.update_addon_buttons()
+    assert scanner.tile.time == "v1.7.0" and not scanner.tile.clickable
+    assert scanner.property("clickable") is False
+    window.go("home")
+    scanner.clicked.emit()                    # only a label: nothing happens
+    assert window.current_page().key == "home" and not window.shared.tasks
+    states[addonupdate.SCANNER] = dataclasses.replace(states[addonupdate.SCANNER], latest="1.8.0")
+    window.update_addon_buttons()
+    assert scanner.tile.clickable and scanner.tile.sub == "update to v1.8.0"
+    assert scanner.property("clickable") is True

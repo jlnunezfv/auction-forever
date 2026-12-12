@@ -941,6 +941,24 @@ download failed. Grey before the first download.
 (or when the last check found a problem or failed), red after that. Grey: no
 addon file imported yet; with no AddOns folder chosen, a click opens Settings.
 
+**Addon version buttons.** Above them, one button per addon (Scanner, Price
+Broker) shows the version installed in the AddOns folder (read from its .toc file) and
+whether GitHub has a newer build of main (the same builds as Settings > Install / update;
+versions are compared number by number, so 1.10.0 is newer than 1.9.0). The app asks GitHub
+when it starts and every 1 h hours; the installed version is read
+again every 30 seconds, so an update made by hand shows at once. It acts as a button only when
+there is something to do:
+
+- **Orange, "update to vX"** (or "not installed"): a click downloads the newest build and
+installs it into the AddOns folder (the old version goes to data\addon-backup; Price Broker
+also installs the TSM bridge when that is ticked in Settings). Then type /reload in the
+game.
+
+- **Green, "up to date"**, grey "no build on GitHub" or red "check failed": only a label,
+a click does nothing. Right-click, "Check for new versions now", asks GitHub at once.
+
+- **Grey, "choose the AddOns folder" / "no GitHub token"**: a click opens Settings.
+
 ## 15. Checks of the method (2026-12 review)
 
 These checks compare what the app said with what really happened. They have their own
