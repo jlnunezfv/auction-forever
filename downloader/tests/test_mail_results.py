@@ -168,3 +168,47 @@ def test_sale_check_counts_your_posts_expired_too(tmp_path):
 
 def test_skipped_table_lives_in_addon_db():
     assert "my_mail_skipped" in dbfiles.ADDON_TABLES
+
+
+def _item(conn, item_id, name):
+    conn.execute("INSERT INTO items (item_id, name, fetched_at) VALUES (?, ?, 0)", (item_id, name))
+    conn.commit()
+
+
+def test_suffix_item_mailed_without_link_gets_its_item_and_suffix(tmp_path):
+    db, conn = _db(tmp_path)
+    _item(conn, 9288, "Field Plate Girdle")
+    _item(conn, 4589, "Long Elegant Feather")
+    sale = _mail(AT, "sold", "Auction successful: Field Plate Girdle of the Gorilla", 13000, 1,
+                 13643, 0, itemID=None)
+    plain = _mail(AT, "expired", "Auction expired: Long Elegant Feather", 0, 1, itemID=None)
+    linked = _mail(AT + 5, "expired", "Auction expired: Field Plate Girdle of the Bear", 0, 1,
+                   itemID=9288)
+    assert ingame.import_mails(conn, [sale, plain, linked], "eu", AT) == 3
+    rows = sorted(conn.execute("SELECT item_name, item_id, suffix FROM my_auction_results"))
+    assert rows == [("Field Plate Girdle of the Bear", 9288, "of the Bear"),
+                    ("Field Plate Girdle of the Gorilla", 9288, "of the Gorilla"),
+                    ("Long Elegant Feather", 4589, "")]
+    # an unknown name stays without an item
+    assert ingame.mail_item(conn, None, "Nothing of Note") == (None, "")
+    # your own post with that full name wins (id and suffix as posted)
+    conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, suffix, name,"
+                 " quantity, unit_price, imported_at) VALUES ('eu', 'Jhul', ?, 15210,"
+                 " 'of Intellect', 'Raider Shortsword of Intellect', 1, 1999, ?)", (AT, AT))
+    assert ingame.mail_item(conn, None, "Raider Shortsword of Intellect") == (15210, "of Intellect")
+    db.close()
+
+
+def test_migration_20_finds_the_item_of_old_suffix_sales(tmp_path):
+    db, conn = _db(tmp_path)
+    _item(conn, 9288, "Field Plate Girdle")
+    sale = _mail(AT, "sold", "Auction successful: Field Plate Girdle of the Gorilla", 13000, 1,
+                 13643, 0, itemID=None)
+    ingame.import_mails(conn, [sale], "eu", AT)
+    conn.execute("UPDATE my_auction_results SET item_id=NULL, suffix=''")
+    conn.execute("UPDATE meta SET value='19' WHERE key='schema_version'")
+    conn.commit()
+    assert migrations.apply(conn) == [20]
+    assert conn.execute("SELECT item_id, suffix FROM my_auction_results").fetchone() == (
+        9288, "of the Gorilla")
+    db.close()
