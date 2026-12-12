@@ -116,6 +116,17 @@ left empty with "Sell it to a vendor" / "Disenchant it" and the numbers:
 type a price to post anyway. Settings of the app: Price algorithm, "Gear:
 item + suffix".
 
+### Materials: post under the wall (since 2.3.0)
+
+In Smart mode a commodity is no longer always posted 1c under the cheapest
+auction. Price Broker looks at the first 10 price levels of the other
+sellers; when the units before the biggest level (the wall) are few (at most
+a quarter of what the market buys in a day) it posts just under the wall,
+never above the P75 of the sales. Duration Auto takes the shortest listing
+time that covers the expected wait, and the reason line warns when you post
+more than the market buys in that time. App: Formulas & methodology section
+22; Settings > Price algorithm, "Live order book".
+
 ## How to use it
 
 1. In the desktop app: **Settings > WoW: Forever addon**, set the AddOns

@@ -1377,15 +1377,19 @@ function UI.DepositPerUnit(item)
     return ns.Post.Deposit(item, item.location, durationIndex, 1, isCommodity)
 end
 
--- What the gear plan needs from the game (Data.GearPlan): the deposit of one
+-- What the wall rule and the gear plan need from the game (Data.GearPlan): the deposit of one
 -- piece for each listing time and its vendor price. nil for other items.
-function UI.GearContext(item)
-    local e = item and item.entry
-    if not (e and e.gpr and ns.Post and item.location) then
+-- Also tells the wall rule whether the item is a commodity and the quantity.
+function UI.SuggestContext(item, quantity)
+    if not (item and item.location and ns.Post) then
         return nil
     end
+    local e = item.entry
     if ns.Search.IsCommodity(item.location) then
-        return nil
+        return { commodity = true, qty = quantity or item.count }
+    end
+    if not (e and e.gpr) then
+        return { commodity = false, qty = quantity or 1 }
     end
     local deposits = {}
     for index, h in ipairs({ 2, 8, 24 }) do
@@ -1397,7 +1401,7 @@ function UI.GearContext(item)
         local ok, _, _, _, _, _, _, _, _, _, _, sell = pcall(getInfo, item.itemID)
         vendor = ok and sell or nil
     end
-    return { deposits = deposits, vendor = vendor, cut = 0.05 }
+    return { commodity = false, qty = 1, deposits = deposits, vendor = vendor, cut = 0.05 }
 end
 
 function UI:ApplySuggestion()
@@ -1410,7 +1414,7 @@ function UI:ApplySuggestion()
     local flip, flipFrom = ns.Data:FlipPrice(item.itemID, item.suffix)
     local craft = ns.CraftCost and ns.CraftCost.Floor(item.itemID, UI.DepositPerUnit(item)) or nil
     local price, reason, estimate = ns.Data.Suggest(item.entry, auctions, ns.settings, flip, flipFrom,
-        craft, nil, UI.GearContext(item))
+        craft, nil, UI.SuggestContext(item, tonumber(self.d.qty:GetText())))
     if search and search.state ~= "done" and price then
         reason = reason .. " (still reading the auctions)"
     end
