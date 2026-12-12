@@ -1580,3 +1580,49 @@ one (under 10 % of a day's sales 88 % of the time, the next level a median 1.2 %
 undercutting comes a median 1.8 h later by a median 1.8 %; matching the cheapest seller gives
 away the gap to the real queue. Statistics added the guard (only when the cheap units go
 soon) and the cap; data analysis the back-test.
+
+## 23. Measured chances to sell
+
+The chances shown with the recommended price (item page, lists, Price Broker's c2 / c8 /
+c24) are **measured** (on, shown instead of the model's:
+on). The queue model's chances had no skill on your posts: auctions it gave
+32 / 49 / 68 % sold 70 / 74 / 73 % of the time within 8 h. The measured ones come from a
+**fill table** of your market:
+
+```
+x = (units at or below the price + your units) / units bought in a usual day
+```
+
+Every 6 h of the last 14 days, for the 300
+materials with the most sales (at least 50), a unit is tried just under each
+of the first 5 price levels of the order book of that hour. It counts as sold
+within H hours when at least one unit of genuine sales at a higher price happened in those H
+hours (buyers take the cheapest units first). Per bucket of x and H: sold / tried, pulled
+toward the share of all tries with 20 tries, made lower for more units ahead and
+higher for longer H. The table is rebuilt every 24 h (kept in the statistics
+between runs). Your own posts then move every chance by one log-odds offset (prior sd
+0.7): x at the moment of each post, against its mailbox result within 8
+h.
+
+Your house, 12 December 2026 (300 materials, 69,218 tries; sold within 2 / 8 / 24 h):
+
+```
+x (days of sales ahead)   tries   2 h   8 h   24 h
+0 - 0.02                 25,442   48 %  69 %  83 %
+0.02 - 0.05              12,052   37 %  63 %  81 %
+0.05 - 0.1               10,528   30 %  58 %  80 %
+0.1 - 0.25               10,792   24 %  53 %  76 %
+0.25 - 0.5                4,711   18 %  45 %  71 %
+0.5 - 1                   2,579   16 %  42 %  69 %
+1 - 2                     1,469   14 %  35 %  61 %
+2 - 4                       779   14 %  34 %  61 %
+more than 4                 866    9 %  30 %  53 %
+```
+
+**Does it work?** On 254 of your own posts with a known 8 h result the table said 59 %
+on average and 61 % sold (Brier score 0.184 against 0.237 for one constant chance; groups:
+said 41 % -> sold 22 %, said 66 % -> sold 76 %); the offset fitted on them was +0.09, almost
+nothing. Gear (section 21) shows its own chances at its gear price, which also becomes its
+recommended price. The model's chances stay in the statistics (model_prob_*) for comparison.
+Limits: the table pools all materials (one x scale for all), and the test of a sale cannot
+see units bought by players who skipped cheaper ones.

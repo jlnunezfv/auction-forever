@@ -825,6 +825,10 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         del models[key]
         demand.pop(key, None)
         posts.pop(key, None)
+    from . import filltable
+    stage("measured chances to sell")
+    filltable.fields(conn, region, scope, houses, house_k, books, t_end,
+                     note=lambda text: note(text) if note else None)
     flipping.apply_fdr(house_k)   # quant review 8: flips that could be chance
     log.info("Market %s: sell-time model for %d items in %.1f s", scope, len(active),
              time.monotonic() - started)

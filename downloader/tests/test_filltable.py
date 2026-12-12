@@ -1,0 +1,69 @@
+"""Measured chances to sell (filltable.py, Formulas & methodology section 23)."""
+
+from auction_forever import filltable
+from auction_forever.history import HistoryDB
+
+HOUSE = 114
+T_END = 1_796_600_000
+
+
+def _auction(conn, aid, item, price, qty, first, last, ended, outcome):
+    conn.execute(
+        "INSERT INTO auctions (region, house_id, auction_id, item_id, unit_price, start_quantity,"
+        " quantity, first_seen, last_seen, ended_at, outcome) VALUES ('eu', ?, ?, ?, ?, ?, ?, ?,"
+        " ?, ?, ?)", (HOUSE, aid, item, price, qty, qty, first, last, ended, outcome))
+
+
+def _market(conn, item=2589):
+    """A wall of dear units that never sells and a sale above 100 every 2 hours."""
+    aid = 1
+    start = T_END - 22 * 86400
+    _auction(conn, aid, item, 500, 1000, start, T_END, None, None)
+    t = start
+    while t < T_END:
+        aid += 1
+        _auction(conn, aid, item, 120, 5, t - 600, t, t + 600, "sold")
+        t += 7200
+    conn.commit()
+
+
+def test_table_is_measured_and_monotone(tmp_path):
+    conn = HistoryDB(tmp_path / "history.db").conn
+    _market(conn)
+    k = {(2589, ""): {"sold_units": 1000}}
+    counts = filltable.build(conn, "eu", (HOUSE,), k, T_END)
+    assert sum(n for (_b, h), (_k, n) in counts.items() if h == 8) > 0
+    table = filltable.smooth(counts)
+    for b in range(len(filltable.EDGES) + 1):
+        assert table[(b, 2)] <= table[(b, 8)] <= table[(b, 24)]
+    for h in filltable.HOURS:
+        vals = [table[(b, h)] for b in range(len(filltable.EDGES) + 1)]
+        assert vals == sorted(vals, reverse=True)
+
+
+def test_fields_replace_the_shown_chances_and_cache(tmp_path):
+    conn = HistoryDB(tmp_path / "history.db").conn
+    _market(conn)
+    k = {(2589, ""): {"sold_units": 1000, "rec_price": 119, "demand_24h_p50": 60,
+                      "rec_prob_8h": 0.3},
+         (15000, "of the Bear"): {"gear_rate": 0.5, "gear_price": 9000, "gear_chance_8h": 0.4,
+                                  "rec_price": 7000, "rec_prob_8h": 0.9}}
+    books = {(2589, ""): {120: 5, 500: 1000}}
+    assert filltable.fields(conn, "eu", "pve_horde", (HOUSE,), k, books, T_END) == 1
+    m = k[(2589, "")]
+    assert m["model_prob_8h"] == 0.3 and m["rec_prob_8h"] == m["meas_prob_8h"]
+    assert m["meas_x"] == round(1 / 60, 4)   # nothing at or below 119, plus 1 unit
+    g = k[(15000, "of the Bear")]
+    assert g["rec_price"] == 9000 and g["rec_prob_8h"] == 0.4 and g["model_prob_8h"] == 0.9
+    rows = filltable.table_rows(conn, "eu", "pve_horde")
+    assert rows and rows[0]["x"] == "0-0.02"
+    # kept: a second run reads the table instead of building it again
+    built = []
+    orig = filltable.build
+    filltable.build = lambda *a, **kw: built.append(1) or orig(*a, **kw)
+    try:
+        filltable.fields(conn, "eu", "pve_horde", (HOUSE,), {(2589, ""): dict(m)}, books,
+                         T_END + 3600)
+    finally:
+        filltable.build = orig
+    assert not built
