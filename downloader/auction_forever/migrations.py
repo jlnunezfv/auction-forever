@@ -208,3 +208,33 @@ def _v19(conn: sqlite3.Connection) -> None:
             ingame.match_mails(conn, region, 0, in_tx=True)
         except sqlite3.OperationalError as exc:  # no auctions index yet (old layout)
             log.warning("Sales not matched with the API: %s", exc)
+
+
+@step(20, "find the item of your sales of items with a random suffix (\"of the Eagle\")"
+          " that the game mailed without the item's link")
+def _v20(conn: sqlite3.Connection) -> None:
+    """The game sends many sale mails of items with a random suffix without
+    the item's link: no item id, and the name ("Field Plate Girdle of the
+    Gorilla") is no item's base name, so those sales were missing from your
+    results. Each result now keeps its suffix, and the item is read again
+    from the name (ingame.mail_item)."""
+    from . import ingame
+    from .dbtx import mark_own_results
+
+    if "suffix" not in _columns(conn, "my_auction_results"):
+        conn.execute("ALTER TABLE my_auction_results ADD COLUMN suffix TEXT NOT NULL DEFAULT ''")
+    fixes = []
+    for rowid, item_id, name in conn.execute(
+            "SELECT rowid, item_id, item_name FROM my_auction_results"
+            " WHERE item_id IS NULL OR item_name LIKE '% of %'").fetchall():
+        new_id, suffix = ingame.mail_item(conn, item_id, name)
+        if new_id != item_id or suffix:
+            fixes.append((new_id, suffix, rowid))
+    conn.executemany("UPDATE my_auction_results SET item_id=?, suffix=? WHERE rowid=?", fixes)
+    if fixes:
+        mark_own_results(conn, len(fixes))
+    for (region,) in conn.execute("SELECT DISTINCT region FROM my_auction_results").fetchall():
+        try:
+            ingame.match_mails(conn, region, 0, in_tx=True)
+        except sqlite3.OperationalError as exc:  # no auctions index yet (old layout)
+            log.warning("Sales not matched with the API: %s", exc)

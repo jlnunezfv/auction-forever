@@ -368,13 +368,68 @@ def _mail_house(conn, region: str, mail: MailResult) -> int | None:
     return None
 
 
+def _ids_named(conn, name: str) -> set:
+    """Item ids whose base name is `name` (API items, the game's items, Wowhead)."""
+    ids: set = set()
+    for sql in ("SELECT item_id FROM items WHERE name = ? COLLATE NOCASE",
+                "SELECT item_id FROM game_items WHERE name = ? COLLATE NOCASE",
+                "SELECT item_id FROM wowhead_names WHERE name = ? COLLATE NOCASE"):
+        try:
+            ids.update(i for (i,) in conn.execute(sql, (name,)))
+        except sqlite3.OperationalError:   # table not there (old or test database)
+            pass
+    return ids
+
+
 def _item_by_name(conn, name: str) -> int | None:
     if not name:
         return None
-    ids = {i for (i,) in conn.execute(
-        "SELECT item_id FROM items WHERE name = ? COLLATE NOCASE UNION"
-        " SELECT item_id FROM wowhead_names WHERE name = ? COLLATE NOCASE", (name, name))}
+    ids = _ids_named(conn, name)
     return ids.pop() if len(ids) == 1 else None
+
+
+def mail_item(conn, item_id: int | None, name: str | None) -> tuple[int | None, str]:
+    """(item id, random suffix) of a mailbox result. The game often sends the
+    mails of items with a random suffix ("Field Plate Girdle of the Gorilla")
+    without the item's link, so the id is missing and the name is not any
+    item's base name. Read, in order: your own Price Broker post with that
+    full name (id and suffix as posted), the base name of the known id, then
+    the name cut at each " of " from the right until a base name is found."""
+    name = (name or "").strip()
+    if not name:
+        return item_id, ""
+    try:
+        row = conn.execute(
+            "SELECT item_id, suffix FROM my_posts WHERE name = ? COLLATE NOCASE"
+            + (" AND item_id = ?" if item_id else "")
+            + " ORDER BY posted_at DESC LIMIT 1",
+            (name, item_id) if item_id else (name,)).fetchone()
+    except sqlite3.OperationalError:
+        row = None
+    if row:
+        return row[0], row[1] or ""
+    if item_id:
+        for i in _cuts(name):
+            if item_id in _ids_named(conn, name[:i]):
+                return item_id, name[i + 1:]
+        return item_id, ""
+    found = _item_by_name(conn, name)
+    if found is not None:
+        return found, ""
+    for i in _cuts(name):
+        ids = _ids_named(conn, name[:i])
+        if len(ids) == 1:
+            return ids.pop(), name[i + 1:]
+    return None, ""
+
+
+def _cuts(name: str) -> list[int]:
+    """Positions of " of " in a name, from the right (the suffix is last)."""
+    out, i = [], name.rfind(" of ")
+    while i > 0:
+        out.append(i)
+        i = name.rfind(" of ", 0, i)
+    return out
 
 
 # A sale mail and its API auction: the API shows the auction gone in the first
@@ -504,7 +559,7 @@ def import_mails(conn, mails: list[MailResult], region: str, now: float) -> int:
             continue
         index.add(m.character, m.mail_key)
         house_id = _mail_house(conn, region, m)
-        item_id = m.item_id or _item_by_name(conn, m.item_name)
+        item_id, suffix = mail_item(conn, m.item_id, m.item_name)
         gross = m.gross
         unit = int(round(gross / m.quantity)) if gross and m.quantity else None
         auction_id = _mail_auction(conn, region, house_id, item_id, m.quantity, unit,
@@ -513,14 +568,14 @@ def import_mails(conn, mails: list[MailResult], region: str, now: float) -> int:
             taken_ids.add(auction_id)
         rows.append((region, house_id, m.house, m.realm, m.character, m.mail_key,
                      m.received_at, m.outcome, item_id, m.item_name, m.quantity, unit, gross,
-                     m.cut, m.deposit, m.net, m.other_player, auction_id, int(now)))
+                     m.cut, m.deposit, m.net, m.other_player, auction_id, int(now), suffix))
     if rows or skipped:
         with addon_tx(conn):
             conn.executemany(
                 "INSERT OR IGNORE INTO my_auction_results (region, house_id, house_label,"
                 " realm, character, mail_key, received_at, outcome, item_id, item_name,"
                 " quantity, unit_price, gross, cut, deposit, net, buyer, auction_id,"
-                " imported_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                " imported_at, suffix) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
             conn.executemany(
                 "INSERT OR IGNORE INTO my_mail_skipped (region, character, mail_key,"
                 " imported_at) VALUES (?,?,?,?)", skipped)

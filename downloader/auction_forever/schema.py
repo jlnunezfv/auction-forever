@@ -278,6 +278,7 @@ CREATE TABLE IF NOT EXISTS my_auction_results (
     buyer       TEXT,
     auction_id  INTEGER,          -- API auction matched to it, when found
     imported_at INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',  -- random suffix ("of the Eagle"), from the name
     PRIMARY KEY (region, character, mail_key)
 );
 CREATE INDEX IF NOT EXISTS ix_my_results_item ON my_auction_results (item_id, received_at);
