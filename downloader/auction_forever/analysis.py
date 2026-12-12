@@ -682,6 +682,10 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
         if u is not None:
             k.update(my_sold=u.sold, my_expired=u.expired, my_cancelled=u.cancelled,
                      my_unsold_streak=u.streak)
+    from . import gearprice
+    stage("gear prices by item and suffix")
+    gearprice.fields(conn, region, houses, market, house_k, books,
+                     sm.cut_of(markets.faction_of(scope)), t_end)
     if not active:
         return
     stage(f"reading the sales history of {len(active):,} items")

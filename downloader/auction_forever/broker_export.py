@@ -83,10 +83,22 @@ FIELDS = (
     ("d8", "demand_8h_p50"),      # P6: units bought in a usual 8 h / 24 h
     ("d24", "demand_24h_p50"),
     ("res", "reserve_price"),     # P4: what holding the item is worth
+    # 2026-12-12 pricing phase 1: gear by item + suffix (gearprice.py, section 21)
+    ("gpr", "gear_price"),        # gear: price (just under the same suffix, capped)
+    ("gref", "gear_ref"),         # gear: usual price of the item + suffix
+    ("gcap", "gear_cap"),         # gear: highest price (P75 of sales)
+    ("g2", "gear_chance_2h"),     # gear: chance to sell in a 2 / 8 / 24 h listing
+    ("g8", "gear_chance_8h"),
+    ("g24", "gear_chance_24h"),
+    ("gsx", "gear_sfx_effect"),   # gear: sell rate of the suffix vs its item (0.08 = +8 pts)
+    ("gvend", "gear_vendor"),     # gear: what a vendor pays
+    ("gde", "gear_de"),           # gear: its disenchanting materials after the cut
+    ("gst", "gear_streak"),       # gear: your auctions of it back unsold in a row
 )
 INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow", "l2", "l8", "l24",
               "at", "then", "unsold", "expired", "cancelled", "sold", "listed",
-              "p25", "rec", "recL", "up", "mine", "res"}
+              "p25", "rec", "recL", "up", "mine", "res", "gpr", "gref", "gcap", "gvend",
+              "gde", "gst"}
 OBJECTIVE_NAMES = {0: "chance", 1: "gold per hour", 2: "balanced"}
 JOURNAL = True        # T3: keep what the app told the addon, for the items you follow
 JOURNAL_DAYS = 90     # T3: days kept
@@ -185,12 +197,20 @@ def realm_types(conn: sqlite3.Connection, region: str) -> dict[str, str]:
     return out
 
 
+def gear_settings() -> dict:
+    """Settings of the gear prices Price Broker Forever needs (section 21)."""
+    from . import gearprice
+    return {"on": bool(gearprice.ENABLED), "vendorAdvice": bool(gearprice.VENDOR_ADVICE),
+            "minMargin": int(gearprice.MIN_MARGIN), "dump": float(gearprice.DUMP),
+            "stepAfter": int(gearprice.STEP_AFTER)}
+
+
 def _value(short: str, value):
     if value is None:
         return None
     if short in INT_FIELDS:
         return int(round(value))
-    if short in ("vel", "gain", "c2", "c8", "c24"):
+    if short in ("vel", "gain", "c2", "c8", "c24", "g2", "g8", "g24", "gsx"):
         return round(float(value), 3)
     if short in ("d8", "d24"):
         return round(float(value), 1)
@@ -289,6 +309,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "waitMaxH": selltiming.QUEUE_MAX_H,          # longest wait Price Broker shows
         "waitRecheckH": selltiming.QUEUE_RECHECK_H,  # wait when it cannot be counted
         "objective": OBJECTIVE_NAMES.get(int(sm.OBJECTIVE), "chance"),
+        "gear": gear_settings(),
         "markets": by_market,
         "shopping": shopping(conn, region),
         "craftVendor": craft_vendor(conn, region),
@@ -392,6 +413,11 @@ def to_lua(data: dict) -> str:
     lines.append(f"  waitMaxH = {int(data.get('waitMaxH') or 72)},")
     lines.append(f"  waitRecheckH = {int(data.get('waitRecheckH') or 6)},")
     lines.append(f"  objective = {_lua_string(data.get('objective') or 'chance')},")
+    g = data.get("gear") or gear_settings()
+    lines.append(f"  gear = {{ on = {'true' if g['on'] else 'false'},"
+                 f" vendorAdvice = {'true' if g['vendorAdvice'] else 'false'},"
+                 f" minMargin = {int(g['minMargin'])}, dump = {float(g['dump']):g},"
+                 f" stepAfter = {int(g['stepAfter'])} }},")
     lines.append("  markets = {")
     for key in sorted(data["markets"], key=markets.order):
         m = data["markets"][key]
