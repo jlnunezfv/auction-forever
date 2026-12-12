@@ -686,6 +686,9 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
     stage("gear prices by item and suffix")
     gearprice.fields(conn, region, houses, market, house_k, books,
                      sm.cut_of(markets.faction_of(scope)), t_end)
+    from . import rulesab
+    rulesab.write(conn, region, scope, houses, house_k, sm.cut_of(markets.faction_of(scope)),
+                  t_end)
     if not active:
         return
     stage(f"reading the sales history of {len(active):,} items")

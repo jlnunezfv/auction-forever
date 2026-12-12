@@ -73,6 +73,12 @@ class GearTest(BrokerTestCase):
         self.assertEqual(price, 1000)
         self.assertIsNone(plan)
 
+    def test_old_arm_of_the_ab_test_has_no_gear_plan(self):
+        price, reason, plan, _ = self.suggest_gear(entry=GEAR.replace("gst = 0", "gst = 0, abOld = 1"),
+                                                   auctions="{ { unitPrice = 9500 } }")
+        self.assertIsNone(plan)
+        self.assertEqual(price, 9499)
+
     def test_gear_off_in_the_app(self):
         self.lua.execute("PriceBrokerForever_AppData.gear = { on = false }")
         self.assertIsNone(self.plan())

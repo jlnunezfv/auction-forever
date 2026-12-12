@@ -422,6 +422,20 @@ class ChecksPage(Page):
         return out
 
     @staticmethod
+    def _data_abr(r: dict) -> str:
+        rows = [x for x in (r.get("abr") or []) if x.get("part") != "start"]
+        if not rows:
+            return ""
+        def cells(x):
+            d = x.get("detail") or {}
+            arm, _, kind = str(x["part"]).partition(":")
+            return [html.escape(arm), html.escape(kind), _n(x.get("cases")),
+                    _pct(x.get("value2")), format_money(int(x.get("value") or 0)),
+                    format_money(int(d.get("deposits") or 0))]
+        return html_table(["Arm", "Type", "Posts", "Sold", "Net per post", "Deposits lost"],
+                          [cells(x) for x in sorted(rows, key=lambda x: x["part"])])
+
+    @staticmethod
     def _data_intrahour(r: dict) -> str:
         ih = r.get("intrahour") or {}
         if not ih.get("scans"):

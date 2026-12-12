@@ -2,7 +2,7 @@
 ## Title: Price Broker Forever
 ## Notes: Adds "Price Broker" and "Broker Buy" tabs to the auction house: your bags, the current auctions and the recommended prices from the Auction Forever app, one-click posting, the app's buy list (flips and craft materials), and records your recipes and vendor prices for the app's Crafting page and never suggests selling what you craft below its cost, every change of your gold by source for the app's Gold page, and gives TradeSkillMaster the app's prices (with the OribosExchange bridge addon).
 ## Author: Auction Forever
-## Version: 2.3.0
+## Version: 2.4.0
 ## SavedVariables: PriceBrokerForeverDB, PriceBrokerForeverGold
 ## OptionalDeps: PriceBrokerForever_Data
 

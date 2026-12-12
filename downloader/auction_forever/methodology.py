@@ -1326,6 +1326,22 @@ recommended price. The model's chances stay in the statistics (model_prob_*) for
 Limits: the table pools all materials (one x scale for all), and the test of a sale cannot
 see units bought by players who skipped cheaper ones.</p>
 """),
+        ("rulesab", "24. A/B test of the new sell rules", f"""
+<p>The new rules (gear by item + suffix and its post-or-vendor decision, section 21; the wall
+for materials, section 22) are checked with your own posts ({v("rules_ab")}). For
+{v("rules_ab_days")} from the first statistics run with the test on, a fixed random draw (a
+hash of the item, its suffix and the start) puts {v("rules_ab_share")} of the items in the arm
+<b>old</b>: Price Broker Forever prices them the old way (just under the cheapest auction, no
+gear plan, no wall; Data.lua field abOld) and the app keeps their model price. The rest is in
+the arm <b>new</b>. Each item stays in its arm for the whole test, so the arms are alike in
+everything but the rule.</p>
+{f("net per post = (sum of sold units x price x (1 - cut) - sum of deposits lost) / posts")}
+<p>per arm and type (materials, gear), from your posts with a mailbox result (Checks of the
+method, "A/B test of the new sell rules"). A gap counts when it holds for the whole test with
+at least 30 posts in each arm of the type. After the test every item uses the new rules and
+the rows stay for the reading. The earlier A/B test of the price target (section 16) keeps
+running on its own draw: the two draws are independent.</p>
+"""),
     ]
 
 
