@@ -26,13 +26,12 @@ kind 'fill'): it reads many auctions.
 from __future__ import annotations
 
 import bisect
+import heapq
 import json
 import logging
 import math
 import sqlite3
 import time
-
-import numpy as np
 
 from . import sellmodel as sm
 
@@ -79,42 +78,72 @@ class ItemBook:
     """The auctions of one item, to read the order book and the sales of any hour."""
 
     def __init__(self, rows):
-        a = np.array(rows, dtype=np.float64).reshape(-1, 6)
-        self.p, self.q, self.fs, self.ls, self.ea, sold = a.T
-        s = sold == 1
-        self.st = (self.ls[s] + self.ea[s]) / 2     # time of the sale (between scans)
-        o = np.argsort(self.st)
-        self.st, self.sp, self.sq = self.st[o], self.p[s][o], self.q[s][o]
+        self.rows = [(float(p), float(q), fs, ls) for p, q, fs, ls, _ea, _s in rows]
+        sales = sorted(((ls + ea) / 2, float(p), float(q)) for p, q, fs, ls, ea, sold in rows
+                       if sold)
+        self.st = [s[0] for s in sales]          # time of the sale (between two scans)
+        self.sp = [s[1] for s in sales]
+        self.cum = [0.0]
+        for s in sales:
+            self.cum.append(self.cum[-1] + s[2])
 
-    def book(self, t: float):
-        live = (self.fs <= t) & (self.ls >= t)
-        return self.p[live], self.q[live]
+    def book(self, t: float) -> dict:
+        """{price: units} listed at time t."""
+        out: dict = {}
+        for p, q, fs, ls in self.rows:
+            if fs <= t <= ls:
+                out[p] = out.get(p, 0.0) + q
+        return out
+
+    def books(self, times):
+        """Yields (t, {price: units}) for ascending times, in one sweep."""
+        adds = sorted(self.rows, key=lambda r: r[2])
+        live: list = []          # heap of (last_seen, price, units)
+        book: dict = {}
+        i = 0
+        for t in times:
+            while i < len(adds) and adds[i][2] <= t:
+                p, q, _fs, ls = adds[i]
+                heapq.heappush(live, (ls, p, q))
+                book[p] = book.get(p, 0.0) + q
+                i += 1
+            while live and live[0][0] < t:
+                _ls, p, q = heapq.heappop(live)
+                book[p] -= q
+                if book[p] <= 1e-9:
+                    del book[p]
+            yield t, book
 
     def daily(self, t: float, days: float = 7) -> float:
-        i, j = np.searchsorted(self.st, [t - days * 86400, t])
-        return float(self.sq[i:j].sum()) / days
+        i = bisect.bisect_left(self.st, t - days * 86400)
+        j = bisect.bisect_left(self.st, t)
+        return (self.cum[j] - self.cum[i]) / days
 
-    def sold_above(self, t: float, price: float, hours: float) -> bool:
-        i, j = np.searchsorted(self.st, [t, t + hours * 3600], side="right")
-        return bool((self.sp[i:j] > price).any())
+    def top_price(self, t: float, hours: float) -> float:
+        """Dearest genuine sale in (t, t + hours], 0 when none."""
+        i = bisect.bisect_right(self.st, t)
+        j = bisect.bisect_right(self.st, t + hours * 3600)
+        return max(self.sp[i:j], default=0.0)
+
+
+def ahead(book: dict, price: float) -> float:
+    return sum(u for p, u in book.items() if p <= price)
 
 
 def tries(ib: ItemBook, times) -> list[tuple[float, dict]]:
     """[(x, {H: sold})] of units posted under the first LEVELS levels at `times`."""
     out = []
-    for t in times:
+    for t, book in ib.books(times):
+        if not book:
+            continue
         daily = ib.daily(t)
         if daily <= 0:
             continue
-        bp, bq = ib.book(t)
-        if not len(bp):
-            continue
-        levels = np.unique(bp)[:LEVELS]
-        for lv in levels:
+        top = {h: ib.top_price(t, h) for h in HOURS}
+        for lv in sorted(book)[:LEVELS]:
             price = lv - 1
-            ahead = float(bq[bp <= price].sum())
-            x = (ahead + 1) / daily
-            out.append((x, {h: ib.sold_above(t, price, h) for h in HOURS}))
+            x = (ahead(book, price) + 1) / daily
+            out.append((x, {h: top[h] > price for h in HOURS}))
     return out
 
 
@@ -182,7 +211,7 @@ def build(conn, region: str, houses, house_k: dict, t_end: int, note=None) -> di
                     and k.get("gear_rate") is None), reverse=True)[:MAX_ITEMS]
     since = t_end - (DAYS + 8) * 86400        # 7 days before the first try for its daily sales
     start, stop = t_end - DAYS * 86400, t_end - max(HOURS) * 3600
-    times = np.arange(start, stop, SAMPLE_H * 3600, dtype=np.float64)
+    times = list(range(int(start), int(stop), int(SAMPLE_H * 3600)))
     counts: dict = {}
     last = time.monotonic()
     for n, (_sold, item) in enumerate(items, 1):
@@ -219,8 +248,7 @@ def own_offset(conn, region: str, houses, house_k: dict, table: dict, now: int) 
         daily = ib.daily(c.posted_at)
         if daily <= 0:
             continue
-        bp, bq = ib.book(c.posted_at - 1)
-        x = (float(bq[bp <= c.unit_price].sum()) + c.quantity) / daily
+        x = (ahead(ib.book(c.posted_at - 1), c.unit_price) + c.quantity) / daily
         p = min(max(table[(bucket(x), 8)], 0.01), 0.99)
         obs.append((math.log(p / (1 - p)), y, 1.0))
         sold += y
@@ -279,7 +307,8 @@ def fields(conn, region: str, scope: str, houses, house_k: dict, books: dict, t_
 def replace_gear(house_k: dict) -> None:
     """Gear: the recommended price and its chances are those of section 21."""
     for k in house_k.values():
-        if k.get("gear_price") and k.get("gear_rate") is not None:
+        if k.get("gear_price") and k.get("gear_rate") is not None \
+                and k.get("rules_arm") != "old":
             for h in HOURS:
                 k[f"model_prob_{h}h"] = k.get(f"rec_prob_{h}h")
                 k[f"rec_prob_{h}h"] = k.get(f"gear_chance_{h}h")
