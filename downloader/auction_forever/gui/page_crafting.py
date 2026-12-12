@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QMenu, QPushBu
                                QSpinBox, QSplitter, QTabWidget, QToolButton, QVBoxLayout,
                                QWidget)
 
-from .. import crafting, dbfiles, fmt, tsm_data
+from .. import crafting, dbfiles, fmt, matrisk, tsm_data
 from .page import Page
 from .theme import colors
 from .widgets import Col, DataTable, label
@@ -19,6 +19,24 @@ KNOWN_ANY, KNOWN_NONE = "\x00any", "\x00none"   # Known by filter choices (not c
 # unknown recipes by how they are learnt (crafting.learn)
 KNOWN_TRAINER, KNOWN_AH, KNOWN_AH_NOW, KNOWN_BOP = ("\x00trainer", "\x00ah", "\x00ahnow",
                                                     "\x00bop")
+
+
+def risk_text(risk: dict, what: str) -> str:
+    """Section 20 in words, for the summary of the selected recipe."""
+    if not matrisk.ENABLED or risk.get("profit_conf") is None:
+        return ""
+    conf = f"{matrisk.CONFIDENCE:.0%}"
+    out = [f"<b>Price risk:</b> with {conf} chance the {what} is at least"
+           f" {fmt.format_money(risk['profit_conf'])}; chance of any {what}:"
+           f" {risk['chance']:.0%}."]
+    if risk.get("vs_usual") is not None:
+        rel = risk["vs_usual"]
+        out.append(f"The reagents cost {abs(rel):.0%} {'more' if rel > 0 else 'less'} than"
+                   " usual now" + (f" ({risk['buy_timing'].lower()})."
+                                   if risk.get("buy_timing") else "."))
+    if risk["profit_conf"] <= 0 < (risk.get("profit_sd") or 0):
+        out.append(f"The {what} depends on today's prices holding: risky.")
+    return " ".join(out)
 
 
 class CraftingPage(Page):
@@ -31,7 +49,20 @@ class CraftingPage(Page):
                 " recipes; select one or more recipes (Ctrl / Shift + click), choose how many"
                 " crafts and add them to the craft list: its reagents go to the Broker Buy tab"
                 " of the characters you choose. Recipes are recorded by Price Broker Forever"
-                " when you open a profession window in the game.")
+                " when you open a profession window in the game."
+                " Price risk: reagent prices swing a lot from day to day (on your auction"
+                " house about 17 % a day, and they tend to come back to their usual level),"
+                " so today's profit is only one draw. \"Profit at 80 %\" is the profit you"
+                " still make with 80 % chance while the reagents are bought and the item"
+                " sold, and \"Chance of profit\" the chance of any profit, from the daily"
+                " prices of each reagent and item (its usual price and how much it swings)."
+                " Green rows pay even at 80 %; orange rows pay at today's prices but not"
+                " safely. \"Mats vs usual\" and \"Buy mats\" tell you whether the reagents"
+                " are cheap or expensive now compared with their usual price: when they are"
+                " expensive, waiting usually brings them back (half of the gap in about two"
+                " days). The selected recipe shows every reagent's usual price, swing and"
+                " advice. Formulas & methodology, section 20 explains it all; Settings,"
+                " Crafting holds every number.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
@@ -54,11 +85,14 @@ class CraftingPage(Page):
         bar.addWidget(self.character)
         self.profitable = QComboBox()
         for text, rule in (("All recipes", ""), ("Profit in gold", "gold"),
-                           ("Margin %", "pct")):
+                           ("Margin %", "pct"), ("Profit at 80 % chance", "conf")):
             self.profitable.addItem(text, rule)
         self.profitable.setToolTip("Only profitable: profit per craft or margin at least the"
                                    " minimum of Settings, Crafting (after the auction house"
-                                   " cut and the deposit)")
+                                   " cut and the deposit). \"Profit at 80 % chance\": the"
+                                   " profit still holds with the chance of Settings, Crafting"
+                                   " while the material prices move (Formulas & methodology,"
+                                   " section 20)")
         rule = self.prefs["craft_profit_rule"]
         self.profitable.setCurrentIndex(max(0, self.profitable.findData(rule or "")))
         self.profitable.currentIndexChanged.connect(lambda _i: self._rule_changed())
@@ -118,8 +152,25 @@ class CraftingPage(Page):
             Col("cost", "Material cost", "money", "Reagents of one craft: the cheapest of the"
                 " order book now, or a vendor when cheaper; reagents you hold count at what"
                 " they would sell for", 120),
-            Col("profit", "Profit", "money", "Best use minus material cost", 120),
+            Col("profit", "Profit", "money", "Best use minus material cost (today's prices)", 120),
             Col("margin", "Margin", "signed", "Profit / material cost"),
+            Col("profit_conf", "Profit at 80 %", "money", "Profit you still make with the chance"
+                " of Settings, Crafting (80 %) while reagent and item prices move as they did"
+                " in the last days: expected profit - z x its spread (Formulas & methodology,"
+                " section 20). Below 0: the profit depends on today's prices", 120),
+            Col("chance", "Chance of profit", "pct", "Chance the craft still pays when the"
+                " reagents are bought and the item sold (section 20)", 90),
+            Col("vs_usual", "Mats vs usual", "signed", "Reagents bought from the auction house"
+                " now compared with their usual price (median of the daily prices): above 0 ="
+                " more expensive than usual"),
+            Col("buy_timing", "Buy mats", tip="Cheap now: buy; Expensive now: wait (prices"
+                " usually come back to their usual level, half the gap in about two days);"
+                " Usual price", width=140),
+            Col("expected_cost", "Expected cost", "money", "Material cost expected when you buy"
+                " the reagents (their gap to the usual price shrinks meanwhile)", 120,
+                hidden=True),
+            Col("cost_risk", "Cost swing", "pct", "Spread of the material cost as a share of"
+                " it (one standard deviation)", hidden=True),
             Col("batch_crafts", "Best batch", "num", "Number of crafts with the most profit"
                 " when each extra craft sells for less (more units than the market takes"
                 " in a few days) and its reagents cost more (the order book walked further)",
@@ -279,10 +330,21 @@ class CraftingPage(Page):
             Col("vendor_price", "Vendor price", "money", width=110),
             Col("ah_units", "Listed (up to need)", "num", hidden=per_craft),
             Col("short", "Missing in the book", "num", "Units the order book cannot give now"),
+            Col("usual_price", "Usual price", "money", "Median of the reagent's daily lowest"
+                " prices (Settings, Crafting: days of prices read)", 110),
+            Col("vs_usual", "Now vs usual", "signed", "Cheapest unit now / usual price - 1"),
+            Col("volatility", "Swing", "pct", "How much its price moves around the usual"
+                " price (robust standard deviation of the log price)"),
+            Col("history_days", "Days of prices", "num", hidden=True),
+            Col("advice", "Advice", width=150),
         ]
         if not per_craft:
             cols.append(Col("max_price", "Broker Buy limit", "money", "Most to pay per unit in"
-                            " the Broker Buy tab", 120))
+                            " the Broker Buy tab (at most the usual price plus the share of"
+                            " Settings, Crafting: wait for spikes to pass)", 120))
+            cols.append(Col("limit_note", "Limit", tip="\"Capped at usual\": the order book"
+                            " is above the usual price plus the cap of Settings, Crafting;"
+                            " Broker Buy waits for cheaper units", width=130))
         return cols
 
     # -- loading ------------------------------------------------------------------------------
@@ -427,6 +489,9 @@ class CraftingPage(Page):
         if row.get("profit") is None:
             return None, c.get("muted")
         if row["profit"] > 0:
+            # section 20: orange = pays at today's prices but not with the chance set
+            if row.get("profit_conf") is not None and row["profit_conf"] <= 0:
+                return None, c.get("orange")
             return None, c.get("green")
         return None, None
 
@@ -473,6 +538,13 @@ class CraftingPage(Page):
                                   value.get("velocity"))
         if days is not None:
             parts.append(f"{n} craft(s) sell in about {days:,.1f} day(s) at the usual pace.")
+        if value["best"] is not None and not any(m["source"] == "no price" for m in mats):
+            risk = crafting.recipe_risk(self.prices, mats, value["best"] * n,
+                                        crafting.value_sigma(self.prices, row.get("item_id"),
+                                                             value.get("best_use") or "",
+                                                             value),
+                                        matrisk.VALUE_CORR)
+            parts.append(risk_text(risk, "profit"))
         self.summary.setText(" ".join(parts))
         self.mats.set_rows(mats)
 

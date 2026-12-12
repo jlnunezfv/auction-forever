@@ -768,6 +768,11 @@ def test_shuffle_page(window, tmp_path):
     page.refresh()
     settle(window)
     assert page.table.rows()[0]["crafts"] == 3
+    # section 20: price risk columns and help
+    keys = [c.key for c in page.table.model.cols]
+    assert {"margin_conf", "chance", "vs_usual", "buy_timing"} <= set(keys)
+    assert {"usual_price", "vs_usual", "advice"} <= {c.key for c in page.reagents.model.cols}
+    assert "sections 19 and 20" in page.subtitle
 
 
 def test_crafting_page(window, tmp_path):
@@ -791,6 +796,11 @@ def test_crafting_page(window, tmp_path):
     assert names == {"Bolt of Linen Cloth", "Something"}
     page.profession.setCurrentText("Tailoring")
     assert [r["name"] for r in page.table.rows()] == ["Bolt of Linen Cloth"]
+    # section 20: price risk columns, filter and help
+    keys = {c.key for c in page.table.model.cols}
+    assert {"profit_conf", "chance", "vs_usual", "buy_timing"} <= keys
+    assert page.profitable.findData("conf") >= 0
+    assert "section 20" in page.subtitle
     page.character.setCurrentIndex(page.character.findData("Tester-Realm"))
     assert len(page.table.rows()) == 1
     row = page.table.rows()[0]

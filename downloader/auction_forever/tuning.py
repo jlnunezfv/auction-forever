@@ -109,6 +109,7 @@ HO = "auction_forever.holdout"
 SV = "auction_forever.survival"
 SP = "auction_forever.sellplan"
 SH = "auction_forever.shuffle"
+MR = "auction_forever.matrisk"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -907,6 +908,72 @@ PARAMS: tuple[Param, ...] = (
           "A row is marked slow when the disenchanting materials of the crafts shown need more"
           " than this many days of the material's usual sales to sell.",
           ((SH, "SLOW_DAYS", 1),)),
+    # -- material price risk (matrisk.py, section 20) -------------------------------
+    Param("craft_risk", "craft", "Price risk: count how much material prices swing", True,
+          "bool", help="Crafting and Crafting Shuffle show the profit reached with the chance"
+          " below, the chance of any profit, the materials now vs their usual price and when"
+          " to buy them, from the daily prices of your auction house (Formulas & methodology,"
+          " section 20).", targets=((MR, "ENABLED", 1),)),
+    Param("craft_risk_confidence", "craft", "Price risk: profit reached with this chance",
+          0.80, "pct", 0.5, 0.99,
+          "\"Profit at 80 %\": the profit you get at least this often when prices keep"
+          " moving as they did. Higher = more careful.", ((MR, "CONFIDENCE", 1),)),
+    Param("craft_risk_days", "craft", "Price risk: days of prices read", 14, "days", 3, 92,
+          "The usual price (median) and the volatility of every reagent and crafted item come"
+          " from its daily lowest prices of this many days.", ((MR, "DAYS", 1),)),
+    Param("craft_risk_min_days", "craft", "Price risk: days needed for an item's own"
+          " volatility", 5, "int", 2, 60,
+          "An item with fewer days of prices uses the default volatility below.",
+          ((MR, "MIN_DAYS", 1),)),
+    Param("craft_risk_default_vol", "craft", "Price risk: volatility of an item with little"
+          " history", 0.15, "pct", 0, 2,
+          "Typical swing of the log price around the usual price (0.15 = about 15 %). Measured"
+          " on your house: reagents 0.14 (median), crafted items 0.17, disenchanting"
+          " materials 0.11.", ((MR, "DEFAULT_VOL", 1),)),
+    Param("craft_risk_min_vol", "craft", "Price risk: lowest volatility used", 0.02, "pct", 0,
+          1, "An item whose price barely moved still gets at least this swing.",
+          ((MR, "MIN_VOL", 1),)),
+    Param("craft_risk_reversion", "craft", "Price risk: share of a price gap left after a day",
+          0.70, "pct", 0, 1,
+          "Prices drift back to their usual level: a reagent 30 % above it is expected to be"
+          " 30 % x this above it a day later (measured on your house: 0.71). 1 = prices never"
+          " come back; 0 = back the next day.", ((MR, "REVERSION", 1),)),
+    Param("craft_risk_buy_days", "craft", "Price risk: days until the reagents are bought",
+          1.0, "days", 0, 14,
+          "How long buying the reagents takes (Broker Buy): their price moves meanwhile. 0 ="
+          " you buy them now at the order book: no risk on the cost.",
+          ((MR, "BUY_DAYS", 1),)),
+    Param("craft_risk_sell_days", "craft", "Price risk: days until what you make is sold",
+          2.0, "days", 0, 30,
+          "How long crafting and selling takes: the price of the crafted item (or of the"
+          " disenchanting materials) moves meanwhile.", ((MR, "SELL_DAYS", 1),)),
+    Param("craft_risk_mat_corr", "craft", "Price risk: correlation between reagents", 0.15,
+          "float", -1, 1,
+          "How much the prices of two reagents move together (measured on your house: 0.15)."
+          " 1 = always together (more risk), 0 = independent.", ((MR, "MAT_CORR", 1),)),
+    Param("craft_risk_value_corr", "craft", "Price risk: correlation of reagents and crafted"
+          " item", 0.30, "float", -1, 1,
+          "How much the crafted item's price follows its reagents' cost (measured: 0.32)."
+          " Higher = the two hedge each other: less risk on the profit.",
+          ((MR, "VALUE_CORR", 1),)),
+    Param("craft_risk_shuffle_corr", "craft", "Price risk: correlation of reagents and"
+          " disenchanting materials", 0.45, "float", -1, 1,
+          "The same for the Crafting Shuffle (measured: 0.46).", ((MR, "SHUFFLE_CORR", 1),)),
+    Param("craft_risk_band", "craft", "Price risk: cheap / expensive beyond", 0.10, "pct", 0,
+          2, "A reagent more than this below its usual price is \"Cheap now: buy\"; more than"
+          " this above it is \"Expensive now: wait\".", ((MR, "BAND", 1),)),
+    Param("craft_risk_cap_buy", "craft", "Price risk: Broker Buy never pays far above the"
+          " usual price", True, "bool",
+          help="The Broker Buy limit of a craft reagent is at most its usual price plus the"
+               " share below, so you buy when a spike is over instead of chasing it (items"
+               " with enough days of prices only).", targets=((MR, "CAP_BUY", 1),)),
+    Param("craft_risk_cap", "craft", "Price risk: Broker Buy limit at most the usual price"
+          " plus", 0.15, "pct", 0, 5, "See the setting above.", ((MR, "CAP", 1),)),
+    Param("shuffle_only_robust", "craft", "Crafting Shuffle: \"Only profitable\" needs the"
+          " margin at the chance above", True, "bool",
+          help="With \"Only profitable\" ticked, a shuffle must also pay with the chance of"
+               " the price risk (its margin at 80 % above 0), not only at today's prices.",
+          targets=((SH, "ONLY_ROBUST", 1),)),
     Param("craft_floor", "craft", "Price Broker: never sell what I craft below its cost",
           True, "bool",
           help="Price Broker Forever never suggests less than the crafting cost of an item you"
