@@ -28,7 +28,7 @@ import time
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
-from . import gearprice
+from . import filltable, gearprice
 from . import markets as markets_mod
 from . import sellmodel
 
@@ -107,6 +107,8 @@ V2_TYPES = {
     "flip_fill": "REAL",
     # 2026-12-12 pricing phase 1: gear by item + suffix (gearprice.py, section 21)
     **gearprice.COLUMNS,
+    # 2026-12-12 pricing phase 3: measured chances (filltable.py, section 23)
+    **filltable.COLUMNS,
 }
 V2_COLUMNS = tuple(V2_TYPES)
 # quant review 2 / 5: columns added to kpi_calib_cases (history._migrate)

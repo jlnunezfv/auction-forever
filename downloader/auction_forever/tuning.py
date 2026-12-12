@@ -112,6 +112,7 @@ SH = "auction_forever.shuffle"
 MR = "auction_forever.matrisk"
 GP = "auction_forever.gearprice"
 WR = "auction_forever.wallrule"
+FT = "auction_forever.filltable"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -911,6 +912,40 @@ PARAMS: tuple[Param, ...] = (
           "A row is marked slow when the disenchanting materials of the crafts shown need more"
           " than this many days of the material's usual sales to sell.",
           ((SH, "SLOW_DAYS", 1),)),
+    # -- measured chances (filltable.py, section 23) ---------------------------------
+    Param("fill_measured", "sell", "Measured chances to sell (materials)", True, "bool",
+          help="Measure how often a unit posted with x days of sales ahead of it sold within"
+               " 2 / 8 / 24 h on your house (the fill table), corrected by your own posts"
+               " (section 23).", targets=((FT, "ENABLED", 1),), section=SEC_LEARN),
+    Param("fill_replace", "sell", "Show the measured chances instead of the model's", True,
+          "bool", help="The chances of the recommended price (item page, lists, Price Broker)"
+          " are the measured ones; gear shows the chances of section 21 at its gear price."
+          " Off: the queue model's chances, as before.", targets=((FT, "REPLACE", 1),),
+          section=SEC_LEARN),
+    Param("fill_days", "sell", "Measured chances: days of history", 14, "days", 3, 60,
+          "The fill table is built from this many days of auctions.", ((FT, "DAYS", 1),),
+          section=SEC_LEARN),
+    Param("fill_sample_h", "sell", "Measured chances: one test every (hours)", 6, "hours", 1,
+          48, "Hours of the history tried (more often = slower, finer).",
+          ((FT, "SAMPLE_H", 1),), section=SEC_LEARN),
+    Param("fill_levels", "sell", "Measured chances: price levels tried", 5, "int", 1, 20,
+          "At each hour tried, a unit just under each of this many cheapest levels.",
+          ((FT, "LEVELS", 1),), section=SEC_LEARN),
+    Param("fill_items", "sell", "Measured chances: materials read", 300, "int", 20, 5000,
+          "The materials with the most sales read to build the table (time: about 0.25 s"
+          " each).", ((FT, "MAX_ITEMS", 1),), section=SEC_LEARN),
+    Param("fill_min_sales", "sell", "Measured chances: sales a material needs", 50, "int", 5,
+          5000, "Only materials with this many sales in the days above build the table.",
+          ((FT, "MIN_SALES", 1),), section=SEC_LEARN),
+    Param("fill_refresh_h", "sell", "Measured chances: rebuild the table every", 24, "hours",
+          1, 720, "The table is kept between statistics runs and rebuilt after this long.",
+          ((FT, "REFRESH_H", 1),), section=SEC_LEARN),
+    Param("fill_prior", "sell", "Measured chances: tries before a bucket counts fully", 20.0,
+          "float", 0, 1000, "A bucket of the table with few tries is pulled toward the share"
+          " of all the tries.", ((FT, "PRIOR", 1),), section=SEC_LEARN),
+    Param("fill_own_sigma", "sell", "Measured chances: how far my posts may move them", 0.7,
+          "float", 0.05, 5, "Prior sd (log-odds) of the offset fitted on your own posts.",
+          ((FT, "OWN_SIGMA", 1),), section=SEC_LEARN),
     # -- the wall rule for materials (wallrule.py, section 22) -------------------------
     Param("wall_rule", "sell", "Materials: post under the wall, not the cheapest", True,
           "bool", help="Price Broker Forever looks at the first price levels of the other"
