@@ -142,6 +142,51 @@ def test_import_game(tmp_path):
     assert crafting.professions(c) == ["Enchanting", "Tailoring"]
 
 
+def test_duplicate_recipes_removed(tmp_path):
+    """A recipe read from the game (spell id) and from Battle.net (its own
+    recipe id) is one recipe: only the game's copy stays."""
+    db = make_db(tmp_path)
+    c = db.conn
+    # Battle.net copies of "Brown Linen Vest" and "Bolt of Linen Cloth" with other ids
+    c.executemany("INSERT INTO recipes VALUES (?,?,?,?,?,?,?,?,'api',1)",
+                  [(900, "Tailoring", 197, "Brown Linen Vest", "Armor", 2568, 1, 1),
+                   (901, "Tailoring", 197, "Bolt of Linen Cloth", "Materials", 2996, 1, 1),
+                   (902, "Tailoring", 197, "Linen Bag", "Bags", 4238, 1, 1)])
+    c.executemany("INSERT INTO recipe_reagents VALUES (?,?,?)",
+                  [(900, 2996, 1), (900, 2320, 1), (901, 2589, 2), (902, 2996, 3)])
+    c.execute("INSERT INTO craft_queue VALUES ('eu', 'pve_horde', 900, 2, 1)")
+    c.commit()
+    # the app shows each recipe once even before the next import cleans the table
+    p = crafting.load(c, "eu", "pve_horde")
+    names = [r["name"] for r in crafting.analyze(p)]
+    assert sorted(names) == ["Bolt of Linen Cloth", "Brown Linen Vest", "Enchant Bracer",
+                             "Linen Bag"]
+    assert p.known.get(2963) == ["Tester-Firemaw"]
+    # the next import deletes the copies and moves the craft list entry
+    crafting.import_game(c, parse_saved_variables(BROKER_FILE)["PriceBrokerForeverDB"],
+                         now=1767225600)
+    assert sorted(r for (r,) in c.execute("SELECT recipe_id FROM recipes")) == [
+        902, 2385, 2963, 7418]
+    assert c.execute("SELECT COUNT(*) FROM recipe_reagents WHERE recipe_id IN (900, 901)"
+                     ).fetchone()[0] == 0
+    assert c.execute("SELECT recipe_id, crafts FROM craft_queue").fetchall() == [(2385, 2)]
+
+
+def test_duplicate_map_keeps_ranks():
+    """Two game recipes with one name but other reagents (ranks) both stay;
+    the copy a character knows is the one kept."""
+    recipes = [{"recipe_id": 1, "profession": "Alchemy", "name": "Elixir", "item_id": 5,
+                "origin": "game"},
+               {"recipe_id": 2, "profession": "Alchemy", "name": "Elixir", "item_id": 5,
+                "origin": "game"},
+               {"recipe_id": 3, "profession": "alchemy", "name": "elixir ", "item_id": 5,
+                "origin": "api"}]
+    reagents = {1: [(10, 1)], 2: [(11, 1)], 3: [(10, 1)]}
+    assert crafting.duplicate_map(recipes, reagents, {2: ["A"]}) == {3: 2}
+    reagents[2] = [(10, 1)]
+    assert crafting.duplicate_map(recipes, reagents, {2: ["A"]}) == {1: 2, 3: 2}
+
+
 def test_tsm_tables(tmp_path):
     db = make_db(tmp_path)
     addons = tsm_folder(tmp_path)

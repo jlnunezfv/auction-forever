@@ -177,6 +177,9 @@ def fetch(client: BattleNetClient, conn: sqlite3.Connection, region: str,
             # names only for items the game has not described yet
             conn.executemany("INSERT OR IGNORE INTO game_items (item_id, name, seen_at)"
                              " VALUES (?,?,?)", [(i, nm, now) for i, nm in names.items()])
+            # Battle.net ids are not the game's: drop the copies of game recipes
+            from .crafting import remove_duplicates
+            remove_duplicates(conn)
     if not stop():
         fetch_recipe_items(client, conn, region, res, say, stop)
     return res
