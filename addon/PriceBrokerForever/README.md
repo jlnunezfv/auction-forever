@@ -285,6 +285,15 @@ they are; `/pbf crafting` shows the recipes and vendor prices recorded; `/pbf in
 found for the app (the same line is printed a few seconds after login);
 `/pbf reset` puts the settings back to their defaults.
 
+Diagnostics (2.5.0, read only: they never post, buy, cancel or search):
+`/pbf diag` prints versions, the app data (age, markets, items), market,
+settings, a pending post or purchase and every saved log against its limit;
+`/pbf diag post` is a dry run of Post for the selected item (what would be
+sent, or why nothing would); `/pbf trace on` keeps a ring of the last 300
+auction house events and calls (Blizzard tabs and other addons included),
+`/pbf events` prints it, `/pbf trace off` stops it; `/pbf mark <text>` adds a
+marker to the traces.
+
 ## Crafting data for the app
 
 The app's **Crafting** page shows which recipes pay at the current prices.

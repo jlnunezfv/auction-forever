@@ -101,6 +101,11 @@ server silently ignores the next requests until the 15 minutes are over.
   another addon's), not from a request the server ignored.
 - Every scan saves what started it (`trigger`: the button, a Shift-click or
   `/afs scan`), shown in the chat and in the tooltip of the scan row.
+- `/afs diag` (1.9.0) prints what the scanner holds, without asking the
+  server for anything: version and file format, cooldown left, the last scan
+  (status, trigger, rows announced / saved / unreadable / without full item
+  data), saved scans and mail results against their limits, and whether a
+  scan still waits for /reload to reach the disk.
 
 The house is detected from the auctioneer: Alliance and Horde auctioneers give
 their faction; neutral (goblin) auctioneers give **Blackwater**. **Change

@@ -98,21 +98,23 @@ end
 -- Posts `quantity` of `item` at `unitPrice` copper each. Returns true when
 -- the post was sent (or is waiting for the game's confirmation), or false
 -- and the reason.
-function Post:Post(item, quantity, unitPrice, durationIndex, suggested)
+-- What a post of `item` would send (the checks of Post:Post), or nil and
+-- why. Only reads: also used by the dry run /pbf diag post (Diag.lua).
+function Post.Plan(item, quantity, unitPrice, durationIndex, suggested)
     if not ns.ahOpen then
-        return false, "The auction house is closed."
+        return nil, "The auction house is closed."
     end
     unitPrice = ns.RoundPrice(unitPrice)
     if not unitPrice or unitPrice <= 0 then
-        return false, "Type a price first."
+        return nil, "Type a price first."
     end
     local location, count = Post.FindLocation(item)
     if not location then
-        return false, "The item is no longer in your bags."
+        return nil, "The item is no longer in your bags."
     end
     quantity = math.floor(tonumber(quantity) or 0)
     if quantity < 1 then
-        return false, "Type how many to sell."
+        return nil, "Type how many to sell."
     end
     if quantity > count then
         quantity = count
@@ -124,6 +126,15 @@ function Post:Post(item, quantity, unitPrice, durationIndex, suggested)
     -- The deposit of the whole stack, read before posting (lost when it does
     -- not sell; the app uses it for the gold per hour of re-posting).
     p.deposit = Post.Deposit(item, location, durationIndex, quantity, p.isCommodity)
+    return p
+end
+
+function Post:Post(item, quantity, unitPrice, durationIndex, suggested)
+    local p, why = Post.Plan(item, quantity, unitPrice, durationIndex, suggested)
+    if not p then
+        return false, why
+    end
+    quantity, unitPrice = p.quantity, p.unitPrice
     -- The cheapest other auction now (read before posting: ours joins the list).
     p.market = Post.Market(item)
     local needsConfirmation = Send(p)

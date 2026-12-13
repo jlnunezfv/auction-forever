@@ -51,6 +51,7 @@ Phase 0 audit, 13-12-2026; **revised after the user's external review**. **Appro
 * **Acceptance:** I-03 and I-04 measurable from the tools; no protected API call in any diag path (code review + mock assert).
 * **Tests:** Lua mocks assert no `C_AuctionHouse` mutating call from diag; Python test for the Data.lua guard with a file over the limit.
 * **Rollback:** revert; diagnostics have no effect on behaviour.
+* **Status (2026-12-13):** built — Price Broker 2.5.0 (`/pbf diag`, `/pbf diag post`, `/pbf trace on|off`, `/pbf events`), Scanner 1.9.0 (`/afs diag`, scans record rows expected and unreadable), app `luacheck.py` refuses a Data.lua that does not parse or holds more than 262,143 different values (count checked against Lua 5.1 at the limit) and keeps the last good file. Methodology section 25.
 
 ### PR 4 — Correctness and Truthful Display
 * **Scope:**

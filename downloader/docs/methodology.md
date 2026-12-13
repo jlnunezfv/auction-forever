@@ -1705,3 +1705,38 @@ method, "A/B test of the new sell rules"). A gap counts when it holds for the wh
 at least 30 posts in each arm of the type. After the test every item uses the new rules and
 the rows stay for the reading. The earlier A/B test of the price target (section 16) keeps
 running on its own draw: the two draws are independent.
+
+## 25. Diagnostics (Phase 0)
+
+Tools to see what the addons hold and do, without changing anything. They only read saved
+data and the game's read-only state: no diagnostic asks the server for anything, posts, buys
+or cancels (tests count every mutating auction house call while they run).
+
+- **/pbf diag** (Price Broker Forever 2.5.0): versions, the app data (format, age,
+markets, items, buy list, sell queue), market and realm, whether the auction house is open,
+the settings, a post waiting for the game's dialog, the Broker Buy quote and open purchase, and
+every saved log against its limit (posts, purchases, buy trace, event trace, unit counters,
+last prices).
+
+- **/pbf diag post**: a dry run of Post for the selected item, quantity and price: what
+would be sent (PostCommodity or PostItem, bag and slot, units, unit price, total, duration and
+deposit) or why nothing would. Nothing is sent.
+
+- **/pbf trace on** keeps a ring of the last 300 auction house events and calls (the
+Blizzard tabs and other addons included, with up to 8 arguments each); **/pbf events**
+prints the newest, **/pbf mark <text>** adds a marker, **/pbf trace off** stops
+it (off by default).
+
+- **/afs diag** (Scanner 1.9.0): version and file format, cooldown left before the next
+full scan, last full scan data and last request, the rows the game holds now, the settings,
+the last scan (status, house, start and end, trigger, data source, rows announced, saved,
+unreadable and without full item data, reason), what is saved against its limits, and whether
+a scan still waits for /reload to reach the disk.
+
+Before the app replaces Price Broker Forever's Data.lua it reads the new text the way Lua
+would load it, without running it: every string closed, brackets matched, at most 150 nested
+levels, and at most 262,143 different values (strings, field names, numbers with their sign,
+true, false, nil): Lua 5.1 refuses a file above that and the game would then start the addon
+with no app data. The count matches Lua's own (tested at the limit on a real Lua) and can only
+be higher, never lower. A file that fails is not written: the game keeps the last good file
+and the Settings page shows why. The last count is saved with the export status.
