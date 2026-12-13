@@ -82,7 +82,21 @@ local function Log(p, status)
     while #log > ns.MAX_LOG do
         table.remove(log, 1)
     end
+    p.postSeq = ns.db.postSeq
+    -- PR 6: the decision behind this post (never stops the post: Journal.Write
+    -- catches every error of its own)
+    if ns.Journal and p.journal then
+        ns.Journal.Write(p, status)
+    end
 end
+
+-- PR 6: a post that did not happen still closes its decision record.
+local function Unsent(p, exec)
+    if p and ns.Journal and p.journal then
+        ns.Journal.Write(p, exec)
+    end
+end
+Post.Unsent = Unsent
 
 local function Send(p)
     Post.ownCall = true
@@ -148,7 +162,7 @@ function Post.Plan(item, quantity, unitPrice, durationIndex, suggested)
     return p
 end
 
-function Post:Post(item, quantity, unitPrice, durationIndex, suggested)
+function Post:Post(item, quantity, unitPrice, durationIndex, suggested, rec)
     local p, why = Post.Plan(item, quantity, unitPrice, durationIndex, suggested)
     if not p then
         return false, why
@@ -156,7 +170,16 @@ function Post:Post(item, quantity, unitPrice, durationIndex, suggested)
     quantity, unitPrice = p.quantity, p.unitPrice
     -- The cheapest other auction now (read before posting: ours joins the list).
     p.market = Post.Market(item)
-    local needsConfirmation = Send(p)
+    -- PR 6: what the decision rests on, read now (before the post changes the
+    -- auctions on screen). Only reads; any error inside is caught.
+    if ns.Journal then
+        p.journal = ns.Journal.Capture(p, rec)
+    end
+    local sent, needsConfirmation = pcall(Send, p)
+    if not sent then
+        Unsent(p, "error:" .. tostring(needsConfirmation))
+        error(needsConfirmation, 0)
+    end
     if ns.settings.rememberPrices then
         ns.db.lastPrices[item.key] = { price = unitPrice, at = time() }
     end
@@ -164,6 +187,7 @@ function Post:Post(item, quantity, unitPrice, durationIndex, suggested)
         -- The game shows its own warning dialog (AUCTION_HOUSE_POST_WARNING);
         -- accepting it confirms this post (see HookWarningDialog).
         p.at = time()
+        Unsent(self.pending, "replaced")   -- a post still waiting for its dialog
         self.pending = p
         return true, "Confirm the post in the game's dialog."
     end
@@ -184,16 +208,22 @@ function Post.HookWarningDialog()
         local p = Post.pending
         Post.pending = nil
         if p and time() - (p.at or 0) < 120 then
-            Confirm(p)
+            local ok, err = pcall(Confirm, p)
+            if not ok then
+                Unsent(p, "error:" .. tostring(err))
+                error(err, 0)
+            end
             ns.Fire("POSTED", p)
             ns.Fire("POST_SENT", p)
             return
         end
+        Unsent(p, "expired")
         if onAccept then
             return onAccept(...)
         end
     end
     dialog.OnCancel = function(...)
+        Unsent(Post.pending, "cancelled")
         Post.pending = nil
         if onCancel then
             return onCancel(...)
@@ -205,6 +235,7 @@ end
 ns.On("AH_UI_LOADED", Post.HookWarningDialog)
 ns.On("AH_SHOW", Post.HookWarningDialog)
 ns.On("AH_CLOSED", function()
+    Unsent(Post.pending, "expired")
     Post.pending = nil
 end)
 

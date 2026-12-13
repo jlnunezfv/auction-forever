@@ -1,0 +1,72 @@
+{
+ "version_before": "22",
+ "steps_run": [
+  23
+ ],
+ "version_after": "23",
+ "my_posts_rows": [
+  442,
+  442
+ ],
+ "my_posts_unchanged": true,
+ "decision_id_all_null": true,
+ "counts_before": {
+  "my_posts": 442,
+  "my_post_collisions": 0,
+  "my_auction_results": 0,
+  "addon_scans": 117,
+  "my_buys": 4
+ },
+ "counts_after": {
+  "my_posts": 442,
+  "my_post_collisions": 0,
+  "my_auction_results": 0,
+  "addon_scans": 117,
+  "my_buys": 4
+ },
+ "dj_tables": {
+  "dj_opportunity": 0,
+  "dj_decision": 0,
+  "dj_outcome": 0,
+  "dj_gap": 0
+ },
+ "steps_run_again": [],
+ "real_file_journal_import": {
+  "records": 0,
+  "new": 0,
+  "duplicates": 0,
+  "conflicts": 0,
+  "malformed": 0,
+  "newer_version": 0,
+  "overflow_lines": 0,
+  "unknown_gaps": 0,
+  "linked": 0,
+  "warnings": []
+ },
+ "real_file_has_dj": false,
+ "real_constants": 11427,
+ "real_ok": true,
+ "real_logs": {
+  "postLog": 442,
+  "buyLog": 4,
+  "buyTries": 15
+ },
+ "with_full_journal_constants": 15036,
+ "with_full_journal_ok": true,
+ "journal_constants": 3609,
+ "journal_bytes": 956185,
+ "limit": 262143,
+ "headroom": 247107,
+ "synthetic_import": {
+  "records": 2500,
+  "new": 2500,
+  "duplicates": 0,
+  "conflicts": 0,
+  "malformed": 0,
+  "newer_version": 0,
+  "overflow_lines": 500,
+  "unknown_gaps": 2927,
+  "linked": 0
+ },
+ "synthetic_reimport_new": 0
+}

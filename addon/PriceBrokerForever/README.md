@@ -310,6 +310,22 @@ the app no longer ends the session there), and `ah_open` / `ah_close` /
 `mail_open` / `mail_close` rows (no gold) when the auction house and the
 mailbox open and close, so the app can count their minutes.
 
+Decision journal (2.8.0): every post made from the Price Broker tab is
+written down as one decision (one string per record in
+`PriceBrokerForeverDB.dj`): the recommendation shown, what you did (POST at
+the recommendation or OVERRIDE), what the game answered, and which app data
+and settings the recommendation came from. Its id is
+`<install>:<session>:<seq>`: a random id of the saved file, a new session at
+every login or /reload, and a number per session (never the auction id). The
+app imports the decisions with Import in-game and lists in its next price file
+the ones it has stored (`journalAck`); only those are ever removed here (the
+newest 500 stay 7 days more). At most 2,000 wait for import: the load line
+warns at 75 %, and when full a post is never blocked and nothing is removed;
+the decision is counted as overflow instead. The journal never changes a
+price and never stops a post: any error inside it is caught and counted.
+`/pbf journal` shows how many wait, overflow lines, open opportunities and
+errors.
+
 Diagnostics (2.5.0, read only: they never post, buy, cancel or search):
 `/pbf diag` prints versions, the app data (age, markets, items), market,
 settings, a pending post or purchase and every saved log against its limit;

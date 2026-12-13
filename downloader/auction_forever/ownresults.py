@@ -541,6 +541,19 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                     log.warning("%s: %s", f.name, line)
                 status["warnings"] = warnings
                 p, i = import_broker(db.conn, raw, region)
+                # PR 6: the decision journal (after the posts, to link them)
+                from . import decisionjournal
+                try:   # never stops the rest of the import
+                    journal = decisionjournal.import_journal(db.conn, raw, region)
+                    status["journal"] = journal.as_dict()
+                    notes = journal.warnings
+                except Exception as exc:  # the records stay in game (no ack)
+                    log.warning("%s: decision journal not imported: %s", f.name, exc)
+                    notes = [f"not imported ({exc}); the records stay in game"]
+                for line in notes:
+                    log.warning("%s: decision journal: %s", f.name, line)
+                if notes:
+                    status["warnings"] = warnings + ["decision journal: " + w for w in notes]
                 from . import crafting, goldledger
                 status["recipes"] = crafting.import_game(db.conn, raw)
                 gold_new = goldledger.import_gold(db.conn, gold, region)

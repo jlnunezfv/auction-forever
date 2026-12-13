@@ -86,6 +86,11 @@ Phase 0 audit, 13-12-2026; **revised after the user's external review**. **Appro
 * **Acceptance:** ≥ 95 % of posts over 7 days have a decision row; zero uncovered seq gaps; constant count of the SavedVariables file stays under the budget set by I-04.
 * **Tests:** 06 §10.
 * **Rollback:** addon setting `journal off`; tables are additive and ignored by older versions.
+* **Status (2026-12-13):** built on branch `claude/pr6-decision-journal-*`, Price Broker 2.8.0 + app (database version 23), awaiting the user's independent review (not merged). Report: `docs/audit/15_PR6_DECISION_JOURNAL.md`.
+  * Migration 23 on a copy of the real data: my_posts 442 → 442 unchanged.
+  * Constant budget: the real file has 11,427 constants; 15,036 with a full journal (2,500 records, 500 overflow lines), limit 262,143.
+  * No `journal off` switch (the review asked to keep the safety mechanism on). Rollback = reinstall Price Broker 2.7.x.
+  * Operational acceptance (≥ 95 % of posts linked over 7 days, zero unexplained gaps) has not started: it needs 2.8.0 in game. In-game cases J-01 to J-10 are pending.
 
 ### PR 7 — Point-in-Time Backtesting and correction replay (04 §6, §8)
 * **Scope:** replay of the deployed Champion and of each Challenger from the daily snapshots and backups, reading only data available at decision time; invariance test (truncating the DB at decision time changes no decision); flags for each data-bias correction of 04 §8.1, default off; the step-by-step replay report scored on L1 truth.

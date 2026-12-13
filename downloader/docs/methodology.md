@@ -1871,3 +1871,54 @@ stays empty, so a replay of a past day only uses what the app knew then. Kept 40
 
 **Backtest order.** The backtest of the settings (section 15) now runs after the
 reserve prices are computed, so "current settings" is the deployed rule.
+
+## 28. Decision journal (Phase 0, PR 6)
+
+**What is recorded.** Price Broker Forever 2.8.0+ writes one record for every post
+made from its tab (decisions POST, at the recommendation, and OVERRIDE: another price, a post
+where the advice was to wait, or another listing time). Four things are kept apart and never
+overwritten by each other: the baseline candidate (cheapest other auction minus the price
+step, only when the search on screen had answered), the recommendation shown (kind, price,
+listing time), what you did (price, units, listing time) and what the game answered (posted,
+an error, the dialog cancelled or expired). The chance shown is recorded only when the app
+estimated it for exactly that decision; units listed below and at the recommended price come
+only from the search already on screen (nothing is searched for the journal). Anything unknown
+is left empty, never 0. Waiting, vendoring, disenchanting and doing nothing are recorded from
+PR 8 on.
+
+**Which data and settings.** Each record names the price file the addon had actually
+loaded: when the app wrote it (generatedAt), the newest statistics of the market in it, when
+those statistics were computed and published in the app, when the addon loaded the file, the
+app version, a hash of the exported rule settings (wall, gear, cut, objective), the hash of the
+settings of the statistics run that published them (left empty for statistics published before
+PR 6: never today's settings in their place) and a hash of the addon's own pricing settings at
+the moment of the recommendation.
+
+**Identity.** A decision is <install>:<session>:<seq>. The install is a
+random id kept in the saved file; a new session starts at every login or /reload (its time, a
+load counter and a random part), and seq counts that session's decisions from 1. So two
+characters of one name on two realms, two installations, a counter that starts again, a
+restored saved file and two loads in the same second never share an id. The auction id is not
+part of it. A decision is linked to its post (my_posts) only when exactly one post fits:
+same character and realm, the post's number, item, suffix, units and unit price, posted between
+5 seconds before and 30 minutes after the click. Otherwise it stays unlinked ("ambiguous" or
+"none") and is tried again at the next import.
+
+**Import and acknowledgement.** Every import of the saved file stores the records it has
+not stored yet (the same record again changes nothing; a different record under an id already
+stored is kept apart as a conflict, never over the first) and commits with full disk
+synchronisation. The next price file lists, per install and session, the exact numbers stored
+(journalAck); the addon removes a record only when its exact id is listed, and keeps the newest
+500 of those for 7 days so that a database restored from a backup reads them again. An old,
+repeated or foreign acknowledgement only lists fewer records: it never removes one the app has
+not stored.
+
+**Limits and losses.** At most 2,000 records wait for import. At 75 % the load line warns;
+when full, a post is never blocked and no waiting record is removed: the decision is counted as
+overflow (its session, seq range and cause), as is a record that could not be built. Missing
+numbers are stored as gaps: covered by a known cause (overflow, a line that did not read) or
+unknown (possibly a crash before the game saved the file). An unknown gap later filled is marked
+resolved, never deleted. A whole session lost before the game saved it, or numbers after the
+last one seen, cannot be detected from the journal itself; the share of your posts without a
+decision is the indirect measure of such losses. Coverage is reported as linked posts over
+the posts made since the journal began for each character.

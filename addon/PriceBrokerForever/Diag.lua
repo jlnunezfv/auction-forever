@@ -193,6 +193,11 @@ function Diag.Lines()
         string.format("unit counters %d", Count(db.buyCount)),
         string.format("last prices %d", Count(db.lastPrices)),
     }, ", ") .. ". Event trace " .. (Diag.On() and "ON" or "off") .. " (/pbf trace on|off)."
+    if ns.Journal then   -- PR 6: the decision journal (never blocks a post)
+        for _, line in ipairs(ns.Journal.StatusLines()) do
+            lines[#lines + 1] = line
+        end
+    end
     return lines
 end
 

@@ -33,7 +33,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import luacheck, markets, selltiming
+from . import decisionjournal, luacheck, markets, selltiming
 from . import sellmodel as sm
 from .suffixes import BONUS_SUFFIXES
 
@@ -342,7 +342,21 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "sellQueue": sell_queue(conn, region),
         # Broker Buy header: the budget of the budget picker (Buy, Flips)
         "budget": max(0, int(budget or 0)),
+        # PR 6 (decision journal): where these statistics come from, and the
+        # decisions this database has stored (the addon removes only those)
+        "prov": _journal_part(decisionjournal.provenance, conn, region, {}),
+        "journalAck": _journal_part(lambda c, r: decisionjournal.ack_ranges(c, r, now), conn,
+                                    region, {}),
     }
+
+
+def _journal_part(fn, conn, region, empty):
+    """The journal's parts never stop the prices from being sent."""
+    try:
+        return fn(conn, region)
+    except sqlite3.Error as exc:
+        log.warning("Decision journal data not sent to the addon: %s", exc)
+        return empty
 
 
 def sell_queue(conn: sqlite3.Connection, region: str) -> list[dict]:
@@ -509,6 +523,18 @@ def to_lua(data: dict) -> str:
     if cut:
         lines.append(f"  cut = {{ faction = {_lua_scalar(float(cut['faction']))},"
                      f" neutral = {_lua_scalar(float(cut['neutral']))} }},")
+    prov = data.get("prov") or {}
+    if prov:
+        lines.append("  prov = { " + ", ".join(
+            f"{k} = {_lua_scalar(v)}" for k, v in sorted(prov.items())) + " },")
+    acks = data.get("journalAck") or {}
+    if acks:
+        lines.append("  journalAck = {")
+        for install, sessions in sorted(acks.items()):
+            inner = ", ".join(f"[{_lua_string(s)}] = {_lua_string(r)}"
+                              for s, r in sorted(sessions.items()))
+            lines.append(f"    [{_lua_string(install)}] = {{ {inner} }},")
+        lines.append("  },")
     ledger = data.get("ledger") or {}
     if ledger:
         lines.append("  ledger = { " + ", ".join(f"{k} = {int(v)}" for k, v in sorted(

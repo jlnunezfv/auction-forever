@@ -342,6 +342,9 @@ function ns.LoadParts()
         end
     end
     parts[#parts + 1] = ns.SettingsSummary()
+    if ns.Journal then
+        parts[#parts + 1] = ns.Journal.LoadPart()   -- only at 75 % full or more (PR 6)
+    end
     parts[#parts + 1] = "/pbf for details"
     return parts
 end
@@ -442,6 +445,10 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         else
             local _, message = ns.Buy.Resolve(outcome)
             ns.Print(message)
+        end
+    elseif text == "journal" then
+        for _, line in ipairs(ns.Journal.StatusLines()) do
+            ns.Print(line)
         end
     elseif text == "diag" then
         for _, line in ipairs(ns.Diag.Lines()) do
