@@ -20,6 +20,7 @@ local MAIL_LIFETIME_DAYS = 30
 -- Two reads of the same mail give arrival times a few seconds apart.
 local SAME_MAIL_SECONDS = 600
 local KEEP_RESULTS = 5000
+Mail.KEEP_RESULTS = KEEP_RESULTS
 
 -- Subject templates. The game provides them in the client language; the
 -- English text is a fallback.

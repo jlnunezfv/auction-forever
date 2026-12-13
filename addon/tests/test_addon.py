@@ -138,6 +138,37 @@ class AddonTest(AddonTestCase):
         self.assertIn("Scan saved: 200 auctions", lines[-1])
         self.assertIn("Send it to the app now?", lines[-1])
 
+    def test_diag_reports_scan_and_asks_the_server_nothing(self):
+        # Phase 0 PR 3: /afs diag only reads (no ReplicateItems, no new scan).
+        self.run_scan(count=50)
+        calls = self.mock.replicateCalls
+        scans = len(self.db().scans)
+        before = len(self.printed())
+        self.lua.execute('SlashCmdList.AUCTIONFOREVERSCANNER("diag")')
+        lines = self.printed()[before:]
+        text = "\n".join(lines)
+        self.assertIn("Diagnostics (reads only", lines[0])
+        self.assertIn("Version " + toc_version() + ", saved file format 2.", text)
+        self.assertIn("Auction house open (Alliance house)", text)
+        self.assertIn("Scanner: idle. Full scan available in 8:", text)
+        self.assertIn("The game holds 50 full scan rows now.", text)
+        self.assertIn(": complete, Alliance house", text)
+        self.assertIn("Last scan rows: 50 expected, 50 saved, 0 unreadable, 0 without full item data.", text)
+        self.assertIn("Saved: 1 scans (1 with every auction, limit 3), 0 mail results (limit 5000).", text)
+        self.assertIn("Not yet written to disk: a scan", text)
+        self.assertEqual(self.mock.replicateCalls, calls)
+        self.assertEqual(len(self.db().scans), scans)
+        self.assertEqual(self.db().scans[1].expected, 50)
+        self.assertEqual(self.db().scans[1].holes, 0)
+
+    def test_diag_with_nothing_saved_and_closed_house(self):
+        self.lua.execute('SlashCmdList.AUCTIONFOREVERSCANNER("diag")')
+        text = "\n".join(self.printed()[1:])
+        self.assertIn("Auction house closed.", text)
+        self.assertIn("No scan saved.", text)
+        self.assertNotIn("full scan rows now", text)
+        self.assertEqual(self.mock.replicateCalls, 0)
+
     def test_cooldown_blocks_second_scan(self):
         self.run_scan(count=5)
         self.assertFalse(self.ns.Scanner.Start(self.ns.Scanner, False))

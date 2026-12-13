@@ -610,6 +610,87 @@ class FlowTest(BrokerTestCase):
         self.lua.execute("StaticPopupDialogs.AUCTION_HOUSE_POST_WARNING.OnAccept()")
         self.assertTrue(self.mock.blizzardAccepted)
 
+    # -- Phase 0 PR 3: diagnostics only read ---------------------------------
+
+    MUTATING = ("PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity",
+                "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "CancelCommoditiesPurchase",
+                "PlaceBid", "CancelAuction", "SendSearchQuery", "SendBrowseQuery")
+
+    def count_mutating_calls(self):
+        """Wraps every function of the game that changes something at the
+        auction house; returns a function giving how many were called."""
+        self.lua.execute("Mock.mutating = {}")
+        for name in self.MUTATING:
+            self.lua.execute(f"""
+                local old = C_AuctionHouse.{name} or function() end
+                C_AuctionHouse.{name} = function(...) table.insert(Mock.mutating, "{name}") return old(...) end
+            """)
+        return lambda: len(self.lua.globals().Mock.mutating)
+
+    def printed(self):
+        return "\n".join(self.mock.printed.values())
+
+    def test_diag_reports_and_calls_nothing(self):
+        self.ui.tab.Click(self.ui.tab)
+        self.select("Linen Cloth")
+        calls = self.count_mutating_calls()
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("diag")')
+        out = self.printed()
+        self.assertIn("Versions: Price Broker Forever", out)
+        self.assertIn("App data: format", out)
+        self.assertIn("Market: PvE Horde (automatic)", out)
+        self.assertIn("Post waiting for the game's dialog: none", out)
+        self.assertIn("Buy: quote none; purchase open none", out)
+        self.assertIn("posts 0/500", out)
+        self.assertIn("event trace 0/300", out)
+        self.assertEqual(calls(), 0)
+
+    def test_diag_post_is_a_dry_run(self):
+        self.ui.tab.Click(self.ui.tab)
+        self.select("Linen Cloth")
+        self.ui.d.qty.SetText(self.ui.d.qty, "10")
+        calls = self.count_mutating_calls()
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("diag post")')
+        out = self.printed()
+        self.assertIn("Post dry run (nothing sent): PostCommodity", out)
+        self.assertIn("10 x", out)
+        self.assertIn("duration index 2 (8 h)", out)
+        self.assertEqual(calls(), 0)
+        self.assertIsNone(self.mock.posts[1])
+        self.assertEqual(len(self.lua.globals().PriceBrokerForeverDB.postLog), 0)
+        # the real Post sends exactly what the dry run showed
+        plan = self.ns.Diag.PostPlan()
+        self.ui.d.postButton.Click(self.ui.d.postButton)
+        post = self.mock.posts[1]
+        self.assertEqual((post.quantity, post.price, post.duration), (plan.quantity, plan.unitPrice, plan.duration))
+        # nothing selected: says why
+        self.ui.selected = None
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("diag post")')
+        self.assertIn("nothing would be sent: Select an item", self.printed())
+
+    def test_event_trace_records_events_and_calls_when_on(self):
+        db = self.lua.globals().PriceBrokerForeverDB
+        self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 10, 100)')
+        self.assertIsNone(db.eventTrace)                       # off by default
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("trace on")')
+        self.assertTrue(db.settings.eventTrace)
+        self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 10, 100)')
+        self.lua.execute('C_AuctionHouse.PostCommodity(nil, 2, 5, 900)')   # by anyone (Blizzard tab, other addon)
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("mark S-14")')
+        evs = [db.eventTrace[i].ev for i in range(1, len(db.eventTrace) + 1)]
+        self.assertEqual(evs, ["trace on", "COMMODITY_PRICE_UPDATED", "call PostCommodity", "mark"])
+        row = db.eventTrace[2]
+        self.assertEqual((row.a[1], row.a[2], row.n), (10, 100, 2))
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("events")')
+        self.assertIn("COMMODITY_PRICE_UPDATED 10, 100", self.printed())
+        for _ in range(400):
+            self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")')
+        self.assertEqual(len(db.eventTrace), self.ns.Diag.MAX_EVENTS)   # a ring: never grows past its cap
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("trace off")')
+        n = len(db.eventTrace)
+        self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 10, 100)')
+        self.assertEqual(len(db.eventTrace), n)
+
     def test_post_needs_price_and_open_ah(self):
         self.ui.tab.Click(self.ui.tab)
         item = self.select("Old Sword")
@@ -703,7 +784,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.4.1")
+        self.assertEqual(meta["Version"], "2.5.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")

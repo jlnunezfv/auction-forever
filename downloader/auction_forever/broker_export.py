@@ -32,7 +32,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import markets, selltiming
+from . import luacheck, markets, selltiming
 from . import sellmodel as sm
 from .suffixes import BONUS_SUFFIXES
 
@@ -118,6 +118,7 @@ class ExportResult:
     markets: int
     items: int
     generated_at: int
+    constants: int = 0   # different values in Data.lua (the game refuses > 262,143)
 
     def text(self) -> str:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.generated_at))
@@ -522,16 +523,26 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def write(folder: Path, data: dict) -> None:
+def write(folder: Path, data: dict) -> int:
     """Writes the .toc and Data.lua into `folder` (created if needed). Only
-    these two files are written; nothing else in the folder is touched."""
+    these two files are written; nothing else in the folder is touched.
+    Returns the number of different values in Data.lua (luacheck)."""
     problem = check_folder(folder)
     if problem:
         raise ExportError(problem)
+    text = to_lua(data)
+    # Phase 0 PR 3: the game loads nothing from a file Lua refuses (it does
+    # not parse, or it holds more than 262,143 different values): keep the
+    # file already there instead.
+    checked = luacheck.check(text)
+    if not checked.ok:
+        raise ExportError("The new prices were not written (the game could not load them),"
+                          " so the game keeps the last good file: " + checked.problem)
     folder.mkdir(exist_ok=True)
-    _write_atomic(folder / "Data.lua", to_lua(data))
+    _write_atomic(folder / "Data.lua", text)
     _write_atomic(folder / f"{DATA_ADDON}.toc",
                   toc_text(interface_of(folder.parent), data["generatedAt"]))
+    return checked.constants
 
 
 def export(conn: sqlite3.Connection, region: str, folder: Path | None,
@@ -546,7 +557,7 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
                           " download, or while the status bar says \"Preparing the database\")."
                           " The prices are sent by themselves once they are ready; the"
                           " previous prices, if any, are kept.")
-    write(folder, data)
+    constants = write(folder, data)
     if JOURNAL:
         try:
             journal(conn, region, now)
@@ -554,9 +565,9 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
             log.warning("The recommendation journal could not be written: %s", exc)
     items = sum(len(m["items"]) + sum(len(v) for v in m["variants"].values())
                 for m in data["markets"].values())
-    log.info("Price Broker Forever: %d items in %d markets written to %s", items,
-             len(data["markets"]), folder)
-    return ExportResult(folder, len(data["markets"]), items, data["generatedAt"])
+    log.info("Price Broker Forever: %d items in %d markets written to %s (%d of %d Lua values)",
+             items, len(data["markets"]), folder, constants, luacheck.MAX_CONSTANTS)
+    return ExportResult(folder, len(data["markets"]), items, data["generatedAt"], constants)
 
 
 def journal(conn: sqlite3.Connection, region: str, now: float | None = None) -> int:
@@ -614,10 +625,10 @@ def save_status(data_dir: Path, result: ExportResult | None, error: str = "") ->
     info = {"at": int(time.time()), "error": error}
     if result is not None:
         info.update(folder=str(result.folder), markets=result.markets, items=result.items,
-                    generated_at=result.generated_at)
+                    generated_at=result.generated_at, constants=result.constants)
     else:  # a failed try keeps the last prices that did reach the addon
         old = load_status(data_dir)
-        info.update({k: old[k] for k in ("folder", "markets", "items", "generated_at")
+        info.update({k: old[k] for k in ("folder", "markets", "items", "generated_at", "constants")
                      if k in old})
     try:
         _write_atomic(status_path(data_dir), json.dumps(info))

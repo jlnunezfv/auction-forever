@@ -362,6 +362,10 @@ function Scanner:Finish(status, reason)
     scan.finishedAt = time()
     scan.auctionCount = #rows
     scan.missingInfoCount = #self.missing
+    -- Auctions the server announced and rows the game could not read at all
+    -- (shown by /afs diag).
+    scan.expected = maxIndex
+    scan.holes = maxIndex - #rows
     if status == "complete" then
         scan.auctionChunks = ns.PackRows(rows)
     end

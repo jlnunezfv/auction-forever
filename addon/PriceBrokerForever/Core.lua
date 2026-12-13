@@ -294,7 +294,9 @@ local handlers = {}
 function ns.RegisterEvent(event, handler)
     if not handlers[event] then
         handlers[event] = {}
-        eventFrame:RegisterEvent(event)
+        -- pcall: an event this version of the game does not have (the
+        -- diagnostics trace lists many) must not stop the addon loading
+        pcall(eventFrame.RegisterEvent, eventFrame, event)
     end
     table.insert(handlers[event], handler)
 end
@@ -427,6 +429,7 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         -- a marker in the buy trace, to line a manual test up with the logs
         local note = text:match("^mark%s+(.+)$") or ""
         ns.Buy.Trace("mark", { note = note })
+        ns.Diag.Record("mark", note)
         ns.Print("Marked: " .. (note ~= "" and note or "(no name)") .. ". /pbf trace shows the last steps.")
     elseif text == "buy" or text:match("^buy ") then
         -- what happened to a Broker Buy purchase with no known outcome
@@ -439,6 +442,23 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         else
             local _, message = ns.Buy.Resolve(outcome)
             ns.Print(message)
+        end
+    elseif text == "diag" then
+        for _, line in ipairs(ns.Diag.Lines()) do
+            ns.Print(line)
+        end
+    elseif text == "diag post" then
+        for _, line in ipairs(ns.Diag.PostLines()) do
+            ns.Print(line)
+        end
+    elseif text == "trace on" or text == "trace off" then
+        ns.Diag.SetTrace(text == "trace on")
+        ns.Print("Event trace " .. (text == "trace on" and ("ON: every auction house event and every post/buy"
+            .. " call is recorded (last " .. ns.Diag.MAX_EVENTS .. "). /pbf events shows them; /pbf trace off stops.")
+            or "off."))
+    elseif text == "events" then
+        for _, line in ipairs(ns.Diag.EventLines(15)) do
+            ns.Print(line)
         end
     elseif text == "trace" then
         local log = ns.db.buyTrace or {}
@@ -456,6 +476,6 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         ns.Fire("SETTINGS_CHANGED")
         ns.Print("Settings reset.")
     else
-        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf floorwait (floor above the cheapest auction: wait or post at the floor), /pbf craftfloor (never sell crafts below their cost), /pbf tsm (the app's prices in TradeSkillMaster), /pbf mark <test> (marker for a manual test), /pbf trace (last purchase steps), /pbf buy bought|failed (resolve a purchase with no known outcome), /pbf reset")
+        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf floorwait (floor above the cheapest auction: wait or post at the floor), /pbf craftfloor (never sell crafts below their cost), /pbf tsm (the app's prices in TradeSkillMaster), /pbf mark <test> (marker for a manual test), /pbf trace (last purchase steps), /pbf buy bought|failed (resolve a purchase with no known outcome), /pbf diag (what is loaded and pending), /pbf diag post (what Post would send, nothing sent), /pbf trace on|off and /pbf events (record auction house events), /pbf reset")
     end
 end

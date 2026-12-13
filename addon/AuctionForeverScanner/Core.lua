@@ -253,11 +253,59 @@ function ns.SendToApp()
     return true
 end
 
--- Slash command: /afs (toggle window), /afs scan, /afs scan force
+-- Diagnostics (/afs diag): what the addon holds and does now. It only reads
+-- saved data and the game's read-only state (GetNumReplicateItems): it never
+-- asks the server for anything.
+function ns.DiagLines()
+    local db = ns.db
+    local lines = {}
+    local function add(text, ...)
+        lines[#lines + 1] = string.format(text, ...)
+    end
+    local s = db.settings
+    add("Version %s, saved file format %d.", ns.VERSION, ns.FORMAT_VERSION)
+    add("Region %s. Auction house %s%s.", ns.RegionCode(), ns.ahOpen and "open" or "closed",
+        ns.ahOpen and (" (" .. tostring(ns.currentHouse or "?") .. " house)") or "")
+    local state = ns.Scanner and ns.Scanner.state or "idle"
+    add("Scanner: %s. Full scan available in %s (last full scan data seen %s; last request %s).",
+        state, ns.FormatDuration(ns.CooldownLeft()), ns.FormatTime(db.lastReplicateAt), ns.FormatTime(db.lastRequestAt))
+    if ns.ahOpen and C_AuctionHouse and C_AuctionHouse.GetNumReplicateItems then
+        add("The game holds %d full scan rows now.", C_AuctionHouse.GetNumReplicateItems() or 0)
+    end
+    add("Settings: cooldown %ds, retry %ds, give up after %ds, reuse another addon's scan under %ds, keep %d full scans, %d in history, house %s.",
+        s.cooldownSeconds, s.retrySeconds, s.maxWaitSeconds, s.reuseSeconds, s.keepFullScans, s.keepHistory, tostring(s.houseOverride))
+    local last = db.scans[1]
+    if last then
+        local expected = last.expected and tostring(last.expected) or "?"
+        local holes = last.holes and tostring(last.holes) or "?"
+        add("Last scan %s: %s, %s house, %s to %s, by %s, data from %s.",
+            tostring(last.id), tostring(last.status), tostring(last.house), ns.FormatTime(last.startedAt),
+            ns.FormatTime(last.finishedAt), tostring(last.trigger or "?"), tostring(last.dataSource or "?"))
+        add("Last scan rows: %s expected, %d saved, %s unreadable, %d without full item data%s.",
+            expected, last.auctionCount or 0, holes, last.missingInfoCount or 0,
+            last.auctionChunks and "" or " (rows not kept)")
+        if last.reason then
+            add("Last scan reason: %s", tostring(last.reason))
+        end
+    else
+        add("No scan saved.")
+    end
+    add("Saved: %d scans (%d with every auction, limit %d), %d mail results (limit %d).",
+        #db.scans, ns.FullScanCount(), s.keepFullScans, #db.mailResults, ns.Mail and ns.Mail.KEEP_RESULTS or 0)
+    add("Not yet written to disk: %s.", ns.unsent and "a scan (type /reload to send it to the app)" or "nothing")
+    return lines
+end
+
+-- Slash command: /afs (toggle window), /afs scan, /afs scan force, /afs diag
 SLASH_AUCTIONFOREVERSCANNER1 = "/afs"
 SlashCmdList.AUCTIONFOREVERSCANNER = function(message)
     local command, argument = strsplit(" ", (message or ""):lower(), 2)
-    if command == "scan" then
+    if command == "diag" then
+        ns.Print("Diagnostics (reads only, asks the server nothing):")
+        for _, line in ipairs(ns.DiagLines()) do
+            print("  " .. line)
+        end
+    elseif command == "scan" then
         ns.Scanner:Start(argument == "force", "the /afs scan command")
     elseif ns.UI then
         ns.UI:Toggle()
