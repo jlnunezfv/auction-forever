@@ -297,6 +297,19 @@ def _v22(conn: sqlite3.Connection) -> None:
     if "reconciled" not in _columns(conn, "my_post_collisions"):
         conn.execute(f"ALTER TABLE {schema_of(conn, 'my_post_collisions')}.my_post_collisions"
                      " ADD COLUMN reconciled INTEGER")
+    # review P0-14: the import of an in-game scan apart from the game's status.
+    # Before PR 5 a scan was imported whole or not at all (any bad row rejected
+    # the file): a scan with rows is complete, one without is summary only.
+    scans = _columns(conn, "addon_scans")
+    if scans:
+        schema = schema_of(conn, "addon_scans")
+        for name in ("import_state TEXT", "rows_expected INTEGER", "rows_rejected INTEGER"):
+            if name.split()[0] not in scans:
+                conn.execute(f"ALTER TABLE {schema}.addon_scans ADD COLUMN {name}")
+        conn.execute(f"UPDATE {schema}.addon_scans SET import_state = CASE WHEN rows_stored > 0"
+                     " THEN 'complete' ELSE 'summary' END, rows_expected = CASE WHEN"
+                     " rows_stored > 0 THEN rows_stored END, rows_rejected = 0"
+                     " WHERE import_state IS NULL")
     from .ownresults import reconcile_collisions
     report = reconcile_collisions(conn)
     # kept for the record (Database management / audit): what the step did

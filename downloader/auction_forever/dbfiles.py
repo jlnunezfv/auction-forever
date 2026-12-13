@@ -52,7 +52,7 @@ STATS_TABLES = (
     "item_kpis", "kpi_calibration", "kpi_calib_cases", "kpi_recal", "kpi_own_offsets",
     "kpi_rollup_state", "kpi_daily", "kpi_hours", "kpi_to_sell", "kpi_listed", "kpi_posted",
     "kpi_stacks", "kpi_price_daily", "kpi_checks", "latest_item_totals", "latest_variant_totals", "latest_faction_totals",
-    "latest_totals", "kpi_snapshots")
+    "latest_totals", "kpi_snapshots", "kpi_snapshot_runs")
 # Written by the addon import, the selling addon and you (none is used by a
 # view of history.db either).
 ADDON_TABLES = (

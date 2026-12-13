@@ -236,11 +236,24 @@ CREATE TABLE IF NOT EXISTS faction_hourly (
 -- Prices in copper, chances 0..1, velocity in units per hour.
 -- PR 5: what the app said about each traded item, one picture a day taken
 -- when the day's first statistics run is published and never changed
--- (kpisnapshot.py). Kept kpisnapshot.SNAPSHOT_DAYS days.
+-- (kpisnapshot.py). Kept kpisnapshot.SNAPSHOT_DAYS days. Review P1-16: every
+-- row names the statistics run that computed it (kpi_snapshot_runs) and when
+-- it became available (published): a replay never sees it before.
+CREATE TABLE IF NOT EXISTS kpi_snapshot_runs (
+    run_id       TEXT PRIMARY KEY,     -- "<started_at>-<settings hash>"
+    started_at   INTEGER NOT NULL,     -- the run began computing (settings read then)
+    computed_at  INTEGER,              -- item_kpis.computed_at of the run's markets
+    published_at INTEGER NOT NULL,     -- the statistics were published (available)
+    app_version  TEXT, settings_hash TEXT,
+    settings     TEXT NOT NULL,        -- every setting in use, JSON (recoverable)
+    scopes       TEXT NOT NULL,        -- JSON: the markets the run computed and pictured
+    status       TEXT NOT NULL         -- published
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS kpi_snapshots (
     region TEXT NOT NULL, scope TEXT NOT NULL, day INTEGER NOT NULL,  -- day = unix time // 86400
     item_id INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT '',
     computed_at INTEGER NOT NULL, version TEXT,  -- app version + settings hash
+    run_id TEXT, available_at INTEGER,           -- review P1-16: the run, when published
     rec_price INTEGER, rec_listing INTEGER, rec_prob_2h REAL, rec_prob_8h REAL,
     rec_prob_24h REAL, rec_prob_src TEXT, min_price_now INTEGER, p25 INTEGER, p50 INTEGER,
     p75 INTEGER, p90 INTEGER, price_8h_80 INTEGER, floor_price INTEGER, reserve_price INTEGER,
@@ -349,7 +362,14 @@ CREATE TABLE IF NOT EXISTS addon_scans (
     unmatched     INTEGER NOT NULL DEFAULT 0,
     note          TEXT,               -- why nothing was matched, if so
     api_final     INTEGER NOT NULL DEFAULT 0,  -- 1 = API downloads before and after it used
-    api_checked_at INTEGER            -- newest API download when it was last matched
+    api_checked_at INTEGER,           -- newest API download when it was last matched
+    -- review P0-14: the import, apart from the game's status above.
+    -- complete = every row of the file stored (only then a full picture of the
+    -- house), partial = rows missing (a bad row, a cut file: a later copy fills
+    -- them), summary = the file held no rows of it
+    import_state  TEXT,
+    rows_expected INTEGER,            -- rows the file held (NULL: cut, unknown)
+    rows_rejected INTEGER             -- rows of the last copy read that could not be read
 );
 
 -- Every auction of an in-game scan and how it matched the API.

@@ -296,42 +296,70 @@ def match_scan(conn, scan_id: str, region: str) -> tuple[int, int, int]:
 
 
 # -- import ------------------------------------------------------------------------
+# review P0-14: a scan is used as full coverage of the auction house only when
+# every row of it was imported (import_state 'complete'). 'partial': some rows
+# could not be read (a bad row, a cut file); a later copy of the file fills
+# the missing ones. 'summary': the file held no rows of it (the scanner keeps
+# only its last full scans).
+IMPORT_COMPLETE = "import_state = 'complete'"
+
+
 def import_scans(conn, scans: list[Scan], region: str, source: str) -> list[str]:
-    """Stores the scans not stored yet (and the rows of scans stored without
-    them). Returns the ids of the scans whose auctions were stored."""
+    """Stores the scans not stored yet, and the missing rows of scans stored
+    without all of them (a partial or summary-only import): a later, complete
+    copy of the file repairs them (INSERT OR IGNORE by the row's place in the
+    file; nothing stored is replaced or deleted). A scan whose import is
+    complete is never touched again. Returns the ids of the scans that got
+    new rows (to match them with the API)."""
     now = int(time.time())
-    stored = {sid: rows for sid, rows in
-              conn.execute("SELECT scan_id, rows_stored FROM addon_scans")}
+    stored = {sid: (n or 0, state, expected) for sid, n, state, expected in conn.execute(
+        "SELECT scan_id, rows_stored, import_state, rows_expected FROM addon_scans")}
     new_rows = []
     with addon_tx(conn):
         for scan in scans:
             if scan.region and scan.region.lower() != region:
                 continue
-            rows = scan.auctions or []
+            rows = scan.auctions
             have = stored.get(scan.id)
+            if have is not None and (have[1] == "complete" or rows is None):
+                continue
+            header = (scan.realm, scan.house, scan.character, scan.started_at,
+                      scan.finished_at, scan.status, scan.auction_count)
             if have is None:
                 conn.execute(
                     "INSERT INTO addon_scans (scan_id, region, realm, house_label, character,"
                     " started_at, finished_at, status, auction_count, rows_stored, source_file,"
-                    " imported_at, unmatched) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (scan.id, region, scan.realm, scan.house, scan.character, scan.started_at,
-                     scan.finished_at, scan.status, scan.auction_count, len(rows), source,
-                     now, len(rows)))
-            elif have == 0 and rows:
-                conn.execute("UPDATE addon_scans SET rows_stored=?, source_file=?,"
-                             " imported_at=? WHERE scan_id=?",
-                             (len(rows), source, now, scan.id))
-            else:
+                    " imported_at, unmatched, import_state) VALUES"
+                    " (?,?,?,?,?,?,?,?,?,0,?,?,0,'summary')",
+                    (scan.id, region, *header, source, now))
+            elif not scan.rows_cut:   # the header of an uncut copy is whole
+                conn.execute("UPDATE addon_scans SET realm=?, house_label=?, character=?,"
+                             " started_at=?, finished_at=?, status=?, auction_count=?"
+                             " WHERE scan_id=?", (*header, scan.id))
+            if rows is None:
                 continue
+            nos = scan.row_nos if scan.row_nos is not None else list(range(len(rows)))
             if rows:
                 conn.executemany(
-                    "INSERT OR REPLACE INTO addon_auctions (scan_id, row_no, item_id,"
+                    "INSERT OR IGNORE INTO addon_auctions (scan_id, row_no, item_id,"
                     " item_string, suffix, quantity, min_bid, bid, buyout, unit_price,"
                     " time_left, seller) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                     [(scan.id, no, a.item_id, a.item_string,
                       suffix_of_item_string(a.item_string), a.count, a.min_bid,
                       a.bid_amount or None, a.buyout or None, unit_of(a.buyout, a.count),
-                      a.time_left, a.owner or None) for no, a in enumerate(rows)])
+                      a.time_left, a.owner or None) for no, a in zip(nos, rows)])
+            count = conn.execute("SELECT COUNT(*) FROM addon_auctions WHERE scan_id=?",
+                                 (scan.id,)).fetchone()[0]
+            expected = scan.rows_in_file if scan.rows_in_file is not None else \
+                (have[2] if have is not None else None)
+            state = "complete" if expected is not None and count >= expected else "partial"
+            conn.execute("UPDATE addon_scans SET rows_stored=?, rows_expected=?,"
+                         " rows_rejected=?, import_state=?, source_file=?, imported_at=?,"
+                         " unmatched=unmatched + ? WHERE scan_id=?",
+                         (count, expected, scan.bad_rows, state, source, now,
+                          count - (have[0] if have is not None else 0), scan.id))
+            stored[scan.id] = (count, state, expected)
+            if count > (have[0] if have is not None else 0):
                 new_rows.append(scan.id)
     return new_rows
 
@@ -360,7 +388,11 @@ def load_file(data: bytes, stored: frozenset | set = frozenset(), salvage: bool 
         raise ValueError(f"unsupported formatVersion {db.get('formatVersion')!r}")
     scans, mails = [], []
     for t in db.get("scans") or []:
-        if not isinstance(t, dict) or is_partial(t):
+        # a scan the file was cut inside of is read as far as it goes (review
+        # P0-14: imported as 'partial', repaired by a later copy) when it still
+        # tells which scan it is
+        if not isinstance(t, dict) or (is_partial(t) and not (t.get("id")
+                                                             and t.get("startedAt"))):
             lost["scans"] = lost.get("scans", 0) + 1
             continue
         try:
@@ -399,6 +431,10 @@ def file_warnings(conn, scans: list[Scan], mails: list[MailResult], region: str,
     bad = sum(s.bad_rows for s in scans)
     if bad:
         out.append(f"{bad} unreadable auction row(s) skipped")
+    partial = [s for s in scans if (s.bad_rows or s.rows_cut) and s.auctions is not None]
+    if partial:
+        out.append(f"{len(partial)} scan(s) imported only in part: not used as a full picture"
+                   " of the auction house until a later copy of the file fills them")
     if lost.get("cut"):
         out.append("the file was cut (the game stopped while writing it): what it still"
                    " held was read")
@@ -726,6 +762,7 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
         conn.commit()
         imported = []
         new_mails: list[MailResult] = []
+        done: list[tuple] = []
         for source in result.files:
             try:
                 mtime = str(source.stat().st_mtime_ns)
@@ -747,8 +784,10 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
             name = copy_name(source)
             step(f"reading {len(data) / 1e6:,.1f} MB")
+            # only a scan imported in full is skipped: a partial one is filled
+            # from this copy when it holds the rows (review P0-14)
             have = {sid for (sid,) in conn.execute(
-                "SELECT scan_id FROM addon_scans WHERE rows_stored > 0")}
+                f"SELECT scan_id FROM addon_scans WHERE {IMPORT_COMPLETE}")}
             lost: dict = {}
             try:
                 scans, mails = load_file(data, have, lost=lost)
@@ -770,30 +809,31 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             for line in file_warnings(conn, scans, mails, region, have, lost):
                 log.warning("%s: %s", source.name, line)
                 result.warnings.append(line)
-            target = target_dir / name.replace(".lua", f"-{stamp}.lua")
-            if not lost.get("cut"):
-                # a cut file is kept only as the one -last.bad copy (PR 98): the good
-                # copies are never pushed out by it
+            # review P0-14: a file that lost anything (cut, unreadable scans,
+            # mails or rows) is never written as a good copy, so it cannot push a
+            # good one out (_keep_newest); it is kept as the one -last.bad copy
+            damaged = bool(lost) or any(s.bad_rows or s.rows_cut for s in scans)
+            if damaged:
+                bad = target_dir / name.replace(".lua", f"-last{BAD_SUFFIX}")
+                try:
+                    bad.write_bytes(data)  # one copy to look at; good copies untouched
+                    result.copied.append(bad)
+                except OSError as err:
+                    log.warning("Could not keep a copy of %s: %s", source, err)
+            else:
+                target = target_dir / name.replace(".lua", f"-{stamp}.lua")
                 target.write_bytes(data)
                 _keep_newest(target_dir, name[:-len(".lua")])
-            result.copied.append(target)
+                result.copied.append(target)
             step("storing the new scans")
             ids = import_scans(conn, scans, region, str(source))
             imported += ids
             result.new_scans += len(ids)
             new_mails += mails  # stored after the matching: it tells the house
-            db.set_meta(f"addon_file_hash:{source}", digest)
-            db.set_meta(f"addon_file_mtime:{source}", mtime)
-            db.set_meta("addon_last_hash", digest)
-            db.set_meta("addon_last_copy_at", str(int(now)))
-            db.set_meta("addon_last_source", str(source))
+            # review P0-14: the file counts as read (hash, time) only once its mails
+            # are stored too, below: an import stopped before that reads it again
+            done.append((source, digest, mtime, damaged))
             conn.commit()
-            if delete_source:
-                try:
-                    source.unlink()
-                    result.deleted.append(source)
-                except OSError as exc:
-                    log.warning("Could not delete %s: %s", source, exc)
         # Match again only what a newer API download can change.
         latest = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region=?",
                               (region,)).fetchone()[0] or 0
@@ -816,6 +856,20 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
                     mark_own_results(conn, result.new_mails)
         step("matching your sales with the API")
         match_mails(conn, region, int(now) - MAIL_REMATCH_DAYS * 86400)
+        for source, digest, mtime, damaged in done:
+            db.set_meta(f"addon_file_hash:{source}", digest)
+            db.set_meta(f"addon_file_mtime:{source}", mtime)
+            db.set_meta("addon_last_hash", digest)
+            db.set_meta("addon_last_copy_at", str(int(now)))
+            db.set_meta("addon_last_source", str(source))
+        conn.commit()
+        for source, _digest, _mtime, damaged in done:
+            if delete_source and not damaged:   # a damaged source stays (P0-14)
+                try:
+                    source.unlink()
+                    result.deleted.append(source)
+                except OSError as exc:
+                    log.warning("Could not delete %s: %s", source, exc)
     finally:
         db.close()
     return result

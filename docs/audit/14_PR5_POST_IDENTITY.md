@@ -12,6 +12,7 @@
   - A counter reset starts again from 1.
 - **How posts are kept apart (`ownresults.store_posts`):**
   - The **character** is in the key, so posts of two characters never meet.
+  - The **realm** is compared too (review P0-13): two characters with the same name on two realms are two posts, even with the same second, item, units and price. A post without a realm (older logs) is compatible with any realm.
   - A post with the **same number** but another listing time, deposit, suffix or auction id is **another post**: it gets `.1`, `.2`, and so on.
 - **When a logged post is matched to a stored post:**
 
@@ -23,13 +24,28 @@
 | Several stored posts can be it | Kept whole as evidence in `my_post_collisions` ("identity uncertain"), never as a post |
 | No stored post can be it | A new post |
 
-Each import matches a stored post at most once, so a file read again is idempotent, whatever order its entries come in.
+**Order independence (review P0-13).** `store_posts` works in two passes over each key:
+
+1. **Exact matches first.** Every logged post identical to a stored post (all identifying fields equal) is matched to it. The rows of a key are taken in a fixed order (by number, listing time, deposit, suffix, auction id), never in file order.
+2. **Partial matches only when unique on both sides.** A logged post that only *can* be a stored post (fields missing on one side) is matched only when it has exactly one candidate and that candidate is claimed by no other logged post. Otherwise the reading is kept whole as evidence ("may be any of N stored posts, or another logged post may also be").
+
+So the result of one file does not depend on the order of its entries (tested on all permutations), and reading a file again changes nothing.
+
+**Trust of an auction id (review P0-13).**
+- `collided` now counts only the posts of the key that could be confused with this one: a different ident, and the post number and realm equal or unknown on either side, plus unresolved evidence. Two posts with two different numbers are not confused.
+- The post number alone never makes a collided id trusted: an id is trusted only when `id_match` is single / same / legacy **and** `collided` is 0.
+- A `legacy` id (given before 2.6.0) is downgraded to `lifo` when a later import reveals another post of the character within 60 s. It is never upgraded back.
+
+**Identities that cannot be told apart.** Two posts of one character in the same second with the same item, units, price, suffix, listing time, deposit, no auction id and no number are indistinguishable. They are stored as two posts when the log lists them twice, both flagged `collided`, neither with a trusted id. Whether an old addon logged one post twice cannot be known.
+
+**Residual limit (across files).** When two different files (for example two overlapping backups) each hold a reading of the same key that is only partly known, which reading becomes the post and which stays evidence can depend on which file is read first. The set of readings kept (posts + evidence) is the same in every order, no id is trusted in that case, and re-reading changes nothing (`test_overlapping_backups_keep_every_reading_in_every_order`).
 
 Tests (`downloader/tests/test_auction_ids.py`) cover:
 - two characters with the same number;
 - a restored backup (same number with another id or deposit);
 - three old posts of one key with different ids from three files, read again in another order;
 - a late id, both filled in (one candidate) and uncertain (several candidates);
+- every permutation of a file's entries, overlapping backups in every order, a later import that downgrades a legacy id, one character name on two realms;
 - migration 22 on a database as PR 4 left it.
 
 ## 2. Migration 22
@@ -38,10 +54,11 @@ Tests (`downloader/tests/test_auction_ids.py`) cover:
 2. The copy is counted against the original. Only when the counts match is the old table dropped and the new one renamed.
 3. Every post that PR 4 kept in `my_post_collisions` becomes a post, built from all of its saved fields. The collision row stays, marked `reconciled = 1`.
 4. Rows marked "identity uncertain" stay as evidence only.
-5. `collided` is recounted as the other posts of the key plus the unresolved evidence. An auction id is not trusted on a collided post without a post number.
+5. `collided` is recounted as the confusable posts of the key plus the unresolved evidence. An auction id is never trusted on a collided post.
 6. The counts are stored in `meta.posts_v22_report`.
+7. Review P0-14: `addon_scans` gains `import_state`, `rows_expected` and `rows_rejected`. Before PR 5 a scan was imported whole or not at all, so a scan with rows is `complete` and one without is `summary`. No row is changed otherwise.
 
-## 3. Run on a copy of the real database (2026-12-13)
+## 3. Run on a copy of the real database (2026-12-13; repeated after the review)
 
 The source was the verified backup `addon-20261213-130333.db` (database version 20) and `history-20261213-130333.db` (meta only). Both were opened read-only (`immutable`).
 
@@ -54,6 +71,17 @@ Scratch copy: `<data>\work\p5\p5-posts.db`. Script: `claude-p5-migrate.py`. Repo
 | Characters | 2 | 2 | 2 |
 | Posts with an auction id | 323 | 323 | 333 |
 | Collision rows | 0 | 0 | 0 |
+| Distinct identities (key + ident) | — | 430 | 442 |
+| Unresolved evidence | 0 | 0 | 0 |
+| Collided posts | — | 0 | 4 |
+| Indistinguishable posts (all identifying fields equal) | 0 | 0 | 4 (2 pairs) |
+| Trusted auction ids | — | 5 | 6 |
+
+Repeated with the review's code (report `/mnt/project-files/phase0/pr5-migration22-real-copy-v2.json`):
+- the same counts as the first run; 0 of 430 rows changed;
+- the saved file read in reverse order gives exactly the same posts (idents, ids, numbers, marks) and the same evidence count;
+- the 4 collided posts are the 2 recovered same-second pairs; nothing is unrecoverable among the stored posts;
+- scans: 109 `complete` (31,367,607 rows), 8 `summary` (3 aborted and 5 failed scans with no rows); none partial.
 
 - **Rows changed by the migration:** 0 of 430. `id_match` was newly set and nothing else changed.
 - **Marks on the old ids:** 318 `lifo` (another post of the character within 60 s) and 5 `legacy`.
@@ -85,8 +113,8 @@ Scratch copy: `<data>\work\p5\p5-posts.db`. Script: `claude-p5-migrate.py`. Repo
 | Workstream | What it does now | What stays lost or uncertain |
 |---|---|---|
 | Sessions (A4-35) | A `resume` row (Price Broker 2.7.0), or any row within 5 min of a logout, continues the session | Before 2.7.0, a /reload is inferred only from the 5 min gap. A reload followed by more than 5 min of no gold change starts the next session at its first row, which undercounts that idle time. |
-| AH / mailbox minutes (A4-36) | `ah_open` / `ah_close` / `mail_open` / `mail_close` rows (2.7.0); a missing close ends at the next login, logout or resume, capped at 30 min | Nothing before 2.7.0 (shown as 0: unknown, not idle) |
+| AH / mailbox minutes (A4-36, review P1-15) | `ah_open` / `ah_close` / `mail_open` / `mail_close` rows (2.7.0). Time with a known close (close or logout row) is **observed** and never capped. A missing close (next row a login, resume or another open, or none) is **estimated**, ending at that row but at most 30 min after the open, and counted in `unknown_closes` | Nothing before 2.7.0 (shown as 0: unknown, not idle). This is time the window was open, not active economic time |
 | Purchase source (A4-17) | `my_buys.buy_for` = flip / craft / list from the buyLog, filled in on old rows when their buyLog entry is read again | Purchases whose buyLog entry was already gone (more than 500 newer purchases) stay "Not recorded" and are still listed as flips |
-| Truncation (A2-27, A5-12, A5-16) | Warnings when a full log starts after the newest import or a scan lost its rows; bad rows, scans and mails are skipped and counted; a cut file is salvaged | Entries that the addon dropped before an import cannot be rebuilt; the warning only says that it happened |
+| Truncation (A2-27, A5-12, A5-16, review P0-14) | Warnings when a full log starts after the newest import or a scan lost its rows; bad rows, scans and mails are skipped and counted; a cut file is salvaged. A scan read only in part is stored as `partial` (rows keep their place in the file) and filled from a later complete copy; only `complete` imports are used as a full picture (intra-hour timing, hidden flow, seller shares). A file counts as read only after its mails are stored; a damaged file is never a good copy and its source is never deleted | Entries that the addon dropped before an import cannot be rebuilt; the warning only says that it happened. A scan cut before its id cannot be told apart and is lost. A partial scan never filled within the intra-hour wait (`WAIT_FINAL_H`) is left out of that pass |
 | Backtest order (A3-14) | Runs after the reserve prices; its models now carry today's calibration, as deployed | The floor is still today's, not the one of the replayed moment (PR 7) |
-| Daily snapshot | `kpi_snapshots`: the day's first published run, never changed, 400 days | There are no snapshots before PR 5, and none are rebuilt: past days are never reconstructed with later data. Size on the real market: about 21,000 items/day (pve_horde: 21,364 with a recommended price and ≥ 1 unit/day, backup 2026-12-13) |
+| Daily snapshot (review P1-16) | `kpi_snapshots`: the day's first published run, never changed, 400 days. Only the markets the run computed; each row names its run (`kpi_snapshot_runs`: start, compute and publish times, app version, every setting read at the start) and `available_at`; `at(..., as_of)` / `known_at` never return a row before it was published; written in a savepoint of the publish transaction | There are no snapshots before PR 5, and none are rebuilt: past days are never reconstructed with later data. Size on the real market: about 21,000 items/day (pve_horde: 21,364 with a recommended price and ≥ 1 unit/day, backup 2026-12-13) |

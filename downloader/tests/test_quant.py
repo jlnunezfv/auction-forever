@@ -100,7 +100,8 @@ def test_scan_lag_and_bracket():
 def _addon_scan(db, scan_id, started, house, rows):
     db.conn.execute(
         "INSERT INTO addon_scans (scan_id, region, house_label, started_at, finished_at,"
-        " status, api_house_id, api_final) VALUES (?, 'eu', 'Horde', ?, ?, 'complete', ?, 1)",
+        " status, api_house_id, api_final, import_state) VALUES"
+        " (?, 'eu', 'Horde', ?, ?, 'complete', ?, 1, 'complete')",
         (scan_id, started, started + 60, house))
     db.conn.executemany(
         "INSERT INTO addon_auctions (scan_id, row_no, item_id, quantity, unit_price, buyout,"

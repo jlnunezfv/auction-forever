@@ -48,7 +48,8 @@ def _hidden_db(tmp_path):
     scans = [(f"s{i}", T0 + i * 5 * H) for i in range(6)]
     for scan_id, at in scans:
         c.execute("INSERT INTO addon_scans (scan_id, region, started_at, api_house_id,"
-                  " api_final) VALUES (?, 'eu', ?, 114, 1)", (scan_id, at))
+                  " api_final, import_state) VALUES (?, 'eu', ?, 114, 1, 'complete')",
+                  (scan_id, at))
         for row in range(120):
             item = rnd.choice((2589, 2592, 4306, 14047))
             qty, unit = rnd.choice((1, 5, 20)), rnd.choice((90, 100, 0, 120))

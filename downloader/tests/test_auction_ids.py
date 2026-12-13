@@ -125,10 +125,12 @@ def test_two_identical_posts_in_one_second_are_both_kept(tmp_path):
     f = log(post(T0, auction=1, match="same", seq=7), post(T0, auction=2, match="single", seq=8))
     news, posts, clashes = imported(tmp_path, f)
     assert news == [2] and not clashes
-    assert posts == [("", 8, 50, 1, "same", 7, 1, "s7.0"), ("", 8, 50, 2, "single", 8, 1, "s8.0")]
-    # with a post number each post has its own row and its own idMatch: the id stands
+    # two post numbers: the posts cannot be confused, each id stands
+    assert posts == [("", 8, 50, 1, "same", 7, None, "s7.0"),
+                     ("", 8, 50, 2, "single", 8, None, "s8.0")]
+    # review P0-13: a post number alone never makes the id of a collided post sure
     assert ownresults.trusted_id({"auction_id": 1, "id_match": "same", "seq": 7,
-                                  "collided": 1}) == 1
+                                  "collided": 1}) is None
 
 
 def test_a_file_read_again_changes_nothing(tmp_path):
@@ -187,7 +189,8 @@ def test_a_post_that_gets_its_id_later_is_filled_in(tmp_path):
                 post(T0, auction=2, match="single", seq=2))
     news, posts, clashes = imported(tmp_path, first, later, later, first)
     assert news == [2, 0, 0, 0] and not clashes
-    assert posts == [("", 8, 50, 1, "single", 1, 1, "s1.0"), ("", 8, 50, 2, "single", 2, 1, "s2.0")]
+    assert posts == [("", 8, 50, 1, "single", 1, None, "s1.0"),
+                     ("", 8, 50, 2, "single", 2, None, "s2.0")]
 
 
 def test_an_uncertain_late_id_is_kept_as_evidence(tmp_path):
@@ -199,7 +202,7 @@ def test_an_uncertain_late_id_is_kept_as_evidence(tmp_path):
     assert news == [3, 0]
     assert [p[3] for p in posts] == [1, None, None]
     clashes = _collisions(tmp_path)
-    assert [c[0] for c in clashes] == ["|8|50|7|#0"]
+    assert [c[0] for c in clashes] == ["|8|50|7||#0"]
     assert "identity uncertain" in clashes[0][1] and clashes[0][2]["post"]["auction_id"] == 7
     assert [p[6] for p in posts] == [3, 3, 3]          # 2 other posts + 1 evidence each
     # read again: the same evidence, nothing more
@@ -288,9 +291,10 @@ def test_migration_22_makes_the_kept_collisions_posts_and_keeps_the_evidence(tmp
                      " ORDER BY posted_at, ident").fetchall()
     assert rows == [
         ("", "Linen", 8, 3, "fifo", None, T0 - 9, "pve_horde", "R", "n.0", 3),
-        ("", "Linen", 24, 1, "single", 1, T0 - 9, "pve_horde", "R", "s1.0", 3),
+        # s1 and s2 cannot be confused (two numbers): each counts n.0 and the evidence
+        ("", "Linen", 24, 1, "single", 1, T0 - 9, "pve_horde", "R", "s1.0", 2),
         ("of the Bear", "Linen of the Bear", 24, 2, "single", 2, T0 - 9, "pve_horde", "R",
-         "s2.0", 3),
+         "s2.0", 2),
         ("", "Linen", 24, 9, "legacy", None, T0 - 9, "pve_horde", "R", "n.0", None)]
     # every stored row is unchanged but for collided and its ident
     after = {r[:24] for r in c.execute("SELECT * FROM my_posts")}
@@ -310,3 +314,88 @@ def test_migration_22_makes_the_kept_collisions_posts_and_keeps_the_evidence(tmp
     # and the migration does not run twice: version 22 is stored
     assert migrations.apply(c) == []
     db.close()
+
+
+# -- PR 5 review P0-13: the result never depends on the order of the file ------------------
+def _rows_of(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    posts = db.conn.execute("SELECT ident, auction_id, id_match, seq, collided FROM my_posts"
+                            " ORDER BY ident").fetchall()
+    clashes = db.conn.execute("SELECT fingerprint, reconciled FROM my_post_collisions"
+                              " ORDER BY fingerprint").fetchall()
+    db.close()
+    return posts, clashes
+
+
+def test_reconciliation_does_not_depend_on_the_order_of_the_file(tmp_path):
+    """Stored A (seq 17, id 1001) and B (seq 17, id 1002); a file with A, B
+    and C (seq 17, no id yet). A and B match exactly first; C is a third
+    entry of the same file, so a third post, in every order."""
+    from itertools import permutations
+    a = post(T0, auction=1001, match="single", seq=17)
+    b = post(T0, auction=1002, match="single", seq=17)
+    c = post(T0, seq=17)
+    results = set()
+    for n, order in enumerate(permutations((a, b, c))):
+        here = tmp_path / str(n)
+        here.mkdir()
+        imported(here, log(a), log(b))            # stored: A and B (two installations)
+        news, _posts, _ = imported(here, log(*order), log(*reversed(order)), log(*order))
+        assert news == [1, 0, 0], order
+        results.add(repr(_rows_of(here)))
+    assert len(results) == 1
+    posts, clashes = _rows_of(tmp_path / "0")
+    # the same number three times: none of the three ids can be trusted
+    assert [(p[0], p[1], p[4]) for p in posts] == [("s17.0", 1001, 2), ("s17.1", 1002, 2),
+                                                   ("s17.2", None, 2)]
+    assert not clashes
+
+
+def test_overlapping_backups_keep_every_reading_in_every_order(tmp_path):
+    """Files from overlapping backups: one with A and B, one with C (read
+    before its id). Which reading becomes the stored post depends on which
+    file came first (the first import has nothing to compare with), but in
+    every order: every reading is kept (as a post or as evidence), nothing
+    is merged on a guess, no id is trusted, and reading the files again
+    changes nothing. A residual limit, documented in docs/audit/14."""
+    from itertools import permutations
+    a = post(T0, auction=1001, match="single", seq=17)
+    b = post(T0, auction=1002, match="single", seq=17)
+    c = post(T0, seq=17)
+    seen = set()
+    for n, files in enumerate(permutations((log(a, b), log(b, a), log(c)))):
+        here = tmp_path / str(n)
+        here.mkdir()
+        imported(here, *files)
+        once = _rows_of(here)
+        imported(here, *files)
+        assert _rows_of(here) == once                      # read again: no change
+        db = HistoryDB(here / "history.db")
+        readings = sorted(
+            [(r[0], r[1]) for r in db.conn.execute("SELECT auction_id, seq FROM my_posts")]
+            + [(json.loads(d)["post"]["auction_id"], json.loads(d)["post"]["seq"])
+               for (d,) in db.conn.execute("SELECT detail FROM my_post_collisions")],
+            key=repr)
+        trusted = db.conn.execute(f"SELECT COUNT(*) FROM (SELECT {ownresults.TRUSTED_ID}"
+                                  " FROM my_posts) WHERE auction_id IS NOT NULL").fetchone()[0]
+        db.close()
+        assert trusted == 0
+        seen.add(repr(readings))
+    assert seen == {repr(sorted([(1001, 17), (1002, 17), (None, 17)], key=repr))}
+
+
+def test_a_later_import_downgrades_a_legacy_id(tmp_path):
+    # alone, the old id is 'legacy'; a later file shows another post 30 s after it
+    _n, posts, _ = imported(tmp_path, log(post(T0, 1100, auction=5)))
+    assert posts[0][4] == "legacy"
+    _n, posts, _ = imported(tmp_path, log(post(T0 + 30, 1300, auction=6)))
+    assert [p[4] for p in posts] == ["lifo", "lifo"]
+
+
+def test_two_realms_one_character_name(tmp_path):
+    def on(realm, auction):
+        return post(T0, auction=auction).replace('["market"]', f'["realm"] = "{realm}", ["market"]')
+    news, posts, clashes = imported(tmp_path, log(on("Ashbringer", 1), on("Bloodfang", 2)),
+                                    log(on("Bloodfang", 2)))
+    assert news == [2, 0] and not clashes
+    assert [p[6] for p in posts] == [None, None]     # different realms: not confused

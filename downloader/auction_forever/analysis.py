@@ -196,7 +196,8 @@ def undercut_minutes(conn, region: str, houses, since: int, keys=None) -> dict:
 def latest_addon_scan(conn, region: str, houses) -> str | None:
     houses = tuple(houses)
     row = conn.execute("SELECT scan_id FROM addon_scans WHERE region=? AND api_house_id"
-                       f" {_in(houses)} AND rows_stored > 0 ORDER BY started_at DESC LIMIT 1",
+                       f" {_in(houses)} AND rows_stored > 0 AND import_state = 'complete'"
+                       " ORDER BY started_at DESC LIMIT 1",
                        (region, *houses)).fetchone()
     return row[0] if row else None
 

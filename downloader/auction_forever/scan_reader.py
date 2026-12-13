@@ -339,6 +339,12 @@ class Scan:
     # and whether the addon dropped the rows to keep its last full scans
     bad_rows: int = 0
     rows_dropped: bool = False
+    # review P0-14: the place of each auction in the file's row list (a bad row
+    # leaves a gap, so a later copy can fill it), how many rows the file held,
+    # and whether the file was cut inside this scan (then the count is unknown)
+    row_nos: Optional[list[int]] = field(default=None, repr=False)
+    rows_in_file: Optional[int] = None
+    rows_cut: bool = False
 
     @property
     def is_complete(self) -> bool:
@@ -387,14 +393,18 @@ def _scan_from_table(data: dict[str, Any], with_rows: bool = True) -> Scan:
     stored already, reading its rows again would be wasted time."""
     rows = _rows_of(data) if with_rows else None
     auctions = None
+    row_nos = None
     bad = 0
     if isinstance(rows, list):
-        auctions = []
-        for r in rows:
+        auctions, row_nos = [], []
+        for no, r in enumerate(rows):
             try:
                 auctions.append(parse_row(r))
+                row_nos.append(no)
             except (ValueError, TypeError, AttributeError):
                 bad += 1    # one bad row no longer rejects the whole file (A5-16)
+    cut = is_partial(data) or is_partial(data.get("auctionChunks")) \
+        or is_partial(data.get("auctions"))
     return Scan(
         id=str(data.get("id", "")),
         status=data.get("status", ""),
@@ -413,6 +423,9 @@ def _scan_from_table(data: dict[str, Any], with_rows: bool = True) -> Scan:
         auctions=auctions,
         bad_rows=bad,
         rows_dropped=bool(data.get("rowsDropped")),
+        row_nos=row_nos,
+        rows_in_file=None if rows is None or cut else len(rows),
+        rows_cut=bool(cut),
     )
 
 

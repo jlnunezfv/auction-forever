@@ -131,6 +131,8 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
         # 3. The statistics, computed aside.
         progress("computing the selling statistics (aside)")
         data_dir = db_file.parent
+        from . import kpisnapshot   # PR 5 (review P1-16): settings read as the run starts
+        snapshot_run = kpisnapshot.begin_run()
         with sandbox.open_sandbox(db_file, data_dir / "work") as box:
             result.rows = kpis.compute_kpis(
                 box, region, prepare=False, cancelled=cancelled,
@@ -147,9 +149,8 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
                                                                           str(own)))
                 conn.execute("INSERT OR REPLACE INTO meta VALUES ('kpis_v2_computed_at', ?)",
                              (str(int(datetime.now().timestamp())),))
-                from . import kpisnapshot   # PR 5: the day's point-in-time picture
-                try:
-                    kpisnapshot.write(conn)
+                try:   # PR 5: the day's point-in-time picture of this run's markets
+                    kpisnapshot.write(conn, run=snapshot_run)
                 except sqlite3.OperationalError as exc:   # never blocks the statistics
                     log.warning("Daily snapshot not taken: %s", exc)
 

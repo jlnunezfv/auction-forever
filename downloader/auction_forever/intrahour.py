@@ -121,8 +121,11 @@ def ready_scans(pending: list, now: int) -> tuple[list, int]:
     WAIT_FINAL_H hours: then it never had an API picture near it and is
     left out."""
     ready = []
-    for i, (scan_id, region, house, started, finished, final) in enumerate(pending):
-        if final and house is not None:
+    for i, (scan_id, region, house, started, finished, final, *whole) in enumerate(pending):
+        # review P0-14: a scan imported only in part waits like one without its
+        # API picture (a later copy of the file may fill it), then is left out:
+        # its missing rows would read as auctions gone
+        if final and house is not None and (not whole or whole[0]):
             ready.append((scan_id, region, house, started, finished))
         elif now - started < WAIT_FINAL_H * 3600:
             return ready, len(pending) - i
@@ -257,7 +260,8 @@ def refine(conn, now: int | None = None, days: dict | None = None) -> int:
         done_to = int(_meta(conn, DONE_KEY) or 0)
         pending = conn.execute(
             "SELECT scan_id, region, api_house_id, started_at, COALESCE(finished_at,"
-            " started_at), api_final FROM addon_scans WHERE status = 'complete'"
+            " started_at), api_final, import_state = 'complete' FROM addon_scans"
+            " WHERE status = 'complete'"
             " AND started_at > ? ORDER BY started_at", (done_to,)).fetchall()
     except sqlite3.OperationalError:
         return 0
@@ -309,6 +313,7 @@ def refine(conn, now: int | None = None, days: dict | None = None) -> int:
     try:
         totals["scans_total"] = conn.execute(
             "SELECT COUNT(*) FROM addon_scans WHERE status = 'complete' AND api_final = 1"
+            " AND import_state = 'complete'"
             " AND api_house_id IS NOT NULL AND started_at <= ?",
             (int(_meta(conn, DONE_KEY) or 0),)).fetchone()[0]
     except sqlite3.OperationalError:
@@ -335,6 +340,7 @@ def _measure_past(conn, done_to: int, times_of: dict) -> None:
         past = conn.execute(
             "SELECT scan_id, region, api_house_id, started_at FROM addon_scans"
             " WHERE status = 'complete' AND api_final = 1 AND api_house_id IS NOT NULL"
+            " AND import_state = 'complete'"
             " AND started_at <= ? ORDER BY started_at DESC LIMIT ?",
             (done_to, max(1, int(LAG_SCANS)))).fetchall()
     except sqlite3.OperationalError:

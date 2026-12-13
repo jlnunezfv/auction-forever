@@ -212,3 +212,21 @@ def test_migration_20_finds_the_item_of_old_suffix_sales(tmp_path):
     assert conn.execute("SELECT item_id, suffix FROM my_auction_results").fetchone() == (
         9288, "of the Gorilla")
     db.close()
+
+
+def test_migration_22_tells_the_import_of_old_scans(tmp_path):
+    """Review P0-14: scans imported before PR 5 were whole or not at all."""
+    db, conn = _db(tmp_path)
+    conn.executemany("INSERT INTO addon_scans (scan_id, region, started_at, status, rows_stored)"
+                     " VALUES (?, 'eu', ?, ?, ?)",
+                     [("full", AT, "complete", 7), ("summary", AT + 1, "complete", 0),
+                      ("failed", AT + 2, "failed", 0)])
+    conn.execute("UPDATE meta SET value='21' WHERE key='schema_version'")
+    conn.commit()
+    assert migrations.apply(conn) == [22]
+    rows = conn.execute("SELECT scan_id, import_state, rows_expected, rows_rejected, status"
+                        " FROM addon_scans ORDER BY started_at").fetchall()
+    assert rows == [("full", "complete", 7, 0, "complete"), ("summary", "summary", None, 0,
+                                                             "complete"),
+                    ("failed", "summary", None, 0, "failed")]
+    db.close()

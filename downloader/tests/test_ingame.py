@@ -435,3 +435,157 @@ def test_a_full_post_log_that_starts_after_the_last_import_is_told(tmp_path):
     # full but overlapping what is stored: nothing lost
     assert ownresults.log_gaps(db.conn, log(1005, ownresults.LOG_CAP), "eu") == []
     db.close()
+
+
+# -- review P0-14: a partly imported scan stays repairable ---------------------------------
+SCAN_ID = f"{SCAN_AT}-Alliance"
+BAD_ROW = LUA.replace('"4306;item:4306::::::;20;300;20;400;0;3;1;5;Bob;0"', '"4306;item:4306;broken"')
+
+
+def _scan_state(db_path):
+    from auction_forever import dbfiles
+    conn = dbfiles.connect(db_path)
+    try:
+        head = conn.execute("SELECT import_state, rows_stored, rows_expected, rows_rejected,"
+                            " status, matched + ambiguous + unmatched FROM addon_scans"
+                            " WHERE scan_id = ?", (SCAN_ID,)).fetchone()
+        rows = conn.execute("SELECT row_no, item_id, quantity, seller, match FROM"
+                            " addon_auctions WHERE scan_id = ? ORDER BY row_no",
+                            (SCAN_ID,)).fetchall()
+        n_scans = conn.execute("SELECT COUNT(*) FROM addon_scans").fetchone()[0]
+    finally:
+        conn.close()
+    return head, rows, n_scans
+
+
+def _check(addons, tmp_path, db_path, source, text, at):
+    source.write_bytes(text.encode("utf-8"))
+    return ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=at)
+
+
+def test_a_partial_scan_is_repaired_by_a_later_complete_copy(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    # 1. the incomplete copy: one bad row
+    res = _check(addons, tmp_path, db_path, source, BAD_ROW, SCAN_AT + 600)
+    assert res.new_scans == 1
+    assert any("imported only in part" in w for w in res.warnings)
+    head, rows, _ = _scan_state(db_path)
+    assert head[:5] == ("partial", 4, 5, 1, "complete")   # game status apart from import
+    assert [r[0] for r in rows] == [0, 1, 3, 4]               # the bad row leaves its gap
+    assert head[5] == 4                                       # every stored row was matched
+    # a partial scan is no full picture: left out of the whole-scan users
+    from auction_forever import analysis, dbfiles
+    conn = dbfiles.connect(db_path)
+    assert analysis.latest_addon_scan(conn, "eu", [HOUSE.id]) is None
+    conn.close()
+    # 2. the complete copy fills the missing row, nothing stored is replaced
+    res = _check(addons, tmp_path, db_path, source, LUA, SCAN_AT + 900)
+    assert res.new_scans == 1 and not any("in part" in w for w in res.warnings)
+    head2, rows2, n = _scan_state(db_path)
+    assert head2[:4] == ("complete", 5, 5, 0) and n == 2
+    assert [r[0] for r in rows2] == [0, 1, 2, 3, 4]
+    assert [r for r in rows2 if r[0] != 2] == rows            # old rows unchanged
+    assert rows2[2][1:4] == (4306, 20, "Bob")
+    assert head2[5] == 5                                      # matched again, all rows
+    conn = dbfiles.connect(db_path)
+    assert analysis.latest_addon_scan(conn, "eu", [HOUSE.id]) == SCAN_ID
+    conn.close()
+    # 3. both again, in both orders: nothing changes (idempotent), never downgraded
+    for at, text in ((SCAN_AT + 1200, BAD_ROW), (SCAN_AT + 1500, LUA + "\n"),
+                     (SCAN_AT + 1800, BAD_ROW + "\n")):
+        res = _check(addons, tmp_path, db_path, source, text, at)
+        assert res.new_scans == 0
+        assert _scan_state(db_path)[:2] == (head2, rows2)
+
+
+def test_the_same_partial_copy_twice_adds_nothing(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    _check(addons, tmp_path, db_path, source, BAD_ROW, SCAN_AT + 600)
+    first = _scan_state(db_path)
+    res = _check(addons, tmp_path, db_path, source, BAD_ROW + "\n", SCAN_AT + 900)
+    assert res.new_scans == 0 and _scan_state(db_path) == first
+
+
+def test_a_scan_cut_inside_its_rows_is_partial_then_repaired(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    # the game stopped after the third row of the scan (the rows written after the
+    # scan's id: without its id a cut scan cannot be told apart and is lost)
+    start, end = LUA.index('\t\t\t["auctions"] = {'), LUA.index('\t\t\t["character"]')
+    whole = LUA[:start] + LUA[end:LUA.index('\n\t\t},')] + LUA[start:end] + \
+        LUA[LUA.index('\n\t\t},'):]
+    cut = whole[:whole.index('"6268;item:6268')]
+    res = _check(addons, tmp_path, db_path, source, cut, SCAN_AT + 600)
+    assert res.new_scans == 1 and any("the file was cut" in w for w in res.warnings)
+    head, rows, _ = _scan_state(db_path)
+    assert head[0] == "partial" and head[2] is None and len(rows) == 3   # count unknown
+    folder = tmp_path / "data" / "addon-files"
+    assert not list(folder.glob("ACC1-AuctionForeverScanner-2*.lua"))
+    res = _check(addons, tmp_path, db_path, source, LUA, SCAN_AT + 900)
+    head, rows, _ = _scan_state(db_path)
+    assert head[:3] == ("complete", 5, 5) and len(rows) == 5
+    assert head[4] == "complete"
+    assert len(list(folder.glob("ACC1-AuctionForeverScanner-2*.lua"))) == 1
+
+
+def test_a_damaged_source_is_never_deleted(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    source.write_bytes(BAD_ROW.encode("utf-8"))
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 600,
+                       delete_source=True)
+    assert res.new_scans == 1 and source.exists() and res.deleted == []
+    source.write_bytes(LUA.encode("utf-8"))
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 900,
+                       delete_source=True)
+    assert res.deleted == [source] and not source.exists()
+
+
+def test_an_import_stopped_before_the_mails_is_read_again(tmp_path, monkeypatch):
+    import pytest
+
+    from auction_forever import dbfiles
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    text = LUA.replace('\t["formatVersion"] = 1,', '\t["formatVersion"] = 1,' + MAILS)
+    source.write_bytes(text.encode("utf-8"))
+    real = ingame.import_mails
+
+    def stop(*_a, **_k):
+        raise KeyboardInterrupt("the app was closed")
+
+    monkeypatch.setattr(ingame, "import_mails", stop)
+    with pytest.raises(KeyboardInterrupt):
+        ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 600)
+    conn = dbfiles.connect(db_path)
+    assert conn.execute("SELECT COUNT(*) FROM addon_scans").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM my_auction_results").fetchone()[0] == 0
+    # the file does not count as read: no hash, no time
+    assert conn.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'addon_file_%'"
+                        ).fetchone()[0] == 0
+    conn.close()
+    monkeypatch.setattr(ingame, "import_mails", real)
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 700)
+    assert res.new_mails == 2 and res.new_scans == 0 and not res.same
+    head, rows, n = _scan_state(db_path)
+    assert head[0] == "complete" and len(rows) == 5 and n == 2
+    # and now it does: the same file is not read again
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 800)
+    assert res.same == [source] and res.new_mails == 0
+
+
+def test_a_partial_scan_waits_in_the_intrahour_pass():
+    from auction_forever import intrahour
+    H = 3600
+    now = 100 * H
+    pending = [("a", "eu", 114, now - 3 * H, 0, 1, True),
+               ("p", "eu", 114, now - 2 * H, 0, 1, False),   # partial: waits, holds b
+               ("b", "eu", 114, now - H, 0, 1, True)]
+    ready, waiting = intrahour.ready_scans(pending, now)
+    assert [r[0] for r in ready] == ["a"] and waiting == 2
+    # never filled within WAIT_FINAL_H: left out, the others go on
+    late = now + int(intrahour.WAIT_FINAL_H * H)
+    ready, waiting = intrahour.ready_scans(pending, late)
+    assert [r[0] for r in ready] == ["a", "b"] and waiting == 0

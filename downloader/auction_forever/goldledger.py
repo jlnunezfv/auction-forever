@@ -320,34 +320,60 @@ def sessions(rows: list[dict], start: int, end: int) -> float:
     return total / 3600
 
 
-def window_minutes(rows: list[dict], start: int, end: int, window: str = "ah") -> float:
-    """PR 5 (A4-36): minutes the auction house (window "ah") or the mailbox
-    ("mail") was open inside [start, end], from the open / close rows of
-    Price Broker 2.7.0 (rows sorted by time). A window with no close row (a
-    /reload or a disconnect) ends at the next login, logout or resume row,
-    and never later than SESSION_IDLE_MIN after it opened. 0 without such
-    rows (older files: unknown, not zero activity)."""
+def window_time(rows: list[dict], start: int, end: int, window: str = "ah") -> dict:
+    """PR 5 (A4-36, review P1-15): how long the auction house (window "ah")
+    or the mailbox ("mail") was open inside [start, end], from the open /
+    close rows of Price Broker 2.7.0 (rows sorted by time). This is time the
+    window was OPEN, not active economic time (a player can leave it open
+    and do nothing).
+
+    - observed: the window closed at a known time: its close row, or the
+      logout row (logging out or /reload tears the window down). Never capped,
+      however long (a 2 h session at the auction house counts 2 h).
+    - estimated: the close is unknown: the next row is a login, a resume or
+      another open of the same window (a disconnect or a lost row), or no
+      later row at all. The window ends at that next row, but never later
+      than SESSION_IDLE_MIN after it opened, because the real close may be
+      much earlier.
+    - unknown_closes: how many windows had no known close (each one is in
+      "estimated").
+    Every interval is clipped to [start, end]. All zero without such rows
+    (files older than 2.7.0: unknown, not zero activity)."""
     opened_src, closed_src = WINDOW_SOURCES[window]
-    total = 0.0
+    out = {"observed": 0.0, "estimated": 0.0, "unknown_closes": 0}
     opened: int | None = None
 
-    def close(stop):
-        nonlocal total
-        if opened is not None:
-            a, b = max(opened, start), min(stop, end, opened + SESSION_IDLE_MIN * 60)
-            if b > a:
-                total += b - a
+    def close(stop: int, known: bool) -> None:
+        if opened is None:
+            return
+        if not known:
+            stop = min(stop, opened + int(SESSION_IDLE_MIN * 60))
+        a, b = max(opened, start), min(stop, end)
+        if b > a:
+            out["observed" if known else "estimated"] += (b - a) / 60
+        if not known and (b > a or start <= opened <= end):
+            out["unknown_closes"] += 1
 
     for r in rows:
-        if r["source"] == opened_src:
-            close(r["at"])
+        src = r["source"]
+        if src == opened_src:
+            close(r["at"], False)
             opened = r["at"]
-        elif r["source"] == closed_src or (opened is not None
-                                           and r["source"] in ("logout", "login", "resume")):
-            close(r["at"])
+        elif opened is not None and src in (closed_src, "logout"):
+            close(r["at"], True)
             opened = None
-    close(opened + SESSION_IDLE_MIN * 60 if opened is not None else 0)
-    return total / 60
+        elif opened is not None and src in ("login", "resume"):
+            close(r["at"], False)
+            opened = None
+    if opened is not None:
+        close(opened + int(SESSION_IDLE_MIN * 60), False)
+    return out
+
+
+def window_minutes(rows: list[dict], start: int, end: int, window: str = "ah") -> float:
+    """Observed plus estimated minutes of window_time (see there)."""
+    t = window_time(rows, start, end, window)
+    return t["observed"] + t["estimated"]
 
 
 def repair(rows: list[dict]) -> list[dict]:
@@ -446,6 +472,8 @@ def load(conn, region: str, filters: Filters, item_names=None, ledger_limit: int
     char_stats = {p["character"]: p for p in chosen}
     for p in chosen:
         p.update(income=0, expense=0, net=0, play_h=0.0, ah_min=0.0, mail_min=0.0,
+                 ah_min_observed=0.0, ah_min_estimated=0.0, ah_unknown_closes=0,
+                 mail_min_observed=0.0, mail_min_estimated=0.0, mail_unknown_closes=0,
                  per_hour=None, start_balance=None,
                  end_balance=None, transfers=0)
     totals = {"income": 0, "expense": 0, "transfers": 0, "untracked": 0}
@@ -457,8 +485,12 @@ def load(conn, region: str, filters: Filters, item_names=None, ledger_limit: int
                                (inside[0]["balance"] - inside[0]["amount"] if inside else None))
         cs["end_balance"] = rows[-1]["balance"] if rows else None
         cs["play_h"] = sessions(rows, start, end)
-        cs["ah_min"] = window_minutes(rows, start, end, "ah")
-        cs["mail_min"] = window_minutes(rows, start, end, "mail")
+        for w in ("ah", "mail"):
+            wt = window_time(rows, start, end, w)
+            cs[w + "_min"] = wt["observed"] + wt["estimated"]
+            cs[w + "_min_observed"] = wt["observed"]
+            cs[w + "_min_estimated"] = wt["estimated"]
+            cs[w + "_unknown_closes"] = wt["unknown_closes"]
         for r in inside:
             kind = r["kind"]
             if kind in SESSION_SOURCES:
@@ -585,8 +617,11 @@ def load(conn, region: str, filters: Filters, item_names=None, ledger_limit: int
         "income": totals["income"], "expense": totals["expense"], "net": net,
         "transfers": totals["transfers"], "untracked": totals["untracked"],
         "play_h": play, "per_hour": net / play if play >= MIN_PLAY_HOURS else None,
-        # PR 5: minutes the auction house / mailbox was open (Price Broker 2.7.0+)
-        "ah_min": sum(p["ah_min"] for p in chosen), "mail_min": sum(p["mail_min"] for p in chosen),
+        # PR 5: minutes the auction house / mailbox was OPEN (Price Broker 2.7.0+),
+        # split into observed (known close) and estimated (close unknown, capped)
+        **{f"{w}{k}": sum(p[f"{w}{k}"] for p in chosen)
+           for w in ("ah", "mail")
+           for k in ("_min", "_min_observed", "_min_estimated", "_unknown_closes")},
         "characters": len(chosen), "rows": len(ledger),
         "best": max(rep.sources, key=lambda s: s["income"] if counts(s["source"]) else -1,
                     default=None),
@@ -599,7 +634,9 @@ def load(conn, region: str, filters: Filters, item_names=None, ledger_limit: int
 def summarize_empty() -> dict:
     return {"balance_start": 0, "balance_end": 0, "change": 0, "income": 0, "expense": 0,
             "net": 0, "transfers": 0, "untracked": 0, "play_h": 0.0, "per_hour": None,
-            "ah_min": 0.0, "mail_min": 0.0, "characters": 0, "rows": 0, "best": None, "worst": None}
+            "ah_min": 0.0, "mail_min": 0.0, "ah_min_observed": 0.0,
+            "ah_min_estimated": 0.0, "ah_unknown_closes": 0, "mail_min_observed": 0.0,
+            "mail_min_estimated": 0.0, "mail_unknown_closes": 0, "characters": 0, "rows": 0, "best": None, "worst": None}
 
 
 def balance_series(by_char: dict[str, list[dict]], selected: list[str], edges: list[int],

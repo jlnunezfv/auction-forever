@@ -171,8 +171,66 @@ def test_auction_house_and_mailbox_minutes():
     assert goldledger.window_minutes(rows, 0, 10 ** 6, "ah") == 10 + 5 + goldledger.SESSION_IDLE_MIN
     assert goldledger.window_minutes(rows, 0, 10 ** 6, "mail") == 1
     assert goldledger.window_minutes(rows, 0, 300, "ah") == 4
+    t = goldledger.window_time(rows, 0, 10 ** 6, "ah")
+    assert t == {"observed": 15.0, "estimated": goldledger.SESSION_IDLE_MIN, "unknown_closes": 1}
     for source in ("resume", "ah_open", "mail_close"):
         assert not goldledger.counts(source)
+
+
+def _window(minutes, close="ah_close"):
+    rows = [{"at": 0, "source": "login"}, {"at": 60, "source": "ah_open"}]
+    if close:
+        rows.append({"at": 60 + minutes * 60, "source": close})
+    return rows
+
+
+def test_known_closes_are_never_capped():
+    """Review P1-15: an observed interval counts in full (10, 30, 60, 120 min)."""
+    for minutes in (10, 30, 60, 120):
+        t = goldledger.window_time(_window(minutes), 0, 10 ** 6)
+        assert t == {"observed": float(minutes), "estimated": 0.0, "unknown_closes": 0}
+        # a logout (or the logout row of a /reload) is a known close too
+        t = goldledger.window_time(_window(minutes, "logout"), 0, 10 ** 6)
+        assert t == {"observed": float(minutes), "estimated": 0.0, "unknown_closes": 0}
+
+
+def test_unknown_closes_are_estimated_and_capped():
+    cap = goldledger.SESSION_IDLE_MIN
+    for minutes in (10, 30, 60, 120):
+        # the next row is a login / resume (a disconnect): the close is unknown
+        for nxt in ("login", "resume", "ah_open"):
+            rows = _window(minutes, nxt)
+            t = goldledger.window_time(rows, 0, 10 ** 6)
+            assert t["observed"] == 0.0
+            assert t["estimated"] == min(minutes, cap) + (cap if nxt == "ah_open" else 0)
+            assert t["unknown_closes"] == (2 if nxt == "ah_open" else 1)
+    # no later row at all: estimated at the cap, never more
+    t = goldledger.window_time(_window(0, None), 0, 10 ** 6)
+    assert t == {"observed": 0.0, "estimated": cap, "unknown_closes": 1}
+
+
+def test_window_time_respects_period_boundaries():
+    rows = _window(120)                                    # open 60 .. 7260
+    t = goldledger.window_time(rows, 0, 60 + 30 * 60)     # period ends half-way
+    assert t == {"observed": 30.0, "estimated": 0.0, "unknown_closes": 0}
+    t = goldledger.window_time(rows, 60 + 90 * 60, 10 ** 6)  # period starts later
+    assert t == {"observed": 30.0, "estimated": 0.0, "unknown_closes": 0}
+    t = goldledger.window_time(rows, 10 ** 5, 10 ** 6)    # outside: nothing
+    assert t == {"observed": 0.0, "estimated": 0.0, "unknown_closes": 0}
+    # an unknown close is counted in the period that holds the open
+    t = goldledger.window_time(_window(0, None), 0, 30)
+    assert t == {"observed": 0.0, "estimated": 0.0, "unknown_closes": 0}
+    t = goldledger.window_time(_window(0, None), 0, 120)
+    assert t["unknown_closes"] == 1 and t["estimated"] == 1.0
+
+
+def test_reload_with_the_window_open():
+    """/reload at the AH: logout row (known close), resume, the window reopens."""
+    rows = [{"at": 0, "source": "login"}, {"at": 0, "source": "ah_open"},
+            {"at": 600, "source": "logout"}, {"at": 610, "source": "resume"},
+            {"at": 620, "source": "ah_open"}, {"at": 1220, "source": "ah_close"}]
+    t = goldledger.window_time(rows, 0, 10 ** 6)
+    assert t == {"observed": 20.0, "estimated": 0.0, "unknown_closes": 0}
 
 
 def test_check_imports_the_gold_ledger(tmp_path):
