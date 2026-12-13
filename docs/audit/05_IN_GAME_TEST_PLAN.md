@@ -22,6 +22,8 @@ Eight cases, one short session (≈ 40 minutes), cheap items only. Total gold at
 | 6 | S-12 | The confirmed post is the item you selected | deposit of a cheap item | two cheap items |
 | 7 | S-14 | A Blizzard-tab confirmation never posts the Price Broker item | deposits of two cheap items | two cheap items |
 
+**When to run them (update with PR 2, Price Broker 2.4.1):** part A now on 2.4.0 — I-03, I-04, S-12, S-14; part B after PR 2 is reviewed and 2.4.1 installed — B-01, B-07, B-03, B-05, each preceded by `/pbf mark <test>` and followed by `/pbf trace`. With 2.4.1, B-03 passes when Buy refuses with "Only N listed at or under your limit". A Spanish copy of these instructions is kept with the project files (`phase0/P0_pruebas_en_juego.md`).
+
 Go/no-go rule: a **Fail** in B-03, B-05 or B-07 means "do not use Broker Buy for commodities / buy-list entries" until the fix of roadmap PR 2 is installed and the case passes; a Fail in S-12 or S-14 means "post only through one tab at a time" until fixed; a Fail in I-03 blocks any Data.lua format change. On today's version 2.4.0, **B-07 is expected to fail** (the defect A5-01 is confirmed in code); running it once with 2 cheap units shows it safely.
 
 ### 2.1 Simple instructions
