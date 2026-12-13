@@ -1147,15 +1147,21 @@ function UI.SellBlocks(e, settings, market, timingHours, now, craft, live)
         local items = {}
         for _, c in ipairs(chances) do
             local chance = c[2] or 0
-            items[#items + 1] = { label = string.format("Sells within %d h", c[1]),
+            items[#items + 1] = { label = string.format(ns.Data.IsVariantChance(e.cs) and "Sold within %d h"
+                    or "Sells within %d h", c[1]),
                 value = string.format("%d %%", math.floor(chance * 100 + 0.5)), fraction = chance,
                 color = chance >= 0.8 and "green" or (chance >= 0.5 and "orange" or "red") }
         end
-        -- PR 4: the price, quantity and source the chances were estimated for
-        local basis = e.gpr and 1 or (e.stack and e.stack > 0 and e.stack) or 1
-        blocks[#blocks + 1] = { kind = "chances", items = items,
-            label = string.format("Chance to sell %d at %s (%s)", basis, m(e.rec),
-                ns.Data.CHANCE_SOURCE[e.cs] or "source not stated by the app") }
+        -- PR 4: what the chances are: at a price (the price, quantity and source
+        -- they were estimated for) or, for gear, the item + suffix's history
+        local label
+        if ns.Data.IsVariantChance(e.cs) then
+            label = "Sold in its history, this item + suffix (" .. ns.Data.ChanceSource(e.cs) .. ")"
+        else
+            label = string.format("Chance to sell %d at %s (%s)", ns.Data.ChanceQuantity(e), m(e.rec),
+                ns.Data.ChanceSource(e.cs))
+        end
+        blocks[#blocks + 1] = { kind = "chances", items = items, label = label }
     end
     if e.up == 1 then
         blocks[#blocks + 1] = { kind = "note", color = "orange",
@@ -1323,6 +1329,9 @@ function UI.Decision(entry, price, quantity, settings, market, tone, timingHours
     local chance, source = ns.Data.ChanceFor(entry, price, quantity, hours, listingHours)
     if chance then
         parts[#parts + 1] = string.format("%d %% in %d h (%s)", math.floor(chance * 100 + 0.5), hours, source)
+    elseif entry and ns.Data.IsVariantChance(entry.cs) and ns.Data.VariantText(entry, hours) then
+        -- gear (review P1-10): its history, said to be no chance at this price
+        parts[#parts + 1] = ns.Data.NOT_ESTIMATED .. " for this price; " .. ns.Data.VariantText(entry, hours)
     else
         parts[#parts + 1] = ns.Data.NOT_ESTIMATED
     end

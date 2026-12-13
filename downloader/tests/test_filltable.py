@@ -57,7 +57,7 @@ def test_fields_replace_the_shown_chances_and_cache(tmp_path):
     assert g["rec_price"] == 9000 and g["rec_prob_8h"] == 0.4 and g["model_prob_8h"] == 0.9
     # PR 4: where the shown chances come from
     assert m["rec_prob_src"] in ("market", "market+own")
-    assert g["rec_prob_src"] == "market"   # no gear_chance_src: market data only
+    assert g["rec_prob_src"] == "variant"   # gear: historical sell rate of the variant
     rows = filltable.table_rows(conn, "eu", "pve_horde")
     assert rows and rows[0]["x"] == "0-0.02"
     # kept: a second run reads the table instead of building it again
@@ -122,8 +122,30 @@ def test_rules_ab_is_a_descriptive_pilot_with_intervals():
     assert rulesab.summary(by["new:materials"])["net_lo"] is None   # one post: no interval
     v = checks_guide.abr({"abr": list(by.values())})
     assert "Descriptive pilot" in v.text and "none is declared" in v.text
-    assert "2 posts" in v.text and "95 %" in v.text
+    assert "2 posts of 1 item variant" in v.text and "approx. 95 %" in v.text
+    assert "not adjusted for the draw by item + suffix" in v.text
+    assert s["variants"] == 1
     for word in ("win", "better", "beats", "+"):
-        assert word not in v.text.replace("too small to name a winner (none is declared)", "")
+        assert word not in v.text.replace("too small to name a winner (none is declared)", "") \
+            .replace(checks_guide.ABR_CLUSTER_NOTE, "")
     # rows written before PR 4 (no spread kept) still read, without an interval
-    assert rulesab.summary({"cases": 3, "value": 10, "value2": 0.5, "detail": "{}"})["net_lo"] is None
+    old_row = rulesab.summary({"cases": 3, "value": 10, "value2": 0.5, "detail": "{}"})
+    assert old_row["net_lo"] is None and old_row["variants"] is None
+    assert checks_guide.abr_size(old_row) == "3 posts"
+
+
+def test_rules_ab_counts_distinct_item_variants_per_arm():
+    """PR 4 review P2-12: posts of the same item + suffix are one variant."""
+    import json
+
+    from auction_forever import rulesab
+    from auction_forever.ownresults import Case
+    began = T_END - 86400
+    old = [i for i in range(1000) if rulesab.arm(i, "", T_END, began) == "old"][:2]
+    own = [Case(old[0], "", T_END - 3600 * k, 100, 1, 24, 2.0, None) for k in range(1, 4)]
+    own.append(Case(old[1], "", T_END - 3600, 100, 1, 24, 2.0, None))
+    data = rulesab.rows(own, began, set(), {}, 0.05)
+    row = {"part": data[0][0], "cases": data[0][1], "value": data[0][2], "value2": data[0][3],
+           "detail": json.loads(data[0][4])}
+    assert row["part"] == "old:materials" and row["cases"] == 4
+    assert rulesab.summary(row)["variants"] == 2

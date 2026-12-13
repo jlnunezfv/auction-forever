@@ -76,9 +76,11 @@ def test_hours_left_and_character():
 
 def _post(conn, at, qty, price, auction_id=None, market="pve_alliance", char="Me"):
     conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, suffix, quantity,"
-                 " unit_price, duration_h, market, imported_at, auction_id) VALUES"
-                 " ('eu', ?, ?, ?, '', ?, ?, 24, ?, 0, ?)",
-                 (char, at, ORE, qty, price, market, auction_id))
+                 " unit_price, duration_h, market, imported_at, auction_id, id_match) VALUES"
+                 " ('eu', ?, ?, ?, '', ?, ?, 24, ?, 0, ?, ?)",
+                 # PR 4 review: an id with no id_match is not trusted; these ids are sure
+                 (char, at, ORE, qty, price, market, auction_id,
+                  "single" if auction_id else None))
 
 
 def test_posts_after_the_latest_scan_are_listed(tmp_path):

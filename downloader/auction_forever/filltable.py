@@ -314,7 +314,7 @@ def replace_gear(house_k: dict) -> None:
                 k[f"model_prob_{h}h"] = k.get(f"rec_prob_{h}h")
                 k[f"rec_prob_{h}h"] = k.get(f"gear_chance_{h}h")
             k["rec_price"] = k["gear_price"]
-            k["rec_prob_src"] = k.get("gear_chance_src") or "market"
+            k["rec_prob_src"] = k.get("gear_chance_src") or "variant"
             k["rec_why"] = "gear: item + suffix"
 
 

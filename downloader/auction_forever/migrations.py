@@ -212,19 +212,20 @@ def _v19(conn: sqlite3.Connection) -> None:
 
 @step(21, "record how sure the auction id of each of your posts is")
 def _v21(conn: sqlite3.Connection) -> None:
-    """PR 4 (finding A5-04): Price Broker Forever before 2.6.0 gave the id of a
-    created auction to the NEWEST post waiting for one, so two different posts
-    made within a minute could swap ids. Nothing is deleted or changed: their
-    ids are only marked 'lifo' (not sure), and the app pairs those posts with
-    their mail by time, units and price, as it does for posts with no id."""
-    if "id_match" not in _columns(conn, "my_posts"):
-        conn.execute("ALTER TABLE my_posts ADD COLUMN id_match TEXT")
-    conn.execute(
-        "UPDATE my_posts SET id_match = 'lifo' WHERE auction_id IS NOT NULL AND id_match IS NULL"
-        " AND EXISTS (SELECT 1 FROM my_posts o WHERE o.region = my_posts.region"
-        " AND o.character = my_posts.character AND ABS(o.posted_at - my_posts.posted_at) <= 60"
-        " AND NOT (o.item_id = my_posts.item_id AND o.suffix = my_posts.suffix"
-        " AND o.quantity = my_posts.quantity AND o.unit_price = my_posts.unit_price))")
+    """PR 4 (finding A5-04, review P1-11): Price Broker Forever before 2.6.0
+    gave the id of a created auction to the NEWEST post waiting for one, so
+    two different posts made within a minute could swap ids. Only columns are
+    added (id_match, seq, collided; my_post_collisions comes with the schema):
+    nothing is deleted, and no stored value changes. The old ids are marked
+    'lifo' (near another post: not sure) or 'legacy' (ownresults.classify_ids);
+    the app pairs the unsure ones with their mail by time, units and price."""
+    from .ownresults import classify_ids
+
+    columns = _columns(conn, "my_posts")
+    for name in ("id_match TEXT", "seq INTEGER", "collided INTEGER"):
+        if name.split()[0] not in columns:
+            conn.execute(f"ALTER TABLE my_posts ADD COLUMN {name}")
+    classify_ids(conn)
 
 
 @step(20, "find the item of your sales of items with a random suffix (\"of the Eagle\")"

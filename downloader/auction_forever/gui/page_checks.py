@@ -435,13 +435,16 @@ class ChecksPage(Page):
             sold = _pct(x.get("value2"))
             if s["sold_lo"] is not None:
                 sold += f" ({_pct(s['sold_lo'])} to {_pct(s['sold_hi'])})"
-            return [html.escape(arm), html.escape(kind), _n(x.get("cases")), sold,
+            return [html.escape(arm), html.escape(kind), _n(x.get("cases")),
+                    "-" if s["variants"] is None else _n(s["variants"]), sold,
                     html.escape(guide.abr_interval(s)),
                     format_money(int(d.get("deposits") or 0))]
-        # PR 4: a descriptive pilot: group sizes, results and 95 % intervals, no winner
-        return html_table(["Arm", "Type", "Posts", "Sold (95 %)", "Net per post (95 %)",
-                           "Deposits lost"],
-                          [cells(x) for x in sorted(rows, key=lambda x: x["part"])])
+        # PR 4: a descriptive pilot: group sizes, results and 95 % intervals, no winner;
+        # review P2-12: intervals approximate (not adjusted for clustering by item + suffix)
+        return (html_table(["Arm", "Type", "Posts", "Variants", "Sold (approx. 95 %)",
+                            "Net per post (approx. 95 %)", "Deposits lost"],
+                           [cells(x) for x in sorted(rows, key=lambda x: x["part"])])
+                + f"<p>{html.escape(guide.ABR_CLUSTER_NOTE)}</p>")
 
     @staticmethod
     def _data_intrahour(r: dict) -> str:

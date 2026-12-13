@@ -99,7 +99,8 @@ FIELDS = (
     ("p75", "p75"),               # P75 of the sales (cap of the wall price)
     # 2026-12-12 pricing phase 4: A/B test of the new rules (rulesab.py, section 24)
     ("abOld", "rules_arm"),       # 1 = this item is priced the old way during the test
-    # PR 4 (truthful display): where c2 / c8 / c24 come from (model / market / market+own)
+    # PR 4 (truthful display): what c2 / c8 / c24 are (model / market / market+own /
+    # variant[+own][+default-timing], kpis.V2_TYPES rec_prob_src)
     ("cs", "rec_prob_src"),
 )
 INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow", "l2", "l8", "l24",

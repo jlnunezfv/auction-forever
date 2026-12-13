@@ -98,17 +98,124 @@ def read_broker_file(data: bytes) -> tuple[dict, dict | None]:
     return (db if isinstance(db, dict) else {}), (gold if isinstance(gold, dict) else None)
 
 
-# PR 4 (A5-04): how sure an auction id of a post is (my_posts.id_match). The
-# ids of "fifo", "foreign" and "lifo" posts are guesses: never used to pair a
-# post with its mail (time, units and price pair them instead).
-UNSURE_ID = ("fifo", "foreign", "lifo")
-TRUSTED_ID = ("CASE WHEN id_match IN ('fifo', 'foreign', 'lifo') THEN NULL ELSE auction_id END"
-              " AS auction_id")
+# PR 4 (A5-04, review P1-11): how sure the auction id of a post is. Only an id
+# matched without ambiguity is used to pair a post with its mail; the others
+# are paired by time, units and price, like posts with no id:
+#   single / same   Price Broker 2.6.0+: one post waiting, or identical ones
+#   legacy          before 2.6.0, no other post of the character within 60 s
+#   fifo / foreign  2.6.0+: several different posts waiting, or a post by the
+#                   Blizzard tabs / another addon in that minute
+#   lifo            before 2.6.0, near another post (ids could be swapped)
+# and never a post whose key it shares with another post (collided > 0).
+SURE_ID = ("single", "same", "legacy")
+TRUSTED_ID = ("CASE WHEN id_match IN ('single', 'same', 'legacy') AND COALESCE(collided, 0) = 0"
+              " THEN auction_id END AS auction_id")
+NEAR_SECONDS = 60
 
 
 def trusted_id(post: dict):
-    """The auction id of a my_posts row, or None when it is only a guess."""
-    return None if post.get("id_match") in UNSURE_ID else post.get("auction_id")
+    """The auction id of a my_posts row, or None when it is not sure."""
+    if post.get("id_match") in SURE_ID and not post.get("collided"):
+        return post.get("auction_id")
+    return None
+
+
+def classify_ids(conn) -> None:
+    """Ids of posts made before Price Broker 2.6.0 (no idMatch): 'lifo' when
+    another, different post of the character is within NEAR_SECONDS, else
+    'legacy'. Only rows with an id and no id_match change; nothing else."""
+    conn.execute(
+        "UPDATE my_posts SET id_match = 'lifo' WHERE auction_id IS NOT NULL AND id_match IS NULL"
+        " AND EXISTS (SELECT 1 FROM my_posts o WHERE o.region = my_posts.region"
+        " AND o.character = my_posts.character"
+        f" AND ABS(o.posted_at - my_posts.posted_at) <= {NEAR_SECONDS}"
+        " AND NOT (o.item_id = my_posts.item_id AND o.suffix = my_posts.suffix"
+        " AND o.quantity = my_posts.quantity AND o.unit_price = my_posts.unit_price))")
+    conn.execute("UPDATE my_posts SET id_match = 'legacy' WHERE auction_id IS NOT NULL"
+                 " AND id_match IS NULL")
+
+
+_POST_COLUMNS = ("region, character, posted_at, item_id, suffix, name, quantity, unit_price,"
+                 " duration_h, deposit, suggested, market, realm, imported_at, lowest, others,"
+                 " ah_state, app_price, sell_within, price_mode, commodity, auction_id,"
+                 " id_match, seq")
+
+
+def _key(r) -> tuple:
+    """The my_posts primary key of a row: region, character, second, item,
+    quantity, price (no suffix, duration or deposit: see store_posts)."""
+    return (r[0], r[1], r[2], r[3], r[6], r[7])
+
+
+def _same_post(old: tuple, new: tuple) -> bool:
+    """Whether two posts with one key are the same post read twice: the same
+    suffix, duration and deposit, and no different auction id or post number
+    (an id or number one of them lacks does not tell them apart)."""
+    (s1, d1, p1, a1, q1), (s2, d2, p2, a2, q2) = old, new
+    return (s1, d1, p1) == (s2, d2, p2) and (a1 is None or a2 is None or a1 == a2) \
+        and (q1 is None or q2 is None or q1 == q2)
+
+
+def store_posts(conn, rows: list, now: int) -> int:
+    """Stores postLog rows in my_posts (review P1-11). Its key has one-second
+    resolution and no suffix, duration or deposit, so two posts can share it.
+    Such a post is never dropped silently: it goes to my_post_collisions, and
+    the stored post with that key gets collided > 0 (its auction id is then
+    not trusted). A file read again changes nothing. Returns new posts."""
+    stored: dict = {}
+    for r in rows:
+        k = _key(r)
+        if k not in stored:
+            row = conn.execute(
+                "SELECT suffix, duration_h, deposit, auction_id, seq FROM my_posts WHERE region=?"
+                " AND character=? AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?",
+                k).fetchone()
+            stored[k] = tuple(row) if row else None
+    seen: dict = {}
+    insert, enrich, clashes = [], [], []
+    for r in rows:
+        k = _key(r)
+        mine = (r[4], r[8], r[9], r[21], r[23])
+        n = len(seen.setdefault(k, []))
+        seen[k].append(mine)
+        if n == 0 and stored[k] is None:
+            insert.append(r)
+        elif n == 0 and _same_post(stored[k], mine):
+            enrich.append(r)
+        else:
+            why = ("another post of the same file has this key" if n
+                   else "a different post with this key is stored")
+            clashes.append((*k, f"{n}|{r[4]}|{r[8]}|{r[9]}|{r[23]}", why,
+                            json.dumps({"suffix": r[4], "name": r[5], "duration_h": r[8],
+                                        "deposit": r[9], "auction_id": r[21],
+                                        "id_match": r[22], "seq": r[23]}), now))
+    before = conn.total_changes
+    conn.executemany(f"INSERT OR IGNORE INTO my_posts ({_POST_COLUMNS})"
+                     f" VALUES ({','.join('?' * 24)})", insert)
+    new = conn.total_changes - before
+    # T4: the game names the auction a moment after the post: a post
+    # imported before that gets its id now
+    conn.executemany(
+        "UPDATE my_posts SET auction_id = ?, id_match = ?, seq = COALESCE(seq, ?) WHERE region=?"
+        " AND character=? AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?"
+        " AND auction_id IS NULL",
+        [(r[21], r[22], r[23], *_key(r)) for r in enrich if r[21]])
+    if clashes:
+        conn.executemany(
+            "INSERT OR IGNORE INTO my_post_collisions (region, character, posted_at, item_id,"
+            " quantity, unit_price, fingerprint, reason, detail, imported_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)", clashes)
+        conn.executemany(
+            "UPDATE my_posts SET collided = (SELECT COUNT(*) FROM my_post_collisions c"
+            " WHERE c.region = my_posts.region AND c.character = my_posts.character"
+            " AND c.posted_at = my_posts.posted_at AND c.item_id = my_posts.item_id"
+            " AND c.quantity = my_posts.quantity AND c.unit_price = my_posts.unit_price)"
+            " WHERE region=? AND character=? AND posted_at=? AND item_id=? AND quantity=?"
+            " AND unit_price=?", sorted({c[:6] for c in clashes}))
+        log.warning("%d post(s) share their key with another post: kept in my_post_collisions,"
+                    " their auction ids are not trusted", len(clashes))
+    classify_ids(conn)
+    return new
 
 
 def import_broker(conn, db: dict, region: str, now: float | None = None) -> tuple[int, int]:
@@ -134,26 +241,11 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                      _num(e.get("sellWithin")),
                      str(e["priceMode"]) if e.get("priceMode") else None,
                      1 if e.get("commodity") else 0, _num(e.get("auctionID")),
-                     str(e["idMatch"]) if e.get("idMatch") else None))
+                     str(e["idMatch"]) if e.get("idMatch") else None, _num(e.get("seq"))))
     new = 0
     if rows:
-        before = conn.total_changes
         with addon_tx(conn):  # addon.db only
-            conn.executemany(
-                "INSERT OR IGNORE INTO my_posts (region, character, posted_at, item_id, suffix,"
-                " name, quantity, unit_price, duration_h, deposit, suggested, market, realm,"
-                " imported_at, lowest, others, ah_state, app_price, sell_within, price_mode,"
-                " commodity, auction_id, id_match)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                rows)
-            new = conn.total_changes - before
-            # T4: the game names the auction a moment after the post: a post
-            # imported before that gets its id now
-            conn.executemany(
-                "UPDATE my_posts SET auction_id = ?, id_match = ? WHERE region=? AND character=?"
-                " AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?"
-                " AND auction_id IS NULL",
-                [(r[-2], r[-1], r[0], r[1], r[2], r[3], r[6], r[7]) for r in rows if r[-2]])
+            new = store_posts(conn, rows, now)
     buys = []
     for e in _list(db.get("buyLog")):
         if not isinstance(e, dict):

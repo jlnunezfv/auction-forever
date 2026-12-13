@@ -16,6 +16,11 @@ then every item is in "new" and the rows stay for the reading.
 PR 4: it is a descriptive pilot. Two weeks of one player's posts are far too
 few to tell a few percent apart, so it never declares a winner: the page
 shows each group's size, result and 95 % interval (summary), nothing more.
+PR 4 review (P2-12): the intervals treat every post as independent, but the
+draw assigns whole items (item + suffix), and posts of one item move
+together; so they are approximate and not adjusted for that clustering (too
+narrow when a few items make most posts). Each group also shows how many
+distinct item variants its posts come from.
 """
 
 from __future__ import annotations
@@ -72,8 +77,10 @@ def rows(own: list, began: int, gear: set, deposits: dict, cut: float) -> list[t
             continue
         kind = "gear" if (c.suffix or c.item_id in gear) else "materials"
         a = acc.setdefault((arm(c.item_id, c.suffix, c.posted_at, began), kind),
-                           {"posts": 0, "sold": 0, "gross": 0.0, "deposits": 0.0, "sq": 0.0})
+                           {"posts": 0, "sold": 0, "gross": 0.0, "deposits": 0.0, "sq": 0.0,
+                            "keys": set()})
         a["posts"] += 1
+        a["keys"].add((c.item_id, c.suffix or ""))   # PR 4 review: variants per arm
         if c.sold_after is not None:
             a["sold"] += 1
             value = c.quantity * c.unit_price * (1 - cut)
@@ -85,6 +92,7 @@ def rows(own: list, began: int, gear: set, deposits: dict, cut: float) -> list[t
     out = []
     for (a_name, kind), a in sorted(acc.items()):
         net = a["gross"] - a["deposits"]
+        a["variants"] = len(a.pop("keys"))
         out.append((f"{a_name}:{kind}", a["posts"], net / a["posts"], a["sold"] / a["posts"],
                     json.dumps({**a, "net": net})))
     return out
@@ -106,7 +114,10 @@ def wilson(k: float, n: float, z: float = Z95) -> tuple[float, float]:
 def summary(row: dict) -> dict:
     """One group (arm and type) of the pilot: posts, share sold with its 95 %
     interval, net per post with its 95 % interval (normal, from the posts'
-    spread; None with fewer than 2 posts or rows written before PR 4)."""
+    spread; None with fewer than 2 posts or rows written before PR 4), and the
+    distinct item variants (item + suffix) of its posts (None in older rows).
+    The intervals are approximate: posts are taken as independent, not
+    adjusted for the clustering by item + suffix of the draw."""
     d = row.get("detail") or {}
     if isinstance(d, str):
         d = json.loads(d or "{}")
@@ -114,7 +125,8 @@ def summary(row: dict) -> dict:
     sold = int(d.get("sold") or round((row.get("value2") or 0) * n))
     mean = float(row.get("value") or 0)
     out = {"posts": n, "sold": sold, "net": mean, "net_lo": None, "net_hi": None,
-           "sold_lo": None, "sold_hi": None}
+           "sold_lo": None, "sold_hi": None,
+           "variants": int(d["variants"]) if d.get("variants") is not None else None}
     if n:
         out["sold_lo"], out["sold_hi"] = wilson(sold, n)
     sq = d.get("sq")

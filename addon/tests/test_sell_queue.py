@@ -165,7 +165,7 @@ class DecisionAndSettingsTest(SellTabCase):
     def test_chance_only_for_the_price_quantity_and_listing_it_was_estimated_for(self):
         e = "{ p8 = 1200, rec = 1000, stack = 20, c2 = 0.3, c8 = 0.62, c24 = 0.9, cs = 'market' }"
         text = self.decision(e, 1000, 20)
-        self.assertIn("62 % in 8 h (measured on market data)", text)
+        self.assertIn("62 % in 8 h (measured at this price's place in the queue, on market sales)", text)
         for price, qty, duration in ((999, 20, 0),     # below rec: not carried over
                                      (1100, 20, 0),    # between rec and p8: no hard-coded 80 %
                                      (1000, 19, 0),    # another quantity
@@ -178,11 +178,34 @@ class DecisionAndSettingsTest(SellTabCase):
 
     def test_chance_source_is_labelled(self):
         base = "{ rec = 1000, stack = 1, c8 = 0.5%s }"
-        self.assertIn("(app model on market data, not checked against real sales)",
+        self.assertIn("(queue model at this price, not checked against real sales)",
                       self.decision(base % ", cs = 'model'", 1000, 1))
-        self.assertIn("(measured on market data, adjusted to your own sales)",
+        self.assertIn("(measured at this price's place in the queue, on market sales, adjusted to your own results)",
                       self.decision(base % ", cs = 'market+own'", 1000, 1))
         self.assertIn("(source not stated by the app)", self.decision(base % "", 1000, 1))
+
+    def test_gear_history_is_never_a_chance_at_a_price(self):
+        # review P1-10: g / c of gear are the variant's history, whatever the price
+        e = "{ gpr = 1000, rec = 1000, stack = 1, c8 = 0.4, cs = 'variant+own' }"
+        for price in (1000, 900):
+            text = self.decision(e, price, 1)
+            self.assertIn("Chance not estimated for this price; this item + suffix sold 40 % within"
+                          " 8 h in its history (not a chance at a price, adjusted to your own results)", text)
+            self.assertNotIn("40 % in 8 h", text)
+        blocks = self.ns.UI.SellBlocks(self.lua.eval("{ p8 = 1000, rec = 1000, c2 = 0.1, c8 = 0.4,"
+                                                     " c24 = 0.6, cs = 'variant+default-timing' }"),
+                                       self.lua.eval("{ sellWithin = 8 }"), "pve_horde", 8, 0)
+        card = next(blocks[i] for i in range(1, len(blocks) + 1) if blocks[i].kind == "chances")
+        self.assertIn("Sold in its history, this item + suffix (not a chance at a price;"
+                      " time to sell assumed (too little history))", card.label)
+        self.assertEqual(card["items"][2].label, "Sold within 8 h")
+
+    def test_gear_in_the_old_arm_keeps_the_models_chance_at_its_price(self):
+        # old A/B arm: the app keeps the queue model's chance at rec for the usual stack
+        e = "{ gpr = 1200, rec = 1000, stack = 3, c8 = 0.5, cs = 'model', abOld = 1 }"
+        self.assertIn("50 % in 8 h (queue model at this price, not checked against real sales)",
+                      self.decision(e, 1000, 3))
+        self.assertIn("Chance not estimated", self.decision(e, 1000, 1))
 
     def test_cut_comes_from_the_app_when_sent(self):
         self.lua.globals().PriceBrokerForever_AppData.cut = self.lua.eval("{ faction = 0.1, neutral = 0.2 }")

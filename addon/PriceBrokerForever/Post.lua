@@ -64,7 +64,12 @@ end
 local function Log(p, status)
     local item, m = p.item, p.market or {}
     local log = ns.db.postLog
+    -- PR 4 (review P1-11): a number of its own for every post, kept across
+    -- /reload, so the app can tell apart two posts of the same second, item,
+    -- quantity and price.
+    ns.db.postSeq = (ns.db.postSeq or 0) + 1
     log[#log + 1] = {
+        seq = ns.db.postSeq,
         at = time(), itemID = item.itemID, suffix = item.suffix ~= "" and item.suffix or nil,
         name = item.name, quantity = p.quantity, unitPrice = p.unitPrice,
         duration = p.duration, suggested = p.suggested, deposit = p.deposit,

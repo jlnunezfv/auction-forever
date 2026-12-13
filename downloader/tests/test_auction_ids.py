@@ -55,25 +55,112 @@ def test_a_sure_id_pairs_the_mail(tmp_path):
 
 
 def test_trusted_id():
-    assert ownresults.trusted_id({"auction_id": 5, "id_match": "same"}) == 5
-    assert ownresults.trusted_id({"auction_id": 5, "id_match": None}) == 5
-    for unsure in ("fifo", "foreign", "lifo"):
+    for sure in ("single", "same", "legacy"):
+        assert ownresults.trusted_id({"auction_id": 5, "id_match": sure}) == 5
+        assert ownresults.trusted_id({"auction_id": 5, "id_match": sure, "collided": 1}) is None
+    # review P1-11: no evidence (None) is not trusted either
+    for unsure in ("fifo", "foreign", "lifo", None):
         assert ownresults.trusted_id({"auction_id": 5, "id_match": unsure}) is None
 
 
-def test_migration_21_marks_old_ids_near_another_post(tmp_path):
+def test_migration_21_marks_old_ids_and_changes_nothing_else(tmp_path):
     db = HistoryDB(tmp_path / "history.db")
     ownresults.import_broker(db.conn, ownresults.read_broker(saved(None, None)), "eu", now=T0)
-    lone = (b'PriceBrokerForeverDB = { ["postLog"] = { { ["at"] = ' + str(T0 + 5 * H).encode()
-            + b', ["itemID"] = 2589, ["quantity"] = 5, ["unitPrice"] = 1300, ["duration"] = 2,'
-            b' ["character"] = "Tester", ["status"] = "posted", ["auctionID"] = 9 } } }')
-    ownresults.import_broker(db.conn, ownresults.read_broker(lone), "eu", now=T0)
+    ownresults.import_broker(db.conn, ownresults.read_broker(log(post(T0 + 5 * H, 1300, auction=9))),
+                             "eu", now=T0)
     db.conn.execute("UPDATE my_posts SET id_match = NULL")
     db.conn.execute("UPDATE meta SET value='20' WHERE key='schema_version'")
     db.conn.commit()
+    before = db.conn.execute("SELECT posted_at, item_id, quantity, unit_price, auction_id"
+                             " FROM my_posts ORDER BY unit_price").fetchall()
     assert migrations.apply(db.conn) == [21]
     rows = db.conn.execute("SELECT unit_price, auction_id, id_match FROM my_posts"
                            " ORDER BY unit_price").fetchall()
-    # nothing deleted or changed: the two posts a second apart are only marked
-    assert rows == [(1100, 2, "lifo"), (1200, 1, "lifo"), (1300, 9, None)]
+    # the two posts a second apart: 'lifo' (ids may be swapped); the lone one: 'legacy'
+    assert rows == [(1100, 2, "lifo"), (1200, 1, "lifo"), (1300, 9, "legacy")]
+    assert db.conn.execute("SELECT posted_at, item_id, quantity, unit_price, auction_id"
+                           " FROM my_posts ORDER BY unit_price").fetchall() == before
     db.close()
+
+
+# -- review P1-11: posts that share the my_posts key -------------------------------------------
+def post(at, price=1100, qty=5, item=2589, suffix="", duration=2, deposit=50, auction=None,
+         match=None, seq=None, char="Tester"):
+    parts = [f'["at"] = {at}', f'["itemID"] = {item}', f'["quantity"] = {qty}',
+             f'["unitPrice"] = {price}', f'["duration"] = {duration}', f'["deposit"] = {deposit}',
+             f'["character"] = "{char}"', '["status"] = "posted"', '["market"] = "pve_horde"']
+    if suffix:
+        parts.append(f'["suffix"] = "{suffix}"')
+    if auction:
+        parts.append(f'["auctionID"] = {auction}')
+    if match:
+        parts.append(f'["idMatch"] = "{match}"')
+    if seq:
+        parts.append(f'["seq"] = {seq}')
+    return "{ " + ", ".join(parts) + " },"
+
+
+def log(*posts):
+    return ("PriceBrokerForeverDB = { [\"postLog\"] = { " + " ".join(posts) + " } }").encode()
+
+
+def imported(tmp_path, *files):
+    db = HistoryDB(tmp_path / "history.db")
+    news = [ownresults.import_broker(db.conn, ownresults.read_broker(f), "eu", now=T0)[0]
+            for f in files]
+    posts = db.conn.execute("SELECT suffix, duration_h, deposit, auction_id, id_match, seq,"
+                            " collided FROM my_posts ORDER BY posted_at, unit_price").fetchall()
+    clashes = db.conn.execute("SELECT fingerprint, reason, detail FROM my_post_collisions"
+                              " ORDER BY fingerprint").fetchall()
+    db.close()
+    return news, posts, clashes
+
+
+def test_two_identical_posts_in_one_second_are_both_kept(tmp_path):
+    # through a SavedVariables import, as the game writes it
+    f = log(post(T0, auction=1, match="same", seq=7), post(T0, auction=2, match="single", seq=8))
+    news, posts, clashes = imported(tmp_path, f)
+    assert news == [1]
+    assert posts == [("", 8, 50, 1, "same", 7, 1)]          # its id is not trusted any more
+    assert len(clashes) == 1 and clashes[0][0].startswith("1|")
+    assert '"auction_id": 2' in clashes[0][2] and '"seq": 8' in clashes[0][2]
+    assert ownresults.trusted_id(dict(zip(("suffix", "duration_h", "deposit", "auction_id",
+                                           "id_match", "seq", "collided"), posts[0]))) is None
+
+
+def test_a_file_read_again_changes_nothing(tmp_path):
+    f = log(post(T0, auction=1, match="same"), post(T0, auction=2, match="same"),
+            post(T0 + 300, 1300, auction=3, match="single"))
+    news, posts, clashes = imported(tmp_path, f, f, f)
+    assert news == [2, 0, 0]
+    assert len(posts) == 2 and len(clashes) == 1
+    assert posts[0][-1] == 1 and posts[1][-1] is None
+
+
+def test_same_key_but_another_duration_deposit_or_suffix_is_another_post(tmp_path):
+    for n, other in enumerate((post(T0, duration=3), post(T0, deposit=80),
+                               post(T0, suffix="of the Bear"))):
+        (tmp_path / str(n)).mkdir()
+        _news, posts, clashes = imported(tmp_path / str(n), log(post(T0)), log(other))
+        assert len(posts) == 1 and posts[0][-1] == 1, other
+        assert clashes and "different post with this key is stored" in clashes[0][1]
+
+
+def test_identical_posts_with_different_ids_from_two_files(tmp_path):
+    _news, posts, clashes = imported(tmp_path, log(post(T0, auction=1, match="single")),
+                                     log(post(T0, auction=2, match="single")))
+    assert posts[0][3] == 1 and posts[0][-1] == 1 and len(clashes) == 1
+
+
+def test_a_post_imported_without_id_is_enriched_later(tmp_path):
+    news, posts, clashes = imported(tmp_path, log(post(T0, seq=4)),
+                                    log(post(T0, auction=11, match="single", seq=4)))
+    assert news == [1, 0] and not clashes
+    assert posts == [("", 8, 50, 11, "single", 4, None)]
+
+
+def test_old_logs_imported_after_migration_21_are_classified(tmp_path):
+    # no idMatch (Price Broker before 2.6.0): near another post -> lifo, else legacy
+    _news, posts, _ = imported(tmp_path, log(post(T0, 1100, auction=2), post(T0 + 1, 1200, auction=1),
+                                             post(T0 + H, 1300, auction=9)))
+    assert [p[4] for p in posts] == ["lifo", "lifo", "legacy"]

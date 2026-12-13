@@ -400,10 +400,29 @@ CREATE TABLE IF NOT EXISTS my_posts (
     price_mode  TEXT,             -- app / smart / undercut / flip
     commodity   INTEGER,
     auction_id  INTEGER,          -- T4: the game's id of the auction (addon 1.10.0+)
-    id_match    TEXT,             -- PR 4: how the addon matched it (single / same / fifo /
-                                  -- foreign; lifo = before 2.6.0, near another post)
+    id_match    TEXT,             -- PR 4: how sure the id is (ownresults.SURE_ID): single /
+                                  -- same / fifo / foreign (2.6.0+), legacy / lifo (older)
+    seq         INTEGER,          -- PR 4: the addon's number of the post (2.6.0+)
+    collided    INTEGER,          -- PR 4: other posts sharing this key (my_post_collisions)
     PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price)
 ) WITHOUT ROWID;
+-- PR 4 (review P1-11): posts whose my_posts key (one-second resolution, no
+-- suffix, duration or deposit) another post already holds. Kept here instead
+-- of being dropped; the post with the key gets collided > 0. A full post
+-- identity is roadmap PR 5 (Measurement Integrity).
+CREATE TABLE IF NOT EXISTS my_post_collisions (
+    region      TEXT NOT NULL,
+    character   TEXT NOT NULL,
+    posted_at   INTEGER NOT NULL,
+    item_id     INTEGER NOT NULL,
+    quantity    INTEGER NOT NULL,
+    unit_price  INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,    -- order in its file | suffix | duration | deposit | seq
+    reason      TEXT,
+    detail      TEXT,             -- JSON: suffix, name, duration, deposit, auction id, ...
+    imported_at INTEGER NOT NULL,
+    PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price, fingerprint)
+);
 -- What your characters carry (bags, bank, mail), saved by Price Broker Forever.
 CREATE TABLE IF NOT EXISTS my_inventory (
     region      TEXT NOT NULL,

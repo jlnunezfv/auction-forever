@@ -290,12 +290,19 @@ estimated it for that exact decision: the app's recommended price, its usual
 stack (one piece for gear) and a listing at least as long as "Sell within".
 Any other price, quantity or listing shows "Chance not estimated": a chance
 is never carried over and no fixed 80 % is shown. Each chance says what it
-rests on (the app's model, measured on market data, or also adjusted to your
-own sales). Net, profit and expected gold use the cut of the market: 5 % on
+rests on (the queue model at that price, measured at that price's place in
+the queue on market sales, or also adjusted to your own results). Gear
+figures are the history of the item + suffix (share sold within 2 / 8 / 24 h)
+and do not depend on the price: they are shown as "Chance not estimated for
+this price; this item + suffix sold N % within H h in its history (not a
+chance at a price)", never as a chance at a price; the gear plan itself is
+unchanged. Net, profit and expected gold use the cut of the market: 5 % on
 faction houses, 15 % on the neutral house (values sent by the app). The id of
 a created auction goes to the oldest post waiting for one, and each post
 records how sure that is (`idMatch`: single, same, fifo, foreign); the app
-pairs mails by id only for the sure ones.
+pairs mails by id only for the sure ones. Every logged post also carries
+`seq`, a post number kept in the saved file, so two posts in the same second
+stay apart when the app imports them.
 
 Diagnostics (2.5.0, read only: they never post, buy, cancel or search):
 `/pbf diag` prints versions, the app data (age, markets, items), market,
@@ -526,7 +533,8 @@ recommended price and its listing hours, `c2` / `c8` / `c24` its chances,
 `why` the reason when the app says wait, `up` = 1 when the price follows a
 dearer market, `mine` your own units listed, `d8` / `d24` the usual units sold
 in 8 / 24 h and `res` the reserve price. Since 2.6.0: `cs` says what the
-chances rest on (`model`, `market` or `market+own`) and the top-level
+chances rest on (`model`, `market`, `market+own`, or for gear `variant`,
+`variant+own`, with `+default-timing` when the timing was assumed) and the top-level
 `cut = { faction = 0.05, neutral = 0.15 }` is the auction house cut by market.
 See the app's **Formulas & methodology** page (or `downloader/docs/methodology.md`)
 for how they are computed.

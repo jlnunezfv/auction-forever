@@ -366,9 +366,10 @@ go faster raise the arm B share in Settings (e.g. 50 %); 0 turns the test off.</
         " the cheapest auction) and half with the new rules; the net gold of every post you"
         " make is compared.",
         "Arm and type: old / new, materials / gear. Posts: yours with a mailbox result (the"
-        " size of each group). Sold: share sold, with its 95 % interval. Net per post: gold"
+        " size of each group). Variants: the distinct items (item + suffix) those posts come"
+        " from. Sold: share sold, with its approximate 95 % interval. Net per post: gold"
         " after the cut of the sold ones minus the deposits lost, divided by the posts, with"
-        " its 95 % interval.",
+        " its approximate 95 % interval (not adjusted for clustering by item + suffix).",
         """<p><b>Why a test.</b> The back-tests said +3.5 % gold per unit for materials and a
 better net for gear, but a back-test only replays the past. Your own posts are the real
 proof: each item is drawn into one arm for the whole test (old rule or new rules) and Price
@@ -380,6 +381,11 @@ posting less gear that only loses its deposit.</p>
 to tell apart differences of a few percent, so the page never names a winner. It shows each
 group's size, its result and a 95 % interval: the range the true value of that group could
 well be in. Wide or overlapping intervals mean the pilot cannot tell the arms apart.</p>
+<p><b>The intervals are approximate.</b> They take every post as independent, but the draw
+puts whole items (item + suffix) in an arm, and the posts of one item tend to sell or not
+together. They are not adjusted for that clustering, so they can be narrower than the truth,
+above all when a few items make most of the posts: the Variants column shows how many items
+each group really rests on.</p>
 <p><b>What to do.</b> Nothing changes on its own: the arms, the draw and the rules stay as
 they are, and after the test every item uses the new rules. Use the numbers to plan a
 proper test (how many posts it would need), not to choose a rule.</p>"""),
@@ -753,7 +759,20 @@ def abr_interval(s: dict) -> str:
         return ("-" if v < 0 else "") + format_money(int(abs(v)))
     if s.get("net_lo") is None:
         return f"{money(s['net'])} (interval needs 2 posts)"
-    return f"{money(s['net'])} (95 %: {money(s['net_lo'])} to {money(s['net_hi'])})"
+    return f"{money(s['net'])} (approx. 95 %: {money(s['net_lo'])} to {money(s['net_hi'])})"
+
+
+ABR_CLUSTER_NOTE = ("Intervals are approximate: they take every post as independent and are"
+                    " not adjusted for the draw by item + suffix (posts of one item move"
+                    " together), so they can be too narrow.")
+
+
+def abr_size(s: dict) -> str:
+    """Posts of a pilot group and, when known, the item variants they come from."""
+    v = s.get("variants")
+    if v is None:
+        return f"{s['posts']} posts"
+    return f"{s['posts']} posts of {v} item variant{'' if v == 1 else 's'}"
 
 
 def abr(result: dict) -> Verdict:
@@ -767,10 +786,10 @@ def abr(result: dict) -> Verdict:
     for r in sorted(rows, key=lambda x: str(x["part"])):
         arm, _, kind = str(r["part"]).partition(":")
         s = rulesab.summary(r)
-        texts.append(f"{kind}, {arm}: {s['posts']} posts, net per post {abr_interval(s)}")
+        texts.append(f"{kind}, {arm}: {abr_size(s)}, net per post {abr_interval(s)}")
     return Verdict(headline=f"Pilot: {sum(int(r.get('cases') or 0) for r in rows)} posts",
                    text="Descriptive pilot, too small to name a winner (none is declared). "
-                        + "; ".join(texts) + ".")
+                        + "; ".join(texts) + ". " + ABR_CLUSTER_NOTE)
 
 
 def intrahour(result: dict) -> Verdict:

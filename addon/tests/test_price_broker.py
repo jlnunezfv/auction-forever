@@ -570,6 +570,11 @@ class FlowTest(BrokerTestCase):
         self.assertEqual((log.itemID, log.quantity, log.unitPrice, log.market, log.status),
                          (2589, 10, 1000, "pve_horde", "posted"))
         self.assertEqual(log.deposit, 15 * 10 * 2)   # the mock deposit of 10 units, 8 h
+        # PR 4 (P1-11): every post has its own number, and our own post is not "foreign"
+        self.assertEqual(log.seq, db.postSeq)
+        self.assertTrue(self.ns.Post.NoteAuctionID(55))
+        self.assertEqual(log.idMatch, "single")
+        self.assertFalse(self.ns.Post.ownCall)
         # no search answer yet: the cheapest other auction is not known
         self.assertEqual(log.ahState, "searching")
         self.assertIsNone(log.lowest)
