@@ -115,6 +115,7 @@ GP = "auction_forever.gearprice"
 WR = "auction_forever.wallrule"
 FT = "auction_forever.filltable"
 RA = "auction_forever.rulesab"
+KS = "auction_forever.kpisnapshot"
 S, K, A, M, F, O, P = ("auction_forever.sellmodel", "auction_forever.kpis",
                        "auction_forever.analysis", "auction_forever.myauctions",
                        "auction_forever.flipping", "auction_forever.ownresults",
@@ -526,6 +527,16 @@ PARAMS: tuple[Param, ...] = (
           targets=((BE, "JOURNAL", 1),)),
     Param("rec_journal_days", "own", "Journal kept for (days)", 90, "days", 7, 3650,
           "Older journal rows are deleted.", ((BE, "JOURNAL_DAYS", 1),)),
+    Param("kpi_snapshot", "own", "Keep a daily picture of the item statistics", True, "bool",
+          help="Once a day the main figures of every traded item are kept as they were"
+               " computed that day (never changed later), to replay past decisions.",
+          targets=((KS, "ENABLED", 1),)),
+    Param("kpi_snapshot_days", "own", "Daily pictures kept for (days)", 400, "days", 7, 3650,
+          "Older days are deleted.", ((KS, "SNAPSHOT_DAYS", 1),)),
+    Param("kpi_snapshot_min_demand", "own", "Daily pictures: items selling at least (units a"
+          " day)", 1.0, "float", 0, 1000, "Items whose usual sales in 24 h are below this are"
+          " left out, unless you posted, bought, hold or listed them.",
+          ((KS, "SNAPSHOT_MIN_DEMAND", 1),)),
 
     # -- flipping ----------------------------------------------------------------------
     Param("flip_z", "flip", "Cheaper than fair value by (z)", 3.0, "float", 0.5, 6,

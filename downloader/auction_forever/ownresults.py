@@ -365,7 +365,7 @@ def log_gaps(conn, db: dict, region: str) -> list[str]:
         if len(entries) < LOG_CAP:
             continue
         chars = sorted({str(e.get("character") or "") for e in entries})
-        oldest = min(_num(e["at"]) for e in entries)
+        oldest = min(_num(e["at"]) or 0 for e in entries)
         try:
             newest = conn.execute(
                 f"SELECT MAX({column}) FROM {table} WHERE region = ? AND character IN"

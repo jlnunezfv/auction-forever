@@ -304,6 +304,12 @@ pairs mails by id only for the sure ones. Every logged post also carries
 `seq`, a post number kept in the saved file, so two posts in the same second
 stay apart when the app imports them.
 
+Measurement (2.7.0): the gold ledger writes a `resume` row when the game
+comes back from a /reload (the game writes a logout at every /reload, so
+the app no longer ends the session there), and `ah_open` / `ah_close` /
+`mail_open` / `mail_close` rows (no gold) when the auction house and the
+mailbox open and close, so the app can count their minutes.
+
 Diagnostics (2.5.0, read only: they never post, buy, cancel or search):
 `/pbf diag` prints versions, the app data (age, markets, items), market,
 settings, a pending post or purchase and every saved log against its limit;

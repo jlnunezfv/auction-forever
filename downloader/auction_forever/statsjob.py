@@ -147,6 +147,11 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
                                                                           str(own)))
                 conn.execute("INSERT OR REPLACE INTO meta VALUES ('kpis_v2_computed_at', ?)",
                              (str(int(datetime.now().timestamp())),))
+                from . import kpisnapshot   # PR 5: the day's point-in-time picture
+                try:
+                    kpisnapshot.write(conn)
+                except sqlite3.OperationalError as exc:   # never blocks the statistics
+                    log.warning("Daily snapshot not taken: %s", exc)
 
             sandbox.publish(box, db_file, before_commit=finish)
         result.more_pending = left.get("pending") is not None

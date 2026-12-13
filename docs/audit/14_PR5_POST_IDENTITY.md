@@ -1,4 +1,4 @@
-# 14 — PR 5: persistent post identity (migration 22) and its reconciliation
+# 14 — PR 5 Measurement Integrity: post identity (migration 22), reconciliation, losses
 
 ## 1. Identity
 
@@ -79,3 +79,14 @@ Scratch copy: `<data>\work\p5\p5-posts.db`. Script: `claude-p5-migrate.py`. Repo
 - **Ids that may be swapped.** 318 old ids were given while another post was waiting within a minute (newest-first before 2.6.0). They stay stored but are not trusted. No correction is possible.
 - **Fields missing from old posts.** Deposit, market state and commodity flag are missing on posts made before the addon recorded them. They are not invented.
 - **This copy is the 13:03 backup.** Posts made after it were covered here only through the saved file. The live database is migrated by the app itself, at its next start after updating.
+
+## 5. The other PR 5 workstreams: what they cannot recover
+
+| Workstream | What it does now | What stays lost or uncertain |
+|---|---|---|
+| Sessions (A4-35) | A `resume` row (Price Broker 2.7.0), or any row within 5 min of a logout, continues the session | Before 2.7.0, a /reload is inferred only from the 5 min gap. A reload followed by more than 5 min of no gold change starts the next session at its first row, which undercounts that idle time. |
+| AH / mailbox minutes (A4-36) | `ah_open` / `ah_close` / `mail_open` / `mail_close` rows (2.7.0); a missing close ends at the next login, logout or resume, capped at 30 min | Nothing before 2.7.0 (shown as 0: unknown, not idle) |
+| Purchase source (A4-17) | `my_buys.buy_for` = flip / craft / list from the buyLog, filled in on old rows when their buyLog entry is read again | Purchases whose buyLog entry was already gone (more than 500 newer purchases) stay "Not recorded" and are still listed as flips |
+| Truncation (A2-27, A5-12, A5-16) | Warnings when a full log starts after the newest import or a scan lost its rows; bad rows, scans and mails are skipped and counted; a cut file is salvaged | Entries that the addon dropped before an import cannot be rebuilt; the warning only says that it happened |
+| Backtest order (A3-14) | Runs after the reserve prices; its models now carry today's calibration, as deployed | The floor is still today's, not the one of the replayed moment (PR 7) |
+| Daily snapshot | `kpi_snapshots`: the day's first published run, never changed, 400 days | There are no snapshots before PR 5, and none are rebuilt: past days are never reconstructed with later data. Size on the real market: about 21,000 items/day (pve_horde: 21,364 with a recommended price and ≥ 1 unit/day, backup 2026-12-13) |

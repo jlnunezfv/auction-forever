@@ -234,6 +234,21 @@ CREATE TABLE IF NOT EXISTS faction_hourly (
 -- (region, scope, item_id, suffix): scope = a faction ('alliance', 'horde',
 -- 'neutral': all its houses together), 'house:<id>' or 'all' (the region).
 -- Prices in copper, chances 0..1, velocity in units per hour.
+-- PR 5: what the app said about each traded item, one picture a day taken
+-- when the day's first statistics run is published and never changed
+-- (kpisnapshot.py). Kept kpisnapshot.SNAPSHOT_DAYS days.
+CREATE TABLE IF NOT EXISTS kpi_snapshots (
+    region TEXT NOT NULL, scope TEXT NOT NULL, day INTEGER NOT NULL,  -- day = unix time // 86400
+    item_id INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT '',
+    computed_at INTEGER NOT NULL, version TEXT,  -- app version + settings hash
+    rec_price INTEGER, rec_listing INTEGER, rec_prob_2h REAL, rec_prob_8h REAL,
+    rec_prob_24h REAL, rec_prob_src TEXT, min_price_now INTEGER, p25 INTEGER, p50 INTEGER,
+    p75 INTEGER, p90 INTEGER, price_8h_80 INTEGER, floor_price INTEGER, reserve_price INTEGER,
+    sell_floor INTEGER, demand_24h_p50 REAL, velocity_per_hour REAL, stack_size INTEGER,
+    grade TEXT, engine TEXT, gear_price INTEGER, gear_rate REAL, rules_arm TEXT,
+    PRIMARY KEY (region, scope, day, item_id, suffix)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS item_kpis (
     region TEXT NOT NULL, scope TEXT NOT NULL,
     item_id INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT '',
