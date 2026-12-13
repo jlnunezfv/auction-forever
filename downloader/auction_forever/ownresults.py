@@ -106,16 +106,19 @@ def read_broker_file(data: bytes) -> tuple[dict, dict | None]:
 #   fifo / foreign  2.6.0+: several different posts waiting, or a post by the
 #                   Blizzard tabs / another addon in that minute
 #   lifo            before 2.6.0, near another post (ids could be swapped)
-# and never a post whose key it shares with another post (collided > 0).
+# and never a post without a post number (before 2.6.0) whose key it shares
+# with another post or with evidence (collided > 0): their ids may be swapped.
+# A post with a number (2.6.0+) has its own row and its own idMatch (PR 5).
 SURE_ID = ("single", "same", "legacy")
-TRUSTED_ID = ("CASE WHEN id_match IN ('single', 'same', 'legacy') AND COALESCE(collided, 0) = 0"
-              " THEN auction_id END AS auction_id")
+TRUSTED_ID = ("CASE WHEN id_match IN ('single', 'same', 'legacy') AND (COALESCE(collided, 0) = 0"
+              " OR seq IS NOT NULL) THEN auction_id END AS auction_id")
 NEAR_SECONDS = 60
 
 
 def trusted_id(post: dict):
     """The auction id of a my_posts row, or None when it is not sure."""
-    if post.get("id_match") in SURE_ID and not post.get("collided"):
+    if post.get("id_match") in SURE_ID and (not post.get("collided")
+                                             or post.get("seq") is not None):
         return post.get("auction_id")
     return None
 
@@ -171,128 +174,179 @@ def _fingerprint(mine: tuple, occurrence: int) -> str:
     return "|".join("" if v is None else str(v) for v in mine) + f"#{occurrence}"
 
 
-def _stored_collisions(conn, k: tuple) -> list[dict]:
-    out = []
-    for fp, detail in conn.execute(
-            "SELECT fingerprint, detail FROM my_post_collisions WHERE region=? AND character=?"
-            " AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?", k):
-        d = json.loads(detail or "{}")
-        post = d.get("post") or {}
-        out.append({"fp": fp, "detail": d,
-                    "mine": (post.get("suffix"), post.get("duration_h"), post.get("deposit"),
-                             post.get("auction_id"), post.get("seq")), "used": False})
-    return out
+def _ident(seq, taken) -> str:
+    """A new post's ident, unique among the posts of its key (PR 5): its
+    post number and its place among the posts of the key with that number
+    ("s17.0"), or "n.<k>" without a number (Price Broker before 2.6.0). The
+    number alone is not unique: each account folder, installation or restored
+    backup counts on its own (and from 1 again)."""
+    base = f"s{seq}." if seq is not None else "n."
+    k = 0
+    while f"{base}{k}" in taken:
+        k += 1
+    return f"{base}{k}"
 
 
 def store_posts(conn, rows: list, now: int) -> int:
-    """Stores postLog rows in my_posts (review P1-11). Its key has one-second
-    resolution and no suffix, duration, deposit or id, so two posts can share
-    it. Such a post is never dropped: it goes whole (every field of the log)
-    to my_post_collisions, and the stored post with that key gets
-    collided > 0 (its auction id is then not trusted).
+    """Stores postLog rows in my_posts (PR 4 review P1-11, PR 5 identity).
 
-    A post read again changes nothing; one that comes back with an auction id
-    or post number it lacked fills it in (in my_posts or in its collision
-    row) when exactly one stored post can be it. When several could, it is
-    kept as one more collision row marked uncertain: PR 5 (Measurement
-    Integrity) reconciles them. Returns new posts in my_posts."""
-    stored: dict = {}
-    collisions: dict = {}
+    my_posts is keyed by character, second, item, units, unit price and an
+    ident (_ident), so posts that share the first five are all kept, each in
+    its own row. A logged post is matched with the stored posts of its key
+    that this import has not matched yet:
+      * the same post (suffix, listing time, deposit, auction id and post
+        number all equal): nothing changes (a file read again);
+      * exactly one stored post that can be it and lacks its auction id or
+        post number: they are filled in (the id comes a moment after the
+        post); one that knows more: nothing changes;
+      * several stored posts that could be it: its identity is uncertain, so
+        it is kept as evidence in my_post_collisions (whole), not as a post;
+      * none: a new post (another suffix, listing time, deposit, auction id
+        or post number is another post).
+    Returns new posts."""
+    known: dict = {}
     for r in rows:
         k = _key(r)
-        if k not in stored:
-            row = conn.execute(
-                "SELECT suffix, duration_h, deposit, auction_id, seq FROM my_posts WHERE region=?"
-                " AND character=? AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?",
-                k).fetchone()
-            stored[k] = [tuple(row) if row else None, False]   # post, matched in this batch
-            collisions[k] = _stored_collisions(conn, k)
+        if k not in known:
+            known[k] = [{"ident": i, "mine": (sx, d, dep, a, q), "used": False}
+                        for i, sx, d, dep, a, q in conn.execute(
+                            "SELECT ident, suffix, duration_h, deposit, auction_id, seq FROM my_posts"
+                            " WHERE region=? AND character=? AND posted_at=? AND item_id=?"
+                            " AND quantity=? AND unit_price=?", k)]
     occurrences: dict = {}
-    insert, enrich, clashes, updates = [], [], [], []
+    insert, fills, evidence = [], [], []
     for r in rows:
         k = _key(r)
         mine = (r[4], r[8], r[9], r[21], r[23])
-        kept = stored[k]
-        if kept[0] is None:
-            insert.append(r)
-            kept[0], kept[1] = mine, True
-            continue
-        if not kept[1] and _same_post(kept[0], mine):
-            enrich.append(r)
-            kept[1] = True
-            continue
-        occurrence = occurrences.get((k, mine), 0)
-        occurrences[(k, mine)] = occurrence + 1
-        fp = _fingerprint(mine, occurrence)
-        known = collisions[k]
-        exact = [c for c in known if c["fp"] == fp and not c["used"]]
+        posts = known[k]
+        free = [p for p in posts if not p["used"]]
+        exact = [p for p in free if p["mine"] == mine]
         if exact:
             exact[0]["used"] = True
             continue
-        free = [c for c in known if not c["used"] and _same_post(c["mine"], mine)]
-        poorer = [c for c in free if _adds_to(c["mine"], mine)]
-        richer = [c for c in free if _adds_to(mine, c["mine"])]
-        post = dict(zip(_FIELDS, r))
+        can = [p for p in free if _same_post(p["mine"], mine)]
+        poorer = [p for p in can if _adds_to(p["mine"], mine)]
+        richer = [p for p in can if _adds_to(mine, p["mine"])]
         if len(poorer) == 1 and not richer:
-            # the same post came back with its id or number: fill it in
-            c = poorer[0]
-            c["used"] = True
-            merged = {f: (c["detail"].get("post") or {}).get(f) for f in _FIELDS}
-            merged.update({f: v for f, v in post.items() if merged.get(f) is None})
-            detail = {**c["detail"], "post": merged,
-                      "earlier": c["detail"].get("earlier", []) + [c["fp"]]}
-            updates.append((fp, json.dumps(detail), *k, c["fp"]))
-            c["fp"] = fp
-            c["mine"] = (merged["suffix"], merged["duration_h"], merged["deposit"],
-                         merged["auction_id"], merged["seq"])
+            p = poorer[0]
+            p["used"] = True
+            fills.append((r[21], r[22], r[21], r[23], *k, p["ident"]))
+            old = p["mine"]
+            p["mine"] = (old[0], old[1], old[2], old[3] if old[3] is not None else r[21],
+                         old[4] if old[4] is not None else r[23])
             continue
         if len(richer) == 1 and not poorer:
-            richer[0]["used"] = True      # read before its id: nothing new
+            richer[0]["used"] = True       # read before its id: nothing new
             continue
-        if poorer or richer:
-            why = (f"may be the same post as {len(poorer) + len(richer)} stored ones"
-                   " (identity uncertain: kept, to reconcile in PR 5)")
-        elif kept[1]:
-            why = "another post of the same file has this key"
-        else:
-            why = "a different post with this key is stored"
-        known.append({"fp": fp, "detail": {"post": post}, "mine": mine, "used": True})
-        clashes.append((*k, fp, why, json.dumps({"post": post}), now))
+        if can:
+            occurrence = occurrences.get((k, mine), 0)
+            occurrences[(k, mine)] = occurrence + 1
+            evidence.append((*k, _fingerprint(mine, occurrence),
+                             f"may be any of {len(can)} stored posts (identity uncertain:"
+                             " kept as evidence, not as a post)",
+                             json.dumps({"post": dict(zip(_FIELDS, r))}), now))
+            continue
+        ident = _ident(r[23], {p["ident"] for p in posts})
+        posts.append({"ident": ident, "mine": mine, "used": True})
+        insert.append((*r, ident))
     before = conn.total_changes
-    conn.executemany(f"INSERT OR IGNORE INTO my_posts ({_POST_COLUMNS})"
-                     f" VALUES ({','.join('?' * len(_FIELDS))})", insert)
+    conn.executemany(f"INSERT OR IGNORE INTO my_posts ({_POST_COLUMNS}, ident)"
+                     f" VALUES ({','.join('?' * (len(_FIELDS) + 1))})", insert)
     new = conn.total_changes - before
     # T4: the game names the auction a moment after the post: a post
     # imported before that gets its id now
     conn.executemany(
-        "UPDATE my_posts SET auction_id = ?, id_match = ?, seq = COALESCE(seq, ?) WHERE region=?"
-        " AND character=? AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?"
-        " AND auction_id IS NULL",
-        [(r[21], r[22], r[23], *_key(r)) for r in enrich if r[21]])
-    conn.executemany(
-        "UPDATE my_posts SET seq = ? WHERE region=? AND character=? AND posted_at=? AND item_id=?"
-        " AND quantity=? AND unit_price=? AND seq IS NULL",
-        [(r[23], *_key(r)) for r in enrich if r[23] is not None])
-    conn.executemany(
-        "UPDATE my_post_collisions SET fingerprint = ?, detail = ? WHERE region=? AND character=?"
-        " AND posted_at=? AND item_id=? AND quantity=? AND unit_price=? AND fingerprint=?",
-        updates)
-    if clashes:
+        "UPDATE my_posts SET id_match = CASE WHEN auction_id IS NULL AND ? IS NOT NULL THEN ?"
+        " ELSE id_match END, auction_id = COALESCE(auction_id, ?), seq = COALESCE(seq, ?)"
+        " WHERE region=? AND character=? AND posted_at=? AND item_id=? AND quantity=?"
+        " AND unit_price=? AND ident=?", fills)
+    if evidence:
         conn.executemany(
             "INSERT OR IGNORE INTO my_post_collisions (region, character, posted_at, item_id,"
             " quantity, unit_price, fingerprint, reason, detail, imported_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)", clashes)
-        conn.executemany(
-            "UPDATE my_posts SET collided = (SELECT COUNT(*) FROM my_post_collisions c"
-            " WHERE c.region = my_posts.region AND c.character = my_posts.character"
-            " AND c.posted_at = my_posts.posted_at AND c.item_id = my_posts.item_id"
-            " AND c.quantity = my_posts.quantity AND c.unit_price = my_posts.unit_price)"
-            " WHERE region=? AND character=? AND posted_at=? AND item_id=? AND quantity=?"
-            " AND unit_price=?", sorted({c[:6] for c in clashes}))
-        log.warning("%d post(s) share their key with another post: kept in my_post_collisions,"
-                    " their auction ids are not trusted", len(clashes))
+            " VALUES (?,?,?,?,?,?,?,?,?,?)", evidence)
+        log.warning("%d logged post(s) could be any of several stored posts: kept as evidence"
+                    " in my_post_collisions", len(evidence))
+    if insert or evidence:
+        count_collided(conn, sorted({_key(r) for r in insert} | {e[:6] for e in evidence}))
     classify_ids(conn)
     return new
+
+
+def reconcile_collisions(conn) -> dict:
+    """PR 5 (database version 22): makes every post that PR 4 kept in
+    my_post_collisions a post of its own in my_posts, from every field it
+    saved, and marks it reconciled (the row stays). PR 4 kept a post there
+    only when it was another post than the stored ones (or one more of
+    identical ones in a file), so each is a post; one marked "identity
+    uncertain" could be any of several stored posts and stays evidence only.
+    Returns counts for the reconciliation report."""
+    report = {"posts_before": conn.execute("SELECT COUNT(*) FROM my_posts").fetchone()[0],
+              "collisions": 0, "made_posts": 0, "evidence": 0, "already": 0}
+    made, marks = [], []
+    taken: dict = {}
+    for row in conn.execute(
+            "SELECT region, character, posted_at, item_id, quantity, unit_price, fingerprint,"
+            " reason, detail, imported_at, reconciled FROM my_post_collisions"
+            " ORDER BY region, character, posted_at, imported_at, fingerprint").fetchall():
+        report["collisions"] += 1
+        if row[10]:
+            report["already"] += 1
+            continue
+        if "uncertain" in (row[7] or ""):
+            report["evidence"] += 1
+            continue
+        detail = json.loads(row[8] or "{}")
+        post = detail.get("post") or detail    # PR 4: every field under "post"
+        r = dict(zip(("region", "character", "posted_at", "item_id", "quantity", "unit_price"),
+                     row[:6]))
+        values = []
+        for f in _FIELDS:
+            if f in r:
+                values.append(r[f])
+            elif f == "imported_at":
+                values.append(post.get(f) or row[9])
+            elif f == "suffix":
+                values.append(post.get(f) or "")
+            else:
+                values.append(post.get(f))
+        k = tuple(row[:6])
+        if k not in taken:
+            taken[k] = {i for (i,) in conn.execute(
+                "SELECT ident FROM my_posts WHERE region=? AND character=? AND posted_at=?"
+                " AND item_id=? AND quantity=? AND unit_price=?", k)}
+        ident = _ident(post.get("seq"), taken[k])
+        taken[k].add(ident)
+        made.append((*values, ident))
+        marks.append((*k, row[6]))
+    conn.executemany(f"INSERT INTO my_posts ({_POST_COLUMNS}, ident)"
+                     f" VALUES ({','.join('?' * (len(_FIELDS) + 1))})", made)
+    conn.executemany("UPDATE my_post_collisions SET reconciled = 1 WHERE region=? AND"
+                     " character=? AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?"
+                     " AND fingerprint=?", marks)
+    report["made_posts"] = len(made)
+    count_collided(conn)
+    classify_ids(conn)
+    report["posts_after"] = conn.execute("SELECT COUNT(*) FROM my_posts").fetchone()[0]
+    return report
+
+
+def count_collided(conn, keys=None) -> None:
+    """collided = the other posts of the key plus the evidence of the key not
+    yet made a post (None when 0). keys: those to count again (all: None)."""
+    sql = ("UPDATE my_posts SET collided = NULLIF((SELECT COUNT(*) - 1 FROM my_posts o"
+           " WHERE o.region = my_posts.region AND o.character = my_posts.character"
+           " AND o.posted_at = my_posts.posted_at AND o.item_id = my_posts.item_id"
+           " AND o.quantity = my_posts.quantity AND o.unit_price = my_posts.unit_price)"
+           " + (SELECT COUNT(*) FROM my_post_collisions c WHERE c.region = my_posts.region"
+           " AND c.character = my_posts.character AND c.posted_at = my_posts.posted_at"
+           " AND c.item_id = my_posts.item_id AND c.quantity = my_posts.quantity"
+           " AND c.unit_price = my_posts.unit_price AND c.reconciled IS NULL), 0)")
+    if keys is None:
+        conn.execute(sql)
+    else:
+        conn.executemany(sql + " WHERE region=? AND character=? AND posted_at=? AND item_id=?"
+                         " AND quantity=? AND unit_price=?", keys)
 
 
 def import_broker(conn, db: dict, region: str, now: float | None = None) -> tuple[int, int]:

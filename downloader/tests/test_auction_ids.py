@@ -75,7 +75,7 @@ def test_migration_21_marks_old_ids_and_changes_nothing_else(tmp_path):
     db.conn.commit()
     before = db.conn.execute("SELECT posted_at, item_id, quantity, unit_price, auction_id"
                              " FROM my_posts ORDER BY unit_price").fetchall()
-    assert migrations.apply(db.conn) == [21]
+    assert migrations.apply(db.conn) == [21, 22]
     rows = db.conn.execute("SELECT unit_price, auction_id, id_match FROM my_posts"
                            " ORDER BY unit_price").fetchall()
     # the two posts a second apart: 'lifo' (ids may be swapped); the lone one: 'legacy'
@@ -111,54 +111,56 @@ def imported(tmp_path, *files):
     news = [ownresults.import_broker(db.conn, ownresults.read_broker(f), "eu", now=T0)[0]
             for f in files]
     posts = db.conn.execute("SELECT suffix, duration_h, deposit, auction_id, id_match, seq,"
-                            " collided FROM my_posts ORDER BY posted_at, unit_price").fetchall()
+                            " collided, ident FROM my_posts"
+                            " ORDER BY posted_at, unit_price, ident").fetchall()
     clashes = db.conn.execute("SELECT fingerprint, reason, detail FROM my_post_collisions"
                               " ORDER BY fingerprint").fetchall()
     db.close()
     return news, posts, clashes
 
 
+# PR 5: posts that share character, second, item, units and price are each a post
 def test_two_identical_posts_in_one_second_are_both_kept(tmp_path):
     # through a SavedVariables import, as the game writes it
     f = log(post(T0, auction=1, match="same", seq=7), post(T0, auction=2, match="single", seq=8))
     news, posts, clashes = imported(tmp_path, f)
-    assert news == [1]
-    assert posts == [("", 8, 50, 1, "same", 7, 1)]          # its id is not trusted any more
-    assert [c[0] for c in clashes] == ["|8|50|2|8#0"]
-    assert '"auction_id": 2' in clashes[0][2] and '"seq": 8' in clashes[0][2]
-    assert ownresults.trusted_id(dict(zip(("suffix", "duration_h", "deposit", "auction_id",
-                                           "id_match", "seq", "collided"), posts[0]))) is None
+    assert news == [2] and not clashes
+    assert posts == [("", 8, 50, 1, "same", 7, 1, "s7.0"), ("", 8, 50, 2, "single", 8, 1, "s8.0")]
+    # with a post number each post has its own row and its own idMatch: the id stands
+    assert ownresults.trusted_id({"auction_id": 1, "id_match": "same", "seq": 7,
+                                  "collided": 1}) == 1
 
 
 def test_a_file_read_again_changes_nothing(tmp_path):
     f = log(post(T0, auction=1, match="same"), post(T0, auction=2, match="same"),
             post(T0 + 300, 1300, auction=3, match="single"))
     news, posts, clashes = imported(tmp_path, f, f, f)
-    assert news == [2, 0, 0]
-    assert len(posts) == 2 and len(clashes) == 1
-    assert posts[0][-1] == 1 and posts[1][-1] is None
+    assert news == [3, 0, 0] and not clashes
+    assert [p[-2:] for p in posts] == [(1, "n.0"), (1, "n.1"), (None, "n.0")]
+    # without a post number two posts of one key may have swapped ids: not trusted
+    assert ownresults.trusted_id({"auction_id": 1, "id_match": "same", "collided": 1}) is None
 
 
 def test_same_key_but_another_duration_deposit_or_suffix_is_another_post(tmp_path):
     for n, other in enumerate((post(T0, duration=3), post(T0, deposit=80),
                                post(T0, suffix="of the Bear"))):
         (tmp_path / str(n)).mkdir()
-        _news, posts, clashes = imported(tmp_path / str(n), log(post(T0)), log(other))
-        assert len(posts) == 1 and posts[0][-1] == 1, other
-        assert clashes and "different post with this key is stored" in clashes[0][1]
+        news, posts, clashes = imported(tmp_path / str(n), log(post(T0)), log(other))
+        assert news == [1, 1] and len(posts) == 2 and not clashes, other
+        assert [p[-2:] for p in posts] == [(1, "n.0"), (1, "n.1")]
 
 
 def test_identical_posts_with_different_ids_from_two_files(tmp_path):
-    _news, posts, clashes = imported(tmp_path, log(post(T0, auction=1, match="single")),
-                                     log(post(T0, auction=2, match="single")))
-    assert posts[0][3] == 1 and posts[0][-1] == 1 and len(clashes) == 1
+    news, posts, _ = imported(tmp_path, log(post(T0, auction=1, match="single")),
+                              log(post(T0, auction=2, match="single")))
+    assert news == [1, 1] and [p[3] for p in posts] == [1, 2]
 
 
 def test_a_post_imported_without_id_is_enriched_later(tmp_path):
     news, posts, clashes = imported(tmp_path, log(post(T0, seq=4)),
                                     log(post(T0, auction=11, match="single", seq=4)))
     assert news == [1, 0] and not clashes
-    assert posts == [("", 8, 50, 11, "single", 4, None)]
+    assert posts == [("", 8, 50, 11, "single", 4, None, "s4.0")]
 
 
 def test_old_logs_imported_after_migration_21_are_classified(tmp_path):
@@ -168,7 +170,68 @@ def test_old_logs_imported_after_migration_21_are_classified(tmp_path):
     assert [p[4] for p in posts] == ["lifo", "lifo", "legacy"]
 
 
-# -- final review of PR 101: collisions keep everything and never collapse ----------------------
+def test_three_old_posts_with_one_key_and_different_ids_from_three_files(tmp_path):
+    # no seq (Price Broker before 2.6.0), one post per file, each with its own id
+    files = [log(post(T0, auction=a)) for a in (1, 2, 3)]
+    news, posts, _ = imported(tmp_path, *files)
+    assert news == [1, 1, 1]
+    assert [(p[3], p[6], p[7]) for p in posts] == [(1, 2, "n.0"), (2, 2, "n.1"), (3, 2, "n.2")]
+    # every file read again (any order): nothing new, nothing changed
+    news, again, clashes = imported(tmp_path, files[2], files[0], files[1])
+    assert news == [0, 0, 0] and again == posts and not clashes
+
+
+def test_a_post_that_gets_its_id_later_is_filled_in(tmp_path):
+    first = log(post(T0, auction=1, match="single", seq=1), post(T0, seq=2))
+    later = log(post(T0, auction=1, match="single", seq=1),
+                post(T0, auction=2, match="single", seq=2))
+    news, posts, clashes = imported(tmp_path, first, later, later, first)
+    assert news == [2, 0, 0, 0] and not clashes
+    assert posts == [("", 8, 50, 1, "single", 1, 1, "s1.0"), ("", 8, 50, 2, "single", 2, 1, "s2.0")]
+
+
+def test_an_uncertain_late_id_is_kept_as_evidence(tmp_path):
+    # the stored posts: id 1 and two more of its key with no id yet. Then a
+    # file shows id 7 for one of the two: which one cannot be told, so the
+    # reading is kept as evidence, nothing is overwritten
+    news, posts, _ = imported(tmp_path, log(post(T0, auction=1), post(T0), post(T0)),
+                              log(post(T0, auction=1), post(T0, auction=7)))
+    assert news == [3, 0]
+    assert [p[3] for p in posts] == [1, None, None]
+    clashes = _collisions(tmp_path)
+    assert [c[0] for c in clashes] == ["|8|50|7|#0"]
+    assert "identity uncertain" in clashes[0][1] and clashes[0][2]["post"]["auction_id"] == 7
+    assert [p[6] for p in posts] == [3, 3, 3]          # 2 other posts + 1 evidence each
+    # read again: the same evidence, nothing more
+    news, again, _ = imported(tmp_path, log(post(T0, auction=1), post(T0, auction=7)))
+    assert news == [0] and again == posts and len(_collisions(tmp_path)) == 1
+
+
+def test_identical_old_posts_that_get_an_id_are_filled_in(tmp_path):
+    # three identical posts, then the same three with one id known: the two
+    # read without id match two of them, so the one left takes the id
+    news, posts, clashes = imported(tmp_path, log(post(T0), post(T0), post(T0)),
+                                    log(post(T0), post(T0), post(T0, auction=7)))
+    assert news == [3, 0] and not clashes
+    assert [p[3] for p in posts] == [None, None, 7]
+
+
+def test_identity_across_characters_resets_and_restored_backups(tmp_path):
+    # two characters (or two installations: another account folder counts
+    # from 1 again) with the same post number never meet: the character is
+    # in the key
+    news, posts, _ = imported(tmp_path, log(post(T0, seq=1, char="A"), post(T0, seq=1, char="B")))
+    assert news == [2]
+    # a restored backup counts again from an older number: the same number
+    # with another listing time, deposit or auction id is another post
+    (tmp_path / "r").mkdir()
+    news, posts, clashes = imported(tmp_path / "r", log(post(T0, auction=5, seq=3)),
+                                    log(post(T0, auction=6, seq=3)),
+                                    log(post(T0, deposit=70, seq=3)))
+    assert news == [1, 1, 1] and not clashes
+    assert [p[-1] for p in posts] == ["s3.0", "s3.1", "s3.2"]
+
+
 def _collisions(tmp_path):
     db = HistoryDB(tmp_path / "history.db")
     rows = db.conn.execute("SELECT fingerprint, reason, detail FROM my_post_collisions"
@@ -177,64 +240,73 @@ def _collisions(tmp_path):
     return [(fp, why, json.loads(d)) for fp, why, d in rows]
 
 
-def test_a_collision_keeps_every_field_of_the_post(tmp_path):
-    imported(tmp_path, log(post(T0, auction=1, match="single", seq=1)),
-             log(post(T0, suffix="of the Bear", duration=3, deposit=80, auction=2,
-                      match="fifo", seq=2)))
-    (_fp, _why, detail), = _collisions(tmp_path)
-    kept = detail["post"]
-    assert set(kept) == {c.strip() for c in ownresults._POST_COLUMNS.split(",")}
-    assert (kept["suffix"], kept["duration_h"], kept["deposit"], kept["auction_id"],
-            kept["id_match"], kept["seq"], kept["market"], kept["character"]) == \
-        ("of the Bear", 24, 80, 2, "fifo", 2, "pve_horde", "Tester")
+# -- migration 22: the posts PR 4 kept in my_post_collisions become posts ----------------------
+def _v21_db(tmp_path):
+    """A database as PR 4 left it: my_posts keyed without ident, three posts
+    kept in my_post_collisions (two posts of their own, one uncertain)."""
+    db = HistoryDB(tmp_path / "history.db")
+    c = db.conn
+    c.execute("DROP TABLE my_posts")
+    c.execute(migrations.MY_POSTS_V22.format(schema="main").replace("my_posts_v22", "my_posts")
+              .replace("    ident       TEXT NOT NULL DEFAULT 'n.0',\n", "")
+              .replace(", unit_price, ident)", ", unit_price)"))
+    cols = ", ".join(migrations.V22_COLUMNS)
+    kept = ("eu", "Tester", T0, 2589, "", "Linen", 5, 1100, 24, 50, None, "pve_horde", "R", T0 - 9,
+            None, None, None, None, None, None, 1, 1, "single", 1, 3)
+    c.execute(f"INSERT INTO my_posts ({cols}) VALUES ({','.join('?' * 25)})", kept)
+    lone = kept[:2] + (T0 + H,) + kept[3:21] + (9, "legacy", None, None)
+    c.execute(f"INSERT INTO my_posts ({cols}) VALUES ({','.join('?' * 25)})", lone)
+    c.execute("ALTER TABLE my_post_collisions RENAME TO old_c")
+    c.execute("CREATE TABLE my_post_collisions AS SELECT region, character, posted_at, item_id,"
+              " quantity, unit_price, fingerprint, reason, detail, imported_at FROM old_c")
+    c.execute("DROP TABLE old_c")
+    fields = [f.strip() for f in ownresults._POST_COLUMNS.split(",")]
+
+    def clash(fp, why, **changes):
+        p = dict(zip(fields, kept[:24]))
+        p.update(changes)
+        c.execute("INSERT INTO my_post_collisions VALUES (?,?,?,?,?,?,?,?,?,?)",
+                  ("eu", "Tester", T0, 2589, 5, 1100, fp, why, json.dumps({"post": p}), T0 - 5))
+    clash("of the Bear|24|50|2|2#0", "a different post with this key is stored",
+          suffix="of the Bear", auction_id=2, seq=2, deposit=50, name="Linen of the Bear")
+    clash("|8|50|3|#0", "another post of the same file has this key",
+          duration_h=8, auction_id=3, id_match="fifo", seq=None)
+    clash("|24|50|7|#0", "may be the same post as 2 stored ones (identity uncertain: kept,"
+          " to reconcile in PR 5)", auction_id=7, seq=None)
+    c.execute("UPDATE meta SET value='21' WHERE key='schema_version'")
+    c.commit()
+    return db
 
 
-def test_three_old_posts_with_one_key_and_different_ids_from_three_files(tmp_path):
-    # no seq (Price Broker before 2.6.0), one post per file, each with its own id
-    files = [log(post(T0, auction=a)) for a in (1, 2, 3)]
-    news, posts, _ = imported(tmp_path, *files)
-    assert news == [1, 0, 0]
-    assert posts[0][3] == 1 and posts[0][-1] == 2              # kept, its id untrusted
-    clashes = _collisions(tmp_path)
-    assert sorted(c[2]["post"]["auction_id"] for c in clashes) == [2, 3]
-    assert len({c[0] for c in clashes}) == 2
-    # every file read again (any order): nothing new, nothing lost
-    news, posts, _ = imported(tmp_path, files[2], files[0], files[1])
-    assert news == [0, 0, 0] and posts[0][-1] == 2
-    assert [c[:2] for c in _collisions(tmp_path)] == [c[:2] for c in clashes]
-
-
-def test_a_colliding_post_that_gets_its_id_later_is_filled_in_not_lost(tmp_path):
-    # the kept post (id 1) and a second post of the same key read before its id
-    first = log(post(T0, auction=1, match="single", seq=1), post(T0, seq=2))
-    later = log(post(T0, auction=1, match="single", seq=1),
-                post(T0, auction=2, match="single", seq=2))
-    news, posts, _ = imported(tmp_path, first, later, later, first)
-    assert news == [1, 0, 0, 0]
-    (fp, _why, detail), = _collisions(tmp_path)
-    assert fp == "|8|50|2|2#0"
-    assert detail["post"]["auction_id"] == 2 and detail["post"]["id_match"] == "single"
-    assert detail["earlier"] == ["|8|50||2#0"]
-    assert posts == [("", 8, 50, 1, "single", 1, 1)]
-
-
-def test_an_uncertain_late_id_is_kept_as_evidence(tmp_path):
-    # the kept post has id 1; two more posts of its key had no id yet. Then a
-    # file shows id 7 for one of them: which one cannot be known, so the new
-    # reading is kept beside them, nothing is overwritten (PR 5 reconciles)
-    news, _posts, _ = imported(tmp_path, log(post(T0, auction=1), post(T0), post(T0)),
-                               log(post(T0, auction=1), post(T0, auction=7)))
-    clashes = _collisions(tmp_path)
-    assert news == [1, 0]
-    assert [c[0] for c in clashes] == ["|8|50|7|#0", "|8|50||#0", "|8|50||#1"]
-    assert "identity uncertain" in clashes[0][1]
-    assert clashes[0][2]["post"]["auction_id"] == 7
-
-
-def test_identical_old_posts_that_get_an_id_are_filled_in(tmp_path):
-    # three identical posts, then the same three with one id known: whichever
-    # it is, they are alike, so the one left unmatched takes it
-    news, _posts, _ = imported(tmp_path, log(post(T0), post(T0), post(T0)),
-                               log(post(T0), post(T0), post(T0, auction=7)))
-    assert news == [1, 0]
-    assert [c[0] for c in _collisions(tmp_path)] == ["|8|50|7|#0", "|8|50||#0"]
+def test_migration_22_makes_the_kept_collisions_posts_and_keeps_the_evidence(tmp_path):
+    db = _v21_db(tmp_path)
+    before = db.conn.execute("SELECT * FROM my_posts ORDER BY posted_at").fetchall()
+    assert migrations.apply(db.conn) == [22]
+    c = db.conn
+    rows = c.execute("SELECT suffix, name, duration_h, auction_id, id_match, seq, imported_at,"
+                     " market, realm, ident, collided FROM my_posts"
+                     " ORDER BY posted_at, ident").fetchall()
+    assert rows == [
+        ("", "Linen", 8, 3, "fifo", None, T0 - 9, "pve_horde", "R", "n.0", 3),
+        ("", "Linen", 24, 1, "single", 1, T0 - 9, "pve_horde", "R", "s1.0", 3),
+        ("of the Bear", "Linen of the Bear", 24, 2, "single", 2, T0 - 9, "pve_horde", "R",
+         "s2.0", 3),
+        ("", "Linen", 24, 9, "legacy", None, T0 - 9, "pve_horde", "R", "n.0", None)]
+    # every stored row is unchanged but for collided and its ident
+    after = {r[:24] for r in c.execute("SELECT * FROM my_posts")}
+    assert {r[:24] for r in before} <= after
+    marks = c.execute("SELECT fingerprint, reconciled FROM my_post_collisions"
+                      " ORDER BY fingerprint").fetchall()
+    assert marks == [("of the Bear|24|50|2|2#0", 1), ("|24|50|7|#0", None), ("|8|50|3|#0", 1)]
+    report = json.loads(c.execute("SELECT value FROM meta WHERE key='posts_v22_report'")
+                        .fetchone()[0])
+    assert report == {"posts_before": 2, "collisions": 3, "made_posts": 2, "evidence": 1,
+                      "already": 0, "posts_after": 4}
+    # a file with those posts read again changes nothing
+    f = log(post(T0, auction=1, match="single", seq=1, duration=3),
+            post(T0, suffix="of the Bear", duration=3, auction=2, match="single", seq=2))
+    assert ownresults.import_broker(c, ownresults.read_broker(f), "eu", now=T0)[0] == 0
+    assert c.execute("SELECT COUNT(*) FROM my_posts").fetchone()[0] == 4
+    # and the migration does not run twice: version 22 is stored
+    assert migrations.apply(c) == []
+    db.close()

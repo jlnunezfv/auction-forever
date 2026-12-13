@@ -403,13 +403,18 @@ CREATE TABLE IF NOT EXISTS my_posts (
     id_match    TEXT,             -- PR 4: how sure the id is (ownresults.SURE_ID): single /
                                   -- same / fifo / foreign (2.6.0+), legacy / lifo (older)
     seq         INTEGER,          -- PR 4: the addon's number of the post (2.6.0+)
-    collided    INTEGER,          -- PR 4: other posts sharing this key (my_post_collisions)
-    PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price)
+    collided    INTEGER,          -- other posts (and unresolved evidence) sharing the first
+                                  -- six key columns: then an id without seq is not trusted
+    -- PR 5 (database version 22): which post of those sharing the first six
+    -- key columns: "s<seq>.<k>" (2.6.0+) or "n.<k>" (ownresults._ident)
+    ident       TEXT NOT NULL DEFAULT 'n.0',
+    PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price, ident)
 ) WITHOUT ROWID;
 -- PR 4 (review P1-11): posts whose my_posts key (one-second resolution, no
--- suffix, duration or deposit) another post already holds. Kept here instead
--- of being dropped; the post with the key gets collided > 0. A full post
--- identity is roadmap PR 5 (Measurement Integrity).
+-- suffix, duration or deposit) another post already held, kept whole instead
+-- of being dropped. PR 5 (version 22) made each a post of its own in my_posts
+-- (reconciled = 1, the row stays); since then only evidence whose identity
+-- cannot be told (it may be any of several stored posts) is added here.
 CREATE TABLE IF NOT EXISTS my_post_collisions (
     region      TEXT NOT NULL,
     character   TEXT NOT NULL,
@@ -421,6 +426,7 @@ CREATE TABLE IF NOT EXISTS my_post_collisions (
     reason      TEXT,
     detail      TEXT,             -- JSON: post = every field of the logged post
     imported_at INTEGER NOT NULL,
+    reconciled  INTEGER,          -- PR 5: 1 = made a post of its own in my_posts
     PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price, fingerprint)
 );
 -- What your characters carry (bags, bank, mail), saved by Price Broker Forever.
