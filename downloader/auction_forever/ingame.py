@@ -37,7 +37,8 @@ from pathlib import Path
 from . import dbfiles
 from .dbtx import addon_tx
 from .scan_reader import (READABLE_FORMAT_VERSIONS, VARIABLE_NAME, MailResult, Scan,
-                          _mail_from_table, _scan_from_table, parse_saved_variables)
+                          _mail_from_table, _scan_from_table, is_partial,
+                          parse_saved_variables, salvage_saved_variables)
 from .suffixes import BONUS_SUFFIXES
 
 log = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ class CheckResult:
     new_mails: int = 0      # mailbox results (sold / expired / cancelled) stored
     rematched: int = 0
     problem: str = ""
+    warnings: list[str] = field(default_factory=list)   # PR 5: data lost before import
 
     def text(self) -> str:
         if self.problem:
@@ -77,6 +79,8 @@ class CheckResult:
             text += f", {self.new_mails} new mailbox result(s)"
         if self.deleted:
             text += " and the file removed from SavedVariables"
+        if self.warnings:
+            text += ". Warning: " + "; ".join(self.warnings)
         return text + "."
 
 
@@ -332,25 +336,92 @@ def import_scans(conn, scans: list[Scan], region: str, source: str) -> list[str]
     return new_rows
 
 
-def load_file(data: bytes, stored: frozenset | set = frozenset()
-              ) -> tuple[list[Scan], list[MailResult]]:
+def load_file(data: bytes, stored: frozenset | set = frozenset(), salvage: bool = False,
+              lost: dict | None = None) -> tuple[list[Scan], list[MailResult]]:
     """The scans and the mailbox results of an addon file (parsed once).
     The scans whose id is in `stored` come without their auctions: the file
     holds every scan the addon still keeps, and import_scans skips the ones
-    stored with their rows anyway."""
+    stored with their rows anyway.
+
+    PR 5 (A5-16): one scan or mail that cannot be read is skipped (counted
+    in `lost`), not fatal. salvage=True reads a cut file (scan_reader.
+    salvage_saved_variables): the scan or mail the file ends inside of is
+    left out, and lost["cut"] is set."""
     text = data.decode("latin-1")
-    db = parse_saved_variables(text).get(VARIABLE_NAME)
+    lost = {} if lost is None else lost
+    if salvage:
+        variables, lost["cut"] = salvage_saved_variables(text)
+    else:
+        variables = parse_saved_variables(text)
+    db = variables.get(VARIABLE_NAME)
     if not isinstance(db, dict):
         return [], []
     if db.get("formatVersion") not in READABLE_FORMAT_VERSIONS:
         raise ValueError(f"unsupported formatVersion {db.get('formatVersion')!r}")
-    scans = [_scan_from_table(t, str(t.get("id", "")) not in stored)
-             for t in db.get("scans") or [] if isinstance(t, dict)]
-    mails = [_mail_from_table(r) for r in db.get("mailResults") or [] if isinstance(r, dict)]
+    scans, mails = [], []
+    for t in db.get("scans") or []:
+        if not isinstance(t, dict) or is_partial(t):
+            lost["scans"] = lost.get("scans", 0) + 1
+            continue
+        try:
+            scans.append(_scan_from_table(t, str(t.get("id", "")) not in stored))
+        except (ValueError, TypeError) as exc:
+            log.warning("Skipped an unreadable scan: %s", exc)
+            lost["scans"] = lost.get("scans", 0) + 1
+    for r in db.get("mailResults") or []:
+        if not isinstance(r, dict) or is_partial(r):
+            lost["mails"] = lost.get("mails", 0) + 1
+            continue
+        try:
+            mails.append(_mail_from_table(r))
+        except (ValueError, TypeError) as exc:
+            log.warning("Skipped an unreadable mailbox result: %s", exc)
+            lost["mails"] = lost.get("mails", 0) + 1
     return scans, mails
 
 
+def file_warnings(conn, scans: list[Scan], mails: list[MailResult], region: str,
+                  stored: set | frozenset, lost: dict) -> list[str]:
+    """PR 5 (A2-27, A5-12): what this file lost before the app could read it.
+      * a scan whose rows the addon dropped (it keeps the last few full
+        scans) before they were imported;
+      * rows or whole scans / mails that could not be read, or a cut file;
+      * the mailbox results at the addon's cap (5000) whose oldest is newer
+        than the newest one stored for those characters: those between
+        were dropped unread.
+    Nothing is changed; the lines go to the log and the check's text."""
+    out = []
+    dropped = [s for s in scans if s.rows_dropped and s.is_complete and s.id not in stored
+               and s.auction_count]
+    if dropped:
+        out.append(f"{len(dropped)} scan(s) lost their rows in game before being imported"
+                   " (more full scans than the scanner keeps between two /reload)")
+    bad = sum(s.bad_rows for s in scans)
+    if bad:
+        out.append(f"{bad} unreadable auction row(s) skipped")
+    if lost.get("cut"):
+        out.append("the file was cut (the game stopped while writing it): what it still"
+                   " held was read")
+    if lost.get("scans") or lost.get("mails"):
+        out.append(f"{lost.get('scans', 0)} scan(s) and {lost.get('mails', 0)} mailbox"
+                   " result(s) could not be read")
+    if len(mails) >= MAIL_CAP:
+        chars = sorted({m.character for m in mails})
+        oldest = min(m.received_at for m in mails)
+        try:
+            newest = conn.execute(
+                "SELECT MAX(received_at) FROM my_auction_results WHERE region = ? AND character"
+                f" IN ({','.join('?' * len(chars))})", (region, *chars)).fetchone()[0]
+        except sqlite3.OperationalError:
+            newest = None
+        if newest is not None and oldest > newest:
+            out.append("the scanner's mailbox log is full and starts after the newest result"
+                       " already imported: results in between were dropped before import")
+    return out
+
+
 MAIL_OUTCOMES = ("sold", "expired", "cancelled")
+MAIL_CAP = 5000   # Mail.lua KEEP_RESULTS: the scanner keeps this many mailbox results
 
 
 def _mail_house(conn, region: str, mail: MailResult) -> int | None:
@@ -676,23 +747,36 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
             name = copy_name(source)
             step(f"reading {len(data) / 1e6:,.1f} MB")
+            have = {sid for (sid,) in conn.execute(
+                "SELECT scan_id FROM addon_scans WHERE rows_stored > 0")}
+            lost: dict = {}
             try:
-                have = {sid for (sid,) in conn.execute(
-                    "SELECT scan_id FROM addon_scans WHERE rows_stored > 0")}
-                scans, mails = load_file(data, have)
+                scans, mails = load_file(data, have, lost=lost)
             except (ValueError, OSError) as exc:
-                result.problem = f"could not read {source.name}: {exc}"
                 log.warning("Could not read %s: %s", source, exc)
                 bad = target_dir / name.replace(".lua", f"-last{BAD_SUFFIX}")
                 try:
                     bad.write_bytes(data)  # one copy to look at; good copies untouched
                 except OSError as err:
                     log.warning("Could not keep a copy of %s: %s", source, err)
-                continue  # kept in SavedVariables: maybe the game was still writing it
+                # PR 5 (A5-16): a cut file still holds complete scans and mails
+                try:
+                    scans, mails = load_file(data, have, salvage=True, lost=lost)
+                except (ValueError, OSError):
+                    scans, mails = [], []
+                if not (scans or mails):
+                    result.problem = f"could not read {source.name}: {exc}"
+                    continue  # kept in SavedVariables: maybe the game was still writing it
+            for line in file_warnings(conn, scans, mails, region, have, lost):
+                log.warning("%s: %s", source.name, line)
+                result.warnings.append(line)
             target = target_dir / name.replace(".lua", f"-{stamp}.lua")
-            target.write_bytes(data)
+            if not lost.get("cut"):
+                # a cut file is kept only as the one -last.bad copy (PR 98): the good
+                # copies are never pushed out by it
+                target.write_bytes(data)
+                _keep_newest(target_dir, name[:-len(".lua")])
             result.copied.append(target)
-            _keep_newest(target_dir, name[:-len(".lua")])
             step("storing the new scans")
             ids = import_scans(conn, scans, region, str(source))
             imported += ids

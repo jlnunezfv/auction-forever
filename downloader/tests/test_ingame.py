@@ -372,3 +372,66 @@ def test_unreadable_file_never_pushes_good_copies_out(tmp_path):
     assert len(list(folder.glob("ACC1-AuctionForeverScanner-*.lua"))) == 1
     bads = list(folder.glob("*" + ingame.BAD_SUFFIX))
     assert len(bads) == 1 and bads[0].read_bytes().endswith(str(ingame.KEEP_COPIES + 2).encode())
+
+
+# -- PR 5 (A2-27, A5-12, A5-16): data lost before import is told, and kept ------------------
+def test_a_cut_file_still_gives_its_complete_scans(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    cut = LUA[:LUA.index('["house"] = "Horde"') + 5]      # the game stopped while writing
+    source.write_bytes(cut.encode("utf-8"))
+    data_dir = tmp_path / "data"
+    res = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 600)
+    assert res.new_scans == 1 and not res.problem
+    assert any("the file was cut" in w for w in res.warnings)
+    assert any("1 scan(s) and 0 mailbox result(s) could not be read" in w for w in res.warnings)
+    assert "Warning:" in res.text()
+    folder = data_dir / "addon-files"
+    # kept only as the one bad copy: never as a good copy
+    assert not list(folder.glob("ACC1-AuctionForeverScanner-2*.lua"))
+    assert len(list(folder.glob("*" + ingame.BAD_SUFFIX))) == 1
+    data = MarketData(db_path, "eu")
+    assert [s["status"] for s in data.ingame_scans()] == ["complete"]
+
+
+def test_one_bad_row_no_longer_rejects_the_file(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    source.write_bytes(LUA.replace('"4306;item:4306::::::;20;300;20;400;0;3;1;5;Bob;0"',
+                                   '"4306;item:4306;broken"').encode("utf-8"))
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 600)
+    assert res.new_scans == 1 and "1 unreadable auction row(s) skipped" in res.warnings
+    rows = MarketData(db_path, "eu").ingame_auctions(f"{SCAN_AT}-Alliance")
+    assert len(rows) == 4
+
+
+def test_a_scan_whose_rows_the_addon_dropped_is_told(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    text = LUA.replace('["auctions"] = {', '["rowsDropped"] = true, ["auctionsX"] = {', 1)
+    source.write_bytes(text.encode("utf-8"))
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 600)
+    assert any("lost their rows in game before being imported" in w for w in res.warnings)
+
+
+def test_a_full_post_log_that_starts_after_the_last_import_is_told(tmp_path):
+    from auction_forever import ownresults
+
+    db = HistoryDB(tmp_path / "history.db")
+
+    def log(start, n):
+        rows = "".join(f'{{ ["at"] = {start + i}, ["itemID"] = 2589, ["quantity"] = 1,'
+                       f' ["unitPrice"] = {100 + i}, ["character"] = "Me" }},' for i in range(n))
+        return ownresults.read_broker(f'PriceBrokerForeverDB = {{ ["postLog"] = {{ {rows} }} }}'
+                                      .encode())
+    first = log(1000, 10)
+    assert ownresults.log_gaps(db.conn, first, "eu") == []
+    ownresults.import_broker(db.conn, first, "eu", now=2000)
+    # not full: a later start is just no posts in between
+    assert ownresults.log_gaps(db.conn, log(9000, 20), "eu") == []
+    full = log(90000, ownresults.LOG_CAP)
+    lines = ownresults.log_gaps(db.conn, full, "eu")
+    assert len(lines) == 1 and "post log is full (500)" in lines[0]
+    # full but overlapping what is stored: nothing lost
+    assert ownresults.log_gaps(db.conn, log(1005, ownresults.LOG_CAP), "eu") == []
+    db.close()

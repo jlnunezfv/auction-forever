@@ -350,6 +350,34 @@ def count_collided(conn, keys=None) -> None:
 
 
 BUY_FOR = ("flip", "craft", "list")   # sections of the Broker Buy list (Buy.lua)
+LOG_CAP = 500     # Price Broker keeps this many posts / purchases (Core.lua MAX_LOG, Buy.lua)
+
+
+def log_gaps(conn, db: dict, region: str) -> list[str]:
+    """PR 5 (A2-27, A5-12): the postLog or buyLog at the addon's cap whose
+    oldest entry is newer than the newest one already stored for its
+    characters: the entries in between were dropped in game before the app
+    could read them. Call before importing. Nothing is changed."""
+    out = []
+    for key, table, column, what in (("postLog", "my_posts", "posted_at", "post"),
+                                     ("buyLog", "my_buys", "bought_at", "purchase")):
+        entries = [e for e in _list(db.get(key)) if isinstance(e, dict) and _num(e.get("at"))]
+        if len(entries) < LOG_CAP:
+            continue
+        chars = sorted({str(e.get("character") or "") for e in entries})
+        oldest = min(_num(e["at"]) for e in entries)
+        try:
+            newest = conn.execute(
+                f"SELECT MAX({column}) FROM {table} WHERE region = ? AND character IN"
+                f" ({','.join('?' * len(chars))})", (region, *chars)).fetchone()[0]
+        except sqlite3.OperationalError:
+            newest = None
+        if newest is not None and oldest > newest:
+            hours = (oldest - newest) / 3600
+            out.append(f"the {what} log is full ({len(entries)}) and starts {hours:.1f} h after"
+                       f" the newest {what} imported: the {what}s in between were dropped in game"
+                       " before import (/reload more often)")
+    return out
 
 
 def import_broker(conn, db: dict, region: str, now: float | None = None) -> tuple[int, int]:
@@ -481,6 +509,10 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                 continue
             try:
                 raw, gold = read_broker_file(data)
+                warnings = log_gaps(db.conn, raw, region)
+                for line in warnings:
+                    log.warning("%s: %s", f.name, line)
+                status["warnings"] = warnings
                 p, i = import_broker(db.conn, raw, region)
                 from . import crafting, goldledger
                 status["recipes"] = crafting.import_game(db.conn, raw)
@@ -512,8 +544,11 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                 mark_own_results(db.conn, posts)
         if not read:
             return ""
-        return (f"Price Broker file: {posts} new post(s) of yours, {inv} item(s) in your"
+        text = (f"Price Broker file: {posts} new post(s) of yours, {inv} item(s) in your"
                 f" bags, bank and mail, {gold_rows} new gold change(s).")
+        if status.get("warnings"):
+            text += " Warning: " + "; ".join(status["warnings"]) + "."
+        return text
     finally:
         db.close()
 
