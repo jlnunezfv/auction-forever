@@ -243,6 +243,29 @@ class LedgerBasics(LedgerTest):
         seqs = [int(r[0]) for r in rows(self.char())]
         self.assertEqual(seqs, list(range(1, len(seqs) + 1)))
 
+    def test_a_reload_writes_resume_after_its_logout(self):
+        # PR 5 (A4-35): the game writes a logout at /reload; 2.7.0 adds "resume"
+        self.lua.execute('Mock.FireEvent("PLAYER_LOGOUT")')
+        self.ns.Ledger.money = None
+        self.lua.execute('Mock.FireEvent("PLAYER_ENTERING_WORLD", false, true)')
+        self.assertEqual(self.sources()[-2:], [("logout", 0), ("resume", 0)])
+        # entering the world again in the same session (a portal): no row
+        self.lua.execute('Mock.FireEvent("PLAYER_ENTERING_WORLD", false, false)')
+        self.assertEqual(self.sources()[-1], ("resume", 0))
+
+    def test_auction_house_and_mailbox_open_and_close_rows(self):
+        # PR 5 (A4-36): when the windows opened and closed, as rows of no gold
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_SHOW"); Mock.FireEvent("AUCTION_HOUSE_SHOW")')
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED"); Mock.FireEvent("MAIL_SHOW")')
+        self.lua.execute('Mock.FireEvent("MAIL_CLOSED"); Mock.FireEvent("MAIL_CLOSED")')
+        self.assertEqual(self.sources()[-4:], [("ah_open", 0), ("ah_close", 0),
+                                               ("mail_open", 0), ("mail_close", 0)])
+        self.assertEqual(rows(self.char())[-1][4], "100000")
+        # a gold change with the mailbox open is still "mail"
+        self.lua.execute('Mock.FireEvent("MAIL_SHOW")')
+        self.money(700)
+        self.assertEqual(self.sources()[-2:], [("mail_open", 0), ("mail", 700)])
+
     def test_logout_keeps_the_gold_when_getmoney_answers_zero(self):
         # Forever: GetMoney() already answers 0 at PLAYER_LOGOUT
         self.money(-2000)

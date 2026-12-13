@@ -78,7 +78,12 @@ SOURCES: dict[str, tuple[str, str]] = {
     "untracked": ("Untracked (addon off)", "Other"),
     "other": ("Other", "Other"),
 }
-SESSION_SOURCES = ("login", "logout")
+# PR 5: "resume" = the game came back from a /reload (Price Broker 2.7.0);
+# ah_open / ah_close / mail_open / mail_close = when the windows opened and
+# closed (2.7.0). None of them is gold.
+SESSION_SOURCES = ("login", "logout", "resume", "ah_open", "ah_close", "mail_open", "mail_close")
+WINDOW_SOURCES = {"ah": ("ah_open", "ah_close"), "mail": ("mail_open", "mail_close")}
+RELOAD_GAP_MIN = 5.0         # rows this soon after a logout: it was a /reload (PR 5, A4-35)
 SOLD_SOURCES = ("ah_sale", "vendor_sell")
 BOUGHT_SOURCES = ("ah_buy", "vendor_buy", "buyback")
 FARM_SOURCES = ("loot_mob", "loot_object", "loot_item", "loot", "quest")
@@ -270,10 +275,17 @@ def counts(source: str) -> bool:
 def sessions(rows: list[dict], start: int, end: int) -> float:
     """Hours played of one character inside [start, end], from its login and
     logout rows (rows sorted by time). A session with no logout ends
-    SESSION_IDLE_MIN after its last row."""
+    SESSION_IDLE_MIN after its last row.
+
+    PR 5 (A4-35): the game writes a logout at every /reload and, before
+    Price Broker 2.7.0, no login after it, so the rest of the session was not
+    counted. A "resume" row (2.7.0), or any row within RELOAD_GAP_MIN of a
+    logout, continues the session from that logout; a row later than that
+    with no login starts a session at that row (its real start is unknown)."""
     total = 0.0
     begin: int | None = None
     last = 0
+    ended: int | None = None     # the last logout, while no session is open
 
     def close(stop):
         nonlocal total
@@ -287,15 +299,55 @@ def sessions(rows: list[dict], start: int, end: int) -> float:
             if begin is not None:
                 close(min(last + SESSION_IDLE_MIN * 60, r["at"]))
             begin = last = r["at"]
+            ended = None
         elif r["source"] == "logout":
             if begin is not None:
                 close(r["at"])
+                ended = r["at"]
             begin = None
         elif begin is not None:
             last = r["at"]
+        else:
+            # after a logout with no login: a /reload (resume, or soon after)
+            # continues from the logout; else a session starts at this row
+            reload = ended is not None and (r["source"] == "resume"
+                                            or r["at"] - ended <= RELOAD_GAP_MIN * 60)
+            begin = ended if reload else r["at"]
+            last = r["at"]
+            ended = None
     if begin is not None:
         close(last + SESSION_IDLE_MIN * 60)
     return total / 3600
+
+
+def window_minutes(rows: list[dict], start: int, end: int, window: str = "ah") -> float:
+    """PR 5 (A4-36): minutes the auction house (window "ah") or the mailbox
+    ("mail") was open inside [start, end], from the open / close rows of
+    Price Broker 2.7.0 (rows sorted by time). A window with no close row (a
+    /reload or a disconnect) ends at the next login, logout or resume row,
+    and never later than SESSION_IDLE_MIN after it opened. 0 without such
+    rows (older files: unknown, not zero activity)."""
+    opened_src, closed_src = WINDOW_SOURCES[window]
+    total = 0.0
+    opened: int | None = None
+
+    def close(stop):
+        nonlocal total
+        if opened is not None:
+            a, b = max(opened, start), min(stop, end, opened + SESSION_IDLE_MIN * 60)
+            if b > a:
+                total += b - a
+
+    for r in rows:
+        if r["source"] == opened_src:
+            close(r["at"])
+            opened = r["at"]
+        elif r["source"] == closed_src or (opened is not None
+                                           and r["source"] in ("logout", "login", "resume")):
+            close(r["at"])
+            opened = None
+    close(opened + SESSION_IDLE_MIN * 60 if opened is not None else 0)
+    return total / 60
 
 
 def repair(rows: list[dict]) -> list[dict]:
@@ -393,7 +445,8 @@ def load(conn, region: str, filters: Filters, item_names=None, ledger_limit: int
     ledger = []
     char_stats = {p["character"]: p for p in chosen}
     for p in chosen:
-        p.update(income=0, expense=0, net=0, play_h=0.0, per_hour=None, start_balance=None,
+        p.update(income=0, expense=0, net=0, play_h=0.0, ah_min=0.0, mail_min=0.0,
+                 per_hour=None, start_balance=None,
                  end_balance=None, transfers=0)
     totals = {"income": 0, "expense": 0, "transfers": 0, "untracked": 0}
     for char, rows in by_char.items():
@@ -404,6 +457,8 @@ def load(conn, region: str, filters: Filters, item_names=None, ledger_limit: int
                                (inside[0]["balance"] - inside[0]["amount"] if inside else None))
         cs["end_balance"] = rows[-1]["balance"] if rows else None
         cs["play_h"] = sessions(rows, start, end)
+        cs["ah_min"] = window_minutes(rows, start, end, "ah")
+        cs["mail_min"] = window_minutes(rows, start, end, "mail")
         for r in inside:
             kind = r["kind"]
             if kind in SESSION_SOURCES:
@@ -530,6 +585,8 @@ def load(conn, region: str, filters: Filters, item_names=None, ledger_limit: int
         "income": totals["income"], "expense": totals["expense"], "net": net,
         "transfers": totals["transfers"], "untracked": totals["untracked"],
         "play_h": play, "per_hour": net / play if play >= MIN_PLAY_HOURS else None,
+        # PR 5: minutes the auction house / mailbox was open (Price Broker 2.7.0+)
+        "ah_min": sum(p["ah_min"] for p in chosen), "mail_min": sum(p["mail_min"] for p in chosen),
         "characters": len(chosen), "rows": len(ledger),
         "best": max(rep.sources, key=lambda s: s["income"] if counts(s["source"]) else -1,
                     default=None),
@@ -542,7 +599,7 @@ def load(conn, region: str, filters: Filters, item_names=None, ledger_limit: int
 def summarize_empty() -> dict:
     return {"balance_start": 0, "balance_end": 0, "change": 0, "income": 0, "expense": 0,
             "net": 0, "transfers": 0, "untracked": 0, "play_h": 0.0, "per_hour": None,
-            "characters": 0, "rows": 0, "best": None, "worst": None}
+            "ah_min": 0.0, "mail_min": 0.0, "characters": 0, "rows": 0, "best": None, "worst": None}
 
 
 def balance_series(by_char: dict[str, list[dict]], selected: list[str], edges: list[int],

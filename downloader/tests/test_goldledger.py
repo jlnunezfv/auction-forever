@@ -141,6 +141,40 @@ def test_session_without_logout_ends_after_idle():
     assert round(hours, 3) == round((600 + goldledger.SESSION_IDLE_MIN * 60 + 3600) / 3600, 3)
 
 
+def test_a_reload_does_not_end_the_session():
+    """PR 5 (A4-35, docs/audit/evidence/sess.py): login 0:00, /reload 0:30
+    (a logout, and before Price Broker 2.7.0 no login after it), activity
+    until 3:00, logout: about 3 h played, not 0.5 h."""
+    H = 3600
+    old = [{"at": 0, "source": "login"}, {"at": 1800, "source": "logout"},
+           {"at": 1830, "source": "loot"}, {"at": 2 * H, "source": "ah_sale"},
+           {"at": 3 * H - 60, "source": "vendor_sell"}, {"at": 3 * H, "source": "logout"}]
+    assert goldledger.sessions(old, 0, 10 ** 6) == 3.0
+    # 2.7.0 writes "resume" at the reload: the same hours
+    new = old[:2] + [{"at": 1805, "source": "resume"}] + old[2:]
+    assert goldledger.sessions(new, 0, 10 ** 6) == 3.0
+    # a row long after a logout with no login (a lost login row): it starts there
+    late = [{"at": 0, "source": "login"}, {"at": H, "source": "logout"},
+            {"at": 5 * H, "source": "loot"}, {"at": 6 * H, "source": "logout"}]
+    assert goldledger.sessions(late, 0, 10 ** 6) == 2.0
+    # within 5 % of the activity proxy: first to last row of the play
+    proxy = (3 * H - 0) / 3600
+    assert abs(goldledger.sessions(old, 0, 10 ** 6) - proxy) / proxy <= 0.05
+
+
+def test_auction_house_and_mailbox_minutes():
+    rows = [{"at": 0, "source": "login"}, {"at": 60, "source": "ah_open"},
+            {"at": 660, "source": "ah_close"}, {"at": 700, "source": "mail_open"},
+            {"at": 760, "source": "mail_close"}, {"at": 1000, "source": "ah_open"},
+            {"at": 1300, "source": "logout"},                     # a /reload with the AH open
+            {"at": 1310, "source": "resume"}, {"at": 9000, "source": "ah_open"}]
+    assert goldledger.window_minutes(rows, 0, 10 ** 6, "ah") == 10 + 5 + goldledger.SESSION_IDLE_MIN
+    assert goldledger.window_minutes(rows, 0, 10 ** 6, "mail") == 1
+    assert goldledger.window_minutes(rows, 0, 300, "ah") == 4
+    for source in ("resume", "ah_open", "mail_close"):
+        assert not goldledger.counts(source)
+
+
 def test_check_imports_the_gold_ledger(tmp_path):
     db_path = tmp_path / "history.db"
     HistoryDB(db_path).close()
