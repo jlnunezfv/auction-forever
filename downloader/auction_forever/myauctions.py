@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from . import analysis, markets
 from . import sellmodel as sm
 from .history import TIME_LEFT_HOURS
+from .ownresults import TRUSTED_ID
 
 RECENT_DAYS = 3          # in-game scans looked at for auctions still listed
 HISTORY_DAYS = 30        # mailbox results summed up
@@ -257,7 +258,7 @@ def _posts_after_scans(conn, region: str, now: float) -> list[dict]:
     try:
         posts = conn.execute(
             "SELECT character, posted_at, item_id, suffix, quantity, unit_price, duration_h,"
-            " market, auction_id FROM my_posts WHERE region=? AND posted_at >= ?"
+            f" market, {TRUSTED_ID} FROM my_posts WHERE region=? AND posted_at >= ?"
             " ORDER BY posted_at", (region, int(now - MAX_LISTING_H * 3600))).fetchall()
         scans = conn.execute(
             "SELECT house_label, started_at, api_house_id FROM addon_scans WHERE region=?"

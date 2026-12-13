@@ -426,13 +426,21 @@ class ChecksPage(Page):
         rows = [x for x in (r.get("abr") or []) if x.get("part") != "start"]
         if not rows:
             return ""
+        from .. import rulesab
+
         def cells(x):
             d = x.get("detail") or {}
             arm, _, kind = str(x["part"]).partition(":")
-            return [html.escape(arm), html.escape(kind), _n(x.get("cases")),
-                    _pct(x.get("value2")), format_money(int(x.get("value") or 0)),
+            s = rulesab.summary(x)
+            sold = _pct(x.get("value2"))
+            if s["sold_lo"] is not None:
+                sold += f" ({_pct(s['sold_lo'])} to {_pct(s['sold_hi'])})"
+            return [html.escape(arm), html.escape(kind), _n(x.get("cases")), sold,
+                    html.escape(guide.abr_interval(s)),
                     format_money(int(d.get("deposits") or 0))]
-        return html_table(["Arm", "Type", "Posts", "Sold", "Net per post", "Deposits lost"],
+        # PR 4: a descriptive pilot: group sizes, results and 95 % intervals, no winner
+        return html_table(["Arm", "Type", "Posts", "Sold (95 %)", "Net per post (95 %)",
+                           "Deposits lost"],
                           [cells(x) for x in sorted(rows, key=lambda x: x["part"])])
 
     @staticmethod

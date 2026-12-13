@@ -12,12 +12,17 @@ sold -> units x price x (1 - cut); not sold -> - deposit (lost). Shown on the
 Checks of the method page (kind 'abr' of kpi_checks). The test starts at the
 first statistics run with it on (kept with the rows) and stops after DAYS:
 then every item is in "new" and the rows stay for the reading.
+
+PR 4: it is a descriptive pilot. Two weeks of one player's posts are far too
+few to tell a few percent apart, so it never declares a winner: the page
+shows each group's size, result and 95 % interval (summary), nothing more.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import sqlite3
 import zlib
 
@@ -67,18 +72,56 @@ def rows(own: list, began: int, gear: set, deposits: dict, cut: float) -> list[t
             continue
         kind = "gear" if (c.suffix or c.item_id in gear) else "materials"
         a = acc.setdefault((arm(c.item_id, c.suffix, c.posted_at, began), kind),
-                           {"posts": 0, "sold": 0, "gross": 0.0, "deposits": 0.0})
+                           {"posts": 0, "sold": 0, "gross": 0.0, "deposits": 0.0, "sq": 0.0})
         a["posts"] += 1
         if c.sold_after is not None:
             a["sold"] += 1
-            a["gross"] += c.quantity * c.unit_price * (1 - cut)
+            value = c.quantity * c.unit_price * (1 - cut)
+            a["gross"] += value
         else:
-            a["deposits"] += deposits.get((c.item_id, c.posted_at, c.unit_price)) or 0
+            value = -(deposits.get((c.item_id, c.posted_at, c.unit_price)) or 0)
+            a["deposits"] -= value
+        a["sq"] += value * value   # PR 4: for the interval of the net per post
     out = []
     for (a_name, kind), a in sorted(acc.items()):
         net = a["gross"] - a["deposits"]
         out.append((f"{a_name}:{kind}", a["posts"], net / a["posts"], a["sold"] / a["posts"],
                     json.dumps({**a, "net": net})))
+    return out
+
+
+Z95 = 1.96
+
+
+def wilson(k: float, n: float, z: float = Z95) -> tuple[float, float]:
+    """95 % Wilson interval of a share k / n."""
+    if n <= 0:
+        return 0.0, 1.0
+    p = k / n
+    mid = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return max(0.0, mid - half), min(1.0, mid + half)
+
+
+def summary(row: dict) -> dict:
+    """One group (arm and type) of the pilot: posts, share sold with its 95 %
+    interval, net per post with its 95 % interval (normal, from the posts'
+    spread; None with fewer than 2 posts or rows written before PR 4)."""
+    d = row.get("detail") or {}
+    if isinstance(d, str):
+        d = json.loads(d or "{}")
+    n = int(row.get("cases") or d.get("posts") or 0)
+    sold = int(d.get("sold") or round((row.get("value2") or 0) * n))
+    mean = float(row.get("value") or 0)
+    out = {"posts": n, "sold": sold, "net": mean, "net_lo": None, "net_hi": None,
+           "sold_lo": None, "sold_hi": None}
+    if n:
+        out["sold_lo"], out["sold_hi"] = wilson(sold, n)
+    sq = d.get("sq")
+    if n >= 2 and sq is not None:
+        var = max(0.0, (float(sq) - n * mean * mean) / (n - 1))
+        half = Z95 * math.sqrt(var / n)
+        out["net_lo"], out["net_hi"] = mean - half, mean + half
     return out
 
 

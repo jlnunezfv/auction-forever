@@ -22,7 +22,7 @@ made.
 +--------------------------+------------------------------------------------+
 | Your bags  [x]Priced only [Rescan] | [icon] Linen Cloth          [Details] |
 |--------------------------|        In your bags: 27                       |
-| - Sell queue (from the app) 3 items | SELL 27 at 9s 40c · 80 % in 8 h · ~241g after the cut |
+| - Sell queue (from the app) 3 items | SELL 27 at 9s 40c · 62 % in 8 h (measured on market data) · ~241g after the cut |
 |   1. Wool Cloth  x4  30s | Why: the cheapest auction is below the app price |
 |   2. Not In Bags  not in bags | Current auctions  50 on sale     [Refresh] |
 |   3. Linen Cloth x27 10s | Unit price   Quantity  Time left  Seller       |
@@ -159,7 +159,7 @@ flip.
 | Setting | What it does |
 | --- | --- |
 | **Market** | Which prices to use. *Auto* = this realm's server type (learnt by the app from the Auction Forever Scanner's scans; otherwise the server type of the app's "My auction house") and the auctioneer's faction (goblin auctioneers = Neutral). Click to pick another market. |
-| **Sell within** | Use the app's price that sells within 2, 8 or 24 hours with an 80 % chance. |
+| **Sell within** | Use the app's price for selling within 2, 8 or 24 hours (its model aims at an 80 % chance; a chance is shown only where the app estimated it). |
 | **Duration** | Auction duration. *Auto* = the listing time the app recommends for the price used (lowest expected cost of posting again, the app's Formulas & methodology section 13), else the shortest one that covers "Sell within". The totals line shows "(app)" when the app chose it. |
 | **Price** | *Smart*: the app's price, but undercut the cheapest other auction when it is cheaper. *App*: always the app's price. *Undercut*: always undercut the cheapest other auction. *Flip*: the resale price the app calculated for the flip (see "Selling a flip" below); items that are not a flip get the Smart price. Your own auctions are never undercut. |
 | **Undercut %** | How much cheaper than the cheapest auction (0 = by the smallest step, 1 copper or 1 silver). |
@@ -284,6 +284,18 @@ Chat commands: `/pbf` shows whether the app's prices are loaded and how old
 they are; `/pbf crafting` shows the recipes and vendor prices recorded; `/pbf inventory` reads your bags now and says how many items it
 found for the app (the same line is printed a few seconds after login);
 `/pbf reset` puts the settings back to their defaults.
+
+Truthful display (2.6.0): the SELL line shows a chance only when the app
+estimated it for that exact decision: the app's recommended price, its usual
+stack (one piece for gear) and a listing at least as long as "Sell within".
+Any other price, quantity or listing shows "Chance not estimated": a chance
+is never carried over and no fixed 80 % is shown. Each chance says what it
+rests on (the app's model, measured on market data, or also adjusted to your
+own sales). Net, profit and expected gold use the cut of the market: 5 % on
+faction houses, 15 % on the neutral house (values sent by the app). The id of
+a created auction goes to the oldest post waiting for one, and each post
+records how sure that is (`idMatch`: single, same, fifo, foreign); the app
+pairs mails by id only for the sure ones.
 
 Diagnostics (2.5.0, read only: they never post, buy, cancel or search):
 `/pbf diag` prints versions, the app data (age, markets, items), market,
@@ -496,7 +508,7 @@ PriceBrokerForever_AppData = {
 ```
 
 Prices are copper per unit. `p2` / `p8` / `p24`: sell within 2 / 8 / 24 h with
-80 % chance; `floor`: cheapest sensible price; `p50`: usual sale price;
+80 % chance as a model target, not a measured chance; `floor`: cheapest sensible price; `p50`: usual sale price;
 `max`: recommended maximum; `grade`: confidence A / B / C; `vel`: units sold
 per hour; `stack`: usual stack; `minNow`: lowest price at the last download;
 `l2` / `l8` / `l24`: listing time (hours) recommended for each price; `when`:
@@ -513,7 +525,9 @@ at (reserve price), `p25` the min price of recent sales, `rec` / `recL` the
 recommended price and its listing hours, `c2` / `c8` / `c24` its chances,
 `why` the reason when the app says wait, `up` = 1 when the price follows a
 dearer market, `mine` your own units listed, `d8` / `d24` the usual units sold
-in 8 / 24 h and `res` the reserve price.
+in 8 / 24 h and `res` the reserve price. Since 2.6.0: `cs` says what the
+chances rest on (`model`, `market` or `market+own`) and the top-level
+`cut = { faction = 0.05, neutral = 0.15 }` is the auction house cut by market.
 See the app's **Formulas & methodology** page (or `downloader/docs/methodology.md`)
 for how they are computed.
 

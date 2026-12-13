@@ -210,6 +210,23 @@ def _v19(conn: sqlite3.Connection) -> None:
             log.warning("Sales not matched with the API: %s", exc)
 
 
+@step(21, "record how sure the auction id of each of your posts is")
+def _v21(conn: sqlite3.Connection) -> None:
+    """PR 4 (finding A5-04): Price Broker Forever before 2.6.0 gave the id of a
+    created auction to the NEWEST post waiting for one, so two different posts
+    made within a minute could swap ids. Nothing is deleted or changed: their
+    ids are only marked 'lifo' (not sure), and the app pairs those posts with
+    their mail by time, units and price, as it does for posts with no id."""
+    if "id_match" not in _columns(conn, "my_posts"):
+        conn.execute("ALTER TABLE my_posts ADD COLUMN id_match TEXT")
+    conn.execute(
+        "UPDATE my_posts SET id_match = 'lifo' WHERE auction_id IS NOT NULL AND id_match IS NULL"
+        " AND EXISTS (SELECT 1 FROM my_posts o WHERE o.region = my_posts.region"
+        " AND o.character = my_posts.character AND ABS(o.posted_at - my_posts.posted_at) <= 60"
+        " AND NOT (o.item_id = my_posts.item_id AND o.suffix = my_posts.suffix"
+        " AND o.quantity = my_posts.quantity AND o.unit_price = my_posts.unit_price))")
+
+
 @step(20, "find the item of your sales of items with a random suffix (\"of the Eagle\")"
           " that the game mailed without the item's link")
 def _v20(conn: sqlite3.Connection) -> None:

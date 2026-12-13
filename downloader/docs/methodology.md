@@ -1701,9 +1701,12 @@ net per post = (sum of sold units x price x (1 - cut) - sum of deposits lost) / 
 ```
 
 per arm and type (materials, gear), from your posts with a mailbox result (Checks of the
-method, "A/B test of the new sell rules"). A gap counts when it holds for the whole test with
-at least 30 posts in each arm of the type. After the test every item uses the new rules and
-the rows stay for the reading. The earlier A/B test of the price target (section 16) keeps
+method, "A/B test of the new sell rules"). It is a **descriptive pilot**: two weeks of one
+player's posts are far too few to tell apart differences of a few percent, so no winner is
+ever declared. The page shows each group's posts, its share sold with a 95 % Wilson interval
+and its net per post with a 95 % interval (mean ± 1.96 x the standard deviation of the
+posts' net / √posts). The draw, the arms and the rules are not changed by the result.
+After the test every item uses the new rules and the rows stay for the reading. The earlier A/B test of the price target (section 16) keeps
 running on its own draw: the two draws are independent.
 
 ## 25. Diagnostics (Phase 0)
@@ -1751,3 +1754,32 @@ that fails is not written (nor its .toc): the game keeps the last good file and 
 page shows why. The last count is saved with the export status. This count is the one of
 Data.lua only: the addon's saved file (PriceBrokerForever.lua) is another chunk with its own
 limit, measured on a copy of the real file (in-game test I-04).
+
+## 26. Truthful display and correctness (Phase 0, PR 4)
+
+**Chances.** The app estimates one chance per item: at its recommended price, for its
+usual stack (one piece for gear), to sell within 2, 8 and 24 h of a listing at least that long.
+Price Broker Forever (2.6.0) shows it only for exactly that decision; for any other price
+(lower or higher), quantity or a shorter listing it shows "Chance not estimated". It never
+carries a chance over to another price and shows no fixed 80 % (the 2 / 8 / 24 h prices are
+the model's 80 % targets, not measured chances). Every chance says what it rests on (Data.lua
+field cs): model = the queue model on market data, not checked against real sales;
+market = measured on market data (fill table, section 23; gear, section 21);
+market+own = also adjusted to your own mailbox results. When the gear plan moves the
+price under the cheapest auction, its text gives the chance at the app's gear price it was
+estimated for and says the expected gold uses it; the plan itself is unchanged.
+
+**Auction house cut.** Every net, profit and expected gold of the addon (sell line, gear
+plan, Broker Buy profit and portfolio, crafting floor) uses the cut of the market it is about:
+the app sends its settings (Data.lua cut = faction / neutral, 5 % / 15 % by default); the
+addon falls back to the same values.
+
+**Auction ids.** The game names a created auction without saying which post it belongs
+to. The id goes to the oldest post still waiting for one in the last minute (before 2.6.0: the
+newest, which swapped the ids of two quick posts), and the post records how sure that is:
+single (one post waiting), same (several, all the same item, quantity and price),
+fifo (several different ones: the oldest was taken) or foreign (the Blizzard tabs
+or another addon posted in that minute). The app pairs a post with its mail by id only when
+the id is sure; the others are paired by time, units and price. Older ids that were near
+another post are marked lifo (database version 21) and treated the same way; nothing
+is deleted or changed.

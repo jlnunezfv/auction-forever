@@ -55,6 +55,9 @@ def test_fields_replace_the_shown_chances_and_cache(tmp_path):
     assert m["meas_x"] == round(1 / 60, 4)   # nothing at or below 119, plus 1 unit
     g = k[(15000, "of the Bear")]
     assert g["rec_price"] == 9000 and g["rec_prob_8h"] == 0.4 and g["model_prob_8h"] == 0.9
+    # PR 4: where the shown chances come from
+    assert m["rec_prob_src"] in ("market", "market+own")
+    assert g["rec_prob_src"] == "market"   # no gear_chance_src: market data only
     rows = filltable.table_rows(conn, "eu", "pve_horde")
     assert rows and rows[0]["x"] == "0-0.02"
     # kept: a second run reads the table instead of building it again
@@ -90,3 +93,37 @@ def test_rules_ab_arms_and_net_per_post(tmp_path):
     rulesab.write(conn, "eu", "pve_horde", (HOUSE,), k, 0.05, T_END)
     assert k[(old, "")]["rules_arm"] in ("old", "new")
     assert rulesab.start(conn, "eu", "pve_horde", T_END + 999) == T_END
+
+
+def test_rules_ab_is_a_descriptive_pilot_with_intervals():
+    """PR 4: sizes, results and 95 % intervals per group; never a winner."""
+    import json
+    import math
+
+    from auction_forever import checks_guide, rulesab
+    from auction_forever.ownresults import Case
+    began = T_END - 86400
+    arms = [rulesab.arm(i, "", T_END, began) for i in range(1000)]
+    old = next(i for i in range(1000) if arms[i] == "old")
+    new = next(i for i in range(1000) if arms[i] == "new")
+    own = [Case(old, "", T_END - 3600, 100, 10, 24, 2.0, None),
+           Case(old, "", T_END - 7200, 100, 10, 24, None, 24.0),
+           Case(new, "", T_END - 3600, 110, 10, 24, 1.0, None)]
+    data = rulesab.rows(own, began, set(), {(old, T_END - 7200, 100): 50}, 0.05)
+    by = {r[0]: {"part": r[0], "cases": r[1], "value": r[2], "value2": r[3],
+                 "detail": json.loads(r[4])} for r in data}
+    s = rulesab.summary(by["old:materials"])
+    # values 950 and -50: mean 450, sd 707.1, half = 1.96 x 707.1 / sqrt(2)
+    assert s["posts"] == 2 and s["sold"] == 1 and s["net"] == 450
+    half = 1.96 * math.sqrt(((950 ** 2 + 50 ** 2) - 2 * 450 ** 2) / 1) / math.sqrt(2)
+    assert math.isclose(s["net_lo"], 450 - half) and math.isclose(s["net_hi"], 450 + half)
+    lo, hi = rulesab.wilson(1, 2)
+    assert (round(s["sold_lo"], 4), round(s["sold_hi"], 4)) == (round(lo, 4), round(hi, 4))
+    assert rulesab.summary(by["new:materials"])["net_lo"] is None   # one post: no interval
+    v = checks_guide.abr({"abr": list(by.values())})
+    assert "Descriptive pilot" in v.text and "none is declared" in v.text
+    assert "2 posts" in v.text and "95 %" in v.text
+    for word in ("win", "better", "beats", "+"):
+        assert word not in v.text.replace("too small to name a winner (none is declared)", "")
+    # rows written before PR 4 (no spread kept) still read, without an interval
+    assert rulesab.summary({"cases": 3, "value": 10, "value2": 0.5, "detail": "{}"})["net_lo"] is None

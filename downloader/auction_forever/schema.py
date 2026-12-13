@@ -400,6 +400,8 @@ CREATE TABLE IF NOT EXISTS my_posts (
     price_mode  TEXT,             -- app / smart / undercut / flip
     commodity   INTEGER,
     auction_id  INTEGER,          -- T4: the game's id of the auction (addon 1.10.0+)
+    id_match    TEXT,             -- PR 4: how the addon matched it (single / same / fifo /
+                                  -- foreign; lifo = before 2.6.0, near another post)
     PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price)
 ) WITHOUT ROWID;
 -- What your characters carry (bags, bank, mail), saved by Price Broker Forever.

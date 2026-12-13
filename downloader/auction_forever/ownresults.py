@@ -98,6 +98,19 @@ def read_broker_file(data: bytes) -> tuple[dict, dict | None]:
     return (db if isinstance(db, dict) else {}), (gold if isinstance(gold, dict) else None)
 
 
+# PR 4 (A5-04): how sure an auction id of a post is (my_posts.id_match). The
+# ids of "fifo", "foreign" and "lifo" posts are guesses: never used to pair a
+# post with its mail (time, units and price pair them instead).
+UNSURE_ID = ("fifo", "foreign", "lifo")
+TRUSTED_ID = ("CASE WHEN id_match IN ('fifo', 'foreign', 'lifo') THEN NULL ELSE auction_id END"
+              " AS auction_id")
+
+
+def trusted_id(post: dict):
+    """The auction id of a my_posts row, or None when it is only a guess."""
+    return None if post.get("id_match") in UNSURE_ID else post.get("auction_id")
+
+
 def import_broker(conn, db: dict, region: str, now: float | None = None) -> tuple[int, int]:
     """Stores the new posts of the postLog and the purchases of the buyLog
     (my_buys, the cost of your holdings) and replaces the inventory of the
@@ -120,7 +133,8 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                      str(state) if state else None, _num(e.get("appPrice")),
                      _num(e.get("sellWithin")),
                      str(e["priceMode"]) if e.get("priceMode") else None,
-                     1 if e.get("commodity") else 0, _num(e.get("auctionID"))))
+                     1 if e.get("commodity") else 0, _num(e.get("auctionID")),
+                     str(e["idMatch"]) if e.get("idMatch") else None))
     new = 0
     if rows:
         before = conn.total_changes
@@ -129,16 +143,17 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                 "INSERT OR IGNORE INTO my_posts (region, character, posted_at, item_id, suffix,"
                 " name, quantity, unit_price, duration_h, deposit, suggested, market, realm,"
                 " imported_at, lowest, others, ah_state, app_price, sell_within, price_mode,"
-                " commodity, auction_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " commodity, auction_id, id_match)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 rows)
             new = conn.total_changes - before
             # T4: the game names the auction a moment after the post: a post
             # imported before that gets its id now
             conn.executemany(
-                "UPDATE my_posts SET auction_id = ? WHERE region=? AND character=?"
+                "UPDATE my_posts SET auction_id = ?, id_match = ? WHERE region=? AND character=?"
                 " AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?"
                 " AND auction_id IS NULL",
-                [(r[-1], r[0], r[1], r[2], r[3], r[6], r[7]) for r in rows if r[-1]])
+                [(r[-2], r[-1], r[0], r[1], r[2], r[3], r[6], r[7]) for r in rows if r[-2]])
     buys = []
     for e in _list(db.get("buyLog")):
         if not isinstance(e, dict):
@@ -355,7 +370,7 @@ def cases(conn, region: str, houses, now: int, keys: set | None = None) -> list[
             (region, since, *houses)).fetchall()
         posts = conn.execute(
             "SELECT character, posted_at, item_id, suffix, quantity, unit_price, duration_h,"
-            " auction_id FROM my_posts WHERE region=? AND posted_at >= ? ORDER BY posted_at",
+            f" {TRUSTED_ID} FROM my_posts WHERE region=? AND posted_at >= ? ORDER BY posted_at",
             (region, since)).fetchall()
     except sqlite3.OperationalError:
         return []

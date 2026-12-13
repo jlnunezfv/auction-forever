@@ -359,14 +359,16 @@ arm wins gold per hour clearly and steadily (several weeks and more than 2 margi
 Sold), make that target the one in Settings. If both are equal, keep the one you like. To
 go faster raise the arm B share in Settings (e.g. 50 %); 0 turns the test off.</p>"""),
     "abr": (
-        "A/B test of the new sell rules",
-        "Do the new rules (gear by suffix, the wall for materials) earn more than the old one?",
+        "A/B test of the new sell rules (pilot, descriptive)",
+        "A descriptive pilot, too small to name a winner: how did your posts priced with the"
+        " new rules (gear by suffix, the wall for materials) and with the old one do?",
         "For two weeks a fixed random draw prices half of your items the old way (just under"
         " the cheapest auction) and half with the new rules; the net gold of every post you"
         " make is compared.",
-        "Arm and type: old / new, materials / gear. Posts: yours with a mailbox result. Sold:"
-        " share sold. Net per post: gold after the cut of the sold ones minus the deposits"
-        " lost, divided by the posts.",
+        "Arm and type: old / new, materials / gear. Posts: yours with a mailbox result (the"
+        " size of each group). Sold: share sold, with its 95 % interval. Net per post: gold"
+        " after the cut of the sold ones minus the deposits lost, divided by the posts, with"
+        " its 95 % interval.",
         """<p><b>Why a test.</b> The back-tests said +3.5 % gold per unit for materials and a
 better net for gear, but a back-test only replays the past. Your own posts are the real
 proof: each item is drawn into one arm for the whole test (old rule or new rules) and Price
@@ -374,12 +376,13 @@ Broker prices it that way.</p>
 <p><b>Net per post</b> counts what a post really leaves you: the gold of a sale after the cut,
 or minus the deposit when it comes back unsold. That is what the new gear rule is about:
 posting less gear that only loses its deposit.</p>
-<p><b>Reading it.</b> Compare new against old within each type. With few posts the gap
-wobbles: the margin shown is one standard error of the gap. A gap of two margins or more,
-in favour of the same arm for the whole test, is a result.</p>
-<p><b>What to do.</b> If the new rules win, keep them (nothing to do: after the test every
-item uses them). If the old rule wins for a type, tell Claude: the setting of that rule can
-be turned off (Settings &gt; Price algorithm).</p>"""),
+<p><b>Reading it: a descriptive pilot.</b> Two weeks of one player's posts are far too few
+to tell apart differences of a few percent, so the page never names a winner. It shows each
+group's size, its result and a 95 % interval: the range the true value of that group could
+well be in. Wide or overlapping intervals mean the pilot cannot tell the arms apart.</p>
+<p><b>What to do.</b> Nothing changes on its own: the arms, the draw and the rules stay as
+they are, and after the test every item uses the new rules. Use the numbers to plan a
+proper test (how many posts it would need), not to choose a rule.</p>"""),
     "intrahour": (
         "In-game timing",
         "How much do your in-game scans sharpen the clock of the sales?",
@@ -744,25 +747,30 @@ def ab(result: dict) -> Verdict:
     return v
 
 
+def abr_interval(s: dict) -> str:
+    """Net per post of a pilot group with its 95 % interval, as text."""
+    def money(v):
+        return ("-" if v < 0 else "") + format_money(int(abs(v)))
+    if s.get("net_lo") is None:
+        return f"{money(s['net'])} (interval needs 2 posts)"
+    return f"{money(s['net'])} (95 %: {money(s['net_lo'])} to {money(s['net_hi'])})"
+
+
 def abr(result: dict) -> Verdict:
+    """PR 4: a descriptive pilot: sizes, results and intervals, never a winner."""
+    from . import rulesab
     rows = [r for r in (result.get("abr") or []) if r.get("part") != "start"]
     if not rows:
-        return Verdict(text="No results yet: your posts of each arm need a mailbox result.")
-    by = {r["part"]: r for r in rows}
+        return Verdict(text="Pilot, descriptive: no results yet (your posts of each arm need a"
+                            " mailbox result).")
     texts = []
-    for kind in ("materials", "gear"):
-        o, n = by.get(f"old:{kind}"), by.get(f"new:{kind}")
-        if not o or not n:
-            continue
-        no, nn = int(o.get("cases") or 0), int(n.get("cases") or 0)
-        if min(no, nn) < AB_MIN_B:
-            texts.append(f"{kind}: {no} old / {nn} new posts, too few yet (needs {AB_MIN_B})")
-            continue
-        gap = float(n.get("value") or 0) - float(o.get("value") or 0)
-        texts.append(f"{kind}: the new rules {'+' if gap >= 0 else '-'}"
-                     f"{format_money(int(abs(gap)))} net per post")
-    return Verdict(headline=f"{sum(int(r.get('cases') or 0) for r in rows)} posts",
-                   text="; ".join(texts) or "Waiting for posts of both arms.")
+    for r in sorted(rows, key=lambda x: str(x["part"])):
+        arm, _, kind = str(r["part"]).partition(":")
+        s = rulesab.summary(r)
+        texts.append(f"{kind}, {arm}: {s['posts']} posts, net per post {abr_interval(s)}")
+    return Verdict(headline=f"Pilot: {sum(int(r.get('cases') or 0) for r in rows)} posts",
+                   text="Descriptive pilot, too small to name a winner (none is declared). "
+                        + "; ".join(texts) + ".")
 
 
 def intrahour(result: dict) -> Verdict:

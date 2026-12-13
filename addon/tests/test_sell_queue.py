@@ -136,9 +136,11 @@ class DecisionAndSettingsTest(SellTabCase):
         self.ui.tab.Click(self.ui.tab)
         self.select("Linen Cloth")
         d = self.ui.d
-        # 27 at the 8 h price, 80 % (no per-price chances in this data), 5 % cut
+        # 27 at the 8 h price: no chance estimated in this data (PR 4: never a
+        # hard-coded 80 %), 5 % cut
         self.assertIn("SELL|r 27 at M(1000)", d.decision.text)
-        self.assertIn("80 % in 8 h", d.decision.text)
+        self.assertIn("Chance not estimated", d.decision.text)
+        self.assertNotIn("80 %", d.decision.text)
         self.assertIn("~M(25650) after the cut", d.decision.text)
         self.assertTrue(d.reason.text.startswith("Why: "))
         self.assertFalse(d.stats.shown)                # the card is behind Details
@@ -154,6 +156,42 @@ class DecisionAndSettingsTest(SellTabCase):
         verb, text = self.ui.Decision(None, None, 1, self.ns.settings, "pve_horde", None)
         self.assertIsNone(verb)
         self.assertIn("type one", text)
+
+    def decision(self, entry, price, qty, duration=0, cs=None, market="pve_horde"):
+        settings = self.lua.eval("{ sellWithin = 8, duration = %d }" % duration)
+        _verb, text = self.ui.Decision(self.lua.eval(entry), price, qty, settings, market, None)
+        return text
+
+    def test_chance_only_for_the_price_quantity_and_listing_it_was_estimated_for(self):
+        e = "{ p8 = 1200, rec = 1000, stack = 20, c2 = 0.3, c8 = 0.62, c24 = 0.9, cs = 'market' }"
+        text = self.decision(e, 1000, 20)
+        self.assertIn("62 % in 8 h (measured on market data)", text)
+        for price, qty, duration in ((999, 20, 0),     # below rec: not carried over
+                                     (1100, 20, 0),    # between rec and p8: no hard-coded 80 %
+                                     (1000, 19, 0),    # another quantity
+                                     (1000, 40, 0),
+                                     (1000, 20, 1)):   # a 2 h listing ends before 8 h
+            text = self.decision(e, price, qty, duration)
+            self.assertIn("Chance not estimated", text, (price, qty, duration))
+            self.assertNotIn("%", text.replace("|cff", ""), (price, qty, duration))
+        self.assertIn("62 % in 8 h", self.decision(e, 1000, 20, duration=3))   # 24 h listing
+
+    def test_chance_source_is_labelled(self):
+        base = "{ rec = 1000, stack = 1, c8 = 0.5%s }"
+        self.assertIn("(app model on market data, not checked against real sales)",
+                      self.decision(base % ", cs = 'model'", 1000, 1))
+        self.assertIn("(measured on market data, adjusted to your own sales)",
+                      self.decision(base % ", cs = 'market+own'", 1000, 1))
+        self.assertIn("(source not stated by the app)", self.decision(base % "", 1000, 1))
+
+    def test_cut_comes_from_the_app_when_sent(self):
+        self.lua.globals().PriceBrokerForever_AppData.cut = self.lua.eval("{ faction = 0.1, neutral = 0.2 }")
+        self.ns.Data.cache = None
+        self.assertEqual(self.ns.Data.Cut("pve_horde"), 0.1)
+        self.assertEqual(self.ns.Data.Cut("pve_neutral"), 0.2)
+        self.lua.globals().PriceBrokerForever_AppData.cut = None
+        self.assertEqual(self.ns.Data.Cut("pve_neutral"), 0.15)
+        self.assertEqual(self.ns.Data.Cut("pvp_alliance"), 0.05)
 
     def test_neutral_cut_is_15_percent(self):
         _verb, text = self.ui.Decision(self.lua.eval("{ p8 = 1000 }"), 1000, 10, self.ns.settings,

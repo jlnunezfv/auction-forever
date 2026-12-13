@@ -53,6 +53,9 @@ COLUMNS = {
     "gear_rate": "REAL", "gear_chance_2h": "REAL", "gear_chance_8h": "REAL",
     "gear_chance_24h": "REAL", "gear_sfx_effect": "REAL", "gear_sfx_factor": "REAL",
     "gear_own_sold": "INTEGER", "gear_own_n": "INTEGER", "gear_streak": "INTEGER",
+    # PR 4: where the chance comes from: "market" (market data only) or
+    # "market+own" (also your own mailbox results of gear)
+    "gear_chance_src": "TEXT",
     "gear_vendor": "INTEGER", "gear_de": "INTEGER", "gear_why": "TEXT",
 }
 
@@ -279,6 +282,7 @@ def fields(conn: sqlite3.Connection, region: str, houses, market, house_k: dict,
                if sfx else None, "gear_sfx_factor": round(fac, 4) if sfx else None,
                "gear_own_sold": sold if n else None, "gear_own_n": n or None,
                "gear_streak": streak if n else None,
+               "gear_chance_src": "market+own" if (n or offset) else "market",
                "gear_vendor": info.get("sell_price") or None,
                "gear_de": de_value(info, rules, blocked, mat_price, cut)}
         for h in HOURS:

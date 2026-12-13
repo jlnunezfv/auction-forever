@@ -790,7 +790,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.5.1")
+        self.assertEqual(meta["Version"], "2.6.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
@@ -827,7 +827,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         sell.SelectItem(sell, next(rows[i].item for i in range(1, len(rows) + 1)
                                    if rows[i].item and rows[i].item.name == "Linen Cloth"))
         card = sell.d.stats
-        for part in ("App prices (PvE Horde, 80 % chance to sell)", "Within 2 h: M(1200)",
+        for part in ("App prices (PvE Horde)", "Within 2 h: M(1200)",
                      "Within 8 h: M(1000)", "Usual: M(1000)", "Sold / h: 12.5", "Confidence: A",
                      "Floor (lowest worth posting): M(800)", "Max (rarely sells above): M(1500)"):
             self.assertIn(part, card.text)
@@ -1564,7 +1564,8 @@ class ReviewTest(BrokerTestCase):
         chances = next(blocks[i] for i in range(1, len(blocks) + 1) if blocks[i].kind == "chances")
         self.assertEqual([chances["items"][i].value for i in (1, 2, 3)], ["40 %", "80 %", "95 %"])
         self.assertEqual(chances["items"][3].color, "green")
-        self.assertIn("Chance to sell at", chances.label)
+        # PR 4: the price, quantity and source the chances belong to
+        self.assertIn("Chance to sell 1 at M(990) (source not stated by the app)", chances.label)
         self.assertEqual(blocks[2].tiles[1].label, "Recommended")
         notes = " ".join(blocks[i].text for i in range(1, len(blocks) + 1)
                          if blocks[i].kind == "note")
@@ -1588,12 +1589,43 @@ class ReviewTest(BrokerTestCase):
         self.assertEqual((tries[1].itemID, tries[1].result, tries[1].kind), (2589, "there", "flip"))
 
     def test_auction_id_is_kept_with_the_post(self):
+        # PR 4 (A5-04): FIFO, the oldest post waiting gets the id (two posts < 1 s apart)
         self.ns.InitDB()
-        self.lua.execute("PriceBrokerForeverDB.postLog = { { at = 1000, status = 'posted' },"
-                         " { at = 1010, status = 'posted' } }")
+        self.lua.execute("PriceBrokerForeverDB.postLog = {"
+                         " { at = 1000, status = 'posted', itemID = 1, quantity = 5, unitPrice = 10 },"
+                         " { at = 1000, status = 'posted', itemID = 2, quantity = 5, unitPrice = 10 } }")
         self.ns.InitDB()
-        self.assertTrue(self.ns.Post.NoteAuctionID(777, 1020))
+        self.assertTrue(self.ns.Post.NoteAuctionID(777, 1001))
         log = self.lua.globals().PriceBrokerForeverDB.postLog
-        self.assertEqual(log[2].auctionID, 777)
-        self.assertIsNone(log[1].auctionID)
+        self.assertEqual((log[1].auctionID, log[1].idMatch), (777, "fifo"))
+        self.assertIsNone(log[2].auctionID)
+        self.assertTrue(self.ns.Post.NoteAuctionID(778, 1001))
+        # the second is only as sure as the guess before it
+        self.assertEqual((log[2].auctionID, log[2].idMatch), (778, "fifo"))
         self.assertFalse(self.ns.Post.NoteAuctionID(778, 5000))   # too late: no post
+
+    def test_auction_id_match_says_how_sure_it_is(self):
+        self.ns.InitDB()
+        log = lambda: self.lua.globals().PriceBrokerForeverDB.postLog
+        self.lua.execute("PriceBrokerForeverDB.postLog = { { at = 1000, status = 'posted', itemID = 1,"
+                         " quantity = 5, unitPrice = 10 } }")
+        self.ns.InitDB()
+        self.ns.Post.NoteAuctionID(1, 1002)
+        self.assertEqual(log()[1].idMatch, "single")
+        # consecutive posts of the same item, quantity and price: the facts are the same
+        self.lua.execute("PriceBrokerForeverDB.postLog = {"
+                         " { at = 2000, status = 'posted', itemID = 1, quantity = 5, unitPrice = 10 },"
+                         " { at = 2000, status = 'posted', itemID = 1, quantity = 5, unitPrice = 10 } }")
+        self.ns.InitDB()
+        self.ns.Post.NoteAuctionID(2, 2001)
+        self.ns.Post.NoteAuctionID(3, 2001)
+        self.assertEqual([(log()[i].auctionID, log()[i].idMatch) for i in (1, 2)],
+                         [(2, "same"), (3, "single")])
+        # a post by the Blizzard tab (or another addon) in the window: uncertain
+        self.lua.execute("PriceBrokerForeverDB.postLog = { { at = 3000, status = 'posted', itemID = 1,"
+                         " quantity = 5, unitPrice = 10 } }")
+        self.ns.InitDB()
+        self.lua.execute("Mock.now = 3000; C_AuctionHouse.PostCommodity(nil, 2, 3, 900)")
+        self.ns.Post.NoteAuctionID(4, 3001)
+        self.assertEqual(log()[1].idMatch, "foreign")
+        self.assertIsNone(self.ns.Post.ownCall)  # never left on

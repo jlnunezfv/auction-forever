@@ -449,8 +449,9 @@ def recommend_fields(model: sm.Model, k: dict, pct: dict, qty: int, cut: float,
                        k.get(f"listing_{plan}h"), objective)
     if rec is None:
         return {"rec_price": None, "rec_listing": None, "rec_why": None,
-                **{f"rec_prob_{h}h": None for h in sm.HORIZONS}}
+                "rec_prob_src": None, **{f"rec_prob_{h}h": None for h in sm.HORIZONS}}
     return {"rec_price": rec.price, "rec_listing": rec.listing, "rec_why": rec.why,
+            "rec_prob_src": "model",
             **{f"rec_prob_{h}h": rec.chances.get(h) for h in sm.HORIZONS}}
 
 

@@ -208,7 +208,7 @@ def test_migration_20_finds_the_item_of_old_suffix_sales(tmp_path):
     conn.execute("UPDATE my_auction_results SET item_id=NULL, suffix=''")
     conn.execute("UPDATE meta SET value='19' WHERE key='schema_version'")
     conn.commit()
-    assert migrations.apply(conn) == [20]
+    assert migrations.apply(conn) == [20, 21]
     assert conn.execute("SELECT item_id, suffix FROM my_auction_results").fetchone() == (
         9288, "of the Gorilla")
     db.close()

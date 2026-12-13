@@ -141,3 +141,32 @@ def test_export_status_records_the_count(tmp_path):
     be.save_status(tmp_path, result)
     be.save_status(tmp_path, None, "later failure")
     assert be.load_status(tmp_path)["constants"] == result.constants
+
+
+@pytest.mark.parametrize("where", ["wall", "cut", "item"])
+def test_non_finite_numbers_are_caught_on_every_path(tmp_path, where):
+    """PR 4 check of PR 100: a nan / inf anywhere in the data (also in the
+    settings written with f-strings) never replaces the last good file."""
+    db = make_db(tmp_path)
+    folder = addons(tmp_path) / be.DATA_ADDON
+    be.export(db.conn, "eu", folder, now=1767225600)
+    before = (folder / "Data.lua").read_text()
+    data = be.collect(db.conn, "eu", now=1767229200)
+    assert data["cut"] == {"faction": 0.05, "neutral": 0.15}
+    if where == "wall":
+        data["wall"] = dict(be.wall_settings(), guard=float("inf"))
+    elif where == "cut":
+        data["cut"] = {"faction": float("nan"), "neutral": 0.15}
+    else:
+        next(iter(data["markets"]["pve_horde"]["items"].values()))[0] = float("-inf")
+    with pytest.raises(be.ExportError):
+        be.write(folder, data)
+    assert (folder / "Data.lua").read_text() == before
+
+
+def test_cut_reaches_the_addon(tmp_path):
+    db = make_db(tmp_path)
+    folder = addons(tmp_path) / be.DATA_ADDON
+    be.export(db.conn, "eu", folder, now=1767225600)
+    assert "cut = { faction = 0.05, neutral = 0.15 }," in (folder / "Data.lua").read_text()
+    assert '"cs"' in (folder / "Data.lua").read_text()
