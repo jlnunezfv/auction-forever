@@ -104,6 +104,12 @@ V2_TYPES = {
     "ab_arm": "TEXT", "dp_price": "INTEGER", "dp_listing": "INTEGER", "dp_wait_h": "INTEGER",
     "dp_value": "REAL",
     **{f"rec_prob_{h}h": "REAL" for h in sellmodel.HORIZONS},
+    # PR 4: what rec_prob_* are: "model" (queue model at rec_price, not checked
+    # against sales), "market" / "market+own" (materials: measured at rec_price's
+    # place in the queue on market sales, + adjusted to your own results) or
+    # "variant..." (gear: the item + suffix's historical sell rate, not
+    # conditioned on a price; gearprice.COLUMNS gear_chance_src)
+    "rec_prob_src": "TEXT",
     "flip_fill": "REAL",
     # 2026-12-12 pricing phase 1: gear by item + suffix (gearprice.py, section 21)
     **gearprice.COLUMNS,

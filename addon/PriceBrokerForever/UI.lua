@@ -392,7 +392,7 @@ function UI:CreateSettingsBar(panel)
         function() return ns.settings.sellWithin end, function(v) Changed("sellWithin", v) end)
     sell:SetPoint("LEFT", sellLabel, "RIGHT", 6, 0)
     for _, b in ipairs(sell.buttons) do
-        Tooltip(b, "The app's price to sell within " .. b.value .. " hours (80 % chance).")
+        Tooltip(b, "The app's price for selling within " .. b.value .. " hours (its model aims at 80 %; the chance is shown only where the app estimated it).")
     end
     controls.sell = sell
 
@@ -752,7 +752,7 @@ function UI.BagPriceText(entry, settings, now)
         return "|cffff8c1a" .. money .. "|r", "orange = the app's price, but it advises to wait: " .. advice.text
     end
     return money, used == "rec" and "the app's recommended price." or
-        string.format("the app's price to sell within %d h (80 %% chance).", type(used) == "number" and used or hours)
+        string.format("the app's price for selling within %d h.", type(used) == "number" and used or hours)
 end
 
 function UI:RefreshBags()
@@ -1117,7 +1117,7 @@ function UI.SellBlocks(e, settings, market, timingHours, now, craft, live)
     end
     local blocks = {
         { kind = "header", text = "App prices", icon = "coins",
-          right = ns.Data.MarketName(market) .. ", 80 % chance to sell" },
+          right = ns.Data.MarketName(market) },
     }
     local tiles = {}
     local chances = ns.Data.Chances(e)
@@ -1129,7 +1129,7 @@ function UI.SellBlocks(e, settings, market, timingHours, now, craft, live)
     else
         for _, h in ipairs(ns.SELL_WITHIN) do
             local v = e["p" .. h]
-            -- too few sales for an 80 % price at this horizon
+            -- too few sales for a price at this horizon
             tiles[#tiles + 1] = { label = "Within " .. h .. " h",
                                   value = (v and v > 0) and m(v) or "no data",
                                   color = not (v and v > 0) and "gray" or nil,
@@ -1147,11 +1147,21 @@ function UI.SellBlocks(e, settings, market, timingHours, now, craft, live)
         local items = {}
         for _, c in ipairs(chances) do
             local chance = c[2] or 0
-            items[#items + 1] = { label = string.format("Sells within %d h", c[1]),
+            items[#items + 1] = { label = string.format(ns.Data.IsVariantChance(e.cs) and "Sold within %d h"
+                    or "Sells within %d h", c[1]),
                 value = string.format("%d %%", math.floor(chance * 100 + 0.5)), fraction = chance,
                 color = chance >= 0.8 and "green" or (chance >= 0.5 and "orange" or "red") }
         end
-        blocks[#blocks + 1] = { kind = "chances", label = "Chance to sell at " .. m(e.rec), items = items }
+        -- PR 4: what the chances are: at a price (the price, quantity and source
+        -- they were estimated for) or, for gear, the item + suffix's history
+        local label
+        if ns.Data.IsVariantChance(e.cs) then
+            label = "Sold in its history, this item + suffix (" .. ns.Data.ChanceSource(e.cs) .. ")"
+        else
+            label = string.format("Chance to sell %d at %s (%s)", ns.Data.ChanceQuantity(e), m(e.rec),
+                ns.Data.ChanceSource(e.cs))
+        end
+        blocks[#blocks + 1] = { kind = "chances", items = items, label = label }
     end
     if e.up == 1 then
         blocks[#blocks + 1] = { kind = "note", color = "orange",
@@ -1285,7 +1295,8 @@ function UI:RefreshPostTone()
 end
 
 -- The decision line (2.0.0), the same verbs and colors as the app: "SELL 27
--- at 9s 40c  ·  80 % in 8 h  ·  ~241g after the cut", or "WAIT  <the
+-- at 9s 40c  ·  62 % in 8 h (measured on market data)  ·  ~241g after the
+-- cut" (or "Chance not estimated"), or "WAIT  <the
 -- app's advice>". tone: UI.PostTone of the item.
 UI.DECISION_COLOR = { SELL = "|cff4dff4d", WAIT = "|cffff8c1a" }
 
@@ -1312,23 +1323,19 @@ function UI.Decision(entry, price, quantity, settings, market, tone, timingHours
         return nil, entry and "Type a price to post." or "The app has no price for this item: type one."
     end
     local parts = { string.format("%sSELL|r %d at %s", UI.DECISION_COLOR.SELL, quantity, ns.MoneyString(price)) }
-    local chance
-    for _, c in ipairs(entry and ns.Data.Chances(entry) or {}) do
-        if c[1] == hours and entry.rec and price <= entry.rec then
-            chance = c[2]
-        end
-    end
-    if not chance and entry then
-        local p = entry["p" .. hours]
-        if p and p > 0 and price <= p then
-            chance = 0.8
-        end
-    end
+    -- PR 4: only a chance the app estimated for this price, quantity and
+    -- listing time, with what it rests on; else "Chance not estimated".
+    local listingHours = ns.Data.HOURS_OF_INDEX[ns.Data.DurationIndex(settings, entry)]
+    local chance, source = ns.Data.ChanceFor(entry, price, quantity, hours, listingHours)
     if chance then
-        parts[#parts + 1] = string.format("%d %% in %d h", math.floor(chance * 100 + 0.5), hours)
+        parts[#parts + 1] = string.format("%d %% in %d h (%s)", math.floor(chance * 100 + 0.5), hours, source)
+    elseif entry and ns.Data.IsVariantChance(entry.cs) and ns.Data.VariantText(entry, hours) then
+        -- gear (review P1-10): its history, said to be no chance at this price
+        parts[#parts + 1] = ns.Data.NOT_ESTIMATED .. " for this price; " .. ns.Data.VariantText(entry, hours)
+    else
+        parts[#parts + 1] = ns.Data.NOT_ESTIMATED
     end
-    local _, faction = ns.Data.SplitMarket(market or "")
-    local keep = faction == "neutral" and 0.85 or 0.95
+    local keep = 1 - ns.Data.Cut(market)
     parts[#parts + 1] = "~" .. ns.MoneyString(math.floor(price * quantity * keep)) .. " after the cut"
     return "SELL", table.concat(parts, "  |cff777777·|r  ")
 end
@@ -1401,7 +1408,9 @@ function UI.SuggestContext(item, quantity)
         local ok, _, _, _, _, _, _, _, _, _, _, sell = pcall(getInfo, item.itemID)
         vendor = ok and sell or nil
     end
-    return { commodity = false, qty = 1, deposits = deposits, vendor = vendor, cut = 0.05 }
+    local market = ns.Data:CurrentMarket()
+    return { commodity = false, qty = 1, deposits = deposits, vendor = vendor,
+             market = market, cut = ns.Data.Cut(market) }
 end
 
 function UI:ApplySuggestion()

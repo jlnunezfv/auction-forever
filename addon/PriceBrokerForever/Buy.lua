@@ -250,8 +250,7 @@ function Buy.InfoBlocks(e, now)
                                 .. (e.added and (", added " .. ns.FormatAge(now - e.added) .. " ago") or "") }
     local rows = { { label = "Pay at most", value = money(e.maxPrice), color = "blue" } }
     if e.resell and e.resell > 0 then
-        local _, faction = ns.Data.SplitMarket(e.market)
-        local keep = faction == "neutral" and 0.85 or 0.95   -- after the auction house cut
+        local keep = 1 - ns.Data.Cut(e.market)   -- after the auction house cut
         local profit = math.floor(e.resell * keep - e.maxPrice)
         rows[#rows + 1] = { label = "Target resale", value = money(e.resell), color = "purple" }
         rows[#rows + 1] = { label = "Profit/unit after cut",
@@ -939,8 +938,7 @@ function Buy.Budget(market, now)
         end
     end
     market = market or ns.Data:CurrentMarket()
-    local _, faction = ns.Data.SplitMarket(market)
-    local keep = faction == "neutral" and 0.85 or 0.95
+    local keep = 1 - ns.Data.Cut(market)
     local profit = 0
     for _, e in ipairs(Buy.List(market)) do
         local units = Buy.Remaining(e)
@@ -1557,8 +1555,7 @@ function BuyUI:Refresh()
         end
         d.confirm:Show()
         d.cancel:Show()
-        local _, faction = ns.Data.SplitMarket(e.market)
-        local keep = faction == "neutral" and 0.85 or 0.95   -- after the auction house cut
+        local keep = 1 - ns.Data.Cut(e.market)   -- after the auction house cut
         local profit = e.resell and math.floor(p.quantity * e.resell * keep - p.total) or nil
         d.message:SetText(string.format("%s each.%s", ns.MoneyText(p.unitPrice),
             profit and ("  If they sell at the resale price: about " .. ns.MoneyText(math.max(profit, 0))

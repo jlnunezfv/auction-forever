@@ -60,10 +60,30 @@ class GearTest(BrokerTestCase):
         price, reason, plan, entry = self.suggest_gear(auctions="{ { unitPrice = 9500 } }")
         self.assertEqual(price, 9499)
         self.assertIn("gear:", reason)
-        self.assertIn("60 % chance in 24 h", reason)
+        # PR 4 (review P1-10): the gear rate is the variant's history, no chance at a price
+        self.assertIn("Chance not estimated at M(9499); this item + suffix sold 60 % within 24 h"
+                      " in its history (not a chance at a price)", reason)
         self.assertEqual(entry.gearHours, 24)
         idx = self.lua.eval("function(e) return ns_Data.DurationIndex({ duration = 0, sellWithin = 8 }, e) end")(entry)
         self.assertEqual(idx, 3)
+
+    def test_gear_chance_shown_at_the_app_price_with_its_source(self):
+        e = "{ gpr = 10000, gref = 10000, gcap = 12000, g2 = 0.2, g8 = 0.4, g24 = 0.6, cs = 'variant+own' }"
+        price, reason, plan, _ = self.suggest_gear(entry=e, auctions="{}")
+        self.assertEqual(price, 10000)
+        # also at the app's own gear price: still history, never "a chance at this price"
+        self.assertIn("Chance not estimated at M(10000); this item + suffix sold 60 % within 24 h"
+                      " in its history (not a chance at a price, adjusted to your own results)", reason)
+        e2 = e.replace("'variant+own'", "'variant+default-timing'")
+        _p, reason, *_ = self.suggest_gear(entry=e2, auctions="{}")
+        self.assertIn("time to sell assumed (too little history)", reason)
+
+    def test_gear_plan_uses_the_neutral_cut(self):
+        e = self.lua.eval("{ gpr = 10000, gref = 10000, gcap = 12000, g2 = 0.5, g8 = 0.5, g24 = 0.5 }")
+        plan = self.lua.eval("function(e, m) return ns_Data.GearPlan(e, {}, { market = m }, {}) end")
+        # EV = 0.5 x 10000 x (1 - cut) (no deposit)
+        self.assertAlmostEqual(plan(e, "pve_horde").ev, 4750)
+        self.assertAlmostEqual(plan(e, "pve_neutral").ev, 4250)
 
     def test_undercut_mode_and_items_without_gear_fields_are_unchanged(self):
         price, reason, plan, _ = self.suggest_gear(mode="undercut", auctions="{ { unitPrice = 9500 } }")

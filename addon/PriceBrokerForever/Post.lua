@@ -64,7 +64,12 @@ end
 local function Log(p, status)
     local item, m = p.item, p.market or {}
     local log = ns.db.postLog
+    -- PR 4 (review P1-11): a number of its own for every post, kept across
+    -- /reload, so the app can tell apart two posts of the same second, item,
+    -- quantity and price.
+    ns.db.postSeq = (ns.db.postSeq or 0) + 1
     log[#log + 1] = {
+        seq = ns.db.postSeq,
         at = time(), itemID = item.itemID, suffix = item.suffix ~= "" and item.suffix or nil,
         name = item.name, quantity = p.quantity, unitPrice = p.unitPrice,
         duration = p.duration, suggested = p.suggested, deposit = p.deposit,
@@ -80,17 +85,31 @@ local function Log(p, status)
 end
 
 local function Send(p)
+    Post.ownCall = true
+    local ok, result
     if p.isCommodity then
-        return C_AuctionHouse.PostCommodity(p.location, p.duration, p.quantity, p.unitPrice)
+        ok, result = pcall(C_AuctionHouse.PostCommodity, p.location, p.duration, p.quantity, p.unitPrice)
+    else
+        ok, result = pcall(C_AuctionHouse.PostItem, p.location, p.duration, p.quantity, nil, p.unitPrice)
     end
-    return C_AuctionHouse.PostItem(p.location, p.duration, p.quantity, nil, p.unitPrice)
+    Post.ownCall = false
+    if not ok then
+        error(result, 0)
+    end
+    return result
 end
 
 local function Confirm(p)
+    Post.ownCall = true
+    local ok, err
     if p.isCommodity then
-        C_AuctionHouse.ConfirmPostCommodity(p.location, p.duration, p.quantity, p.unitPrice)
+        ok, err = pcall(C_AuctionHouse.ConfirmPostCommodity, p.location, p.duration, p.quantity, p.unitPrice)
     else
-        C_AuctionHouse.ConfirmPostItem(p.location, p.duration, p.quantity, nil, p.unitPrice)
+        ok, err = pcall(C_AuctionHouse.ConfirmPostItem, p.location, p.duration, p.quantity, nil, p.unitPrice)
+    end
+    Post.ownCall = false
+    if not ok then
+        error(err, 0)
     end
     Log(p, "posted")
 end
@@ -189,27 +208,88 @@ ns.On("AH_CLOSED", function()
     Post.pending = nil
 end)
 
--- The game names the auction it created: kept with the newest post of the
--- log that has none yet (posted in the last minute), so the app pairs the
--- post with its mailbox result by auction (2026-12 review T4).
+-- The game names the auction it created (AUCTION_HOUSE_AUCTION_CREATED
+-- gives only the id): kept with the OLDEST post of the log that has none yet
+-- and was posted in the last ID_WINDOW seconds (PR 4, finding A5-04: the
+-- newest one swapped the ids of two quick posts), so the app pairs the post
+-- with its mailbox result by auction (2026-12 review T4).
+-- FIFO assumes the game answers in the order the posts were sent and that
+-- nothing else posted meanwhile; it cannot be checked. So every id says how
+-- it was matched (idMatch), and the app trusts only the unambiguous ones:
+--   "single"    one post was waiting and nothing else posted meanwhile
+--   "same"      several were waiting, all the same item, quantity and price
+--               (whichever auction it is, the post's facts are the same)
+--   "fifo"      several different posts were waiting: the oldest got it
+--   "foreign"   the Blizzard tabs or another addon posted in the window
+Post.ID_WINDOW = 60
+
+local function SamePost(a, b)
+    return a.itemID == b.itemID and (a.suffix or "") == (b.suffix or "")
+        and a.quantity == b.quantity and a.unitPrice == b.unitPrice
+end
+
 function Post.NoteAuctionID(auctionID, now)
     local log = ns.db and ns.db.postLog
     if not (log and auctionID) then
         return false
     end
     now = now or time()
+    local waiting, guessed = {}, {}
     for i = #log, 1, -1 do
         local e = log[i]
-        if now - (e.at or 0) > 60 then
+        if now - (e.at or 0) > Post.ID_WINDOW then
             break
         end
         if e.status == "posted" and not e.auctionID then
-            e.auctionID = auctionID
-            return true
+            table.insert(waiting, 1, e)   -- oldest first
+        elseif e.status == "posted" and (e.idMatch == "fifo" or e.idMatch == "foreign") then
+            guessed[#guessed + 1] = e     -- an earlier guess of this burst
         end
     end
-    return false
+    local e = waiting[1]
+    if not e then
+        return false
+    end
+    local match = "single"
+    for i = 2, #waiting do
+        if SamePost(waiting[i], e) then
+            match = match == "single" and "same" or match
+        else
+            match = "fifo"
+        end
+    end
+    -- the last post of a burst is only as sure as the guesses before it
+    for _, g in ipairs(guessed) do
+        if not SamePost(g, e) then
+            match = "fifo"
+        end
+    end
+    if Post.foreignAt and now - Post.foreignAt <= Post.ID_WINDOW then
+        match = "foreign"
+    end
+    e.auctionID = auctionID
+    e.idMatch = match
+    return true
 end
+
+-- A post sent by the Blizzard tabs or another addon (not by Post.Send /
+-- Confirm): its created auction can arrive in our window.
+function Post.HookForeign()
+    if Post.hooked or not (hooksecurefunc and C_AuctionHouse) then
+        return
+    end
+    Post.hooked = true
+    for _, name in ipairs({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity" }) do
+        if type(C_AuctionHouse[name]) == "function" then
+            hooksecurefunc(C_AuctionHouse, name, function()
+                if not Post.ownCall then
+                    Post.foreignAt = time()
+                end
+            end)
+        end
+    end
+end
+ns.On("DB_READY", Post.HookForeign)
 
 ns.RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED", function(_, auctionID)
     Post.NoteAuctionID(auctionID)

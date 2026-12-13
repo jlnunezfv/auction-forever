@@ -263,7 +263,9 @@ function CraftCost.Floor(itemID, depositPerUnit, market, now)
     if not cost then
         return nil
     end
-    local cut = settings.cut or 0.05
+    -- PR 4: the cut of the market sold in (5 % faction, 15 % neutral); the
+    -- app's craftFloor cut is that of its home market only.
+    local cut = ns.Data and ns.Data.Cut and ns.Data.Cut(market) or settings.cut or 0.05
     if cut >= 1 then
         cut = 0.05
     end

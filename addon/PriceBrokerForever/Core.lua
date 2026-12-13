@@ -28,7 +28,7 @@ ns.SELL_WITHIN = { 2, 8, 24 }
 
 ns.DEFAULTS = {
     -- Which recommended price to use: the one that sells within this many
-    -- hours with an 80 % chance (2, 8 or 24).
+    -- hours (2, 8 or 24; the app's model aims at an 80 % chance).
     sellWithin = 8,
     -- Auction duration index (1, 2 or 3: the three durations of the game).
     -- 0 = Auto: the listing time the app recommends for the price used

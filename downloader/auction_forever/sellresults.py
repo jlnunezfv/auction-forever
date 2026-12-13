@@ -213,6 +213,9 @@ def load(conn, region: str, now: float | None = None, days: int | None = None) -
                   (region, since))
     if not posts:
         return SellResults(summary=summarize([]))
+    from .ownresults import trusted_id
+    for p in posts:
+        p["auction_id"] = trusted_id(p)   # PR 4: a guessed id never pairs a mail
     mails = _rows(conn, "SELECT character, received_at, outcome, item_id, quantity,"
                   " unit_price, gross, cut, auction_id FROM my_auction_results WHERE region = ?"
                   " AND item_id IS NOT NULL AND received_at >= ?", (region, since - 600))

@@ -210,6 +210,24 @@ def _v19(conn: sqlite3.Connection) -> None:
             log.warning("Sales not matched with the API: %s", exc)
 
 
+@step(21, "record how sure the auction id of each of your posts is")
+def _v21(conn: sqlite3.Connection) -> None:
+    """PR 4 (finding A5-04, review P1-11): Price Broker Forever before 2.6.0
+    gave the id of a created auction to the NEWEST post waiting for one, so
+    two different posts made within a minute could swap ids. Only columns are
+    added (id_match, seq, collided; my_post_collisions comes with the schema):
+    nothing is deleted, and no stored value changes. The old ids are marked
+    'lifo' (near another post: not sure) or 'legacy' (ownresults.classify_ids);
+    the app pairs the unsure ones with their mail by time, units and price."""
+    from .ownresults import classify_ids
+
+    columns = _columns(conn, "my_posts")
+    for name in ("id_match TEXT", "seq INTEGER", "collided INTEGER"):
+        if name.split()[0] not in columns:
+            conn.execute(f"ALTER TABLE my_posts ADD COLUMN {name}")
+    classify_ids(conn)
+
+
 @step(20, "find the item of your sales of items with a random suffix (\"of the Eagle\")"
           " that the game mailed without the item's link")
 def _v20(conn: sqlite3.Connection) -> None:

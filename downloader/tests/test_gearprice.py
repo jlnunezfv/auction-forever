@@ -50,6 +50,17 @@ def test_suffix_effect_moves_the_chance(tmp_path):
     assert good["gear_ref"] > bad["gear_ref"]
     # chances per listing time: every sale here came within an hour
     assert good["gear_chance_2h"] == good["gear_chance_24h"] == good["gear_rate"]
+    # review P1-10: a historical rate of the variant, not a chance at a price
+    assert good["gear_chance_src"] == "variant"
+
+
+def test_chance_source_says_own_results_and_assumed_timing(tmp_path):
+    accs = {(7, "of the Owl"): _acc(5, 5, [10000] * 5, to_sell={1: 0}),
+            (8, "of the Owl"): _acc(5, 5, [10000] * 5, to_sell={1: 0})}
+    k = _run(tmp_path, accs, [((7, "of the Owl"), "expired")])
+    # no sale times at all: the share within the hours is the rough default
+    assert k[(7, "of the Owl")]["gear_chance_src"] == "variant+own+default-timing"
+    assert k[(8, "of the Owl")]["gear_chance_src"] == "variant+own+default-timing"  # offset
 
 
 def test_price_just_under_the_same_suffix_with_dump_and_cap(tmp_path):

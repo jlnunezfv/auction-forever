@@ -99,6 +99,9 @@ FIELDS = (
     ("p75", "p75"),               # P75 of the sales (cap of the wall price)
     # 2026-12-12 pricing phase 4: A/B test of the new rules (rulesab.py, section 24)
     ("abOld", "rules_arm"),       # 1 = this item is priced the old way during the test
+    # PR 4 (truthful display): what c2 / c8 / c24 are (model / market / market+own /
+    # variant[+own][+default-timing], kpis.V2_TYPES rec_prob_src)
+    ("cs", "rec_prob_src"),
 )
 INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow", "l2", "l8", "l24",
               "at", "then", "unsold", "expired", "cancelled", "sold", "listed",
@@ -332,6 +335,9 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "craftVendor": craft_vendor(conn, region),
         "craftList": craft_list(conn, region),
         "ledger": ledger_settings(),
+        # PR 4: the auction house cut by faction (Settings, Selling), for every
+        # net, profit and expected gold the addon works out
+        "cut": {"faction": float(sm.CUT_FACTION), "neutral": float(sm.CUT_NEUTRAL)},
         "craftFloor": craft_floor(conn, region, home_market(conn, region, preferred_home)),
         "sellQueue": sell_queue(conn, region),
         # Broker Buy header: the budget of the budget picker (Buy, Flips)
@@ -499,6 +505,10 @@ def to_lua(data: dict) -> str:
     if data.get("craftFloor"):
         from . import craftfloor
         lines.extend(craftfloor.to_lua(data["craftFloor"]))
+    cut = data.get("cut")
+    if cut:
+        lines.append(f"  cut = {{ faction = {_lua_scalar(float(cut['faction']))},"
+                     f" neutral = {_lua_scalar(float(cut['neutral']))} }},")
     ledger = data.get("ledger") or {}
     if ledger:
         lines.append("  ledger = { " + ", ".join(f"{k} = {int(v)}" for k, v in sorted(

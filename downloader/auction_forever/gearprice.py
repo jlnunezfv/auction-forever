@@ -53,6 +53,12 @@ COLUMNS = {
     "gear_rate": "REAL", "gear_chance_2h": "REAL", "gear_chance_8h": "REAL",
     "gear_chance_24h": "REAL", "gear_sfx_effect": "REAL", "gear_sfx_factor": "REAL",
     "gear_own_sold": "INTEGER", "gear_own_n": "INTEGER", "gear_streak": "INTEGER",
+    # PR 4 (review P1-10): what the chance is: "variant" = the sell rate of the
+    # item + suffix in its history (all its auctions, at whatever price) times
+    # the share of gear sales made within the hours; NOT a chance at a price.
+    # "+own": adjusted to your own gear results; "+default-timing": the share
+    # within the hours is a rough default (too little history), not measured.
+    "gear_chance_src": "TEXT",
     "gear_vendor": "INTEGER", "gear_de": "INTEGER", "gear_why": "TEXT",
 }
 
@@ -229,7 +235,8 @@ def fields(conn: sqlite3.Connection, region: str, houses, market, house_k: dict,
         for s, n in acc.to_sell.items():
             to_sell[s] = to_sell.get(s, 0) + n
     share = {h: sold_share(to_sell, h) for h in HOURS}
-    if any(v is None for v in share.values()):
+    default_timing = any(v is None for v in share.values())
+    if default_timing:
         share = {2: 0.15, 8: 0.40, 24: 0.75}   # no history yet: a rough default
     # -- your own results: per variant and an offset for all your gear --------------------
     own = own_results(conn, region, now - OWN_DAYS * 86400, houses)
@@ -279,6 +286,8 @@ def fields(conn: sqlite3.Connection, region: str, houses, market, house_k: dict,
                if sfx else None, "gear_sfx_factor": round(fac, 4) if sfx else None,
                "gear_own_sold": sold if n else None, "gear_own_n": n or None,
                "gear_streak": streak if n else None,
+               "gear_chance_src": "variant" + ("+own" if (n or offset) else "")
+               + ("+default-timing" if default_timing else ""),
                "gear_vendor": info.get("sell_price") or None,
                "gear_de": de_value(info, rules, blocked, mat_price, cut)}
         for h in HOURS:

@@ -1275,7 +1275,11 @@ its own results (Beta-Binomial: (W_o x chance + your sold) / (W_o + your auction
 {v("gear_own_weight")}). Sales of suffix items mailed without an item link are matched to
 their item and suffix by name (migration 20), so they count.</p>
 <p><b>Chance within a listing time.</b> chance(L) = variant rate x share of the gear sales of
-the market that happened within L hours of the post (2, 8 and 24 h).</p>
+the market that happened within L hours of the post (2, 8 and 24 h). When the market has too
+few gear sales for that share, fixed shares are assumed and the source says so
+(<i>+default-timing</i>). This is the history of the item + suffix: it does not depend on the
+price asked, so Price Broker Forever never shows it as the chance to sell at a price (section
+26).</p>
 <p><b>Price.</b> The usual price mixes the item + suffix's median sale with the median of the
 item's other suffixes times the suffix price factor (the weighted mean log ratio of the
 suffix's sales to its siblings', per class, pulled toward all classes and toward 1 by S):</p>
@@ -1393,9 +1397,16 @@ the arm <b>new</b>. Each item stays in its arm for the whole test, so the arms a
 everything but the rule.</p>
 {f("net per post = (sum of sold units x price x (1 - cut) - sum of deposits lost) / posts")}
 <p>per arm and type (materials, gear), from your posts with a mailbox result (Checks of the
-method, "A/B test of the new sell rules"). A gap counts when it holds for the whole test with
-at least 30 posts in each arm of the type. After the test every item uses the new rules and
-the rows stay for the reading. The earlier A/B test of the price target (section 16) keeps
+method, "A/B test of the new sell rules"). It is a <b>descriptive pilot</b>: two weeks of one
+player's posts are far too few to tell apart differences of a few percent, so no winner is
+ever declared. The page shows each group's posts and the distinct item variants (item +
+suffix) they come from, its share sold with a 95 % Wilson interval and its net per post with a
+95 % interval (mean &plusmn; 1.96 x the standard deviation of the posts' net / &radic;posts).
+Both intervals are <b>approximate</b>: they take every post as independent, but the draw puts
+whole items (item + suffix) in an arm and the posts of one item tend to sell or not together;
+they are not adjusted for that clustering and can be too narrow, above all when a few items
+make most of the posts. The draw, the arms and the rules are not changed by the result.
+After the test every item uses the new rules and the rows stay for the reading. The earlier A/B test of the price target (section 16) keeps
 running on its own draw: the two draws are independent.</p>
 """),
         ("diag", "25. Diagnostics (Phase 0)", """
@@ -1439,6 +1450,52 @@ that fails is not written (nor its .toc): the game keeps the last good file and 
 page shows why. The last count is saved with the export status. This count is the one of
 Data.lua only: the addon's saved file (PriceBrokerForever.lua) is another chunk with its own
 limit, measured on a copy of the real file (in-game test I-04).</p>
+"""),
+        ("truthful", "26. Truthful display and correctness (Phase 0, PR 4)", """
+<p><b>Chances.</b> For materials the app estimates one chance per item: at its recommended
+price, for its usual stack, to sell within 2, 8 and 24 h of a listing at least that long.
+Price Broker Forever (2.6.0) shows it only for exactly that decision; for any other price
+(lower or higher), quantity or a shorter listing it shows "Chance not estimated". It never
+carries a chance over to another price and shows no fixed 80 % (the 2 / 8 / 24 h prices are
+the model's 80 % targets, not measured chances). Every chance says what it rests on (Data.lua
+field cs): <i>model</i> = the queue model at that price, not checked against real sales;
+<i>market</i> = measured at that price's place in the queue on market sales (fill table,
+section 23); <i>market+own</i> = also adjusted to your own mailbox results.</p>
+<p><b>Gear.</b> The gear figures (section 21: variant rate x share of sales by then) are the
+history of the item + suffix and do not depend on the price, so they are not a chance to sell
+at any price. Their source is <i>variant</i>, with <i>+own</i> when your own results adjusted
+them and <i>+default-timing</i> when the timing shares were assumed. Price Broker Forever shows
+"Chance not estimated for this price" followed by "this item + suffix sold N % within H h in its
+history (not a chance at a price ...)", on the SELL line, the gear plan and the cards (labelled
+"Sold within H h"). The gear plan still uses those figures for its expected gold and listing
+time: the plan and the gear strategy are unchanged. Gear in the old arm of the pilot (section
+24) keeps the queue model's chance at its price (<i>model</i>), shown only at that price and
+stack.</p>
+<p><b>Auction house cut.</b> Every net, profit and expected gold of the addon (sell line, gear
+plan, Broker Buy profit and portfolio, crafting floor) uses the cut of the market it is about:
+the app sends its settings (Data.lua cut = faction / neutral, 5 % / 15 % by default); the
+addon falls back to the same values.</p>
+<p><b>Auction ids.</b> The game names a created auction without saying which post it belongs
+to. The id goes to the oldest post still waiting for one in the last minute (before 2.6.0: the
+newest, which swapped the ids of two quick posts), and the post records how sure that is:
+<i>single</i> (one post waiting), <i>same</i> (several, all the same item, quantity and price),
+<i>fifo</i> (several different ones: the oldest was taken) or <i>foreign</i> (the Blizzard tabs
+or another addon posted in that minute). The app pairs a post with its mail by id only when
+the id is sure; the others are paired by time, units and price. Older ids that were near
+another post are marked <i>lifo</i>, the others <i>legacy</i> (database version 21); ids
+marked lifo, fifo or foreign, and ids with no mark, are not trusted. Nothing is deleted or
+changed.</p>
+<p><b>Posts in the same second.</b> A post is stored under character, time (to the second),
+item, units and unit price. Two posts that share all of these but differ in suffix, listing
+time, deposit, auction id or the addon's post number (seq, 2.6.0) are different posts: the
+first is kept, the other is saved with every field of its log in a separate table
+(my_post_collisions, told apart by suffix, listing time, deposit, auction id and post number)
+and the kept post is flagged as collided, so its id is not trusted and nothing is lost or
+merged. A post seen again (the same file imported again, or the id found later) only fills in
+what it lacked, when exactly one stored post can be it; when several can, the new reading is
+kept beside them, marked uncertain.
+A full post identity built on the post number comes with the measurement work of the next
+step (Phase 0, PR 5).</p>
 """),
     ]
 

@@ -78,7 +78,7 @@ WoW writes SavedVariables only at logout, `/reload` or a clean exit. Everything 
 * The design guarantees that **every loss it can see is reported** (seq gaps, overflow counters, sessions evidenced by other data) and that **nothing already saved is deleted before import**. It does **not** guarantee complete detection, and no report may claim it.
 * Reports that use the journal show the share of posts (from mails and the API) that have no decision row, as an indirect measure of undetected loss.
 
-## 7. SQLite schema (addon.db, migration 21, additive)
+## 7. SQLite schema (addon.db, migration 23, additive)
 
 ```sql
 CREATE TABLE IF NOT EXISTS dj_opportunity (
@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS dj_gap (
     PRIMARY KEY (region, character, session_start, seq_from)) WITHOUT ROWID;
 ```
 
-`my_posts` gains a nullable `decision_id` (additive). `rec_journal` stays (app-side view). Migration 21 changes or deletes no existing row; old app versions ignore the new tables.
+`my_posts` gains a nullable `decision_id` (additive). `rec_journal` stays (app-side view). Migration 23 changes or deletes no existing row; old app versions ignore the new tables.
 
 ## 8. Outcomes and late reconciliation
 
@@ -146,6 +146,6 @@ Lua: ≤ 2,000 records, removed only after import. SQLite: ≈ 400 B per decisio
 
 ## 11. Implementation (see 10)
 
-* **PR 6 — Journal MVP**: migration 21, importer, gap detection; addon writes POST and OVERRIDE decisions with the MVP fields and the FIFO auction id.
+* **PR 6 — Journal MVP**: migration 23 (21 is PR 4's auction-id evidence, 22 is reserved for PR 5), importer, gap detection; addon writes POST and OVERRIDE decisions with the MVP fields and the FIFO auction id.
 * **PR 8 — Full decision coverage**: opportunity life cycle, WAIT / VENDOR / DISENCHANT / NONE, overflow path.
 * **PR 9 — Unified outcomes and accounting** builds `dj_outcome` on top.

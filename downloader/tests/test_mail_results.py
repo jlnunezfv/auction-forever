@@ -152,8 +152,8 @@ def test_sale_check_counts_your_posts_expired_too(tmp_path):
     db, conn = _db(tmp_path)
     # a post the API took for a sale, whose mail says it expired (phantom sale)
     conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, quantity,"
-                 " unit_price, duration_h, auction_id, imported_at) VALUES ('eu', 'Jhul', ?, 5504, 9, 70,"
-                 " 8, 500, 1)", (AT,))
+                 " unit_price, duration_h, auction_id, id_match, imported_at) VALUES ('eu', 'Jhul', ?,"
+                 " 5504, 9, 70, 8, 500, 'single', 1)", (AT,))
     conn.execute("INSERT INTO my_auction_results (region, house_id, character, mail_key,"
                  " received_at, outcome, item_id, quantity, imported_at) VALUES ('eu', ?,"
                  " 'Jhul', 'k1', ?, 'expired', 5504, 9, 1)", (HOUSE_ID, AT + 8 * 3600))
@@ -208,7 +208,7 @@ def test_migration_20_finds_the_item_of_old_suffix_sales(tmp_path):
     conn.execute("UPDATE my_auction_results SET item_id=NULL, suffix=''")
     conn.execute("UPDATE meta SET value='19' WHERE key='schema_version'")
     conn.commit()
-    assert migrations.apply(conn) == [20]
+    assert migrations.apply(conn) == [20, 21]
     assert conn.execute("SELECT item_id, suffix FROM my_auction_results").fetchone() == (
         9288, "of the Gorilla")
     db.close()

@@ -300,7 +300,8 @@ function Data:EntryForLink(itemID, link, market)
     return self:Entry(itemID, self:SuffixOf(link), market)
 end
 
--- The recommended price for selling within `hours` (80 % chance), falling
+-- The recommended price for selling within `hours` (the app's model aims at
+-- an 80 % chance; that is a target, not a measured chance), falling
 -- back to the nearest other horizon. Returns price, horizon used. When the
 -- app aims at the most gold per hour or a balance of both (objective, 2026-12
 -- review P5), its one recommended price (rec) is used whatever `hours` is.
@@ -576,6 +577,18 @@ local GEAR_HOURS = { 2, 8, 24 }
 -- gets its expected gold: chance x price x (1 - cut) - (1 - chance) x deposit;
 -- the best one is used. post = false when the vendor or disenchanting value
 -- is higher (by the app's minMargin) and the app gives that advice.
+-- PR 4: the chance of a gear plan as text. The app's gear figure is the
+-- share of this item + suffix sold within the plan's listing time in its
+-- history (not conditioned on the price, review P1-10), so no chance at the
+-- plan's price is claimed; the expected gold of the plan uses that history.
+-- The plan itself (its choice of listing time) is unchanged.
+function Data.GearChanceText(entry, plan)
+    local money = ns.MoneyString or tostring
+    local cs = (entry and Data.IsVariantChance(entry.cs)) and entry.cs or "variant"
+    return string.format("%s at %s; %s", Data.NOT_ESTIMATED, money(plan.price),
+        Data.VariantText({ cs = cs }, plan.hours, plan.chance))
+end
+
 function Data.GearPlan(entry, auctions, ctx, app)
     if not entry or not entry.gpr or entry.gpr <= 0 then
         return nil
@@ -600,7 +613,7 @@ function Data.GearPlan(entry, auctions, ctx, app)
             why = "the cheapest auction now is a dump far below the usual price: app's gear price"
         end
     end
-    local cut = ctx.cut or 0.05
+    local cut = ctx.cut or Data.Cut(ctx.market)
     local best
     for _, h in ipairs(GEAR_HOURS) do
         local chance = tonumber(entry["g" .. h])
@@ -654,13 +667,12 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now
         if not plan.post then
             local verb = plan.altWhat == "disenchant" and "Disenchant it" or "Sell it to a vendor"
             return nil, string.format("%s: it is worth %s that way; posting at %s is expected to"
-                .. " bring %s (%d %% chance in %d h, deposit %s). Type a price to post anyway.",
+                .. " bring %s (%s, deposit %s). Type a price to post anyway.",
                 verb, money(plan.alt), money(plan.price), money(math.max(0, math.floor(plan.ev))),
-                math.floor(plan.chance * 100 + 0.5), plan.hours, money(plan.deposit or 0)), nil, plan
+                Data.GearChanceText(entry, plan), money(plan.deposit or 0)), nil, plan
         end
-        local price, reason = plan.price, string.format("gear: %s; %d %% chance in %d h,"
-            .. " expected %s", plan.why, math.floor(plan.chance * 100 + 0.5), plan.hours,
-            money(math.max(0, math.floor(plan.ev))))
+        local price, reason = plan.price, string.format("gear: %s; %s, expected %s", plan.why,
+            Data.GearChanceText(entry, plan), money(math.max(0, math.floor(plan.ev))))
         if craft and craft.price and craft.price > 0 and price < craft.price then
             price, reason = craft.price, "raised to your crafting cost + AH costs"
         end
@@ -688,7 +700,7 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now
         if used == "rec" then
             appReason = string.format("app recommended price (%s)", app and app.objective or "")
         elseif used == hours then
-            appReason = string.format("app price to sell within %d h (80 %%)", hours)
+            appReason = string.format("app price for selling within %d h", hours)
         elseif used then
             appReason = string.format("app price for %d h (no %d h price)", used, hours)
         else
@@ -800,6 +812,112 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now
 end
 
 local INDEX_OF_HOURS = { [2] = 1, [8] = 2, [24] = 3 }
+-- Hours of each auction duration index (the game's three listing times).
+Data.HOURS_OF_INDEX = { 2, 8, 24 }
+
+-- PR 4 (truthful display) ----------------------------------------------------
+
+-- The auction house cut by market: faction houses keep 5 %, the neutral
+-- (Blackwater) house 15 %. The app sends its values (Settings, Selling);
+-- these are used when it sends none.
+Data.CUT = { faction = 0.05, neutral = 0.15 }
+
+-- The cut of `market` (a market key such as "pve_neutral"; nil = the market
+-- of this character now). Every net, profit and expected gold uses it.
+function Data.Cut(market)
+    if not market and Data.CurrentMarket then
+        market = Data:CurrentMarket()
+    end
+    local _, faction = Data.SplitMarket(market or "")
+    local app = Data.App and Data:App() or nil
+    local cuts = app and type(app.cut) == "table" and app.cut or {}
+    if faction == "neutral" then
+        return tonumber(cuts.neutral) or Data.CUT.neutral
+    end
+    return tonumber(cuts.faction) or Data.CUT.faction
+end
+
+-- What a chance shown to you rests on (the app's field cs).
+Data.CHANCE_SOURCE = {
+    model = "queue model at this price, not checked against real sales",
+    market = "measured at this price's place in the queue, on market sales",
+    ["market+own"] = "measured at this price's place in the queue, on market sales, adjusted to your own results",
+}
+Data.NOT_ESTIMATED = "Chance not estimated"
+
+-- PR 4 review (P1-10): gear chances (cs "variant...") are the share of this
+-- item + suffix that sold within 2, 8 or 24 h in its history (the app's
+-- rate x share of sales by then). They do not depend on the price, so they
+-- are never shown as the chance to sell at a price.
+function Data.IsVariantChance(cs)
+    return type(cs) == "string" and cs:find("^variant") ~= nil
+end
+
+function Data.ChanceSource(cs)
+    if Data.IsVariantChance(cs) then
+        local text = "not a chance at a price"
+        if cs:find("+own", 1, true) then
+            text = text .. ", adjusted to your own results"
+        end
+        if cs:find("+default-timing", 1, true) then
+            text = text .. "; time to sell assumed (too little history)"
+        end
+        return text
+    end
+    return Data.CHANCE_SOURCE[cs] or "source not stated by the app"
+end
+
+-- The quantity a chance was estimated for: one piece for gear history,
+-- else the app's usual stack.
+function Data.ChanceQuantity(entry)
+    if entry and Data.IsVariantChance(entry.cs) then
+        return 1
+    end
+    return (entry and entry.stack and entry.stack > 0 and entry.stack) or 1
+end
+
+-- The chance to sell within `hours` that the app estimated for exactly this
+-- decision, or nil and why not. The app estimates one chance per item: at
+-- its recommended price (rec), for its usual stack, within 2, 8 and 24 h of
+-- a listing at least that long. Any other price, quantity or a shorter
+-- listing has no estimate: the chance is never carried over to them. Gear
+-- history (cs "variant...") is never a chance at a price. Returns chance,
+-- source text.
+function Data.ChanceFor(entry, price, quantity, hours, listingHours)
+    local money = ns.MoneyString or tostring
+    if not entry or not entry.rec then
+        return nil, "the app sent no chance for this item"
+    end
+    if Data.IsVariantChance(entry.cs) then
+        return nil, "the app's gear figure is this item + suffix's sale history, not a chance at a price"
+    end
+    local chance = tonumber(entry["c" .. hours])
+    if not chance then
+        return nil, string.format("the app sent no %d h chance", hours)
+    end
+    if price ~= entry.rec then
+        return nil, "estimated only at the app's price " .. money(entry.rec)
+    end
+    local basis = Data.ChanceQuantity(entry)
+    if quantity ~= basis then
+        return nil, string.format("estimated only for %d unit%s", basis, basis == 1 and "" or "s")
+    end
+    if listingHours and listingHours < hours then
+        return nil, string.format("a %d h listing ends before %d h", listingHours, hours)
+    end
+    return chance, Data.ChanceSource(entry.cs)
+end
+
+-- The history of a gear variant as text: share sold within `hours`, with its
+-- source. rate defaults to the app's c<hours>. nil when there is none.
+function Data.VariantText(entry, hours, rate)
+    rate = rate or tonumber(entry and entry["c" .. hours])
+    if not rate then
+        return nil
+    end
+    return string.format("this item + suffix sold %d %% within %d h in its history (%s)",
+        math.floor(rate * 100 + 0.5), hours, Data.ChanceSource(entry.cs or "variant"))
+end
 
 -- Auction duration index for the settings (1, 2 or 3). Auto (0): the listing
 -- time the app recommends for the price used (lowest expected cost of
@@ -905,6 +1023,8 @@ Data.TONE_COLOR = { now = "ff40ff40", wait = "ffffd100", stuck = "ffff8040" }
 -- The same as one line of text (chat, tooltips), or nil.
 -- 2026-12 review P3: the chance of the app's recommended price to sell within
 -- 2, 8 and 24 h, as { {hours, chance} }, or nil when the app sent none.
+-- For gear (cs "variant...") it is the share of the item + suffix sold by
+-- then in its history, not a chance at a price (PR 4 review P1-10).
 function Data.Chances(entry)
     if not entry or not (entry.c2 or entry.c8 or entry.c24) then
         return nil
