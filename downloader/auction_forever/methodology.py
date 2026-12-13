@@ -290,7 +290,11 @@ meanwhile. Cancel while buying only asks the game to stop. With no answer in 60 
 the Blizzard tabs or another addon buy, post or cancel meanwhile, the outcome is UNKNOWN: the
 units stay counted, Buy stays off (also after /reload) until a late answer comes (only when
 nothing else was sent) or you check your bags and mail and type /pbf buy bought or /pbf buy
-failed. /pbf trace shows the last
+failed. After resolving one by hand, type /reload before the next purchase. What stays
+uncertain: an answer of the game that arrives after you resolved the purchase (or after a
+/reload) is not attributed to it, so if you said "failed" and the game later bought the units
+(or the reverse), the counter and the log are off by that purchase until you correct the entry
+in the app. /pbf trace shows the last
 purchase steps and /pbf mark &lt;test&gt; writes a marker for manual tests. Other items: Buy picks the cheapest listing at or
 under the limit (not yours, not more units than still wanted) and Confirm buys it out. From
 1.7.0 the list is split into Your buy list, Craft materials and Flips found by the app, and
