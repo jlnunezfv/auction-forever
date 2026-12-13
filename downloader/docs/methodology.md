@@ -1723,7 +1723,9 @@ would be sent (PostCommodity or PostItem, bag and slot, units, unit price, total
 deposit) or why nothing would. Nothing is sent.
 
 - **/pbf trace on** keeps a ring of the last 300 auction house events and calls (the
-Blizzard tabs and other addons included, with up to 8 arguments each); **/pbf events**
+Blizzard tabs and other addons included, the game's post warning too, with up to 8
+arguments each; an item's place is kept as its bag and slot, any other object only as its
+type); **/pbf events**
 prints the newest, **/pbf mark <text>** adds a marker, **/pbf trace off** stops
 it (off by default).
 
@@ -1733,10 +1735,19 @@ the last scan (status, house, start and end, trigger, data source, rows announce
 unreadable and without full item data, reason), what is saved against its limits, and whether
 a scan still waits for /reload to reach the disk.
 
-Before the app replaces Price Broker Forever's Data.lua it reads the new text the way Lua
-would load it, without running it: every string closed, brackets matched, at most 150 nested
-levels, and at most 262,143 different values (strings, field names, numbers with their sign,
-true, false, nil): Lua 5.1 refuses a file above that and the game would then start the addon
-with no app data. The count matches Lua's own (tested at the limit on a real Lua) and can only
-be higher, never lower. A file that fails is not written: the game keeps the last good file
-and the Settings page shows why. The last count is saved with the export status.
+Before the app replaces Price Broker Forever's Data.lua it reads the new text without
+running it (the app ships no Lua compiler) and refuses it unless it is a plain data file in a
+strict part of Lua 5.1: assignments Name = value, where a value is nil, true, false, a
+finite number (a minus sign allowed), a string or a table of such values, fields separated by
+commas; at most 150 nested tables; and at most 262,143 different values (strings, field names,
+numbers with their sign, true, false, nil). Every text of that kind compiles in Lua 5.1, so a
+file that passes loads in the game unless the game runs out of memory; anything else (an
+expression, a function, a missing comma) is refused even where Lua would take it. Lua 5.1
+refuses a file above 262,143 values and the game would then start the addon with no app data.
+The count matches Lua's own (tested at the limit on a real Lua) and can only be higher, never
+lower. A price that is not a finite number (nan, inf) stops the export before anything is
+written: Lua would read it as an empty name and the price would silently be missing. A file
+that fails is not written (nor its .toc): the game keeps the last good file and the Settings
+page shows why. The last count is saved with the export status. This count is the one of
+Data.lua only: the addon's saved file (PriceBrokerForever.lua) is another chunk with its own
+limit, measured on a copy of the real file (in-game test I-04).

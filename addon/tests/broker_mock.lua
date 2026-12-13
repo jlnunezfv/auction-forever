@@ -132,7 +132,13 @@ Enum = { ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 },
          AuctionHouseSortOrder = { Price = 0, Name = 1, Level = 2, Bid = 3, Buyout = 4, TimeRemaining = 5 } }
 
 ItemLocation = {}
-function ItemLocation:CreateFromBagAndSlot(bag, slot) return { bag = bag, slot = slot } end
+local ItemLocationMixin = {
+    IsBagAndSlot = function(self) return self.bag ~= nil end,
+    GetBagAndSlot = function(self) return self.bag, self.slot end,
+}
+function ItemLocation:CreateFromBagAndSlot(bag, slot)
+    return setmetatable({ bag = bag, slot = slot }, { __index = ItemLocationMixin })
+end
 
 -- Bags: Mock.bags[bag][slot] = ContainerItemInfo
 C_Container = {

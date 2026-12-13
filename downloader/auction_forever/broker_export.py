@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import sqlite3
@@ -398,6 +399,10 @@ def _lua_scalar(v) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, (int, float)):
+        # repr() writes nan / inf / -inf, which Lua reads as (nil) names
+        if isinstance(v, float) and not math.isfinite(v):
+            raise ExportError(f"A price for the addon is not a finite number ({v!r}):"
+                              " nothing was written, the game keeps the last good file.")
         return repr(v)
     return _lua_string(v)
 

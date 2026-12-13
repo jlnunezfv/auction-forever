@@ -35,6 +35,9 @@ Diag.EVENTS = {
     "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE", "COMMODITY_PURCHASE_SUCCEEDED",
     "COMMODITY_PURCHASE_FAILED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED",
     "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_FAILURE", "OWNED_AUCTIONS_UPDATED",
+    -- The game's own warning before a post (S-12, S-14). Registered with
+    -- pcall: a client without it simply never sends it.
+    "AUCTION_HOUSE_POST_WARNING",
 }
 
 -- Functions of the game that post, buy, bid or cancel. The trace records
@@ -45,10 +48,24 @@ Diag.CALLS = {
     "PlaceBid", "CancelAuction",
 }
 
+-- A value as the trace keeps it: strings, numbers, booleans and nil as they
+-- are; an ItemLocation of a bag slot as "bag B slot S" (PostItem and
+-- PostCommodity get one); any other table, function or object only as its
+-- type. Nothing else of a game object is read.
 local function Short(v)
     local kind = type(v)
     if kind == "string" or kind == "number" or kind == "boolean" or kind == "nil" then
         return v
+    end
+    if kind == "table" and type(v.IsBagAndSlot) == "function" and type(v.GetBagAndSlot) == "function" then
+        local ok, isBag = pcall(v.IsBagAndSlot, v)
+        if ok and isBag then
+            local fine, bag, slot = pcall(v.GetBagAndSlot, v)
+            if fine and type(bag) == "number" and type(slot) == "number" then
+                return string.format("bag %d slot %d", bag, slot)
+            end
+        end
+        return "<item location>"
     end
     return "<" .. kind .. ">"
 end

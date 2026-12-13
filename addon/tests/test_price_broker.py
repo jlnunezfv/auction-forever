@@ -675,12 +675,18 @@ class FlowTest(BrokerTestCase):
         self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("trace on")')
         self.assertTrue(db.settings.eventTrace)
         self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 10, 100)')
-        self.lua.execute('C_AuctionHouse.PostCommodity(nil, 2, 5, 900)')   # by anyone (Blizzard tab, other addon)
+        # by anyone (Blizzard tab, other addon): the bag slot is kept, not the object
+        self.lua.execute('C_AuctionHouse.PostCommodity(ItemLocation:CreateFromBagAndSlot(0, 3), 2, 5, 900)')
+        self.lua.execute('C_AuctionHouse.PostItem({}, 2, 1, nil, 900)')
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_POST_WARNING")')
         self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("mark S-14")')
         evs = [db.eventTrace[i].ev for i in range(1, len(db.eventTrace) + 1)]
-        self.assertEqual(evs, ["trace on", "COMMODITY_PRICE_UPDATED", "call PostCommodity", "mark"])
+        self.assertEqual(evs, ["trace on", "COMMODITY_PRICE_UPDATED", "call PostCommodity",
+                               "call PostItem", "AUCTION_HOUSE_POST_WARNING", "mark"])
         row = db.eventTrace[2]
         self.assertEqual((row.a[1], row.a[2], row.n), (10, 100, 2))
+        self.assertEqual(db.eventTrace[3].a[1], "bag 0 slot 3")
+        self.assertEqual(db.eventTrace[4].a[1], "<table>")
         self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("events")')
         self.assertIn("COMMODITY_PRICE_UPDATED 10, 100", self.printed())
         for _ in range(400):
@@ -784,7 +790,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.5.0")
+        self.assertEqual(meta["Version"], "2.5.1")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")

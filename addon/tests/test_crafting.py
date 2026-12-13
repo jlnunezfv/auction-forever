@@ -80,7 +80,7 @@ class CraftingTest(BrokerTestCase):
         text = (Path(__file__).resolve().parents[1] / "PriceBrokerForever"
                 / "PriceBrokerForever.toc").read_text()
         self.assertIn("Crafting.lua", text)
-        self.assertIn("## Version: 2.5.0", text)
+        self.assertIn("## Version: 2.5.1", text)
 
     def test_load_message_reports_crafting(self):
         self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("")')
