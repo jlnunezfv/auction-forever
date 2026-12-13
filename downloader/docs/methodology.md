@@ -302,12 +302,18 @@ average paid then still stays at or under the limit. Every entry with units (fli
 buy list too, not only craft materials) counts what was bought since it was added (flips:
 since the addon first saw them) in a counter of its own (2.4.1), not in the purchase log,
 which keeps only the last 500 purchases: an entry never gets its units back when old
-purchases leave the log. An entry added again (a new date) starts a new count. Units count
-when the purchase is sent and are given back only when the game says it failed; the game's
-answer goes to the purchase that was sent even if you choose another item, click Refresh or
-Cancel, or close the auction house meanwhile, and a new purchase waits for that answer.
-Cancel while buying only asks the game to stop: it may already have bought the units, so
-they stay counted until the game answers. /pbf trace shows the last
+purchases leave the log. A new counter starts from the purchases of the entry still in the
+log (what was bought with 2.4.0 or before; flips, which had no start time in 2.4.0, start at
+their oldest logged purchase); purchases that had already left the log cannot be found
+again. An entry added again (a new date) starts a new count. Units count when the purchase
+is sent and are given back only when the game says it failed. Only one purchase is open at a
+time, because the game's answers do not say which purchase they are about: its answer goes
+to it even if you choose another item, click Refresh or Cancel, or close the auction house
+meanwhile. Cancel while buying only asks the game to stop. With no answer in 60 s, or when
+the Blizzard tabs or another addon buy, post or cancel meanwhile, the outcome is UNKNOWN: the
+units stay counted, Buy stays off (also after /reload) until a late answer comes (only when
+nothing else was sent) or you check your bags and mail and type /pbf buy bought or /pbf buy
+failed. /pbf trace shows the last
 purchase steps and /pbf mark <test> writes a marker for manual tests. Other items: Buy picks the cheapest listing at or
 under the limit (not yours, not more units than still wanted) and Confirm buys it out. From
 1.7.0 the list is split into Your buy list, Craft materials and Flips found by the app, and

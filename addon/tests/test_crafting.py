@@ -266,6 +266,7 @@ PriceBrokerForever_AppData.shopping = {
               { at = 1767225600 - 500, itemID = 2589, quantity = 30, source = "craft" },
               { at = 1767225600 - 10, itemID = 2589, quantity = 5, source = "flip" },
             }
+            PriceBrokerForeverDB.buyCount = nil  -- as saved by 2.4.0: the counter is made from the log
         """)
         left = self.lua.eval("function(ns) return ns.Buy.Remaining(PriceBrokerForever_AppData.shopping[1]) end")(self.ns)
         self.assertEqual(left, 25)

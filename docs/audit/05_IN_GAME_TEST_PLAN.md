@@ -67,7 +67,7 @@ Before you start: in the app press **Download API** and **Import in-game**; in g
 2. Switch to the Blizzard **Sell** tab, put cheap item B, click Post, and accept Blizzard's confirmation within 2 minutes.
 3. Open the Auctions tab. *Pass* if only **B** was posted by that click. *Fail* if A was posted (or both).
 
-When finished: `/reload`, let the app import, and send the results (Pass / Fail / Not executed / N/A + what you saw) in the thread. Nothing is marked Passed until you have run it; a case whose confirmation dialog does not exist in Forever is **N/A**, never Passed. Behaviour of the game server that the mock tests cannot show (the order and timing of purchase answers, whether a cancel after Confirm stops a purchase, the meaning of the quote's unit price) stays pending until these cases have run.
+When finished: `/reload`, let the app import, and send the results (Pass / Fail / Not executed / N/A + what you saw) in the thread. Nothing is marked Passed until you have run it; a case whose confirmation dialog does not exist in Forever is **N/A**, never Passed. Behaviour of the game server that the mock tests cannot show (the order and timing of purchase answers, whether a cancel after Confirm stops a purchase, the meaning of the quote's unit price, whether a purchase made with the Blizzard tab while a Broker Buy purchase is open is seen and makes it UNKNOWN) stays pending until these cases have run.
 
 ## 3. Diagnostics needed before the sessions (proposal, read-only, no game actions)
 

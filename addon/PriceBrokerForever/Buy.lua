@@ -35,8 +35,8 @@ Buy.SOURCE_TEXT = { list = "you added it to the buy list", craft = "craft materi
 Buy.current = nil    -- { entry, itemKey, state, isCommodity, auctions }
 Buy.seen = setmetatable({}, { __mode = "k" })  -- entry -> what its last search found (Buy.TryResult)
 Buy.pending = nil    -- { entry, quantity, unitPrice, total, state }: the quote on screen
-Buy.inflight = nil   -- the purchase confirmed and sent, until the game answers (see Confirm)
-Buy.INFLIGHT_WAIT = 60  -- seconds to wait for that answer before reporting "no answer"
+Buy.inflight = nil   -- the purchase confirmed and sent, until it is resolved (see Confirm)
+Buy.INFLIGHT_WAIT = 60  -- seconds to wait for the game's answer before the outcome is UNKNOWN
 Buy.COUNT_KEEP_DAYS = 30  -- unit counters of entries gone from the list are dropped after this
 Buy.QUOTE_MAX_AGE = 30  -- seconds a commodity quote may be confirmed after it arrived
 Buy.MAX_TRACE = 300     -- entries of the buy trace (PriceBrokerForeverDB.buyTrace)
@@ -498,8 +498,13 @@ function Buy:Start(quantity)
     if not (s and ns.ahOpen) then
         return false, "Open the auction house first."
     end
-    if self.inflight then
-        return false, "The last purchase is still waiting for the game's answer."
+    if self.inflight or Buy.OpenPurchase() then
+        local o = Buy.OpenPurchase()
+        if self.inflight and self.inflight.state == "buying" then
+            return false, "The last purchase is still waiting for the game's answer."
+        end
+        return false, string.format("The purchase of %d x %s is UNKNOWN: check your bags and mail,"
+            .. " then type /pbf buy bought or /pbf buy failed.", o and o.quantity or 0, o and o.name or "?")
     end
     if s.state ~= "done" then
         return false, "Still searching the auction house."
@@ -532,7 +537,9 @@ function Buy:Start(quantity)
     self.pending = { kind = "commodity", entry = s.entry, quantity = quantity, state = "quoting",
                      at = time(), expected = expected }
     Buy.Trace("quote?", TraceOf(self.pending, { expected = expected }))
+    Buy.ownCall = true
     C_AuctionHouse.StartCommoditiesPurchase(s.entry.itemID, quantity)
+    Buy.ownCall = false
     ns.Fire("BUY_UPDATED")
     return true, "Asking the game for the price..."
 end
@@ -564,24 +571,114 @@ function Buy:Confirm()
     p.state, p.sentAt = "buying", time()
     self.inflight = p
     Buy.Count(p.entry, p.quantity)  -- counted now, given back only on a failure
+    Buy.Open(p)
     C_Timer.After(Buy.INFLIGHT_WAIT, function()
         if Buy.inflight == p and p.state == "buying" then
-            p.state = "noanswer"
-            Buy.Trace("noanswer", TraceOf(p))
-            Buy.lastMessage = "No answer from the game for the last purchase: it is counted as"
-                .. " bought (check your mail and /pbf trace)."
-            Buy.inflight = nil
-            Buy.late = p
-            ns.Fire("BUY_UPDATED")
+            Buy.Unknown(p, "no answer from the game")
         end
     end)
+    Buy.ownCall = true
     if p.kind == "item" then
         C_AuctionHouse.PlaceBid(p.auctionID, p.total)
     else
         C_AuctionHouse.ConfirmCommoditiesPurchase(p.entry.itemID, p.quantity)
     end
+    Buy.ownCall = false
     ns.Fire("BUY_UPDATED")
     return true, "Buying..."
+end
+
+-- One purchase at a time until it is resolved (review of PR 2, P0-07).
+-- The game's "bought" / "failed" events for commodities do not say which
+-- purchase they are about, so the addon never sends a second purchase while
+-- one is unresolved: then an answer can only be about the one sent. The
+-- open purchase is also saved (PriceBrokerForeverDB.buyOpen), so a /reload
+-- or a crash keeps the guard. Its outcome becomes UNKNOWN (never "failed")
+-- when the game does not answer in INFLIGHT_WAIT seconds, and when another
+-- purchase or auction call was made meanwhile by the Blizzard tabs or
+-- another addon (their answers look the same). An UNKNOWN purchase stays
+-- counted and blocks Buy until it is resolved: by a late answer of the game
+-- when nothing else was sent meanwhile, or by you with /pbf buy bought or
+-- /pbf buy failed after checking your bags and mail.
+function Buy.Open(p)
+    local e = p.entry
+    ns.db.buyOpen = { at = time(), kind = p.kind, itemID = e.itemID, suffix = e.suffix,
+                      name = Buy.Name(e), resell = e.resell, source = e.source, market = e.market,
+                      key = Buy.EntryKey(e), since = Buy.Since(e), quantity = p.quantity,
+                      unitPrice = p.unitPrice, total = p.total, auctionID = p.auctionID }
+end
+
+function Buy.Unknown(p, why)
+    if p.state == "unknown" then
+        return
+    end
+    p.state, p.unknownWhy = "unknown", why
+    if ns.db.buyOpen then
+        ns.db.buyOpen.unknown = why
+    end
+    Buy.Trace("unknown", TraceOf(p, { why = why }))
+    Buy.lastMessage = string.format("The purchase of %d x %s is UNKNOWN (%s). It stays counted and Buy"
+        .. " stays off: check your bags and mail, then type /pbf buy bought or /pbf buy failed.",
+        p.quantity, Buy.Name(p.entry), why)
+    ns.Print(Buy.lastMessage)
+    ns.Fire("BUY_UPDATED")
+end
+
+-- The open purchase, from memory or (after a /reload) from the saved file.
+function Buy.OpenPurchase()
+    return ns.db and ns.db.buyOpen
+end
+
+-- /pbf buy bought|failed: you say what happened to an UNKNOWN purchase (or
+-- one from before a /reload). bought: logged as bought. failed: its units
+-- are given back.
+function Buy.Resolve(outcome)
+    local o = Buy.OpenPurchase()
+    if not o then
+        return false, "No purchase is waiting to be resolved."
+    end
+    local p = Buy.inflight
+    if p and p.state == "buying" then
+        return false, "The game may still answer: wait a minute, then try again."
+    end
+    if outcome == "bought" then
+        Buy.Log(o, o.quantity, o.unitPrice)
+    elseif outcome == "failed" then
+        local c = ns.db.buyCount and ns.db.buyCount[o.key]
+        if c and c.since == o.since then
+            c.n, c.at = math.max(0, (c.n or 0) - (o.quantity or 0)), time()
+        end
+    else
+        return false, "Type /pbf buy bought or /pbf buy failed."
+    end
+    Buy.Trace("resolved", { item = o.itemID, qty = o.quantity, why = outcome })
+    ns.db.buyOpen = nil
+    Buy.inflight = nil
+    Buy.lastMessage = string.format("The purchase of %d x %s is now marked %s.", o.quantity or 0,
+        o.name or "?", outcome)
+    ns.Fire("BUY_UPDATED")
+    return true, Buy.lastMessage
+end
+
+-- Calls of the Blizzard tabs or other addons that can buy, post or cancel
+-- while a purchase of this tab is open make its answer ambiguous.
+function Buy.HookForeign()
+    if Buy.hooked or not (hooksecurefunc and C_AuctionHouse) then
+        return
+    end
+    Buy.hooked = true
+    for _, name in ipairs({ "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "PlaceBid",
+                            "PostCommodity", "PostItem", "CancelAuction" }) do
+        if type(C_AuctionHouse[name]) == "function" then
+            hooksecurefunc(C_AuctionHouse, name, function()
+                local p = Buy.inflight
+                if p and not Buy.ownCall and (p.state == "buying" or p.state == "unknown") then
+                    p.foreign = name
+                    Buy.Unknown(p, "another auction call (" .. name .. ") was made meanwhile")
+                end
+            end)
+        end
+    end
 end
 
 -- Drops the quote on screen. A purchase already sent (Buy.inflight) is
@@ -594,7 +691,9 @@ function Buy:Cancel()
     end
     if p and p.kind ~= "item" and (p.state == "quoted" or p.state == "buying")
         and C_AuctionHouse.CancelCommoditiesPurchase then
+        Buy.ownCall = true
         C_AuctionHouse.CancelCommoditiesPurchase()
+        Buy.ownCall = false
     end
     if p and p == self.inflight then
         p.cancelAsked = true
@@ -604,12 +703,12 @@ function Buy:Cancel()
 end
 
 -- The purchase a "bought" or "failed" answer of the game is about: the one
--- in flight, else the one that got no answer in time.
+-- open, when only it can be (nothing else was sent meanwhile). An answer
+-- after another auction call stays UNKNOWN: nil.
 local function Answered(kind)
-    for _, p in ipairs({ Buy.inflight or false, Buy.late or false }) do
-        if p and (p.kind == "item") == (kind == "item") then
-            return p
-        end
+    local p = Buy.inflight
+    if p and (p.kind == "item") == (kind == "item") and not p.foreign then
+        return p
     end
     return nil
 end
@@ -618,11 +717,11 @@ local function Settled(p)
     if Buy.inflight == p then
         Buy.inflight = nil
     end
-    if Buy.late == p then
-        Buy.late = nil
-    end
     if Buy.pending == p then
         Buy.pending = nil
+    end
+    if ns.db then
+        ns.db.buyOpen = nil
     end
 end
 
@@ -653,11 +752,14 @@ local function FirstSeenKey(e)
     return string.format("%s:%s:%s:%s", e.market or "", tostring(e.itemID), e.suffix or "", e.source or "")
 end
 
+Buy.EntryKey = FirstSeenKey
+
 function Buy.PruneFirstSeen()
     local db = ns.db
     if not db then
         return
     end
+    firstSeenPruned = true
     local keep = {}
     local app = ns.Data:App()
     for _, e in ipairs(app and app.shopping or {}) do
@@ -674,7 +776,11 @@ function Buy.PruneFirstSeen()
             db.buyCount[k] = nil
         end
     end
-    firstSeenPruned = true
+    for _, e in ipairs(app and app.shopping or {}) do  -- counters made (seeded) at load
+        if e.units then
+            Buy.Counter(e)
+        end
+    end
 end
 
 -- The time from which purchases count against an entry's units: the app's
@@ -711,28 +817,56 @@ end
 -- time) starts a new counter at 0. A unit is counted when the purchase is
 -- sent (Confirm) and given back only when the game says it failed, so a
 -- purchase whose answer never comes still counts (it may have happened).
-function Buy.Counted(e, since)
-    local c = ns.db and ns.db.buyCount and ns.db.buyCount[FirstSeenKey(e)]
-    return (c and c.since == since) and (c.n or 0) or 0
+--
+-- A new counter starts from the purchases of this entry still in buyLog
+-- since its start time (review of PR 2, P0-06): that carries over what was
+-- bought with 2.4.0 or before. From then on only the counter counts (the
+-- log is no longer read for this entry), so no purchase is counted twice.
+-- Purchases that had already left the 500-row log before the counter was
+-- made cannot be found again. Counters of every entry of the app's list are
+-- made when the addon loads (PruneFirstSeen), so the log is read as early as
+-- possible.
+
+-- Units of entry `e` in buyLog bought at or after `since`.
+function Buy.Logged(e, since)
+    local logged = 0
+    for _, b in ipairs(ns.db and ns.db.buyLog or {}) do
+        if b.itemID == e.itemID and b.source == e.source and (b.at or 0) >= since
+            and (b.suffix or "") == (e.suffix or "")
+            and (not b.market or not e.market or b.market == e.market) then
+            logged = logged + (b.quantity or 0)
+        end
+    end
+    return logged
 end
 
-function Buy.Count(e, units)
+-- The counter of entry `e` for its current start time, made (and seeded
+-- from the log) when missing. nil when there is no saved data or no start.
+function Buy.Counter(e)
     local db = ns.db
     if not db then
-        return
+        return nil
     end
     local since = Buy.Since(e)
     if not since then
-        return
+        return nil
     end
     db.buyCount = db.buyCount or {}
     local key = FirstSeenKey(e)
     local c = db.buyCount[key]
     if not (c and c.since == since) then
-        c = { since = since, n = 0 }
+        local logged = Buy.Logged(e, since)
+        c = { since = since, n = logged, seeded = logged, at = time() }
         db.buyCount[key] = c
     end
-    c.n, c.at = math.max(0, (c.n or 0) + units), time()
+    return c
+end
+
+function Buy.Count(e, units)
+    local c = Buy.Counter(e)
+    if c then
+        c.n, c.at = math.max(0, (c.n or 0) + units), time()
+    end
 end
 
 -- Units still to buy of an entry with a unit limit: its units minus what was
@@ -744,20 +878,11 @@ function Buy.Remaining(e)
     if not e.units then
         return nil
     end
-    local since = Buy.Since(e)
-    if not since then
+    local c = Buy.Counter(e)
+    if not c then
         return e.units
     end
-    local bought = Buy.Counted(e, since)
-    local logged = 0  -- the log only matters for purchases made before the counters (2.4.1)
-    for _, b in ipairs(ns.db and ns.db.buyLog or {}) do
-        if b.itemID == e.itemID and b.source == e.source and (b.at or 0) >= since
-            and (b.suffix or "") == (e.suffix or "")
-            and (not b.market or not e.market or b.market == e.market) then
-            logged = logged + (b.quantity or 0)
-        end
-    end
-    return math.max(0, e.units - math.max(bought, logged))
+    return math.max(0, e.units - (c.n or 0))
 end
 
 -- What the cheapest `quantity` units at or under the limit cost in the last
@@ -1012,7 +1137,7 @@ ns.RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", function(_, auctionID)
     if not (p and p.auctionID == auctionID) then
         return
     end
-    local late = p.state == "noanswer"
+    local late = p.state == "unknown"
     Settled(p)
     Buy.Log(p.entry, p.quantity, p.unitPrice)
     Buy.Trace("bought", TraceOf(p, { late = late or nil, cancelAsked = p.cancelAsked }))
@@ -1027,8 +1152,8 @@ ns.RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", function(_, auctionID)
 end)
 
 ns.RegisterEvent("AUCTION_HOUSE_SHOW_ERROR", function()
-    local p = Buy.inflight
-    if p and p.kind == "item" and p.state == "buying" then
+    local p = Answered("item")
+    if p then
         Settled(p)
         Buy.Count(p.entry, -p.quantity)
         Buy.Trace("failed", TraceOf(p))
@@ -1103,10 +1228,10 @@ end)
 ns.RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED", function()
     local p = Answered("commodity")
     if not p then
-        Buy.Trace("bought?", { why = "no purchase sent" })
+        Buy.Trace("bought?", { why = Buy.inflight and "ambiguous" or "no purchase sent" })
         return
     end
-    local late = p.state == "noanswer"
+    local late = p.state == "unknown"
     Settled(p)
     Buy.Log(p.entry, p.quantity, p.unitPrice)
     Buy.Trace("bought", TraceOf(p, { late = late or nil, cancelAsked = p.cancelAsked }))
@@ -1123,6 +1248,7 @@ end)
 ns.RegisterEvent("COMMODITY_PURCHASE_FAILED", function()
     local p = Answered("commodity")
     if not p then
+        Buy.Trace("failed?", { why = Buy.inflight and "ambiguous" or "no purchase sent" })
         return
     end
     Settled(p)
@@ -1139,6 +1265,46 @@ end)
 ns.On("AH_CLOSED", function()
     -- a purchase in flight stays: its answer may still come (finding 3)
     Buy.current, Buy.pending = nil, nil
+end)
+
+-- First load after 2.4.0 (no counters saved yet): 2.4.0 kept no start time
+-- for flips, so a flip's start is set to its oldest purchase still in the
+-- log; its logged purchases then count against it (on the safe side: a
+-- purchase of the same flip item made earlier also counts).
+function Buy.Migrate()
+    local db = ns.db
+    if not db or db.buyCount then
+        return
+    end
+    db.buyFirstSeen = db.buyFirstSeen or {}
+    local app = ns.Data:App()
+    for _, e in ipairs(app and app.shopping or {}) do
+        local key = FirstSeenKey(e)
+        if e.units and not (e.since or e.added) and not db.buyFirstSeen[key] then
+            local first
+            for _, b in ipairs(db.buyLog or {}) do
+                if b.itemID == e.itemID and b.source == e.source and (b.suffix or "") == (e.suffix or "")
+                    and (not b.market or not e.market or b.market == e.market) then
+                    first = math.min(first or b.at or 0, b.at or 0)
+                end
+            end
+            if first then
+                db.buyFirstSeen[key] = first
+            end
+        end
+    end
+    db.buyCount = {}
+end
+
+ns.On("DB_READY", function()
+    Buy.HookForeign()
+    Buy.Migrate()
+    Buy.PruneFirstSeen()  -- also makes (seeds) the unit counters
+    local o = Buy.OpenPurchase()
+    if o then  -- from before a /reload: no answer can come now
+        ns.Print(string.format("|cffff6060A Broker Buy purchase has no known outcome: %d x %s. Check your"
+            .. " bags and mail, then type /pbf buy bought or /pbf buy failed.|r", o.quantity or 0, o.name or "?"))
+    end
 end)
 
 -- The tab ------------------------------------------------------------------------------
@@ -1381,7 +1547,7 @@ function BuyUI:Refresh()
         d.qtyLabel:Show()
         d.qty:Show()
     end
-    d.buy:SetEnabled(s.state == "done" and not p and not Buy.inflight and
+    d.buy:SetEnabled(s.state == "done" and not p and not Buy.inflight and not Buy.OpenPurchase() and
         ((s.isCommodity == true and #s.auctions > 0) or itemAuction ~= nil))
     if p and p.state == "quoted" then
         if p.kind == "item" then
@@ -1397,9 +1563,13 @@ function BuyUI:Refresh()
         d.message:SetText(string.format("%s each.%s", ns.MoneyText(p.unitPrice),
             profit and ("  If they sell at the resale price: about " .. ns.MoneyText(math.max(profit, 0))
                 .. (profit < 0 and " LOSS" or "") .. " after the cut.") or ""))
-    elseif Buy.inflight then
+    elseif Buy.inflight and Buy.inflight.state == "buying" then
         d.message:SetText(string.format("Buying %d x %s: waiting for the game's answer.",
             Buy.inflight.quantity, Buy.Name(Buy.inflight.entry)))
+    elseif Buy.OpenPurchase() then
+        local o = Buy.OpenPurchase()
+        d.message:SetText(string.format("|cffff8040The purchase of %d x %s is UNKNOWN: check your bags and"
+            .. " mail, then type /pbf buy bought or /pbf buy failed.|r", o.quantity or 0, o.name or "?"))
     elseif Buy.lastMessage then
         d.message:SetText(Buy.lastMessage)
     elseif s.state == "done" and e.units and Buy.Remaining(e) == 0 then
