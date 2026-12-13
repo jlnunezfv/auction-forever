@@ -77,7 +77,7 @@ Stop adding features for one stage. Fix the confirmed defects as correctness fix
 
 **First five PRs:** 1 audit + data-quality tool (#97, not merged); 2 critical safety and backup protection; 3 minimum viable diagnostics; 4 correctness and truthful display; 5 measurement integrity. Scope, dependencies, acceptance, tests and rollback per PR in 10 §3.
 
-**What the user needs to do:** (a) approve the sequence (and choose 6 ↔ 7); (b) run the P0 go/no-go list of 05 §2; (c) approve each PR 10 change individually when its replay report is ready.
+**What the user needs to do:** (a) ~~approve the sequence~~ — approved 13-12-2026 with 6 = Decision Journal MVP, 7 = point-in-time backtesting; (b) run the P0 go/no-go list of 05 §2; (c) approve each PR 10 change individually when its replay report is ready.
 
 **Discrepancies with the external review:** 13_EXTERNAL_REVIEW_RESPONSE.md (agree on most points; partially agree on the 6 ↔ 7 order, the bias order 3 ↔ 4, data-bias defects behind flags, defensive buy guards before in-game confirmation, and the limits of "no silent loss" on a client crash).
 

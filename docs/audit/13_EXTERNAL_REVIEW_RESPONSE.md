@@ -31,3 +31,7 @@
 * **Block posting when the journal is full**: rejected, it would cost the player time and gold; overflow counters keep the loss visible instead.
 * **Store candidate prices and book levels in the journal MVP**: rejected (constant budget; the baseline needs only the cheapest price).
 * **Fix A2-01 and A3-06 directly as correctness fixes**: rejected; they change the inputs of every model, so they go through the replay and a flag.
+
+## Outcome (13-12-2026)
+
+The user approved the revised roadmap, including the Decision Journal MVP before point-in-time backtesting, the bias-correction order, the flag for reappearing auctions and the stated SavedVariables limits, with five precisions now in the documents: journal context fields 16–20 (06 §3), shadow mode with estimated counterfactual evidence kept apart from observed outcomes (04 §4.6), three kinds of acceptance criteria (08 §2b), undetectable pre-save losses documented (06 §6.1), and the execution rules (merge PR 1 only if it stays audit/docs/read-only tools; later PRs on separate branches, reviewed before merge).

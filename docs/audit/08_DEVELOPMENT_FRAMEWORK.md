@@ -25,6 +25,14 @@ Phase 0 audit, 13-12-2026. A permanent way of working for every future change. T
 | T6 Experiment | A/B, shadow mode | yes (assignment) |
 | T7 Schema / contract | migrations, Data.lua / SavedVariables fields | no, but high risk |
 
+## 2b. Acceptance criteria by kind of change (user decision, 13-12-2026)
+
+| Kind | Examples | Accepted when |
+|---|---|---|
+| **Correctness fix** (T3c, and data-integrity fixes) | buy limits, AH cut by market, no unestimated probability, backups, phantom sales from reappearing auctions, duplicate pairing | The defect is demonstrated (code path, data or in-game case), a regression test fails before and passes after, integration tests pass, and the in-game case passes where game mechanics are uncertain. **It does not need a statistically significant predictive or economic improvement.** If it feeds models (e.g. A2-01), it ships behind a flag and its offline replay is reported for transparency, not as a gate |
+| **Statistical improvement** | recalibration, censoring rule, embargo, unknown weights, automated parameter fitting | Out-of-sample improvement on L1 truth (Brier/ECE/log-loss) with a two-way cluster-bootstrap interval excluding zero, no regression on any guardrail, point-in-time replay clean |
+| **Economic strategy change** (T5/T6) | wall rule, gear plan, Wait/reserve rules, craft floor, flips | Demonstrated value against the **Champion** on **observed** net gold per eligible opportunity (04 §4.6), sized per 04 §4.3, with guardrails; shadow or simulated evidence only qualifies it for a test, never for promotion |
+
 ## 3. Gates
 
 | Gate | Name | Required for | Pass criteria |

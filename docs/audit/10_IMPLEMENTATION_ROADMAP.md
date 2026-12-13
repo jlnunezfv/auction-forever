@@ -1,10 +1,10 @@
 # 10 — Implementation Roadmap (revised)
 
-Phase 0 audit, 13-12-2026; **revised after the user's external review**. This is a plan for approval: nothing after PR 1 (#97) has started, and PR 1 is not merged.
+Phase 0 audit, 13-12-2026; **revised after the user's external review**. **Approved by the user on 13-12-2026** with the order below (Decision Journal MVP before point-in-time backtesting) and the precisions recorded in 04 §4.6 (shadow mode), 06 (journal context fields, limits of loss detection) and 08 §2b (acceptance criteria by kind of change). PRs after #97 are reviewed by the user before merge.
 
 ## 1. Rules that shape the order
 
-1. **Correctness fixes are not economic changes.** A confirmed defect (a guard that does not guard, a wrong game fact, a probability shown for a price it was not computed for, a backup policy that can destroy good copies) is fixed with regression and integration tests, without an A/B. Where the game's real mechanics are uncertain, the defect is closed only after the in-game case passes.
+1. **Three kinds of change with different acceptance criteria** (08 §2b): correctness fixes, statistical improvements, economic strategy changes. **Correctness fixes are not economic changes.** A confirmed defect (a guard that does not guard, a wrong game fact, a probability shown for a price it was not computed for, a backup policy that can destroy good copies) is fixed with regression and integration tests, without an A/B. Where the game's real mechanics are uncertain, the defect is closed only after the in-game case passes.
 2. **Economic strategy does not change** in PRs 1–9: no change to the gear strategy, the wall rule, the predictive models, demand factors or label rules in production. Corrections of data biases are built behind flags that default to the current behaviour and are measured offline (04 §8); PR 10 switches them one at a time with approval.
 3. **Safety is not delayed by infrastructure.** The few diagnostics the safety fixes need go inside the safety PR.
 4. Every PR is small, on its own branch, reversible, and passes 08 Gates 1, 3 (and 5 if it touches an addon). None is merged without the user's review during Phase 0.
@@ -104,7 +104,7 @@ Phase 0 audit, 13-12-2026; **revised after the user's external review**. This is
 
 ## 4. What the user needs to do
 
-1. Review PR #97 and approve this sequence (or the original 6/7 order).
+1. ~~Review PR #97 and approve this sequence~~ — done 13-12-2026.
 2. Run the **P0 go/no-go list** of 05 §2 (≈ 40 minutes, cheap items) — on 2.4.0 now for B-03, B-05, S-12, S-14, I-03, I-04, and again for B-07/B-03/B-05 after PR 2 is installed.
 3. Decide each PR 10 change individually when its replay report is ready.
 

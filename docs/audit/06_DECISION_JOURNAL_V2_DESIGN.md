@@ -22,7 +22,7 @@ Today only *posts* are logged (`Post.lua:Log:64-80`). Wait, Vendor, Disenchant a
 * **Closes** when (a) the player posts (decision POST or OVERRIDE), (b) the item leaves the bags by vendor sale or disenchant (decision VENDOR / DISENCHANT, detected from the existing ledger hooks), (c) the recommendation was Wait and 6 hours pass without action (decision WAIT), or (d) otherwise 6 hours pass after the AH closed without action (decision NONE).
 * A partial post closes the opportunity for the posted quantity; the remainder opens a new opportunity with `parent` = the old id when next evaluated.
 
-## 3. MVP fields (the user's list, nothing more)
+## 3. MVP fields (the user's list; 16–20 added by the user on 13-12-2026)
 
 | # | Field | Lua key | Notes |
 |---|---|---|---|
@@ -41,8 +41,13 @@ Today only *posts* are logged (`Post.lua:Log:64-80`). Wait, Vendor, Disenchant a
 | 13 | Experiment assignment | `x` | e.g. `rules:old`, written at decision time from the Data.lua entry |
 | 14 | Execution reference | `e` | game auction id + attach method (`fifo`/`unique`/`none`), or the error text |
 | 15 | Outcome reference and ground-truth level | app side | filled by the app (§8), never by Lua |
+| 16 | Units listed below the recommended price | `ub` | from the search already on screen (sum of quantities of the levels below); empty if the search is not complete |
+| 17 | Units listed at the same price | `ue` | same source; own units excluded and counted apart if known |
+| 18 | Estimated daily demand | `dd` | the `d24` field already in Data.lua (units bought in a usual 24 h); empty if the entry has none |
+| 19 | Data age | `ag` | seconds between `time()` and the Data.lua newest snapshot (from field 4); search age in seconds |
+| 20 | Effective model and parameter versions | `mv` | Data.lua `formatVersion`, app version that generated it, and a hash of the exported settings blocks (`wall`, `gear`, cuts) |
 
-Explicitly **not** in the MVP: the list of all candidate prices, order-book levels beyond the single cheapest price the baseline needs, units ahead, search-state details. They can be added later as optional fields under a new `journal_version`.
+Fields 16–20 are recorded **only when the data is already available** at decision time; no extra search, no new computation beyond summing the levels already on screen. Explicitly **not** in the MVP: the list of all candidate prices, full order books or price levels, search-state details. They can be added later as optional fields under a new `journal_version`.
 
 ## 4. Lua storage and the constant budget
 
@@ -62,8 +67,16 @@ Explicitly **not** in the MVP: the list of all candidate prices, order-book leve
 | Ring at 75 % (1,500 unimported) | Yellow line in the load message and on the Price Broker tab: "Decision journal 75 % full — run Import in-game in the app". |
 | Ring at 100 % (2,000 unimported) | New decisions are **not** written as full records and old unimported records are **not** deleted. Each new decision increments an overflow counter `{from, to, n, byAction}`; `seq` keeps advancing. Red warning on every AH open. Posting is never blocked. |
 | App import | The app stores records, then checks `seq` per (character, sessionStart): every missing number must be covered by an overflow counter. Covered gaps are stored as "detail lost: overflow (n decisions)"; **uncovered gaps** as "detail lost: unknown cause (possible crash before save)", shown on the Log page and the data light. |
-| Crash or disconnect before SavedVariables are written | The game keeps the previous file; records of that session are lost. The next session has a new `sessionStart`, so ids never collide; the app reports "session with no records" by comparing ledger login rows with journal sessions. |
+| Crash or disconnect before SavedVariables are written | The game keeps the previous file; records of that session are lost. The next session has a new `sessionStart`, so ids never collide. The app can report "session with no records" **only when some other evidence of the session reached it** (a later ledger row, a mail, an API-seen auction). |
 | Imported note lost or stale | Records stay in the ring (worst case: the overflow path); re-import is idempotent (`INSERT OR IGNORE` on the decision id). |
+
+### 6.1 Limits of loss detection (stated plainly)
+
+WoW writes SavedVariables only at logout, `/reload` or a clean exit. Everything the addon recorded since the last save lives only in memory until then. Therefore:
+
+* Losses before a save **can be undetectable**: if the client crashes and nothing from that session ever reaches the app by another path (ledger row saved later, mail, API snapshot of a posted auction), the app cannot know the session existed.
+* The design guarantees that **every loss it can see is reported** (seq gaps, overflow counters, sessions evidenced by other data) and that **nothing already saved is deleted before import**. It does **not** guarantee complete detection, and no report may claim it.
+* Reports that use the journal show the share of posts (from mails and the API) that have no decision row, as an indirect measure of undetected loss.
 
 ## 7. SQLite schema (addon.db, migration 21, additive)
 
@@ -83,6 +96,8 @@ CREATE TABLE IF NOT EXISTS dj_decision (
     imported_at INTEGER NOT NULL,
     market TEXT, item_id INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT '', quantity INTEGER,
     baseline_price INTEGER,
+    units_below INTEGER, units_same INTEGER, daily_demand REAL,
+    data_age_s INTEGER, search_age_s INTEGER, model_versions TEXT,
     rec_kind TEXT, rec_price INTEGER, rec_duration_h INTEGER,
     action TEXT NOT NULL, action_price INTEGER, action_qty INTEGER, action_duration_h INTEGER,
     shown_chance REAL,                     -- NULL when nothing was estimated for the shown price
