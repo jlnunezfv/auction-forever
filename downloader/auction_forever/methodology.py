@@ -266,7 +266,14 @@ the auction house by item ID; when that finds nothing (gear with a random suffix
 is searched, keeping the listings whose name has the entry's suffix. Each step waits at most
 4 s (by ID) or 8 s (by name), then says "not listed" or "no answer" instead of searching
 forever. Stackable goods: Buy asks the game for the price of the units and Confirm buys them
-only if that price is at most the limit. Other items: Buy picks the cheapest listing at or
+only if that price is at most the limit. From Price Broker Forever 2.4.1 (Phase 0 safety):
+Buy refuses more units than are listed at or under the limit in the search and more than
+the entry still wants; the game's price is refused when its total is over limit x units or
+over what the same units cost in the search (cheaper units gone); a new price after the
+first must be confirmed again, and a price older than 30 s is not confirmed. Every entry
+with units (flips and your buy list too, not only craft materials) counts what was bought
+since it was added (flips: since the addon first saw them). /pbf trace shows the last
+purchase steps and /pbf mark &lt;test&gt; writes a marker for manual tests. Other items: Buy picks the cheapest listing at or
 under the limit (not yours, not more units than still wanted) and Confirm buys it out. From
 1.7.0 the list is split into Your buy list, Craft materials and Flips found by the app, and
 the selected item shows what the app knows: cheapest listing and units listed at the last
@@ -763,7 +770,11 @@ switches it off.</p>
 (history-..., stats-... and addon-... of the same time, plus your settings in settings-..., without
 the API secret) is made in the background (Settings > Files, Back up now), from one consistent picture of it,
 without stopping the other jobs; {v("backup_keep")} are kept. Check every backup:
-{v("backup_check")}. A change you make in the window (watchlist, buy list, events) waits at
+{v("backup_check")} (SQLite integrity_check). A backup whose check finds a problem never
+counts as one of the kept ones: the newest good backups are never deleted to make room
+for a bad one, and only the newest bad one is kept so it can be looked at. An addon file
+that cannot be read is kept as one "-last.bad" copy in data/addon-files and never pushes the
+good copies out. A change you make in the window (watchlist, buy list, events) waits at
 most {v("window_write_seconds")} seconds when a job is writing; then it is saved in the
 background as soon as the database is free.</p>
 <p><b>Data status light.</b> Every screen has a coloured dot next to its title; hover it to

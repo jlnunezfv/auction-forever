@@ -7,8 +7,17 @@ blocks them. stats.db (the computed data, dbfiles.py) and addon.db (the
 in-game and your own data) are copied the same way right after, as
 stats-<same time>.db and addon-<same time>.db. Each copy is written under a
 temporary name and renamed when complete; then they are checked (PRAGMA
-quick_check) and the oldest backups beyond BACKUP_KEEP are deleted (every
-file).
+integrity_check) and old backups are rotated out (every file of a backup).
+
+Rotation never trades a good backup for a bad one (Phase 0 audit A2-32):
+the result of every check is kept in status.json ("checks", by time stamp),
+the newest BACKUP_KEEP backups whose check found no problem are always
+kept, a backup is deleted only when it is older than all of those, and a
+backup whose check found a problem is kept only while it is the newest one
+(so it can be looked at) and is never counted as one of the good copies. A
+backup made with the check off counts as good, as before. restore_check()
+copies one backup to a scratch folder and opens it the way the app does:
+the documented restore test (docs/audit/10, PR 2).
 
 The backup job runs in its own process (background.JobProcess) when the last
 backup is older than BACKUP_EVERY_HOURS, or when asked (Settings > Files >
@@ -42,7 +51,7 @@ log = logging.getLogger(__name__)
 # -- settings (tuning.py, group "work") ----------------------------------------
 BACKUP_EVERY_HOURS = 24     # 0 = no automatic backups
 BACKUP_KEEP = 3             # backups kept (the oldest are deleted)
-BACKUP_CHECK = True         # check every new backup (quick_check)
+BACKUP_CHECK = True         # check every new backup (integrity_check)
 
 PREFIX = "history-"
 STATS_PREFIX = "stats-"
@@ -92,9 +101,19 @@ def load_status(folder: Path) -> dict:
         return {}
 
 
+def _stamp(path: Path) -> str:
+    return path.name[len(PREFIX):-len(".db")]
+
+
 def _save_status(folder: Path, result: BackupResult) -> None:
     status = load_status(folder)
     status["last"] = asdict(result)
+    if result.path and result.check:
+        checks = status.setdefault("checks", {})
+        checks[_stamp(Path(result.path))] = result.check
+        present = {_stamp(p) for p in backups(folder)}
+        for stamp in [s for s in checks if s not in present]:
+            del checks[stamp]
     if not result.skipped:
         status["last_backup_at"] = result.at
     if result.check:
@@ -192,7 +211,7 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
             progress(f"checking the backup ({finals[schema].name})")
             copy_conn = sqlite3.connect(f"file:{finals[schema].as_posix()}?mode=ro", uri=True)
             try:
-                rows = [r[0] for r in copy_conn.execute("PRAGMA quick_check(5)")]
+                rows = [r[0] for r in copy_conn.execute("PRAGMA integrity_check(5)")]
             finally:
                 copy_conn.close()
             if rows != ["ok"]:
@@ -200,13 +219,16 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
         result.check = "; ".join(problems) or "ok"
         if result.check != "ok":
             log.error("The backup check found a problem: %s", result.check)
-    for old in backups(folder)[max(1, keep):]:
+    checks = dict(load_status(folder).get("checks") or {})
+    if result.check:
+        checks[_stamp(final)] = result.check
+    for old in to_delete(backups(folder), checks, keep):
         try:
             old.unlink()
             result.deleted += 1
         except OSError as exc:
             log.warning("Could not delete the old backup %s: %s", old, exc)
-        stamp_of = old.name[len(PREFIX):-len(".db")]
+        stamp_of = _stamp(old)
         for pair in (*(folder / f"{prefix}{stamp_of}.db" for prefix in PART_PREFIX.values()),
                      folder / f"{SETTINGS_PREFIX}{stamp_of}.json"):
             try:
@@ -217,6 +239,65 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
     _save_status(folder, result)
     log.info(result.text())
     return result
+
+
+def to_delete(found: list[Path], checks: dict, keep: int) -> list[Path]:
+    """The backups to delete (`found` newest first): never one of the
+    newest `keep` good backups (check "ok", or not checked), never one newer
+    than the oldest of those, and a bad backup only when it is not the
+    newest. With no good backup at all nothing good is deleted, and only
+    bad backups other than the newest go."""
+    keep = max(1, keep)
+
+    def good(p: Path) -> bool:
+        return checks.get(_stamp(p), "ok") in ("ok", "")
+
+    goods = [p for p in found if good(p)][:keep]
+    oldest_kept = goods[-1].name if len(goods) >= keep else ""
+    out = []
+    for i, p in enumerate(found):
+        if p in goods:
+            continue
+        if not good(p):
+            if i > 0:  # a bad backup is kept only while it is the newest
+                out.append(p)
+        elif oldest_kept and p.name < oldest_kept:
+            out.append(p)
+    return out
+
+
+def restore_check(folder: Path, stamp: str, work: Path) -> str:
+    """Copies the backup of `stamp` (history-, stats- and addon- files that
+    exist) to `work` as history.db, stats.db and addon.db, opens it with the
+    app's own HistoryDB (attaching the parts, applying any migration) and
+    counts a few tables. Returns "ok: ..." or the problem. The backup itself
+    is only read."""
+    from .history import HistoryDB
+
+    folder, work = Path(folder), Path(work)
+    main = folder / f"{PREFIX}{stamp}.db"
+    if not main.exists():
+        return f"no backup {main.name} in {folder}"
+    work.mkdir(parents=True, exist_ok=True)
+    target = work / "history.db"
+    shutil.copy2(main, target)
+    for part, prefix in PART_PREFIX.items():
+        src = folder / f"{prefix}{stamp}.db"
+        if src.exists():
+            shutil.copy2(src, dbfiles.part_path(target, part))
+    try:
+        db = HistoryDB(target)
+        try:
+            counts = {t: db.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                      for t in ("snapshots", "auctions", "my_posts")}
+            rows = [r[0] for r in db.conn.execute("PRAGMA integrity_check(5)")]
+        finally:
+            db.close()
+    except (sqlite3.Error, OSError, RuntimeError) as exc:
+        return f"the restored copy could not be opened: {exc}"
+    if rows != ["ok"]:
+        return "the restored copy has a problem: " + "; ".join(rows)
+    return "ok: " + ", ".join(f"{t} {n:,}" for t, n in counts.items())
 
 
 def _split(db_path: Path) -> tuple:

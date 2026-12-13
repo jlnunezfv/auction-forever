@@ -352,3 +352,23 @@ def test_matching_again_only_writes_what_changed(tmp_path):
         assert db.conn.execute(rows).fetchall() == before
     finally:
         db.close()
+
+
+def test_unreadable_file_never_pushes_good_copies_out(tmp_path):
+    # Phase 0 audit A5-15: before, an unreadable file was copied at every check
+    # (every 5 min) and after KEEP_COPIES checks no good copy was left.
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    data_dir = tmp_path / "data"
+    first = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 600)
+    assert first.new_scans == 1 and len(first.copied) == 1
+    good = first.copied[0]
+    for i in range(ingame.KEEP_COPIES + 3):
+        source.write_bytes(b"PriceBrokerForeverDB = { broken " + str(i).encode())
+        bad = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 900 + i * 300)
+        assert bad.problem and not bad.copied
+    folder = data_dir / "addon-files"
+    assert good.exists() and good.read_bytes() == LUA.encode("utf-8")
+    assert len(list(folder.glob("ACC1-AuctionForeverScanner-*.lua"))) == 1
+    bads = list(folder.glob("*" + ingame.BAD_SUFFIX))
+    assert len(bads) == 1 and bads[0].read_bytes().endswith(str(ingame.KEEP_COPIES + 2).encode())

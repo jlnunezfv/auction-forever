@@ -699,7 +699,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.4.0")
+        self.assertEqual(meta["Version"], "2.4.1")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
@@ -842,6 +842,126 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertIsNone(self.buy.pending)
         self.assertIn("over your limit", self.buy.lastMessage)
         self.assertEqual(len(self.lua.globals().PriceBrokerForeverDB.buyLog), 0)
+
+    # -- Phase 0 PR 2: unit limits and purchase guards (audit A5-01, A5-02, A5-03) --
+
+    def linen(self, rows):
+        self.ui.tab.Click(self.ui.tab)
+        entry = self.ui.list.data[5]
+        self.assertEqual((entry.itemID, entry.source), (2589, "flip"))
+        self.buy.Select(self.buy, entry)
+        self.results(2589, rows)
+        return entry
+
+    def buy_linen(self, qty, unit):
+        ok, msg = self.buy.Start(self.buy, qty)
+        self.assertTrue(ok, msg)
+        self.lua.execute(f'Mock.FireEvent("COMMODITY_PRICE_UPDATED", {unit}, {qty} * {unit})')
+        ok, msg = self.buy.Confirm(self.buy)
+        self.assertTrue(ok, msg)
+        self.lua.execute('Mock.FireEvent("COMMODITY_PURCHASE_SUCCEEDED")')
+
+    def test_flip_units_go_down_after_a_purchase(self):
+        # A5-01: a flip carries no `since`; before 2.4.1 its units never went down
+        entry = self.linen("{ unitPrice = 800, quantity = 40 }")
+        remaining = self.lua.eval("function(ns, e) return ns.Buy.Remaining(e) end")
+        self.assertEqual(remaining(self.ns, entry), 30)
+        self.buy_linen(22, 800)
+        self.assertEqual(remaining(self.ns, entry), 8)
+        self.linen("{ unitPrice = 800, quantity = 18 }")
+        ok, msg = self.buy.Start(self.buy, 10)
+        self.assertFalse(ok)
+        self.assertIn("Only 8 still wanted", msg)
+        self.assertEqual(self.ui.d.qty.text, "8")  # the box offers what is still wanted
+        self.buy_linen(8, 800)
+        self.assertEqual(remaining(self.ns, entry), 0)
+        self.assertIn("Bought 30/30", self.lua.eval("function(ns, e) return ns.Buy.Status(e) end")(self.ns, entry))
+        # the same flip on another market is a separate entry with its own units
+        other = self.lua.eval("PriceBrokerForever_AppData.shopping[3]")
+        self.assertEqual(remaining(self.ns, other), 5)
+
+    def test_remaining_counts_purchases_since_added_same_suffix_and_market(self):
+        self.lua.execute("""
+            PriceBrokerForeverDB.buyLog = {
+              { at = 1767225600 - 50, itemID = 2592, quantity = 2, source = "list", market = "pve_horde" },
+              { at = 1767225600 - 500, itemID = 2592, quantity = 3, source = "list", market = "pve_horde" },
+              { at = 1767225600 - 40, itemID = 2592, quantity = 1, source = "list", suffix = "of the Bear" },
+              { at = 1767225600 - 30, itemID = 2592, quantity = 4, source = "list", market = "pvp_horde" },
+              { at = 1767225600 - 20, itemID = 2592, quantity = 1, source = "list" },
+            }
+        """)
+        e = self.lua.eval('{ market = "pve_horde", itemID = 2592, suffix = "", units = 10, source = "list",'
+                          ' added = 1767225600 - 100 }')
+        self.assertEqual(self.lua.eval("function(ns, e) return ns.Buy.Remaining(e) end")(self.ns, e), 7)
+
+    def test_first_seen_of_flips_dropped_when_the_flip_is_gone(self):
+        self.lua.execute("""
+            PriceBrokerForeverDB.buyFirstSeen = { ["pve_horde:1:: flip"] = 5, ["pve_horde:2589::flip"] = 7 }
+        """)
+        self.ns.Buy.PruneFirstSeen()
+        seen = self.lua.globals().PriceBrokerForeverDB.buyFirstSeen
+        self.assertIsNone(seen["pve_horde:1:: flip"])
+        self.assertEqual(seen["pve_horde:2589::flip"], 7)
+
+    def test_quantity_above_units_under_the_limit_is_refused(self):
+        # B-03: 5 units at 800 (limit 900), then 1000: 10 units would buy 5 above the limit
+        self.linen("{ unitPrice = 800, quantity = 5 }, { unitPrice = 1000, quantity = 20 }")
+        ok, msg = self.buy.Start(self.buy, 10)
+        self.assertFalse(ok)
+        self.assertIn("Only 5 listed at or under your limit", msg)
+        self.assertIsNone(self.mock.purchases[1])
+        trace = self.lua.globals().PriceBrokerForeverDB.buyTrace
+        self.assertEqual((trace[1].ev, trace[1].why), ("refused", "underLimit"))
+
+    def test_quote_dearer_than_the_search_is_refused_even_under_the_limit(self):
+        # cheaper units gone between the search and the quote: average 880 is under
+        # the limit (900) but some units may cost more than 900
+        self.linen("{ unitPrice = 800, quantity = 5 }, { unitPrice = 850, quantity = 20 }")
+        ok, _msg = self.buy.Start(self.buy, 10)
+        self.assertTrue(ok)
+        self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 880, 8800)')
+        self.assertEqual(self.mock.purchases[2].step, "cancel")
+        self.assertIsNone(self.buy.pending)
+        self.assertIn("cheaper units are gone", self.buy.lastMessage)
+
+    def test_new_price_after_the_quote_must_be_confirmed_again(self):
+        self.linen("{ unitPrice = 800, quantity = 5 }, { unitPrice = 850, quantity = 20 }")
+        self.assertTrue(self.buy.Start(self.buy, 10)[0])
+        self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 825, 8250)')
+        self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 820, 8200)')  # re-quote, cheaper
+        self.assertEqual(self.buy.pending.state, "quoted")
+        self.assertEqual(self.buy.pending.total, 8200)
+        self.assertIn("price changed", self.buy.lastMessage)
+        evs = self.lua.globals().PriceBrokerForeverDB.buyTrace
+        self.assertEqual([evs[i].ev for i in range(1, len(evs) + 1)], ["quote?", "quote", "requote"])
+
+    def test_stale_quote_is_not_confirmed(self):
+        self.linen("{ unitPrice = 800, quantity = 5 }")
+        self.assertTrue(self.buy.Start(self.buy, 5)[0])
+        self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 800, 4000)')
+        self.lua.execute("Mock.now = Mock.now + 31")
+        ok, msg = self.buy.Confirm(self.buy)
+        self.assertFalse(ok)
+        self.assertIn("click Buy again", msg)
+        steps = [self.mock.purchases[i].step for i in range(1, len(self.mock.purchases) + 1)]
+        self.assertEqual(steps, ["start", "cancel"])
+
+    def test_requote_over_the_limit_while_buying_is_cancelled(self):
+        self.linen("{ unitPrice = 800, quantity = 5 }")
+        self.assertTrue(self.buy.Start(self.buy, 5)[0])
+        self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 800, 4000)')
+        self.assertTrue(self.buy.Confirm(self.buy)[0])
+        self.lua.execute('Mock.FireEvent("COMMODITY_PRICE_UPDATED", 950, 4750)')
+        steps = [self.mock.purchases[i].step for i in range(1, len(self.mock.purchases) + 1)]
+        self.assertEqual(steps, ["start", "confirm", "cancel"])
+        self.assertIsNone(self.buy.pending)
+
+    def test_mark_and_trace_commands(self):
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("mark B-07 first try")')
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("trace")')
+        printed = "\n".join(self.mock.printed.values())
+        self.assertIn("Marked: b-07 first try", printed)
+        self.assertIn("mark - b-07 first try", printed)
 
     def hat(self):
         self.ui.tab.Click(self.ui.tab)

@@ -4,6 +4,7 @@ outside the write transaction."""
 import sqlite3
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -140,3 +141,79 @@ def test_backup_job_in_its_own_process(tmp_path):
     finally:
         job.stop()
     assert r.check == "ok" and len(backup.backups(tmp_path / "b")) == 1
+
+
+# -- Phase 0 PR 2: a bad backup never pushes good ones out (audit A2-32) --------
+
+def _names(stamps):
+    return [Path(f"history-{s}.db") for s in stamps]
+
+
+def test_rotation_keeps_good_backups_when_new_ones_fail():
+    found = _names(["5", "4", "3", "2", "1"])  # newest first
+    checks = {"5": "bad", "4": "bad", "3": "bad", "2": "ok", "1": "ok"}
+    gone = [p.name for p in backup.to_delete(found, checks, keep=2)]
+    # the newest bad one stays to be looked at; the two good ones stay
+    assert gone == ["history-4.db", "history-3.db"]
+
+
+def test_rotation_as_before_when_every_check_passes():
+    found = _names(["4", "3", "2", "1"])
+    gone = [p.name for p in backup.to_delete(found, {}, keep=2)]
+    assert gone == ["history-2.db", "history-1.db"]
+
+
+def test_rotation_with_fewer_good_backups_than_keep_deletes_no_good_one():
+    found = _names(["3", "2", "1"])
+    gone = backup.to_delete(found, {"3": "ok", "2": "bad", "1": "ok"}, keep=3)
+    assert [p.name for p in gone] == ["history-2.db"]
+
+
+def test_failed_check_does_not_delete_the_good_backups(tmp_path, monkeypatch):
+    _db(tmp_path / "history.db")
+    folder = tmp_path / "backups"
+    for i in range(2):
+        r = backup.make_backup(tmp_path / "history.db", folder, keep=2, check=True,
+                               now=1_800_000_000 + i * 86400)
+        assert r.check == "ok"
+    good = [p.name for p in backup.backups(folder)]
+
+    real_connect = sqlite3.connect
+
+    class BadCheck:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def execute(self, sql, *args):
+            if "integrity_check" in sql:
+                return iter([("*** in database main *** Page 7: btree damaged",)])
+            return self.conn.execute(sql, *args)
+
+        def close(self):
+            self.conn.close()
+
+    def connect(target, *a, **k):
+        conn = real_connect(target, *a, **k)
+        return BadCheck(conn) if "mode=ro" in str(target) else conn
+
+    monkeypatch.setattr(backup.sqlite3, "connect", connect)
+    for i in range(2, 5):
+        r = backup.make_backup(tmp_path / "history.db", folder, keep=2, check=True,
+                               now=1_800_000_000 + i * 86400)
+        assert r.check != "ok"
+    names = [p.name for p in backup.backups(folder)]
+    assert set(good) <= set(names)      # both good backups survived three bad ones
+    assert len(names) == 3              # plus only the newest bad one
+    assert "PROBLEM" in backup.status_text(folder)
+
+
+def test_restore_check_opens_a_backup_like_the_app(tmp_path):
+    _db(tmp_path / "history.db")
+    folder = tmp_path / "backups"
+    r = backup.make_backup(tmp_path / "history.db", folder, keep=2, check=True, now=1_800_000_000)
+    stamp = Path(r.path).name[len("history-"):-len(".db")]
+    before = {p.name: p.stat().st_mtime_ns for p in folder.iterdir()}
+    result = backup.restore_check(folder, stamp, tmp_path / "restore")
+    assert result.startswith("ok: snapshots 5"), result
+    assert {p.name: p.stat().st_mtime_ns for p in folder.iterdir()} == before  # only read
+    assert backup.restore_check(folder, "19990101-000000", tmp_path / "x").startswith("no backup")
