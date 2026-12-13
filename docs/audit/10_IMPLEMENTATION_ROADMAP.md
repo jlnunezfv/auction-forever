@@ -1,56 +1,113 @@
-# 10 — Implementation Roadmap
+# 10 — Implementation Roadmap (revised)
 
-Phase 0 audit, 13-12-2026. **This is a plan for the user's approval.** Nothing after PR 1 has been started. Each PR is small, reversible, on its own branch, and goes through the gates of 08. PRs 2–9 change no economic rule. PRs E1–E7 each change one economic rule and need explicit approval, one at a time, with a baseline and a reading date fixed before they ship.
+Phase 0 audit, 13-12-2026; **revised after the user's external review**. This is a plan for approval: nothing after PR 1 (#97) has started, and PR 1 is not merged.
 
-## Stage A — Stabilise and see (no economic change)
+## 1. Rules that shape the order
 
-| PR | Content | Backlog # | Type | Gates | Exit criterion |
-|---|---|---|---|---|---|
-| **1** | Phase 0 audit documents (`docs/audit/`), read-only data-quality tool `dataquality.py` + tests | — | T1/T2 | 3 | Reviewed by the user (this PR) |
-| **2** | Read-only diagnostics: `/pbf diag`, `/pbf trace`, `/pbf mark`, `/afs diag`, `/pbf diag post` (dry run, no API call); app "Addon diagnostics" view; Data.lua constant/parse check before replacing the file | 1, 26 | T2 | 3, 5 (session 1) | In-game session 1 executed with the tools |
-| **3** | Broker Buy safety: unit cap decreases for flip and buy-list entries (A5-01); commodity quantity cap + marginal price check (A5-02) and re-quote handling (A5-03) only if B-03/B-05 confirm them | 2–4 | T3 | 1, 3, 5 (B-01…B-07) | B-07 passes; no purchase above limit in B-03/B-05 |
-| **4** | Truthful records and display: FIFO auction id (A5-04); SELL line shows the final price's chance or "not estimated" (A1-02); rules A/B marked "pilot" with n and interval | 5–7 | T3/T4 | 1, 3, 5 (S-01, S-21) | S-21 ids correct; no hard-coded 80 % left |
-| **5** | Measurement integrity: ledger `/reload` sessions (A4-35) + AH/mail open-close times; buy source kept on import (A4-17); backups never drop good copies + `integrity_check` + restore test (A5-15, A2-32); truncation warnings and partial salvage (A2-27, A5-16); backtest floor order (A3-14) | 8–12 | T3 | 1, 3, 5 (I-05…I-09) | Session hours match activity within 5 %; restore test documented |
+1. **Correctness fixes are not economic changes.** A confirmed defect (a guard that does not guard, a wrong game fact, a probability shown for a price it was not computed for, a backup policy that can destroy good copies) is fixed with regression and integration tests, without an A/B. Where the game's real mechanics are uncertain, the defect is closed only after the in-game case passes.
+2. **Economic strategy does not change** in PRs 1–9: no change to the gear strategy, the wall rule, the predictive models, demand factors or label rules in production. Corrections of data biases are built behind flags that default to the current behaviour and are measured offline (04 §8); PR 10 switches them one at a time with approval.
+3. **Safety is not delayed by infrastructure.** The few diagnostics the safety fixes need go inside the safety PR.
+4. Every PR is small, on its own branch, reversible, and passes 08 Gates 1, 3 (and 5 if it touches an addon). None is merged without the user's review during Phase 0.
 
-## Stage B — Decision Journal v2 (measure every decision)
+## 2. Sequence
 
-| PR | Content | Gates |
-|---|---|---|
-| 6 | Migration 21 (`dj_decision`, `dj_candidate`, `dj_outcome`, `my_posts.decision_id`) + importer + tests; tables empty | 1, 3 |
-| 7 | Addon: journal for POST/OVERRIDE with arm, reason, shown chance, policy version (PB 2.5.0) | 1, 3, 5 |
-| 8 | Addon: WAIT / VENDOR / DISENCHANT / SKIP + candidates, constant-bounded ring | 1, 3, 5 |
-| 9 | App: outcome job (L1 first), read-only "Decisions" table in Checks; one pairing algorithm (backlog 21) | 1, 3 |
-
-Exit: ≥ 14 days of journal with ≥ 95 % of posts carrying a decision row and the seq-gap check silent.
-
-## Stage C — One economic change at a time (each needs approval)
-
-Recommended order (largest expected correction of a known bias first, smallest blast radius first):
-
-| PR | Change | Baseline / metric | Reading |
+| # | PR | Depends on | Economic change? |
 |---|---|---|---|
-| E1 | Sale-check factor default 1.0 (off) until recomputed with weights and interval | displayed chance calibration on own posts | 14 days, promise check on journal chances |
-| E2 | Own results without sold-only API cases | calibration Brier on L1 own posts | next statistics run (offline) |
-| E3 | Re-open reappearing auctions | demand change on affected items; no own-post regression | offline replay |
-| E4 | Unknown weights from measured own rate, L3 reported separately | calibration and fill-table Brier | offline + 14 days |
-| E5 | Gear plan with residual value and market cut | gear net gold per opportunity vs baseline (vendor/DE/AH) | journal, ≥ the sample from the pilot's variance estimate |
-| E6 | Undercut/relist thresholds unified and measured | own-post label accuracy | offline |
-| E7 | Stop the old objective A/B | — | immediate |
+| 1 | Phase 0 Audit and Data Quality Tool (#97) | — | no |
+| 2 | Critical Safety and Backup Protection | 1 | no (guards) |
+| 3 | Minimum Viable Diagnostics | 1 | no |
+| 4 | Correctness and Truthful Display | 2 (shared Buy/Post code), 3 helpful | no (correctness) |
+| 5 | Measurement Integrity | 1 | no |
+| 6 | Decision Journal MVP | 4 (FIFO auction id), 5 (gap/truncation plumbing) | no |
+| 7 | Point-in-Time Backtesting and correction replay | 5 (daily KPI snapshots) | no |
+| 8 | Decision Journal Full Decision Coverage | 6 | no |
+| 9 | Unified Outcomes and Economic Accounting | 5, 8 | no |
+| 10 | Controlled Economic Experiments | 7, 9, user approval per change | **yes, one at a time** |
 
-The **wall rule** and the **gear plan** are not switched off or on by this roadmap: the rules A/B pilot runs to ≈ 27-12-2026, its result is read descriptively (04 §4.4), and the next step for each rule (proper test or shadow mode) is decided with the user afterwards.
+**Difference from the user's proposed order:** the Decision Journal MVP moves before point-in-time backtesting (6 ↔ 7). The two do not depend on each other, but a decision that is not logged today can never be recovered, while the replay can run later on backups; the rules A/B pilot ends ≈ 27-12 and the next comparison needs opportunity-level logs from as early as possible. To keep the replay possible, PR 5 starts saving the daily KPI snapshots it needs. If the user prefers the original order, nothing else changes.
 
-## Stage D — Later (after Stage C readings)
+## 3. PR details
 
-Crafting value and residual unification (backlog 27, 29), portfolio accounting (28), item metadata backfill (31), settings grouping (39), removal of obsolete code (32), match-rate improvement (37).
+### PR 1 — Phase 0 Audit and Data Quality Tool (#97, open)
+* **Scope:** `docs/audit/00–13`, specialist reports, evidence scripts; `dataquality.py` (read-only, immutable backups) + tests.
+* **Acceptance:** the user's review; CI green (done).
+* **Tests:** 3 new tests; full suites green (450 app, 199 addon).
+* **Rollback:** revert the PR (documents and a standalone tool only).
 
-## Out of scope (by instruction)
+### PR 2 — Critical Safety and Backup Protection
+* **Scope:**
+  - Broker Buy: every entry kind (flip, buy list, craft) respects its unit limit — bought units since the entry's `since` are subtracted (A5-01/A4-11).
+  - Commodity buy guard, defensive and independent of how the game reports the quote: refuse Confirm when `total > limit × quantity` or when quantity exceeds the units listed under the limit at the last search; refuse Confirm on a quote older than 30 s or after a new `COMMODITY_PRICE_UPDATED` (A5-02, A5-03). These guards can only block purchases, never buy more.
+  - Backups and addon file copies: a failed or corrupt copy never rotates good copies out; `integrity_check` on the new backup; keep the newest verified copy always (A5-15, A2-32). Documented restore test.
+  - Minimal diagnostics needed to verify these: `/pbf mark <id>` and a ring of buy events (quote, confirm, result) in SavedVariables.
+* **Depends on:** PR 1.
+* **Acceptance:** B-07 passes in game; B-03 never offers Confirm above the limit; B-01 still passes; a corrupt test file does not remove a verified backup (I-07); restore test done on a copy.
+* **Tests:** Lua mocks for each entry kind, quote above limit, stale and re-quoted quotes; Python tests for backup rotation with a failing check; integration test restoring a backup into a temp folder.
+* **Rollback:** addon: reinstall 2.4.0 from `data/addon-backup`; app: revert; guards are additive (worst case they refuse a purchase).
 
-New commercial features, new complex predictive models, automatic replacement of pricing algorithms, cloud migration, Retail version, destructive database changes, deletion of history, credential changes, higher API call limits, merging to main without review, simultaneous changes of several economic rules, any automatic in-game action.
+### PR 3 — Minimum Viable Diagnostics
+* **Scope:** `/pbf diag` (versions, Data.lua age and counts, market, pending post/buy, log sizes vs caps), `/afs diag`, `/pbf diag post` (dry run, no API call), the full event trace ring, and a Data.lua parse and constant-count check in the app before replacing the file (keeps the old file if the new one fails).
+* **Depends on:** PR 1 (uses PR 2's `mark` if merged first; otherwise ships its own).
+* **Acceptance:** I-03 and I-04 measurable from the tools; no protected API call in any diag path (code review + mock assert).
+* **Tests:** Lua mocks assert no `C_AuctionHouse` mutating call from diag; Python test for the Data.lua guard with a file over the limit.
+* **Rollback:** revert; diagnostics have no effect on behaviour.
 
-## Timeline (indicative, working days of development; in-game sessions depend on the player)
+### PR 4 — Correctness and Truthful Display
+* **Scope:**
+  - The SELL line never shows a probability that was not estimated for the price shown: remove the hard-coded 80 % and the reuse of `rec`'s chance for other prices; show "chance not estimated for this price" instead (A1-02, A1-31).
+  - AH cut by effective market (5 % faction, 15 % neutral) sent from the app's settings to Lua and used by the gear plan and every Lua cut (A1-12).
+  - Auction id attached FIFO by (item, quantity, price) (A5-04).
+  - Non-finite numbers never written to Data.lua (A1-28).
+  - Checks page labels the rules A/B "pilot — descriptive, underpowered" with n and an interval.
+* **Depends on:** PR 2 (same Lua files; avoids conflicts).
+* **Acceptance:** S-21 ids correct; S-03 on a neutral AH uses 15 %; no SELL line shows a chance without a source; snapshot tests of the decision text.
+* **Tests:** Lua mocks: cut per market, FIFO with two posts < 1 s, decision text for prices above/below `rec`; Python: Data.lua export with NaN/inf.
+* **Rollback:** reinstall previous addon; revert app commit. The gear-cut fix changes gear advice on neutral houses only (the user's market is a faction house).
 
-| Stage | PRs | Dev effort |
-|---|---|---|
-| A | 1–5 | ≈ 5–7 days |
-| B | 6–9 | ≈ 5–6 days |
-| C | E1–E7 | ≈ 1–2 days each + reading windows of up to 14 days, sequential |
+### PR 5 — Measurement Integrity
+* **Scope:** ledger `/reload` keeps the session and records AH/mailbox open-close times (A4-35, 07 I2); buy source kept on import (A4-17); detect truncation by log caps and salvage the good rows of a file with one bad row (A2-27, A5-12, A5-16); backtest computes the reserve floor before "current settings" (A3-14); daily snapshot of item KPIs needed for point-in-time replay (small table, kept 400 days).
+* **Depends on:** PR 1.
+* **Acceptance:** session hours within 5 % of the activity proxy on a test file; purchase sources visible in My flips; a truncated fixture raises a warning; backtest variants differ when the floor binds.
+* **Tests:** Python fixtures for reload sequences, truncated SavedVariables, mixed buy sources; regression test for A3-14 order.
+* **Rollback:** revert; the snapshot table is additive (can be dropped without affecting anything else).
+
+### PR 6 — Decision Journal MVP (06 §11)
+* **Scope:** migration 21 (`dj_opportunity`, `dj_decision`, `dj_outcome`, `dj_gap`, `my_posts.decision_id`), importer with gap detection; addon writes POST / OVERRIDE decisions with the MVP fields as one string per record.
+* **Depends on:** PR 4 (FIFO id), PR 5 (truncation plumbing), I-04 measured.
+* **Acceptance:** ≥ 95 % of posts over 7 days have a decision row; zero uncovered seq gaps; constant count of the SavedVariables file stays under the budget set by I-04.
+* **Tests:** 06 §10.
+* **Rollback:** addon setting `journal off`; tables are additive and ignored by older versions.
+
+### PR 7 — Point-in-Time Backtesting and correction replay (04 §6, §8)
+* **Scope:** replay of the deployed Champion and of each Challenger from the daily snapshots and backups, reading only data available at decision time; invariance test (truncating the DB at decision time changes no decision); flags for each data-bias correction of 04 §8.1, default off; the step-by-step replay report scored on L1 truth.
+* **Depends on:** PR 5 (snapshots).
+* **Acceptance:** invariance test passes; report reproducible from (backup stamp, `now`, commit); S0 run reproduces today's numbers exactly.
+* **Tests:** leakage tests (A3-45), golden-file test of the report on a fixture DB.
+* **Rollback:** revert; production unaffected (flags off).
+
+### PR 8 — Decision Journal Full Decision Coverage
+* **Scope:** opportunity life cycle and dedupe; WAIT / VENDOR / DISENCHANT / NONE; overflow path and warnings (06 §2, §6).
+* **Depends on:** PR 6.
+* **Acceptance:** dedupe cases pass in mocks and in game (S-01, S-10, S-16 extended); no silent loss in the overflow test.
+* **Rollback:** `journal off` or reinstall the PR 6 addon.
+
+### PR 9 — Unified Outcomes and Economic Accounting
+* **Scope:** one post↔mail pairing algorithm with suffix and `pair_method` (A2-23, A2-24); versioned `dj_outcome` with late reconciliation; cost basis with buy source; the North Star proxy and INGPAH (07) computed by one module with `policy_version`.
+* **Depends on:** PR 5, PR 8.
+* **Acceptance:** the two old pairing outputs reconciled on the backup (differences listed and explained); INGPAH computable for the journal period; outcome versions append-only.
+* **Rollback:** revert; old pages keep their previous computation until switched.
+
+### PR 10 — Controlled Economic Experiments (each a separate PR and approval)
+* **Order:** the six data-bias steps of 04 §8.1, each switched on alone only if its offline replay improved L1 scores; then Challenger rules via shadow mode (wall rule) and properly sized tests (gear), against the Champion, on economic value per opportunity (04 §4.3, §4.6).
+* **Acceptance per change:** pre-registered metric, MDE, reading date; guardrails (07 §4) not breached for 14 days.
+* **Rollback per change:** its flag back to the old default.
+
+## 4. What the user needs to do
+
+1. Review PR #97 and approve this sequence (or the original 6/7 order).
+2. Run the **P0 go/no-go list** of 05 §2 (≈ 40 minutes, cheap items) — on 2.4.0 now for B-03, B-05, S-12, S-14, I-03, I-04, and again for B-07/B-03/B-05 after PR 2 is installed.
+3. Decide each PR 10 change individually when its replay report is ready.
+
+## 5. Out of scope (by instruction)
+
+New commercial features, new complex predictive models, automatic replacement of pricing algorithms, cloud migration, Retail version, destructive database changes, deletion of history, credential changes, higher API call limits, merging to main without review, simultaneous changes of several economic rules, any automatic in-game action, and (until approved) changes to the gear strategy, the wall rule or the predictive algorithms.

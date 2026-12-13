@@ -18,5 +18,6 @@ app, are not run by CI, and never write to a database.
 | demo_py.py, demo_lua.py, demo_dur.py, demo_reserve.py, demo_rec.py, demo_export.py | A1-01..A1-28 (pricing chain) |
 | reappear.py, salecheck.py, queries.sql | A2-01, A2-03 and the A2 data checks |
 | power.py, hash.py, hash2.py, peek.py | A3 (A/B power, assignment, peeking) |
+| sample_size.py | Phase 0 review: sample size per economic metric (04 §4.3) |
 | examples.py, sim_hl.py, sim_sigma.py, sim_z.py, sess.py | A4 (selector, Kelly, flip signal, sessions) |
 | exp_consts.py | A5-13 (Lua constant limit) |

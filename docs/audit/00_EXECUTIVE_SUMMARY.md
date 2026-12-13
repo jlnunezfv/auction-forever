@@ -1,6 +1,6 @@
 # 00 — Executive Summary: Phase 0 Stabilization Audit
 
-Auction Forever (app + Scanner 1.8.0 + Price Broker Forever 2.4.0), audited 12–13 December 2026.
+Auction Forever (app + Scanner 1.8.0 + Price Broker Forever 2.4.0), audited 12–13 December 2026. **Revised 13-12-2026 after the user's external review** (response in 13_EXTERNAL_REVIEW_RESPONSE.md).
 
 ## How the audit was done
 
@@ -49,7 +49,7 @@ The download/statistics/import architecture with sandboxed publish; Smart commod
 Retire `pricing.py` and the old objective A/B; hide `sellplan.py` output; freeze flips until a null-simulation test passes; replace the A/B "net per post" metric with value per opportunity; replace the hash-derived arm with an arm logged at decision time. No production pricing algorithm is replaced by this audit.
 
 **9. What must be validated in game?**
-The 64 cases of 05. Critical go/no-go list: S-12 and S-14 (confirmation dialog and bag slot), B-01, B-03, B-05, B-07 (buy guards), I-03 (real Data.lua loads within the constant limit).
+First the **P0 go/no-go list** (05 §2, ≈ 40 minutes, cheap items, step-by-step instructions): I-03, I-04, B-01, B-07, B-03 (without confirming), B-05 (needs a second person), S-12, S-14. The other 56 cases come later in sessions. None has been executed; none is marked Passed.
 
 **10. What should start being measured now?**
 Every decision, not only posts: opportunity, candidates, shown chance, reason, arm, action, outcome (Decision Journal v2, 06). AH-active time per character. Buy source. Label quality per evidence level on each backup (`dataquality.py`).
@@ -58,26 +58,28 @@ Every decision, not only posts: opportunity, candidates, shown chance, reason, a
 Incremental Net Gold per Active Player Hour (07). Not yet: it needs the journal's baseline candidate, AH-active time and cost of goods. A cash proxy exists (0.27–0.35 g per hour) and is **not** incremental.
 
 **12. Is the rules A/B due on 27-12 valid?**
-No. It is a pilot: it needs ≈ 356 posts per arm for a 10-point sell-rate difference and will have tens; the metric conditions on posting; the arm is not stored. Read it descriptively only (04 §4).
+No. It is a descriptive pilot: the metric conditions on posting, the arm is not stored, and the sample is far too small. There is no single "required n": for the economic metric it ranges from ≈ 200 per arm (a 30 % change in gear deposits lost) to ≈ 1,300–7,000 (a +3.5 % commodity effect) and ≈ 2,400–12,300 (a +20 % gear effect) (04 §4.3). Read it descriptively only; no winner is declared.
 
 **13. What are the ten most valuable improvements?**
-1 Broker Buy unit cap (A5-01). 2 Read-only diagnostics in the addons. 3 FIFO auction id (A5-04). 4 Honest SELL line (A1-02). 5 Backups that never drop good copies + restore test (A5-15, A2-32). 6 Ledger sessions and buy source (A4-35, A4-17). 7 Backtest floor order (A3-14). 8 Decision Journal v2. 9 Sale-check factor off until recomputed (approval). 10 Own results without sold-only cases (approval).
+1 Broker Buy unit limit for every entry (A5-01). 2 Defensive commodity buy guards (A5-02/03). 3 Backups that never drop good copies + restore test (A5-15, A2-32). 4 No probability shown unless estimated (A1-02). 5 AH cut by market in Lua (A1-12). 6 FIFO auction id (A5-04). 7 Ledger sessions and buy source (A4-35, A4-17). 8 Backtest floor order (A3-14). 9 Decision Journal (MVP, then full). 10 Point-in-time replay that measures each data-bias correction separately.
 
 **14. In what exact order should PRs be made?**
-PR 1 this audit + `dataquality.py`; PR 2 diagnostics; PR 3 Broker Buy safety; PR 4 truthful records and display; PR 5 measurement integrity; PRs 6–9 Decision Journal v2; then E1–E7, one economic rule at a time with approval (10).
+1 Phase 0 audit + data-quality tool (#97); 2 Critical safety and backup protection; 3 Minimum viable diagnostics; 4 Correctness and truthful display; 5 Measurement integrity; 6 Decision Journal MVP; 7 Point-in-time backtesting and correction replay; 8 Decision Journal full coverage; 9 Unified outcomes and economic accounting; 10 Controlled economic experiments, one at a time with approval (10). This follows the user's proposed order except 6 ↔ 7 (13, row 2).
 
 **15. What are the pending risks?**
 SavedVariables and Data.lua growth towards Lua's 262,143-constant limit (27 % used); untested restore; addon behaviour that mocks cannot prove (event order, taint, quotes); the rules A/B result being read as a decision; the ≈ 13-day history window (309.9 h of snapshots) (short for any seasonal or weekly effect); the analysis used a backup from before PRs #91–#96, so the newest rules have no data yet.
 
-## Consolidated team recommendation
+## Consolidated team recommendation (revised after the external review)
 
-Stop adding features for one stage. First make the tool safe and honest (PRs 2–5: diagnostics, buy guard, auction ids, truthful chance, backups, ledger, backtest order), then make every decision measurable (PRs 6–9), then correct the known data biases one at a time with the user's approval and a fixed reading (E1–E7). Keep Smart commodity selling as the baseline everything must beat.
+Stop adding features for one stage. Fix the confirmed defects as correctness fixes, without A/B tests (PRs 2–4: buy limits and guards, backups, honest probabilities, AH cut by market, auction ids). Make measurement trustworthy (PR 5), log every decision (PRs 6, 8) and build the replay that measures each data-bias correction separately (PR 7). Only then change economic behaviour, one flag at a time, with the user's approval (PR 10). **Cheapest − minimum valid decrement is the Champion**; every Challenger (wall rule, gear plan, fill table, Wait rules) must beat it on real net gold per eligible opportunity.
 
-**Alternatives discarded:** replacing the pricing engine now (no ground truth to show a new one is better); stopping the rules A/B today (loses its only useful outputs); a big-bang fix of all data biases (cannot attribute effects); deleting the hard-coded factors immediately (changes displayed chances everywhere without a reading); a cloud move or Retail version (out of scope).
+**Alternatives discarded:** replacing the pricing engine now; stopping the rules A/B today; fixing all data biases at once; treating data-bias defects that feed every model (A2-01, A3-06) as plain correctness fixes; a universal sample size; storing candidate lists and order books in the journal; blocking posting when the journal is full; cloud or Retail work.
 
-**First five PRs:** 1 audit + read-only data-quality tool (this PR, not merged); 2 read-only diagnostics; 3 Broker Buy safety; 4 truthful records and display; 5 measurement integrity. Details and exit criteria in 10.
+**First five PRs:** 1 audit + data-quality tool (#97, not merged); 2 critical safety and backup protection; 3 minimum viable diagnostics; 4 correctness and truthful display; 5 measurement integrity. Scope, dependencies, acceptance, tests and rollback per PR in 10 §3.
 
-**Approval needed from the user:** (a) the roadmap order; (b) each of E1–E7 individually when its turn comes; (c) the in-game sessions of 05, executed by the player.
+**What the user needs to do:** (a) approve the sequence (and choose 6 ↔ 7); (b) run the P0 go/no-go list of 05 §2; (c) approve each PR 10 change individually when its replay report is ready.
+
+**Discrepancies with the external review:** 13_EXTERNAL_REVIEW_RESPONSE.md (agree on most points; partially agree on the 6 ↔ 7 order, the bias order 3 ↔ 4, data-bias defects behind flags, defensive buy guards before in-game confirmation, and the limits of "no silent loss" on a client crash).
 
 ## Document map
 
@@ -87,12 +89,14 @@ Stop adding features for one stage. First make the tool safe and honest (PRs 2�
 | 02_DATA_QUALITY_REPORT.md | quantitative data quality, evidence levels L1–L4, biases, schema proposal |
 | 03_MODEL_INVENTORY.md | 30 models with 13 attributes and a recommendation each |
 | 04_EXPERIMENTATION_AUDIT.md | backtest and both A/B tests; power; common evaluation framework; baselines |
-| 05_IN_GAME_TEST_PLAN.md | 64 manual cases in 6 sessions, diagnostics |
-| 06_DECISION_JOURNAL_V2_DESIGN.md | design only: contract, schema, reconciliation, retention, tests, PR split |
+| 05_IN_GAME_TEST_PLAN.md | P0 go/no-go list with simple instructions, then 64 cases in 6 sessions |
+| 06_DECISION_JOURNAL_V2_DESIGN.md | design only: MVP fields, dedupe, buffer-full policy, versioned outcomes |
 | 07_METRICS_FRAMEWORK.md | North Star, secondary metrics, guardrails, instrumentation |
 | 08_DEVELOPMENT_FRAMEWORK.md | change types, gates 0–6, review matrix, definition of done, proposed CLAUDE.md text |
-| 09_PRIORITIZED_BACKLOG.md | 39 items with severity, impact, effort, confidence, risk, dependencies, P0–P3 |
-| 10_IMPLEMENTATION_ROADMAP.md | stages A–D, PR order, exit criteria |
+| 09_PRIORITIZED_BACKLOG.md | 43 items: correctness fixes vs economic changes, P0–P3 |
+| 10_IMPLEMENTATION_ROADMAP.md | 10 PRs with scope, dependencies, acceptance, tests, rollback |
 | 11_BASELINE_REPORT.md | the numbers before any fix |
+| 12_PARAMETER_REVIEW.md | the 286 parameters classified, with consolidation and automation candidates |
+| 13_EXTERNAL_REVIEW_RESPONSE.md | point-by-point response to the user's external review |
 | specialist/ | five detailed specialist reports (204 findings) |
 | evidence/ | throwaway scripts and queries used for the evidence |

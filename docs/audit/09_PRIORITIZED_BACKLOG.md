@@ -1,66 +1,77 @@
-# 09 — Prioritized Backlog
+# 09 — Prioritized Backlog (revised)
 
-Phase 0 audit, 13-12-2026. Scale: impact **H / M / L / –**; effort **S** (< ½ day), **M** (1–2 days), **L** (> 2 days); confidence that the finding is real (**H/M/L**); implementation risk (**H/M/L**). Priority: **P0** fix before any economic change, **P1** next, **P2** when convenient, **P3** park. Type per 08 §2. Rows marked **(approval)** change economic behaviour and need the user's explicit approval (08 Gate 0). Gold impacts are not quantified unless measured: "H" means "can lose or misdirect gold on ordinary use", not an estimate.
+Phase 0 audit, 13-12-2026; **revised after the user's external review**. Scale: impact **H / M / L / –**; effort **S** (< ½ day), **M** (1–2 days), **L** (> 2 days); confidence that the finding is real (**H/M/L**); implementation risk (**H/M/L**). Priority: **P0** before anything else, **P1** next, **P2** when convenient, **P3** parked. Type per 08 §2.
 
-## P0 — Safety, truth of records, honest display
+Kinds of change (user's review, point 1):
+* **CF — correctness fix**: a confirmed defect; fixed with regression and integration tests, no A/B; closed only after the in-game case passes when game mechanics are uncertain.
+* **EC — economic change**: changes strategy, demand or labels in production; built behind a flag (default = today), measured offline first (04 §8), switched on alone with the user's approval (roadmap PR 10).
+* **M — measurement / infrastructure**: changes no decision.
 
-| # | Finding(s) | What | Type | Sev | Econ | Reliab | DQ | UX | Effort | Conf | Risk | Depends | PR |
+Gold impacts are not quantified unless measured: "H" means "can lose or misdirect gold on ordinary use".
+
+## P0 — Safety, honest display, records that can be trusted
+
+| # | Finding(s) | What | Kind | Sev | Econ | Reliab | DQ | UX | Effort | Conf | Risk | Depends | PR |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | — | Read-only diagnostics (`/pbf diag`, trace, mark, `/afs diag`, `/pbf diag post`; Data.lua constant check before replace) | T2 | – | – | H | M | L | M | – | L | – | 2 |
-| 2 | A5-01, A4-11 | Broker Buy: decrease the unit cap of flip and buy-list entries by units bought (export `since` for them) | T3 | Critical | H | – | – | M | S | H | L | in-game B-07 | 3 |
-| 3 | A5-02, A4-12 | Broker Buy commodity: cap quantity to units under the limit; check the marginal, not average, price | T3 | Critical (if confirmed) | H | – | – | M | M | M | M | in-game B-03/B-04 first | 3 |
-| 4 | A5-03, A4-13 | Re-quote after Confirm and quote expiry | T3 | High (if confirmed) | M | – | – | L | M | M | M | B-05 | 3 |
-| 5 | A5-04, A2-25 | Auction id attached FIFO by (item, qty, price) instead of LIFO | T3 | High | – | M | H | – | S | H | L | S-21 | 4 |
-| 6 | A1-02, A1-31 | SELL line: show the chance of the final price (or "not estimated"), remove hard-coded 80 % | T4 | High | M | – | – | H | S | H | L | – | 4 |
-| 7 | A3-01…A3-05 | Label the rules A/B "pilot — underpowered" in Checks; show n and interval | T4 | Medium | – | – | – | M | S | H | L | – | 4 |
-| 8 | A4-35 | Ledger: `/reload` keeps the session (no logout without login) | T3 | Medium | – | – | M | M | S | H | L | – | 5 |
-| 9 | A4-17 | Keep the buy source (flip/list/craft) on import | T3 | Medium | – | – | H | M | S | H | L | – | 5 |
-| 10 | A5-15, A2-32 | Backups/addon copies: never rotate out good copies for a failed one; `integrity_check` on the new backup; documented restore test | T3 | High | – | H | H | – | M | H | L | – | 5 |
-| 11 | A2-27, A5-12, A5-16 | Detect truncation by log caps and warn; salvage good rows of a file with one bad row | T3 | Medium | – | M | H | L | M | H | L | – | 5 |
-| 12 | A3-14 | Backtest: compute the reserve floor before replaying "current settings" | T3 | High | M (via Reconfigure) | – | H | – | S | H | L | – | 5 |
-| 13 | A3-03, A3-01 | Decision Journal v2: arm, reason, shown chance, non-post decisions (06) | T7 | High | – | – | H | – | L | H | M | 1, 5 | 6–9 |
+| 1 | A5-01, A4-11 | Broker Buy respects the unit limit of every entry kind | CF | Critical | H | – | – | M | S | H | L | in-game B-07 to close | 2 |
+| 2 | A5-02, A4-12 | Commodity buy guard: refuse Confirm when total > limit × qty or qty > units under the limit | CF (defensive) | Critical if confirmed | H | – | – | M | M | M | L (can only block) | B-03 to close | 2 |
+| 3 | A5-03, A4-13 | Refuse a stale or re-quoted quote | CF (defensive) | High if confirmed | M | – | – | L | M | M | L | B-05 to close | 2 |
+| 4 | A5-15, A2-32 | Good backups / addon copies never rotated out by bad ones; integrity_check; restore test | CF | High | – | H | H | – | M | H | L | I-07 | 2 |
+| 5 | — | Minimal diagnostics for 1–3: `/pbf mark`, buy-event ring | M | – | – | M | M | – | S | – | L | – | 2 |
+| 6 | — | Diagnostics: `/pbf diag`, `/afs diag`, `/pbf diag post`, Data.lua parse/constant check before replace | M | – | – | H | M | L | M | – | L | – | 3 |
+| 7 | A1-02, A1-31 | Never show a probability not estimated for the shown price (remove hard-coded 80 %) | CF | High | M | – | – | H | S | H | L | – | 4 |
+| 8 | A1-12 | AH cut by effective market (15 % neutral) in every Lua computation | CF | High | M (neutral houses) | – | – | M | S | H | L | S-03 neutral | 4 |
+| 9 | A5-04, A2-25 | Auction id attached FIFO, not LIFO | CF | High | – | M | H | – | S | H | L | S-21 | 4 |
+| 10 | A1-28 | No NaN/inf in Data.lua | CF | Medium | – | M | – | – | S | H | L | – | 4 |
+| 11 | A3-01…A3-05 | Rules A/B labelled "pilot — descriptive" with n and interval | CF (display) | Medium | – | – | – | M | S | H | L | – | 4 |
 
-## P1 — Data that feeds every model, and the most suspicious economic rules (one at a time)
+## P1 — Measurement, then data-bias corrections behind flags
 
-| # | Finding(s) | What | Type | Sev | Econ | Reliab | DQ | UX | Effort | Conf | Risk | Depends | PR |
+| # | Finding(s) | What | Kind | Sev | Econ | Reliab | DQ | UX | Effort | Conf | Risk | Depends | PR |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 14 | A2-03, A2-04, A2-05, A3-34 | Sale-check factor: default off (1.0) until recomputed with weights and an interval **(approval)** | T5 | High | M | – | H | M | S | H | M | 13 helpful | E1 |
-| 15 | A3-06 | Own results: drop sold-only API cases (or add the unsold ones symmetrically) **(approval: changes calibration and offsets)** | T5 | High | M | – | H | – | S | H | M | – | E2 |
-| 16 | A2-01 | Re-open an auction that reappears (20,369 phantom sales) **(approval: changes demand)** | T3 | High | M | – | H | – | M | H | M | – | E3 |
-| 17 | A2-02, A2-09, A2-14 | Unknown endings: weight from measured own rate with interval; report L3 separately **(approval)** | T5 | High | M | – | H | M | M | M | M | 15 | E4 |
-| 18 | A1-10, A1-12, A1-26 | Gear plan: add residual value of unsold items, cut by market (5 %/15 %) **(approval)** | T5 | High | H | – | – | M | M | H | M | in-game S-03 | E5 |
-| 19 | A2-06, A2-07, A2-08 | Undercut/relist rules: one tunable threshold; measure the relist rule on own posts (8/10 wrong) before changing **(approval)** | T5 | Medium | M | – | H | – | M | M | M | 13 | E6 |
-| 20 | A1-24, A3-07, A3-12, A3-13 | Stop the old objective A/B (near-null treatment, interferes) **(approval)** | T6 | Medium | L | – | M | L | S | H | L | — | E7 |
-| 21 | A2-23, A2-24, A3-28 | One post↔mail pairing algorithm, with suffix and `pair_method` | T3 | High | – | – | H | – | M | H | M | 5 | after 9 |
-| 22 | A3-20, A3-21, A3-22, A3-27 | Calibration/holdout: one censoring rule, embargo, separate final block; promise check scores the shown chance | T3 | Medium | – | – | H | M | M | H | M | 13 | after 9 |
-| 23 | A1-14, A1-15, A1-19 | One carry/wait cost; limit consecutive waits; log every Wait **(approval)** | T5 | Medium | M | – | – | M | M | M | M | 13 | later |
-| 24 | A4-01, A4-02, A4-06, A4-07 | Flips: keep off by default; fix selector double P; null-simulation test before re-enabling **(approval)** | T5 | Medium | M | – | – | L | M | H | M | — | later |
-| 25 | A1-29, A2-42, A2-31 | fsync + checksum for Data.lua; cross-file publish marker | T3 | Medium | – | M | – | – | S | H | L | — | later |
-| 26 | A5-13, A5-14 | Constant-count guard for Data.lua and SavedVariables (27 % used today) | T3 | Medium | – | H | – | – | S | M | L | 1 | later |
+| 12 | A4-35 | Ledger keeps the session over `/reload`; AH/mail open-close times | CF | Medium | – | – | M | M | S | H | L | – | 5 |
+| 13 | A4-17 | Keep the buy source on import | CF | Medium | – | – | H | M | S | H | L | – | 5 |
+| 14 | A2-27, A5-12, A5-16 | Detect truncation; salvage good rows of a file with a bad row | CF | Medium | – | M | H | L | M | H | L | – | 5 |
+| 15 | A3-14 | Backtest computes the reserve floor before "current settings" | CF | High | – (evaluation) | – | H | – | S | H | L | – | 5 |
+| 16 | — | Daily item-KPI snapshots for point-in-time replay | M | – | – | – | H | – | S | – | L | – | 5 |
+| 17 | A3-01, A3-03 | Decision Journal MVP (06) | M | High | – | – | H | – | L | H | M | 9, 14, I-04 | 6 |
+| 18 | A3-15…A3-18, A3-45 | Point-in-time replay + correction replay harness (04 §8.2) | M | High | – | – | H | – | L | H | M | 16 | 7 |
+| 19 | A3-01 | Decision Journal full coverage (WAIT/VENDOR/DE/NONE, dedupe, overflow) | M | High | – | – | H | – | M | H | M | 17 | 8 |
+| 20 | A2-23, A2-24, A3-28 | One post↔mail pairing with suffix; versioned outcomes; cost basis; INGPAH | M | High | – | – | H | – | L | H | M | 13, 19 | 9 |
+| 21 | A2-01 | Step 1: re-open reappearing auctions (20,369 phantom sales) | EC (flag) | High | M | – | H | – | M | H | M | 18 | 10 |
+| 22 | A2-28, A5-04 (history) | Step 2: duplicates and reconciliation of the historical truth set | EC (flag) | High | – | – | H | – | M | H | M | 20 | 10 |
+| 23 | A3-06, A3-37 | Step 3: own-calibration selection bias (sold-only cases, cancellations as failures) | EC (flag) | High | M | – | H | – | S | H | M | 22 | 10 |
+| 24 | A2-02, A2-06–A2-09, A2-14 | Step 4: sale / cancellation / expiry labels re-estimated on clean L1 | EC (flag) | High | M | – | H | M | M | M | M | 23 | 10 |
+| 25 | A2-03–A2-05, A2-17 | Step 5: global demand factors (sale-check, hidden flow) recomputed or off | EC (flag) | High | M | – | H | M | S | H | M | 24 | 10 |
+| 26 | A3-20–A3-22, A3-27 | Step 6: probability recalibration with one censoring rule and embargo | EC (flag) | Medium | – | – | H | M | M | H | M | 25 | 10 |
 
-## P2 — Correctness of secondary pages and documentation
+## P2 — Economic strategy (not before PR 10, each with approval) and secondary correctness
 
-| # | Finding(s) | What | Type | Sev | Effort | Conf | PR |
+| # | Finding(s) | What | Kind | Sev | Effort | Conf | PR |
 |---|---|---|---|---|---|---|---|
-| 27 | A4-20, A4-21, A4-22, A4-23 | Crafting value: expectation vs liquidation, deposits, held reagents per market | T5 (approval) | Medium | M | H | later |
-| 28 | A4-30, A4-31, A4-32, A4-33 | Portfolio: suffix FIFO key, lot origin, label cash as cash | T4 | Medium | M | H | later |
-| 29 | A1-18, A4-05 | One residual/liquidation value used everywhere | T5 (approval) | Medium | M | H | later |
-| 30 | A2-11, A2-12, A2-13 | `sales_hourly.sold` excludes cancellations; velocity hours exclude gaps | T3 | Medium | M | H | later |
-| 31 | L-03 (01 §8), A2-20 | Item metadata: 42 % of items without class; backfill from in-game item info | T3 | Medium | M | H | later |
-| 32 | A1-20, A1-35 | Remove `pricing.py`; hide or remove `sellplan.py` output | T1 | Low | S | H | later |
-| 33 | A3-31, A3-43 | Reproducible scripts for the published validations; methodology overclaims corrected | T1 | Medium | M | H | later |
-| 34 | A2-38, A2-39, A5-21, A1-32, A1-33 | Documentation inconsistencies listed in 01 §7 | T1 | Low | S | H | later |
-| 35 | A5-22, A5-23 | Data.lua minimum version; atomic addon install with restore | T3 | Medium | M | H | later |
+| 27 | A1-10, A1-26 | Gear plan: value of unsold items, chance by listing length | EC | High | M | H | 10 |
+| 28 | A1-24, A3-07, A3-12, A3-13 | Stop the old objective A/B | EC | Medium | S | H | 10 |
+| 29 | A1-14, A1-15, A1-19 | One carry/wait cost; limit consecutive waits | EC | Medium | M | M | 10 |
+| 30 | A4-01, A4-02, A4-06, A4-07 | Flips: keep off by default; fix selector; null-simulation test | EC | Medium | M | H | later |
+| 31 | A1-29, A2-42, A2-31 | fsync + checksum for Data.lua; cross-file publish marker | CF | Medium | S | H | later |
+| 32 | A4-20…A4-23 | Crafting value: expectation vs liquidation, deposits, held reagents per market | EC | Medium | M | H | later |
+| 33 | A4-30…A4-33 | Portfolio: suffix FIFO key, lot origin, cash labelled as cash | CF | Medium | M | H | later |
+| 34 | A1-18, A4-05 | One residual/liquidation value | EC | Medium | M | H | later |
+| 35 | A2-11, A2-12, A2-13 | `sales_hourly.sold` without cancellations; velocity hours without gaps | EC (flag) | Medium | M | H | later |
+| 36 | L-03, A2-20 | Item metadata backfill (42 % of items without class) | M | Medium | M | H | later |
+| 37 | 12_PARAMETER_REVIEW | Consolidate the 23 redundant parameters (no behaviour change), then hide internal ones, then automate 25 calibrations | M / EC | Medium | M | H | later |
+| 38 | A1-20, A1-35 | Remove `pricing.py`; hide `sellplan.py` output | M | Low | S | H | later |
+| 39 | A3-31, A3-43, A2-38, A2-39, A5-21, A1-32, A1-33 | Reproducible validation scripts; documentation corrections | M | Medium | M | H | later |
+| 40 | A5-22, A5-23 | Data.lua minimum version; atomic addon install with restore | CF | Medium | M | H | later |
 
 ## P3 — Parked
 
 | # | What | Why parked |
 |---|---|---|
-| 36 | New predictive models (survival per item, hierarchical demand) | No validated ground truth yet; Phase 0 forbids |
-| 37 | Matching group-of-identical-stacks (user backlog, 05-12) | Useful but not blocking; after Decision Journal |
-| 38 | Cloud, Retail version | Out of scope by instruction |
-| 39 | 286 settings → grouped "Advanced" | UX phase, after P0/P1 |
+| 41 | New predictive models | No validated ground truth yet; out of Phase 0 scope |
+| 42 | Matching of identical stacks (user backlog 05-12) | After the Decision Journal |
+| 43 | Cloud, Retail | Out of scope by instruction |
 
 ## Items that need in-game evidence before they are classified
 
-A5-02, A5-03, A5-05, A5-06, A5-07, A5-08, A5-10, A5-11, A5-17, A5-25, A5-26 (see 05). They remain **Potential defects** until the listed test is executed.
+A5-02, A5-03, A5-05, A5-06, A5-07, A5-08, A5-10, A5-11, A5-17, A5-25, A5-26 (05). They remain **Potential defects** until the listed test is executed; the defensive guards of #2 and #3 are built anyway because they can only block a purchase.

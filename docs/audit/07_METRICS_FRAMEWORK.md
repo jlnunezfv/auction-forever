@@ -12,7 +12,7 @@ INGPAH = (Net AH gold with the tool − Net AH gold of the baseline policy on th
 ```
 
 * *Net AH gold* = AH sales − AH cut − deposits lost − cost of goods bought for resale or crafting (FIFO) + vendor / disenchant value of items the tool sent there.
-* *Baseline policy* (04 §6): commodities at cheapest − minimum valid decrement, 24 h; gear at max(vendor, DE, AH at cheapest same-suffix − 1c); no flips; no crafting advice.
+* *Baseline policy* = the **Champion** (04 §4.6, §6): commodities at cheapest − minimum valid decrement, 24 h; gear at max(vendor, DE, AH at cheapest same-suffix − 1c); no flips; no crafting advice.
 * *Active hour*: time with the AH or mailbox open, plus time in the app's Sell/Buy pages (not logged-in time; A4-36).
 
 **Status: Needs instrumentation.** Three missing pieces: (1) the counterfactual needs the Decision Journal's per-opportunity baseline candidate (06); (2) AH-active time needs `AUCTION_HOUSE_SHOW/CLOSED` and `MAIL_SHOW/CLOSED` timestamps per character; (3) cost of goods needs the buy source kept on import (A4-17) and lot origin. Until then, report the **proxy** in §2 and label it as such.
@@ -64,7 +64,7 @@ A change is rolled back if a guardrail deteriorates beyond its pre-registered bo
 
 | # | Instrument | Unblocks | PR (10) |
 |---|---|---|---|
-| I1 | Decision Journal v2 (06) | INGPAH counterfactual, acceptance, calibration of shown chance | PR 6–9 |
+| I1 | Decision Journal v2 (06) | INGPAH counterfactual, acceptance, calibration of shown chance | PR 6, 8, 9 |
 | I2 | AH/mailbox open-close timestamps per character (Ledger.lua) | active hours | with PR 5 |
 | I3 | Ledger session fix on `/reload` (A4-35) | session hours | PR 5 |
 | I4 | Buy source kept on import (A4-17) | cost of goods, flip ROI | PR 5 |

@@ -6,10 +6,11 @@ Phase 0 audit, 13-12-2026. A permanent way of working for every future change. T
 
 1. Simplicity first: a rule that cannot beat the baseline on measured outcomes is removed, not tuned.
 2. Measure before optimising: no economic change without a metric, a baseline and a way to read the result.
-3. Real outcomes over inferred ones: L1 evidence (own posts and mails) decides; L3 inference informs.
-4. One economic rule changes at a time, behind a setting, reversible.
-5. Player time counts as much as gold (North Star per active hour, 07).
-6. Reliability before features: no new feature while a P0 defect is open in the same area.
+3. A Challenger must beat the Champion (cheapest − minimum step; 04 §4.6) on real economic value per eligible opportunity, not on sell-through or profit per post.
+4. Real outcomes over inferred ones: L1 evidence (own posts and mails) decides; L3 inference informs.
+5. One economic rule changes at a time, behind a setting, reversible.
+6. Player time counts as much as gold (North Star per active hour, 07).
+7. Reliability before features: no new feature while a P0 defect is open in the same area.
 
 ## 2. Change types
 
@@ -19,7 +20,8 @@ Phase 0 audit, 13-12-2026. A permanent way of working for every future change. T
 | T2 Diagnostics / read-only tools | `/pbf diag`, `dataquality.py` | no |
 | T3 Reliability / data integrity | backups, imports, atomic writes, pairing | no (but may change measured numbers) |
 | T4 Display | shown chance, labels, Checks page | no (but changes what the player believes) |
-| T5 Economic rule | prices, floors, Wait, gear plan, demand factors, buy guards that change quantities | **yes** |
+| T3c Correctness fix of a confirmed defect | a guard that does not guard, a wrong game fact (AH cut), a probability shown for a price it was not computed for, backups that destroy good copies | no: regression + integration tests, **no A/B**; closed only after the in-game case passes when game mechanics are uncertain |
+| T5 Economic rule | prices, floors, Wait, gear strategy, wall rule, demand factors, label rules, predictive models | **yes**: behind a flag defaulting to today, offline replay first, one at a time, user approval |
 | T6 Experiment | A/B, shadow mode | yes (assignment) |
 | T7 Schema / contract | migrations, Data.lua / SavedVariables fields | no, but high risk |
 
@@ -27,7 +29,7 @@ Phase 0 audit, 13-12-2026. A permanent way of working for every future change. T
 
 | Gate | Name | Required for | Pass criteria |
 |---|---|---|---|
-| **0** | Problem and approval | T5, T6, T7 | Written problem statement with evidence (file:line, data query, or in-game test), expected effect and how it will be measured; **explicit user approval** for T5/T6 |
+| **0** | Problem and approval | T5, T6, T7 (T3c: problem statement only, no approval of the strategy needed) | Written problem statement with evidence (file:line, data query, or in-game test), expected effect and how it will be measured; **explicit user approval** for T5/T6 |
 | **1** | Design review | T3–T7 | Specialists per §4 sign off; disagreements recorded in the PR |
 | **2** | Baseline and metric | T5, T6 | Baseline computed on current data; primary metric, guardrails, MDE and analysis date written before coding |
 | **3** | Tests | all code | New unit tests for the change; regression test for every fixed defect; full app + addon suites green; ruff + mypy clean; Lua contract tests updated for T7 |

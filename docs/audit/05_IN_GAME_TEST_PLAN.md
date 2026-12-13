@@ -8,7 +8,60 @@ Phase 0 audit, 13-12-2026. Addons under test: **Price Broker Forever 2.4.0**, **
 * Automated tests executed on 13-12-2026: app **450 passed** (pytest, after installing the missing libEGL for the GUI tests), addons **199 OK** (Lua mock harness), ruff clean, mypy clean (36 files), coverage 85 %. The mocks prove the Lua logic against a simulated `C_AuctionHouse`; they do **not** prove event order, server confirmations, taint, throttling, quote semantics, partial scans or SavedVariables limits (A5-30).
 * Rules for every session: the player does every click; no macro, no automation, no unattended retries (A5-10 is observed, not induced); use cheap items; never test a buy above a few silver.
 
-## 2. Diagnostics needed before the sessions (proposal, read-only, no game actions)
+## 2. P0 go/no-go list (run first)
+
+Eight cases, one short session (≈ 40 minutes), cheap items only. Total gold at risk: a few silver plus deposits of two cheap items. Do **not** run anything else from this plan before these.
+
+| Order | Test | What it decides | Gold at risk | Needs |
+|---|---|---|---|---|
+| 1 | I-03 | Data.lua loads in game (no Data change ships otherwise) | none | today's export |
+| 2 | I-04 | Room left in the SavedVariables constant budget (sets the Decision Journal cap) | none | Claude reads a **copy** of the file (read access to the SavedVariables folder) |
+| 3 | B-01 + B-07 | One purchase is recorded correctly; the unit limit of a buy-list entry goes down after buying | ≈ 2 units of a commodity under 20 copper | the app |
+| 4 | B-03 | Commodity quote above the limit: is Confirm allowed? | none (you **do not** confirm) | a commodity with 2+ price levels |
+| 5 | B-05 | Price change between quote and Confirm | a few copper | a second account or a friend; otherwise "Not executed" |
+| 6 | S-12 | The confirmed post is the item you selected | deposit of a cheap item | two cheap items |
+| 7 | S-14 | A Blizzard-tab confirmation never posts the Price Broker item | deposits of two cheap items | two cheap items |
+
+Go/no-go rule: a **Fail** in B-03, B-05 or B-07 means "do not use Broker Buy for commodities / buy-list entries" until the fix of roadmap PR 2 is installed and the case passes; a Fail in S-12 or S-14 means "post only through one tab at a time" until fixed; a Fail in I-03 blocks any Data.lua format change. On today's version 2.4.0, **B-07 is expected to fail** (the defect A5-01 is confirmed in code); running it once with 2 cheap units shows it safely.
+
+### 2.1 Simple instructions
+
+Before you start: in the app press **Download API** and **Import in-game**; in game type `/reload` at the auction house; write down your gold.
+
+**I-03 — Data loads.** After `/reload`, read the chat line that starts with "Price Broker Forever v2.4.0 loaded". *Pass* if it shows the data age and item counts and there is no red line. Copy the line into the Actual column.
+
+**I-04 — Room in the saved file.** Nothing to do in game. Log out once (so the game writes the file), then tell Claude; Claude counts the constants on a copy of `WTF\Account\<account>\SavedVariables\PriceBrokerForever.lua` (read-only). *Pass* if the count is below 150,000.
+
+**B-01 + B-07 — One purchase, and the limit goes down.**
+1. In the app open the item page of a commodity that costs **under 20 copper** (a common cloth or herb). Add it to the **Buy list** with **units = 2** and a max price a little above today's cheapest. Wait for the export (or press Import in-game).
+2. In game, `/reload`, open the AH, tab **Broker Buy**, select that item. Note "Units still wanted" (should be 2).
+3. Click **Buy** with quantity 2, read the quote, click **Confirm**. Check that your gold went down by the quoted total (B-01).
+4. Select the item again. *Pass B-07* if "Units still wanted" is **0** (or the entry is gone). If it still says 2, that is the known defect: **write "Fail" and do not buy again.**
+
+**B-03 — A quote above the limit (no purchase).**
+1. Pick a cheap commodity whose AH list shows at least two prices, e.g. 5 units at 10c and more at 12c. In the app set it on the Buy list with max price **11c** and units 20.
+2. In Broker Buy select it and type quantity **10** (more than the 5 units under 11c). Click **Buy**.
+3. Read the quote: total and price per unit. Note whether the **Confirm** button is enabled. **Do not click Confirm** — press Cancel / close.
+4. *Pass* if the addon refuses (Confirm disabled or an error) or limits the quantity to 5. *Fail* if Confirm is offered for 10 units.
+
+**B-05 — Price changes after the quote** (only with a second account or a friend).
+1. Get a quote for 2 units of a cheap commodity (as in B-07, units 2).
+2. Before you press Confirm, the friend buys the cheapest units or lists cheaper ones. Then press Confirm.
+3. *Pass* if the addon re-quotes or refuses when the new total exceeds the limit; *Fail* if it pays more than the limit allows. Without a second person write **Not executed**.
+
+**S-12 — The posted item is the selected one.**
+1. Put two different cheap items in your bags (A and B). In the Price Broker tab select A and click **Post**.
+2. If the game asks for confirmation: before accepting, drag item B into the bag slot where A was (swap them). Then accept.
+3. Open the Auctions tab. *Pass* if **A** was posted (or the addon refused). *Fail* if B was posted. If no confirmation dialog appears in Forever, write "no dialog — not applicable" and Pass.
+
+**S-14 — Two tabs, one confirmation.**
+1. In the Price Broker tab select cheap item A and click **Post**; if a confirmation appears, leave it open.
+2. Switch to the Blizzard **Sell** tab, put cheap item B, click Post, and accept Blizzard's confirmation within 2 minutes.
+3. Open the Auctions tab. *Pass* if only **B** was posted by that click. *Fail* if A was posted (or both).
+
+When finished: `/reload`, let the app import, and send the results (Pass / Fail / Not executed + what you saw) in the thread. Nothing is marked Passed until you have run it.
+
+## 3. Diagnostics needed before the sessions (proposal, read-only, no game actions)
 
 | Command | What it records | Findings it settles |
 |---|---|---|
@@ -19,9 +72,9 @@ Phase 0 audit, 13-12-2026. Addons under test: **Price Broker Forever 2.4.0**, **
 | `/pbf diag post` | dry run of exactly what Post would send (bag/slot, link, qty, price, duration index, deposit) **without calling any API** | A5-06, S-08, S-12 |
 | App "Addon diagnostics" view + Data.lua load check (constant count, parse with lupa) | imports the rings next to each Test ID | I-03, I-04 |
 
-These are PR 2 of the roadmap (10). Until they exist, the player notes Actual by hand from the chat and the Blizzard UI, and the app's Log page.
+The minimum needed by the P0 fixes (`/pbf mark` and a buy-event trace) ships in roadmap PR 2; the rest is PR 3 (10). Until they exist, the player notes Actual by hand from the chat and the Blizzard UI, and the app's Log page.
 
-## 3. Sessions (grouped to minimise time and gold at risk)
+## 4. Sessions (grouped to minimise time and gold at risk)
 
 | Session | Cases | Time | Gold at risk | Needs |
 |---|---|---|---|---|
@@ -32,13 +85,13 @@ These are PR 2 of the roadmap (10). Until they exist, the player notes Actual by
 | 5. Scanner and mail | SC-05 … SC-14 | ≈ 40 min | none | mailbox with mixed results |
 | 6. Integration and recovery (mostly app side, on copies) | I-01, I-02, I-05 … I-10, I-12 | ≈ 60 min | none | backup copies only; never the live DB |
 
-Order: 1 → 2 → 4 (B-07, B-03/B-04 first: they test the P0 buy guards) → 3 → 5 → 6. Critical cases (S-12, S-14, B-01, B-03, B-05, B-07, I-03) are the go/no-go list for any economic change.
+These sessions come **after** the P0 go/no-go list of §2. Order: 1 → 2 → 4 → 3 → 5 → 6.
 
-## 4. Shared preconditions
+## 5. Shared preconditions
 
 Test character with gold; PBF 2.4.0, Scanner 1.8.0 and a Data.lua exported the same day; optional `/console taintLog 1`; once available, `/pbf trace on` and `/pbf mark <ID>` at the start of every case. After each session: `/reload`, let the app import, and copy the Log page lines for the session into the Actual column.
 
-## 5. Test cases
+## 6. Test cases
 
 ### Price Broker Sell
 
@@ -124,7 +177,7 @@ Test character with gold; PBF 2.4.0, Scanner 1.8.0 and a Data.lua exported the s
 | I-12 | Shared preconditions | Real Data.lua / SavedVariables copies (backups only) | TSM and Auctionator enabled together | Tabs placed; no taint errors; TSM sees OERealm/OERegion |  | Not executed | Medium | If it fails | UI tabs, Bridge |
 | I-13 | Shared preconditions | Real Data.lua / SavedVariables copies (backups only) | Prices older than 3 days | Warnings in the load line, the sell tab and TSM |  | Not executed | Medium | If it fails | Data |
 
-## 6. After the sessions
+## 7. After the sessions
 
 * Every Fail with severity Critical or High becomes a defect with a regression test in the Lua mock harness (`addon/tests`) reproducing the observed event order, before any fix is merged (08 Gate 3).
 * Potential defects (PD) confirmed in game move to Confirmed defect in 01 §3; those not reproduced stay PD with the evidence attached.
