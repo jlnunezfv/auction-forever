@@ -338,6 +338,19 @@ def import_scans(conn, scans: list[Scan], region: str, source: str) -> list[str]
                              " WHERE scan_id=?", (*header, scan.id))
             if rows is None:
                 continue
+            if not scan.rows_placed:
+                # review P0-14: rows whose place in the scan is not certain are never
+                # stored as its rows (a later complete copy would then clash or
+                # double them): the scan is kept as evidence only ('unplaced', not
+                # used anywhere) and the file itself is kept as the -last.bad copy
+                if have is None or have[1] in ("summary", "unplaced"):
+                    conn.execute("UPDATE addon_scans SET import_state='unplaced',"
+                                 " rows_expected=?, rows_rejected=?, source_file=?,"
+                                 " imported_at=? WHERE scan_id=?",
+                                 (scan.rows_in_file, len(rows) + scan.bad_rows, source, now,
+                                  scan.id))
+                    stored[scan.id] = (have[0] if have else 0, "unplaced", scan.rows_in_file)
+                continue
             nos = scan.row_nos if scan.row_nos is not None else list(range(len(rows)))
             if rows:
                 conn.executemany(
@@ -352,11 +365,11 @@ def import_scans(conn, scans: list[Scan], region: str, source: str) -> list[str]
                                  (scan.id,)).fetchone()[0]
             expected = scan.rows_in_file if scan.rows_in_file is not None else \
                 (have[2] if have is not None else None)
-            state = "complete" if expected is not None and count >= expected else "partial"
+            state = "complete" if expected is not None and count == expected else "partial"
             conn.execute("UPDATE addon_scans SET rows_stored=?, rows_expected=?,"
                          " rows_rejected=?, import_state=?, source_file=?, imported_at=?,"
                          " unmatched=unmatched + ? WHERE scan_id=?",
-                         (count, expected, scan.bad_rows, state, source, now,
+                         (count, expected, scan.bad_rows + scan.rows_lost, state, source, now,
                           count - (have[0] if have is not None else 0), scan.id))
             stored[scan.id] = (count, state, expected)
             if count > (have[0] if have is not None else 0):
@@ -428,10 +441,10 @@ def file_warnings(conn, scans: list[Scan], mails: list[MailResult], region: str,
     if dropped:
         out.append(f"{len(dropped)} scan(s) lost their rows in game before being imported"
                    " (more full scans than the scanner keeps between two /reload)")
-    bad = sum(s.bad_rows for s in scans)
+    bad = sum(s.bad_rows for s in scans if s.auctions is not None)
     if bad:
         out.append(f"{bad} unreadable auction row(s) skipped")
-    partial = [s for s in scans if (s.bad_rows or s.rows_cut) and s.auctions is not None]
+    partial = [s for s in scans if s.damaged and s.auctions is not None]
     if partial:
         out.append(f"{len(partial)} scan(s) imported only in part: not used as a full picture"
                    " of the auction house until a later copy of the file fills them")
@@ -812,7 +825,7 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             # review P0-14: a file that lost anything (cut, unreadable scans,
             # mails or rows) is never written as a good copy, so it cannot push a
             # good one out (_keep_newest); it is kept as the one -last.bad copy
-            damaged = bool(lost) or any(s.bad_rows or s.rows_cut for s in scans)
+            damaged = bool(lost) or any(s.damaged for s in scans)
             if damaged:
                 bad = target_dir / name.replace(".lua", f"-last{BAD_SUFFIX}")
                 try:

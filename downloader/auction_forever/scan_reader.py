@@ -343,8 +343,15 @@ class Scan:
     # leaves a gap, so a later copy can fill it), how many rows the file held,
     # and whether the file was cut inside this scan (then the count is unknown)
     row_nos: Optional[list[int]] = field(default=None, repr=False)
-    rows_in_file: Optional[int] = None
+    rows_in_file: Optional[int] = None      # rows the scan has (auctionCount)
     rows_cut: bool = False
+    rows_placed: bool = True                # every row's place is certain
+    rows_lost: int = 0                      # rows in missing / unreadable chunks
+
+    @property
+    def damaged(self) -> bool:
+        """Something of this scan could not be read from the file."""
+        return bool(self.bad_rows or self.rows_cut or self.rows_lost or not self.rows_placed)
 
     @property
     def is_complete(self) -> bool:
@@ -375,34 +382,103 @@ def parse_row(row: str) -> Auction:
         owner, int(sale_status or 0))
 
 
-def _rows_of(data: dict[str, Any]) -> Optional[list[str]]:
-    """The row strings of a scan table: packed chunks (format 2) or one
-    string per row (format 1). None when the scan has no rows."""
+CHUNK_ROWS = 500   # Scanner Core.lua ns.CHUNK_ROWS: rows per packed string (format 2)
+
+
+@dataclass
+class _Rows:
+    """The rows of a scan table with their place in the scan (review P0-14)."""
+    rows: list            # (row_no, raw row) in order
+    expected: Optional[int]   # rows the scan has (auctionCount), None: unknown
+    placed: bool          # every row_no is certain
+    lost: int             # rows in chunks that are missing or not a string
+
+
+def _slots(table: Any) -> Optional[dict[int, Any]]:
+    """A Lua array as {1-based index: value}: a list, or a dict when it has holes."""
+    if isinstance(table, list):
+        return {i + 1: v for i, v in enumerate(table)}
+    if isinstance(table, dict):
+        return {k: v for k, v in table.items() if isinstance(k, int)}
+    return None
+
+
+def _count(data: dict[str, Any]) -> Optional[int]:
+    n = data.get("auctionCount")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
+
+
+def _rows_of(data: dict[str, Any]) -> Optional[_Rows]:
+    """The rows of a scan table: packed chunks (format 2) or one string per row
+    (format 1). None when the scan has no rows.
+
+    Review P0-14: each row keeps its place in the scan. In format 2 the
+    scanner packs CHUNK_ROWS rows per string, so chunk i (1-based) holds rows
+    (i-1)*CHUNK_ROWS onwards: a missing or unreadable chunk leaves a gap and
+    the rows of the other chunks keep their places. auctionCount (the rows
+    the scanner kept, Scanner.lua Finish) is the number expected. When the
+    places cannot be told for sure (a chunk of the wrong size, a chunk past
+    the count, more rows than the count) placed is False: the rows are then
+    kept only as evidence, never stored as the scan's rows."""
+    count = _count(data)
     chunks = data.get("auctionChunks")
-    if isinstance(chunks, dict):  # a Lua array read back as a dict
-        chunks = [chunks[k] for k in sorted(chunks)]
-    if isinstance(chunks, list):
-        return [row for chunk in chunks if isinstance(chunk, str)
-                for row in chunk.split("\n") if row]
-    rows = data.get("auctions")
-    return rows if isinstance(rows, list) else None
+    if chunks is not None:
+        slots = _slots(chunks)
+        if slots is None:
+            return _Rows([], count, False, 0)
+        n = -(-count // CHUNK_ROWS) if count is not None else max(slots, default=0)
+        rows: list = []
+        placed, lost = True, 0
+        if any(i < 1 or i > n for i in slots) or (isinstance(chunks, dict)
+                                                  and len(slots) != len(chunks)):
+            placed = False
+        for i in range(1, n + 1):
+            size = CHUNK_ROWS if count is None or i < n else count - (n - 1) * CHUNK_ROWS
+            chunk = slots.get(i)
+            if not isinstance(chunk, str):
+                lost += size if count is not None else 0
+                if count is None:
+                    placed = False      # the size of a lost chunk is unknown
+                continue
+            lines = [row for row in chunk.split("\n") if row]
+            if count is not None and len(lines) != size or count is None and i < n \
+                    and len(lines) != CHUNK_ROWS:
+                placed = False
+            base = (i - 1) * CHUNK_ROWS
+            rows += [(base + j, row) for j, row in enumerate(lines)]
+        expected = count if count is not None else (len(rows) if placed and not lost else None)
+        return _Rows(rows, expected, placed, lost)
+    table = data.get("auctions")
+    slots = _slots(table)
+    if slots is None:
+        return None
+    rows = [(i - 1, slots[i]) for i in sorted(slots) if i >= 1]
+    placed = len(rows) == len(slots) and (count is None or len(rows) <= count)
+    expected = max(count, len(rows)) if count is not None else \
+        (max(slots, default=0) if slots else 0)
+    return _Rows(rows, expected, placed, 0)
 
 
 def _scan_from_table(data: dict[str, Any], with_rows: bool = True) -> Scan:
     """with_rows=False leaves the auctions out (None): for a scan that is
     stored already, reading its rows again would be wasted time."""
-    rows = _rows_of(data) if with_rows else None
+    # the rows are always placed and counted (cheap), so a damaged copy is told
+    # even for a scan stored already (review P0-14: it never becomes a good copy);
+    # they are parsed only when wanted
+    found = _rows_of(data)
     auctions = None
     row_nos = None
     bad = 0
-    if isinstance(rows, list):
+    if found is not None and with_rows:
         auctions, row_nos = [], []
-        for no, r in enumerate(rows):
+        for no, r in found.rows:
             try:
                 auctions.append(parse_row(r))
                 row_nos.append(no)
             except (ValueError, TypeError, AttributeError):
                 bad += 1    # one bad row no longer rejects the whole file (A5-16)
+    elif found is not None:
+        bad = sum(1 for _no, r in found.rows if not isinstance(r, str) or r.count(";") != 11)
     cut = is_partial(data) or is_partial(data.get("auctionChunks")) \
         or is_partial(data.get("auctions"))
     return Scan(
@@ -424,8 +500,10 @@ def _scan_from_table(data: dict[str, Any], with_rows: bool = True) -> Scan:
         bad_rows=bad,
         rows_dropped=bool(data.get("rowsDropped")),
         row_nos=row_nos,
-        rows_in_file=None if rows is None or cut else len(rows),
+        rows_in_file=None if found is None else found.expected,
         rows_cut=bool(cut),
+        rows_placed=True if found is None else found.placed,
+        rows_lost=0 if found is None else found.lost,
     )
 
 

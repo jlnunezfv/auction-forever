@@ -366,7 +366,8 @@ CREATE TABLE IF NOT EXISTS addon_scans (
     -- review P0-14: the import, apart from the game's status above.
     -- complete = every row of the file stored (only then a full picture of the
     -- house), partial = rows missing (a bad row, a cut file: a later copy fills
-    -- them), summary = the file held no rows of it
+    -- them), summary = the file held no rows of it, unplaced = rows whose place
+    -- in the scan could not be told for sure (kept as evidence, never used)
     import_state  TEXT,
     rows_expected INTEGER,            -- rows the file held (NULL: cut, unknown)
     rows_rejected INTEGER             -- rows of the last copy read that could not be read

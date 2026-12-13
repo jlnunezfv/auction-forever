@@ -1846,7 +1846,11 @@ being imported, the import says so (log and status line). An unreadable auction 
 mailbox result is skipped and counted instead of rejecting the whole file, and a cut file (the
 game stopped while writing it) gives what it still holds; it is kept only as the one
 bad copy. A scan read only in part is stored as partial (the game's status is kept apart) and
-a later complete copy of the file fills its missing rows; only scans imported in full are used
+a later complete copy of the file fills its missing rows. Each row keeps its place in the scan
+(packed rows: 500 per string, so a lost string leaves a gap and the others keep their places),
+and the scan is complete only when it holds the scanner's auction count. When the places cannot
+be told for sure the scan is kept as evidence only and its rows are not stored until a complete
+copy arrives. Only scans imported in full are used
 as a full picture of the auction house (intra-hour timing, hidden flow, seller shares). A file
 counts as read only once its mails are stored too, so an import stopped half-way reads it
 again.
@@ -1859,7 +1863,10 @@ lowest price, percentiles, floors, demand, grade, gear figures and the A/B arm, 
 computed, the app version and a hash of the settings. Only the markets the run computed are
 kept, and each row names its run, which keeps every setting in use (read when the run
 started) and the time the figures were published: a replay never reads a picture before it
-was available. A day's picture is never changed or filled in later, and a day with no run
+was available in the app (the prices reach Price Broker later, at its next login or /reload).
+The settings kept are the analysis settings the statistics process started with (a change in
+Settings during a run does not reach it); they document the run but do not promise that a rerun
+gives the same figures. A day's picture is never changed or filled in later, and a day with no run
 stays empty, so a replay of a past day only uses what the app knew then. Kept 400 days.
 
 **Backtest order.** The backtest of the settings (section 15) now runs after the

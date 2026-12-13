@@ -70,6 +70,12 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
 
     tuning.apply(analysis if analysis is not None else
                  (getattr(cfg, "analysis", None) if cfg is not None else None))
+    # PR 5 (review P1-16): the settings this run computes with, read right after
+    # they are applied. The run is its own process (background.JobProcess,
+    # spawn): a change made in Settings meanwhile is applied in the window's
+    # process only, so these globals do not change until the run ends.
+    from . import kpisnapshot
+    snapshot_run = kpisnapshot.begin_run()
     db_file = Path(db_path)
     started = time.monotonic()
     result = StatsResult()
@@ -131,8 +137,6 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
         # 3. The statistics, computed aside.
         progress("computing the selling statistics (aside)")
         data_dir = db_file.parent
-        from . import kpisnapshot   # PR 5 (review P1-16): settings read as the run starts
-        snapshot_run = kpisnapshot.begin_run()
         with sandbox.open_sandbox(db_file, data_dir / "work") as box:
             result.rows = kpis.compute_kpis(
                 box, region, prepare=False, cancelled=cancelled,

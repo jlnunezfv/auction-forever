@@ -20,6 +20,20 @@ row before it was available. The rows and the run's row are written in the
 statistics' publish transaction (a savepoint), so a stopped write leaves
 nothing half done.
 
+What the provenance does and does not guarantee:
+- The settings are the tuning parameters (Settings > analysis) as the
+  statistics process applied them when the run started. That process is
+  separate (spawned), and a change made in Settings while it runs reaches
+  only the window's process, so the run computes with what was captured.
+  Other inputs are not in it (your house, the data itself, the code: only
+  the app version), so the captured settings document the run; they are
+  not a promise that a rerun gives the same figures.
+- available_at is when the statistics were published in the app. The
+  prices reach Price Broker later: the app writes its data file after the
+  publish, and the addon reads it at the next login or /reload. What
+  version the addon actually used for a decision is for the Decision
+  Journal to record (not built here).
+
 Kept: SNAPSHOT_DAYS days (older days are dropped). Rows: the items with a
 recommended price whose usual sales reach SNAPSHOT_MIN_DEMAND units a day,
 plus every item you posted, bought, hold or have on your lists. On the
