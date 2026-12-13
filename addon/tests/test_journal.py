@@ -39,10 +39,26 @@ class JournalTest(BrokerTestCase):
         names = self.fields()
         out = []
         for raw in self.ring():
+            if raw.startswith("E"):
+                continue
             parts = raw.split("|")
             self.assertEqual(len(parts), len(names), raw)
             out.append({k: unescape(v) for k, v in zip(names, parts)})
         return out
+
+    def execs(self):
+        f = self.j.EXEC_FIELDS
+        names = [f[i] for i in range(1, len(f) + 1)]
+        out = []
+        for raw in self.ring():
+            if raw.startswith("E"):
+                parts = raw.split("|")
+                self.assertEqual(len(parts), len(names), raw)
+                out.append({k: unescape(v) for k, v in zip(names, parts)})
+        return out
+
+    def later(self, seconds):
+        self.lua.execute(f"Mock.now = Mock.now + {seconds}")
 
     def overflow(self):
         dj = self.lua.globals().PriceBrokerForeverDB.dj
@@ -95,7 +111,7 @@ class JournalTest(BrokerTestCase):
         install, session, seq = r["d"].split(":")
         self.assertEqual((install, session, seq), (db.dj.install, self.j.session, "1"))
         self.assertEqual((r["v"], r["a"], r["rk"], r["rp"], r["ap"], r["aq"], r["ex"]),
-                         ("1", "POST", "POST", "1000", "1000", "5", "posted"))
+                         ("1", "POST", "POST", "1000", "1000", "5", "sent"))
         self.assertEqual(r["c"], "Tester-" + str(self.mock.realm))
         self.assertEqual((r["m"], r["i"], r["s"]), ("pve_horde", "2589", ""))
         self.assertEqual(r["ps"], str(db.postSeq))                 # the post it made
@@ -190,7 +206,7 @@ class JournalTest(BrokerTestCase):
         self.assertEqual((r["ex"], r["a"], r["rk"], r["ps"]), ("cancelled", "OVERRIDE", "NONE", ""))
         self.ui.d.postButton.Click(self.ui.d.postButton)
         self.lua.execute("StaticPopupDialogs.AUCTION_HOUSE_POST_WARNING.OnAccept()")
-        self.assertEqual(self.records()[1]["ex"], "posted")
+        self.assertEqual(self.records()[1]["ex"], "sent")
         self.ui.d.postButton.Click(self.ui.d.postButton)
         self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
         self.assertEqual(self.records()[2]["ex"], "expired")
@@ -270,7 +286,10 @@ class JournalTest(BrokerTestCase):
         self.ack({session: "1,3"}, days_later=8)                   # 2 not stored; past KEEP_ACKED_DAYS
         self.reload()
         self.assertEqual([r["d"] for r in self.records()], [ids[1]])
-        self.assertEqual(self.j.unacked, 1)
+        # the 3 posts had no evidence before the /reload: 3 execution records "unknown"
+        self.assertEqual([(e["d"], e["r"], e["mt"]) for e in self.execs()],
+                         [(i, "unknown", "reload") for i in ids])
+        self.assertEqual(self.j.unacked, 4)
 
     def test_stored_decisions_stay_a_while(self):
         self.select("Linen Cloth")
@@ -278,25 +297,166 @@ class JournalTest(BrokerTestCase):
             self.post("1")
         self.ack({self.j.session: "1-2"})
         self.reload()
-        self.assertEqual(len(self.ring()), 2)                      # kept for a restored database
-        self.assertEqual(self.j.unacked, 0)
+        self.assertEqual(len(self.records()), 2)                   # kept for a restored database
+        self.assertEqual(self.j.unacked, 2)                        # the 2 new "unknown" records
 
     def test_an_ack_of_another_install_or_session_removes_nothing(self):
         self.select("Linen Cloth")
         self.post("1")
         self.ack({self.j.session: "1-99"}, install="otherinstall", days_later=8)
         self.reload()
-        self.assertEqual(len(self.ring()), 1)
+        self.assertEqual(len(self.records()), 1)
         self.ack({"another-session": "1-99"}, days_later=8)
         self.reload()
-        self.assertEqual(len(self.ring()), 1)
+        self.assertEqual(len(self.records()), 1)
 
     def test_diag_shows_the_journal(self):
         self.select("Linen Cloth")
         self.post("1")
         lines = self.ns.Diag.Lines()
         text = "\n".join(lines[i] for i in range(1, len(lines) + 1))
-        self.assertIn("Decision journal: 1 waiting for import of 2000", text)
+        self.assertIn("Decision journal on: 1 waiting for import of 2000", text)
+
+
+    # -- review P0-17: what is known of the execution ----------------------------------
+
+    def created(self, auction_id):
+        self.lua.execute(f'Mock.FireEvent("AUCTION_HOUSE_AUCTION_CREATED", {auction_id})')
+
+    def test_a_sent_post_without_a_creation_event_becomes_unknown(self):
+        self.select("Linen Cloth")
+        self.post("5")
+        (r,) = self.records()
+        self.assertEqual(r["ex"], "sent")                          # never "posted" or confirmed
+        self.assertEqual(self.execs(), [])
+        self.later(61)
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
+        (e,) = self.execs()
+        self.assertEqual((e["d"], e["r"], e["mt"], e["id"]), (r["d"], "unknown", "timeout", ""))
+        self.assertEqual(e["e"].split(":")[2], "2")                # its own number in the session
+
+    def test_a_delayed_creation_event_confirms_the_only_post_waiting(self):
+        self.select("Linen Cloth")
+        self.post("5")
+        self.later(20)
+        self.created(777)
+        (e,) = self.execs()
+        self.assertEqual((e["r"], e["id"], e["mt"]), ("confirmed", "777", "single"))
+        self.later(61)
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
+        self.assertEqual(len(self.execs()), 1)                     # nothing more
+
+    def test_an_auction_house_error_fails_the_only_post_waiting(self):
+        self.select("Linen Cloth")
+        self.post("5")
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_SHOW_ERROR", 3)')
+        (e,) = self.execs()
+        self.assertEqual((e["r"], e["mt"]), ("failed", "error"))
+        self.assertIn("AUCTION_HOUSE_SHOW_ERROR 3", e["dt"])
+
+    def test_events_that_could_be_another_post_never_confirm(self):
+        self.select("Linen Cloth")
+        self.post("5")
+        self.select("Wool Cloth")
+        self.post("2")
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_SHOW_ERROR", 3)')   # which post? none told
+        self.assertEqual(self.execs(), [])
+        self.created(901)                                          # two different posts waiting
+        (e,) = self.execs()
+        self.assertEqual((e["r"], e["mt"]), ("unknown", "fifo"))
+        self.later(61)
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
+        self.assertEqual([x["r"] for x in self.execs()], ["unknown", "unknown"])
+
+    def test_a_foreign_post_in_the_window_makes_the_event_unknown(self):
+        self.select("Linen Cloth")
+        self.lua.execute("C_AuctionHouse.PostItem(nil, 2, 1, nil, 100)")   # Blizzard tab
+        self.post("5")
+        self.created(902)
+        (e,) = self.execs()
+        self.assertEqual((e["r"], e["mt"]), ("unknown", "foreign"))
+
+    def test_an_error_during_a_purchase_is_not_the_posts(self):
+        self.select("Linen Cloth")
+        self.post("5")
+        self.ns.Buy.inflight = self.lua.table(kind="item", quantity=1, entry=self.lua.table())
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_SHOW_ERROR", 3)')
+        self.assertEqual([e["r"] for e in self.execs()], [])
+
+    def test_a_cancelled_dialog_waits_for_no_evidence(self):
+        self.mock.needsConfirmation = True
+        self.select("Old Sword")
+        self.ui.SetPrice(self.ui, 25000, None, True)
+        self.ui.d.postButton.Click(self.ui.d.postButton)
+        self.lua.execute("StaticPopupDialogs.AUCTION_HOUSE_POST_WARNING.OnCancel()")
+        self.later(61)
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
+        self.assertEqual(self.execs(), [])
+        self.assertEqual(self.records()[0]["ex"], "cancelled")
+
+    # -- review P0-18: the decision id is in the post log -------------------------------
+
+    def test_the_post_log_names_its_decision(self):
+        self.select("Linen Cloth")
+        self.post("5")
+        (r,) = self.records()
+        log = self.lua.globals().PriceBrokerForeverDB.postLog
+        self.assertEqual((log[1].decision, log[1].journal), (r["d"], 1))
+
+    def test_journal_off_records_nothing_new_and_keeps_what_waits(self):
+        self.select("Linen Cloth")
+        self.post("1")
+        self.lua.globals().SlashCmdList.PRICEBROKERFOREVER("journal off")
+        self.select("Linen Cloth")
+        self.post("1")
+        self.assertEqual(len(self.mock.posts), 2)
+        self.assertEqual(len(self.records()), 1)                   # the first one stays
+        log = self.lua.globals().PriceBrokerForeverDB.postLog
+        self.assertEqual((log[2].decision, log[2].journal), (None, 0))
+        self.assertIn("off", self.j.LoadPart())
+        self.later(61)
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
+        self.assertEqual(len(self.execs()), 1)                     # evidence of the first still recorded
+        self.ack({self.j.session: "1-2"}, days_later=8)
+        self.reload()                                              # and the import still clears it
+        self.assertEqual(self.ring(), [])
+        self.lua.globals().SlashCmdList.PRICEBROKERFOREVER("journal on")
+        self.select("Linen Cloth")
+        self.post("1")
+        self.assertEqual(len(self.records()), 1)
+
+    # -- review P1-20: the recommendation as one observation -----------------------------
+
+    def test_the_recommendation_is_kept_as_it_was_shown(self):
+        self.select("Linen Cloth")
+        rec = self.ui.journalRec
+        changed = self.lua.eval("function(r) return pcall(function() r.rp = 1 end) end")(rec)
+        self.assertFalse(changed[0] if isinstance(changed, tuple) else changed)   # read-only
+        shown = (rec.rt, rec.rp, rec.rd, rec.rm, rec.rh)
+        self.later(30)
+        self.ns.settings.priceMode = "undercut"                   # settings change before the click
+        self.ns.settings.duration = 1                             # 2 h instead of the advice
+        self.post("5")
+        (r,) = self.records()
+        self.assertEqual((r["rt"], r["rp"], r["rd"], r["rm"], r["rh"]),
+                         tuple(str(v) for v in shown))
+        self.assertEqual((r["am"], r["ad"], r["a"]), ("undercut", "2", "OVERRIDE"))
+        self.assertNotEqual(r["ah"], r["rh"])
+        self.assertEqual(r["rc"].split(",")[:2], ["USER_DURATION", "SETTINGS_CHANGED"])
+        self.assertEqual(int(r["t"]) - int(r["rt"]), 30)
+
+    def test_quantity_overrides_only_when_the_recommendation_had_one(self):
+        self.select("Linen Cloth")
+        self.assertIsNone(self.ui.journalRec.rq)
+        self.post("3")                                             # 3 of 20: still POST
+        self.assertEqual(self.records()[0]["a"], "POST")
+        self.assertEqual(self.records()[0]["rq"], "")
+        item = self.select("Linen Cloth")
+        self.ui.journalRec = self.j.Recommend(item, self.lua.table(kind="POST", price=1000, quantity=10))
+        self.post("4")
+        r = self.records()[1]
+        self.assertEqual((r["rq"], r["aq"], r["a"]), ("10", "4", "OVERRIDE"))
+        self.assertIn("USER_QUANTITY", r["rc"])
 
 
 if __name__ == "__main__":

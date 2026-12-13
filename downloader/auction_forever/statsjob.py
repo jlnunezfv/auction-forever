@@ -23,7 +23,6 @@ and the pending hours are still there for the next run.
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import time
@@ -154,15 +153,14 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
                                                                           str(own)))
                 conn.execute("INSERT OR REPLACE INTO meta VALUES ('kpis_v2_computed_at', ?)",
                              (str(int(datetime.now().timestamp())),))
-                # PR 6: the run behind the published statistics (its settings
-                # hash reaches the decision journal through the price file)
-                conn.execute("INSERT OR REPLACE INTO meta VALUES ('kpis_v2_run', ?)",
-                             (json.dumps({k: snapshot_run[k] for k in (
-                                 "run_id", "started_at", "settings_hash", "app_version")}),))
                 try:   # PR 5: the day's point-in-time picture of this run's markets
                     kpisnapshot.write(conn, run=snapshot_run)
                 except sqlite3.OperationalError as exc:   # never blocks the statistics
                     log.warning("Daily snapshot not taken: %s", exc)
+                try:   # PR 6 review P1-22: the run behind each market's figures
+                    kpisnapshot.record_publication(conn, snapshot_run)
+                except sqlite3.OperationalError as exc:   # never blocks the statistics
+                    log.warning("Statistics run not recorded per market: %s", exc)
 
             sandbox.publish(box, db_file, before_commit=finish)
         result.more_pending = left.get("pending") is not None

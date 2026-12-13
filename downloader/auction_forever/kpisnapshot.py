@@ -161,8 +161,10 @@ def write(conn, now: float | None = None, run: dict | None = None) -> int:
                  json.dumps(run["settings"], sort_keys=True, default=str),
                  json.dumps(pictured)))
         conn.execute(f"DELETE FROM {snaps} WHERE day < ?", (day - SNAPSHOT_DAYS,))
+        market_runs = f"{schema_of(conn, 'kpi_market_runs')}.kpi_market_runs"
         conn.execute(f"DELETE FROM {runs} WHERE published_at < ? AND run_id NOT IN"
-                     f" (SELECT DISTINCT run_id FROM {snaps} WHERE run_id IS NOT NULL)",
+                     f" (SELECT DISTINCT run_id FROM {snaps} WHERE run_id IS NOT NULL)"
+                     f" AND run_id NOT IN (SELECT run_id FROM {market_runs})",
                      ((day - SNAPSHOT_DAYS) * 86400,))
         conn.execute("RELEASE kpi_snapshot")
     except BaseException:
@@ -171,6 +173,53 @@ def write(conn, now: float | None = None, run: dict | None = None) -> int:
         raise
     return added
 
+
+
+# PR 6 review P1-22: every run's publication of each market (not only the
+# day's first, which write() pictures), kept MARKET_RUN_DAYS days. The price
+# file names, per market, the run behind its figures (broker_export ->
+# decisionjournal.market_provenance); the run's row keeps its settings.
+MARKET_RUN_DAYS = 30
+
+
+def record_publication(conn, run: dict, now: float | None = None) -> int:
+    """Records which markets this run published (item_kpis rows computed at
+    or after its start), with their newest computed_at, inside the publish
+    transaction. A market the run did not compute keeps its older run: it is
+    never credited to this one. The run's own row (settings) is added if the
+    day's snapshot did not add it. A failure undoes only this (a savepoint).
+    Returns the markets recorded."""
+    from .dbfiles import schema_of
+
+    now = int(now or time.time())
+    kpis = f"{schema_of(conn, 'item_kpis')}.item_kpis"
+    runs = f"{schema_of(conn, 'kpi_snapshot_runs')}.kpi_snapshot_runs"
+    market_runs = f"{schema_of(conn, 'kpi_market_runs')}.kpi_market_runs"
+    conn.execute("SAVEPOINT kpi_market_runs")
+    try:
+        found = conn.execute(
+            f"SELECT region, scope, MAX(computed_at) FROM {kpis} WHERE computed_at >= ?"
+            " GROUP BY region, scope", (run["started_at"],)).fetchall()
+        if found:
+            conn.execute(
+                f"INSERT OR IGNORE INTO {runs} (run_id, started_at, computed_at, published_at,"
+                " app_version, settings_hash, settings, scopes, status) VALUES"
+                " (?,?,?,?,?,?,?,'[]','published')",
+                (run["run_id"], run["started_at"], max(r[2] for r in found), now,
+                 run["app_version"], run["settings_hash"],
+                 json.dumps(run["settings"], sort_keys=True, default=str)))
+            conn.executemany(
+                f"INSERT OR REPLACE INTO {market_runs} (region, scope, run_id, computed_at,"
+                " published_at) VALUES (?,?,?,?,?)",
+                [(region, scope, run["run_id"], int(at), now) for region, scope, at in found])
+        conn.execute(f"DELETE FROM {market_runs} WHERE published_at < ?",
+                     (now - MARKET_RUN_DAYS * 86400,))
+        conn.execute("RELEASE kpi_market_runs")
+    except BaseException:
+        conn.execute("ROLLBACK TO kpi_market_runs")
+        conn.execute("RELEASE kpi_market_runs")
+        raise
+    return len(found)
 
 SELECT = ("SELECT s.day, s.computed_at, s.version, s.run_id, s.available_at, {cols}"
           " FROM kpi_snapshots s JOIN kpi_snapshot_runs r ON r.run_id = s.run_id"

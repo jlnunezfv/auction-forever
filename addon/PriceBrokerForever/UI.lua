@@ -1440,8 +1440,15 @@ function UI:ApplySuggestion()
             or (reason:find("^Disenchant it") and "DE") or "NONE"
     end
     local appData = ns.Data:App()
-    self.journalRec = { kind = kind, price = price, reason = reason,
-                        stale = appData and time() - (appData.generatedAt or 0) > 86400 or nil }
+    -- review P1-20: one read-only observation, made now (a quantity only
+    -- when the recommendation has one: the units set in the sell queue)
+    self.journalRec = ns.Journal and ns.Journal.Recommend(item, {
+        kind = kind, price = price, reason = reason,
+        quantity = (function()
+            local left = q and ns.Queue.UnitsLeft(q)
+            return left and left > 0 and math.min(left, item.count) or nil
+        end)(),
+        stale = appData and time() - (appData.generatedAt or 0) > 86400 or nil }) or nil
     if ns.Journal then
         ns.Journal.Evaluated(item, price)
     end

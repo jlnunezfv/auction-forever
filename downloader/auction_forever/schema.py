@@ -249,6 +249,17 @@ CREATE TABLE IF NOT EXISTS kpi_snapshot_runs (
     scopes       TEXT NOT NULL,        -- JSON: the markets the run computed and pictured
     status       TEXT NOT NULL         -- published
 ) WITHOUT ROWID;
+-- PR 6 review P1-22: which statistics run published each market's figures
+-- (every run, not only the day's first): the decision journal names the run
+-- behind a recommendation through it (kpisnapshot.record_publication).
+CREATE TABLE IF NOT EXISTS kpi_market_runs (
+    region       TEXT NOT NULL,
+    scope        TEXT NOT NULL,
+    run_id       TEXT NOT NULL,        -- kpi_snapshot_runs.run_id (settings, app version)
+    computed_at  INTEGER NOT NULL,     -- newest item_kpis.computed_at of the market in that run
+    published_at INTEGER NOT NULL,
+    PRIMARY KEY (region, scope, run_id)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS kpi_snapshots (
     region TEXT NOT NULL, scope TEXT NOT NULL, day INTEGER NOT NULL,  -- day = unix time // 86400
     item_id INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT '',
@@ -444,9 +455,10 @@ CREATE TABLE IF NOT EXISTS my_posts (
     -- PR 5 (database version 22): which post of those sharing the first six
     -- key columns: "s<seq>.<k>" (2.6.0+) or "n.<k>" (ownresults._ident)
     ident       TEXT NOT NULL DEFAULT 'n.0',
-    -- PR 6 (database version 23): the decision journal's decision behind
-    -- this post (dj_decision), set only when exactly one decision fits it
+    -- PR 6 (database version 23): the decision behind this post, as the
+    -- addon wrote it into the post log (Price Broker 2.8.0+; never guessed)
     decision_id TEXT,
+    journal     INTEGER,          -- 1: the journal was recording, 0: switched off, NULL: before 2.8.0
     PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price, ident)
 ) WITHOUT ROWID;
 -- PR 4 (review P1-11): posts whose my_posts key (one-second resolution, no
@@ -470,9 +482,18 @@ CREATE TABLE IF NOT EXISTS my_post_collisions (
 );
 -- PR 6 (database version 23): the decision journal (decisionjournal.py,
 -- docs/audit/06 and 15). Price Broker Forever writes one record per post
--- made from its tab; the app stores each one whole (raw) and never changes
--- what the addon recorded. Ids: "<install>:<session>:<seq>" (decisions),
--- "<install>:<session>:o<n>" (opportunities); never the auction id.
+-- made from its tab and, later, execution records; the app stores each one
+-- whole (raw) and never changes what the addon recorded. Ids:
+-- "<install>:<session>:<seq>" (records), "<install>:<session>:o<n>"
+-- (opportunities); never the auction id.
+CREATE TABLE IF NOT EXISTS dj_install (
+    region           TEXT NOT NULL,
+    install          TEXT NOT NULL,     -- random id of one saved file
+    activated_at     INTEGER,           -- first load of an addon with the journal
+    first_imported_at INTEGER NOT NULL,
+    last_imported_at INTEGER NOT NULL,
+    PRIMARY KEY (region, install)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS dj_opportunity (
     region         TEXT NOT NULL,
     opportunity_id TEXT NOT NULL,
@@ -483,8 +504,8 @@ CREATE TABLE IF NOT EXISTS dj_opportunity (
     item_id        INTEGER NOT NULL,
     suffix         TEXT NOT NULL DEFAULT '',
     opened_at      INTEGER NOT NULL,
-    closed_at      INTEGER,          -- time of the decision that posted it
-    close_kind     TEXT,             -- posted (PR 6); wait / vendor / de / none come with PR 8
+    closed_at      INTEGER,          -- time of the decision that sent a post for it
+    close_kind     TEXT,             -- sent (PR 6); wait / vendor / de / none come with PR 8
     revisions      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (region, opportunity_id)
 ) WITHOUT ROWID;
@@ -502,46 +523,86 @@ CREATE TABLE IF NOT EXISTS dj_decision (
     market            TEXT,
     item_id           INTEGER NOT NULL,
     suffix            TEXT NOT NULL DEFAULT '',
-    -- the four things kept apart: baseline, recommendation, action, execution
     baseline_price    INTEGER,           -- cheapest other auction minus the step (search done)
+    -- the recommendation: one observation, captured when it was produced
+    rec_at            INTEGER,
     rec_kind          TEXT,              -- POST / WAIT / VENDOR / DE / NONE
     rec_price         INTEGER,
     rec_duration_h    INTEGER,
+    rec_qty           INTEGER,           -- only when the recommendation had units
+    rec_mode          TEXT,
+    rec_settings_hash TEXT,              -- the addon's pricing settings then
+    reasons           TEXT,              -- comma-separated codes (06 section 5)
+    -- what you did
     action            TEXT NOT NULL,     -- POST (as recommended) / OVERRIDE
     action_price      INTEGER,
     action_qty        INTEGER,
     action_duration_h INTEGER,
-    exec_result       TEXT,              -- posted / error:<text> / cancelled / expired / replaced
+    action_mode       TEXT,
+    settings_hash     TEXT,              -- the addon's pricing settings at the click
+    -- execution: what the addon saw at the call, then the evidence (dj_execution)
+    dispatch          TEXT,              -- sent / error:<text> / cancelled / expired / replaced
+    exec_status       TEXT,              -- not_sent / call_failed / awaiting / confirmed /
+                                         -- failed / unknown (derived, never more than seen)
+    exec_auction_id   INTEGER,           -- only from a confirmation
     post_seq          INTEGER,           -- the post log's number (my_posts.seq)
     shown_chance      REAL,              -- NULL when nothing was estimated for this decision
     shown_chance_h    INTEGER,
-    reasons           TEXT,              -- comma-separated codes (06 section 5)
     units_below       INTEGER,           -- from the search on screen only, else NULL
     units_same        INTEGER,
     units_own_same    INTEGER,
     daily_demand      REAL,
     data_age_s        INTEGER,
     search_age_s      INTEGER,
-    -- which data and policy the recommendation came from
     data_generated_at INTEGER,           -- the price file was written (generatedAt)
     data_snapshot_at  INTEGER,           -- newest statistics of the market in it (dataAt)
-    data_computed_at  INTEGER,           -- statistics computed (app)
-    data_published_at INTEGER,           -- statistics published in the app
+    data_computed_at  INTEGER,           -- the market's statistics computed (its own run)
+    data_published_at INTEGER,           -- the market's statistics published in the app
     data_loaded_at    INTEGER,           -- the addon loaded the file (its session start)
     addon_version     TEXT,
-    settings_hash     TEXT,              -- the addon's pricing settings
-    model_versions    TEXT,              -- format / app version / exported blocks hash / app settings hash
+    model_versions    TEXT,              -- format / app version / exported blocks hash / market run settings hash
     arms              TEXT,              -- experiment arm (rules:old / rules:new)
-    -- the post it became (my_posts, by its persistent identity of version 22)
-    post_link         TEXT,              -- unique / ambiguous / none / not_posted
+    -- the post it became (my_posts, persistent identity of version 22)
+    link_method       TEXT,              -- explicit (the post log names it) / recovered (one
+                                         -- candidate both ways) / ambiguous / none / not_sent
     post_character    TEXT, post_posted_at INTEGER, post_ident TEXT,
-    auction_id        INTEGER,           -- of the linked post, when it has one
-    auction_id_method TEXT,              -- the linked post's id_match
     raw               TEXT NOT NULL,     -- the record exactly as the addon wrote it
     PRIMARY KEY (region, decision_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS dj_decision_item ON dj_decision (region, item_id, suffix, at);
 CREATE INDEX IF NOT EXISTS dj_decision_session ON dj_decision (region, install, session, seq);
+-- Later evidence of a sent decision (review P0-17): confirmed only when the
+-- game's creation event could be attributed to it alone.
+CREATE TABLE IF NOT EXISTS dj_execution (
+    region      TEXT NOT NULL,
+    record_id   TEXT NOT NULL,       -- its own <install>:<session>:<seq>
+    install     TEXT NOT NULL,
+    session     TEXT NOT NULL,
+    seq         INTEGER NOT NULL,
+    decision_id TEXT NOT NULL,
+    at          INTEGER NOT NULL,
+    result      TEXT NOT NULL,       -- confirmed / failed / unknown
+    auction_id  INTEGER,
+    method      TEXT,                -- single / same / fifo / foreign / error / timeout / reload
+    detail      TEXT,
+    imported_at INTEGER NOT NULL,
+    raw         TEXT NOT NULL,
+    PRIMARY KEY (region, record_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS dj_execution_decision ON dj_execution (region, decision_id);
+-- Every other content seen under an id already stored (review P0-19): the
+-- first stored record is never replaced; while a conflict is unresolved the
+-- id is left out of the acknowledgement, so the addon keeps it.
+CREATE TABLE IF NOT EXISTS dj_conflict (
+    region       TEXT NOT NULL,
+    record_id    TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,      -- sha1 of the raw text
+    kind         TEXT NOT NULL,      -- decision / execution
+    raw          TEXT NOT NULL,
+    found_at     INTEGER NOT NULL,
+    resolved_at  INTEGER,
+    PRIMARY KEY (region, record_id, payload_hash)
+) WITHOUT ROWID;
 -- Outcomes (versioned, append-only): created here, filled by PR 9.
 CREATE TABLE IF NOT EXISTS dj_outcome (
     region TEXT NOT NULL, decision_id TEXT NOT NULL, horizon_h INTEGER NOT NULL,
@@ -554,16 +615,15 @@ CREATE TABLE IF NOT EXISTS dj_outcome (
 ) WITHOUT ROWID;
 -- What the journal could not record or the app did not receive: overflow
 -- (journal full, a record that could not be built), records that did not
--- read, conflicting copies of one id, and seq numbers missing with no known
--- cause. Never deleted: a gap later filled gets resolved_at.
+-- read, and seq numbers missing with no known cause. Never deleted: a gap
+-- later filled gets resolved_at.
 CREATE TABLE IF NOT EXISTS dj_gap (
     region      TEXT NOT NULL,
     install     TEXT NOT NULL,
     session     TEXT NOT NULL,       -- '*' = folded overflow lines (session unknown)
     seq_from    INTEGER NOT NULL,
     seq_to      INTEGER NOT NULL,
-    cause       TEXT NOT NULL,       -- full / serialize / capture / folded / malformed /
-                                     -- conflict / unknown
+    cause       TEXT NOT NULL,       -- full / serialize / capture / folded / malformed / unknown
     n           INTEGER,
     character   TEXT,
     detail      TEXT,

@@ -78,6 +78,11 @@ local function Log(p, status)
         commodity = p.isCommodity or nil,
         lowest = m.lowest, ahState = m.ahState, others = m.others,
         appPrice = m.appPrice, sellWithin = m.sellWithin, priceMode = m.priceMode,
+        -- PR 6 (review P0-18): the decision behind this post, by its id (made
+        -- before the post was sent), and whether the journal was recording
+        -- (1) or switched off (0): the app's coverage counts these posts
+        decision = p.journal and p.journal.d or nil,
+        journal = ns.Journal and (ns.Journal.CaptureOn() and 1 or 0) or nil,
     }
     while #log > ns.MAX_LOG do
         table.remove(log, 1)
@@ -86,7 +91,9 @@ local function Log(p, status)
     -- PR 6: the decision behind this post (never stops the post: Journal.Write
     -- catches every error of its own)
     if ns.Journal and p.journal then
-        ns.Journal.Write(p, status)
+        -- "sent": the call returned without error; that the auction exists
+        -- is only known from later evidence (Journal.Created, review P0-17)
+        ns.Journal.Write(p, status == "posted" and "sent" or status)
     end
 end
 
@@ -300,6 +307,9 @@ function Post.NoteAuctionID(auctionID, now)
     end
     e.auctionID = auctionID
     e.idMatch = match
+    if ns.Journal then   -- PR 6: confirms the decision only when "single"
+        ns.Journal.Created(e, auctionID, match, now)
+    end
     return true
 end
 

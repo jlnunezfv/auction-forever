@@ -86,11 +86,12 @@ Phase 0 audit, 13-12-2026; **revised after the user's external review**. **Appro
 * **Acceptance:** ≥ 95 % of posts over 7 days have a decision row; zero uncovered seq gaps; constant count of the SavedVariables file stays under the budget set by I-04.
 * **Tests:** 06 §10.
 * **Rollback:** addon setting `journal off`; tables are additive and ignored by older versions.
-* **Status (2026-12-13):** built on branch `claude/pr6-decision-journal-*`, Price Broker 2.8.0 + app (database version 23), awaiting the user's independent review (not merged). Report: `docs/audit/15_PR6_DECISION_JOURNAL.md`.
+* **Status (2026-12-13):** built on branch `claude/pr6-decision-journal-*`, Price Broker 2.8.0 + app (database version 23), not merged. Report: `docs/audit/15_PR6_DECISION_JOURNAL.md`.
+  * Revised after the user's independent review (P0-17 execution evidence, P0-18 explicit decision id in the post log, P0-19 conflicts kept and left out of the ack, P1-20 frozen recommendation, P1-21 independent coverage denominator and journal import retry, P1-22 per-market statistics run). Answers in 15 §13. Awaiting the user's approval.
   * Migration 23 on a copy of the real data: my_posts 442 → 442 unchanged.
-  * Constant budget: the real file has 11,427 constants; 15,036 with a full journal (2,500 records, 500 overflow lines), limit 262,143.
-  * No `journal off` switch (the review asked to keep the safety mechanism on). Rollback = reinstall Price Broker 2.7.x.
-  * Operational acceptance (≥ 95 % of posts linked over 7 days, zero unexplained gaps) has not started: it needs 2.8.0 in game. In-game cases J-01 to J-10 are pending.
+  * Constant budget: the real file has 11,472 constants; 15,083 with a full journal (2,500 ring strings, 500 overflow lines), limit 262,143.
+  * Rollback: `/pbf journal off` stops new captures only (waiting records kept and still imported); full rollback = reinstall Price Broker 2.7.x.
+  * Operational acceptance (≥ 95 % of eligible posts linked over 7 days, zero unexplained gaps, which is still not proof of no loss) has not started: it needs 2.8.0 in game. In-game cases J-01 to J-11 are pending.
 
 ### PR 7 — Point-in-Time Backtesting and correction replay (04 §6, §8)
 * **Scope:** replay of the deployed Champion and of each Challenger from the daily snapshots and backups, reading only data available at decision time; invariance test (truncating the DB at decision time changes no decision); flags for each data-bias correction of 04 §8.1, default off; the step-by-step replay report scored on L1 truth.

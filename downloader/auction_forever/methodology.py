@@ -1552,49 +1552,57 @@ reserve prices are computed, so "current settings" is the deployed rule.</p>
 """),
         ("journal", "28. Decision journal (Phase 0, PR 6)", """
 <p><b>What is recorded.</b> Price Broker Forever 2.8.0+ writes one record for every post
-made from its tab (decisions POST, at the recommendation, and OVERRIDE: another price, a post
-where the advice was to wait, or another listing time). Four things are kept apart and never
-overwritten by each other: the baseline candidate (cheapest other auction minus the price
-step, only when the search on screen had answered), the recommendation shown (kind, price,
-listing time), what you did (price, units, listing time) and what the game answered (posted,
-an error, the dialog cancelled or expired). The chance shown is recorded only when the app
-estimated it for exactly that decision; units listed below and at the recommended price come
-only from the search already on screen (nothing is searched for the journal). Anything unknown
-is left empty, never 0. Waiting, vendoring, disenchanting and doing nothing are recorded from
-PR 8 on.</p>
-<p><b>Which data and settings.</b> Each record names the price file the addon had actually
-loaded: when the app wrote it (generatedAt), the newest statistics of the market in it, when
-those statistics were computed and published in the app, when the addon loaded the file, the
-app version, a hash of the exported rule settings (wall, gear, cut, objective), the hash of the
-settings of the statistics run that published them (left empty for statistics published before
-PR 6: never today's settings in their place) and a hash of the addon's own pricing settings at
-the moment of the recommendation.</p>
-<p><b>Identity.</b> A decision is &lt;install&gt;:&lt;session&gt;:&lt;seq&gt;. The install is a
-random id kept in the saved file; a new session starts at every login or /reload (its time, a
-load counter and a random part), and seq counts that session's decisions from 1. So two
-characters of one name on two realms, two installations, a counter that starts again, a
-restored saved file and two loads in the same second never share an id. The auction id is not
-part of it. A decision is linked to its post (my_posts) only when exactly one post fits:
-same character and realm, the post's number, item, suffix, units and unit price, posted between
-5 seconds before and 30 minutes after the click. Otherwise it stays unlinked ("ambiguous" or
-"none") and is tried again at the next import.</p>
-<p><b>Import and acknowledgement.</b> Every import of the saved file stores the records it has
-not stored yet (the same record again changes nothing; a different record under an id already
-stored is kept apart as a conflict, never over the first) and commits with full disk
-synchronisation. The next price file lists, per install and session, the exact numbers stored
-(journalAck); the addon removes a record only when its exact id is listed, and keeps the newest
-500 of those for 7 days so that a database restored from a backup reads them again. An old,
-repeated or foreign acknowledgement only lists fewer records: it never removes one the app has
-not stored.</p>
-<p><b>Limits and losses.</b> At most 2,000 records wait for import. At 75 % the load line warns;
-when full, a post is never blocked and no waiting record is removed: the decision is counted as
-overflow (its session, seq range and cause), as is a record that could not be built. Missing
-numbers are stored as gaps: covered by a known cause (overflow, a line that did not read) or
-unknown (possibly a crash before the game saved the file). An unknown gap later filled is marked
-resolved, never deleted. A whole session lost before the game saved it, or numbers after the
-last one seen, cannot be detected from the journal itself; the share of your posts without a
-decision is the indirect measure of such losses. Coverage is reported as linked posts over
-the posts made since the journal began for each character.</p>
+made from its tab (decisions POST, at the recommendation, and OVERRIDE). Kept apart and never
+overwritten by each other: the baseline candidate (cheapest other auction minus the price step,
+only when the search on screen had answered); the recommendation, captured once when it was
+produced and frozen (time, kind, price, listing time, units only when the recommendation really
+has a quantity, price mode, settings hash, reasons); what you did at the click (price, units,
+listing time, price mode, settings hash); and how far the game is known to have carried it out.
+A decision is OVERRIDE when there was no recommended price, or you changed the price, the
+listing time, the units of a recommendation that had a quantity, or the pricing settings or
+mode changed in between. The chance shown is recorded only when the app estimated it for exactly
+that decision; units listed below and at the recommended price come only from the search already
+on screen. Anything unknown is left empty, never 0. Waiting, vendoring, disenchanting and doing
+nothing are recorded from PR 8 on.</p>
+<p><b>Execution evidence.</b> "Sent" means only that the post call returned without error: it is
+never shown as a listing. Later evidence is written as separate execution records: confirmed
+(the game announced a created auction while this was the only post waiting, with its auction
+id), failed (the auction house showed an error while this was the only post waiting, with no
+purchase or foreign post in progress) or unknown (an event that could belong to another post, no
+event within 60 seconds, or a /reload first). Two records that disagree make it unknown.</p>
+<p><b>Which data and settings.</b> Each record names the price file the addon had loaded: when
+the app wrote it, the newest statistics of the market in it, and that market's own statistics
+run (its id, when it computed and published the market, and its settings hash; every publish
+records which markets it computed). A market whose run is not known (published before this
+record existed, or older than 30 days) gets none of these: never the newest run of another
+market or region in its place. It also names the app version, a hash of the exported rule
+settings and a hash of the addon's own pricing settings.</p>
+<p><b>Identity and link to the post.</b> A decision is &lt;install&gt;:&lt;session&gt;:&lt;seq&gt;
+(a random id kept in the saved file; a new session at every login or /reload; seq counts that
+session's records). The id is made before the post is sent and written into the post log entry,
+so the app links each post to the decision it names (explicit). Only for a post log entry
+without it (an older addon), a decision is linked for recovery when exactly one post fits it
+(character and realm, post number, item, suffix, units, unit price, 5 seconds before to 30
+minutes after the click) and no other decision fits that post; several posts or several
+decisions make it ambiguous. Links are worked out again at every import, so a later candidate
+can make a recovered link ambiguous; an explicit link never moves.</p>
+<p><b>Import and acknowledgement.</b> Every import stores the records not stored yet (the same
+record again changes nothing; every other content under a stored id is kept as a conflict,
+never over the first) and commits with full disk synchronisation. If the journal import fails,
+it is tried again at the next check even if the saved file has not changed. The next price
+file lists the exact numbers stored, leaving out ids in an unresolved conflict; the addon
+removes a record only when its exact id is listed, and keeps the newest 500 of those for 7 days
+so that a database restored from a backup reads them again. Records the addon dropped before
+a database was restored to an older backup are lost to that database (shown as unknown gaps
+when later numbers exist).</p>
+<p><b>Limits, coverage and switching it off.</b> At most 2,000 records wait for import (warning
+at 75 %); when full, a post is never blocked and no waiting record is removed: the decision is
+counted as overflow. Missing numbers are stored as gaps, with a known cause or unknown. Coverage
+uses as denominator the posts whose post log entry says the journal was recording, whatever
+happened to their records; it reports linked, unmatched, ambiguous, unknown execution, overflow,
+unreadable and conflicting records and unexplained gaps. Zero unexplained gaps does not prove
+that nothing was lost. /pbf journal off stops recording new posts only: waiting records are kept
+and still imported and acknowledged.</p>
 """),
     ]
 
