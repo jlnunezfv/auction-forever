@@ -137,6 +137,9 @@ class OpportunitiesPage(Page):
             Col("market_name", "Auction house", hidden=True),
             Col("character", "Character", hidden=True),
             Col("buys", "Purchases", "num", "Purchases grouped into this flip", hidden=True),
+            Col("buy_for", "Bought from", tip="The section of the Broker Buy list it was"
+                " bought from (Flips or Buy list; purchases for Crafting are not flips and are"
+                " left out). Not recorded: imported before the app kept it", width=110),
         ], self.prefs, row_menu=lambda _r: [
             ("Open item sheet", lambda r: self.shared.open_item(r["item_id"], r.get("suffix")))])
         self.mine.set_style(self._mine_style)

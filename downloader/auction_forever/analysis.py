@@ -196,7 +196,8 @@ def undercut_minutes(conn, region: str, houses, since: int, keys=None) -> dict:
 def latest_addon_scan(conn, region: str, houses) -> str | None:
     houses = tuple(houses)
     row = conn.execute("SELECT scan_id FROM addon_scans WHERE region=? AND api_house_id"
-                       f" {_in(houses)} AND rows_stored > 0 ORDER BY started_at DESC LIMIT 1",
+                       f" {_in(houses)} AND rows_stored > 0 AND import_state = 'complete'"
+                       " ORDER BY started_at DESC LIMIT 1",
                        (region, *houses)).fetchone()
     return row[0] if row else None
 
@@ -724,11 +725,6 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
     stage("checking past prices against what really sold")
     calibrate(conn, region, scope, houses, models, t_end)
     from . import backtest
-    if backtest.BACKTEST:
-        stage("backtest of the price settings")
-        backtest.run(conn, region, scope, houses, models,
-                     {key: percentiles_of(market.items[key]) for key in active}, house_k,
-                     cut, t_end)
     stage("learning from your own auctions")
     own = ownresults.correct(conn, region, scope, houses, models, t_end)
     recalibrated = USE_ISOTONIC and bool(ownresults.recal_points(conn, region, scope))
@@ -834,6 +830,14 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
     filltable.fields(conn, region, scope, houses, house_k, books, t_end,
                      note=lambda text: note(text) if note else None)
     flipping.apply_fdr(house_k)   # quant review 8: flips that could be chance
+    # PR 5 (A3-14): the backtest runs once every item has its reserve price
+    # (set in the loop above), so "current settings" uses the floor the app
+    # really uses; before, it ran first and no variant had a reserve floor.
+    if backtest.BACKTEST:
+        stage("backtest of the price settings")
+        backtest.run(conn, region, scope, houses, models,
+                     {key: percentiles_of(market.items[key]) for key in active}, house_k,
+                     cut, t_end)
     log.info("Market %s: sell-time model for %d items in %.1f s", scope, len(active),
              time.monotonic() - started)
 

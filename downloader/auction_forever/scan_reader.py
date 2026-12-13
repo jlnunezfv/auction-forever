@@ -148,10 +148,27 @@ def _tokenize(text: str) -> list[tuple[str, Any]]:
     return tokens
 
 
+class PartialDict(dict):
+    """A table the file ends inside of (salvage mode): its content is cut."""
+
+
+class PartialList(list):
+    """A table the file ends inside of (salvage mode): its content is cut."""
+
+
+def is_partial(value: Any) -> bool:
+    return isinstance(value, (PartialDict, PartialList))
+
+
 class _Parser:
-    def __init__(self, tokens: list[tuple[str, str]]):
+    def __init__(self, tokens: list[tuple[str, str]], salvage: bool = False):
         self.tokens = tokens
         self.pos = 0
+        # PR 5 (A5-16): salvage = a cut file (a crash while the game wrote
+        # it) gives the tables it ends inside of as Partial*, with only their
+        # complete entries; cut = whether that happened
+        self.salvage = salvage
+        self.cut = False
 
     def peek(self) -> Optional[tuple[str, str]]:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -169,8 +186,14 @@ class _Parser:
             kind, name = self.take()
             if kind != "name":
                 raise LuaParseError(f"expected a variable name, got {name!r}")
-            self.take("=")
-            result[name] = self.value()
+            try:
+                self.take("=")
+                result[name] = self.value()
+            except LuaParseError:
+                if not (self.salvage and self.peek() is None):
+                    raise
+                self.cut = True
+                break
             if self.peek() and self.peek()[1] == ";":
                 self.take()
         return result
@@ -197,10 +220,14 @@ class _Parser:
     def table(self) -> Any:
         array: list[Any] = []
         mapping: dict[Any, Any] = {}
+        partial = False
         while True:
             token = self.peek()
             if token is None:
-                raise LuaParseError("unterminated table")
+                if not self.salvage:
+                    raise LuaParseError("unterminated table")
+                self.cut = partial = True
+                break
             if token[0] == "strings":   # a run of positional strings (_tokenize)
                 array.extend(token[1])
                 self.pos += 1
@@ -208,33 +235,61 @@ class _Parser:
             if token[1] == "}":
                 self.take()
                 break
-            if token[1] == "[":
-                self.take()
-                key = self.value()
-                self.take("]")
-                self.take("=")
-                mapping[key] = self.value()
-            elif token[0] == "name" and self.pos + 1 < len(self.tokens) and self.tokens[self.pos + 1][1] == "=":
-                self.take()
-                self.take("=")
-                mapping[token[1]] = self.value()
-            else:
-                array.append(self.value())
+            try:
+                if token[1] == "[":
+                    self.take()
+                    key = self.value()
+                    self.take("]")
+                    self.take("=")
+                    value = self.value()
+                    if is_partial(value) and is_partial(key):
+                        raise LuaParseError("cut key")
+                    mapping[key] = value
+                elif token[0] == "name" and self.pos + 1 < len(self.tokens) and self.tokens[self.pos + 1][1] == "=":
+                    self.take()
+                    self.take("=")
+                    mapping[token[1]] = self.value()
+                else:
+                    array.append(self.value())
+            except LuaParseError:
+                if not (self.salvage and self.peek() is None):
+                    raise
+                self.cut = partial = True   # the entry the file ends in is left out
+                break
             if self.peek() and self.peek()[1] in (",", ";"):
                 self.take()
         # Merge explicit integer keys [1], [2], ... with positional values.
         for index, item in enumerate(array, start=1):
             mapping[index] = item
         if mapping and all(isinstance(k, int) for k in mapping) and set(mapping) == set(range(1, len(mapping) + 1)):
-            return [mapping[i] for i in range(1, len(mapping) + 1)]
-        if not mapping:
-            return []
-        return mapping
+            out: Any = [mapping[i] for i in range(1, len(mapping) + 1)]
+        elif not mapping:
+            out = []
+        else:
+            out = mapping
+        if partial:
+            return PartialList(out) if isinstance(out, list) else PartialDict(out)
+        return out
 
 
 def parse_saved_variables(text: str) -> dict[str, Any]:
     """Parses a SavedVariables file into {variable name: value}."""
     return _Parser(_tokenize(text)).assignments()
+
+
+def salvage_saved_variables(text: str) -> tuple[dict[str, Any], bool]:
+    """PR 5 (A5-16): reads what a cut SavedVariables file still holds (the
+    game crashed while writing it). The text is read up to where it stops
+    making sense; every table the file ends inside of comes back as a
+    PartialDict / PartialList with only its complete entries (is_partial).
+    Returns (variables, cut)."""
+    try:
+        tokens = _tokenize(text)
+    except LuaParseError as exc:
+        at = int(str(exc).rsplit(" ", 1)[-1]) if str(exc)[-1:].isdigit() else len(text)
+        tokens = _tokenize(text[:at])
+    parser = _Parser(tokens, salvage=True)
+    return parser.assignments(), parser.cut
 
 
 # --------------------------------------------------------------------------
@@ -280,6 +335,23 @@ class Scan:
     addon_version: str
     reason: Optional[str] = None
     auctions: Optional[list[Auction]] = field(default=None, repr=False)
+    # PR 5 (A5-12, A5-16): rows that could not be read (skipped, not fatal),
+    # and whether the addon dropped the rows to keep its last full scans
+    bad_rows: int = 0
+    rows_dropped: bool = False
+    # review P0-14: the place of each auction in the file's row list (a bad row
+    # leaves a gap, so a later copy can fill it), how many rows the file held,
+    # and whether the file was cut inside this scan (then the count is unknown)
+    row_nos: Optional[list[int]] = field(default=None, repr=False)
+    rows_in_file: Optional[int] = None      # rows the scan has (auctionCount)
+    rows_cut: bool = False
+    rows_placed: bool = True                # every row's place is certain
+    rows_lost: int = 0                      # rows in missing / unreadable chunks
+
+    @property
+    def damaged(self) -> bool:
+        """Something of this scan could not be read from the file."""
+        return bool(self.bad_rows or self.rows_cut or self.rows_lost or not self.rows_placed)
 
     @property
     def is_complete(self) -> bool:
@@ -310,23 +382,105 @@ def parse_row(row: str) -> Auction:
         owner, int(sale_status or 0))
 
 
-def _rows_of(data: dict[str, Any]) -> Optional[list[str]]:
-    """The row strings of a scan table: packed chunks (format 2) or one
-    string per row (format 1). None when the scan has no rows."""
+CHUNK_ROWS = 500   # Scanner Core.lua ns.CHUNK_ROWS: rows per packed string (format 2)
+
+
+@dataclass
+class _Rows:
+    """The rows of a scan table with their place in the scan (review P0-14)."""
+    rows: list            # (row_no, raw row) in order
+    expected: Optional[int]   # rows the scan has (auctionCount), None: unknown
+    placed: bool          # every row_no is certain
+    lost: int             # rows in chunks that are missing or not a string
+
+
+def _slots(table: Any) -> Optional[dict[int, Any]]:
+    """A Lua array as {1-based index: value}: a list, or a dict when it has holes."""
+    if isinstance(table, list):
+        return {i + 1: v for i, v in enumerate(table)}
+    if isinstance(table, dict):
+        return {k: v for k, v in table.items() if isinstance(k, int)}
+    return None
+
+
+def _count(data: dict[str, Any]) -> Optional[int]:
+    n = data.get("auctionCount")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
+
+
+def _rows_of(data: dict[str, Any]) -> Optional[_Rows]:
+    """The rows of a scan table: packed chunks (format 2) or one string per row
+    (format 1). None when the scan has no rows.
+
+    Review P0-14: each row keeps its place in the scan. In format 2 the
+    scanner packs CHUNK_ROWS rows per string, so chunk i (1-based) holds rows
+    (i-1)*CHUNK_ROWS onwards: a missing or unreadable chunk leaves a gap and
+    the rows of the other chunks keep their places. auctionCount (the rows
+    the scanner kept, Scanner.lua Finish) is the number expected. When the
+    places cannot be told for sure (a chunk of the wrong size, a chunk past
+    the count, more rows than the count) placed is False: the rows are then
+    kept only as evidence, never stored as the scan's rows."""
+    count = _count(data)
     chunks = data.get("auctionChunks")
-    if isinstance(chunks, dict):  # a Lua array read back as a dict
-        chunks = [chunks[k] for k in sorted(chunks)]
-    if isinstance(chunks, list):
-        return [row for chunk in chunks if isinstance(chunk, str)
-                for row in chunk.split("\n") if row]
-    rows = data.get("auctions")
-    return rows if isinstance(rows, list) else None
+    if chunks is not None:
+        slots = _slots(chunks)
+        if slots is None:
+            return _Rows([], count, False, 0)
+        n = -(-count // CHUNK_ROWS) if count is not None else max(slots, default=0)
+        rows: list = []
+        placed, lost = True, 0
+        if any(i < 1 or i > n for i in slots) or (isinstance(chunks, dict)
+                                                  and len(slots) != len(chunks)):
+            placed = False
+        for i in range(1, n + 1):
+            size = CHUNK_ROWS if count is None or i < n else count - (n - 1) * CHUNK_ROWS
+            chunk = slots.get(i)
+            if not isinstance(chunk, str):
+                lost += size if count is not None else 0
+                if count is None:
+                    placed = False      # the size of a lost chunk is unknown
+                continue
+            lines = [row for row in chunk.split("\n") if row]
+            if count is not None and len(lines) != size or count is None and i < n \
+                    and len(lines) != CHUNK_ROWS:
+                placed = False
+            base = (i - 1) * CHUNK_ROWS
+            rows += [(base + j, row) for j, row in enumerate(lines)]
+        expected = count if count is not None else (len(rows) if placed and not lost else None)
+        return _Rows(rows, expected, placed, lost)
+    table = data.get("auctions")
+    slots = _slots(table)
+    if slots is None:
+        return None
+    rows = [(i - 1, slots[i]) for i in sorted(slots) if i >= 1]
+    placed = len(rows) == len(slots) and (count is None or len(rows) <= count)
+    expected = max(count, len(rows)) if count is not None else \
+        (max(slots, default=0) if slots else 0)
+    return _Rows(rows, expected, placed, 0)
 
 
 def _scan_from_table(data: dict[str, Any], with_rows: bool = True) -> Scan:
     """with_rows=False leaves the auctions out (None): for a scan that is
     stored already, reading its rows again would be wasted time."""
-    rows = _rows_of(data) if with_rows else None
+    # the rows are always placed and counted (cheap), so a damaged copy is told
+    # even for a scan stored already (review P0-14: it never becomes a good copy);
+    # they are parsed only when wanted
+    found = _rows_of(data)
+    auctions = None
+    row_nos = None
+    bad = 0
+    if found is not None and with_rows:
+        auctions, row_nos = [], []
+        for no, r in found.rows:
+            try:
+                auctions.append(parse_row(r))
+                row_nos.append(no)
+            except (ValueError, TypeError, AttributeError):
+                bad += 1    # one bad row no longer rejects the whole file (A5-16)
+    elif found is not None:
+        bad = sum(1 for _no, r in found.rows if not isinstance(r, str) or r.count(";") != 11)
+    cut = is_partial(data) or is_partial(data.get("auctionChunks")) \
+        or is_partial(data.get("auctions"))
     return Scan(
         id=str(data.get("id", "")),
         status=data.get("status", ""),
@@ -342,7 +496,14 @@ def _scan_from_table(data: dict[str, Any], with_rows: bool = True) -> Scan:
         missing_info_count=int(data.get("missingInfoCount", 0)),
         addon_version=data.get("addonVersion", ""),
         reason=data.get("reason"),
-        auctions=[parse_row(r) for r in rows] if isinstance(rows, list) else None,
+        auctions=auctions,
+        bad_rows=bad,
+        rows_dropped=bool(data.get("rowsDropped")),
+        row_nos=row_nos,
+        rows_in_file=None if found is None else found.expected,
+        rows_cut=bool(cut),
+        rows_placed=True if found is None else found.placed,
+        rows_lost=0 if found is None else found.lost,
     )
 
 

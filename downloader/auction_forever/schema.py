@@ -234,6 +234,34 @@ CREATE TABLE IF NOT EXISTS faction_hourly (
 -- (region, scope, item_id, suffix): scope = a faction ('alliance', 'horde',
 -- 'neutral': all its houses together), 'house:<id>' or 'all' (the region).
 -- Prices in copper, chances 0..1, velocity in units per hour.
+-- PR 5: what the app said about each traded item, one picture a day taken
+-- when the day's first statistics run is published and never changed
+-- (kpisnapshot.py). Kept kpisnapshot.SNAPSHOT_DAYS days. Review P1-16: every
+-- row names the statistics run that computed it (kpi_snapshot_runs) and when
+-- it became available (published): a replay never sees it before.
+CREATE TABLE IF NOT EXISTS kpi_snapshot_runs (
+    run_id       TEXT PRIMARY KEY,     -- "<started_at>-<settings hash>"
+    started_at   INTEGER NOT NULL,     -- the run began computing (settings read then)
+    computed_at  INTEGER,              -- item_kpis.computed_at of the run's markets
+    published_at INTEGER NOT NULL,     -- the statistics were published (available)
+    app_version  TEXT, settings_hash TEXT,
+    settings     TEXT NOT NULL,        -- every setting in use, JSON (recoverable)
+    scopes       TEXT NOT NULL,        -- JSON: the markets the run computed and pictured
+    status       TEXT NOT NULL         -- published
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS kpi_snapshots (
+    region TEXT NOT NULL, scope TEXT NOT NULL, day INTEGER NOT NULL,  -- day = unix time // 86400
+    item_id INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT '',
+    computed_at INTEGER NOT NULL, version TEXT,  -- app version + settings hash
+    run_id TEXT, available_at INTEGER,           -- review P1-16: the run, when published
+    rec_price INTEGER, rec_listing INTEGER, rec_prob_2h REAL, rec_prob_8h REAL,
+    rec_prob_24h REAL, rec_prob_src TEXT, min_price_now INTEGER, p25 INTEGER, p50 INTEGER,
+    p75 INTEGER, p90 INTEGER, price_8h_80 INTEGER, floor_price INTEGER, reserve_price INTEGER,
+    sell_floor INTEGER, demand_24h_p50 REAL, velocity_per_hour REAL, stack_size INTEGER,
+    grade TEXT, engine TEXT, gear_price INTEGER, gear_rate REAL, rules_arm TEXT,
+    PRIMARY KEY (region, scope, day, item_id, suffix)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS item_kpis (
     region TEXT NOT NULL, scope TEXT NOT NULL,
     item_id INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT '',
@@ -334,7 +362,15 @@ CREATE TABLE IF NOT EXISTS addon_scans (
     unmatched     INTEGER NOT NULL DEFAULT 0,
     note          TEXT,               -- why nothing was matched, if so
     api_final     INTEGER NOT NULL DEFAULT 0,  -- 1 = API downloads before and after it used
-    api_checked_at INTEGER            -- newest API download when it was last matched
+    api_checked_at INTEGER,           -- newest API download when it was last matched
+    -- review P0-14: the import, apart from the game's status above.
+    -- complete = every row of the file stored (only then a full picture of the
+    -- house), partial = rows missing (a bad row, a cut file: a later copy fills
+    -- them), summary = the file held no rows of it, unplaced = rows whose place
+    -- in the scan could not be told for sure (kept as evidence, never used)
+    import_state  TEXT,
+    rows_expected INTEGER,            -- rows the file held (NULL: cut, unknown)
+    rows_rejected INTEGER             -- rows of the last copy read that could not be read
 );
 
 -- Every auction of an in-game scan and how it matched the API.
@@ -403,13 +439,18 @@ CREATE TABLE IF NOT EXISTS my_posts (
     id_match    TEXT,             -- PR 4: how sure the id is (ownresults.SURE_ID): single /
                                   -- same / fifo / foreign (2.6.0+), legacy / lifo (older)
     seq         INTEGER,          -- PR 4: the addon's number of the post (2.6.0+)
-    collided    INTEGER,          -- PR 4: other posts sharing this key (my_post_collisions)
-    PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price)
+    collided    INTEGER,          -- other posts (and unresolved evidence) sharing the first
+                                  -- six key columns: then an id without seq is not trusted
+    -- PR 5 (database version 22): which post of those sharing the first six
+    -- key columns: "s<seq>.<k>" (2.6.0+) or "n.<k>" (ownresults._ident)
+    ident       TEXT NOT NULL DEFAULT 'n.0',
+    PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price, ident)
 ) WITHOUT ROWID;
 -- PR 4 (review P1-11): posts whose my_posts key (one-second resolution, no
--- suffix, duration or deposit) another post already holds. Kept here instead
--- of being dropped; the post with the key gets collided > 0. A full post
--- identity is roadmap PR 5 (Measurement Integrity).
+-- suffix, duration or deposit) another post already held, kept whole instead
+-- of being dropped. PR 5 (version 22) made each a post of its own in my_posts
+-- (reconciled = 1, the row stays); since then only evidence whose identity
+-- cannot be told (it may be any of several stored posts) is added here.
 CREATE TABLE IF NOT EXISTS my_post_collisions (
     region      TEXT NOT NULL,
     character   TEXT NOT NULL,
@@ -421,6 +462,7 @@ CREATE TABLE IF NOT EXISTS my_post_collisions (
     reason      TEXT,
     detail      TEXT,             -- JSON: post = every field of the logged post
     imported_at INTEGER NOT NULL,
+    reconciled  INTEGER,          -- PR 5: 1 = made a post of its own in my_posts
     PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price, fingerprint)
 );
 -- What your characters carry (bags, bank, mail), saved by Price Broker Forever.
@@ -532,7 +574,9 @@ CREATE TABLE IF NOT EXISTS my_buys (
     target_price INTEGER,         -- resale price planned when bought
     note        TEXT,
     closed_at   INTEGER,          -- paper trades: when the simulation ended
-    paper_result INTEGER          -- paper trades: simulated net copper
+    paper_result INTEGER,         -- paper trades: simulated net copper
+    buy_for     TEXT              -- PR 5: the Broker Buy list section it was bought from:
+                                  -- flip / craft / list; NULL = not known (older imports)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ix_my_buys_key
     ON my_buys (region, character, bought_at, item_id, quantity, unit_price, source);

@@ -83,3 +83,33 @@ def test_load_from_database(tmp_path):
 
 def test_negative_money_text():
     assert format_money(-12345) == "-1g 23s 45c"
+
+
+def test_purchases_for_crafting_are_not_flips(tmp_path):
+    """PR 5 (A4-17): the buyLog's section (flip / craft / list) is kept on
+    import; reagents bought for crafting are left out of My flips, and a
+    purchase imported before PR 5 gets it when the file is read again."""
+    from auction_forever import ownresults
+
+    def entry(at, item, source):
+        extra = f', ["source"] = "{source}"' if source else ""
+        return (f'{{ ["at"] = {at}, ["itemID"] = {item}, ["quantity"] = 2, ["unitPrice"] = 500,'
+                f' ["market"] = "pve_horde", ["character"] = "Me"{extra} }},')
+    saved = ('PriceBrokerForeverDB = { ["buyLog"] = { ' + entry(NOW - 3 * DAY, 10, "flip")
+             + entry(NOW - 2 * DAY, 11, "craft") + entry(NOW - DAY, 12, "list")
+             + entry(NOW - DAY + 60, 13, None) + ' } }').encode()
+    db = HistoryDB(tmp_path / "history.db")
+    c = db.conn
+    ownresults.import_broker(c, ownresults.read_broker(saved), "eu", now=NOW)
+    # as an older app stored it: no section
+    c.execute("UPDATE my_buys SET buy_for = NULL WHERE item_id = 10")
+    c.commit()
+    ownresults.import_broker(c, ownresults.read_broker(saved), "eu", now=NOW)
+    rows = c.execute("SELECT item_id, source, buy_for FROM my_buys ORDER BY item_id").fetchall()
+    assert rows == [(10, "buy tab", "flip"), (11, "buy tab", "craft"), (12, "buy tab", "list"),
+                    (13, "buy tab", None)]
+    res = fr.load(c, "eu", "pve_horde", now=NOW)
+    assert sorted((f["item_id"], f["buy_for"]) for f in res.flips) == [
+        (10, "Flips"), (12, "Buy list"), (13, "Not recorded")]
+    assert res.summary["craft_buys_left_out"] == 1
+    db.close()

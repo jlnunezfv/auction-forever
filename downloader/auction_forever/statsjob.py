@@ -70,6 +70,12 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
 
     tuning.apply(analysis if analysis is not None else
                  (getattr(cfg, "analysis", None) if cfg is not None else None))
+    # PR 5 (review P1-16): the settings this run computes with, read right after
+    # they are applied. The run is its own process (background.JobProcess,
+    # spawn): a change made in Settings meanwhile is applied in the window's
+    # process only, so these globals do not change until the run ends.
+    from . import kpisnapshot
+    snapshot_run = kpisnapshot.begin_run()
     db_file = Path(db_path)
     started = time.monotonic()
     result = StatsResult()
@@ -147,6 +153,10 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
                                                                           str(own)))
                 conn.execute("INSERT OR REPLACE INTO meta VALUES ('kpis_v2_computed_at', ?)",
                              (str(int(datetime.now().timestamp())),))
+                try:   # PR 5: the day's point-in-time picture of this run's markets
+                    kpisnapshot.write(conn, run=snapshot_run)
+                except sqlite3.OperationalError as exc:   # never blocks the statistics
+                    log.warning("Daily snapshot not taken: %s", exc)
 
             sandbox.publish(box, db_file, before_commit=finish)
         result.more_pending = left.get("pending") is not None

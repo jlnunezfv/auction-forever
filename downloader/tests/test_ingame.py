@@ -1,5 +1,7 @@
 from datetime import timedelta
 
+import pytest
+
 from auction_forever import ingame
 from auction_forever.history import HistoryDB
 from auction_forever.market import Context, MarketData
@@ -372,3 +374,358 @@ def test_unreadable_file_never_pushes_good_copies_out(tmp_path):
     assert len(list(folder.glob("ACC1-AuctionForeverScanner-*.lua"))) == 1
     bads = list(folder.glob("*" + ingame.BAD_SUFFIX))
     assert len(bads) == 1 and bads[0].read_bytes().endswith(str(ingame.KEEP_COPIES + 2).encode())
+
+
+# -- PR 5 (A2-27, A5-12, A5-16): data lost before import is told, and kept ------------------
+def test_a_cut_file_still_gives_its_complete_scans(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    cut = LUA[:LUA.index('["house"] = "Horde"') + 5]      # the game stopped while writing
+    source.write_bytes(cut.encode("utf-8"))
+    data_dir = tmp_path / "data"
+    res = ingame.check(str(addons), data_dir, db_path, "eu", now=SCAN_AT + 600)
+    assert res.new_scans == 1 and not res.problem
+    assert any("the file was cut" in w for w in res.warnings)
+    assert any("1 scan(s) and 0 mailbox result(s) could not be read" in w for w in res.warnings)
+    assert "Warning:" in res.text()
+    folder = data_dir / "addon-files"
+    # kept only as the one bad copy: never as a good copy
+    assert not list(folder.glob("ACC1-AuctionForeverScanner-2*.lua"))
+    assert len(list(folder.glob("*" + ingame.BAD_SUFFIX))) == 1
+    data = MarketData(db_path, "eu")
+    assert [s["status"] for s in data.ingame_scans()] == ["complete"]
+
+
+def test_one_bad_row_no_longer_rejects_the_file(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    source.write_bytes(LUA.replace('"4306;item:4306::::::;20;300;20;400;0;3;1;5;Bob;0"',
+                                   '"4306;item:4306;broken"').encode("utf-8"))
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 600)
+    assert res.new_scans == 1 and "1 unreadable auction row(s) skipped" in res.warnings
+    rows = MarketData(db_path, "eu").ingame_auctions(f"{SCAN_AT}-Alliance")
+    assert len(rows) == 4
+
+
+def test_a_scan_whose_rows_the_addon_dropped_is_told(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    text = LUA.replace('["auctions"] = {', '["rowsDropped"] = true, ["auctionsX"] = {', 1)
+    source.write_bytes(text.encode("utf-8"))
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 600)
+    assert any("lost their rows in game before being imported" in w for w in res.warnings)
+
+
+def test_a_full_post_log_that_starts_after_the_last_import_is_told(tmp_path):
+    from auction_forever import ownresults
+
+    db = HistoryDB(tmp_path / "history.db")
+
+    def log(start, n):
+        rows = "".join(f'{{ ["at"] = {start + i}, ["itemID"] = 2589, ["quantity"] = 1,'
+                       f' ["unitPrice"] = {100 + i}, ["character"] = "Me" }},' for i in range(n))
+        return ownresults.read_broker(f'PriceBrokerForeverDB = {{ ["postLog"] = {{ {rows} }} }}'
+                                      .encode())
+    first = log(1000, 10)
+    assert ownresults.log_gaps(db.conn, first, "eu") == []
+    ownresults.import_broker(db.conn, first, "eu", now=2000)
+    # not full: a later start is just no posts in between
+    assert ownresults.log_gaps(db.conn, log(9000, 20), "eu") == []
+    full = log(90000, ownresults.LOG_CAP)
+    lines = ownresults.log_gaps(db.conn, full, "eu")
+    assert len(lines) == 1 and "post log is full (500)" in lines[0]
+    # full but overlapping what is stored: nothing lost
+    assert ownresults.log_gaps(db.conn, log(1005, ownresults.LOG_CAP), "eu") == []
+    db.close()
+
+
+# -- review P0-14: a partly imported scan stays repairable ---------------------------------
+SCAN_ID = f"{SCAN_AT}-Alliance"
+BAD_ROW = LUA.replace('"4306;item:4306::::::;20;300;20;400;0;3;1;5;Bob;0"', '"4306;item:4306;broken"')
+
+
+def _scan_state(db_path):
+    from auction_forever import dbfiles
+    conn = dbfiles.connect(db_path)
+    try:
+        head = conn.execute("SELECT import_state, rows_stored, rows_expected, rows_rejected,"
+                            " status, matched + ambiguous + unmatched FROM addon_scans"
+                            " WHERE scan_id = ?", (SCAN_ID,)).fetchone()
+        rows = conn.execute("SELECT row_no, item_id, quantity, seller, match FROM"
+                            " addon_auctions WHERE scan_id = ? ORDER BY row_no",
+                            (SCAN_ID,)).fetchall()
+        n_scans = conn.execute("SELECT COUNT(*) FROM addon_scans").fetchone()[0]
+    finally:
+        conn.close()
+    return head, rows, n_scans
+
+
+def _check(addons, tmp_path, db_path, source, text, at):
+    source.write_bytes(text.encode("utf-8"))
+    return ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=at)
+
+
+def test_a_partial_scan_is_repaired_by_a_later_complete_copy(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    # 1. the incomplete copy: one bad row
+    res = _check(addons, tmp_path, db_path, source, BAD_ROW, SCAN_AT + 600)
+    assert res.new_scans == 1
+    assert any("imported only in part" in w for w in res.warnings)
+    head, rows, _ = _scan_state(db_path)
+    assert head[:5] == ("partial", 4, 5, 1, "complete")   # game status apart from import
+    assert [r[0] for r in rows] == [0, 1, 3, 4]               # the bad row leaves its gap
+    assert head[5] == 4                                       # every stored row was matched
+    # a partial scan is no full picture: left out of the whole-scan users
+    from auction_forever import analysis, dbfiles
+    conn = dbfiles.connect(db_path)
+    assert analysis.latest_addon_scan(conn, "eu", [HOUSE.id]) is None
+    conn.close()
+    # 2. the complete copy fills the missing row, nothing stored is replaced
+    res = _check(addons, tmp_path, db_path, source, LUA, SCAN_AT + 900)
+    assert res.new_scans == 1 and not any("in part" in w for w in res.warnings)
+    head2, rows2, n = _scan_state(db_path)
+    assert head2[:4] == ("complete", 5, 5, 0) and n == 2
+    assert [r[0] for r in rows2] == [0, 1, 2, 3, 4]
+    assert [r for r in rows2 if r[0] != 2] == rows            # old rows unchanged
+    assert rows2[2][1:4] == (4306, 20, "Bob")
+    assert head2[5] == 5                                      # matched again, all rows
+    conn = dbfiles.connect(db_path)
+    assert analysis.latest_addon_scan(conn, "eu", [HOUSE.id]) == SCAN_ID
+    conn.close()
+    # 3. both again, in both orders: nothing changes (idempotent), never downgraded
+    for at, text in ((SCAN_AT + 1200, BAD_ROW), (SCAN_AT + 1500, LUA + "\n"),
+                     (SCAN_AT + 1800, BAD_ROW + "\n")):
+        res = _check(addons, tmp_path, db_path, source, text, at)
+        assert res.new_scans == 0
+        assert _scan_state(db_path)[:2] == (head2, rows2)
+
+
+def test_the_same_partial_copy_twice_adds_nothing(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    _check(addons, tmp_path, db_path, source, BAD_ROW, SCAN_AT + 600)
+    first = _scan_state(db_path)
+    res = _check(addons, tmp_path, db_path, source, BAD_ROW + "\n", SCAN_AT + 900)
+    assert res.new_scans == 0 and _scan_state(db_path) == first
+
+
+def test_a_scan_cut_inside_its_rows_is_partial_then_repaired(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    # the game stopped after the third row of the scan (the rows written after the
+    # scan's id: without its id a cut scan cannot be told apart and is lost)
+    start, end = LUA.index('\t\t\t["auctions"] = {'), LUA.index('\t\t\t["character"]')
+    whole = LUA[:start] + LUA[end:LUA.index('\n\t\t},')] + LUA[start:end] + \
+        LUA[LUA.index('\n\t\t},'):]
+    cut = whole[:whole.index('"6268;item:6268')]
+    res = _check(addons, tmp_path, db_path, source, cut, SCAN_AT + 600)
+    assert res.new_scans == 1 and any("the file was cut" in w for w in res.warnings)
+    head, rows, _ = _scan_state(db_path)
+    assert head[0] == "partial" and head[2] == 5 and len(rows) == 3   # count: auctionCount
+    folder = tmp_path / "data" / "addon-files"
+    assert not list(folder.glob("ACC1-AuctionForeverScanner-2*.lua"))
+    res = _check(addons, tmp_path, db_path, source, LUA, SCAN_AT + 900)
+    head, rows, _ = _scan_state(db_path)
+    assert head[:3] == ("complete", 5, 5) and len(rows) == 5
+    assert head[4] == "complete"
+    assert len(list(folder.glob("ACC1-AuctionForeverScanner-2*.lua"))) == 1
+
+
+def test_a_damaged_source_is_never_deleted(tmp_path):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    source.write_bytes(BAD_ROW.encode("utf-8"))
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 600,
+                       delete_source=True)
+    assert res.new_scans == 1 and source.exists() and res.deleted == []
+    source.write_bytes(LUA.encode("utf-8"))
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 900,
+                       delete_source=True)
+    assert res.deleted == [source] and not source.exists()
+
+
+def test_an_import_stopped_before_the_mails_is_read_again(tmp_path, monkeypatch):
+    import pytest
+
+    from auction_forever import dbfiles
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    text = LUA.replace('\t["formatVersion"] = 1,', '\t["formatVersion"] = 1,' + MAILS)
+    source.write_bytes(text.encode("utf-8"))
+    real = ingame.import_mails
+
+    def stop(*_a, **_k):
+        raise KeyboardInterrupt("the app was closed")
+
+    monkeypatch.setattr(ingame, "import_mails", stop)
+    with pytest.raises(KeyboardInterrupt):
+        ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 600)
+    conn = dbfiles.connect(db_path)
+    assert conn.execute("SELECT COUNT(*) FROM addon_scans").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM my_auction_results").fetchone()[0] == 0
+    # the file does not count as read: no hash, no time
+    assert conn.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'addon_file_%'"
+                        ).fetchone()[0] == 0
+    conn.close()
+    monkeypatch.setattr(ingame, "import_mails", real)
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 700)
+    assert res.new_mails == 2 and res.new_scans == 0 and not res.same
+    head, rows, n = _scan_state(db_path)
+    assert head[0] == "complete" and len(rows) == 5 and n == 2
+    # and now it does: the same file is not read again
+    res = ingame.check(str(addons), tmp_path / "data", db_path, "eu", now=SCAN_AT + 800)
+    assert res.same == [source] and res.new_mails == 0
+
+
+def test_a_partial_scan_waits_in_the_intrahour_pass():
+    from auction_forever import intrahour
+    H = 3600
+    now = 100 * H
+    pending = [("a", "eu", 114, now - 3 * H, 0, 1, True),
+               ("p", "eu", 114, now - 2 * H, 0, 1, False),   # partial: waits, holds b
+               ("b", "eu", 114, now - H, 0, 1, True)]
+    ready, waiting = intrahour.ready_scans(pending, now)
+    assert [r[0] for r in ready] == ["a"] and waiting == 2
+    # never filled within WAIT_FINAL_H: left out, the others go on
+    late = now + int(intrahour.WAIT_FINAL_H * H)
+    ready, waiting = intrahour.ready_scans(pending, late)
+    assert [r[0] for r in ready] == ["a", "b"] and waiting == 0
+
+
+# -- review P0-14 (final): the packed format 2 (auctionChunks of 500 rows) ---------------
+PACKED_AT = SCAN_AT + 3600
+PACKED_ID = f"{PACKED_AT}-Alliance"
+
+
+def _packed_row(n):
+    return f"{2589 + n % 3};item:{2589 + n % 3}::::::;{1 + n % 20};100;1;{200 + n};0;2;1;5;S{n};0"
+
+
+def _packed_lua(chunks, count=1500):
+    """A real format 2 file: one scan of `count` rows in chunks of 500. `chunks`
+    gives each chunk's Lua text (None = left out, i.e. written as [i] = ...)."""
+    parts = []
+    for i, chunk in enumerate(chunks, 1):
+        if chunk is not None:
+            parts.append(f"[{i}] = {chunk},")
+    body = "\n\t\t\t\t".join(parts)
+    return (
+        "AuctionForeverScannerDB = {\n\t[\"formatVersion\"] = 2,\n\t[\"scans\"] = {\n\t\t{\n"
+        f"\t\t\t[\"auctionChunks\"] = {{\n\t\t\t\t{body}\n\t\t\t}},\n"
+        f"\t\t\t[\"auctionCount\"] = {count},\n"
+        "\t\t\t[\"character\"] = \"Tester\",\n"
+        f"\t\t\t[\"finishedAt\"] = {PACKED_AT + 60},\n"
+        "\t\t\t[\"house\"] = \"Alliance\",\n"
+        f"\t\t\t[\"id\"] = \"{PACKED_ID}\",\n"
+        "\t\t\t[\"region\"] = \"eu\",\n\t\t\t[\"realm\"] = \"Forever\",\n"
+        f"\t\t\t[\"startedAt\"] = {PACKED_AT},\n"
+        "\t\t\t[\"status\"] = \"complete\",\n\t\t},\n\t},\n}\n")
+
+
+def _chunk(first, n=500):
+    # the game writes the newlines of a packed string as "\n" escapes
+    return '"' + "\\n".join(_packed_row(k) for k in range(first, first + n)) + '"'
+
+
+GOOD = [_chunk(0), _chunk(500), _chunk(1000)]
+
+
+def _packed_state(db_path):
+    from auction_forever import dbfiles
+    conn = dbfiles.connect(db_path)
+    try:
+        head = conn.execute("SELECT import_state, rows_stored, rows_expected, rows_rejected"
+                            " FROM addon_scans WHERE scan_id = ?", (PACKED_ID,)).fetchone()
+        rows = conn.execute("SELECT row_no, item_id, quantity, buyout, seller FROM"
+                            " addon_auctions WHERE scan_id = ? ORDER BY row_no",
+                            (PACKED_ID,)).fetchall()
+    finally:
+        conn.close()
+    return head, rows
+
+
+def _expected_rows():
+    out = []
+    for n in range(1500):
+        item = 2589 + n % 3
+        out.append((n, item, 1 + n % 20, 200 + n, f"S{n}"))
+    return out
+
+
+def _good_copies(tmp_path):
+    return sorted((tmp_path / "data" / "addon-files").glob("ACC1-AuctionForeverScanner-2*.lua"))
+
+
+@pytest.mark.parametrize("broken", ["missing", "not a string"])
+def test_packed_scan_with_its_second_chunk_lost_keeps_places_and_is_repaired(tmp_path, broken):
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    full = _packed_lua(GOOD)
+    second = None if broken == "missing" else "12345"
+    bad = _packed_lua([GOOD[0], second, GOOD[2]])
+    res = _check(addons, tmp_path, db_path, source, bad, PACKED_AT + 600)
+    assert res.new_scans == 1 and any("imported only in part" in w for w in res.warnings)
+    head, rows = _packed_state(db_path)
+    # 1-3: places kept (rows 0-499 and 1000-1499), count from auctionCount, never complete
+    assert head == ("partial", 1000, 1500, 500)
+    want = _expected_rows()
+    assert rows == want[:500] + want[1000:]
+    assert not _good_copies(tmp_path)          # 6: a damaged file is never a good copy
+    # 5: the complete file fills the gap, nothing doubled
+    res = _check(addons, tmp_path, db_path, source, full, PACKED_AT + 900)
+    assert res.new_scans == 1
+    head, rows = _packed_state(db_path)
+    assert head == ("complete", 1500, 1500, 0) and rows == want
+    copies = _good_copies(tmp_path)
+    assert len(copies) == 1
+    # both again, in both orders: nothing changes
+    for at, text in ((PACKED_AT + 1200, bad), (PACKED_AT + 1500, full + "\n"),
+                     (PACKED_AT + 1800, bad + "\n")):
+        res = _check(addons, tmp_path, db_path, source, text, at)
+        assert res.new_scans == 0 and _packed_state(db_path) == (head, want)
+    # 6: the damaged copies never pushed a good one out (only the two good files are)
+    after = _good_copies(tmp_path)
+    assert copies[0] in after and len(after) == 2
+    assert len(list((tmp_path / "data" / "addon-files").glob("*" + ingame.BAD_SUFFIX))) == 1
+
+
+def test_packed_rows_whose_places_are_uncertain_are_only_evidence(tmp_path):
+    """4: a chunk of the wrong size (a row lost inside it): the places of its
+    rows, and of nothing else, could be told; the scan is kept as evidence
+    only, never stored as rows nor used, and the complete copy imports it."""
+    db_path = make_api(tmp_path)
+    addons, source = make_game(tmp_path)
+    short = '"' + "\\n".join(_packed_row(k) for k in range(500, 1000) if k != 700) + '"'
+    res = _check(addons, tmp_path, db_path, source, _packed_lua([GOOD[0], short, GOOD[2]]),
+                 PACKED_AT + 600)
+    assert res.new_scans == 0
+    head, rows = _packed_state(db_path)
+    assert head == ("unplaced", 0, 1500, 1499) and rows == []
+    from auction_forever import analysis, dbfiles
+    conn = dbfiles.connect(db_path)
+    assert analysis.latest_addon_scan(conn, "eu", [HOUSE.id]) is None
+    conn.close()
+    res = _check(addons, tmp_path, db_path, source, _packed_lua(GOOD), PACKED_AT + 900)
+    assert res.new_scans == 1
+    assert _packed_state(db_path) == (("complete", 1500, 1500, 0), _expected_rows())
+
+
+def test_packed_reader_places_and_counts():
+    from auction_forever import scan_reader
+    from auction_forever.scan_reader import parse_saved_variables
+
+    def scan(text):
+        db = parse_saved_variables(text)["AuctionForeverScannerDB"]
+        return scan_reader._scan_from_table(db["scans"][0])
+
+    whole = scan(_packed_lua(GOOD))
+    assert whole.row_nos == list(range(1500)) and whole.rows_in_file == 1500
+    assert whole.rows_placed and not whole.damaged
+    # more rows than auctionCount: places cannot be trusted
+    assert not scan(_packed_lua(GOOD, count=1400)).rows_placed
+    # a chunk past the count
+    assert not scan(_packed_lua(GOOD + [_chunk(1500)])).rows_placed
+    # the last chunk lost: rows 1000-1499 missing, the others placed
+    last = scan(_packed_lua(GOOD[:2] + [None]))
+    assert last.rows_placed and last.rows_lost == 500 and last.row_nos == list(range(1000))

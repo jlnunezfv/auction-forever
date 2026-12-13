@@ -228,6 +228,103 @@ def _v21(conn: sqlite3.Connection) -> None:
     classify_ids(conn)
 
 
+MY_POSTS_V22 = """
+CREATE TABLE {schema}.my_posts_v22 (
+    region      TEXT NOT NULL,
+    character   TEXT NOT NULL,
+    posted_at   INTEGER NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    name        TEXT,
+    quantity    INTEGER NOT NULL,
+    unit_price  INTEGER NOT NULL,
+    duration_h  INTEGER,
+    deposit     INTEGER,
+    suggested   INTEGER,
+    market      TEXT,
+    realm       TEXT,
+    imported_at INTEGER NOT NULL,
+    lowest      INTEGER,
+    others      INTEGER,
+    ah_state    TEXT,
+    app_price   INTEGER,
+    sell_within INTEGER,
+    price_mode  TEXT,
+    commodity   INTEGER,
+    auction_id  INTEGER,
+    id_match    TEXT,
+    seq         INTEGER,
+    collided    INTEGER,
+    ident       TEXT NOT NULL DEFAULT 'n.0',
+    PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price, ident)
+) WITHOUT ROWID"""
+
+
+@step(22, "give each of your posts its own identity and keep the posts that shared"
+          " a second with another one")
+def _v22(conn: sqlite3.Connection) -> None:
+    """PR 5 (Measurement Integrity): my_posts was keyed by character, second,
+    item, units and unit price, so two posts sharing those kept one row (PR 4
+    saved the others whole in my_post_collisions). The table is copied into
+    one keyed by those and an ident (ownresults._ident); every row is copied
+    unchanged (the copy is counted before the old table is dropped), then
+    every collision that is a post of its own is added as a post from its
+    saved fields and marked reconciled. A collision that could be any of
+    several posts (identity uncertain) stays evidence only. No row of
+    my_post_collisions is deleted. reconcile_collisions tells what it did."""
+    from .dbfiles import schema_of
+
+    schema = schema_of(conn, "my_posts")
+    columns = _columns(conn, "my_posts")
+    if "ident" not in columns:
+        for name in ("id_match TEXT", "seq INTEGER", "collided INTEGER"):
+            if name.split()[0] not in columns:
+                conn.execute(f"ALTER TABLE {schema}.my_posts ADD COLUMN {name}")
+        names = ", ".join(c for c in V22_COLUMNS)
+        before = conn.execute("SELECT COUNT(*) FROM my_posts").fetchone()[0]
+        conn.execute(f"DROP TABLE IF EXISTS {schema}.my_posts_v22")
+        conn.execute(MY_POSTS_V22.format(schema=schema))
+        conn.execute(f"INSERT INTO {schema}.my_posts_v22 ({names}, ident) SELECT {names},"
+                     " CASE WHEN seq IS NOT NULL THEN 's' || seq || '.0' ELSE 'n.0' END"
+                     f" FROM {schema}.my_posts")
+        after = conn.execute(f"SELECT COUNT(*) FROM {schema}.my_posts_v22").fetchone()[0]
+        if after != before:
+            raise RuntimeError(f"my_posts copy has {after} rows, not {before}: nothing changed")
+        conn.execute(f"DROP TABLE {schema}.my_posts")
+        conn.execute(f"ALTER TABLE {schema}.my_posts_v22 RENAME TO my_posts")
+    if "buy_for" not in _columns(conn, "my_buys"):     # PR 5 (A4-17): what a purchase was for
+        conn.execute(f"ALTER TABLE {schema_of(conn, 'my_buys')}.my_buys ADD COLUMN buy_for TEXT")
+    if "reconciled" not in _columns(conn, "my_post_collisions"):
+        conn.execute(f"ALTER TABLE {schema_of(conn, 'my_post_collisions')}.my_post_collisions"
+                     " ADD COLUMN reconciled INTEGER")
+    # review P0-14: the import of an in-game scan apart from the game's status.
+    # Before PR 5 a scan was imported whole or not at all (any bad row rejected
+    # the file): a scan with rows is complete, one without is summary only.
+    scans = _columns(conn, "addon_scans")
+    if scans:
+        schema = schema_of(conn, "addon_scans")
+        for name in ("import_state TEXT", "rows_expected INTEGER", "rows_rejected INTEGER"):
+            if name.split()[0] not in scans:
+                conn.execute(f"ALTER TABLE {schema}.addon_scans ADD COLUMN {name}")
+        conn.execute(f"UPDATE {schema}.addon_scans SET import_state = CASE WHEN rows_stored > 0"
+                     " THEN 'complete' ELSE 'summary' END, rows_expected = CASE WHEN"
+                     " rows_stored > 0 THEN rows_stored END, rows_rejected = 0"
+                     " WHERE import_state IS NULL")
+    from .ownresults import reconcile_collisions
+    report = reconcile_collisions(conn)
+    # kept for the record (Database management / audit): what the step did
+    import json
+    conn.execute("INSERT OR REPLACE INTO meta VALUES ('posts_v22_report', ?)",
+                 (json.dumps(report),))
+    log.info("Posts: %s", report)
+
+
+V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
+               "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
+               "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",
+               "price_mode", "commodity", "auction_id", "id_match", "seq", "collided")
+
+
 @step(20, "find the item of your sales of items with a random suffix (\"of the Eagle\")"
           " that the game mailed without the item's link")
 def _v20(conn: sqlite3.Connection) -> None:

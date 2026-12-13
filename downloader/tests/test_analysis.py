@@ -166,3 +166,39 @@ def test_pooled_grade():
     assert an.pooled_grade(k, rates, 1, False) == "A"
     k = {"ended_auctions": 3, "auctions_with_sale": 1, "history_hours": 200}
     assert an.pooled_grade(k, rates, 2, False) == "C"     # class unknown: market rate, too few
+
+
+def test_backtest_runs_after_the_reserve_price(tmp_path, monkeypatch):
+    """PR 5 (A3-14): the backtest sees the reserve price the app uses, so
+    "current settings" is the deployed policy, not the same as "no floor"."""
+    from auction_forever import backtest
+
+    seen = {}
+
+    def spy(conn, region, scope, houses, models, pcts, house_k, cut, t_end, **_kw):
+        seen[scope] = [k.get("reserve_price") for k in house_k.values()]
+        return []
+    monkeypatch.setattr(backtest, "BACKTEST", True)
+    monkeypatch.setattr(backtest, "run", spy)
+    make(tmp_path)
+    assert seen and any(v for values in seen.values() for v in values)
+
+
+def test_backtest_variants_differ_when_the_reserve_floor_binds():
+    from auction_forever import backtest
+    from auction_forever import sellmodel as sm
+
+    p50 = 1000
+    hours = range(0, 28 * 24)
+    series = sm.Series(demand={h: 3.0 for h in hours}, posts={},
+                       covered=frozenset(hours), now_hour=28 * 24)
+    cases = []
+    for start in (20 * 24, 21 * 24, 22 * 24):
+        past = sm.Series(series.demand, series.posts, series.covered, start)
+        cases.append({"model": sm.Model(past, sm.Book.of({800: 10, 1100: 10}), p50),
+                      "series": series, "p50": p50, "pct": {"p50": 1000, "p90": 1300},
+                      "floor_k": {"reserve_price": 1200}, "qty": 5, "start": start})
+    rows = {r["part"]: r for r in backtest.evaluate(cases, 0.05, 8)}
+    # the reserve price (1200) is above what sells now: the app waits, "no floor" posts
+    assert rows["current settings"]["detail"]["waited"] == 3
+    assert rows["no floor"]["detail"]["waited"] == 0 and rows["no floor"]["cases"] == 3

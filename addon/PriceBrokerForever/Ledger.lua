@@ -276,7 +276,18 @@ end
 Ledger.open = {}     -- context -> true, or the time it closed
 Ledger.lootSource = "loot"
 
+-- 2.7.0 (PR 5, A4-36): when the auction house and the mailbox open and
+-- close, as rows of no gold (the app counts their minutes).
+Ledger.WINDOW_ROWS = { auction = { "ah_open", "ah_close" }, mail = { "mail_open", "mail_close" } }
+
 function Ledger.SetOpen(context, isOpen)
+    local rows = Ledger.WINDOW_ROWS[context]
+    if rows and Ledger.money ~= nil and Ledger.db then
+        local was = Ledger.open[context] == true
+        if isOpen ~= was then
+            Ledger.Write(rows[isOpen and 1 or 2], 0, Ledger.money)
+        end
+    end
     if isOpen then
         Ledger.open[context] = true
     elseif Ledger.open[context] then
@@ -391,8 +402,10 @@ function Ledger.LastBalance(char)
     return found
 end
 
--- Login: the gold now against the gold at the last logout.
-function Ledger.OnEnterWorld(isLogin)
+-- Login: the gold now against the gold at the last logout. 2.7.0 (PR 5,
+-- A4-35): the game writes a logout at every /reload; a "resume" row after it
+-- tells the app that the session went on.
+function Ledger.OnEnterWorld(isLogin, isReload)
     if not GetMoney then
         return
     end
@@ -418,6 +431,8 @@ function Ledger.OnEnterWorld(isLogin)
     char.money, char.updatedAt = now, time()
     if first and isLogin ~= false then
         Ledger.Write("login", 0, now)
+    elseif first and isReload then
+        Ledger.Write("resume", 0, now)
     end
 end
 
@@ -760,8 +775,8 @@ local function OnEvent(_, event, ...)
             Ledger.commodityTotal.total = total
         end
     elseif event == "PLAYER_ENTERING_WORLD" then
-        local isLogin = ...
-        Ledger.OnEnterWorld(isLogin)
+        local isLogin, isReload = ...
+        Ledger.OnEnterWorld(isLogin, isReload)
     elseif event == "PLAYER_LOGOUT" then
         Ledger.OnLogout()
     end

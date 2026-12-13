@@ -25,9 +25,13 @@ settings and with a few variants, each changing one setting:
    charged UNSOLD_COST x its value at the moment's P50 for the deposit and
    the time lost) and the average price against the current settings.
 
-Rows go to kpi_checks (kind 'backtest', part = variant). Known limits: the
-floor of the moment uses today's reserve / min price, and your own auctions
-of that moment are counted as competition.
+Rows go to kpi_checks (kind 'backtest', part = variant). It runs after the
+item prices (PR 5, A3-14), so every variant has the reserve price the app
+uses now, and the models carry today's calibration and own-results
+corrections, as the deployed prices do. Known limits: the floor of the moment
+uses today's reserve / min price (not the one of that moment: a point-in-time
+floor is roadmap PR 7), and your own auctions of that moment are counted as
+competition.
 """
 
 from __future__ import annotations

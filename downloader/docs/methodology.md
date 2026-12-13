@@ -383,7 +383,9 @@ same item by the same character within 60 of each other are one
 flip. Its units are followed first in, first out with the mailbox results of the item after
 the purchase: a sale takes units of the oldest open flip and brings its money after the cut
 (per unit); an expired or cancelled auction charges its lost deposit to the oldest open
-flip (expired ones are counted).
+flip (expired ones are counted). Purchases from the Crafting section of the Broker Buy list
+are not flips and are left out; the Bought from column says the section (Flips, Buy list,
+or Not recorded for purchases imported before the app kept it, section 27).
 
 ```
 result = sales after the cut + value of the units left - cost - lost deposits
@@ -1109,8 +1111,10 @@ floor, P25 floor, no market floor). Each uses only the history before the moment
 order book of the moment; then the real hours that followed say whether it sold (units
 bought - units posted cheaper >= units ahead + stack). Per variant: share sold, gold per
 moment (sold stacks after the cut; an unsold stack costs 5 % of its
-P50 value) and the average price against the current settings. Limits: the floor uses
-today's reserve price, and your own auctions of that moment count as competition.
+P50 value) and the average price against the current settings. It runs after the item
+prices (section 27), so every variant has the reserve price the app uses and the models carry
+today's calibration, as the deployed prices do. Limits: the floor uses today's reserve price
+(not the one of the moment), and your own auctions of that moment count as competition.
 
 ## 16. Quant review (2026-12): sale timing, out-of-sample checks, plans
 
@@ -1288,7 +1292,14 @@ chosen by hand that would give more than 2000 bars is widened to the next one
 
 **Play time and gold per hour.** A session runs from a login row to the next logout
 row; with no logout (the game closed) it ends 30 minutes after its last
-row. Net per hour played = net / hours played, shown from 0.5 h played.
+row. The game writes a logout at every /reload: a resume row (Price Broker 2.7.0), or any row
+within 5 minutes of a logout, continues the session from that logout; a row later than that
+with no login starts a session at itself. Price Broker 2.7.0 also records when the auction
+house and the mailbox open and close: minutes the window was open, not active trading time.
+Minutes with a known close (its close row, or the logout row of a logout or /reload) are
+observed and counted in full, however long. A window with no known close (the next row is a
+login, a resume or another open, or there is none) is estimated: it ends at that row, at most
+30 minutes after it opened, and is counted apart (unknown closes). Net per hour played = net / hours played, shown from 0.5 h played.
 **Top items** (25): sold = auction sale prices (before the cut) and
 vendor sales by item; bought = auction purchases, vendor purchases and buybacks.
 **Zones**: loot and quest gold by the zone where it came in.
@@ -1802,14 +1813,61 @@ another post are marked lifo, the others legacy (database version 21); ids
 marked lifo, fifo or foreign, and ids with no mark, are not trusted. Nothing is deleted or
 changed.
 
-**Posts in the same second.** A post is stored under character, time (to the second),
-item, units and unit price. Two posts that share all of these but differ in suffix, listing
-time, deposit, auction id or the addon's post number (seq, 2.6.0) are different posts: the
-first is kept, the other is saved with every field of its log in a separate table
-(my_post_collisions, told apart by suffix, listing time, deposit, auction id and post number)
-and the kept post is flagged as collided, so its id is not trusted and nothing is lost or
-merged. A post seen again (the same file imported again, or the id found later) only fills in
-what it lacked, when exactly one stored post can be it; when several can, the new reading is
-kept beside them, marked uncertain.
-A full post identity built on the post number comes with the measurement work of the next
-step (Phase 0, PR 5).
+**Posts in the same second.** Two posts that share character, second, item, units and
+unit price but differ in suffix, listing time, deposit, auction id or the addon's post number
+(seq, 2.6.0) are different posts. Since database version 22 each is a post of its own (section
+27); a post without a post number that shares those five with another is flagged as collided,
+so its id is not trusted (ids of two such posts may be swapped).
+
+## 27. Measurement integrity (Phase 0, PR 5)
+
+**Identity of your posts.** Each post is stored under character, second, item, units,
+unit price and an ident: its post number from Price Broker 2.6.0+ (s<number>.<k>)
+or n.<k> for older posts. The number alone is not unique (each installation or account
+folder counts on its own, and a restored backup counts again), so a post with the same number
+but another listing time, deposit, suffix, auction id or realm is another post. Exact matches
+are made first and a partial match only when it is unique on both sides, so the order of a
+file does not change the result. A post read again changes nothing; one that comes back with
+its auction id fills it in when exactly one stored post can be it; when several can, the
+reading is kept as evidence only (my_post_collisions), never as a post. An auction id is
+trusted only on a post no other post can be confused with (the post number alone is not
+enough), and an id given before 2.6.0 loses its trust when a later import shows another post
+of the character within a minute. Database version 22 copied every stored post unchanged into the new table and
+made each post kept aside by PR 4 a post of its own from all its saved fields; the counts are
+kept in meta (posts_v22_report).
+
+**Purchases** keep the section of the Broker Buy list they were bought from (flip,
+craft, list). Purchases for crafting are not flips (section 11, My flips).
+
+**Data lost before import.** The addons keep at most 500 posts and 500 purchases
+(Price Broker), the last full scans and 5,000 mailbox results (Scanner) between two /reload.
+When a full log starts after the newest entry already imported, or a scan lost its rows before
+being imported, the import says so (log and status line). An unreadable auction row, scan or
+mailbox result is skipped and counted instead of rejecting the whole file, and a cut file (the
+game stopped while writing it) gives what it still holds; it is kept only as the one
+bad copy. A scan read only in part is stored as partial (the game's status is kept apart) and
+a later complete copy of the file fills its missing rows. Each row keeps its place in the scan
+(packed rows: 500 per string, so a lost string leaves a gap and the others keep their places),
+and the scan is complete only when it holds the scanner's auction count. When the places cannot
+be told for sure the scan is kept as evidence only and its rows are not stored until a complete
+copy arrives. Only scans imported in full are used
+as a full picture of the auction house (intra-hour timing, hidden flow, seller shares). A file
+counts as read only once its mails are stored too, so an import stopped half-way reads it
+again.
+
+**Daily snapshot** (on): once a day, when the day's first statistics
+run is published, the main figures of every item with a recommended price that sells at least
+1 units a day (and every item you posted, bought, hold or listed)
+are kept as they were then: recommended price, listing time and chances with their source,
+lowest price, percentiles, floors, demand, grade, gear figures and the A/B arm, with the time
+computed, the app version and a hash of the settings. Only the markets the run computed are
+kept, and each row names its run, which keeps every setting in use (read when the run
+started) and the time the figures were published: a replay never reads a picture before it
+was available in the app (the prices reach Price Broker later, at its next login or /reload).
+The settings kept are the analysis settings the statistics process started with (a change in
+Settings during a run does not reach it); they document the run but do not promise that a rerun
+gives the same figures. A day's picture is never changed or filled in later, and a day with no run
+stays empty, so a replay of a past day only uses what the app knew then. Kept 400 days.
+
+**Backtest order.** The backtest of the settings (section 15) now runs after the
+reserve prices are computed, so "current settings" is the deployed rule.

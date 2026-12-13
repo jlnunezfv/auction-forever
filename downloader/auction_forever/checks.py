@@ -149,7 +149,8 @@ def hidden_flow(conn, region: str, scope: str, houses, now: int,
     try:
         scans = conn.execute(
             "SELECT scan_id, api_house_id, started_at FROM addon_scans WHERE region = ?"
-            f" AND api_house_id {_in(houses)} AND api_final = 1 AND started_at >= ?",
+            f" AND api_house_id {_in(houses)} AND api_final = 1 AND started_at >= ?"
+            " AND import_state = 'complete'",  # review P0-14: whole scans only
             (region, *houses, since)).fetchall()
     except sqlite3.OperationalError:
         return None
