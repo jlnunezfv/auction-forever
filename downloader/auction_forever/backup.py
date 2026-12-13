@@ -7,8 +7,27 @@ blocks them. stats.db (the computed data, dbfiles.py) and addon.db (the
 in-game and your own data) are copied the same way right after, as
 stats-<same time>.db and addon-<same time>.db. Each copy is written under a
 temporary name and renamed when complete; then they are checked (PRAGMA
-quick_check) and the oldest backups beyond BACKUP_KEEP are deleted (every
-file).
+integrity_check) and old backups are rotated out (every file of a backup).
+
+Rotation never trades a verified backup for an unverified one (Phase 0
+audit A2-32, review of PR 2). Every backup is in one of three states:
+VERIFIED (its check found no problem and its record says so), FAILED (its
+check found a problem) or UNKNOWN (no record: the check was off, the backup
+was interrupted before its check, it was made by an older version, or the
+record cannot be read). The record is a small file per backup,
+check-<time>.json, written under a temporary name and renamed (atomic) only
+after the check, and listing the files of the backup; a backup with a file
+missing is not VERIFIED. Rotation (to_delete) keeps the newest BACKUP_KEEP
+VERIFIED backups and deletes a VERIFIED one only when it is older than all
+of those; it also keeps the newest BACKUP_KEEP UNKNOWN ones (so a backup
+made with the check off is kept, but never takes the place of a verified
+one); a FAILED backup is kept only while it is the newest one. Deleting a
+backup removes its record first (it becomes UNKNOWN), then history-<time>.db,
+then its other files only once that worked, so an interruption at any point
+never leaves a verified-looking incomplete backup and never touches the
+newest verified complete one. restore_check() copies one backup to an empty
+scratch folder, requires every file the backup needs, and opens it the way
+the app does: the documented restore test (docs/audit/10, PR 2).
 
 The backup job runs in its own process (background.JobProcess) when the last
 backup is older than BACKUP_EVERY_HOURS, or when asked (Settings > Files >
@@ -42,14 +61,17 @@ log = logging.getLogger(__name__)
 # -- settings (tuning.py, group "work") ----------------------------------------
 BACKUP_EVERY_HOURS = 24     # 0 = no automatic backups
 BACKUP_KEEP = 3             # backups kept (the oldest are deleted)
-BACKUP_CHECK = True         # check every new backup (quick_check)
+BACKUP_CHECK = True         # check every new backup (integrity_check)
 
 PREFIX = "history-"
 STATS_PREFIX = "stats-"
 ADDON_PREFIX = "addon-"
 PART_PREFIX = {"stats": STATS_PREFIX, "addon": ADDON_PREFIX}
 SETTINGS_PREFIX = "settings-"
+CHECK_PREFIX = "check-"
 STATUS_FILE = "status.json"
+
+VERIFIED, FAILED, UNKNOWN = "verified", "failed", "unknown"
 
 
 @dataclass
@@ -92,15 +114,58 @@ def load_status(folder: Path) -> dict:
         return {}
 
 
+def _stamp(path: Path) -> str:
+    return path.name[len(PREFIX):-len(".db")]
+
+
+def _write_json(path: Path, data: dict) -> None:
+    """Write a JSON file under a temporary name, then rename it (atomic)."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _check_path(folder: Path, stamp: str) -> Path:
+    return Path(folder) / f"{CHECK_PREFIX}{stamp}.json"
+
+
+def _files_of(folder: Path, stamp: str) -> dict:
+    """Every file a backup can have, by part ("main", "stats", "addon")."""
+    files = {"main": Path(folder) / f"{PREFIX}{stamp}.db"}
+    files.update({part: Path(folder) / f"{prefix}{stamp}.db" for part, prefix in PART_PREFIX.items()})
+    return files
+
+
+def record_check(folder: Path, stamp: str, result: str, parts) -> None:
+    """The check record of one backup (atomic): its result and its files."""
+    _write_json(_check_path(folder, stamp), {"result": result, "parts": list(parts)})
+
+
+def state(folder: Path, stamp: str) -> str:
+    """VERIFIED, FAILED or UNKNOWN (see the module)."""
+    try:
+        record = json.loads(_check_path(folder, stamp).read_text(encoding="utf-8"))
+        result, parts = record["result"], record["parts"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return UNKNOWN
+    if result != "ok":
+        return FAILED if result else UNKNOWN
+    files = _files_of(folder, stamp)
+    if "main" not in parts or not all(p in files and files[p].exists() for p in parts):
+        return UNKNOWN  # a file of it is missing: not a verified complete backup
+    return VERIFIED
+
+
 def _save_status(folder: Path, result: BackupResult) -> None:
     status = load_status(folder)
+    status.pop("checks", None)  # the check records are files of their own now
     status["last"] = asdict(result)
     if not result.skipped:
         status["last_backup_at"] = result.at
     if result.check:
         status["last_check"] = {"at": result.at, "result": result.check}
     try:
-        (folder / STATUS_FILE).write_text(json.dumps(status, indent=1), encoding="utf-8")
+        _write_json(folder / STATUS_FILE, status)
     except OSError as exc:
         log.warning("Could not save the backup status: %s", exc)
 
@@ -120,8 +185,9 @@ def status_text(folder: Path, now: float | None = None) -> str:
         text = "No backup yet."
     else:
         age = ((now or time.time()) - found[0].stat().st_mtime) / 3600
-        text = (f"{len(found)} backup(s) in {folder}; the newest is {age:,.0f} h old"
-                f" ({found[0].stat().st_size / 1e9:,.2f} GB).")
+        verified = sum(state(folder, _stamp(p)) == VERIFIED for p in found)
+        text = (f"{len(found)} backup(s) in {folder} ({verified} verified); the newest is"
+                f" {age:,.0f} h old ({found[0].stat().st_size / 1e9:,.2f} GB).")
     check = status.get("last_check")
     if check:
         text += (" Last check: " + ("no problem found." if check["result"] == "ok"
@@ -163,6 +229,8 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
     finals = {"main": folder / f"{PREFIX}{stamp}.db"}
     finals.update({part: folder / f"{prefix}{stamp}.db" for part, prefix in PART_PREFIX.items()})
+    # a record left by an earlier try of the same second must not verify this copy
+    _check_path(folder, stamp).unlink(missing_ok=True)
     started = time.monotonic()
     conn = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
     try:
@@ -192,7 +260,7 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
             progress(f"checking the backup ({finals[schema].name})")
             copy_conn = sqlite3.connect(f"file:{finals[schema].as_posix()}?mode=ro", uri=True)
             try:
-                rows = [r[0] for r in copy_conn.execute("PRAGMA quick_check(5)")]
+                rows = [r[0] for r in copy_conn.execute("PRAGMA integrity_check(5)")]
             finally:
                 copy_conn.close()
             if rows != ["ok"]:
@@ -200,23 +268,129 @@ def make_backup(db_path: Path, folder: Path, progress=None, cancelled=None,
         result.check = "; ".join(problems) or "ok"
         if result.check != "ok":
             log.error("The backup check found a problem: %s", result.check)
-    for old in backups(folder)[max(1, keep):]:
         try:
-            old.unlink()
+            record_check(folder, _stamp(final), result.check, sizes)
+        except OSError as exc:  # no record: the backup stays UNKNOWN
+            log.warning("Could not save the check of the backup: %s", exc)
+    states = {_stamp(p): state(folder, _stamp(p)) for p in backups(folder)}
+    for old in to_delete(backups(folder), states, keep):
+        if _remove(folder, _stamp(old)):
             result.deleted += 1
-        except OSError as exc:
-            log.warning("Could not delete the old backup %s: %s", old, exc)
-        stamp_of = old.name[len(PREFIX):-len(".db")]
-        for pair in (*(folder / f"{prefix}{stamp_of}.db" for prefix in PART_PREFIX.values()),
-                     folder / f"{SETTINGS_PREFIX}{stamp_of}.json"):
-            try:
-                pair.unlink(missing_ok=True)
-            except OSError as exc:
-                log.warning("Could not delete the old backup %s: %s", pair, exc)
     result.seconds = time.monotonic() - started
     _save_status(folder, result)
     log.info(result.text())
     return result
+
+
+def to_delete(found: list[Path], states: dict, keep: int) -> list[Path]:
+    """The backups to delete (`found` newest first, `states` by time stamp,
+    a missing one is UNKNOWN): never one of the newest `keep` VERIFIED
+    backups nor a VERIFIED one newer than the oldest of those; UNKNOWN
+    backups beyond the newest `keep` of them; a FAILED backup unless it is
+    the newest. With fewer than `keep` VERIFIED backups no VERIFIED backup
+    is deleted."""
+    keep = max(1, keep)
+
+    def of(p: Path) -> str:
+        return states.get(_stamp(p), UNKNOWN)
+
+    verified = [p for p in found if of(p) == VERIFIED][:keep]
+    oldest_kept = verified[-1].name if len(verified) >= keep else ""
+    unknown = [p for p in found if of(p) == UNKNOWN][:keep]
+    out = []
+    for i, p in enumerate(found):
+        kind = of(p)
+        if kind == FAILED:
+            if i > 0:  # a failed backup is kept only while it is the newest
+                out.append(p)
+        elif kind == UNKNOWN:
+            if p not in unknown:
+                out.append(p)
+        elif p not in verified and oldest_kept and p.name < oldest_kept:
+            out.append(p)
+    return out
+
+
+def _remove(folder: Path, stamp: str) -> bool:
+    """Delete one backup: its check record first (it is UNKNOWN from then
+    on), then history-<stamp>.db, then its other files only when that
+    worked. True when history-<stamp>.db is gone."""
+    files = _files_of(folder, stamp)
+    try:
+        _check_path(folder, stamp).unlink(missing_ok=True)
+        files["main"].unlink()
+    except OSError as exc:
+        log.warning("Could not delete the old backup %s: %s", files["main"], exc)
+        return False
+    for other in (*(f for part, f in files.items() if part != "main"),
+                  Path(folder) / f"{SETTINGS_PREFIX}{stamp}.json"):
+        try:
+            other.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("Could not delete the old backup %s: %s", other, exc)
+    return True
+
+
+def restore_check(folder: Path, stamp: str, work: Path) -> str:
+    """Copies the backup of `stamp` to a new empty folder inside `work` as
+    history.db, stats.db and addon.db, opens it with the app's own HistoryDB
+    (attaching the parts, applying any migration), runs integrity_check on
+    every file and counts a few tables. Every file the backup needs must be
+    there: history-<stamp>.db, and every file its history.db says was split
+    from it (stats-, addon-) or its check record lists; a missing one is a
+    failure, never an empty database made by the app. Returns "ok: ..." or
+    the problem. The backup itself is only read."""
+    import tempfile
+
+    from .history import HistoryDB
+
+    folder, work = Path(folder), Path(work)
+    files = _files_of(folder, stamp)
+    if not files["main"].exists():
+        return f"no backup {files['main'].name} in {folder}"
+    try:
+        conn = sqlite3.connect(dbfiles.uri(files["main"], "ro"), uri=True)
+        try:
+            needed = set(dbfiles.split_parts(conn))
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return f"the backup could not be read: {exc}"
+    try:
+        record = json.loads(_check_path(folder, stamp).read_text(encoding="utf-8"))
+        needed |= {p for p in record.get("parts", []) if p != "main"}
+    except (OSError, ValueError, AttributeError):
+        pass
+    missing = [files[p].name for p in sorted(needed) if p not in files or not files[p].exists()]
+    if missing:
+        return "the backup is incomplete: " + ", ".join(missing) + " missing"
+    work.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix=f"restore-{stamp}-", dir=work))  # always empty
+    target = scratch / "history.db"
+    shutil.copy2(files["main"], target)
+    for part in needed:
+        shutil.copy2(files[part], dbfiles.part_path(target, part))
+    try:
+        db = HistoryDB(target)
+        try:
+            attached = {row[1] for row in db.conn.execute("PRAGMA database_list")}
+            if not needed <= attached:
+                return "the restored copy did not attach " + ", ".join(sorted(needed - attached))
+            counts = {t: db.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                      for t in ("snapshots", "auctions", "my_posts")}
+            problems = []
+            for schema in ("main", *sorted(needed)):
+                rows = [r[0] for r in db.conn.execute(f"PRAGMA {schema}.integrity_check(5)")]
+                if rows != ["ok"]:
+                    problems.append(f"{schema}: " + "; ".join(rows))
+        finally:
+            db.close()
+    except (sqlite3.Error, OSError, RuntimeError) as exc:
+        return f"the restored copy could not be opened: {exc}"
+    if problems:
+        return "the restored copy has a problem: " + "; ".join(problems)
+    return "ok: " + ", ".join(f"{t} {n:,}" for t, n in counts.items()) + \
+        f" (files: history{''.join(', ' + p for p in sorted(needed))})"
 
 
 def _split(db_path: Path) -> tuple:

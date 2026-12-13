@@ -10,7 +10,7 @@ Phase 0 audit, 13-12-2026. Addons under test: **Price Broker Forever 2.4.0**, **
 
 ## 2. P0 go/no-go list (run first)
 
-Eight cases, one short session (≈ 40 minutes), cheap items only. Total gold at risk: a few silver plus deposits of two cheap items. Do **not** run anything else from this plan before these.
+Eight cases plus B-15 (added after the review of PR 2), one short session (≈ 45 minutes), cheap items only. Total gold at risk: a few silver plus deposits of two cheap items. Do **not** run anything else from this plan before these.
 
 | Order | Test | What it decides | Gold at risk | Needs |
 |---|---|---|---|---|
@@ -21,8 +21,11 @@ Eight cases, one short session (≈ 40 minutes), cheap items only. Total gold at
 | 5 | B-05 | Price change between quote and Confirm | a few copper | a second account or a friend; otherwise "Not executed" |
 | 6 | S-12 | The confirmed post is the item you selected | deposit of a cheap item | two cheap items |
 | 7 | S-14 | A Blizzard-tab confirmation never posts the Price Broker item | deposits of two cheap items | two cheap items |
+| 8 | B-15 | A commodity quote older than 30 s is never confirmed (2.4.1) | none (nothing is bought) | a cheap commodity |
 
-Go/no-go rule: a **Fail** in B-03, B-05 or B-07 means "do not use Broker Buy for commodities / buy-list entries" until the fix of roadmap PR 2 is installed and the case passes; a Fail in S-12 or S-14 means "post only through one tab at a time" until fixed; a Fail in I-03 blocks any Data.lua format change. On today's version 2.4.0, **B-07 is expected to fail** (the defect A5-01 is confirmed in code); running it once with 2 cheap units shows it safely.
+**When to run them (update with PR 2, Price Broker 2.4.1):** part A now on 2.4.0 — I-03, I-04, S-12, S-14; part B after PR 2 is reviewed and 2.4.1 installed — B-01, B-07, B-03, B-05, B-15, each preceded by `/pbf mark <test>` and followed by `/pbf trace`. With 2.4.1, B-03 passes when Buy refuses with "Only N listed at or under your limit". A Spanish copy of these instructions is kept with the project files (`phase0/P0_pruebas_en_juego.md`).
+
+Go/no-go rule: a **Fail** in B-03, B-05, B-07 or B-15 means "do not use Broker Buy for commodities / buy-list entries" until the fix of roadmap PR 2 is installed and the case passes; a Fail in S-12 or S-14 means "post only through one tab at a time" until fixed; a Fail in I-03 blocks any Data.lua format change. On today's version 2.4.0, **B-07 is expected to fail** (the defect A5-01 is confirmed in code); running it once with 2 cheap units shows it safely.
 
 ### 2.1 Simple instructions
 
@@ -47,19 +50,24 @@ Before you start: in the app press **Download API** and **Import in-game**; in g
 **B-05 — Price changes after the quote** (only with a second account or a friend).
 1. Get a quote for 2 units of a cheap commodity (as in B-07, units 2).
 2. Before you press Confirm, the friend buys the cheapest units or lists cheaper ones. Then press Confirm.
-3. *Pass* if the addon re-quotes or refuses when the new total exceeds the limit; *Fail* if it pays more than the limit allows. Without a second person write **Not executed**.
+3. *Pass* if the addon re-quotes or refuses when the new total exceeds the limit; *Fail* if it pays more than the limit allows. Without a second person write **Not executed**. Also copy the `quote` lines of `/pbf trace`: check whether unit price x units equals the total (the game's unit price is then an average; review of PR 2, finding 4). The addon guarantees total ≤ limit x units and total ≤ the search's cost, not that every single unit is under the limit.
+
+**B-15 — A stale quote is not confirmed** (2.4.1; review of PR 2).
+1. `/pbf mark B-15`. In Broker Buy select a cheap commodity of the buy list, quantity 1, click **Buy** and read the quote.
+2. Wait more than **30 seconds** (count them), then click **Confirm**.
+3. *Pass* if nothing is bought (gold unchanged, no "Bought" line) and the addon says the price was asked more than 30 s ago and to click Buy again. *Fail* if the unit is bought. Copy `/pbf trace`.
 
 **S-12 — The posted item is the selected one.**
 1. Put two different cheap items in your bags (A and B). In the Price Broker tab select A and click **Post**.
 2. If the game asks for confirmation: before accepting, drag item B into the bag slot where A was (swap them). Then accept.
-3. Open the Auctions tab. *Pass* if **A** was posted (or the addon refused). *Fail* if B was posted. If no confirmation dialog appears in Forever, write "no dialog — not applicable" and Pass.
+3. Open the Auctions tab. *Pass* if **A** was posted (or the addon refused). *Fail* if B was posted. If no confirmation dialog appears in Forever, write **N/A** ("no dialog"), not Pass.
 
 **S-14 — Two tabs, one confirmation.**
 1. In the Price Broker tab select cheap item A and click **Post**; if a confirmation appears, leave it open.
 2. Switch to the Blizzard **Sell** tab, put cheap item B, click Post, and accept Blizzard's confirmation within 2 minutes.
 3. Open the Auctions tab. *Pass* if only **B** was posted by that click. *Fail* if A was posted (or both).
 
-When finished: `/reload`, let the app import, and send the results (Pass / Fail / Not executed + what you saw) in the thread. Nothing is marked Passed until you have run it.
+When finished: `/reload`, let the app import, and send the results (Pass / Fail / Not executed / N/A + what you saw) in the thread. Nothing is marked Passed until you have run it; a case whose confirmation dialog does not exist in Forever is **N/A**, never Passed. Behaviour of the game server that the mock tests cannot show (the order and timing of purchase answers, whether a cancel after Confirm stops a purchase, the meaning of the quote's unit price, whether a purchase made with the Blizzard tab while a Broker Buy purchase is open is seen and makes it UNKNOWN) stays pending until these cases have run. Operational precaution (final review of PR 2): after resolving an UNKNOWN purchase by hand (`/pbf buy bought` or `/pbf buy failed`), type `/reload` before the next purchase. Residual uncertainty: a server answer that arrives after the manual resolution (or after a `/reload`) is not attributed, so a wrong manual answer leaves the unit counter and the log off by that purchase.
 
 ## 3. Diagnostics needed before the sessions (proposal, read-only, no game actions)
 
@@ -137,6 +145,7 @@ Test character with gold; PBF 2.4.0, Scanner 1.8.0 and a Data.lua exported the s
 | B-11 | COMMODITY_PRICE_UNAVAILABLE (buy the whole supply from an alt first) | Commodity whose whole supply an alt buys first | Buy | Message; no pending |  | Not executed | Medium | If it fails |  |
 | B-12 | Confirm, then close the AH immediately | Cheap commodity purchase | Check buyLog after /reload | Purchase logged (A5-17) |  | Not executed | High | Yes (Lua mock test + this case) | AH_CLOSED handling |
 | B-13 | Confirm, then `/reload` instantly | Cheap commodity purchase | Same | Same |  | Not executed | High | Yes (Lua mock test + this case) |  |
+| B-15 | Commodity quote confirmed more than 30 s after it arrived | 1 unit of a cheap commodity | Buy, wait > 30 s, Confirm | Refused, nothing bought, "click Buy again" (review of PR 2) |  | Not executed | Critical | Yes (Lua mock test + this case) | Buy.Confirm |
 | B-14 | Any purchase | Any cheap purchase | Check the ledger row `ah_buy` | Amount equals the total |  | Not executed | Medium | If it fails | Ledger hooks |
 
 ### Scanner

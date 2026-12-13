@@ -611,6 +611,11 @@ def match_mails(conn, region: str, since: int, in_tx: bool = False) -> int:
 
 
 KEEP_COPIES = 10  # copies of the addon file kept per account in data/addon-files
+# A file that cannot be read is kept as one ".bad" copy per account (the
+# newest), outside the rotation: it never pushes good copies out (Phase 0
+# audit A5-15; before, an unreadable file was copied again at every check
+# and after ten checks no good copy was left).
+BAD_SUFFIX = ".bad"
 
 
 def file_hash(data: bytes) -> str:
@@ -670,10 +675,6 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             target_dir.mkdir(parents=True, exist_ok=True)
             stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
             name = copy_name(source)
-            target = target_dir / name.replace(".lua", f"-{stamp}.lua")
-            target.write_bytes(data)
-            result.copied.append(target)
-            _keep_newest(target_dir, name[:-len(".lua")])
             step(f"reading {len(data) / 1e6:,.1f} MB")
             try:
                 have = {sid for (sid,) in conn.execute(
@@ -682,7 +683,16 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             except (ValueError, OSError) as exc:
                 result.problem = f"could not read {source.name}: {exc}"
                 log.warning("Could not read %s: %s", source, exc)
+                bad = target_dir / name.replace(".lua", f"-last{BAD_SUFFIX}")
+                try:
+                    bad.write_bytes(data)  # one copy to look at; good copies untouched
+                except OSError as err:
+                    log.warning("Could not keep a copy of %s: %s", source, err)
                 continue  # kept in SavedVariables: maybe the game was still writing it
+            target = target_dir / name.replace(".lua", f"-{stamp}.lua")
+            target.write_bytes(data)
+            result.copied.append(target)
+            _keep_newest(target_dir, name[:-len(".lua")])
             step("storing the new scans")
             ids = import_scans(conn, scans, region, str(source))
             imported += ids

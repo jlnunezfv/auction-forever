@@ -816,11 +816,13 @@ PARAMS: tuple[Param, ...] = (
           " background, while everything else goes on). 0 = no automatic backups.",
           ((B, "BACKUP_EVERY_HOURS", 1),)),
     Param("backup_keep", "work", "Backups kept", 3, "int", 1, 30,
-          "The oldest backups beyond this number are deleted. Each one is about as big as"
-          " the database.", ((B, "BACKUP_KEEP", 1),)),
+          "The oldest verified backups beyond this number are deleted (a backup whose check"
+          " found a problem, or was not checked, never counts; this many unchecked ones are"
+          " kept too). Each one is about as big as the database.", ((B, "BACKUP_KEEP", 1),)),
     Param("backup_check", "work", "Check every backup", True, "bool",
-          help="Each new backup is checked for damage (SQLite quick_check). A problem found"
-               " is shown in the Log and in Settings > Files.",
+          help="Each new backup is checked for damage (SQLite integrity_check). A problem found"
+               " is shown in the Log and in Settings > Files, and a damaged or unchecked backup"
+               " never replaces a verified one.",
           targets=((B, "BACKUP_CHECK", 1),)),
     Param("window_write_seconds", "work", "Window writes wait at most (seconds)", 0.5,
           "float", 0.1, 10, "When you add to the watchlist, the buy list or an event while a"

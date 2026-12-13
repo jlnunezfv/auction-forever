@@ -423,12 +423,39 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         if not arg then
             ns.Print("/pbf tsm on|off, /pbf tsm auto, /pbf tsm <market such as pve_horde>.")
         end
+    elseif text == "mark" or text:match("^mark ") then
+        -- a marker in the buy trace, to line a manual test up with the logs
+        local note = text:match("^mark%s+(.+)$") or ""
+        ns.Buy.Trace("mark", { note = note })
+        ns.Print("Marked: " .. (note ~= "" and note or "(no name)") .. ". /pbf trace shows the last steps.")
+    elseif text == "buy" or text:match("^buy ") then
+        -- what happened to a Broker Buy purchase with no known outcome
+        local outcome = text:match("^buy%s+(%S+)")
+        local o = ns.Buy.OpenPurchase()
+        if not outcome then
+            ns.Print(o and string.format("Open purchase: %d x %s (%s). Check your bags and mail, then"
+                .. " /pbf buy bought or /pbf buy failed.", o.quantity or 0, o.name or "?", o.unknown or "waiting")
+                or "No purchase is waiting to be resolved.")
+        else
+            local _, message = ns.Buy.Resolve(outcome)
+            ns.Print(message)
+        end
+    elseif text == "trace" then
+        local log = ns.db.buyTrace or {}
+        ns.Print(string.format("Buy trace: %d entries (newest last).", #log))
+        for i = math.max(1, #log - 9), #log do
+            local r = log[i]
+            ns.Print(string.format("%s %s%s%s%s%s", date("%H:%M:%S", r.at or 0), r.ev or "?",
+                r.item and (" item " .. r.item) or "", r.qty and (" x" .. r.qty) or "",
+                r.total and (" total " .. ns.MoneyText(r.total)) or "",
+                (r.note or r.why) and (" - " .. (r.note or r.why)) or ""))
+        end
     elseif text == "reset" then
         ns.db.settings = {}
         ns.InitDB()
         ns.Fire("SETTINGS_CHANGED")
         ns.Print("Settings reset.")
     else
-        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf floorwait (floor above the cheapest auction: wait or post at the floor), /pbf craftfloor (never sell crafts below their cost), /pbf tsm (the app's prices in TradeSkillMaster), /pbf reset")
+        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf floorwait (floor above the cheapest auction: wait or post at the floor), /pbf craftfloor (never sell crafts below their cost), /pbf tsm (the app's prices in TradeSkillMaster), /pbf mark <test> (marker for a manual test), /pbf trace (last purchase steps), /pbf buy bought|failed (resolve a purchase with no known outcome), /pbf reset")
     end
 end

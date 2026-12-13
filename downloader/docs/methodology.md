@@ -289,7 +289,36 @@ the auction house by item ID; when that finds nothing (gear with a random suffix
 is searched, keeping the listings whose name has the entry's suffix. Each step waits at most
 4 s (by ID) or 8 s (by name), then says "not listed" or "no answer" instead of searching
 forever. Stackable goods: Buy asks the game for the price of the units and Confirm buys them
-only if that price is at most the limit. Other items: Buy picks the cheapest listing at or
+only if that price is at most the limit. From Price Broker Forever 2.4.1 (Phase 0 safety):
+Buy refuses more units than are listed at or under the limit in the search and more than
+the entry still wants; the game's price is refused when its total is over limit x units or
+over what the same units cost in the search (cheaper units gone); a new price after the
+first must be confirmed again, and a price older than 30 s is not confirmed. What these
+checks guarantee: the total paid is at most limit x units and at most what the cheapest
+units at or under the limit cost in the search. The game gives only a unit price (an
+average) and a total, not the price of each unit, so a single unit above the limit cannot
+be ruled out when cheaper units appeared at the same moment as others were bought; the
+average paid then still stays at or under the limit. Every entry with units (flips and your
+buy list too, not only craft materials) counts what was bought since it was added (flips:
+since the addon first saw them) in a counter of its own (2.4.1), not in the purchase log,
+which keeps only the last 500 purchases: an entry never gets its units back when old
+purchases leave the log. A new counter starts from the purchases of the entry still in the
+log (what was bought with 2.4.0 or before; flips, which had no start time in 2.4.0, start at
+their oldest logged purchase); purchases that had already left the log cannot be found
+again. An entry added again (a new date) starts a new count. Units count when the purchase
+is sent and are given back only when the game says it failed. Only one purchase is open at a
+time, because the game's answers do not say which purchase they are about: its answer goes
+to it even if you choose another item, click Refresh or Cancel, or close the auction house
+meanwhile. Cancel while buying only asks the game to stop. With no answer in 60 s, or when
+the Blizzard tabs or another addon buy, post or cancel meanwhile, the outcome is UNKNOWN: the
+units stay counted, Buy stays off (also after /reload) until a late answer comes (only when
+nothing else was sent) or you check your bags and mail and type /pbf buy bought or /pbf buy
+failed. After resolving one by hand, type /reload before the next purchase. What stays
+uncertain: an answer of the game that arrives after you resolved the purchase (or after a
+/reload) is not attributed to it, so if you said "failed" and the game later bought the units
+(or the reverse), the counter and the log are off by that purchase until you correct the entry
+in the app. /pbf trace shows the last
+purchase steps and /pbf mark <test> writes a marker for manual tests. Other items: Buy picks the cheapest listing at or
 under the limit (not yours, not more units than still wanted) and Confirm buys it out. From
 1.7.0 the list is split into Your buy list, Craft materials and Flips found by the app, and
 the selected item shows what the app knows: cheapest listing and units listed at the last
@@ -893,7 +922,18 @@ switches it off.
 (history-..., stats-... and addon-... of the same time, plus your settings in settings-..., without
 the API secret) is made in the background (Settings > Files, Back up now), from one consistent picture of it,
 without stopping the other jobs; 3 are kept. Check every backup:
-on. A change you make in the window (watchlist, buy list, events) waits at
+on (SQLite integrity_check). Each backup is verified (its check found
+no problem and its check record lists every file, all present), failed or unknown (no
+record: check off, interrupted, older version, unreadable record). Only verified backups
+count as the kept ones: the newest verified backups are never deleted to make room for a
+failed or unknown one; the newest 3 unknown ones are kept as well, and only
+the newest failed one so it can be looked at. The record is written at once (temporary file,
+then renamed) after the check, and is deleted first when a backup goes, so an interrupted
+backup or rotation never looks verified; the other files of a backup are deleted only once
+its history- file is gone. The restore test copies a backup to an empty folder and fails
+when a file it needs is missing. An addon file
+that cannot be read is kept as one "-last.bad" copy in data/addon-files and never pushes the
+good copies out. A change you make in the window (watchlist, buy list, events) waits at
 most 0.5 seconds when a job is writing; then it is saved in the
 background as soon as the database is free.
 
