@@ -142,10 +142,13 @@ def classify_ids(conn) -> None:
                  " AND id_match IS NULL")
 
 
-_POST_COLUMNS = ("region, character, posted_at, item_id, suffix, name, quantity, unit_price,"
-                 " duration_h, deposit, suggested, market, realm, imported_at, lowest, others,"
-                 " ah_state, app_price, sell_within, price_mode, commodity, auction_id,"
-                 " id_match, seq")
+# The columns of my_posts as database version 22 had them (migration 22
+# rebuilds posts with these: the PR 6 columns come later, with version 23).
+_POST_COLUMNS_V22 = ("region, character, posted_at, item_id, suffix, name, quantity, unit_price,"
+                     " duration_h, deposit, suggested, market, realm, imported_at, lowest, others,"
+                     " ah_state, app_price, sell_within, price_mode, commodity, auction_id,"
+                     " id_match, seq")
+_POST_COLUMNS = _POST_COLUMNS_V22 + ", decision_id, journal"
 
 
 def _key(r) -> tuple:
@@ -159,6 +162,19 @@ def _mine(r) -> tuple:
     auction id, post number and realm (PR 5 review: two characters of one
     name on two realms)."""
     return (r[4], r[8], r[9], r[21], r[23], r[12])
+
+
+def _decisions_differ(post: dict, r) -> bool:
+    """PR 6 review P0-18b: the stored post and the logged one name two
+    different decisions (both known): never the same post."""
+    return post["dj"][0] is not None and r[24] is not None and post["dj"][0] != r[24]
+
+
+def _adds_dj(post: dict, r) -> bool:
+    """PR 6: the logged post names its decision or the journal state, and the
+    stored post lacks it (never replaced once known)."""
+    return (post["dj"][0] is None and r[24] is not None) or \
+        (post["dj"][1] is None and r[25] is not None)
 
 
 def _same_post(old: tuple, new: tuple) -> bool:
@@ -177,6 +193,7 @@ def _adds_to(old: tuple, new: tuple) -> bool:
 
 
 _FIELDS = tuple(c.strip() for c in _POST_COLUMNS.split(","))
+_FIELDS_V22 = tuple(c.strip() for c in _POST_COLUMNS_V22.split(","))
 
 
 def _fingerprint(mine: tuple, occurrence: int) -> str:
@@ -212,12 +229,15 @@ def store_posts(conn, rows: list, now: int) -> int:
     in two passes, so the result never depends on the order of the file
     (PR 5 review P0-13):
       1. exact: a logged post equal to a stored one in suffix, listing time,
-         deposit, auction id, post number and realm is that post (a file
-         read again changes nothing);
+         deposit, auction id, post number, realm and decision id is that
+         post (a file read again changes nothing);
       2. on what is left: a logged post that can be exactly one stored post,
          which no other logged post left can be, is that post, and fills in
          what it lacked (the id comes a moment after the post); one that can
-         be no stored post is a new post; any other (several candidates, or
+         be no stored post is a new post (two different known decision ids
+         are never one post, PR 6 review P0-18b; if the game named one auction
+         for both, the logged one is a contradiction, kept as evidence); any
+         other (several candidates, or
          a candidate another logged post could also be) is uncertain: kept
          whole as evidence in my_post_collisions, never as a post.
     New posts get their idents and evidence its occurrence numbers in a fixed
@@ -227,30 +247,43 @@ def store_posts(conn, rows: list, now: int) -> int:
         by_key.setdefault(_key(r), []).append(r)
     insert, fills, evidence = [], [], []
     for k, logged in by_key.items():
-        posts = [{"ident": i, "mine": tuple(m), "used": False}
+        posts = [{"ident": i, "mine": tuple(m[:-2]), "dj": tuple(m[-2:]), "used": False}
                  for i, *m in conn.execute(
-                     "SELECT ident, suffix, duration_h, deposit, auction_id, seq, realm FROM"
-                     " my_posts WHERE region=? AND character=? AND posted_at=? AND item_id=?"
-                     " AND quantity=? AND unit_price=?", k)]
+                     "SELECT ident, suffix, duration_h, deposit, auction_id, seq, realm,"
+                     " decision_id, journal FROM my_posts WHERE region=? AND character=? AND"
+                     " posted_at=? AND item_id=? AND quantity=? AND unit_price=?", k)]
         rest = []
         for r in sorted(logged, key=lambda r: _order(_mine(r))):          # 1. exact
             mine = _mine(r)
-            exact = [p for p in posts if not p["used"] and p["mine"] == mine]
+            exact = [p for p in posts if not p["used"] and p["mine"] == mine
+                     and p["dj"][0] == r[24]]
             if exact:
                 exact[0]["used"] = True
+                if _adds_dj(exact[0], r):
+                    fills.append((None, None, None, None, None, r[24], r[25], *k,
+                                  exact[0]["ident"]))
             else:
                 rest.append(r)
         free = [p for p in posts if not p["used"]]                        # 2. the rest
-        cands = [[p for p in free if _same_post(p["mine"], _mine(r))] for r in rest]
+        cands = [[p for p in free if _same_post(p["mine"], _mine(r))
+                  and not _decisions_differ(p, r)] for r in rest]
         claims = {id(p): sum(1 for c in cands if p in c) for p in free}
         new, unsure = [], []
         for r, c in zip(rest, cands):
-            if not c:
+            # two known decisions are two posts, unless the game named one
+            # auction for both: a contradiction, kept as evidence
+            contra = [p for p in posts if _same_post(p["mine"], _mine(r))
+                      and _decisions_differ(p, r) and r[21] is not None
+                      and p["mine"][3] == r[21]]
+            if contra and not c:
+                unsure.append((r, -len(contra)))
+            elif not c:
                 new.append(r)
             elif len(c) == 1 and claims[id(c[0])] == 1:
                 p = c[0]
-                if _adds_to(p["mine"], _mine(r)):
-                    fills.append((r[22], r[21], r[21], r[23], r[12], *k, p["ident"]))
+                if _adds_to(p["mine"], _mine(r)) or _adds_dj(p, r):
+                    fills.append((r[22], r[21], r[21], r[23], r[12], r[24], r[25], *k,
+                                  p["ident"]))
             else:
                 unsure.append((r, len(c)))
         taken = {p["ident"] for p in posts}
@@ -263,9 +296,13 @@ def store_posts(conn, rows: list, now: int) -> int:
             mine = _mine(r)
             occurrence = occurrences.get(mine, 0)
             occurrences[mine] = occurrence + 1
-            evidence.append((*k, _fingerprint(mine, occurrence),
-                             f"may be any of {n} stored posts, or one another logged post"
-                             " may also be (identity uncertain: kept as evidence, not as a post)",
+            reason = (f"names decision {r[24]} but its auction id is that of a stored post of"
+                      " another decision (contradiction: kept as evidence, not as a post)"
+                      if n < 0 else
+                      f"may be any of {n} stored posts, or one another logged post"
+                      " may also be (identity uncertain: kept as evidence, not as a post)")
+            evidence.append((*k, _fingerprint(mine + ((r[24],) if r[24] else ()), occurrence),
+                             reason,
                              json.dumps({"post": dict(zip(_FIELDS, r))}), now))
     before = conn.total_changes
     conn.executemany(f"INSERT OR IGNORE INTO my_posts ({_POST_COLUMNS}, ident)"
@@ -276,7 +313,8 @@ def store_posts(conn, rows: list, now: int) -> int:
     conn.executemany(
         "UPDATE my_posts SET id_match = CASE WHEN auction_id IS NULL AND ? IS NOT NULL"
         " THEN ? ELSE id_match END, auction_id = COALESCE(auction_id, ?),"
-        " seq = COALESCE(seq, ?), realm = COALESCE(realm, ?)"
+        " seq = COALESCE(seq, ?), realm = COALESCE(realm, ?),"
+        " decision_id = COALESCE(decision_id, ?), journal = COALESCE(journal, ?)"
         " WHERE region=? AND character=? AND posted_at=? AND item_id=? AND quantity=?"
         " AND unit_price=? AND ident=?",
         [(f[1], f[0], f[2], f[3], f[4], *f[5:]) for f in fills])
@@ -321,7 +359,7 @@ def reconcile_collisions(conn) -> dict:
         r = dict(zip(("region", "character", "posted_at", "item_id", "quantity", "unit_price"),
                      row[:6]))
         values = []
-        for f in _FIELDS:
+        for f in _FIELDS_V22:
             if f in r:
                 values.append(r[f])
             elif f == "imported_at":
@@ -339,8 +377,8 @@ def reconcile_collisions(conn) -> dict:
         taken[k].add(ident)
         made.append((*values, ident))
         marks.append((*k, row[6]))
-    conn.executemany(f"INSERT INTO my_posts ({_POST_COLUMNS}, ident)"
-                     f" VALUES ({','.join('?' * (len(_FIELDS) + 1))})", made)
+    conn.executemany(f"INSERT INTO my_posts ({_POST_COLUMNS_V22}, ident)"
+                     f" VALUES ({','.join('?' * (len(_FIELDS_V22) + 1))})", made)
     conn.executemany("UPDATE my_post_collisions SET reconciled = 1 WHERE region=? AND"
                      " character=? AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?"
                      " AND fingerprint=?", marks)
@@ -430,7 +468,10 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                      _num(e.get("sellWithin")),
                      str(e["priceMode"]) if e.get("priceMode") else None,
                      1 if e.get("commodity") else 0, _num(e.get("auctionID")),
-                     str(e["idMatch"]) if e.get("idMatch") else None, _num(e.get("seq"))))
+                     str(e["idMatch"]) if e.get("idMatch") else None, _num(e.get("seq")),
+                     # PR 6: the decision the addon wrote into the entry, and whether
+                     # its journal was recording (review P0-18, P1-21)
+                     str(e["decision"]) if e.get("decision") else None, _num(e.get("journal"))))
     new = 0
     if rows:
         with addon_tx(conn):  # addon.db only
@@ -512,6 +553,35 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
 STATUS_KEY = "broker_file_status"
 
 
+
+JOURNAL_RETRY_KEY = "journal_retry_mtime"
+
+
+def _import_journal(db, f, mtime, raw, region, status) -> list[str]:
+    """Import the decision journal of one Price Broker file.
+
+    It never stops the other imports. When it fails, the file's time is kept
+    under JOURNAL_RETRY_KEY so the next check imports the journal again even if
+    the file has not changed (the records stay in game: they are not acked).
+    """
+    from . import decisionjournal
+    key = f"{JOURNAL_RETRY_KEY}:{f}"
+    try:
+        # its own transaction: a failed import leaves no half rows behind
+        journal = decisionjournal.import_journal(db.conn, raw, region)
+        status["journal"] = journal.as_dict()
+        notes = list(journal.warnings)
+        db.conn.execute("DELETE FROM meta WHERE key=?", (key,))
+    except Exception as exc:  # the records stay in game (no ack)
+        log.warning("%s: decision journal not imported: %s", f.name, exc)
+        notes = [f"not imported ({exc}); the records stay in game and the import "
+                 "is tried again at the next check"]
+        db.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, mtime))
+    for line in notes:
+        log.warning("%s: decision journal: %s", f.name, line)
+    return notes
+
+
 def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
     """Reads every PriceBrokerForever.lua that changed (by modification time)
     and imports it. Returns a line for the log ("" when nothing changed).
@@ -528,11 +598,27 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
         for f in files:
             try:
                 mtime = str(f.stat().st_mtime_ns)
-                if mtime == db.get_meta(f"broker_file_mtime:{f}"):
+                unchanged = mtime == db.get_meta(f"broker_file_mtime:{f}")
+                # PR 6 review (P1-21): a journal import that failed is tried
+                # again on the same file; the other imports are not repeated
+                retry = unchanged and db.get_meta(f"{JOURNAL_RETRY_KEY}:{f}") == mtime
+                if unchanged and not retry:
                     continue
                 data = f.read_bytes()
             except OSError as exc:
                 log.info("Could not read %s: %s", f, exc)
+                continue
+            if retry:
+                try:
+                    raw, _gold = read_broker_file(data)
+                except Exception as exc:  # a bad file must not stop the app
+                    log.warning("Could not read %s again: %s", f, exc)
+                    continue
+                notes = _import_journal(db, f, mtime, raw, region, status)
+                if notes:
+                    status["warnings"] = list(status.get("warnings") or []) + [
+                        "decision journal: " + w for w in notes]
+                db.conn.commit()
                 continue
             try:
                 raw, gold = read_broker_file(data)
@@ -541,6 +627,10 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                     log.warning("%s: %s", f.name, line)
                 status["warnings"] = warnings
                 p, i = import_broker(db.conn, raw, region)
+                # PR 6: the decision journal (after the posts, to link them)
+                notes = _import_journal(db, f, mtime, raw, region, status)
+                if notes:
+                    status["warnings"] = warnings + ["decision journal: " + w for w in notes]
                 from . import crafting, goldledger
                 status["recipes"] = crafting.import_game(db.conn, raw)
                 gold_new = goldledger.import_gold(db.conn, gold, region)

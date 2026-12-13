@@ -52,7 +52,7 @@ STATS_TABLES = (
     "item_kpis", "kpi_calibration", "kpi_calib_cases", "kpi_recal", "kpi_own_offsets",
     "kpi_rollup_state", "kpi_daily", "kpi_hours", "kpi_to_sell", "kpi_listed", "kpi_posted",
     "kpi_stacks", "kpi_price_daily", "kpi_checks", "latest_item_totals", "latest_variant_totals", "latest_faction_totals",
-    "latest_totals", "kpi_snapshots", "kpi_snapshot_runs")
+    "latest_totals", "kpi_snapshots", "kpi_snapshot_runs", "kpi_market_runs")
 # Written by the addon import, the selling addon and you (none is used by a
 # view of history.db either).
 ADDON_TABLES = (
@@ -61,7 +61,8 @@ ADDON_TABLES = (
     "recipe_known", "vendor_prices", "game_items", "disenchant_rules",
     "tsm_not_disenchantable", "craft_queue", "my_gold", "my_buy_tries", "rec_journal",
     "gold_ledger", "gold_characters", "craft_buyers", "recipe_trainer", "my_mail_skipped",
-    "my_sell_queue", "my_post_collisions")
+    "my_sell_queue", "my_post_collisions", "dj_install", "dj_opportunity", "dj_decision",
+    "dj_execution", "dj_conflict", "dj_outcome", "dj_gap")
 
 
 @dataclass(frozen=True)

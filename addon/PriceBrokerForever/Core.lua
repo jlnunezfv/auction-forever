@@ -82,6 +82,10 @@ ns.DEFAULTS = {
     showDetails = false,
     -- Sell tab: after a Post, open the next item of the sell queue.
     autoNext = true,
+    -- PR 6: write a decision journal record for every post (/pbf journal
+    -- off|on). Off only stops new records: the waiting ones stay, are still
+    -- imported by the app and removed only once it has stored them.
+    journalCapture = true,
 }
 
 -- Settings kept per character (2.0.0): each character remembers its own
@@ -342,6 +346,9 @@ function ns.LoadParts()
         end
     end
     parts[#parts + 1] = ns.SettingsSummary()
+    if ns.Journal then
+        parts[#parts + 1] = ns.Journal.LoadPart()   -- only at 75 % full or more (PR 6)
+    end
     parts[#parts + 1] = "/pbf for details"
     return parts
 end
@@ -443,6 +450,15 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
             local _, message = ns.Buy.Resolve(outcome)
             ns.Print(message)
         end
+    elseif text == "journal on" or text == "journal off" then
+        ns.settings.journalCapture = text == "journal on"
+        ns.Print(ns.settings.journalCapture and "Decision journal: recording your posts again."
+            or "Decision journal: new posts are no longer recorded. The records already waiting"
+            .. " are kept and still imported by the app (/pbf journal on to record again).")
+    elseif text == "journal" then
+        for _, line in ipairs(ns.Journal.StatusLines()) do
+            ns.Print(line)
+        end
     elseif text == "diag" then
         for _, line in ipairs(ns.Diag.Lines()) do
             ns.Print(line)
@@ -476,6 +492,6 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         ns.Fire("SETTINGS_CHANGED")
         ns.Print("Settings reset.")
     else
-        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf floorwait (floor above the cheapest auction: wait or post at the floor), /pbf craftfloor (never sell crafts below their cost), /pbf tsm (the app's prices in TradeSkillMaster), /pbf mark <test> (marker for a manual test), /pbf trace (last purchase steps), /pbf buy bought|failed (resolve a purchase with no known outcome), /pbf diag (what is loaded and pending), /pbf diag post (what Post would send, nothing sent), /pbf trace on|off and /pbf events (record auction house events), /pbf reset")
+        ns.Print("Commands: /pbf (status), /pbf gold (gold earned and spent this session, by source), /pbf inventory (read your bags now), /pbf crafting (recipes and vendor prices recorded), /pbf floorwait (floor above the cheapest auction: wait or post at the floor), /pbf craftfloor (never sell crafts below their cost), /pbf tsm (the app's prices in TradeSkillMaster), /pbf mark <test> (marker for a manual test), /pbf trace (last purchase steps), /pbf buy bought|failed (resolve a purchase with no known outcome), /pbf journal [on|off] (the decision journal), /pbf diag (what is loaded and pending), /pbf diag post (what Post would send, nothing sent), /pbf trace on|off and /pbf events (record auction house events), /pbf reset")
     end
 end

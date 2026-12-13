@@ -795,7 +795,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.7.0")
+        self.assertEqual(meta["Version"], "2.8.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
@@ -1624,8 +1624,9 @@ class ReviewTest(BrokerTestCase):
         self.ns.InitDB()
         self.ns.Post.NoteAuctionID(2, 2001)
         self.ns.Post.NoteAuctionID(3, 2001)
+        # PR 6 review P0-17b: the second is "same" too (either id could be either post)
         self.assertEqual([(log()[i].auctionID, log()[i].idMatch) for i in (1, 2)],
-                         [(2, "same"), (3, "single")])
+                         [(2, "same"), (3, "same")])
         # a post by the Blizzard tab (or another addon) in the window: uncertain
         self.lua.execute("PriceBrokerForeverDB.postLog = { { at = 3000, status = 'posted', itemID = 1,"
                          " quantity = 5, unitPrice = 10 } }")

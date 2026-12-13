@@ -319,6 +319,26 @@ def _v22(conn: sqlite3.Connection) -> None:
     log.info("Posts: %s", report)
 
 
+@step(23, "add the decision journal (what you were advised and what you did at each post)")
+def _v23(conn: sqlite3.Connection) -> None:
+    """PR 6 (Decision Journal MVP, docs/audit/06 and 15): additive only. The
+    tables dj_install, dj_opportunity, dj_decision, dj_execution,
+    dj_conflict, dj_outcome and dj_gap (addon.db) and kpi_market_runs
+    (stats.db) come with the schema (created if missing); my_posts gains two
+    nullable columns, decision_id and journal. No existing row is changed or
+    deleted (the row count of my_posts is checked)."""
+    from .dbfiles import schema_of
+
+    columns = _columns(conn, "my_posts")
+    before = conn.execute("SELECT COUNT(*) FROM my_posts").fetchone()[0]
+    for name in ("decision_id TEXT", "journal INTEGER"):
+        if name.split()[0] not in columns:
+            conn.execute(f"ALTER TABLE {schema_of(conn, 'my_posts')}.my_posts ADD COLUMN {name}")
+    after = conn.execute("SELECT COUNT(*) FROM my_posts").fetchone()[0]
+    if after != before:
+        raise RuntimeError(f"my_posts has {after} rows, not {before}: nothing changed")
+
+
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
                "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
                "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",

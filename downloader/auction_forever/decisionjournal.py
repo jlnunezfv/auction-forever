@@ -1,0 +1,713 @@
+"""The decision journal, app side (Phase 0 PR 6, Decision Journal MVP).
+
+Price Broker Forever 2.8.0+ writes one record per post made from its tab
+(Journal.lua): the recommendation as one observation captured when it was
+produced, what you did, what the post call returned, and which data and
+settings the recommendation came from; later, execution records say how far
+the game is known to have carried the post out. This module
+
+* reads the records of the saved file (PriceBrokerForeverDB.dj) and stores
+  each one whole (raw) with its fields as columns (dj_decision,
+  dj_execution); a record already stored is skipped (the import is
+  idempotent); any other content under an id already stored is kept in
+  dj_conflict (every distinct one), never over the first, and the id is
+  left out of the acknowledgement while the conflict is unresolved;
+* stores the opportunities (dj_opportunity) and the installs (dj_install:
+  when the journal was first loaded, independent of any record);
+* records what the journal could not write (overflow lines: journal full,
+  a record that could not be built), lines that do not read ('malformed')
+  and seq numbers missing with no known cause ('unknown') in dj_gap; an
+  unknown gap filled by a later import gets resolved_at, never deleted;
+* derives each decision's execution status from the evidence only: a post
+  call that returned is 'awaiting' until an execution record says
+  confirmed / failed / unknown (never "posted" from the call alone);
+* links each decision to its post: 'explicit' when the post log entry names
+  the decision id (2.8.0+); otherwise, for recovery only, 'recovered' when
+  exactly one post fits and that post fits no other decision, re-checked at
+  every import (a later candidate makes it 'ambiguous'); my_posts.decision_id
+  is only ever the explicit id from the post log;
+* tells the addon which records are stored (ack_ranges, written into the
+  next price file as journalAck): committed rows only, after the import's
+  commit with synchronous = FULL, and never an id with an unresolved
+  conflict.
+
+Nothing here changes a price, a recommendation or any table outside the
+journal's. The outcome of a decision (dj_outcome) is PR 9's work; WAIT /
+VENDOR / DISENCHANT / NONE decisions are PR 8's.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import sqlite3
+import time
+from dataclasses import dataclass, field
+
+from .dbtx import addon_tx
+
+log = logging.getLogger(__name__)
+
+VERSION = 1  # record layout this app reads in full (Journal.VERSION)
+# The decision record of version 1, in order (Journal.FIELDS in Journal.lua).
+FIELDS = ("v", "d", "o", "op", "oat", "orv", "c", "t", "m", "i", "s", "b",
+          "rt", "rk", "rp", "rd", "rq", "rm", "rh", "rc",
+          "a", "ap", "aq", "ad", "am", "ah",
+          "ps", "ex", "p", "ph", "av", "x", "ta", "ts", "tc", "tp", "tl", "mv",
+          "ub", "ue", "uo", "dd", "ag", "sa")
+# The execution record (Journal.EXEC_FIELDS), "E" + version.
+EXEC_FIELDS = ("v", "e", "d", "t", "r", "id", "mt", "dt")
+INTS = {"oat", "orv", "t", "i", "b", "rt", "rp", "rd", "rq", "ap", "aq", "ad", "ps", "ph",
+        "ta", "ts", "tc", "tp", "tl", "ub", "ue", "uo", "ag", "sa", "id"}
+FLOATS = {"p", "dd"}
+REQUIRED = ("d", "c", "t", "i", "a")
+ACTIONS = ("POST", "OVERRIDE")                        # PR 6; PR 8 adds the others
+REC_KINDS = ("POST", "WAIT", "VENDOR", "DE", "NONE")
+RESULTS = ("confirmed", "failed", "unknown")
+CODES = ("BASE_UNDERCUT", "APP_PRICE", "WALL", "WALL_CAPPED_P75", "FLOOR_WAIT", "RESERVE_WAIT",
+         "CRAFT_FLOOR_WAIT", "CRAFT_FLOOR_RAISE", "GEAR_POST", "GEAR_VENDOR", "GEAR_DE",
+         "GEAR_WAIT", "NO_DATA", "STALE_DATA", "SEARCH_INCOMPLETE", "USER_PRICE", "USER_MODE",
+         "FLOOR_RAISE", "FLIP_RESALE", "APP_QUEUE_PRICE", "NEVER_BELOW",
+         "USER_DURATION", "USER_QUANTITY", "SETTINGS_CHANGED")
+OVERFLOW_CAUSES = ("full", "serialize", "capture", "folded")
+ID_RE = re.compile(r"^([^:|]+):([^:|]+):(\d+)$")
+OPP_RE = re.compile(r"^([^:|]+):([^:|]+):o(\d+)$")
+ESCAPE_RE = re.compile(r"%([0-9A-Fa-f]{2})")
+# Recovery only (a post log entry without the decision id): the post must
+# fall within this window of the decision.
+LINK_BEFORE_S = 5
+LINK_AFTER_S = 1800
+ACK_DAYS = 180       # sessions imported in this many days are acknowledged to the addon
+
+
+class Malformed(ValueError):
+    pass
+
+
+@dataclass
+class Report:
+    records: int = 0
+    new: int = 0
+    executions: int = 0
+    duplicates: int = 0
+    conflicts: int = 0
+    malformed: int = 0
+    newer_version: int = 0
+    overflow_lines: int = 0
+    unknown_gaps: int = 0
+    explicit_links: int = 0
+    recovered_links: int = 0
+    ambiguous_links: int = 0
+    warnings: list = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return dict(self.__dict__)
+
+
+def unescape(text: str) -> str:
+    return ESCAPE_RE.sub(lambda m: chr(int(m.group(1), 16)), text)
+
+
+def _float(name: str, text: str):
+    if text == "":
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        raise Malformed(f"field {name} is not a number: {text[:40]!r}") from None
+    if value != value or value in (float("inf"), float("-inf")):
+        raise Malformed(f"field {name} is not a finite number")
+    return value
+
+
+def _int(name: str, text: str):
+    if text == "":
+        return None
+    if re.fullmatch(r"-?\d+", text):
+        return int(text)
+    value = _float(name, text)          # Lua may write a whole number as 5.0000
+    if value != int(value):
+        raise Malformed(f"field {name} is not a whole number: {text[:40]!r}")
+    return int(value)
+
+
+def _fields(names, parts) -> dict:
+    out: dict = {}
+    for name, text in zip(names, parts):
+        text = unescape(text)
+        if name in INTS:
+            out[name] = _int(name, text)
+        elif name in FLOATS:
+            out[name] = _float(name, text)
+        else:
+            out[name] = text if text != "" else None
+    return out
+
+
+def _id(text, what: str) -> tuple[str, str, int]:
+    m = ID_RE.match(text or "")
+    if not m or int(m.group(3)) < 1:
+        raise Malformed(f"{what} id {str(text)[:60]!r}")
+    return m.group(1), m.group(2), int(m.group(3))
+
+
+def parse(record) -> dict:
+    """The fields of one decision record (Malformed when it does not read).
+    Empty fields are None: unknown, never 0. A record of a newer layout
+    (v > VERSION, more fields) is read for the fields this app knows."""
+    if not isinstance(record, str):
+        raise Malformed(f"not a string: {type(record).__name__}")
+    parts = record.split("|")
+    if not parts[0].isdigit():
+        raise Malformed("no journal version")
+    version = int(parts[0])
+    if version < 1 or (version == VERSION and len(parts) != len(FIELDS)) or \
+            (version > VERSION and len(parts) < len(FIELDS)):
+        raise Malformed(f"version {version} with {len(parts)} fields")
+    out = _fields(FIELDS, parts)
+    out["v"] = version
+    for name in REQUIRED:
+        if out.get(name) is None:
+            raise Malformed(f"field {name} is empty")
+    out["install"], out["session"], out["seq"] = _id(out["d"], "decision")
+    if out.get("o") is not None and not OPP_RE.match(out["o"]):
+        raise Malformed(f"opportunity id {out['o'][:60]!r}")
+    if out["a"] not in ACTIONS:
+        raise Malformed(f"action {out['a'][:20]!r}")
+    if out.get("rk") is not None and out["rk"] not in REC_KINDS:
+        raise Malformed(f"recommendation kind {out['rk'][:20]!r}")
+    if out.get("p") is not None and not 0.0 <= out["p"] <= 1.0:
+        raise Malformed("shown chance outside 0..1")
+    if "-" not in out["c"]:
+        raise Malformed("character without realm")
+    unknown = [c for c in (out.get("rc") or "").split(",") if c and c not in CODES]
+    if unknown:
+        raise Malformed(f"unknown reason code {unknown[0][:30]!r}")
+    out["newer"] = version > VERSION
+    return out
+
+
+def parse_exec(record) -> dict:
+    """The fields of one execution record ("E1|...")."""
+    if not isinstance(record, str) or not record.startswith("E"):
+        raise Malformed("not an execution record")
+    parts = record.split("|")
+    if not parts[0][1:].isdigit():
+        raise Malformed("no execution record version")
+    version = int(parts[0][1:])
+    if version < 1 or (version == VERSION and len(parts) != len(EXEC_FIELDS)) or \
+            (version > VERSION and len(parts) < len(EXEC_FIELDS)):
+        raise Malformed(f"execution version {version} with {len(parts)} fields")
+    out = _fields(EXEC_FIELDS, parts)
+    out["v"] = version
+    for name in ("e", "d", "t", "r"):
+        if out.get(name) is None:
+            raise Malformed(f"field {name} is empty")
+    out["install"], out["session"], out["seq"] = _id(out["e"], "execution")
+    _id(out["d"], "decision")
+    if out["r"] not in RESULTS:
+        raise Malformed(f"result {out['r'][:20]!r}")
+    if out["r"] == "confirmed" and out.get("id") is None:
+        raise Malformed("confirmed without an auction id")
+    return out
+
+
+def parse_overflow(line) -> tuple | None:
+    """'<session>|<from>|<to>|<count>|<cause>' -> (session, from, to, n, cause)."""
+    if not isinstance(line, str):
+        return None
+    parts = line.split("|")
+    if len(parts) != 5 or not all(p.isdigit() for p in parts[1:4]):
+        return None
+    session, a, b, n, cause = parts[0], int(parts[1]), int(parts[2]), int(parts[3]), parts[4]
+    if cause not in OVERFLOW_CAUSES or b < a or not session:
+        return None
+    return session, a, b, n, cause
+
+
+def _list(v) -> list:
+    if isinstance(v, list):
+        return v
+    if isinstance(v, dict):  # a Lua array with holes comes back as a dict
+        return [v[k] for k in sorted(v, key=lambda x: (not isinstance(x, int), x))]
+    return []
+
+
+def _split_char(char: str) -> tuple[str, str]:
+    name, _, realm = char.partition("-")    # a character name never holds '-'
+    return name, realm
+
+
+def _hash(raw: str) -> str:
+    return hashlib.sha1(raw.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+DECISION_COLUMNS = (
+    "region", "decision_id", "install", "session", "seq", "opportunity_id", "journal_version",
+    "character", "at", "imported_at", "market", "item_id", "suffix", "baseline_price",
+    "rec_at", "rec_kind", "rec_price", "rec_duration_h", "rec_qty", "rec_mode",
+    "rec_settings_hash", "reasons", "action", "action_price", "action_qty",
+    "action_duration_h", "action_mode", "settings_hash", "dispatch", "exec_status",
+    "post_seq", "shown_chance", "shown_chance_h", "units_below", "units_same",
+    "units_own_same", "daily_demand", "data_age_s", "search_age_s", "data_generated_at",
+    "data_snapshot_at", "data_computed_at", "data_published_at", "data_loaded_at",
+    "addon_version", "model_versions", "arms", "link_method", "raw")
+
+
+def _dispatch_status(ex: str | None) -> str:
+    if ex == "sent":
+        return "awaiting"
+    if ex and ex.startswith("error:"):
+        return "call_failed"
+    return "not_sent"
+
+
+def _decision_row(region: str, r: dict, raw: str, now: int) -> tuple:
+    status = _dispatch_status(r.get("ex"))
+    link = None if status == "awaiting" else "not_sent"
+    return (region, r["d"], r["install"], r["session"], r["seq"], r.get("o"), r["v"], r["c"],
+            r["t"], now, r.get("m"), r["i"], r.get("s") or "", r.get("b"),
+            r.get("rt"), r.get("rk"), r.get("rp"), r.get("rd"), r.get("rq"), r.get("rm"),
+            r.get("rh"), r.get("rc"), r["a"], r.get("ap"), r.get("aq"), r.get("ad"),
+            r.get("am"), r.get("ah"), r.get("ex"), status, r.get("ps"), r.get("p"),
+            r.get("ph"), r.get("ub"), r.get("ue"), r.get("uo"), r.get("dd"), r.get("ag"),
+            r.get("sa"), r.get("ta"), r.get("ts"), r.get("tc"), r.get("tp"), r.get("tl"),
+            r.get("av"), r.get("mv"), r.get("x"), link, raw)
+
+
+def _gap(conn, region, install, session, seq_from, seq_to, cause, n, character, detail, now):
+    conn.execute(
+        "INSERT INTO dj_gap (region, install, session, seq_from, seq_to, cause, n, character,"
+        " detail, found_at) VALUES (?,?,?,?,?,?,?,?,?,?)"
+        " ON CONFLICT (region, install, session, seq_from, cause) DO UPDATE SET"
+        " seq_to = MAX(seq_to, excluded.seq_to), n = MAX(COALESCE(n, 0), excluded.n)",
+        (region, install, session, seq_from, seq_to, cause, n, character, detail, now))
+
+
+def _ranges(numbers) -> list[tuple[int, int]]:
+    out: list[list[int]] = []
+    for n in sorted(set(numbers)):
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return [(a, b) for a, b in out]
+
+
+def _unknown_gaps(conn, region: str, install: str, session: str, now: int) -> int:
+    """Seq numbers of one session that are neither stored (decision or
+    execution record) nor covered by a known cause, as 'unknown' gaps;
+    earlier unknown gaps now filled get resolved_at. Numbers after the last
+    one seen cannot be told (06 6.1)."""
+    seqs = {s for (s,) in conn.execute(
+        "SELECT seq FROM dj_decision WHERE region=? AND install=? AND session=?"
+        " UNION SELECT seq FROM dj_execution WHERE region=? AND install=? AND session=?",
+        (region, install, session, region, install, session))}
+    covered: set[int] = set()
+    top = max(seqs) if seqs else 0
+    for a, b in conn.execute(
+            "SELECT seq_from, seq_to FROM dj_gap WHERE region=? AND install=? AND session=?"
+            " AND cause <> 'unknown'", (region, install, session)):
+        if a > 0:
+            covered.update(range(a, b + 1))
+            top = max(top, b)
+    current = _ranges(n for n in range(1, top + 1) if n not in seqs and n not in covered)
+    for a, b in conn.execute(
+            "SELECT seq_from, seq_to FROM dj_gap WHERE region=? AND install=? AND session=?"
+            " AND cause='unknown' AND resolved_at IS NULL", (region, install, session)).fetchall():
+        if (a, b) not in current:
+            conn.execute("UPDATE dj_gap SET resolved_at=? WHERE region=? AND install=? AND"
+                         " session=? AND seq_from=? AND cause='unknown'",
+                         (now, region, install, session, a))
+    char = conn.execute("SELECT character FROM dj_decision WHERE region=? AND install=? AND"
+                        " session=? LIMIT 1", (region, install, session)).fetchone()
+    for a, b in current:
+        conn.execute(
+            "INSERT INTO dj_gap (region, install, session, seq_from, seq_to, cause, n,"
+            " character, detail, found_at) VALUES (?,?,?,?,?,'unknown',?,?,?,?)"
+            " ON CONFLICT (region, install, session, seq_from, cause) DO UPDATE SET"
+            " seq_to = excluded.seq_to, n = excluded.n, resolved_at = NULL"
+            " WHERE seq_to != excluded.seq_to OR resolved_at IS NOT NULL",
+            (region, install, session, a, b, b - a + 1, char[0] if char else None,
+             "seq numbers missing with no known cause (possibly a crash before the game"
+             " saved the file, or records removed in game after an import this database"
+             " no longer has)", now))
+    return len(current)
+
+
+def _store(conn, region: str, table: str, key: str, record_id: str, raw: str, row: tuple,
+           columns: tuple, kind: str, now: int, rep: Report) -> bool:
+    """Stores a record under its id; the same content again changes nothing,
+    other content is kept in dj_conflict (never over the first). True when new."""
+    kept = conn.execute(f"SELECT raw FROM {table} WHERE region=? AND {key}=?",
+                        (region, record_id)).fetchone()
+    if kept is None:
+        conn.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES"
+                     f" ({','.join('?' * len(columns))})", row)
+        return True
+    if kept[0] == raw:
+        rep.duplicates += 1
+        return False
+    cur = conn.execute("INSERT OR IGNORE INTO dj_conflict (region, record_id, payload_hash, kind,"
+                       " raw, found_at) VALUES (?,?,?,?,?,?)",
+                       (region, record_id, _hash(raw), kind, raw, now))
+    rep.conflicts += cur.rowcount
+    if cur.rowcount == 0:
+        rep.duplicates += 1          # this other content was already kept
+    return False
+
+
+EXEC_COLUMNS = ("region", "record_id", "install", "session", "seq", "decision_id", "at", "result",
+                "auction_id", "method", "detail", "imported_at", "raw")
+
+
+def exec_status(conn, region: str, decision_id: str) -> tuple[str, int | None]:
+    """The execution status of a decision from what was seen (review P0-17):
+    not_sent / call_failed from the record itself; for a sent post,
+    'awaiting' until an execution record arrives, then its result. Two
+    records that disagree make it 'unknown' (never the better of the two)."""
+    row = conn.execute("SELECT dispatch FROM dj_decision WHERE region=? AND decision_id=?",
+                       (region, decision_id)).fetchone()
+    if row is None:
+        return "unknown", None
+    status = _dispatch_status(row[0])
+    if status != "awaiting":
+        return status, None
+    seen = conn.execute("SELECT result, auction_id FROM dj_execution WHERE region=? AND"
+                        " decision_id=?", (region, decision_id)).fetchall()
+    results = {r for r, _ in seen}
+    if not results:
+        return "awaiting", None
+    if len(results) > 1:
+        return "unknown", None
+    result = results.pop()
+    ids = {a for _, a in seen if a is not None}
+    if result == "confirmed" and len(ids) != 1:
+        return "unknown", None     # review P0-17b: two auction ids are no reference
+    return result, (ids.pop() if result == "confirmed" else None)
+
+
+def link_posts(conn, region: str) -> dict:
+    """Links each sent decision to its post (my_posts). 'explicit': the post
+    log entry named the decision (my_posts.decision_id, written by the addon
+    before the post was sent). For decisions without one, recovery only:
+    'recovered' when exactly one post fits (character, realm, post number,
+    item, suffix, units, unit price, time window), that post names no
+    decision, and no other decision fits it; 'ambiguous' when several fit or
+    another decision competes for it; 'none' when none fits yet. Every link
+    is worked out again at each import from all the evidence, so a later
+    candidate turns a recovered link into 'ambiguous'."""
+    counts = {"explicit": 0, "recovered": 0, "ambiguous": 0, "none": 0}
+    rows = conn.execute(
+        "SELECT decision_id, character, at, item_id, suffix, action_qty, action_price, post_seq"
+        " FROM dj_decision WHERE region=? AND dispatch = 'sent'", (region,)).fetchall()
+    named: dict = {}
+    for decision, char, at, item, suffix, qty, price, post_seq in conn.execute(
+            "SELECT decision_id, character, posted_at, item_id, suffix, quantity, unit_price, seq"
+            " FROM my_posts WHERE region=? AND decision_id IS NOT NULL", (region,)):
+        named.setdefault(decision, []).append((char, at))
+    explicit = {}
+    for decision, *_rest in rows:
+        if decision in named:
+            explicit[decision] = conn.execute(
+                "SELECT character, posted_at, ident FROM my_posts WHERE region=? AND"
+                " decision_id=?", (region, decision)).fetchall()
+    candidates: dict = {}
+    for decision, char, at, item, suffix, qty, price, post_seq in rows:
+        if decision in explicit or post_seq is None or qty is None or price is None:
+            continue
+        name, realm = _split_char(char)
+        candidates[decision] = [tuple(f) for f in conn.execute(
+            "SELECT character, posted_at, ident FROM my_posts WHERE region=? AND character=?"
+            " AND (realm=? OR realm IS NULL) AND seq=? AND item_id=? AND suffix=?"
+            " AND quantity=? AND unit_price=? AND posted_at BETWEEN ? AND ?"
+            " AND decision_id IS NULL",
+            (region, name, realm, post_seq, item, suffix, qty, price, at - LINK_BEFORE_S,
+             at + LINK_AFTER_S))]
+    claims: dict = {}
+    for posts in candidates.values():
+        for p in posts:
+            claims[p] = claims.get(p, 0) + 1
+    for decision, *_rest in rows:
+        post = None
+        if decision in explicit:
+            found = explicit[decision]
+            method = "explicit" if len(found) == 1 else "ambiguous"
+            post = found[0] if len(found) == 1 else None
+        else:
+            posts = candidates.get(decision, [])
+            if len(posts) == 1 and claims[posts[0]] == 1:
+                method, post = "recovered", posts[0]
+            else:
+                method = "ambiguous" if posts else "none"
+        counts[method] += 1
+        conn.execute("UPDATE dj_decision SET link_method=?, post_character=?, post_posted_at=?,"
+                     " post_ident=? WHERE region=? AND decision_id=?",
+                     (method, *(post or (None, None, None)), region, decision))
+    return counts
+
+
+def _durable(conn, on: bool) -> None:
+    """synchronous = FULL for the journal's commit (WAL with NORMAL may lose
+    the last commits at a power cut; an ack must never name those)."""
+    from .dbfiles import schema_of
+    schema = schema_of(conn, "dj_decision")
+    conn.execute(f"PRAGMA {schema}.synchronous={'FULL' if on else 'NORMAL'}")
+
+
+def import_journal(conn: sqlite3.Connection, db: dict, region: str,
+                   now: float | None = None) -> Report:
+    """Imports the journal of one saved file (PriceBrokerForeverDB). Safe to
+    run any number of times on any copy of the file, in any order."""
+    now = int(now or time.time())
+    rep = Report()
+    dj = db.get("dj") if isinstance(db, dict) else None
+    if not isinstance(dj, dict):
+        return rep
+    install = str(dj.get("install") or "")
+    records = _list(dj.get("ring"))
+    lines = _list(dj.get("overflow"))
+    rep.records = len(records)
+    decisions, executions, bad = [], [], []
+    for raw in records:
+        try:
+            if isinstance(raw, str) and raw.startswith("E"):
+                executions.append((parse_exec(raw), raw))
+            else:
+                decisions.append((parse(raw), raw))
+        except Malformed as exc:
+            bad.append((raw, str(exc)))
+    touched: set[tuple[str, str]] = set()
+    if conn.in_transaction:
+        conn.commit()
+    _durable(conn, True)
+    try:
+        with addon_tx(conn):
+            if install:
+                activated = dj.get("activatedAt")
+                conn.execute(
+                    "INSERT INTO dj_install (region, install, activated_at, first_imported_at,"
+                    " last_imported_at) VALUES (?,?,?,?,?) ON CONFLICT (region, install) DO"
+                    " UPDATE SET last_imported_at = excluded.last_imported_at, activated_at ="
+                    " MIN(COALESCE(activated_at, excluded.activated_at),"
+                    " COALESCE(excluded.activated_at, activated_at))",
+                    (region, install, int(activated) if isinstance(activated, (int, float))
+                     else None, now, now))
+            for r, raw in decisions:
+                touched.add((r["install"], r["session"]))
+                if _store(conn, region, "dj_decision", "decision_id", r["d"], raw,
+                          _decision_row(region, r, raw, now), DECISION_COLUMNS, "decision",
+                          now, rep):
+                    rep.new += 1
+                    rep.newer_version += 1 if r["newer"] else 0
+                if r.get("o"):
+                    _opportunity(conn, region, r)
+            for e, raw in executions:
+                touched.add((e["install"], e["session"]))
+                row = (region, e["e"], e["install"], e["session"], e["seq"], e["d"], e["t"],
+                       e["r"], e.get("id"), e.get("mt"), e.get("dt"), now, raw)
+                if _store(conn, region, "dj_execution", "record_id", e["e"], raw, row,
+                          EXEC_COLUMNS, "execution", now, rep):
+                    rep.executions += 1
+            for raw, why in bad:
+                rep.malformed += 1
+                text = raw if isinstance(raw, str) else repr(raw)
+                parts = text.split("|")
+                m = ID_RE.match(parts[1]) if len(parts) > 1 else None
+                if m:
+                    ins, ses, seq = m.group(1), m.group(2), int(m.group(3))
+                    touched.add((ins, ses))
+                else:
+                    ins, ses, seq = install or "?", "?" + _hash(text)[:12], 0
+                _gap(conn, region, ins, ses, seq, seq, "malformed", 1, None,
+                     json.dumps({"why": why, "raw": text[:2000]}), now)
+            for line in lines:
+                found = parse_overflow(line)
+                if not found:
+                    rep.malformed += 1
+                    text = repr(line)[:2000]
+                    _gap(conn, region, install or "?", "?" + _hash(text)[:12], 0, 0,
+                         "malformed", 1, None, json.dumps({"why": "overflow line", "raw": text}),
+                         now)
+                    continue
+                session, a, b, n, cause = found
+                rep.overflow_lines += 1
+                _gap(conn, region, install or "?", session, a, b, cause, n, None,
+                     "records the journal could not write in game (" + cause + ")", now)
+                if session != "*":
+                    touched.add((install or "?", session))
+            for ins, ses in sorted(touched):
+                rep.unknown_gaps += _unknown_gaps(conn, region, ins, ses, now)
+            for (decision,) in conn.execute(
+                    "SELECT decision_id FROM dj_decision WHERE region=? AND dispatch='sent'",
+                    (region,)).fetchall():
+                status, auction = exec_status(conn, region, decision)
+                conn.execute("UPDATE dj_decision SET exec_status=?, exec_auction_id=? WHERE"
+                             " region=? AND decision_id=?", (status, auction, region, decision))
+            links = link_posts(conn, region)
+            rep.explicit_links = links["explicit"]
+            rep.recovered_links = links["recovered"]
+            rep.ambiguous_links = links["ambiguous"]
+    finally:
+        _durable(conn, False)
+    if rep.conflicts:
+        rep.warnings.append(f"{rep.conflicts} journal record(s) differ from the one stored under"
+                            " the same id (all kept; those ids stay in game until resolved)")
+    if rep.malformed:
+        rep.warnings.append(f"{rep.malformed} decision journal line(s) could not be read")
+    full = [p for p in (parse_overflow(x) for x in lines) if p and p[4] == "full"]
+    if full:
+        rep.warnings.append(f"the decision journal was full in game: {sum(p[3] for p in full)}"
+                            " record(s) not written (import more often)")
+    if rep.unknown_gaps:
+        rep.warnings.append(f"{rep.unknown_gaps} range(s) of journal records missing with no"
+                            " known cause")
+    return rep
+
+
+def _opportunity(conn, region: str, r: dict) -> None:
+    m = OPP_RE.match(r["o"])
+    conn.execute(
+        "INSERT OR IGNORE INTO dj_opportunity (region, opportunity_id, parent_id, install,"
+        " character, market, item_id, suffix, opened_at, revisions) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (region, r["o"], r.get("op"), m.group(1) if m else r["install"], r["c"], r.get("m"),
+         r["i"], r.get("s") or "", r.get("oat") or r["t"], r.get("orv") or 0))
+    conn.execute("UPDATE dj_opportunity SET revisions = MAX(revisions, ?) WHERE region=? AND"
+                 " opportunity_id=?", (r.get("orv") or 0, region, r["o"]))
+    if r.get("ex") == "sent":
+        conn.execute("UPDATE dj_opportunity SET closed_at = ?, close_kind = 'sent' WHERE"
+                     " region=? AND opportunity_id=? AND (closed_at IS NULL OR closed_at > ?)",
+                     (r["t"], region, r["o"], r["t"]))
+
+
+# -- acknowledgement -------------------------------------------------------------------
+def ack_ranges(conn: sqlite3.Connection, region: str, now: float | None = None) -> dict:
+    """{install: {session: "1-57,59"}}: the records this database holds
+    (committed rows only: decisions and execution records), for the sessions
+    imported in ACK_DAYS. An id with an unresolved conflict (review P0-19) is
+    left out, so the addon keeps it. The addon removes a record only when its
+    exact id is listed here, so an older, repeated or foreign ack (another
+    install, a restored database) only lists fewer and never makes it drop one
+    the app has not stored. It acknowledges an id, not a content: the
+    database holds the first content stored for it, every other one in
+    dj_conflict."""
+    now = int(now or time.time())
+    out: dict[str, dict[str, list]] = {}
+    try:
+        rows = conn.execute(
+            "SELECT install, session, seq FROM ("
+            " SELECT install, session, seq, decision_id AS id FROM dj_decision WHERE region=:r"
+            " UNION ALL SELECT install, session, seq, record_id AS id FROM dj_execution"
+            " WHERE region=:r) WHERE (install, session) IN ("
+            " SELECT install, session FROM dj_decision WHERE region=:r AND imported_at >= :s"
+            " UNION SELECT install, session FROM dj_execution WHERE region=:r AND"
+            " imported_at >= :s)"
+            " AND id NOT IN (SELECT record_id FROM dj_conflict WHERE region=:r AND"
+            " resolved_at IS NULL) ORDER BY install, session, seq",
+            {"r": region, "s": now - ACK_DAYS * 86400}).fetchall()
+    except sqlite3.OperationalError:   # no journal table (an old database)
+        return {}
+    for install, session, seq in rows:
+        out.setdefault(install, {}).setdefault(session, []).append(seq)
+    return {i: {s: ",".join(f"{a}" if a == b else f"{a}-{b}" for a, b in _ranges(seqs))
+                for s, seqs in sessions.items()} for i, sessions in out.items()}
+
+
+# -- provenance ------------------------------------------------------------------------
+def provenance(conn: sqlite3.Connection, region: str) -> dict:
+    """What the price file says of itself (prov): the app version writing it.
+    The statistics' run is per market (market_provenance)."""
+    from . import __version__
+    return {"appVersion": __version__}
+
+
+def market_provenance(conn: sqlite3.Connection, region: str, scope: str,
+                      computed_at: int) -> dict:
+    """Review P1-22: the statistics run that published this market's figures
+    (the run whose newest computed_at of the market is the one exported),
+    with its publish time and settings hash (kpi_market_runs and
+    kpi_snapshot_runs, PR 5). Empty when the app does not know it (figures
+    published before PR 6): never the newest run of another market or
+    region in its place."""
+    try:
+        row = conn.execute(
+            "SELECT m.run_id, m.computed_at, m.published_at, r.settings_hash"
+            " FROM kpi_market_runs m JOIN kpi_snapshot_runs r ON r.run_id = m.run_id"
+            " WHERE m.region=? AND m.scope=? AND m.computed_at=?"
+            " ORDER BY m.published_at DESC LIMIT 1",
+            (region, scope, int(computed_at))).fetchone()
+    except sqlite3.OperationalError:   # tables of an old database
+        return {}
+    if not row:
+        return {}
+    out = {"runId": str(row[0]), "computedAt": int(row[1]), "publishedAt": int(row[2])}
+    if row[3]:
+        out["settingsHash"] = str(row[3])
+    return out
+
+
+# -- report ----------------------------------------------------------------------------
+def coverage(conn: sqlite3.Connection, region: str, since: int, until: int) -> dict:
+    """Operational acceptance (docs/audit/15). The denominator does not depend
+    on any decision record: the eligible posts are those in [since, until)
+    whose post log entry says the journal was recording (my_posts.journal = 1,
+    written by Price Broker 2.8.0+ whatever happened to the record). Posts with
+    the journal switched off (journal = 0) and posts of an older addon after
+    the first activation are counted apart. Zero unexplained gaps is not proof
+    that nothing was lost (06 6.1)."""
+    try:
+        q = conn.execute
+        posts = q("SELECT p.character, p.posted_at, p.item_id, p.quantity, p.unit_price,"
+                  " p.seq, p.decision_id, d.link_method FROM my_posts p LEFT JOIN dj_decision d"
+                  " ON d.region = p.region AND d.decision_id = p.decision_id"
+                  " WHERE p.region=? AND p.journal = 1 AND p.posted_at >= ? AND p.posted_at < ?"
+                  " ORDER BY p.posted_at", (region, since, until)).fetchall()
+        first = q("SELECT MIN(activated_at) FROM dj_install WHERE region=?",
+                  (region,)).fetchone()[0]
+    except sqlite3.OperationalError:
+        return {}
+    linked = 0
+    missing: list[dict] = []
+    unnamed: list[dict] = []
+    for char, at, item, qty, price, seq, decision, method in posts:
+        if decision and method == "explicit":
+            linked += 1
+        else:
+            row = {"character": char, "posted_at": at, "item_id": item, "quantity": qty,
+                   "unit_price": price, "seq": seq, "decision_id": decision}
+            (missing if decision else unnamed).append(row)
+    off = q("SELECT COUNT(*) FROM my_posts WHERE region=? AND journal = 0 AND posted_at >= ?"
+            " AND posted_at < ?", (region, since, until)).fetchone()[0]
+    older = q("SELECT COUNT(*) FROM my_posts WHERE region=? AND journal IS NULL AND"
+              " posted_at >= ? AND posted_at >= ? AND posted_at < ?",
+              (region, first, since, until)).fetchone()[0] if first else 0
+    links = dict(q("SELECT COALESCE(link_method, 'pending'), COUNT(*) FROM dj_decision WHERE"
+                   " region=? AND at >= ? AND at < ? GROUP BY 1", (region, since, until)))
+    status = dict(q("SELECT exec_status, COUNT(*) FROM dj_decision WHERE region=? AND at >= ?"
+                    " AND at < ? GROUP BY 1", (region, since, until)))
+    gaps = q("SELECT cause, COUNT(*), COALESCE(SUM(n), 0) FROM dj_gap WHERE region=? AND"
+             " found_at >= ? AND found_at < ? AND resolved_at IS NULL GROUP BY cause",
+             (region, since, until)).fetchall()
+    by = {c: {"ranges": k, "records": n} for c, k, n in gaps}
+    conflicts = q("SELECT COUNT(*) FROM dj_conflict WHERE region=? AND resolved_at IS NULL",
+                  (region,)).fetchone()[0]
+    eligible = len(posts)
+    return {
+        "since": since, "until": until, "journal_first_activated_at": first,
+        "eligible_posts": eligible, "linked_posts": linked,
+        "linked_share": (linked / eligible) if eligible else None,
+        "unmatched_posts": len(missing) + len(unnamed),
+        "posts_naming_a_missing_decision": missing, "posts_naming_no_decision": unnamed,
+        "posts_journal_off": off, "posts_older_addon_after_activation": older,
+        "decisions_by_link": links, "ambiguous_links": links.get("ambiguous", 0),
+        "decisions_by_execution": status,
+        "unknown_execution": status.get("unknown", 0) + status.get("awaiting", 0),
+        "overflow_records": sum(by.get(c, {}).get("records", 0) for c in OVERFLOW_CAUSES),
+        "malformed": by.get("malformed", {}).get("records", 0),
+        "conflicts_unresolved": conflicts,
+        "unexplained_gaps": by.get("unknown", {}).get("ranges", 0),
+        "note": "zero unexplained gaps does not prove that no decision was lost: a session lost"
+                " whole before the game saved it leaves no gap (docs/audit/06 6.1)",
+    }

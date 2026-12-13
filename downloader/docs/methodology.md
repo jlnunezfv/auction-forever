@@ -1871,3 +1871,63 @@ stays empty, so a replay of a past day only uses what the app knew then. Kept 40
 
 **Backtest order.** The backtest of the settings (section 15) now runs after the
 reserve prices are computed, so "current settings" is the deployed rule.
+
+## 28. Decision journal (Phase 0, PR 6)
+
+**What is recorded.** Price Broker Forever 2.8.0+ writes one record for every post
+made from its tab (decisions POST, at the recommendation, and OVERRIDE). Kept apart and never
+overwritten by each other: the baseline candidate (cheapest other auction minus the price step,
+only when the search on screen had answered); the recommendation, captured once when it was
+produced and frozen (time, kind, price, listing time, units only when the recommendation really
+has a quantity, price mode, settings hash, reasons); what you did at the click (price, units,
+listing time, price mode, settings hash); and how far the game is known to have carried it out.
+A decision is OVERRIDE when there was no recommended price, or you changed the price, the
+listing time, the units of a recommendation that had a quantity, or the pricing settings or
+mode changed in between. The chance shown is recorded only when the app estimated it for exactly
+that decision; units listed below and at the recommended price come only from the search already
+on screen. Anything unknown is left empty, never 0. Waiting, vendoring, disenchanting and doing
+nothing are recorded from PR 8 on.
+
+**Execution evidence.** "Sent" means only that the post call returned without error: it is
+never shown as a listing. Later evidence is written as separate execution records: confirmed
+(the game announced a created auction while this was the only post waiting, with its auction
+id), failed (the auction house showed an error while this was the only post waiting, with no
+purchase or foreign post in progress) or unknown (an event that could belong to another post, no
+event within 60 seconds, or a /reload first). Two records that disagree make it unknown.
+
+**Which data and settings.** Each record names the price file the addon had loaded: when
+the app wrote it, the newest statistics of the market in it, and that market's own statistics
+run (its id, when it computed and published the market, and its settings hash; every publish
+records which markets it computed). A market whose run is not known (published before this
+record existed, or older than 30 days) gets none of these: never the newest run of another
+market or region in its place. It also names the app version, a hash of the exported rule
+settings and a hash of the addon's own pricing settings.
+
+**Identity and link to the post.** A decision is <install>:<session>:<seq>
+(a random id kept in the saved file; a new session at every login or /reload; seq counts that
+session's records). The id is made before the post is sent and written into the post log entry,
+so the app links each post to the decision it names (explicit). Only for a post log entry
+without it (an older addon), a decision is linked for recovery when exactly one post fits it
+(character and realm, post number, item, suffix, units, unit price, 5 seconds before to 30
+minutes after the click) and no other decision fits that post; several posts or several
+decisions make it ambiguous. Links are worked out again at every import, so a later candidate
+can make a recovered link ambiguous; an explicit link never moves.
+
+**Import and acknowledgement.** Every import stores the records not stored yet (the same
+record again changes nothing; every other content under a stored id is kept as a conflict,
+never over the first) and commits with full disk synchronisation. If the journal import fails,
+it is tried again at the next check even if the saved file has not changed. The next price
+file lists the exact numbers stored, leaving out ids in an unresolved conflict; the addon
+removes a record only when its exact id is listed, and keeps the newest 500 of those for 7 days
+so that a database restored from a backup reads them again. Records the addon dropped before
+a database was restored to an older backup are lost to that database (shown as unknown gaps
+when later numbers exist).
+
+**Limits, coverage and switching it off.** At most 2,000 records wait for import (warning
+at 75 %); when full, a post is never blocked and no waiting record is removed: the decision is
+counted as overflow. Missing numbers are stored as gaps, with a known cause or unknown. Coverage
+uses as denominator the posts whose post log entry says the journal was recording, whatever
+happened to their records; it reports linked, unmatched, ambiguous, unknown execution, overflow,
+unreadable and conflicting records and unexplained gaps. Zero unexplained gaps does not prove
+that nothing was lost. /pbf journal off stops recording new posts only: waiting records are kept
+and still imported and acknowledged.

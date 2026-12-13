@@ -33,7 +33,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import luacheck, markets, selltiming
+from . import decisionjournal, luacheck, markets, selltiming
 from . import sellmodel as sm
 from .suffixes import BONUS_SUFFIXES
 
@@ -316,6 +316,9 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
             m["variants"].setdefault(int(item_id), {})[suffix] = entry
         else:
             m["items"][int(item_id)] = entry
+    for scope, m in by_market.items():   # review P1-22: this market's own run
+        m.update(_journal_part(lambda c, r, s=scope, at=m["dataAt"]:
+                               decisionjournal.market_provenance(c, r, s, at), conn, region, {}))
     return {
         "formatVersion": FORMAT_VERSION,
         "generatedAt": int(now or time.time()),
@@ -342,7 +345,26 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "sellQueue": sell_queue(conn, region),
         # Broker Buy header: the budget of the budget picker (Buy, Flips)
         "budget": max(0, int(budget or 0)),
+        # PR 6 (decision journal): the app writing this file (each market
+        # names its own statistics run), and the records this database has
+        # stored (the addon removes only those)
+        "prov": _journal_part(decisionjournal.provenance, conn, region, {}),
+        "journalAck": _journal_part(lambda c, r: decisionjournal.ack_ranges(c, r, now), conn,
+                                    region, {}),
     }
+
+
+# per market (review P1-22): the statistics run that published its figures
+MARKET_PROV = ("runId", "computedAt", "publishedAt", "settingsHash")
+
+
+def _journal_part(fn, conn, region, empty):
+    """The journal's parts never stop the prices from being sent."""
+    try:
+        return fn(conn, region)
+    except sqlite3.Error as exc:
+        log.warning("Decision journal data not sent to the addon: %s", exc)
+        return empty
 
 
 def sell_queue(conn: sqlite3.Connection, region: str) -> list[dict]:
@@ -455,7 +477,9 @@ def to_lua(data: dict) -> str:
     for key in sorted(data["markets"], key=markets.order):
         m = data["markets"][key]
         lines.append(f"    [{_lua_string(key)}] = {{ name = {_lua_string(m['name'])},"
-                     f" dataAt = {m['dataAt']}, items = {{")
+                     f" dataAt = {m['dataAt']},"
+                     + "".join(f" {k} = {_lua_scalar(m[k])}," for k in MARKET_PROV if k in m)
+                     + " items = {")
         for item_id, entry in sorted(m["items"].items()):
             lines.append(f"      [{item_id}] = {_lua_list(entry)},")
         lines.append("    }, variants = {")
@@ -509,6 +533,18 @@ def to_lua(data: dict) -> str:
     if cut:
         lines.append(f"  cut = {{ faction = {_lua_scalar(float(cut['faction']))},"
                      f" neutral = {_lua_scalar(float(cut['neutral']))} }},")
+    prov = data.get("prov") or {}
+    if prov:
+        lines.append("  prov = { " + ", ".join(
+            f"{k} = {_lua_scalar(v)}" for k, v in sorted(prov.items())) + " },")
+    acks = data.get("journalAck") or {}
+    if acks:
+        lines.append("  journalAck = {")
+        for install, sessions in sorted(acks.items()):
+            inner = ", ".join(f"[{_lua_string(s)}] = {_lua_string(r)}"
+                              for s, r in sorted(sessions.items()))
+            lines.append(f"    [{_lua_string(install)}] = {{ {inner} }},")
+        lines.append("  },")
     ledger = data.get("ledger") or {}
     if ledger:
         lines.append("  ledger = { " + ", ".join(f"{k} = {int(v)}" for k, v in sorted(

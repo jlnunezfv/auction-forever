@@ -157,6 +157,10 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
                     kpisnapshot.write(conn, run=snapshot_run)
                 except sqlite3.OperationalError as exc:   # never blocks the statistics
                     log.warning("Daily snapshot not taken: %s", exc)
+                try:   # PR 6 review P1-22: the run behind each market's figures
+                    kpisnapshot.record_publication(conn, snapshot_run)
+                except sqlite3.OperationalError as exc:   # never blocks the statistics
+                    log.warning("Statistics run not recorded per market: %s", exc)
 
             sandbox.publish(box, db_file, before_commit=finish)
         result.more_pending = left.get("pending") is not None

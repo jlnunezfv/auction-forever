@@ -1433,6 +1433,25 @@ function UI:ApplySuggestion()
     end
     self.suggested = price
     self.waitSuggested = price == nil and type(reason) == "string" and reason:find("^Wait") ~= nil
+    -- PR 6: the recommendation as shown, kept apart from what you then type
+    local kind = price and "POST" or "NONE"
+    if not price and type(reason) == "string" then
+        kind = (reason:find("^Wait") and "WAIT") or (reason:find("^Sell it to a vendor") and "VENDOR")
+            or (reason:find("^Disenchant it") and "DE") or "NONE"
+    end
+    local appData = ns.Data:App()
+    -- review P1-20: one read-only observation, made now (a quantity only
+    -- when the recommendation has one: the units set in the sell queue)
+    self.journalRec = ns.Journal and ns.Journal.Recommend(item, {
+        kind = kind, price = price, reason = reason,
+        quantity = (function()
+            local left = q and ns.Queue.UnitsLeft(q)
+            return left and left > 0 and math.min(left, item.count) or nil
+        end)(),
+        stale = appData and time() - (appData.generatedAt or 0) > 86400 or nil }) or nil
+    if ns.Journal then
+        ns.Journal.Evaluated(item, price)
+    end
     self.waitEstimate = self.waitSuggested and estimate or nil
     self:SetPrice(price, reason, false)
     if not price then
@@ -1588,7 +1607,7 @@ function UI:DoPost()
         return
     end
     local ok, message = ns.Post:Post(item, tonumber(self.d.qty:GetText()), self.d.money:Get(),
-        ns.Data.DurationIndex(ns.settings, item.entry), self.suggested)
+        ns.Data.DurationIndex(ns.settings, item.entry), self.suggested, self.journalRec)
     ns.Print(message)
     if self.advanced then
         self.advanced = false      -- the next item of the queue is open: AfterPost said so
