@@ -384,7 +384,9 @@ def exec_status(conn, region: str, decision_id: str) -> tuple[str, int | None]:
         return "unknown", None
     result = results.pop()
     ids = {a for _, a in seen if a is not None}
-    return result, (ids.pop() if result == "confirmed" and len(ids) == 1 else None)
+    if result == "confirmed" and len(ids) != 1:
+        return "unknown", None     # review P0-17b: two auction ids are no reference
+    return result, (ids.pop() if result == "confirmed" else None)
 
 
 def link_posts(conn, region: str) -> dict:

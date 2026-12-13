@@ -164,6 +164,12 @@ def _mine(r) -> tuple:
     return (r[4], r[8], r[9], r[21], r[23], r[12])
 
 
+def _decisions_differ(post: dict, r) -> bool:
+    """PR 6 review P0-18b: the stored post and the logged one name two
+    different decisions (both known): never the same post."""
+    return post["dj"][0] is not None and r[24] is not None and post["dj"][0] != r[24]
+
+
 def _adds_dj(post: dict, r) -> bool:
     """PR 6: the logged post names its decision or the journal state, and the
     stored post lacks it (never replaced once known)."""
@@ -223,12 +229,15 @@ def store_posts(conn, rows: list, now: int) -> int:
     in two passes, so the result never depends on the order of the file
     (PR 5 review P0-13):
       1. exact: a logged post equal to a stored one in suffix, listing time,
-         deposit, auction id, post number and realm is that post (a file
-         read again changes nothing);
+         deposit, auction id, post number, realm and decision id is that
+         post (a file read again changes nothing);
       2. on what is left: a logged post that can be exactly one stored post,
          which no other logged post left can be, is that post, and fills in
          what it lacked (the id comes a moment after the post); one that can
-         be no stored post is a new post; any other (several candidates, or
+         be no stored post is a new post (two different known decision ids
+         are never one post, PR 6 review P0-18b; if the game named one auction
+         for both, the logged one is a contradiction, kept as evidence); any
+         other (several candidates, or
          a candidate another logged post could also be) is uncertain: kept
          whole as evidence in my_post_collisions, never as a post.
     New posts get their idents and evidence its occurrence numbers in a fixed
@@ -246,7 +255,8 @@ def store_posts(conn, rows: list, now: int) -> int:
         rest = []
         for r in sorted(logged, key=lambda r: _order(_mine(r))):          # 1. exact
             mine = _mine(r)
-            exact = [p for p in posts if not p["used"] and p["mine"] == mine]
+            exact = [p for p in posts if not p["used"] and p["mine"] == mine
+                     and p["dj"][0] == r[24]]
             if exact:
                 exact[0]["used"] = True
                 if _adds_dj(exact[0], r):
@@ -255,11 +265,19 @@ def store_posts(conn, rows: list, now: int) -> int:
             else:
                 rest.append(r)
         free = [p for p in posts if not p["used"]]                        # 2. the rest
-        cands = [[p for p in free if _same_post(p["mine"], _mine(r))] for r in rest]
+        cands = [[p for p in free if _same_post(p["mine"], _mine(r))
+                  and not _decisions_differ(p, r)] for r in rest]
         claims = {id(p): sum(1 for c in cands if p in c) for p in free}
         new, unsure = [], []
         for r, c in zip(rest, cands):
-            if not c:
+            # two known decisions are two posts, unless the game named one
+            # auction for both: a contradiction, kept as evidence
+            contra = [p for p in posts if _same_post(p["mine"], _mine(r))
+                      and _decisions_differ(p, r) and r[21] is not None
+                      and p["mine"][3] == r[21]]
+            if contra and not c:
+                unsure.append((r, -len(contra)))
+            elif not c:
                 new.append(r)
             elif len(c) == 1 and claims[id(c[0])] == 1:
                 p = c[0]
@@ -278,9 +296,13 @@ def store_posts(conn, rows: list, now: int) -> int:
             mine = _mine(r)
             occurrence = occurrences.get(mine, 0)
             occurrences[mine] = occurrence + 1
-            evidence.append((*k, _fingerprint(mine, occurrence),
-                             f"may be any of {n} stored posts, or one another logged post"
-                             " may also be (identity uncertain: kept as evidence, not as a post)",
+            reason = (f"names decision {r[24]} but its auction id is that of a stored post of"
+                      " another decision (contradiction: kept as evidence, not as a post)"
+                      if n < 0 else
+                      f"may be any of {n} stored posts, or one another logged post"
+                      " may also be (identity uncertain: kept as evidence, not as a post)")
+            evidence.append((*k, _fingerprint(mine + ((r[24],) if r[24] else ()), occurrence),
+                             reason,
                              json.dumps({"post": dict(zip(_FIELDS, r))}), now))
     before = conn.total_changes
     conn.executemany(f"INSERT OR IGNORE INTO my_posts ({_POST_COLUMNS}, ident)"

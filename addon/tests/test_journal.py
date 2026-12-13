@@ -368,6 +368,25 @@ class JournalTest(BrokerTestCase):
         self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
         self.assertEqual([x["r"] for x in self.execs()], ["unknown", "unknown"])
 
+    def test_two_identical_posts_never_get_an_individual_id(self):
+        """Review P0-17b: two identical posts sent before either creation
+        event; after the first event only one post waits, but either id could
+        be either post: neither is confirmed."""
+        self.select("Linen Cloth")
+        self.post("5")
+        self.select("Linen Cloth")
+        self.post("5")
+        self.created(901)
+        self.created(902)
+        self.assertEqual([(x["r"], x["mt"]) for x in self.execs()],
+                         [("unknown", "same"), ("unknown", "same")])
+        log = self.lua.globals().PriceBrokerForeverDB.postLog
+        n = len(log)
+        self.assertEqual([log[n - 1].idMatch, log[n].idMatch], ["same", "same"])
+        self.later(61)
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_CLOSED")')
+        self.assertEqual(len(self.execs()), 2)                     # nothing more
+
     def test_a_foreign_post_in_the_window_makes_the_event_unknown(self):
         self.select("Linen Cloth")
         self.lua.execute("C_AuctionHouse.PostItem(nil, 2, 1, nil, 100)")   # Blizzard tab

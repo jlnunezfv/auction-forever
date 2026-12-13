@@ -280,8 +280,8 @@ function Post.NoteAuctionID(auctionID, now)
         end
         if e.status == "posted" and not e.auctionID then
             table.insert(waiting, 1, e)   -- oldest first
-        elseif e.status == "posted" and (e.idMatch == "fifo" or e.idMatch == "foreign") then
-            guessed[#guessed + 1] = e     -- an earlier guess of this burst
+        elseif e.status == "posted" and e.idMatch and e.idMatch ~= "single" then
+            guessed[#guessed + 1] = e     -- an earlier guess of this burst (same, fifo, foreign)
         end
     end
     local e = waiting[1]
@@ -296,9 +296,13 @@ function Post.NoteAuctionID(auctionID, now)
             match = "fifo"
         end
     end
-    -- the last post of a burst is only as sure as the guesses before it
+    -- the last post of a burst is only as sure as the guesses before it: an
+    -- identical post given an id a moment ago makes this one "same" too
+    -- (either id could be either post), never "single" (PR 6 review P0-17b)
     for _, g in ipairs(guessed) do
-        if not SamePost(g, e) then
+        if SamePost(g, e) then
+            match = match == "single" and "same" or match
+        else
             match = "fifo"
         end
     end

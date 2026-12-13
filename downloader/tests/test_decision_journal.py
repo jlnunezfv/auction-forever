@@ -51,13 +51,15 @@ def saved(records=(), overflow=(), posts=(), install=INSTALL, activated=None):
 
 
 def post(seq, at=T0 + 2, price=1000, qty=5, item=2589, char="Tester", realm="Firemaw",
-         decision=None, journal=1):
+         decision=None, journal=1, auction=None):
     """A post log entry. `decision`: the seq of the decision it names (2.8.0+),
     a full id, or None (an older addon, or the journal off)."""
     if isinstance(decision, int):
         decision = f"{INSTALL}:{SESSION}:{decision}"
     named = f' ["decision"] = "{decision}",' if decision else ""
     rec_on = f' ["journal"] = {journal},' if journal is not None else ""
+    if auction is not None:
+        rec_on += f' ["auctionID"] = {auction}, ["idMatch"] = "single",'
     return (f'{{ ["seq"] = {seq}, ["at"] = {at}, ["itemID"] = {item}, ["quantity"] = {qty},'
             f' ["unitPrice"] = {price}, ["duration"] = 3, ["deposit"] = 50,'
             f' ["character"] = "{char}", ["realm"] = "{realm}", ["status"] = "posted",'
@@ -268,6 +270,9 @@ def test_a_sent_post_without_evidence_is_awaiting_never_posted(db):
     # two records that disagree: unknown, never the better one
     ([exe(2, 1, "confirmed", auction=777, method="single"), exe(3, 1, "failed")],
      ("unknown", None)),
+    # two confirmations naming different auctions: no execution reference
+    ([exe(2, 1, "confirmed", auction=777, method="single"),
+      exe(3, 1, "confirmed", auction=778, method="single")], ("unknown", None)),
 ])
 def test_the_execution_status_comes_only_from_evidence(db, evidence, expected):
     run(db, saved([rec(1), *evidence]))
@@ -299,6 +304,51 @@ def test_two_identical_posts_each_link_to_the_decision_they_name(db):
     assert db.conn.execute("SELECT posted_at, decision_id FROM my_posts ORDER BY posted_at"
                            ).fetchall() == [(T0 + 2, f"{INSTALL}:{SESSION}:1"),
                                             (T0 + 3, f"{INSTALL}:{SESSION}:2")]
+
+
+def test_identical_posts_of_two_saved_files_stay_two_posts_by_their_decisions(tmp_path):
+    """Review P0-18b: same character and realm, second, item, suffix, units,
+    price, listing time, deposit and post number, no auction id: only the
+    explicit decision ids tell them apart. Each file is imported on its own,
+    again, and in the reverse order."""
+    other = "6955b600-5-22"
+    file_a = saved([rec(1, ps=7)], posts=[post(7, decision=1)])
+    file_b = saved([rec(1, session=other, ps=7)],
+                   posts=[post(7, decision=f"{INSTALL}:{other}:1")])
+    q_posts = "SELECT decision_id FROM my_posts ORDER BY decision_id"
+    q_links = ("SELECT d.decision_id, d.link_method, p.decision_id FROM dj_decision d"
+               " JOIN my_posts p ON p.posted_at = d.post_posted_at AND p.ident = d.post_ident"
+               " ORDER BY d.decision_id")
+    results = []
+    for n, files in enumerate(([file_a, file_b, file_a, file_b], [file_b, file_a, file_b])):
+        d = HistoryDB(tmp_path / str(n) / "history.db")
+        for data in files:
+            run(d, data)
+        assert d.conn.execute(q_posts).fetchall() == [(f"{INSTALL}:{SESSION}:1",),
+                                                      (f"{INSTALL}:{other}:1",)]
+        links = d.conn.execute(q_links).fetchall()
+        assert [(a, m) for a, m, _b in links] == [(f"{INSTALL}:{SESSION}:1", "explicit"),
+                                                  (f"{INSTALL}:{other}:1", "explicit")]
+        assert all(a == b for a, _m, b in links)       # each post is its own decision's
+        assert d.conn.execute("SELECT COUNT(*) FROM my_post_collisions").fetchone()[0] == 0
+        results.append(links)
+        d.close()
+    assert results[0] == results[1]
+
+
+def test_two_decisions_on_one_auction_id_are_a_contradiction_kept_as_evidence(db):
+    run(db, saved([rec(1, ps=7)], posts=[post(7, decision=1, auction=555)]))
+    run(db, saved([rec(1, session="6955b600-5-22", ps=7)],
+                  posts=[post(7, decision=f"{INSTALL}:6955b600-5-22:1", auction=555)]))
+    assert db.conn.execute("SELECT decision_id FROM my_posts").fetchall() == [
+        (f"{INSTALL}:{SESSION}:1",)]
+    (reason,) = db.conn.execute("SELECT reason FROM my_post_collisions").fetchone()
+    assert "contradiction" in reason
+    # read again: still one post, the evidence once
+    run(db, saved([rec(1, session="6955b600-5-22", ps=7)],
+                  posts=[post(7, decision=f"{INSTALL}:6955b600-5-22:1", auction=555)]))
+    assert db.conn.execute("SELECT COUNT(*) FROM my_post_collisions").fetchone()[0] == 1
+    assert db.conn.execute("SELECT COUNT(*) FROM my_posts").fetchone()[0] == 1
 
 
 def test_two_decisions_competing_for_one_post_link_to_none_of_it(db):

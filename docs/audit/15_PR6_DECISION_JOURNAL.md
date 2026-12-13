@@ -3,7 +3,7 @@
 Scope: the approved design in `06_DECISION_JOURNAL_V2_DESIGN.md` §3, POST and OVERRIDE actions only.
 
 - **Built:** migration 23, the addon journal (Price Broker Forever 2.8.0, `Journal.lua`), and the app importer (`decisionjournal.py`).
-- **Revised after the independent review of 13-12-2026** (findings P0-17, P0-18, P0-19, P1-20, P1-21, P1-22, and the non-blocking rollback note). §13 answers each finding. The sections below describe the code as it is now.
+- **Revised after the independent review of 13-12-2026** (findings P0-17, P0-18, P0-19, P1-20, P1-21, P1-22, and the non-blocking rollback note), then after the final review (P0-17b, P0-18b, ack residual risk). §13 answers each finding. The sections below describe the code as it is now.
 - **Not built here:**
   - outcome engine (PR 9; `dj_outcome` is created empty);
   - WAIT / VENDOR / DISENCHANT / NONE decisions (PR 8);
@@ -117,13 +117,15 @@ The record now separates five states. A dispatch is never shown as an observed l
 | `not_sent` / `call_failed` | `ex` | dialog cancelled, expired or replaced; or the call itself raised an error |
 
 - The app derives `exec_status` from the evidence only. Two E records that disagree make it `unknown`, never the better one.
-- `exec_auction_id` is set only for `confirmed`.
+- `exec_auction_id` is set only for `confirmed` with exactly one auction id. Two confirmations naming different auctions make it `unknown` with no reference (P0-17b).
+- **Identical consecutive posts (P0-17b).** When two identical posts wait and two creation events arrive, both get `same`: after the first event only one post waits, but an identical post was just given an id, so either id could be either post. The second is never `single`, so neither is confirmed. (For pairing a post with its sale mail, PR 4 still treats `same` ids as usable: the posts are identical, so a swap changes no result.)
 
 ## 6. Decision → post identity (review P0-18)
 
 - **Explicit.** The decision id is made before the post is sent and written into the post log entry (`postLog[n].decision`, plus `journal = 1|0`). The app stores it in `my_posts.decision_id` (only ever the explicit id) and links by it: `link_method = explicit`.
 - **Recovery only** (a post log entry without the id: an older addon or a lost entry): `recovered` when exactly one post fits — character, realm, post number, item, suffix, units, unit price, posted 5 s before to 30 min after — that post names no decision, and no other decision fits it. Otherwise `ambiguous` (several posts, or several decisions for one post) or `none`.
 - **Never final until explicit.** Every link is worked out again at each import from all the evidence, in any import order. A later candidate turns `recovered` into `ambiguous`. An explicit link is never moved by a fitting post. A recovered link is never written into `my_posts`.
+- **Post reconciliation keeps decisions apart (P0-18b).** `ownresults.store_posts` matches a logged post with a stored one exactly only when the decision id is also equal, and as compatible only when the decision ids do not differ (an unknown one is compatible). Two posts identical in every other way (character, realm, second, item, suffix, units, price, listing time, deposit, post number, no auction id) but naming two different decisions are two posts, whatever the file and import order. If both name the **same** auction id, that is a contradiction: the logged one is kept whole as evidence in `my_post_collisions`, never as a post and never merged.
 
 ## 7. Import, conflicts, acknowledgement, retry
 
@@ -142,6 +144,7 @@ The record now separates five states. A dispatch is never shown as an observed l
 - `journalAck` in the next Data.lua lists `{install = {session = "1-57,59"}}` from committed rows (decisions and E records) of sessions imported in the last 180 days.
 - **An id with an unresolved conflict is left out**, so the addon keeps it. It acknowledges an id, not a content.
 - The addon removes a record only if its exact id is listed, and only beyond the newest 500 acknowledged records or once those are older than 7 days.
+- **Residual risk: the ack names ids, not contents.** An ack issued **before** a conflicting payload was detected (the app had stored only the first content) still lists that id. If the addon then holds a different content under it, it may drop that content once the keep window passes, without the app having seen it. Leaving conflicts out of the ack protects only conflicts the app has already detected. Binding the ack to content fingerprints would close this; it is not part of the MVP.
 
 | Ack situation | Effect |
 |---|---|
@@ -195,6 +198,10 @@ Run on the v22 scratch copy made in PR 5 from backup `20261213-130333` (`docs/au
 | Ambiguous / foreign events | `unknown` (`fifo`, `foreign`) | Lua `test_events_that_could_be_another_post_never_confirm`, `test_a_foreign_post_in_the_window_makes_the_event_unknown`; app `test_the_execution_status_comes_only_from_evidence` |
 | Dialog cancelled | `not_sent`, no evidence | Lua `test_a_cancelled_dialog_waits_for_no_evidence`; app `test_posts_not_sent_or_refused_at_the_call` |
 | Two identical posts | Each linked to the decision it names | `test_two_identical_posts_each_link_to_the_decision_they_name` |
+| Identical posts, full old key equal, two SV files, repeated and reversed | Two posts, each its own decision | `test_identical_posts_of_two_saved_files_stay_two_posts_by_their_decisions` |
+| Two decisions naming one auction id | Contradiction kept as evidence | `test_two_decisions_on_one_auction_id_are_a_contradiction_kept_as_evidence` |
+| Two identical posts, two creation events | Both `same` → `unknown`, never confirmed | Lua `test_two_identical_posts_never_get_an_individual_id` |
+| Two confirmations, different auction ids | `unknown`, no reference | app `test_the_execution_status_comes_only_from_evidence` |
 | Two decisions competing for one post | Both `ambiguous`, post unlinked | `test_two_decisions_competing_for_one_post_link_to_none_of_it` |
 | Late candidate | `recovered` → `ambiguous` | `test_a_recovered_link_is_reconsidered_when_a_later_candidate_arrives` |
 | Reversed import order | Same links | `test_the_journal_before_its_posts_links_once_they_arrive` |
@@ -236,9 +243,12 @@ Run on the v22 scratch copy made in PR 5 from backup `20261213-130333` (`docs/au
 |---|---|---|---|
 | P0-17 Sent is not confirmed | Confirmed | `sent`/`awaiting` vs E records confirmed / failed / unknown (§5) | Attribution is conservative: with several posts in flight most outcomes stay `unknown`. A SHOW_ERROR not caused by the post (e.g. another AH action through a UI we do not see) while exactly one post waits would be read as `failed` |
 | P0-18 Persistent decision-to-post identity | Confirmed | decision id in the post log before dispatch; explicit link; recovery recomputed with confidence levels (§6) | Posts of 2.7.x or with a lost post log entry can only be recovered or stay unmatched |
-| P0-19 Ack and conflicting content | Confirmed | `dj_conflict` keeps every content; conflicting ids out of the ack (§7) | Restore limit in §7; conflicts are resolved only by hand (`resolved_at`) |
+| P0-19 Ack and conflicting content | Confirmed | `dj_conflict` keeps every content; conflicting ids out of the ack (§7) | Restore limit and ack-by-id risk in §7; conflicts are resolved only by hand (`resolved_at`) |
 | P1-20 Immutable recommendation | Partially confirmed (price and hours were kept; duration, quantity and settings were not captured at production) | Frozen recommendation; OVERRIDE rule (§4) | The recommended hours are those the UI showed; a recommendation without a quantity has no quantity comparison |
 | P1-21 Coverage and retry | Confirmed | independent denominator; journal retry on unchanged file (§7, §12) | Coverage still depends on the post log entry being saved |
+| P0-17b Identical consecutive posts (final review) | Confirmed | earlier `same` assignments count as guesses; contradictory confirmed ids → unknown (§5) | `same` ids still pair sale mails (identical posts, no effect on results) |
+| P0-18b Explicit identity in post reconciliation (final review) | Confirmed | decision id in exact and compatible matching; same-auction contradictions kept as evidence (§6) | Posts without a decision id still match as before |
+| Ack residual risk (final review) | Documented | §7 | An ack issued before a conflict was detected names the id |
 | P1-22 Market provenance | Confirmed | `kpi_market_runs` + per-market fields (§3) | Markets published before this build carry no run; full settings kept 30 days unless snapshotted |
 
 ## 14. Acceptance status
