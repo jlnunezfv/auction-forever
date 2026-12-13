@@ -43,6 +43,9 @@ MIN_ROI = 0.0           # a sold flip succeeds when result / cost is above this
 UNSOLD_VALUE = 1.0      # unsold units are worth this share of the 24 h price after the cut
 HISTORY_DAYS = 90       # flips shown: bought in the last N days (0 = all)
 ONLY_PLANNED = False    # only purchases with a planned resale price
+# PR 5: the section of the Broker Buy list a purchase came from (my_buys.buy_for)
+BUY_FOR_TEXT = {"flip": "Flips", "list": "Buy list", "craft": "Crafting",
+                None: "Not recorded"}
 
 STATUS_TEXT = {"profit": "Sold with profit", "loss": "Sold at a loss",
                "unsold": "Unsold (failed)", "pending": "Pending"}
@@ -85,7 +88,8 @@ def group_buys(buys: list[dict], minutes: float) -> list[dict]:
              "market": b.get("market") or "", "character": b.get("character") or "",
              "bought_at": b["bought_at"], "last_at": b["bought_at"],
              "units": b["quantity"], "cost": b["quantity"] * b["unit_price"],
-             "target": b.get("target_price"), "buys": 1, "source": b.get("source") or ""}
+             "target": b.get("target_price"), "buys": 1, "source": b.get("source") or "",
+             "buy_for": BUY_FOR_TEXT.get(b.get("buy_for"), BUY_FOR_TEXT[None])}
         last[key] = f
         out.append(f)
     return out
@@ -180,8 +184,13 @@ def load(conn, region: str, home_market: str, now: float | None = None,
     now = int(now or time.time())
     days = HISTORY_DAYS if days is None else days
     buys = _rows(conn, "SELECT item_id, suffix, market, character, bought_at, quantity,"
-                 " unit_price, target_price, source FROM my_buys"
-                 " WHERE region = ? AND paper = 0", (region,))
+                 " unit_price, target_price, source, buy_for FROM my_buys"
+                 " WHERE region = ? AND paper = 0", (region,)) or _rows(
+        conn, "SELECT item_id, suffix, market, character, bought_at, quantity, unit_price,"
+        " target_price, source FROM my_buys WHERE region = ? AND paper = 0", (region,))
+    # PR 5 (A4-17): reagents bought for crafting are not flips (they are used up)
+    crafts = [b for b in buys if b.get("buy_for") == "craft"]
+    buys = [b for b in buys if b.get("buy_for") != "craft"]
     if ONLY_PLANNED:
         buys = [b for b in buys if b.get("target_price")]
     if not buys:
@@ -239,4 +248,5 @@ def load(conn, region: str, home_market: str, now: float | None = None,
     out.flips.sort(key=lambda f: -f["bought_at"])
     out.summary = summarize(out.flips)
     out.summary["days"] = days
+    out.summary["craft_buys_left_out"] = len(crafts)   # PR 5: bought for crafting
     return out

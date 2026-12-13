@@ -349,6 +349,9 @@ def count_collided(conn, keys=None) -> None:
                          " AND quantity=? AND unit_price=?", keys)
 
 
+BUY_FOR = ("flip", "craft", "list")   # sections of the Broker Buy list (Buy.lua)
+
+
 def import_broker(conn, db: dict, region: str, now: float | None = None) -> tuple[int, int]:
     """Stores the new posts of the postLog and the purchases of the buyLog
     (my_buys, the cost of your holdings) and replaces the inventory of the
@@ -385,14 +388,22 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                                _num(e.get("quantity")), _num(e.get("unitPrice")))
         if not (at and item and qty and unit):
             continue
+        # PR 5 (A4-17): the section of the buy list it was bought from
+        buy_for = str(e["source"]) if e.get("source") in BUY_FOR else None
         buys.append((region, e.get("market"), str(e.get("character") or ""), at, item,
-                     str(e.get("suffix") or ""), qty, unit, "buy tab", _num(e.get("resell"))))
+                     str(e.get("suffix") or ""), qty, unit, "buy tab", _num(e.get("resell")),
+                     buy_for))
     if buys:
         with addon_tx(conn):  # addon.db only
             conn.executemany(
                 "INSERT OR IGNORE INTO my_buys (region, market, character, bought_at, item_id,"
-                " suffix, quantity, unit_price, source, paper, target_price)"
-                " VALUES (?,?,?,?,?,?,?,?,?,0,?)", buys)
+                " suffix, quantity, unit_price, source, paper, target_price, buy_for)"
+                " VALUES (?,?,?,?,?,?,?,?,?,0,?,?)", buys)
+            # purchases imported before PR 5 get what they were for (nothing else changes)
+            conn.executemany(
+                "UPDATE my_buys SET buy_for = ? WHERE region=? AND character=? AND bought_at=?"
+                " AND item_id=? AND quantity=? AND unit_price=? AND source=? AND buy_for IS NULL",
+                [(b[10], b[0], b[2], b[3], b[4], b[6], b[7], b[8]) for b in buys if b[10]])
     tries = []
     for e in _list(db.get("buyTries")):
         if not isinstance(e, dict):

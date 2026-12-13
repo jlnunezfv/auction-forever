@@ -538,7 +538,9 @@ CREATE TABLE IF NOT EXISTS my_buys (
     target_price INTEGER,         -- resale price planned when bought
     note        TEXT,
     closed_at   INTEGER,          -- paper trades: when the simulation ended
-    paper_result INTEGER          -- paper trades: simulated net copper
+    paper_result INTEGER,         -- paper trades: simulated net copper
+    buy_for     TEXT              -- PR 5: the Broker Buy list section it was bought from:
+                                  -- flip / craft / list; NULL = not known (older imports)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ix_my_buys_key
     ON my_buys (region, character, bought_at, item_id, quantity, unit_price, source);

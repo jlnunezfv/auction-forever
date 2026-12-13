@@ -292,6 +292,8 @@ def _v22(conn: sqlite3.Connection) -> None:
             raise RuntimeError(f"my_posts copy has {after} rows, not {before}: nothing changed")
         conn.execute(f"DROP TABLE {schema}.my_posts")
         conn.execute(f"ALTER TABLE {schema}.my_posts_v22 RENAME TO my_posts")
+    if "buy_for" not in _columns(conn, "my_buys"):     # PR 5 (A4-17): what a purchase was for
+        conn.execute(f"ALTER TABLE {schema_of(conn, 'my_buys')}.my_buys ADD COLUMN buy_for TEXT")
     if "reconciled" not in _columns(conn, "my_post_collisions"):
         conn.execute(f"ALTER TABLE {schema_of(conn, 'my_post_collisions')}.my_post_collisions"
                      " ADD COLUMN reconciled INTEGER")
