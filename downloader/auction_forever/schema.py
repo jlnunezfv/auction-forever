@@ -417,9 +417,9 @@ CREATE TABLE IF NOT EXISTS my_post_collisions (
     item_id     INTEGER NOT NULL,
     quantity    INTEGER NOT NULL,
     unit_price  INTEGER NOT NULL,
-    fingerprint TEXT NOT NULL,    -- order in its file | suffix | duration | deposit | seq
+    fingerprint TEXT NOT NULL,    -- suffix|duration|deposit|auction id|seq#n-th identical one
     reason      TEXT,
-    detail      TEXT,             -- JSON: suffix, name, duration, deposit, auction id, ...
+    detail      TEXT,             -- JSON: post = every field of the logged post
     imported_at INTEGER NOT NULL,
     PRIMARY KEY (region, character, posted_at, item_id, quantity, unit_price, fingerprint)
 );

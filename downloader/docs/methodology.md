@@ -1805,8 +1805,11 @@ changed.
 **Posts in the same second.** A post is stored under character, time (to the second),
 item, units and unit price. Two posts that share all of these but differ in suffix, listing
 time, deposit, auction id or the addon's post number (seq, 2.6.0) are different posts: the
-first is kept, the other is saved whole in a separate table (my_post_collisions) and the kept
-post is flagged as collided, so its id is not trusted and nothing is lost or merged. A post
-seen again (the same file imported again, or the id found later) only fills in what it lacked.
+first is kept, the other is saved with every field of its log in a separate table
+(my_post_collisions, told apart by suffix, listing time, deposit, auction id and post number)
+and the kept post is flagged as collided, so its id is not trusted and nothing is lost or
+merged. A post seen again (the same file imported again, or the id found later) only fills in
+what it lacked, when exactly one stored post can be it; when several can, the new reading is
+kept beside them, marked uncertain.
 A full post identity built on the post number comes with the measurement work of the next
 step (Phase 0, PR 5).

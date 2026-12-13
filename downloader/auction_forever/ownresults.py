@@ -148,21 +148,56 @@ def _key(r) -> tuple:
 
 
 def _same_post(old: tuple, new: tuple) -> bool:
-    """Whether two posts with one key are the same post read twice: the same
-    suffix, duration and deposit, and no different auction id or post number
-    (an id or number one of them lacks does not tell them apart)."""
+    """Whether two posts with one key may be the same post read twice: the
+    same suffix, duration and deposit, and no different auction id or post
+    number (an id or number one of them lacks does not tell them apart)."""
     (s1, d1, p1, a1, q1), (s2, d2, p2, a2, q2) = old, new
     return (s1, d1, p1) == (s2, d2, p2) and (a1 is None or a2 is None or a1 == a2) \
         and (q1 is None or q2 is None or q1 == q2)
 
 
+def _adds_to(old: tuple, new: tuple) -> bool:
+    """Whether new knows an auction id or post number that old lacks."""
+    return (old[3] is None and new[3] is not None) or (old[4] is None and new[4] is not None)
+
+
+_FIELDS = tuple(c.strip() for c in _POST_COLUMNS.split(","))
+
+
+def _fingerprint(mine: tuple, occurrence: int) -> str:
+    """What tells a post apart from others with its key: suffix, duration,
+    deposit, auction id and post number, plus its place among identical ones
+    of one file (old logs can hold the same post twice with nothing else)."""
+    return "|".join("" if v is None else str(v) for v in mine) + f"#{occurrence}"
+
+
+def _stored_collisions(conn, k: tuple) -> list[dict]:
+    out = []
+    for fp, detail in conn.execute(
+            "SELECT fingerprint, detail FROM my_post_collisions WHERE region=? AND character=?"
+            " AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?", k):
+        d = json.loads(detail or "{}")
+        post = d.get("post") or {}
+        out.append({"fp": fp, "detail": d,
+                    "mine": (post.get("suffix"), post.get("duration_h"), post.get("deposit"),
+                             post.get("auction_id"), post.get("seq")), "used": False})
+    return out
+
+
 def store_posts(conn, rows: list, now: int) -> int:
     """Stores postLog rows in my_posts (review P1-11). Its key has one-second
-    resolution and no suffix, duration or deposit, so two posts can share it.
-    Such a post is never dropped silently: it goes to my_post_collisions, and
-    the stored post with that key gets collided > 0 (its auction id is then
-    not trusted). A file read again changes nothing. Returns new posts."""
+    resolution and no suffix, duration, deposit or id, so two posts can share
+    it. Such a post is never dropped: it goes whole (every field of the log)
+    to my_post_collisions, and the stored post with that key gets
+    collided > 0 (its auction id is then not trusted).
+
+    A post read again changes nothing; one that comes back with an auction id
+    or post number it lacked fills it in (in my_posts or in its collision
+    row) when exactly one stored post can be it. When several could, it is
+    kept as one more collision row marked uncertain: PR 5 (Measurement
+    Integrity) reconciles them. Returns new posts in my_posts."""
     stored: dict = {}
+    collisions: dict = {}
     for r in rows:
         k = _key(r)
         if k not in stored:
@@ -170,28 +205,62 @@ def store_posts(conn, rows: list, now: int) -> int:
                 "SELECT suffix, duration_h, deposit, auction_id, seq FROM my_posts WHERE region=?"
                 " AND character=? AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?",
                 k).fetchone()
-            stored[k] = tuple(row) if row else None
-    seen: dict = {}
-    insert, enrich, clashes = [], [], []
+            stored[k] = [tuple(row) if row else None, False]   # post, matched in this batch
+            collisions[k] = _stored_collisions(conn, k)
+    occurrences: dict = {}
+    insert, enrich, clashes, updates = [], [], [], []
     for r in rows:
         k = _key(r)
         mine = (r[4], r[8], r[9], r[21], r[23])
-        n = len(seen.setdefault(k, []))
-        seen[k].append(mine)
-        if n == 0 and stored[k] is None:
+        kept = stored[k]
+        if kept[0] is None:
             insert.append(r)
-        elif n == 0 and _same_post(stored[k], mine):
+            kept[0], kept[1] = mine, True
+            continue
+        if not kept[1] and _same_post(kept[0], mine):
             enrich.append(r)
+            kept[1] = True
+            continue
+        occurrence = occurrences.get((k, mine), 0)
+        occurrences[(k, mine)] = occurrence + 1
+        fp = _fingerprint(mine, occurrence)
+        known = collisions[k]
+        exact = [c for c in known if c["fp"] == fp and not c["used"]]
+        if exact:
+            exact[0]["used"] = True
+            continue
+        free = [c for c in known if not c["used"] and _same_post(c["mine"], mine)]
+        poorer = [c for c in free if _adds_to(c["mine"], mine)]
+        richer = [c for c in free if _adds_to(mine, c["mine"])]
+        post = dict(zip(_FIELDS, r))
+        if len(poorer) == 1 and not richer:
+            # the same post came back with its id or number: fill it in
+            c = poorer[0]
+            c["used"] = True
+            merged = {f: (c["detail"].get("post") or {}).get(f) for f in _FIELDS}
+            merged.update({f: v for f, v in post.items() if merged.get(f) is None})
+            detail = {**c["detail"], "post": merged,
+                      "earlier": c["detail"].get("earlier", []) + [c["fp"]]}
+            updates.append((fp, json.dumps(detail), *k, c["fp"]))
+            c["fp"] = fp
+            c["mine"] = (merged["suffix"], merged["duration_h"], merged["deposit"],
+                         merged["auction_id"], merged["seq"])
+            continue
+        if len(richer) == 1 and not poorer:
+            richer[0]["used"] = True      # read before its id: nothing new
+            continue
+        if poorer or richer:
+            why = (f"may be the same post as {len(poorer) + len(richer)} stored ones"
+                   " (identity uncertain: kept, to reconcile in PR 5)")
+        elif kept[1]:
+            why = "another post of the same file has this key"
         else:
-            why = ("another post of the same file has this key" if n
-                   else "a different post with this key is stored")
-            clashes.append((*k, f"{n}|{r[4]}|{r[8]}|{r[9]}|{r[23]}", why,
-                            json.dumps({"suffix": r[4], "name": r[5], "duration_h": r[8],
-                                        "deposit": r[9], "auction_id": r[21],
-                                        "id_match": r[22], "seq": r[23]}), now))
+            why = "a different post with this key is stored"
+        known.append({"fp": fp, "detail": {"post": post}, "mine": mine, "used": True})
+        clashes.append((*k, fp, why, json.dumps({"post": post}), now))
     before = conn.total_changes
     conn.executemany(f"INSERT OR IGNORE INTO my_posts ({_POST_COLUMNS})"
-                     f" VALUES ({','.join('?' * 24)})", insert)
+                     f" VALUES ({','.join('?' * len(_FIELDS))})", insert)
     new = conn.total_changes - before
     # T4: the game names the auction a moment after the post: a post
     # imported before that gets its id now
@@ -200,6 +269,14 @@ def store_posts(conn, rows: list, now: int) -> int:
         " AND character=? AND posted_at=? AND item_id=? AND quantity=? AND unit_price=?"
         " AND auction_id IS NULL",
         [(r[21], r[22], r[23], *_key(r)) for r in enrich if r[21]])
+    conn.executemany(
+        "UPDATE my_posts SET seq = ? WHERE region=? AND character=? AND posted_at=? AND item_id=?"
+        " AND quantity=? AND unit_price=? AND seq IS NULL",
+        [(r[23], *_key(r)) for r in enrich if r[23] is not None])
+    conn.executemany(
+        "UPDATE my_post_collisions SET fingerprint = ?, detail = ? WHERE region=? AND character=?"
+        " AND posted_at=? AND item_id=? AND quantity=? AND unit_price=? AND fingerprint=?",
+        updates)
     if clashes:
         conn.executemany(
             "INSERT OR IGNORE INTO my_post_collisions (region, character, posted_at, item_id,"
