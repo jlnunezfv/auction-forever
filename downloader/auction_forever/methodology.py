@@ -1611,6 +1611,56 @@ unreadable and conflicting records and unexplained gaps. Zero unexplained gaps d
 that nothing was lost. /pbf journal off stops recording new posts only: waiting records are kept
 and still imported and acknowledged.</p>
 """),
+        ("pitbacktest", "29. Point-in-time backtest (Phase 0, PR 7A)", """
+<p><b>What it is.</b> An offline tool (python -m auction_forever.pitbacktest &lt;backups folder&gt;
+&lt;stamp&gt; --now &lt;unix time&gt; --days &lt;n&gt;) that replays pricing policies on your own
+past posts and scores them on what happened. It only reads a backup (or an extract of one it
+builds with --extract-to): it changes no price, setting, rule or database, and the app never
+reads its results.</p>
+<p><b>Opportunities.</b> Your posts of the window whose result is complete at "now" (every
+unit came back by mail as sold or expired; mails after "now" are not read), each in the house it
+was posted in (your house, else the only house of the market with data). Posts still listed or
+with a cancelled unit are counted and left out.</p>
+<p><b>Policies.</b> Observed: the price you posted. Champion: the cheapest other auction minus
+1 copper, from the Price Broker search on screen at the click when it had answered. App
+recommendation: the newest daily statistics picture the app had published before the post
+(section 27). Nothing is optimised.</p>
+<p><b>Strict and approximate.</b> The database records when an API picture was taken, not when
+the app downloaded it. The strict replay therefore never uses an API picture. The approximate
+replay assumes a picture available 0, 5, 15 or 60 minutes after it was taken (each reported
+apart) and uses that picture's own cheapest price per item, so an auction missing from it is not
+counted; only when those rows were not kept is the book rebuilt from first and last sightings,
+and the decision says so. A decision never reads an auction's end, outcome, units left, cancel
+signal or sale chance. Tests rebuild the database as it was at a cut time (and with pictures
+removed by availability) and check that no decision changes.</p>
+<p><b>Evidence.</b> Observed only when the policy's price is exactly the posted price, with how
+the mails were tied to the post (confirmed by auction id, unique, or heuristic). Simulated
+(commodities only): the whole stack sells when buyers took at least its units at a higher unit
+price within the listing time, from auctions not identified as yours, in the same house; else
+nothing sells and the deposit is lost. Censored: the listing time ends after "now", never counted
+as unsold. Not simulated: gear, no listing time or house unknown. The same rule on the posted
+price is compared with what happened (confusion matrix, accuracy against the majority class,
+errors in units and gold). Differences are labelled "policy minus champion"; their interval is
+sampling uncertainty only, and the simulator's error is reported apart. Simulated results are
+estimates: no policy is declared better from them.</p>
+<p><b>Corrections.</b> The baseline (S0) runs with every correction off and is checked against
+the Selling results (a regression test of the same pairing). Reappearing auctions not counted
+as sales (S1), sales capped at the units listed (S2) and both (S3) are flags of the replay, each
+reported against S0. They change only the replay's sale windows, not the item statistics: their
+effect on demand, chances and prices is a separate step (PR 7B).</p>
+<p><b>Reproducibility.</b> The report records the source (whole backup or extract), "now", the
+window, the code commit and a hash of each module, every value the replay uses, and a hash of
+every input table, with a SHA-256 of its results: the same inputs give the same bytes. An extract
+is resumed and replayed only when its manifest, its source's identity, the region, "now" and the
+window match, and only once it is complete.</p>
+<p><b>Three different times.</b> Decisions read only what was available at the post. Outcomes
+are scored only for listing windows that ended by "now". The labels used to score them (ended,
+sold units, last seen, cancellation signals) are the backup's final state: no older version of
+a label is kept, so a result is not an exact reconstruction of what was known at "now". Sales
+revised after "now" (an auction seen again or updated) are counted in the report; they may move
+a score, never a decision. Your posts, mails and sellers seen in game count as yours only from
+their time; your home house is taken from all in-game scans of the backup (retrospective).</p>
+"""),
     ]
 
 

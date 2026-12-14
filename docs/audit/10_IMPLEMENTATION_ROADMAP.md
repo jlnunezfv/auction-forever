@@ -93,12 +93,21 @@ Phase 0 audit, 13-12-2026; **revised after the user's external review**. **Appro
   * Rollback: `/pbf journal off` stops new captures only (waiting records kept and still imported); full rollback = reinstall Price Broker 2.7.x.
   * Operational acceptance (≥ 95 % of eligible posts linked over 7 days, zero unexplained gaps, which is still not proof of no loss) has not started: it needs 2.8.0 in game. In-game cases J-01 to J-11 are pending.
 
-### PR 7 — Point-in-Time Backtesting and correction replay (04 §6, §8)
-* **Scope:** replay of the deployed Champion and of each Challenger from the daily snapshots and backups, reading only data available at decision time; invariance test (truncating the DB at decision time changes no decision); flags for each data-bias correction of 04 §8.1, default off; the step-by-step replay report scored on L1 truth.
+### PR 7A — Point-in-Time replay foundation (04 §6, §8)
+* **Scope:** replay of the observed price, the Champion and the app's recommendation on your own complete posts, reading only data available at decision time, in a **strict** replay (only data whose availability time is recorded: no API picture, since no download time is stored) and an **approximate** one (API picture available a stated delay after it was taken, sensitivity 0 / 5 / 15 / 60 min); evidence levels observed (exact price; confirmed / unique / heuristic pairing), simulated (commodities, the post's own house, own sales left out), censored (window after `now`), not simulated; simulator validation; replay flags for A2-01 split into `reappear` and `cap_units` (S1, S2, S3 against S0), default off, read by nothing in the app.
 * **Depends on:** PR 5 (snapshots).
-* **Acceptance:** invariance test passes; report reproducible from (backup stamp, `now`, commit); S0 run reproduces today's numbers exactly.
-* **Tests:** leakage tests (A3-45), golden-file test of the report on a fixture DB.
-* **Rollback:** revert; production unaffected (flags off).
+* **Acceptance:** invariance tests pass (strict, approximate, availability by independent truncation, real subset); report reproducible from (backup stamp, `now`, commit) with a full input fingerprint; S0 reproduces the Selling results (a regression test, not L1 validation).
+* **Tests:** leakage tests (A3-45), golden file on a fixture DB, horizon, attribution, house, exact evidence, validation.
+* **Rollback:** revert; production unaffected.
+* **Status (2026-12-14):** PR #105, branch `claude/pr7-pit-backtest-*`, revised after the user's independent review (P0-23 to P1-28); not merged until the user's explicit approval. Report: `docs/audit/16_PR7_POINT_IN_TIME_BACKTEST.md`. Real backup 20261213-130333 (extract built by the tool): 393 opportunities, S0 = Selling results 393/393; S1 / S2 / S3 change 0 simulated outcomes (which says nothing about their effect on the statistics: PR 7B).
+
+### PR 7B — Isolated statistics recomputation and A2-01 impact engine
+* **Scope:** recompute the item statistics in a sandbox copy for S0 and for each A2-01 correction (`reappear`, `cap_units`, both), and compare label mix, demand, percentiles, probabilities, recommended prices and the exported decisions (Data.lua fields), item by item, scored on L1 truth where it exists.
+* **Depends on:** PR 7A approved. **Not started until the user approves PR 105.**
+* **Acceptance:** S0 recomputation identical to the stored statistics of the backup; every difference attributed to one correction; no production change.
+
+### Corrections 2–6 of 04 §8.1
+* After the dependencies of PR 8 (full decision coverage) and PR 9 (unified pairing, outcomes), each evaluated alone in the replay before any production activation (PR 10).
 
 ### PR 8 — Decision Journal Full Decision Coverage
 * **Scope:** opportunity life cycle and dedupe; WAIT / VENDOR / DISENCHANT / NONE; overflow path and warnings (06 §2, §6).
