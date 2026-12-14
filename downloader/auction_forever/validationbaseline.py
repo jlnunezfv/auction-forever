@@ -2,42 +2,48 @@
 
 An offline tool (Phase 0). From one backup it builds, in a throw-away copy:
 
-* a versioned **validation dataset**: one row per own post up to the
-  evaluation cutoff, with its outcome kind (full sale, partial sale, full
-  expiry, residual expiry, cancellation, censored, unresolved), its evidence
-  grade and the independent heuristic API link, the journal decision behind
-  it and whether that evidence is conflicted or operationally unvalidated;
+* a versioned **validation dataset**: one row per own post up to the event
+  cutoff, with separate axes that are never merged: mail-to-post identity,
+  post-to-API identity, outcome completeness and outcome class, conflict and
+  operational validation status (review P0-50);
 * a **manifest** binding the dataset to its inputs (SHA-256 of every byte of
   the backup files, input hashes of posts, mails and journal, the code, the
-  pairing and accounting parameters, the statistics run and its settings,
-  the cutoff and the evidence vintage) and to its own content hash;
-* the **frozen baseline**: the production behaviour (the stored statistics
-  and the Data.lua entries the addon reads, for the items you posted) kept
-  apart from the predefined **Champion** policy (cheapest other minus the
-  minimum decrement, replayed by PR 7A), the label mix and grades, sample
-  sizes and exclusions;
-* the **evidence quality and selection-bias report**: coverage by grade, how
-  each validation subset differs from the whole universe, and how much an
-  estimated error depends on the identity required;
-* the **feasibility matrix** of the six corrections (04 §8.1) and of the
-  economic Champion-Challenger step: sample available, clustering, minimum
-  detectable effect, verdict.
+  pairing and accounting parameters, the full effective statistics settings,
+  the five times below and the dataset's own hash);
+* the **frozen baseline**: the production behaviour (stored statistics and
+  the Data.lua entries that today's export code projects from them, not the
+  bytes the addon loaded) kept apart from the limited PR 7A price replay,
+  which is not the full economic Champion; external PR 7A / 7B reports are
+  bound only when compatible, else kept as historical references (P0-51);
+* the **evidence quality and selection-bias report** and the answers to the
+  review's descriptive questions;
+* **experiment-specific eligibility and readiness** (10G forecast
+  observations, 10H opportunity coverage) computed from the data, separate
+  from sample sizes (P0-52), and the feasibility matrix with exact and
+  cluster-aware planning estimates (P1-53).
 
-Grades (never merged; a heuristic link is never confirmed identity):
+Times (review P0-49), kept apart and all recorded:
 
-* ``confirmed_identity``: every unit resolved by exact mail evidence (one
-  id namespace; none today, ``outcomes.ID_NAMESPACES_EQUIVALENT``);
-* ``unique_mail``: every unit resolved, each mail tied to this post alone;
-* ``ambiguous``: a unit without a mail while a mail could be this post's;
-* ``unresolved``: units past their listing time with no mail;
-* ``censored``: units still listed at the cutoff (outcome not known yet).
+* statistics computation time: the stored run's clock (``item_kpis``);
+  the PR 7B preflight refuses a production baseline when the backup holds
+  data after it or statistics of mixed vintages;
+* decision time: each post's ``posted_at`` (a journal decision's ``at``);
+* outcome event cutoff: only posts made and mails received by then;
+* evidence availability: only evidence imported by then;
+* retrospective evidence vintage: what the backup holds (the newest import
+  used, and the API auctions in their FINAL state at the backup). An API
+  ending after the event cutoff is reported open at the cutoff, never as a
+  label known then; the API's labels themselves are retrospective.
 
-The API link (``api_grade``: heuristic_unique / ambiguous / none / no_house)
-is a second, independent axis: ``outcomes.api_links`` over the whole post
-universe. Clean evaluation excludes conflicted journal evidence.
+Identity: a post-to-API link is (region, house id, auction id), never an
+auction id alone. ``confirmed`` post-to-API identity needs evidence that does
+not exist today (``API_IDENTITY_CONFIRMED``): that subset stays empty.
+
+Status: exploratory. This backup has already been examined; confirmatory
+tests need a prospective sample after a freeze date (docs/audit/20 §6).
 
 Nothing here changes a price, a setting, a statistic or anything in game, and
-no correction is applied: corrections are only prepared (docs/audit/20).
+no correction is applied.
 
     python -m auction_forever.validationbaseline <backups> <stamp> --work <dir> \\
         --out <dir> [--horizon 168] [--pit-report f.json] [--impact-report f.json]
@@ -51,6 +57,7 @@ import hashlib
 import io
 import json
 import math
+import random
 import shutil
 import sqlite3
 import sys
@@ -62,32 +69,99 @@ from . import correctionimpact as ci
 from . import outcomes as oc
 from . import pitbacktest
 
-DATASET_VERSION = 1
+DATASET_VERSION = 2
 REGION = "eu"
 HORIZON_H = 168            # the final outcome: every listing (<= 24 h + slack) has ended
-GRADES = ("confirmed_identity", "unique_mail", "ambiguous", "unresolved", "censored")
+API_IDENTITY_CONFIRMED = False   # no evidence joins a post to an API auction for certain
+ANALYSIS_STATUS = ("exploratory: this backup has already been examined; confirmatory tests"
+                   " use a prospective sample collected after the protocol freeze")
+HOLDOUT_KEY = "pr10a-holdout-20261214"   # frozen item split (docs/audit/20 §6)
+HOLDOUT_SHARE = 5                        # 1 item in 5 is holdout
+MIN_CLUSTERS = 20          # fewer clusters: no cluster bootstrap, the limitation is stated
+BOOTSTRAP = 2000
+SEED = 20261214
 KINDS = ("full_sale", "partial_sale", "full_expiry", "residual_expiry", "partial_expiry",
          "cancellation", "mixed", "censored", "unresolved")
-API_GRADES = {"unique": "heuristic_unique", "ambiguous": "ambiguous", "none": "none",
-              "no_house": "no_house"}
+API_IDENTITY = {"unique": "heuristic_unique", "ambiguous": "ambiguous", "none": "none",
+                "no_house": "no_house"}
 COLUMNS = ("post_key", "character", "realm", "market", "item_id", "suffix", "gear", "commodity",
-           "liquidity", "posted_at", "day", "duration_h", "quantity", "unit_price", "lowest",
-           "price_mode", "deposit", "kind", "grade", "mail_evidence", "sold_qty",
-           "expired_qty", "cancelled_qty", "pending_qty", "unresolved_qty", "full_observation",
-           "sold_all", "gross", "cut", "deposit_basis", "api_grade", "api_auction_id",
-           "api_outcome", "api_label", "api_cancel_signal", "decision_id", "journal_action",
-           "journal_validation", "journal_conflict", "clean", "evidence_available_at")
+           "liquidity", "holdout", "posted_at", "day", "duration_h", "quantity", "unit_price",
+           "lowest", "price_mode", "deposit",
+           "mail_identity", "api_identity", "completeness", "outcome_class", "kind",
+           "status", "validation",
+           "sold_qty", "expired_qty", "cancelled_qty", "pending_qty", "unresolved_qty",
+           "full_observation", "sold_all", "gross", "cut", "deposit_basis",
+           "api_region", "api_house_id", "api_auction_id", "api_ended_at", "api_last_seen",
+           "api_state_at_cutoff", "api_outcome", "api_label", "api_cancel_signal",
+           "decision_id", "journal_action", "journal_conflict", "clean",
+           "evidence_available_at")
 Z_A = 1.959964            # two-sided 5 %
 Z_B = 0.841621            # power 80 %
+# 10H readiness: the share of each component an economic comparison needs (docs/audit/20 §5)
+READINESS = {"opportunity_identity": 0.95, "champion_candidate": 0.95,
+             "challenger_candidate": 0.95, "economic_outcome": 0.80, "acquisition_cost": 0.80,
+             "activity_time": 0.80, "operationally_validated": 1.0}
+PLANNING_EFFECT = 0.10    # reference planning effect (an assumption the user sets, 04 §4.3)
 
 
 class BaselineError(Exception):
-    """A backup, work folder or output the tool refuses to use."""
+    """A backup, work folder, report or output the tool refuses to use."""
+
+
+# -- times ---------------------------------------------------------------------------------------
+def times_of(stats_now: int, event_cutoff: int | None = None,
+             available_by: int | None = None) -> dict:
+    """The five times (review P0-49). Defaults: the event cutoff and the
+    availability are the statistics time, so the production behaviour and
+    the evidence describe one moment."""
+    cut = stats_now if event_cutoff is None else event_cutoff
+    return {"statistics_computed_at": stats_now,
+            "decision_time": "per row: the post's posted_at (journal: the decision's at)",
+            "outcome_event_cutoff": cut,
+            "evidence_available_by": cut if available_by is None else available_by,
+            "retrospective_vintage": "posts and mails as imported by the availability time;"
+                                     " API auctions in their final state at the backup (an"
+                                     " ending after the event cutoff is open at the cutoff)"}
+
+
+def temporal_checks(conn, region: str, times: dict) -> dict:
+    """The PR 7B preflight (no input row after the statistics time, one
+    statistical vintage) and what the backup holds after the cutoffs. A
+    failed preflight refuses the production baseline, never silently
+    filters it."""
+    out: dict = {}
+    try:
+        out["preflight"] = {"status": "ok", **ci.preflight(conn, region,
+                                                           times["statistics_computed_at"])}
+    except ci.ImpactError as exc:
+        out["preflight"] = {"status": "refused", "reason": str(exc)}
+    cut, avail = times["outcome_event_cutoff"], times["evidence_available_by"]
+    later = {
+        "posts_after_event_cutoff": "SELECT COUNT(*) FROM my_posts WHERE region=? AND"
+                                    " posted_at > ?",
+        "mails_after_event_cutoff": "SELECT COUNT(*) FROM my_auction_results WHERE region=?"
+                                    " AND received_at > ?",
+        "api_endings_after_event_cutoff": "SELECT COUNT(*) FROM auctions WHERE region=? AND"
+                                          " ended_at > ?",
+        "snapshots_after_event_cutoff": "SELECT COUNT(*) FROM snapshots WHERE region=? AND"
+                                        " taken_at > ?"}
+    for name, sql in later.items():
+        rows = pitbacktest._rows(conn, sql, (region, cut))
+        out[name] = int(rows[0][0] or 0) if rows else None
+    for name, sql in (("posts_imported_after_availability", "SELECT COUNT(*) FROM my_posts"
+                       " WHERE region=? AND imported_at > ?"),
+                      ("mails_imported_after_availability", "SELECT COUNT(*) FROM"
+                       " my_auction_results WHERE region=? AND imported_at > ?"),
+                      ("journal_imported_after_availability", "SELECT COUNT(*) FROM dj_decision"
+                       " WHERE region=? AND imported_at > ?")):
+        rows = pitbacktest._rows(conn, sql, (region, avail))
+        out[name] = int(rows[0][0] or 0) if rows else None
+    out["production_baseline"] = "usable" if out["preflight"]["status"] == "ok" else "refused"
+    return out
 
 
 # -- the dataset ----------------------------------------------------------------------------------
 def outcome_kind(o: dict, quantity: int) -> str:
-    """The outcome kind of one post (the five kinds of the brief kept apart)."""
     s, e, c = o["sold_qty"], o["expired_qty"], o["cancelled_qty"]
     if o["pending_qty"]:
         return "censored"
@@ -106,19 +180,42 @@ def outcome_kind(o: dict, quantity: int) -> str:
     return "mixed"
 
 
-def grade_of(o: dict) -> str:
+def completeness_of(o: dict) -> str:
     if o["pending_qty"]:
         return "censored"
-    if o["evidence"] == "ambiguous":
-        return "ambiguous"
     if o["unresolved_qty"]:
         return "unresolved"
-    return "confirmed_identity" if o["evidence"] == "exact" else "unique_mail"
+    return "complete"
 
 
-def _journal(conn, region: str) -> tuple[dict, dict]:
+def outcome_class(o: dict, quantity: int) -> str | None:
+    """sold_all / none_sold / partial on complete outcomes only."""
+    if o["pending_qty"] or o["unresolved_qty"]:
+        return None
+    if o["sold_qty"] == quantity:
+        return "sold_all"
+    return "none_sold" if o["sold_qty"] == 0 else "partial"
+
+
+def mail_identity(o: dict) -> str:
+    """exact / unique / ambiguous / unknown / pending (outcomes.post_outcome)."""
+    return o["evidence"]
+
+
+def holdout(item_id: int, suffix: str) -> int:
+    """The frozen keyed item split: 1 when the item is in the holdout."""
+    h = hashlib.sha256(f"{HOLDOUT_KEY}|{item_id}|{suffix or ''}".encode()).hexdigest()
+    return int(int(h[:8], 16) % HOLDOUT_SHARE == 0)
+
+
+def _journal(conn, region: str, available_by: int | None = None) -> tuple[dict, dict]:
     from . import decisionjournal
-    rows = acc._rows(conn, "SELECT decision_id, action FROM dj_decision WHERE region=?", (region,))
+    sql = "SELECT decision_id, action FROM dj_decision WHERE region=?"
+    args: tuple = (region,)
+    if available_by is not None:
+        sql += " AND imported_at <= ?"
+        args = (region, available_by)
+    rows = acc._rows(conn, sql, args)
     return {r["decision_id"]: r["action"] for r in rows}, \
         decisionjournal.decision_conflicts(conn, region)
 
@@ -146,72 +243,98 @@ def _post_extra(conn, region: str) -> dict:
     return out
 
 
-def build_dataset(conn, region: str, cutoff: int, horizon_h: int = HORIZON_H,
+def api_state(conn, region: str, ident: tuple | None, cutoff: int) -> dict:
+    """The API auction of one full identity (region, house, auction), read
+    by all three, with its state AT the event cutoff: an auction still listed
+    or ended after the cutoff is 'open_at_cutoff' and has no label then. The
+    label of an ended auction is the API's final (retrospective) one."""
+    empty = {"api_region": None, "api_house_id": None, "api_auction_id": None,
+             "api_ended_at": None, "api_last_seen": None, "api_state_at_cutoff": None,
+             "api_outcome": None, "api_label": None, "api_cancel_signal": None}
+    if ident is None:
+        return empty
+    house, aid = ident
+    rows = pitbacktest._rows(conn, "SELECT outcome, COALESCE(cancel_signal, ''), ended_at,"
+                             " last_seen FROM auctions WHERE region=? AND house_id=? AND"
+                             " auction_id=?", (region, house, aid))
+    if not rows:
+        return {**empty, "api_region": region, "api_house_id": house, "api_auction_id": aid,
+                "api_state_at_cutoff": "missing"}
+    outcome, signal, ended, last = rows[0]
+    out = {**empty, "api_region": region, "api_house_id": house, "api_auction_id": aid,
+           "api_ended_at": ended, "api_last_seen": last}
+    if ended is None or ended > cutoff:
+        out["api_state_at_cutoff"] = "open_at_cutoff"
+        return out
+    out.update(api_state_at_cutoff="ended_retrospective_label", api_outcome=outcome,
+               api_label=ci._label(outcome, signal), api_cancel_signal=signal)
+    return out
+
+
+def build_dataset(conn, region: str, times: dict | int, horizon_h: int = HORIZON_H,
                   api: bool = True) -> list[dict]:
-    """One row per own post up to the cutoff (the whole eligible universe),
-    from one reconciliation at the common cutoff (accounting.Book), sorted
-    by post key."""
-    book = acc.Book(conn, region, cutoff)
+    """One row per own post made by the event cutoff and imported by the
+    availability time (the whole eligible universe), from one reconciliation
+    (accounting.Book), sorted by post key. `times`: times_of(...) or an
+    event cutoff (then also the availability time)."""
+    if isinstance(times, int):
+        times = times_of(times)
+    cut, avail = times["outcome_event_cutoff"], times["evidence_available_by"]
+    book = acc.Book(conn, region, cut, avail)
     links = oc.api_links(conn, region, book.posts) if api else {}
-    actions, conflicts = _journal(conn, region)
+    actions, conflicts = _journal(conn, region, avail)
     gear = _gear_items(conn)
     liquidity = _liquidity(conn, region)
     extra = _post_extra(conn, region)
-    api_rows = {}
-    ids = sorted({v[1] for v in links.values() if v[0] == "unique"})
-    for i in range(0, len(ids), 500):
-        for r in pitbacktest._rows(
-                conn, "SELECT auction_id, outcome, COALESCE(cancel_signal, '') FROM auctions"
-                " WHERE region=? AND auction_id IN (%s)" % ",".join("?" * len(ids[i:i + 500])),
-                (region, *ids[i:i + 500])):
-            api_rows[r[0]] = (r[1], r[2])
     rows = []
     for p in sorted(book.posts, key=lambda p: p.key):
         o = book.outcome(p, horizon_h)
         kind = outcome_kind(o, p.quantity)
-        grade = grade_of(o)
+        comp = completeness_of(o)
+        cls = outcome_class(o, p.quantity)
+        mid = mail_identity(o)
         lowest, mode, commodity = extra.get(p.key, (None, None, None))
-        cls, aid, _out, _c = links.get(p.key, ("not_run", None, None, ()))
-        api_outcome, signal = api_rows.get(aid, (None, None)) if aid else (None, None)
+        link, ident, _out, _c = links.get(p.key, ("not_run", None, None, ()))
         action = actions.get(p.decision_id) if p.decision_id else None
-        conflict = conflicts.get(p.decision_id) if p.decision_id else None
-        full = grade in ("confirmed_identity", "unique_mail")
+        conflict = conflicts.get(p.decision_id) if p.decision_id and action else None
+        full = mid in ("exact", "unique") and comp == "complete"
         rows.append({
             "post_key": p.key, "character": p.character, "realm": p.realm or "",
             "market": p.market or "", "item_id": p.item_id, "suffix": p.suffix or "",
             "gear": int(bool(p.suffix) or p.item_id in gear),
             "commodity": commodity, "liquidity": liquidity.get(
                 f"{p.market}|{p.item_id}|{p.suffix or ''}", "not_in_statistics"),
+            "holdout": holdout(p.item_id, p.suffix or ""),
             "posted_at": p.posted_at, "day": p.posted_at // 86400,
             "duration_h": p.duration_h, "quantity": p.quantity, "unit_price": p.unit_price,
             "lowest": lowest, "price_mode": mode, "deposit": p.deposit,
-            "kind": kind, "grade": grade, "mail_evidence": o["evidence"],
+            "mail_identity": mid,
+            "api_identity": ("confirmed" if API_IDENTITY_CONFIRMED and link == "unique"
+                             else API_IDENTITY.get(link, link)),
+            "completeness": comp, "outcome_class": cls, "kind": kind,
+            "status": "conflict" if conflict else "clean",
+            "validation": ("operationally_unvalidated" if action in oc.UNVALIDATED
+                           else "journal" if action else "no_journal"),
             "sold_qty": o["sold_qty"], "expired_qty": o["expired_qty"],
             "cancelled_qty": o["cancelled_qty"], "pending_qty": o["pending_qty"],
             "unresolved_qty": o["unresolved_qty"], "full_observation": int(full),
-            "sold_all": (1 if kind == "full_sale" else 0 if kind in (
-                "full_expiry", "cancellation", "partial_expiry") else None) if full else None,
+            "sold_all": ({"sold_all": 1, "none_sold": 0}.get(cls) if full and cls else None),
             "gross": o["gross"], "cut": o["cut"], "deposit_basis": o["deposit_basis"],
-            "api_grade": API_GRADES.get(cls, cls), "api_auction_id": aid,
-            "api_outcome": api_outcome,
-            "api_label": ci._label(api_outcome, signal) if api_outcome else None,
-            "api_cancel_signal": signal, "decision_id": p.decision_id,
-            "journal_action": action,
-            "journal_validation": ("operationally_unvalidated" if action in oc.UNVALIDATED
-                                   else "journal" if action else None),
+            **api_state(conn, region, ident, cut),
+            "decision_id": p.decision_id, "journal_action": action,
             "journal_conflict": conflict, "clean": int(conflict is None),
             "evidence_available_at": o["evidence_available_at"]})
     return rows
 
 
-def decisions_without_posts(conn, region: str, cutoff: int) -> dict:
-    """Journal decisions that are not posts (VENDOR, DISENCHANT, WAIT, NONE,
-    UNRESOLVED) by action, validation and conflict: what PR 6 / PR 8
-    recorded and what stays operationally unvalidated."""
+def decisions_without_posts(conn, region: str, times: dict) -> dict:
+    """Journal decisions made by the event cutoff and imported by the
+    availability time, by action, execution, validation and conflict."""
     _actions, conflicts = _journal(conn, region)
     out: dict = defaultdict(lambda: defaultdict(int))
     for r in acc._rows(conn, "SELECT decision_id, action, exec_status FROM dj_decision WHERE"
-                       " region=? AND at <= ?", (region, cutoff)):
+                       " region=? AND at <= ? AND imported_at <= ?",
+                       (region, times["outcome_event_cutoff"], times["evidence_available_by"])):
         d = out[r["action"]]
         d["decisions"] += 1
         d[f"exec_{r['exec_status'] or 'none'}"] += 1
@@ -235,8 +358,10 @@ def content_sha256(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-# -- statistics helpers -------------------------------------------------------------------------
+# -- statistics helpers (planning estimates, never evidence that a correction works) ----------
 def wilson(k: int, n: int) -> list | None:
+    """NOMINAL 95 % Wilson interval: independent observations assumed, not
+    adjusted for clustering by item or day."""
     if not n:
         return None
     p = k / n
@@ -246,10 +371,31 @@ def wilson(k: int, n: int) -> list | None:
     return [round(c - h, 4), round(c + h, 4)]
 
 
+def cluster_bootstrap(values_by_cluster: dict, draws: int = BOOTSTRAP,
+                      seed: int = SEED) -> dict:
+    """Percentile 95 % interval of a proportion resampling whole clusters
+    (items or days). Not computed with fewer than MIN_CLUSTERS clusters:
+    the limitation is reported instead."""
+    groups = [v for v in values_by_cluster.values() if v]
+    k = len(groups)
+    if k < MIN_CLUSTERS:
+        return {"interval": None, "clusters": k,
+                "limitation": f"fewer than {MIN_CLUSTERS} clusters: no cluster-aware interval"}
+    rng = random.Random(seed)
+    stats = []
+    for _ in range(draws):
+        pick = [groups[rng.randrange(k)] for _ in range(k)]
+        n = sum(len(g) for g in pick)
+        stats.append(sum(sum(g) for g in pick) / n)
+    stats.sort()
+    return {"interval": [round(stats[int(0.025 * draws)], 4),
+                         round(stats[int(0.975 * draws) - 1], 4)],
+            "clusters": k, "draws": draws, "seed": seed}
+
+
 def icc(groups: dict) -> float | None:
     """One-way ANOVA intraclass correlation of a 0/1 outcome by cluster;
-    None when it cannot be estimated (fewer than two clusters with a size
-    above one). Negative estimates are reported as 0."""
+    None when it cannot be estimated. Negative estimates are reported as 0."""
     gs = [v for v in groups.values() if v]
     n = sum(len(v) for v in gs)
     k = len(gs)
@@ -265,7 +411,6 @@ def icc(groups: dict) -> float | None:
 
 
 def deff(sizes: list[int], rho: float | None) -> float:
-    """Design effect 1 + (m - 1) rho with m the mean cluster size."""
     if not sizes or rho is None:
         return 1.0
     m = sum(sizes) / len(sizes)
@@ -274,9 +419,10 @@ def deff(sizes: list[int], rho: float | None) -> float:
 
 def mde_proportion(p: float | None, n: float, design: float = 1.0, groups: int = 1) -> \
         float | None:
-    """Minimum detectable difference (two-sided 5 %, power 80 %) of a
-    proportion p estimated on n units: against a fixed reference (groups 1)
-    or between two independent groups of n each (groups 2)."""
+    """Normal-approximation minimum detectable difference (two-sided 5 %,
+    power 80 %): against a fixed reference (groups 1) or between two
+    INDEPENDENT groups of n each (groups 2). Not for rare events (use
+    exact_mde_decrease) nor paired designs (mcnemar_min_discordant)."""
     if not n or p is None:
         return None
     var = p * (1 - p) * design * (2 if groups == 2 else 1)
@@ -290,8 +436,47 @@ def n_for(p: float, delta: float, design: float = 1.0, groups: int = 1) -> int |
     return math.ceil((Z_A + Z_B) ** 2 * var / delta ** 2)
 
 
-def smd(a: list[float], b: list[float]) -> float | None:
-    """Standardized mean difference of subset a against universe b."""
+def _binom_cdf(c: int, n: int, p: float) -> float:
+    return sum(math.comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(c + 1))
+
+
+def exact_mde_decrease(p0: float, n: int, alpha: float = 0.025, power: float = 0.8) -> dict:
+    """Exact one-sided binomial test of a lower rate than p0 on n
+    independent observations: the critical count and the largest rate p1
+    that would be detected with the power asked. A rare event on a small n
+    may be undetectable at any effect (no count is significant)."""
+    if n <= 0 or p0 <= 0:
+        return {"critical_count": None, "detectable_rate": None,
+                "note": "no sample or no event: nothing to detect"}
+    c = -1
+    while c + 1 <= n and _binom_cdf(c + 1, n, p0) <= alpha:
+        c += 1
+    if c < 0:
+        return {"critical_count": None, "detectable_rate": None,
+                "note": "undetectable at any effect: even 0 events are not significant"
+                        f" (P(X = 0 | p0) = {round((1 - p0) ** n, 4)})"}
+    lo, hi = 0.0, p0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if _binom_cdf(c, n, mid) >= power:
+            lo = mid
+        else:
+            hi = mid
+    return {"critical_count": c, "detectable_rate": round(lo, 5),
+            "note": "exact binomial, independent observations (nominal)"}
+
+
+def mcnemar_min_discordant(alpha: float = 0.05) -> int:
+    """The fewest discordant pairs (all in one direction) for an exact
+    two-sided McNemar test to reach alpha: the floor of any PAIRED
+    before/after comparison on the same observations."""
+    d = 1
+    while 2 * 0.5 ** d > alpha:
+        d += 1
+    return d
+
+
+def smd(a: list, b: list) -> float | None:
     a = [x for x in a if x is not None]
     b = [x for x in b if x is not None]
     if len(a) < 2 or len(b) < 2:
@@ -303,7 +488,16 @@ def smd(a: list[float], b: list[float]) -> float | None:
     return round((ma - mb) / s, 3) if s else 0.0
 
 
-# -- the evidence quality and selection-bias report ------------------------------------------
+def _mean(values) -> float | None:
+    v = [x for x in values if x is not None]
+    return round(sum(v) / len(v), 4) if v else None
+
+
+def _round(x) -> float | None:
+    return round(x, 4) if x is not None else None
+
+
+# -- evidence quality and selection bias ---------------------------------------------------------
 def _covariates(r: dict) -> dict:
     return {"gear": r["gear"], "duration_24h": int(r["duration_h"] == 24),
             "duration_2h": int(r["duration_h"] == 2),
@@ -314,25 +508,54 @@ def _covariates(r: dict) -> dict:
             "app_or_smart_price": int(r["price_mode"] in ("app", "smart"))}
 
 
+def _api_unique(r) -> bool:
+    return r["api_identity"] in ("heuristic_unique", "confirmed")
+
+
 SUBSETS = (
     ("full_observation", lambda r: r["full_observation"] == 1),
     ("full_observation_clean", lambda r: r["full_observation"] == 1 and r["clean"] == 1),
-    ("api_heuristic_unique", lambda r: r["api_grade"] == "heuristic_unique"),
-    ("binary_api_validation_sample", lambda r: r["api_grade"] == "heuristic_unique"
-     and r["sold_all"] is not None and r["clean"] == 1),
-    ("journal_linked", lambda r: r["decision_id"] is not None),
+    ("api_heuristic_unique", _api_unique),
+    ("binary_api_validation_sample", lambda r: _api_unique(r) and r["sold_all"] is not None
+     and r["clean"] == 1),
+    ("journal_linked", lambda r: r["journal_action"] is not None),
 )
 
 
-def evidence_quality(rows: list[dict]) -> dict:
-    by_grade: dict = defaultdict(lambda: {"posts": 0, "units": 0})
-    by_kind: dict = defaultdict(int)
-    cross: dict = defaultdict(int)
+def _by_cluster(rows, key) -> dict:
+    out: dict = defaultdict(list)
     for r in rows:
-        by_grade[r["grade"]]["posts"] += 1
-        by_grade[r["grade"]]["units"] += r["quantity"]
-        by_kind[r["kind"]] += 1
-        cross[f"{r['grade']}|{r['api_grade']}"] += 1
+        if r["sold_all"] is not None:
+            out[key(r)].append(r["sold_all"])
+    return out
+
+
+def denominators(rows: list[dict]) -> dict:
+    """The different denominators, never mixed (review P1-53)."""
+    complete = [r for r in rows if r["completeness"] == "complete"]
+    return {
+        "posts": len(rows),
+        "complete_outcomes": len(complete),
+        "binary_full_observations": sum(1 for r in rows if r["sold_all"] is not None),
+        "full_sales": sum(1 for r in complete if r["outcome_class"] == "sold_all"),
+        "full_negatives": sum(1 for r in complete if r["outcome_class"] == "none_sold"),
+        "partial_sales": sum(1 for r in complete if r["outcome_class"] == "partial"),
+        "censored": sum(1 for r in rows if r["completeness"] == "censored"),
+        "unresolved": sum(1 for r in rows if r["completeness"] == "unresolved"),
+        "units_sold": sum(r["sold_qty"] for r in rows),
+        "units_failed": sum(r["expired_qty"] + r["cancelled_qty"] for r in rows),
+        "units_unresolved_or_pending": sum(r["unresolved_qty"] + r["pending_qty"] for r in rows),
+        "note": "post-level rates use binary full observations (partial sales excluded);"
+                " unit-level rates use resolved units with unresolved units as bounds"}
+
+
+def evidence_quality(rows: list[dict]) -> dict:
+    axes: dict = {a: defaultdict(int) for a in ("mail_identity", "api_identity", "completeness",
+                                                "outcome_class", "status", "validation",
+                                                "kind")}
+    for r in rows:
+        for a in axes:
+            axes[a][str(r[a])] += 1
     universe = [_covariates(r) for r in rows]
     names = list(universe[0]) if universe else []
     selection = {}
@@ -346,7 +569,9 @@ def evidence_quality(rows: list[dict]) -> dict:
             "items": len({(r["item_id"], r["suffix"]) for r in sub}),
             "days": len({r["day"] for r in sub}),
             "sell_through_full_observations": round(sum(sold) / len(sold), 4) if sold else None,
-            "sell_through_interval": wilson(sum(sold), len(sold)),
+            "sell_through_interval_nominal": wilson(sum(sold), len(sold)),
+            "sell_through_interval_item_clusters": cluster_bootstrap(
+                _by_cluster(sub, lambda r: (r["item_id"], r["suffix"]))),
             "smd_vs_universe": {n: smd([c[n] for c in cov], [u[n] for u in universe])
                                 for n in names},
             "means": {n: _mean([c[n] for c in cov]) for n in names}}
@@ -354,31 +579,27 @@ def evidence_quality(rows: list[dict]) -> dict:
     for name, keep in (("commodity", lambda r: not r["gear"]), ("gear", lambda r: r["gear"])):
         seg = [r for r in rows if keep(r)]
         binary = [r["sold_all"] for r in seg if r["sold_all"] is not None and r["clean"]]
-        api = [r for r in seg if r["api_grade"] == "heuristic_unique"]
+        api = [r for r in seg if _api_unique(r)]
         segments[name] = {
             "posts": len(seg), "full_observations": len(binary),
             "sell_through": round(sum(binary) / len(binary), 4) if binary else None,
-            "sell_through_interval": wilson(sum(binary), len(binary)),
+            "sell_through_interval_nominal": wilson(sum(binary), len(binary)),
             "api_heuristic_unique": len(api),
             "api_unique_share": round(len(api) / len(seg), 4) if seg else None,
-            "api_label_by_identity_level": api_label_dependence(seg)[
-                "L2_full_observation_clean"]}
-    resolved = [r for r in rows if r["kind"] not in ("censored", "unresolved")]
+            "api_label_L2": api_label_dependence(seg)["L2_complete_binary_clean"]}
     sold_units = sum(r["sold_qty"] for r in rows)
-    unres = sum(r["unresolved_qty"] for r in rows)
+    unres = sum(r["unresolved_qty"] + r["pending_qty"] for r in rows)
     failed = sum(r["expired_qty"] + r["cancelled_qty"] for r in rows)
     return {
         "universe": {"posts": len(rows), "units": sum(r["quantity"] for r in rows),
                      "items": len({(r["item_id"], r["suffix"]) for r in rows}),
                      "days": len({r["day"] for r in rows}),
                      "means": {n: _mean([u[n] for u in universe]) for n in names}},
-        "by_grade": {g: dict(by_grade[g]) for g in GRADES if g in by_grade},
-        "by_kind": {k: by_kind[k] for k in KINDS if k in by_kind},
-        "grade_by_api_grade": dict(sorted(cross.items())),
+        "axes": {a: dict(sorted(v.items())) for a, v in axes.items()},
         "conflicted_posts": sum(1 for r in rows if not r["clean"]),
-        "posts_resolved": len(resolved),
         "selection": selection,
         "segments": segments,
+        "denominators": denominators(rows),
         "unit_sell_through_bounds": {
             "resolved_units": round(sold_units / (sold_units + failed), 4)
             if sold_units + failed else None,
@@ -386,184 +607,439 @@ def evidence_quality(rows: list[dict]) -> dict:
             if sold_units + failed + unres else None,
             "if_unresolved_sold": round((sold_units + unres) / (sold_units + failed + unres), 4)
             if sold_units + failed + unres else None},
-        "smd_note": "standardized mean difference of the subset against the whole post"
-                    " universe; |smd| > 0.1 is a noticeable imbalance, > 0.25 a large one"}
-
-
-def _mean(values) -> float | None:
-    v = [x for x in values if x is not None]
-    return round(sum(v) / len(v), 4) if v else None
+        "interval_note": "nominal Wilson intervals assume independent posts; the item-cluster"
+                         " bootstrap is given where at least MIN_CLUSTERS items exist",
+        "smd_note": "standardized mean difference against the whole post universe;"
+                    " |smd| > 0.1 noticeable, > 0.25 large"}
 
 
 def api_label_dependence(rows: list[dict]) -> dict:
-    """How the API label's measured agreement with your own outcomes moves
-    with the identity required (review hypothesis: the 125 negatives shrink
-    under stricter identity). Each level is a subset of the one before."""
-    levels = (
-        ("L0_api_unique_any_mail_evidence", lambda r: r["api_grade"] == "heuristic_unique"
-         and r["mail_evidence"] in ("exact", "unique")),
-        ("L1_full_observation", lambda r: r["api_grade"] == "heuristic_unique"
-         and r["sold_all"] is not None),
-        ("L2_full_observation_clean", lambda r: r["api_grade"] == "heuristic_unique"
-         and r["sold_all"] is not None and r["clean"] == 1),
-        ("L3_confirmed_identity", lambda r: r["api_grade"] == "heuristic_unique"
-         and r["grade"] == "confirmed_identity"),
-    )
+    """The API label's agreement with your own outcomes at successively
+    stricter, NESTED evidence levels (each a subset of the one before):
+    L0 own mail evidence exact/unique and a heuristic-unique API link;
+    L1 + complete binary outcome; L2 + no conflict; L3 + confirmed
+    post-to-API identity (empty while API_IDENTITY_CONFIRMED is False).
+    Only API endings known by the event cutoff count as decided."""
+    l0 = [r for r in rows if r["mail_identity"] in ("exact", "unique") and _api_unique(r)]
+    l1 = [r for r in l0 if r["completeness"] == "complete" and r["sold_all"] is not None]
+    l2 = [r for r in l1 if r["clean"] == 1]
+    l3 = [r for r in l2 if r["api_identity"] == "confirmed"]
     out: dict = {}
-    for name, keep in levels:
-        sub = [r for r in rows if keep(r)]
-        neg = [r for r in sub if r["sold_qty"] == 0 and r["sold_all"] == 0]
+    for name, sub in (("L0_mail_and_api_link", l0), ("L1_complete_binary", l1),
+                      ("L2_complete_binary_clean", l2), ("L3_confirmed_api_identity", l3)):
+        neg = [r for r in sub if r["sold_all"] == 0]
         pos = [r for r in sub if r["sold_all"] == 1]
-        decided_neg = [r for r in neg if r["api_label"] in ("sold", "expired", "cancelled")]
-        decided_pos = [r for r in pos if r["api_label"] in ("sold", "expired", "cancelled")]
-        false_sales = sum(1 for r in decided_neg if r["api_label"] == "sold")
-        missed = sum(1 for r in decided_pos if r["api_label"] != "sold")
+        dn = [r for r in neg if r["api_label"] in ("sold", "expired", "cancelled")]
+        dp = [r for r in pos if r["api_label"] in ("sold", "expired", "cancelled")]
+        fs = sum(1 for r in dn if r["api_label"] == "sold")
+        ms = sum(1 for r in dp if r["api_label"] != "sold")
         out[name] = {
-            "posts": len(sub), "negatives": len(neg), "negatives_api_decided": len(decided_neg),
-            "negatives_api_unknown_or_open": len(neg) - len(decided_neg),
-            "api_false_sales": false_sales,
-            "api_false_sale_rate": round(false_sales / len(decided_neg), 4)
-            if decided_neg else None,
-            "api_false_sale_interval": wilson(false_sales, len(decided_neg)),
-            "positives": len(pos), "positives_api_decided": len(decided_pos),
-            "api_missed_sales": missed,
-            "api_missed_sale_interval": wilson(missed, len(decided_pos))}
-    full = [r for r in rows if r["api_grade"] == "heuristic_unique" and r["sold_all"] is not None
-            and r["clean"] == 1 and r["api_outcome"] == "sold"]
+            "posts": len(sub), "negatives": len(neg), "negatives_api_decided": len(dn),
+            "negatives_api_open_at_cutoff": sum(1 for r in neg
+                                                if r["api_state_at_cutoff"] == "open_at_cutoff"),
+            "negatives_api_unknown": sum(1 for r in neg if r["api_label"] == "unknown"),
+            "api_false_sales": fs,
+            "api_false_sale_rate": round(fs / len(dn), 4) if dn else None,
+            "api_false_sale_interval_nominal": wilson(fs, len(dn)),
+            "positives": len(pos), "positives_api_decided": len(dp),
+            "api_missed_sales": ms,
+            "api_missed_sale_interval_nominal": wilson(ms, len(dp)),
+            "partial_outcomes": sum(1 for r in sub if r["outcome_class"] == "partial")}
+    out["nested"] = all({id(r) for r in b} <= {id(r) for r in a}
+                        for a, b in ((l0, l1), (l1, l2), (l2, l3)))
+    full = [r for r in l2 if r["api_outcome"] == "sold"]
     flagged = [r for r in full if r["api_cancel_signal"] in ("relist", "undercut")]
     out["cancel_signal_check"] = {
-        "api_sold_on_full_observations": len(full),
-        "flagged_relist_or_undercut": len(flagged),
+        "api_sold_on_L2": len(full),
+        "flagged_relist": sum(1 for r in flagged if r["api_cancel_signal"] == "relist"),
+        "flagged_undercut": sum(1 for r in flagged if r["api_cancel_signal"] == "undercut"),
         "flagged_on_own_full_sales": sum(1 for r in flagged if r["sold_all"] == 1),
         "flagged_on_own_full_non_sales": sum(1 for r in flagged if r["sold_all"] == 0),
         "unflagged_on_own_full_non_sales": sum(
             1 for r in full if r["sold_all"] == 0 and r not in flagged),
-        "note": "the API classifier's cancellation signal (a 'sold' ending re-labelled"
-                " cancelled when the seller relisted or undercut) against your own outcome;"
-                " the classifier is not changed"}
+        "note": "the API classifier's cancellation signal against your own outcome; the"
+                " classifier is not changed"}
     return out
 
 
-# -- the feasibility matrix ---------------------------------------------------------------------
-def _icc_by(rows, key, value) -> tuple[float | None, list[int]]:
-    groups: dict = defaultdict(list)
-    for r in rows:
-        v = value(r)
-        if v is not None:
-            groups[key(r)].append(v)
-    return icc(groups), [len(v) for v in groups.values()]
+# -- the review's descriptive questions (no model, no correction) ------------------------------
+def _rate(rows) -> float | None:
+    v = [r["sold_all"] for r in rows if r["sold_all"] is not None]
+    return sum(v) / len(v) if v else None
 
 
-def feasibility(rows: list[dict], dep: dict, decisions: dict, weeks: float) -> dict:
-    """The six corrections of 04 §8.1 and the economic step: what can be
-    evaluated now, with which sample, and the minimum detectable effect.
-    Every assumed effect is labelled; nothing is forced when the sample is
-    too small."""
+def descriptive_questions(rows: list[dict]) -> dict:
+    """The review's §9 questions 1-4, descriptive only: linked
+    (heuristic-unique API link) vs unlinked posts among clean binary full
+    observations, with direct standardization over strata."""
+    base = [r for r in rows if r["sold_all"] is not None and r["clean"]]
+    linked = [r for r in base if _api_unique(r)]
+    unlinked = [r for r in base if not _api_unique(r)]
+    lr, ur = _rate(linked), _rate(unlinked)
+    raw = lr - ur if lr is not None and ur is not None else None
+
+    def stratum(r, by):
+        return tuple(str(r[b]) for b in by)
+
+    def standardized(by):
+        """Linked minus unlinked within strata, weighted by the linked
+        composition; linked posts in a stratum with no unlinked post are
+        left out and counted."""
+        strata: dict = defaultdict(lambda: ([], []))
+        for r in linked:
+            strata[stratum(r, by)][0].append(r)
+        for r in unlinked:
+            strata[stratum(r, by)][1].append(r)
+        num = den = 0.0
+        skipped = 0
+        for a, b in strata.values():
+            if a and b:
+                num += len(a) * ((_rate(a) or 0) - (_rate(b) or 0))
+                den += len(a)
+            elif a:
+                skipped += len(a)
+        return (num / den if den else None), skipped
+
+    g1, s1 = standardized(("gear",))
+    g2, s2 = standardized(("gear", "duration_h"))
+    strata_rows = {}
+    for key in sorted({stratum(r, ("gear", "duration_h")) for r in base}):
+        a = [r for r in linked if stratum(r, ("gear", "duration_h")) == key]
+        b = [r for r in unlinked if stratum(r, ("gear", "duration_h")) == key]
+        strata_rows[f"gear={key[0]}|duration={key[1]}"] = {
+            "linked": len(a), "unlinked": len(b), "linked_rate": _round(_rate(a)),
+            "unlinked_rate": _round(_rate(b)),
+            "link_share": _round(len(a) / (len(a) + len(b))) if a or b else None}
+    missed = [r for r in linked if r["sold_all"] == 1 and r["api_label"] in
+              ("expired", "cancelled")]
+    causes: dict = defaultdict(int)
+    for r in missed:
+        causes[r["api_cancel_signal"] if r["api_label"] == "cancelled" else "api_expired"] += 1
+    cov_l = [_covariates(r) for r in linked]
+    cov_u = [_covariates(r) for r in unlinked]
+    names = list(cov_l[0]) if cov_l else []
+    return {
+        "q1_gap_and_gear_mix": {
+            "linked": len(linked), "unlinked": len(unlinked),
+            "linked_rate": _round(lr), "unlinked_rate": _round(ur), "raw_gap": _round(raw),
+            "gap_within_gear": _round(g1),
+            "share_explained_by_gear_mix": _round(1 - g1 / raw) if raw and g1 is not None
+            else None, "linked_left_out": s1},
+        "q2_within_gear_and_duration": {
+            "gap_within_strata": _round(g2),
+            "share_explained": _round(1 - g2 / raw) if raw and g2 is not None else None,
+            "linked_left_out": s2, "strata": strata_rows},
+        "q3_missed_sales_by_cause": {"missed": len(missed), **dict(sorted(causes.items()))},
+        "q4_linked_vs_unlinked_smd": {n: smd([c[n] for c in cov_l], [c[n] for c in cov_u])
+                                      for n in names},
+        "note": "descriptive associations among clean binary full observations; no causal"
+                " claim, no model fitted"}
+
+
+# -- experiment-specific eligibility and readiness (review P0-52) -------------------------------
+def eligibility_10g(conn, region: str, times: dict) -> dict:
+    """The forecast observations a probability recalibration could be
+    scored on, step by step. A journal-linked post is not enough: the chance
+    must have been shown, the action must be the recommendation, its
+    provenance known, the outcome mature at the chance's horizon, complete,
+    with unique or exact evidence and no conflict."""
+    cut, avail = times["outcome_event_cutoff"], times["evidence_available_by"]
+    book = acc.Book(conn, region, cut, avail)
+    post_of: dict = defaultdict(list)
+    for p in book.posts:
+        if p.decision_id:
+            post_of[p.decision_id].append(p)
+    _a, conflicts = _journal(conn, region)
+    steps: dict = {k: 0 for k in (
+        "post_decisions", "with_shown_chance", "action_is_recommendation",
+        "with_recommendation_provenance", "linked_to_one_post", "mature_at_chance_horizon",
+        "complete_binary_at_horizon", "unique_or_exact_and_clean")}
+    by_h: dict = defaultdict(int)
+    for r in acc._rows(conn, "SELECT * FROM dj_decision WHERE region=? AND at <= ? AND"
+                       " imported_at <= ? AND action IN ('POST', 'OVERRIDE')",
+                       (region, cut, avail)):
+        steps["post_decisions"] += 1
+        if r.get("shown_chance") is None or not r.get("shown_chance_h"):
+            continue
+        steps["with_shown_chance"] += 1
+        if not (r["action"] == "POST" and r.get("rec_kind") == "POST"
+                and r.get("rec_price") is not None and r.get("action_price") == r["rec_price"]):
+            continue
+        steps["action_is_recommendation"] += 1
+        if r.get("data_computed_at") is None or r.get("data_published_at") is None:
+            continue
+        steps["with_recommendation_provenance"] += 1
+        found = post_of.get(r["decision_id"], [])
+        if len(found) != 1:
+            continue
+        p = found[0]
+        steps["linked_to_one_post"] += 1
+        h = int(r["shown_chance_h"])
+        if p.posted_at + (h + oc.MATURE_H) * 3600 > cut:
+            continue
+        steps["mature_at_chance_horizon"] += 1
+        o = book.outcome(p, h)
+        if outcome_class(o, p.quantity) not in ("sold_all", "none_sold"):
+            continue
+        steps["complete_binary_at_horizon"] += 1
+        if o["evidence"] not in ("exact", "unique") or r["decision_id"] in conflicts:
+            continue
+        steps["unique_or_exact_and_clean"] += 1
+        by_h[h] += 1
+    return {"funnel": steps, "eligible_by_horizon_h": dict(sorted(by_h.items())),
+            "event": "every unit sold within the chance's horizon (a partial sale is not an"
+                     " observation of that event)"}
+
+
+def readiness_10h(conn, region: str, times: dict, rows: list[dict]) -> dict:
+    """The eligible opportunity universe (journal decisions and their
+    opportunities, not post outcomes) and the coverage of each component an
+    economic comparison needs, against READINESS. Computed, never assumed."""
+    cut, avail = times["outcome_event_cutoff"], times["evidence_available_by"]
+    dec = acc._rows(conn, "SELECT decision_id, opportunity_id, action, baseline_price, arms,"
+                    " exec_status FROM dj_decision WHERE region=? AND at <= ? AND imported_at"
+                    " <= ?", (region, cut, avail))
+    opps = {d["opportunity_id"] for d in dec if d["opportunity_id"]}
+    n = len(dec)
+    linked = {r["decision_id"]: r for r in rows if r["decision_id"]}
+
+    def share(k):
+        return round(k / n, 4) if n else None
+    econ = sum(1 for d in dec if (d["decision_id"] in linked and linked[d["decision_id"]][
+        "completeness"] == "complete") or (d["action"] == "VENDOR"
+                                           and d["exec_status"] == "confirmed"))
+    unval = sum(1 for d in dec if d["action"] in oc.UNVALIDATED)
+    since = min((r["posted_at"] for r in rows), default=cut)
+    t = acc.time_spent(conn, region, since, cut)
+    book = acc.Book(conn, region, cut, avail)
+    cb = acc.cost_basis(conn, region, book, {p.key for p in book.posts}, HORIZON_H)
+    sold = cb["sold_units_reported"]
+    coverage = {
+        "opportunity_identity": share(sum(1 for d in dec if d["opportunity_id"])),
+        "champion_candidate": share(sum(1 for d in dec if d["baseline_price"] is not None)),
+        "challenger_candidate": share(sum(1 for d in dec if d["arms"])),
+        "economic_outcome": share(econ),
+        "acquisition_cost": round(cb["fifo_estimated"]["units"] / sold, 4) if sold else None,
+        "activity_time": (1.0 if t["ah_open"]["observed_min"] > 0 else 0.0) if n else None,
+        "operationally_validated": share(n - unval)}
+    blocking = sorted(k for k, need in READINESS.items()
+                      if coverage[k] is None or coverage[k] < need)
+    return {"opportunities": len(opps), "decisions": n, "coverage": coverage,
+            "thresholds": READINESS, "blocking": blocking or ([] if n else ["no decisions"]),
+            "ready": not blocking and n > 0,
+            "full_champion": "not implemented: the economic Champion of 04 §4.6 / 07 §1"
+                             " (vendor, disenchant, hold, 24 h repost) remains to be built and"
+                             " validated before 10H"}
+
+
+# -- feasibility (planning estimates) -------------------------------------------------------------
+def feasibility(rows: list[dict], dep: dict, decisions: dict, weeks: float,
+                g: dict | None = None, hready: dict | None = None) -> dict:
+    """The six corrections of 04 §8.1 and the economic step. Sample size,
+    readiness and design (paired / independent) are kept apart; every
+    verdict is computed from the data given, never fixed to one backup."""
     full = [r for r in rows if r["sold_all"] is not None and r["clean"]]
     sold_rate = sum(r["sold_all"] for r in full) / len(full) if full else None
-    rho_item, sizes_item = _icc_by(full, lambda r: (r["item_id"], r["suffix"]),
-                                   lambda r: r["sold_all"])
-    rho_day, sizes_day = _icc_by(full, lambda r: r["day"], lambda r: r["sold_all"])
-    d_item = deff(sizes_item, rho_item)
-    d_day = deff(sizes_day, rho_day)
+    by_item = _by_cluster(full, lambda r: (r["item_id"], r["suffix"]))
+    by_day = _by_cluster(full, lambda r: r["day"])
+    rho_item, rho_day = icc(by_item), icc(by_day)
+    d_item = deff([len(v) for v in by_item.values()], rho_item)
+    d_day = deff([len(v) for v in by_day.values()], rho_day)
     design = max(d_item, d_day)
     per_week = len(full) / weeks if weeks else None
-    l2 = dep["L2_full_observation_clean"]
-    neg_n = l2["negatives_api_decided"]
-    pos_n = l2["positives_api_decided"]
+    l2 = dep["L2_complete_binary_clean"]
+    neg_n, pos_n = l2["negatives_api_decided"], l2["positives_api_decided"]
     fs_rate = l2["api_false_sale_rate"]
-    journal_posts = sum(1 for r in full if r["decision_id"])
+    exact_10b = exact_mde_decrease(fs_rate or 0.0, neg_n)
+    n_diff = n_for(sold_rate if sold_rate is not None else 0.5, PLANNING_EFFECT, design, 2)
+    g = g or {"funnel": {}, "eligible_by_horizon_h": {}}
+    g_n = sum(g["eligible_by_horizon_h"].values())
+    g_needed = n_for(0.5, 0.05)            # a calibration error within +-5 points at p ~ .5
+    hready = hready or {"ready": False, "blocking": ["no journal"], "decisions": 0}
+    confirmed = sum(1 for r in rows if r["api_identity"] == "confirmed")
 
     def weeks_for(n_needed):
         if n_needed is None or not per_week:
             return None
         return round(max(0.0, n_needed - len(full)) / per_week, 1)
 
-    gear_full = [r for r in full if r["gear"]]
-    comm_full = [r for r in full if not r["gear"]]
-    n_mde_diff = n_for(sold_rate or 0.5, 0.10, design, groups=2)
+    if exact_10b["critical_count"] is None:
+        verdict_10b = ("deterministic part evaluable now; empirical label effect not"
+                       " detectable on this sample (" + exact_10b["note"] + ")")
+    else:
+        verdict_10b = ("deterministic part evaluable now; empirical label effect detectable"
+                       f" only down to a rate of {exact_10b['detectable_rate']}")
     return {
         "clustering": {
-            "full_observations": len(full), "sell_rate": round(sold_rate, 4) if sold_rate
-            is not None else None,
-            "icc_item": round(rho_item, 4) if rho_item is not None else None,
-            "icc_day": round(rho_day, 4) if rho_day is not None else None,
+            "binary_full_observations": len(full),
+            "sell_rate": _round(sold_rate),
+            "sell_rate_interval_nominal": wilson(sum(r["sold_all"] for r in full), len(full)),
+            "sell_rate_interval_item_clusters": cluster_bootstrap(by_item),
+            "sell_rate_interval_day_clusters": cluster_bootstrap(by_day),
+            "icc_item": _round(rho_item), "icc_day": _round(rho_day),
             "deff_item": round(d_item, 3), "deff_day": round(d_day, 3),
             "design_effect_used": round(design, 3),
-            "items": len(sizes_item), "days": len(sizes_day),
+            "items": len(by_item), "days": len(by_day),
             "full_observations_per_week": round(per_week, 1) if per_week else None,
-            "gear_full_observations": len(gear_full),
-            "commodity_full_observations": len(comm_full),
-            "note": "the larger of the item and day design effects (no two-way estimate with"
-                    " this few clusters)"},
+            "note": "the larger of the item and day design effects (too few days for a two-way"
+                    " estimate); a day-cluster interval needs MIN_CLUSTERS days"},
         "corrections": [
             {"step": "10B", "correction": "A2-01 reappearing auctions and phantom sales",
-             "kind": "deterministic correctness, then empirical label effect",
-             "verifiable_now": "yes, mechanically: re-opened auctions, units capped, no double"
-                               " end (PR 7B counted 29,751 re-opened rows on this backup)",
-             "empirical_metric": "API false-sale rate among own full negatives",
+             "acceptance": "deterministic correctness (invariants) first; empirical label"
+                           " effect separately",
+             "design": "paired: the same own negatives before / after the correction",
              "sample": neg_n, "baseline_rate": fs_rate,
-             "precision_now": wilson(l2["api_false_sales"], neg_n),
-             "mde_vs_fixed_reference": mde_proportion(fs_rate if fs_rate else 0.05, neg_n),
-             "verdict": "deterministic part evaluable now; its effect on label accuracy is"
-                        " not detectable with this sample (the baseline false-sale rate is"
-                        " itself within a wide interval)"},
+             "precision_now_nominal": wilson(l2["api_false_sales"], neg_n),
+             "exact_power_decrease": exact_10b,
+             "paired_floor_discordant_pairs": mcnemar_min_discordant(),
+             "needs_confirmed_api_identity": True, "verdict": verdict_10b},
             {"step": "10C", "correction": "duplicates and truth-set reconciliation",
-             "kind": "deterministic correctness",
-             "verifiable_now": "yes: conservation (every mail unit once), one pairing, legacy"
-                               " differences listed with a reason (PR 9); migration of old"
-                               " consumers checked by equality on frozen inputs",
-             "empirical_metric": None, "sample": len(rows),
+             "acceptance": "deterministic correctness only (equality on frozen inputs)",
+             "design": "not statistical", "sample": len(rows),
+             "needs_confirmed_api_identity": False,
              "verdict": "evaluable now without a statistical sample"},
             {"step": "10D", "correction": "own-calibration selection bias (A3-06, A3-37)",
-             "kind": "empirical", "empirical_metric":
-                 "own sell rate on the full sample vs the API-linked subset",
-             "sample": len(full), "baseline_rate": round(sold_rate, 4)
-             if sold_rate is not None else None,
-             "mde_two_groups": mde_proportion(sold_rate, len(full) / 2, design, groups=2),
-             "n_per_group_for_10_points": n_mde_diff,
-             "weeks_for_10_points": weeks_for(2 * n_mde_diff if n_mde_diff else None),
-             "verdict": "measurable as a bias estimate (subset vs universe) now; a 10-point"
-                        " correction effect needs the sample shown"},
+             "acceptance": "empirical",
+             "design": "descriptive bias estimate (subset vs universe), then an independent"
+                       " holdout comparison",
+             "sample": len(full), "baseline_rate": _round(sold_rate),
+             "mde_independent_halves": mde_proportion(sold_rate, len(full) / 2, design, 2),
+             "n_per_group_for_planning_effect": n_diff,
+             "weeks_for_planning_effect": weeks_for(2 * n_diff if n_diff else None),
+             "needs_confirmed_api_identity": False,
+             "verdict": "bias measurable now on own mail-to-post outcomes; a correction effect"
+                        " of the planning size needs the sample shown"},
             {"step": "10E", "correction": "sale, cancellation and expiry labels",
-             "kind": "empirical", "empirical_metric":
-                 "API label accuracy against own full outcomes (heuristic-unique links)",
-             "sample": {"negatives": neg_n, "positives": pos_n},
-             "precision_now": {"false_sale": wilson(l2["api_false_sales"], neg_n),
-                               "missed_sale": wilson(l2["api_missed_sales"], pos_n)},
-             "verdict": "the unknown label (no API ending) dominates: most own negatives have"
-                        " no decided API label; re-weighting unknown endings is not"
-                        " identifiable from this sample"},
+             "acceptance": "empirical", "design": "paired: the same linked endings re-labelled",
+             "sample": {"negatives": neg_n, "positives": pos_n,
+                        "negatives_without_api_ending": l2["negatives_api_unknown"]
+                        + l2["negatives_api_open_at_cutoff"]},
+             "precision_now_nominal": {
+                 "false_sale": wilson(l2["api_false_sales"], neg_n),
+                 "missed_sale": wilson(l2["api_missed_sales"], pos_n)},
+             "needs_confirmed_api_identity": True,
+             "verdict": ("not evaluable confirmatorily: no confirmed post-to-API identity"
+                         if not confirmed else "evaluable on confirmed identities")},
             {"step": "10F", "correction": "global demand correction factors (sale check)",
-             "kind": "empirical", "empirical_metric": "true sales / counted sales on own"
-                                                      " heuristic-unique links",
-             "sample": pos_n + neg_n,
-             "verdict": "depends on 10B-10E; not evaluable before them (the factor's"
-                        " meaning changes with each)"},
+             "acceptance": "empirical", "design": "ratio with cluster bootstrap",
+             "sample": pos_n + neg_n, "needs_confirmed_api_identity": True,
+             "verdict": "after 10B-10E only (its meaning changes with each)"},
             {"step": "10G", "correction": "probability recalibration",
-             "kind": "empirical", "empirical_metric": "Brier / ECE of the chance shown at"
-                                                      " the decision, censoring-aware",
-             "sample": journal_posts,
-             "verdict": "not evaluable: too few journal decisions with a shown chance and a"
-                        " full outcome; collect prospectively (shadow, no action)"},
+             "acceptance": "empirical",
+             "design": "paired: the same forecast observations scored by both maps, holdout",
+             "eligibility": g, "sample": g_n, "planning_n_per_horizon": g_needed,
+             "needs_confirmed_api_identity": False,
+             "verdict": ("not evaluable: no eligible forecast observation" if not g_n else
+                         "eligible observations below the planning size" if g_n < g_needed
+                         else "sample sufficient for planning; still exploratory until a"
+                              " prospective sample")},
             {"step": "10H", "correction": "Champion-Challenger economic experiments",
-             "kind": "economic", "empirical_metric": "net gold per eligible opportunity"
-                                                     " vs the Champion (INGPAH not computable)",
-             "sample": len(full),
-             "verdict": "not evaluable: 04 §4.3 sizes (hundreds to thousands per arm) against"
-                        f" about {round(per_week) if per_week else '?'} full observations a"
-                        " week; shadow mode and replay only"},
+             "acceptance": "economic", "design": "shadow (paired on the same opportunities)",
+             "readiness": hready, "sample": hready.get("decisions", 0),
+             "needs_confirmed_api_identity": False,
+             "verdict": ("not ready: " + ", ".join(hready["blocking"])) if not hready["ready"]
+             else "components covered; the sample sizes of 04 §4.3 still apply"},
         ],
         "journal": decisions,
-        "assumptions": {"alpha": 0.05, "power": 0.8,
-                        "reference_effect_sell_rate": "10 points, an assumption to be set by"
-                                                      " the user (04 §4.3: a business choice)"}}
+        "assumptions": {"alpha": 0.05, "power": 0.8, "planning_effect": PLANNING_EFFECT,
+                        "status": "planning estimates, not evidence that a correction works;"
+                                  " the effect worth acting on is the user's choice"}}
+
+
+def availability_lags(rows: list[dict]) -> dict:
+    """How long after its post the complete evidence of an outcome became
+    available (imported): the embargo must cover it (review P1-53)."""
+    lags = sorted((r["evidence_available_at"] - r["posted_at"]) / 3600 for r in rows
+                  if r["completeness"] == "complete" and r["evidence_available_at"])
+    if not lags:
+        return {"n": 0}
+
+    def q(p):
+        return round(lags[min(len(lags) - 1, int(p * len(lags)))], 2)
+    p99 = q(0.99)
+    return {"n": len(lags), "p50_h": q(0.5), "p95_h": q(0.95), "p99_h": p99,
+            "max_h": round(lags[-1], 2),
+            "embargo_h": math.ceil(max(p99, 24 + oc.SALE_SLACK_H) + oc.MATURE_H),
+            "rule": "embargo = max(P99 of the availability lag, longest listing + sale slack)"
+                    " + maturity"}
+
+
+# -- provenance of external reports (review P0-51) -----------------------------------------------
+def _report_hash_ok(rep: dict) -> bool:
+    return hashlib.sha256(pitbacktest.canonical(rep.get("results")).encode()).hexdigest() \
+        == rep.get("results_sha256")
+
+
+def _verdict(checks: dict) -> dict:
+    if not checks["content_hash"]:
+        status = "invalid"
+    elif all(checks.values()):
+        status = "compatible"
+    else:
+        status = "historical_reference"
+    return {"status": status, "checks": checks}
+
+
+def compat_7b(rep: dict, files: dict, region: str, stats_now: int, settings_hash: str) -> dict:
+    """A PR 7B report is the same baseline only on the same backup bytes,
+    region, statistics time and settings."""
+    inp = (rep.get("header") or {}).get("inputs") or {}
+    sf = inp.get("source_files") or {}
+    checks = {
+        "content_hash": _report_hash_ok(rep),
+        "region": inp.get("region") == region,
+        "backup_bytes": bool(sf) and all(sf.get(k, {}).get("sha256") == v.get("sha256")
+                                         for k, v in files.items()),
+        "statistics_time": inp.get("now") == stats_now,
+        "settings": inp.get("settings_hash") == settings_hash}
+    return _verdict(checks)
+
+
+def compat_7a(rep: dict, region: str, stamp: str, cutoff: int, events_between: int,
+              posts: int) -> dict:
+    """A PR 7A report names its backup but carries no byte hashes of it:
+    its compatibility cannot be established, it stays a historical
+    reference (its other checks are still reported)."""
+    h = rep.get("header") or {}
+    kind = h.get("source_kind") or {}
+    opps = (rep.get("results") or {}).get("opportunities") or {}
+    checks = {
+        "content_hash": _report_hash_ok(rep),
+        "region": h.get("region") == region,
+        "backup_bytes": False,
+        "backup_named": f"backup {stamp}" in str(kind.get("source") or h.get("source") or ""),
+        "evaluation_window": h.get("now") is not None and events_between == 0
+        and int(h["now"]) <= cutoff,
+        "universe": opps.get("posts") == posts}
+    out = _verdict(checks)
+    out["window"] = {"report_now": h.get("now"), "days": h.get("days"), "cutoff": cutoff,
+                     "events_between": events_between}
+    return out
+
+
+def _load(path: str | None) -> tuple[dict | None, str | None]:
+    if not path:
+        return None, None
+    raw = Path(path).read_bytes()
+    return json.loads(raw), hashlib.sha256(raw).hexdigest()
+
+
+def _events_between(conn, region: str, a: int, b: int) -> int:
+    lo, hi = min(a, b), max(a, b)
+    n = 0
+    for sql in ("SELECT COUNT(*) FROM my_posts WHERE region=? AND posted_at > ? AND"
+                " posted_at <= ?", "SELECT COUNT(*) FROM my_auction_results WHERE region=?"
+                " AND received_at > ? AND received_at <= ?"):
+        rows = pitbacktest._rows(conn, sql, (region, lo, hi))
+        n += int(rows[0][0] or 0) if rows else 0
+    return n
 
 
 # -- the frozen baseline --------------------------------------------------------------------------
-def production_baseline(conn, region: str, rows: list[dict], window_days: int, now: int) -> dict:
-    """The stored statistics and Data.lua entries (the production behaviour)
-    for the items you posted, plus a hash of every stored statistic."""
+def production_baseline(conn, region: str, rows: list[dict], window_days: int, now: int,
+                        temporal: dict) -> dict:
+    if temporal["production_baseline"] != "usable":
+        return {"status": "refused", "reason": temporal["preflight"].get("reason")}
     kpis = ci.kpi_rows(conn, region)
     export = ci.exported(kpis)
     universe = {f"{r['market']}|{r['item_id']}|{r['suffix']}" for r in rows if r["market"]}
@@ -578,42 +1054,48 @@ def production_baseline(conn, region: str, rows: list[dict], window_days: int, n
             if label != "sold_units":
                 mix[label] += n
     return {
-        "kind": "production (stored statistics and exported Data.lua entries)",
+        "status": "usable",
+        "kind": "production statistics as stored at the statistics time",
         "statistics_rows": len(kpis),
         "statistics_sha256": content_sha256(pitbacktest.canonical(kpis)),
-        "exported_rows": len(export),
-        "exported_sha256": content_sha256(pitbacktest.canonical(export)),
+        "exported_projection_rows": len(export),
+        "exported_projection_sha256": content_sha256(pitbacktest.canonical(export)),
+        "exported_basis": "reconstructed projection: today's broker_export code applied to the"
+                          " stored statistics; not the Data.lua bytes written then, nor what"
+                          " the addon loaded (neither is in the backup)",
         "universe_rows": len(universe), "universe_rows_in_statistics": len(items),
-        "universe_exported": {k: export[k] for k in sorted(universe) if k in export},
+        "universe_exported_projection": {k: export[k] for k in sorted(universe)
+                                         if k in export},
         "universe_statistics": items,
         "universe_api_label_mix": dict(sorted(mix.items())),
-        "label_window_days": window_days}
+        "label_window_days": window_days,
+        "label_basis": "API labels of the final (retrospective) auctions table"}
 
 
-def champion_baseline(pit: dict | None, pit_sha: str | None) -> dict:
-    out = {"kind": "predefined Champion policy (04 §4.6): cheapest other auction minus the"
-                   " minimum valid decrement, replayed point in time by PR 7A; not production",
-           "decrement_copper": pitbacktest.DECREMENT}
+def champion_baseline(pit: dict | None, pit_sha: str | None, compat: dict | None) -> dict:
+    out: dict = {
+        "pr7a_price_replay": {
+            "kind": "limited replay: commodity price only (cheapest other auction minus the"
+                    " minimum decrement); gear not simulated",
+            "decrement_copper": pitbacktest.DECREMENT},
+        "full_economic_champion": "not implemented: 04 §4.6 / 07 §1 (commodities at cheapest -"
+                                  " step 24 h with repost; gear max(vendor, disenchant net, AH);"
+                                  " hold) remains to be built and validated before 10H"}
     if pit is None:
-        out["replay"] = "not given (--pit-report)"
+        out["pr7a_price_replay"]["report"] = "not given (--pit-report)"
         return out
     res = pit.get("results") or {}
     header = pit.get("header") or {}
     strict = (res.get("modes") or {}).get("strict") or {}
-    out["replay"] = {"report_sha256": pit_sha, "results_sha256": pit.get("results_sha256"),
-                     "now": header.get("now"), "days": header.get("days"),
-                     "source": header.get("source"), "code": header.get("code"),
-                     "strict_S0": ((strict.get("scenarios") or {}).get("S0") or {}).get(
-                         "summary"),
-                     "opportunities": res.get("opportunities")}
+    out["pr7a_price_replay"]["report"] = {
+        "role": "same experimental baseline" if compat and compat["status"] == "compatible"
+        else "separate historical reference (compatibility not established)",
+        "compatibility": compat, "report_sha256": pit_sha,
+        "results_sha256": pit.get("results_sha256"), "now": header.get("now"),
+        "days": header.get("days"), "source": header.get("source"), "code": header.get("code"),
+        "strict_S0": ((strict.get("scenarios") or {}).get("S0") or {}).get("summary"),
+        "opportunities": res.get("opportunities")}
     return out
-
-
-def _load(path: str | None) -> tuple[dict | None, str | None]:
-    if not path:
-        return None, None
-    raw = Path(path).read_bytes()
-    return json.loads(raw), hashlib.sha256(raw).hexdigest()
 
 
 # -- the run --------------------------------------------------------------------------------------
@@ -665,28 +1147,41 @@ def run(folder: Path, stamp: str, work: Path, out: Path, horizon_h: int = HORIZO
 
 def compute(conn, region: str, horizon_h: int, files: dict, stamp: str,
             pit_report: str | None = None, impact_report: str | None = None,
-            settings: dict | None = None) -> dict:
-    """Everything, on an open copy. The evaluation cutoff is the time of the
-    stored statistics (their run's clock): production behaviour and evidence
-    share one cutoff."""
+            settings: dict | None = None, event_cutoff: int | None = None,
+            available_by: int | None = None) -> dict:
+    """Everything, on an open copy (the five times: times_of)."""
     stored = ci.stored_run(conn, region, settings)
-    cutoff = stored["now"]
-    rows = build_dataset(conn, region, cutoff, horizon_h)
+    times = times_of(stored["now"], event_cutoff, available_by)
+    temporal = temporal_checks(conn, region, times)
+    rows = build_dataset(conn, region, times, horizon_h)
     text = dataset_csv(rows)
     posts, mails = oc.load(conn, region)
-    days = (max(r["posted_at"] for r in rows) - min(r["posted_at"] for r in rows)) / 86400 \
+    span = (max(r["posted_at"] for r in rows) - min(r["posted_at"] for r in rows)) / 86400 \
         if rows else 0
-    decisions = decisions_without_posts(conn, region, cutoff)
+    decisions = decisions_without_posts(conn, region, times)
     quality = evidence_quality(rows)
     dep = api_label_dependence(rows)
     quality["api_label_by_identity_level"] = dep
+    quality["descriptive_questions"] = descriptive_questions(rows)
+    quality["availability_lags"] = availability_lags(rows)
+    g = eligibility_10g(conn, region, times)
+    hready = readiness_10h(conn, region, times, rows)
     pit, pit_sha = _load(pit_report)
     impact, impact_sha = _load(impact_report)
-    settings = stored["settings"] or {}
-    window = int(settings.get("window_days") or 14)
+    effective = ci.effective_settings(stored["settings"] or {})
+    window = int(effective.get("window_days") or 14)
     available = [r["evidence_available_at"] for r in rows if r["evidence_available_at"]]
+    cut = times["outcome_event_cutoff"]
+    compat_a = None
+    if pit:
+        pnow = int((pit.get("header") or {}).get("now") or cut)
+        compat_a = compat_7a(pit, region, stamp, cut, _events_between(conn, region, pnow, cut),
+                             len(rows))
+    compat_b = compat_7b(impact, files, region, stored["now"], stored["settings_hash"]) \
+        if impact else None
     manifest = {
-        "dataset_version": DATASET_VERSION, "region": region, "backup_stamp": stamp,
+        "dataset_version": DATASET_VERSION, "analysis_status": ANALYSIS_STATUS,
+        "region": region, "backup_stamp": stamp,
         "backup_files": files, "schema_after_migration": ci.schema_of(conn),
         "inputs": {"posts_mails_journal": oc.inputs_hash(posts, mails,
                                                          oc.journal_hash(conn, region)),
@@ -695,33 +1190,38 @@ def compute(conn, region: str, horizon_h: int, files: dict, stamp: str,
         "code": {**pitbacktest.code_version(), "package_sha256": ci.code_hash()},
         "pairing_parameters": oc.PARAMS, "accounting_policy": oc.POLICY_VERSION,
         "statistics_run": {k: stored[k] for k in ("now", "run_id", "basis", "settings_hash")},
-        "evaluation_cutoff": cutoff, "outcome_horizon_h": horizon_h,
+        "statistics_settings_effective": effective,
+        "statistics_settings_effective_sha256": content_sha256(pitbacktest.canonical(effective)),
+        "times": times, "temporal_checks": temporal,
+        "outcome_horizon_h": horizon_h,
         "evidence_vintage": {"newest_import_used": max(available) if available else None,
                              "reconstruction": oc.RECONSTRUCTION},
+        "identity": {"api_identity_key": "region + house_id + auction_id",
+                     "api_identity_confirmed_available": API_IDENTITY_CONFIRMED},
+        "holdout": {"key": HOLDOUT_KEY, "share": f"1 in {HOLDOUT_SHARE} items",
+                    "items_in_holdout": len({(r["item_id"], r["suffix"]) for r in rows
+                                             if r["holdout"]})},
         "universe": {"posts": len(rows), "markets": sorted({r["market"] for r in rows}),
                      "items": len({(r["item_id"], r["suffix"]) for r in rows}),
                      "first_post": min((r["posted_at"] for r in rows), default=None),
                      "last_post": max((r["posted_at"] for r in rows), default=None)},
-        "dataset_sha256": content_sha256(text), "columns": list(COLUMNS),
-        "grades": list(GRADES), "kinds": list(KINDS)}
+        "dataset_sha256": content_sha256(text), "columns": list(COLUMNS), "kinds": list(KINDS)}
     baseline = {
-        "production": production_baseline(conn, region, rows, window, cutoff),
-        "champion": champion_baseline(pit, pit_sha),
-        "correction_impact_7b": {"report_sha256": impact_sha,
+        "production": production_baseline(conn, region, rows, window, stored["now"], temporal),
+        "champion": champion_baseline(pit, pit_sha, compat_a),
+        "correction_impact_7b": {"report_sha256": impact_sha, "compatibility": compat_b,
+                                 "role": "same experimental baseline"
+                                 if compat_b and compat_b["status"] == "compatible"
+                                 else "separate historical reference",
                                  "header": (impact or {}).get("header")} if impact else
         {"status": "not given (--impact-report)"},
-        "labels_and_grades": {"by_kind": quality["by_kind"], "by_grade": quality["by_grade"]},
-        "sample_sizes": {"posts": len(rows), "full_observations": sum(
-            r["full_observation"] for r in rows), "clean_full_observations": sum(
-            1 for r in rows if r["full_observation"] and r["clean"]),
-            "excluded": {"censored": quality["by_grade"].get("censored", {}).get("posts", 0),
-                         "unresolved": quality["by_grade"].get("unresolved", {}).get("posts", 0),
-                         "ambiguous": quality["by_grade"].get("ambiguous", {}).get("posts", 0),
-                         "conflicted": quality["conflicted_posts"]}},
-        "note": "production behaviour and the Champion policy are different things, kept"
-                " apart; nothing is activated"}
+        "axes": quality["axes"], "denominators": quality["denominators"],
+        "note": "production behaviour, the limited PR 7A price replay and the (not yet built)"
+                " full economic Champion are different things, kept apart; nothing is"
+                " activated"}
     return {"manifest": manifest, "baseline": baseline, "evidence_quality": quality,
-            "feasibility": feasibility(rows, dep, decisions, days / 7 if days else 0),
+            "feasibility": feasibility(rows, dep, decisions, span / 7 if span else 0, g,
+                                       hready),
             "_csv": text}
 
 
