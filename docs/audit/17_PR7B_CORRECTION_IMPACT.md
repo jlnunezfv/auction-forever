@@ -20,11 +20,11 @@ python -m auction_forever.correctionimpact $A --out report.json
   - a backup with a `-wal` file;
   - a work folder that is the backup folder, lies inside it, or holds it (review P0-32);
   - a work folder that holds files and was not made by the tool (no `.correctionimpact` marker);
-  - a second run in the same work folder while one is running (`.lock`, created exclusively with the pid and host; a lock whose process is gone is stale and taken over);
+  - a second run in the same work folder while one is running (`.lock`, created exclusively with the pid and host). Review P0-32b: a lock already there is **always refused**, even when its process seems gone, because taking it over could race with another run; the message says whether the process still runs, and recovery is explicit: check that no run is active, then delete the lock file;
   - a report that is not a `.json` file, or is written into the backup folder or the work folder.
-- **Copies.** Each scenario's copy is a new folder made by the tool inside the work folder (`copy-<name>-<random>`), deleted afterwards. Each file is hashed while it is copied and must match the input manifest. Leftovers of an interrupted run (`copy-*`, `*.part`) are removed while the lock is held.
+- **Copies.** Each scenario's copy is a new folder made by the tool inside the work folder (`copy-<name>-<random>`), deleted afterwards. Each file is hashed while it is copied and must match the input manifest. Each copy folder holds a `.correctionimpact-copy` marker written when it is made. While the lock is held, only demonstrably tool-owned leftovers are removed: marked `copy-*` folders and `<scenario>.json.part` files. Anything else (an unmarked `copy-*` folder, another `.part` file) is left alone.
 - **Resumable, never mixed (review P0-30).**
-  - A work folder records its inputs in `inputs.json`: the **SHA-256 of every byte of the three backup files** (with name and size), stamp, region, the stored run's time, the recorded settings hash and the hash of the **effective settings** (every parameter, defaults included), the engine window and the label window, backup identity, code hash, **environment** (Python, platform, SQLite), migration and stored code.
+  - A work folder records its inputs in `inputs.json`: the **SHA-256 of every byte of the three backup files** (with name and size), stamp, region, the stored run's time, the recorded settings hash and the hash of the **effective settings** (every parameter, defaults included), the engine window and the label window, backup identity, the **code fingerprint** (review P0-30b: the SHA-256 of every file of the whole `auction_forever` package, all modules, migrations, `gui/` and auxiliary files, by relative path, compiled caches excluded; the same fingerprint for the `--stored-code` tree), **environment** (Python, platform, SQLite), migration and stored code.
   - A later call with any other input is refused: a changed auction, rollup or stored statistic changes the fingerprint even when the stamp and `source_identity` do not.
   - Each scenario file holds its inputs and a canonical **content hash** (`content_sha256`, all fields except the elapsed time), written atomically. It is checked before the scenario is reused or compared: a scenario whose results were edited is refused.
   - The report header gives both the canonical hash and the hash of the file's bytes. Two identical runs have the same canonical hash; their files differ by the elapsed time.
@@ -68,7 +68,8 @@ python -m auction_forever.correctionimpact $A --out report.json
 - 109,334 statistics rows; stored run at `computed_at` 1797161539 (13-12-2026 12:32 local time).
 - Settings: the three non-default `analysis` values of the backup's settings file; hash `d93591ecd1c9`.
 - `source_identity` `b14eda7b…`.
-- Code hash `81667430…`; stored code: commit `88c9f24` (main when the stored statistics were computed).
+- Code: the real run used commit `a7f8d5a`, whose code fingerprint covered 14 statistics modules. The final code (P0-30b, P0-32b) changes only the fingerprint (now the whole package) and lock handling, not any computation, so the results below stand; a new run would differ only in the code fingerprint in the inputs.
+- Stored code: commit `88c9f24` (main when the stored statistics were computed).
 - Preflight passed: no snapshot, auction, mail, post, scan or rollup day after `computed_at`; one vintage (both scopes, `all` and `pve_horde`, at 1797161539).
 - Input manifest: history 2,984,038,400 bytes `7faedfc7…`, stats 508,514,304 bytes `75f0f86c…`, addon 2,170,290,176 bytes `dad06182…` (full SHA-256 in the report header).
 - Effective settings: the stored code (`88c9f24`) and this code differ only in three keys this code adds (`kpi_snapshot`, `kpi_snapshot_days`, `kpi_snapshot_min_demand`, the daily KPI snapshot of PR 5); no shared key has a different value.
@@ -165,7 +166,7 @@ On this backup: **54 mailed auctions, 54 clean, 0 excluded** (no overwrite happe
 ### 3.5 Reproducibility (criterion 5)
 
 - **Fingerprints.**
-  - Inputs: full SHA-256 of the three backup files, backup identity, recorded and effective settings hashes, both windows, code hash, environment, migration, stored code commit and hash.
+  - Inputs: full SHA-256 of the three backup files, backup identity, recorded and effective settings hashes, both windows, whole-package code fingerprint, environment, migration, stored code commit and package fingerprint.
   - Each scenario's canonical content hash (checked on reuse and in the report) and its file hash; the results' SHA-256.
 - **Resume.** A work folder bound to other inputs, a changed backup row, a scenario from other inputs, an edited scenario and a missing scenario are all refused (tests).
 - **Two equivalent runs.**
@@ -265,7 +266,7 @@ All numbers are S1 vs S0r unless said otherwise; the report's `results.analysis`
 
 ## 5. Tests
 
-`tests/test_correctionimpact.py` (27 tests). Before the review:
+`tests/test_correctionimpact.py` (28 tests). Before the review:
 - S0 equals the stored statistics; the rollup rebuild alone changes nothing on the fixture;
 - each correction in its own copy, with its counts; measures, classes and attribution;
 - the label scored on a mail; analytical thresholds;
@@ -275,7 +276,8 @@ All numbers are S1 vs S0r unless said otherwise; the report's `results.analysis`
 Added for the review:
 - P0-30: a changed auction, rollup or stored statistic after S0 refuses the next scenario and the report; an edited scenario file is refused, and one that differs only in its elapsed time is accepted; the inputs hold the full file hashes, environment and effective settings;
 - P0-31: a snapshot after the stored run is refused; mixed vintages are refused; with `expiry_clock` and `exact_clock` off and a 10-day window, the correction, the rebuild and the recompute all run with those values, and the values in use come back afterwards;
-- P0-32: work folder = backup folder or holding it is refused; a foreign non-empty folder is refused and left untouched; a live lock refuses a run; a stale lock is taken over and the leftovers of an interrupted run are removed;
+- P0-32: work folder = backup folder or holding it is refused; a foreign non-empty folder is refused and left untouched; a live, stale or unreadable lock refuses the run (P0-32b) and the run goes on only after the lock is deleted by hand; then only the marked copy folder and the scenario `.part` file are removed, while an unmarked `copy-*` folder and another `.part` file are kept;
+- P0-30b: the package fingerprint includes `markets.py` and `gui/` and ignores compiled caches; changing `markets.py` (not in the old list) after S0 refuses the next scenario; the stored-code tree is fingerprinted the same way;
 - P1-33: the four classes and layers, policy decisions `None`, the projection note;
 - P1-34: clean, conflicting, duplicate, partial, ambiguous-house, conflicting-house and no-API-auction mails; no clean evidence means no independent validation;
 - section 9: cohorts cover every row; liquidity cohorts.

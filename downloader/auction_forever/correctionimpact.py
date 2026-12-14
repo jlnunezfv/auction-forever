@@ -41,9 +41,11 @@ of the three backup files, the effective settings, the code and the
 environment, and saved with a canonical content hash that is checked before
 it is reused or compared. A backup holding data after the stored statistics
 were computed, or statistics of mixed vintages, is refused. The work folder
-is made by this tool (marker file), locked for one run at a time, never
-overlaps the backup folder, and each scenario's copy is a fresh folder made
-in it and deleted afterwards.
+is made by this tool (marker file), locked for one run at a time (a lock
+already there is refused, never taken over), never overlaps the backup
+folder, and each scenario's copy is a fresh, marked folder made in it and
+deleted afterwards. The code is fingerprinted as the whole auction_forever
+package.
 
 Usage (one scenario per call, so that each fits a time limit; then the report)::
 
@@ -75,9 +77,6 @@ CORRECTIONS = pitbacktest.CORRECTIONS
 # name -> (flags, rollups added up again)
 RUNS = (("S0", (), False), ("S0r", (), True)) + tuple(
     (name, flags, True) for name, flags in pitbacktest.SCENARIOS[1:])
-CODE_FILES = ("correctionimpact", "pitbacktest", "kpis", "analysis", "sellmodel", "ownresults",
-              "history", "selltiming", "gearprice", "filltable", "wallrule", "rulesab",
-              "broker_export", "tuning")
 SKIP_COLUMNS = ("computed_at",)
 GROUPS = ("labels", "demand", "percentiles", "probabilities", "calibration",
           "expected_value", "recommendation", "other")
@@ -153,7 +152,7 @@ def make_copy(folder: Path, stamp: str, dest: Path, expected: dict | None = None
     if _overlap(Path(folder), dest):
         raise ImpactError("the copy may not overlap the backup folder")
     dest.mkdir(parents=True, exist_ok=True)
-    if any(dest.iterdir()):
+    if any(p.name != COPY_MARKER for p in dest.iterdir()):
         raise ImpactError(f"the copy folder {dest.name} is not empty")
     for part, src in _files(folder, stamp).items():
         h = hashlib.sha256()
@@ -229,39 +228,71 @@ def _alive(pid: int) -> bool:
     return True
 
 
+COPY_MARKER = ".correctionimpact-copy"   # a copy folder made by this tool
+
+
+def new_copy_dir(work: Path, name: str) -> Path:
+    """A fresh folder for one scenario's copy (mkdtemp in the work folder),
+    marked at once as the tool's, so that only such folders are ever
+    cleaned up after an interrupted run."""
+    d = Path(tempfile.mkdtemp(prefix=f"copy-{name}-", dir=work))
+    (d / COPY_MARKER).write_text(json.dumps({"tool": "auction_forever.correctionimpact",
+                                             "scenario": name}), encoding="utf-8")
+    return d
+
+
+def _tool_copy(path: Path) -> bool:
+    """A folder this tool made for a copy: named copy-*, holding its marker."""
+    marker = path / COPY_MARKER
+    if not (path.is_dir() and path.name.startswith("copy-") and marker.is_file()):
+        return False
+    try:
+        return json.loads(marker.read_text(encoding="utf-8")).get("tool") \
+            == "auction_forever.correctionimpact"
+    except (OSError, ValueError):
+        return False
+
+
+def _tool_part(path: Path) -> bool:
+    """A half-written scenario file of this tool (<scenario>.json.part)."""
+    names = {n for n, _f, _r in RUNS} | {"S0c"}
+    return path.is_file() and path.name.endswith(".json.part") \
+        and path.name[:-len(".json.part")] in names
+
+
 @contextmanager
 def work_lock(work: Path):
-    """One run at a time in a work folder (O_EXCL lock file with the pid and
-    host). A lock left by a process of this host that no longer runs is
-    stale and taken over; any other lock refuses the run. Holding it, the
-    leftovers of an interrupted run (copy-* folders, *.part files) are
-    removed."""
+    """One run at a time in a work folder: a lock file created exclusively
+    (O_EXCL) with the pid and host, removed when the run ends. Review
+    P0-32b: a lock that is already there is ALWAYS refused, even when its
+    process seems gone (taking it over could race with another run taking
+    it at the same moment); recovery is explicit: check that no run is
+    active, then delete the lock file. Holding the lock, only leftovers that
+    are demonstrably the tool's (marked copy folders, <scenario>.json.part)
+    are removed; anything else is left alone."""
     path = work / LOCK
     me = {"pid": os.getpid(), "host": socket.gethostname()}
-    for _attempt in range(2):
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
         try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            try:
-                held = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                held = {}
-            if held.get("host") == me["host"] and isinstance(held.get("pid"), int) \
-                    and not _alive(held["pid"]):
-                path.unlink(missing_ok=True)       # stale: its process is gone
-                continue
-            raise ImpactError("another run uses this work folder"
-                              f" (lock {held or 'unreadable'})") from None
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(me, f)
-        break
-    else:  # pragma: no cover - the stale lock came back at once
-        raise ImpactError("could not take the work folder lock")
+            held = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            held = {}
+        state = ""
+        if held.get("host") == me["host"] and isinstance(held.get("pid"), int):
+            state = (" its process is still running" if _alive(held["pid"])
+                     else " its process is not running on this host (stale?)")
+        raise ImpactError(f"the work folder is locked (lock {held or 'unreadable'};{state})."
+                          " If no run is active, delete " + str(path) + " and run again"
+                          ) from None
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(me, f)
     try:
         for leftover in sorted(work.iterdir()):
-            if leftover.is_dir() and leftover.name.startswith("copy-"):
+            if _tool_copy(leftover):
                 shutil.rmtree(leftover, ignore_errors=True)
-            elif leftover.name.endswith(".part"):
+            elif _tool_part(leftover):
                 leftover.unlink(missing_ok=True)
         yield
     finally:
@@ -594,7 +625,7 @@ def _run_stored_code(folder: Path, stamp: str, work: Path, region: str, run: dic
     code = inputs.get("stored_code")
     if not code:
         raise ImpactError("S0c needs --stored-code (the code that made the stored statistics)")
-    copy_dir = Path(tempfile.mkdtemp(prefix="copy-S0c-", dir=work))
+    copy_dir = new_copy_dir(work, "S0c")
     started = time.monotonic()
     try:
         history = make_copy(folder, stamp, copy_dir, inputs["source_files"])
@@ -621,12 +652,40 @@ def _columns(conn) -> list[str]:
     return [c for c in kpis.KPI_COLUMNS if c not in SKIP_COLUMNS and c in have]
 
 
+PACKAGE_ROOT: Path | None = None    # tests point it at a copy; None = this package
+SKIP_PARTS = ("__pycache__",)
+SKIP_SUFFIXES = (".pyc", ".pyo")
+
+
+def package_files(root: Path) -> dict[str, str]:
+    """Every file of a code tree's auction_forever package (review P0-30b):
+    relative path -> SHA-256 of its bytes, all modules, migrations and
+    auxiliary files, in a fixed order. Compiled caches are left out."""
+    root = Path(root).resolve()
+    out = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if not path.is_file() or any(part in SKIP_PARTS for part in rel.parts) \
+                or path.suffix in SKIP_SUFFIXES:
+            continue
+        out[rel.as_posix()] = file_sha256(path)
+    return out
+
+
+def package_hash(root: Path) -> str:
+    """One deterministic fingerprint of the whole package (paths and bytes)."""
+    return hashlib.sha256(pitbacktest.canonical(package_files(root)).encode()).hexdigest()
+
+
+def package_root() -> Path:
+    return Path(PACKAGE_ROOT or Path(__file__).resolve().parent)
+
+
 def code_hash() -> str:
-    here = Path(__file__).resolve().parent
-    h = hashlib.sha256()
-    for f in CODE_FILES:
-        h.update(f.encode() + b"\0" + (here / f"{f}.py").read_bytes())
-    return h.hexdigest()
+    """The fingerprint of this code: the whole auction_forever package, so a
+    change in any module (not only those the statistics are known to read)
+    makes another comparison."""
+    return package_hash(package_root())
 
 
 def inputs_of(conn, folder: Path, stamp: str, region: str, run: dict,
@@ -747,8 +806,8 @@ open(out, "w", encoding="utf-8").write(json.dumps({"rows": rows,
 
 
 def code_identity(code_dir: Path) -> dict:
-    """The commit of a code tree (git, when it is one) and a hash of its
-    statistics modules."""
+    """The commit of a code tree (git, when it is one) and the fingerprint
+    of its whole auction_forever package."""
     import subprocess
     root = Path(code_dir).resolve()
     try:
@@ -756,11 +815,10 @@ def code_identity(code_dir: Path) -> dict:
                                 capture_output=True, timeout=10).stdout.strip() or None
     except (OSError, subprocess.SubprocessError):
         commit = None
-    h = hashlib.sha256()
-    for f in CODE_FILES[2:]:
-        path = root / "auction_forever" / f"{f}.py"
-        h.update(f.encode() + b"\0" + (path.read_bytes() if path.exists() else b""))
-    return {"commit": commit, "files_sha256": h.hexdigest()}
+    package = root / "auction_forever"
+    if not package.is_dir():
+        raise ImpactError(f"no auction_forever package in {root}")
+    return {"commit": commit, "files_sha256": package_hash(package)}
 
 
 def run_stored_code(history: Path, code_dir: Path, region: str, run: dict,
@@ -788,7 +846,7 @@ def run_scenario(folder: Path, stamp: str, work: Path, region: str, name: str,
     if name == "S0c":
         return _run_stored_code(folder, stamp, work, region, run, inputs)
     flags, rebuild = next((f, r) for n, f, r in RUNS if n == name)
-    copy_dir = Path(tempfile.mkdtemp(prefix=f"copy-{name}-", dir=work))
+    copy_dir = new_copy_dir(work, name)
     started = time.monotonic()
     try:
         history = make_copy(folder, stamp, copy_dir, inputs["source_files"])
@@ -1379,9 +1437,7 @@ def report(folder: Path, stamp: str, work: Path, inputs: dict, run: dict,
                               " economic improvement; that needs the replay and a controlled"
                               " experiment (PR 10)"}
     code = pitbacktest.code_version()
-    here = Path(__file__).resolve().parent
-    code["files"] = {f: hashlib.sha256((here / f"{f}.py").read_bytes()).hexdigest()
-                     for f in CODE_FILES}
+    code["files"] = package_files(package_root())
     if commit:
         code["commit"] = commit
     header = {"report_version": REPORT_VERSION, "source": f"backup {stamp}", "inputs": inputs,

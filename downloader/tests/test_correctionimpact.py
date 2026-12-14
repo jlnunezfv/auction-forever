@@ -392,7 +392,12 @@ def test_p0_32_overlapping_or_foreign_folders_are_refused(backup, tmp_path, caps
     assert (foreign / "notes.txt").read_text() == "keep me"
 
 
-def test_p0_32_one_run_at_a_time_and_stale_leftovers(backup, tmp_path, capsys):
+def test_p0_32b_a_live_or_stale_lock_is_refused_and_recovery_is_explicit(
+        backup, tmp_path, capsys):
+    """Review P0-32b: a lock already in the work folder is refused whether
+    its process runs or not (never taken over, no race); after it is
+    deleted by hand the run goes on, and only the tool's own leftovers are
+    cleaned."""
     import os
     import socket
     import subprocess
@@ -401,19 +406,62 @@ def test_p0_32_one_run_at_a_time_and_stale_leftovers(backup, tmp_path, capsys):
     args = [str(backup), "x", "--work", str(work)]
     assert ci.main(args + ["--scenario", "S0"]) == 0
     host = socket.gethostname()
-    (work / ci.LOCK).write_text(json.dumps({"pid": os.getpid(), "host": host}))
+    lock = work / ci.LOCK
+    lock.write_text(json.dumps({"pid": os.getpid(), "host": host}))
     capsys.readouterr()
     assert ci.main(args + ["--scenario", "S1"]) == 2              # a live run holds it
-    assert "another run" in capsys.readouterr().err
+    assert "still running" in capsys.readouterr().err
     gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
                           capture_output=True, text=True, check=True).stdout.strip()
-    (work / ci.LOCK).write_text(json.dumps({"pid": int(gone), "host": host}))
-    (work / "copy-S1-left").mkdir()                              # an interrupted run
-    (work / "copy-S1-left" / "history.db").write_bytes(b"x")
+    lock.write_text(json.dumps({"pid": int(gone), "host": host}))
+    assert ci.main(args + ["--scenario", "S1"]) == 2              # stale: still refused
+    err = capsys.readouterr().err
+    assert "not running" in err and "delete" in err
+    assert lock.exists() and not (work / "S1.json").exists()
+    lock.write_text("not json")                                    # unreadable: refused
+    assert ci.main(args + ["--scenario", "S1"]) == 2
+    # leftovers of an interrupted run: the tool's (marked) and someone else's
+    left_copy = ci.new_copy_dir(work, "S1")
+    (left_copy / "history.db").write_bytes(b"x")
+    (work / "copy-S1-foreign").mkdir()                             # looks like ours, no marker
+    (work / "copy-S1-foreign" / "keep.txt").write_text("keep")
     (work / "S1.json.part").write_text("{")
-    assert ci.main(args + ["--scenario", "S1"]) == 0              # stale lock taken over
+    (work / "notes.json.part").write_text("keep")                   # not a scenario name
+    lock.unlink()                                                  # explicit recovery
+    assert ci.main(args + ["--scenario", "S1"]) == 0
     left = sorted(p.name for p in work.iterdir())
-    assert left == sorted([ci.MARKER, "inputs.json", "S0.json", "S1.json"])
+    assert left == sorted([ci.MARKER, "inputs.json", "S0.json", "S1.json",
+                           "copy-S1-foreign", "notes.json.part"])
+    assert (work / "copy-S1-foreign" / "keep.txt").read_text() == "keep"
+
+
+def test_p0_30b_the_whole_package_is_the_code_identity(backup, tmp_path, capsys, monkeypatch):
+    """Review P0-30b: a change in a module the old closed list did not name
+    (markets.py, gui/, migrations) is a change of code: resuming is refused."""
+    src = Path(ci.__file__).resolve().parent
+    pkg = tmp_path / "code" / "auction_forever"
+    shutil.copytree(src, pkg, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    files = ci.package_files(pkg)
+    assert "markets.py" in files and "history.py" in files
+    assert any(f.startswith("gui/") for f in files)
+    assert not any("__pycache__" in f or f.endswith(".pyc") for f in files)
+    (pkg / "__pycache__").mkdir(exist_ok=True)
+    (pkg / "__pycache__" / "x.cpython.pyc").write_bytes(b"cache")
+    assert ci.package_hash(pkg) == ci.package_hash(src)            # caches never count
+    monkeypatch.setattr(ci, "PACKAGE_ROOT", pkg)
+    work = tmp_path / "work"
+    args = [str(backup), "x", "--work", str(work)]
+    assert ci.main(args + ["--scenario", "S0"]) == 0
+    with open(pkg / "markets.py", "a", encoding="utf-8") as f:
+        f.write("\n# changed after S0\n")
+    capsys.readouterr()
+    assert ci.main(args + ["--scenario", "S1"]) == 2
+    assert "code_sha256" in capsys.readouterr().err
+    # the stored-code tree is fingerprinted the same way
+    ident = ci.code_identity(tmp_path / "code")
+    assert ident["files_sha256"] == ci.package_hash(pkg) != ci.package_hash(src)
+    with pytest.raises(ci.ImpactError):
+        ci.code_identity(tmp_path / "nowhere")
 
 
 def test_p1_33_export_classes_and_policy_not_measured(rep):
