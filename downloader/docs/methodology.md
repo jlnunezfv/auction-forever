@@ -2219,7 +2219,10 @@ identical files. The app's stored statistics are kept apart from a reconstructed
 what they would export (not the Data.lua the addon loaded), from the limited price replay of the
 point-in-time backtest, and from the full economic Champion, which is not built yet. Earlier
 reports are used as the same baseline only when their content hash, backup bytes, region,
-statistics time and settings all match; otherwise they stay historical references.
+statistics time, recorded and effective settings, engine and label windows all match, the
+backup passes the time check, and the settings were verified independently of the report
+(settings copied from the report itself agree by construction); otherwise they stay historical
+references.
 
 A selection report compares each validation subset with all your posts (standardized
 differences, nominal Wilson intervals and item-cluster bootstrap intervals), and describes how
@@ -2227,9 +2230,17 @@ far the gear mix, duration and other traits explain the gap between linked and u
 A feasibility table gives, for each planned correction, its design (paired or independent), the
 sample, the clustering, an exact power check for rare events, whether it needs a confirmed API
 identity, and a verdict computed from the data. A probability recalibration is scored only on
-decisions that showed a chance, followed the recommendation, have known provenance and a mature,
-complete, clean outcome at that chance's horizon; an economic comparison only when every
-component it needs is covered. Every figure is a planning estimate on an already examined
+decisions that showed a chance, followed the recommendation at the same price, quantity and
+listing time as the post, used data computed and published before the decision, and have a
+mature, complete, clean outcome on which the chance's event is decided; it is counted and
+judged per horizon, never pooled, with a precision target kept apart from the size needed to
+detect an improvement. Whether a chance means every unit or at least one unit sold is not
+established, so only observations where both readings agree are used; a listing still open at
+the horizon counts once later evidence decides it. An economic comparison is declared ready
+only when every component exists and is covered over the eligible opportunities: the full
+Champion, recorded Challenger recommendations, linked acquisition costs, established activity
+time and operational acceptance. Proxies (an arms field, one observed auction-house interval,
+first-in-first-out cost estimates) are shown but never count as coverage. Every figure is a planning estimate on an already examined
 backup (exploratory); a confirmatory test needs a later, prospective sample, a frozen item
 split and a reading date fixed in advance. Nothing here changes a price, a statistic or
 anything in game.
