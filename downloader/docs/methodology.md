@@ -2195,23 +2195,41 @@ changes a price, a recommendation or anything in game.
 ## 33. Validation baseline and experimental readiness (Phase 0, PR 10A)
 
 An offline tool builds, from one backup copied aside, the yardstick on which any later
-statistical correction will be judged. One row per own post up to the cutoff (the time of the
-stored statistics, so that the app's behaviour and the evidence share one moment), from the one
-reconciliation of section 32 at the final outcome (168 h). Each row has an outcome kind (full or
-partial sale, full or residual expiry, cancellation, still listed, unresolved) and an evidence
-grade: confirmed identity (none today: your posts' ids and the API's are not known to be the same
-namespace), unique mail, ambiguous, unresolved or still listed. Only confirmed or unique rows with
-every unit resolved count as a yes/no observation. The link of a post to an API auction is a
-second, heuristic axis, never treated as confirmed identity. Journal evidence that is conflicted
-is left out of clean evaluation, and vendor sales and disenchants stay operationally
-unvalidated.
+statistical correction will be judged. One row per own post made by the outcome cutoff and
+imported by the evidence-availability time, from the one reconciliation of section 32 at the
+final outcome (168 h). Five times are kept apart: when the statistics were computed, when each
+decision was made, the cutoff for outcome events, when the evidence was available, and the
+retrospective vintage of the API's final auction table. The backup must hold nothing later than
+the stored statistics and one statistics vintage only (the check of section 30); otherwise the
+app's behaviour is refused as a baseline, never silently filtered. An API auction that ended
+after the cutoff counts as still open then; an API label is always the final, retrospective
+one.
 
-The baseline is frozen with fingerprints of every input byte, the code, the settings, the
-cutoff and the newest evidence used, and the dataset's own hash: two runs give identical files.
-The app's own behaviour (stored statistics and the prices sent to the addon) is kept apart from
-the reference Champion policy (cheapest other auction minus one copper, replayed by the
-point-in-time backtest). A selection report compares each validation subset with all your posts
-(standardized differences), and a feasibility table gives, for each planned correction, the
-sample available, the clustering by item and by day, the smallest effect it could detect and a
-verdict; when the sample is too small it says so. Nothing here changes a price, a statistic or
+Each row has separate axes, never merged into one grade: how the post's mails were tied to it
+(exact, unique, ambiguous, unknown, pending), how it was tied to an API auction (heuristic
+unique, ambiguous, none: never confirmed today, and always by region, house and auction id
+together, never by the id alone), whether its outcome is complete, censored or unresolved, and
+whether its journal evidence is clean, conflicted or operationally unvalidated (vendor sales,
+disenchants). The API label is checked against your own outcomes at nested levels; the level
+that needs a confirmed post-to-API identity stays empty.
+
+The baseline is frozen with fingerprints of every input byte, the code, the full effective
+settings (defaults included), the five times and the dataset's own hash: two runs give
+identical files. The app's stored statistics are kept apart from a reconstructed projection of
+what they would export (not the Data.lua the addon loaded), from the limited price replay of the
+point-in-time backtest, and from the full economic Champion, which is not built yet. Earlier
+reports are used as the same baseline only when their content hash, backup bytes, region,
+statistics time and settings all match; otherwise they stay historical references.
+
+A selection report compares each validation subset with all your posts (standardized
+differences, nominal Wilson intervals and item-cluster bootstrap intervals), and describes how
+far the gear mix, duration and other traits explain the gap between linked and unlinked posts.
+A feasibility table gives, for each planned correction, its design (paired or independent), the
+sample, the clustering, an exact power check for rare events, whether it needs a confirmed API
+identity, and a verdict computed from the data. A probability recalibration is scored only on
+decisions that showed a chance, followed the recommendation, have known provenance and a mature,
+complete, clean outcome at that chance's horizon; an economic comparison only when every
+component it needs is covered. Every figure is a planning estimate on an already examined
+backup (exploratory); a confirmatory test needs a later, prospective sample, a frozen item
+split and a reading date fixed in advance. Nothing here changes a price, a statistic or
 anything in game.
