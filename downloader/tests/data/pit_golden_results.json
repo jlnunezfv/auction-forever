@@ -4,34 +4,65 @@
   "reappeared": 1,
   "sold_over_listed": 0
  },
- "corrections": {
-  "S1 reappear": {
-   "net_delta": {
-    "app_rec": -22450.0,
-    "champion": -19581.0,
-    "observed": 0.0
-   },
-   "outcomes_changed": {
-    "app_rec": 1,
-    "champion": 1,
-    "observed": 0
-   },
-   "simulator_share": [
-    1.0,
-    0.0
-   ]
-  }
+ "houses": {
+  "home_house": 6
  },
- "scenarios": {
-  "S0": {
-   "flags": {
-    "reappear": false
+ "modes": {
+  "approx:0": {
+   "corrections": {
+    "S1 vs S0": {
+     "inferred_changed": 1,
+     "net_delta_s_minus_s0": {
+      "app_rec": -22450.0,
+      "champion": -19581.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 1,
+      "champion": 1,
+      "observed": 0
+     }
+    },
+    "S2 vs S0": {
+     "inferred_changed": 0,
+     "net_delta_s_minus_s0": {
+      "app_rec": 0.0,
+      "champion": 0.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 0,
+      "champion": 0,
+      "observed": 0
+     }
+    },
+    "S3 vs S0": {
+     "inferred_changed": 1,
+     "net_delta_s_minus_s0": {
+      "app_rec": -22450.0,
+      "champion": -19581.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 1,
+      "champion": 1,
+      "observed": 0
+     }
+    }
    },
-   "opportunities": {
-    "cancelled": 1,
-    "incomplete": 1,
-    "posts": 4,
-    "used": 2
+   "decision_sources": {
+    "app_rec": {
+     "kpi_snapshot": 1,
+     "no_snapshot": 5
+    },
+    "champion": {
+     "api_book:snapshot_aggregate": 1,
+     "empty_book:snapshot_aggregate": 2,
+     "ingame_search": 3
+    },
+    "observed": {
+     "post": 6
+    }
    },
    "rows": [
     {
@@ -53,11 +84,22 @@
       }
      },
      "duration_h": 8,
-     "inferred_sold": 20,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "net": 20900.0,
+      "sold": 20,
+      "state": "checked"
+     },
      "item_id": 2589,
      "key": "Tester||1797004800|2589||n.0|20|1100",
      "market": "pve_horde",
-     "observed_sold": 20,
+     "observed": {
+      "method": "confirmed",
+      "net": 20900.0,
+      "sold": 20,
+      "status": "sold"
+     },
      "outcomes": {
       "app_rec": {
        "evidence": "simulated",
@@ -71,6 +113,7 @@
       },
       "observed": {
        "evidence": "observed",
+       "method": "confirmed",
        "net": 20900.0,
        "sold": 20
       }
@@ -86,10 +129,9 @@
        "source": "no_snapshot"
       },
       "champion": {
+       "membership": "snapshot_aggregate",
        "price": 4799,
-       "snapshots": [
-        1797004800
-       ],
+       "snapshot": 1797004800,
        "source": "api_book"
       },
       "observed": {
@@ -98,153 +140,989 @@
       }
      },
      "duration_h": 8,
-     "inferred_sold": null,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
      "item_id": 4306,
      "key": "Tester||1797004860|4306||n.0|1|5000",
      "market": "pve_horde",
-     "observed_sold": 0,
+     "observed": {
+      "method": "unique",
+      "net": -200.0,
+      "sold": 0,
+      "status": "expired"
+     },
      "outcomes": {
       "app_rec": {
        "evidence": "no_decision"
       },
       "champion": {
-       "evidence": "not_simulated"
+       "evidence": "not_simulated",
+       "reason": "gear"
       },
       "observed": {
        "evidence": "observed",
+       "method": "unique",
        "net": -200.0,
        "sold": 0
       }
      },
      "posted_at": 1797004860,
      "quantity": 1
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "membership": "snapshot_aggregate",
+       "price": null,
+       "snapshot": 1797022800,
+       "source": "empty_book"
+      },
+      "observed": {
+       "price": 300,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 5000,
+     "key": "Tester||1797022800|5000||n.0|1|300",
+     "market": "pve_horde",
+     "observed": {
+      "method": "heuristic",
+      "net": 285.0,
+      "sold": 1,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "no_decision"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "heuristic",
+       "net": 285.0,
+       "sold": 1
+      }
+     },
+     "posted_at": 1797022800,
+     "quantity": 1
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "membership": "snapshot_aggregate",
+       "price": null,
+       "snapshot": 1797022800,
+       "source": "empty_book"
+      },
+      "observed": {
+       "price": 300,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 5000,
+     "key": "Tester||1797022860|5000||n.0|1|300",
+     "market": "pve_horde",
+     "observed": {
+      "method": "heuristic",
+      "net": 285.0,
+      "sold": 1,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "no_decision"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "heuristic",
+       "net": 285.0,
+       "sold": 1
+      }
+     },
+     "posted_at": 1797022860,
+     "quantity": 1
+    },
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 89,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 100,
+       "source": "post"
+      }
+     },
+     "duration_h": 2,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "net": -9.0,
+      "sold": 0,
+      "state": "checked"
+     },
+     "item_id": 6000,
+     "key": "Tester||1797026400|6000||n.0|3|100",
+     "market": "pve_horde",
+     "observed": {
+      "method": "confirmed",
+      "net": 285.0,
+      "sold": 3,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "simulated",
+       "net": -9.0,
+       "sold": 0
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "confirmed",
+       "net": 285.0,
+       "sold": 3
+      }
+     },
+     "posted_at": 1797026400,
+     "quantity": 3
+    },
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 189,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 200,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "censored"
+     },
+     "item_id": 4000,
+     "key": "Tester||1797102000|4000||n.0|5|200",
+     "market": "pve_horde",
+     "observed": {
+      "method": "unique",
+      "net": 950.0,
+      "sold": 5,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "censored",
+       "reason": "listing time ends after now"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "unique",
+       "net": 950.0,
+       "sold": 5
+      }
+     },
+     "posted_at": 1797102000,
+     "quantity": 5
     }
    ],
-   "summary": {
-    "by_policy": {
-     "app_rec": {
-      "no_decision": {
-       "n": 1,
-       "net": 0.0,
-       "sold_units": 0,
-       "units": 0
+   "scenarios": {
+    "S0": {
+     "flags": [],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": 21850.0,
+         "sold_units": 20,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": 18972.0,
+         "sold_units": 20,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
       },
-      "simulated": {
+      "equivalent": {
+       "app_rec": {
+        "net": 21850.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": 18981.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
        "n": 1,
-       "net": 21850.0,
-       "sold_units": 20,
-       "units": 20
-      }
-     },
-     "champion": {
-      "not_simulated": {
-       "n": 1,
-       "net": 0.0,
-       "sold_units": 0,
-       "units": 0
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
       },
-      "simulated": {
-       "n": 1,
-       "net": 18981.0,
-       "sold_units": 20,
-       "units": 20
-      }
-     },
-     "observed": {
-      "observed": {
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": 21850.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 2869.0,
+         "items": 1,
+         "low": 2869.0,
+         "mean": 2869.0,
+         "n": 1
+        },
+        "champion": {
+         "net": 18981.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": 18972.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 1919.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 1106.5,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.5,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 1,
+        "fp": 0,
+        "tn": 0,
+        "tp": 1
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
        "n": 2,
-       "net": 20700.0,
-       "sold_units": 20,
-       "units": 21
+       "net_mae": 147.0,
+       "net_mean_error": -147.0,
+       "partial_sales": 0,
+       "precision": 1.0,
+       "recall": 0.5,
+       "sold_units_mae": 1.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
       }
      }
     },
-    "equivalent": {
-     "app_rec": {
-      "net": 21850.0,
-      "observed": 0,
-      "simulated": 1
-     },
-     "app_rec_minus_champion": {
-      "high": 2869.0,
-      "items": 1,
-      "low": 2869.0,
-      "mean": 2869.0,
-      "n": 1
-     },
-     "champion": {
-      "net": 18981.0,
-      "observed": 0,
-      "simulated": 1
-     },
-     "items": 1,
-     "n": 1,
-     "observed": {
-      "net": 20900.0,
-      "observed": 1,
-      "simulated": 0
-     },
-     "observed_minus_champion": {
-      "high": 1919.0,
-      "items": 1,
-      "low": 1919.0,
-      "mean": 1919.0,
-      "n": 1
-     }
-    },
-    "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
-    "pairs": {
-     "app_rec_vs_champion": {
-      "app_rec": 21850.0,
-      "champion": 18981.0,
-      "difference": {
-       "high": 2869.0,
-       "items": 1,
-       "low": 2869.0,
-       "mean": 2869.0,
-       "n": 1
+    "S1": {
+     "flags": [
+      "reappear"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": -600.0,
+         "sold_units": 0,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": -609.0,
+         "sold_units": 0,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
       },
-      "items": 1,
-      "n": 1,
-      "simulated": {
-       "app_rec": 1,
-       "champion": 1
-      }
-     },
-     "observed_vs_champion": {
-      "champion": 18981.0,
-      "difference": {
-       "high": 1919.0,
+      "equivalent": {
+       "app_rec": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
        "items": 1,
-       "low": 1919.0,
-       "mean": 1919.0,
-       "n": 1
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
       },
-      "items": 1,
-      "n": 1,
-      "observed": 20900.0,
-      "simulated": {
-       "champion": 1,
-       "observed": 0
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 0.0,
+         "items": 1,
+         "low": 0.0,
+         "mean": 0.0,
+         "n": 1
+        },
+        "champion": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": -609.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 21500.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 10897.0,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.0,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 2,
+        "fp": 0,
+        "tn": 0,
+        "tp": 0
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 10897.0,
+       "net_mean_error": -10897.0,
+       "partial_sales": 0,
+       "precision": null,
+       "recall": 0.0,
+       "sold_units_mae": 11.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
       }
      }
     },
-    "simulator_vs_observed": {
-     "agree": 1,
-     "n": 1,
-     "share": 1.0
+    "S2": {
+     "flags": [
+      "cap_units"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": 21850.0,
+         "sold_units": 20,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": 18972.0,
+         "sold_units": 20,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": 21850.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": 18981.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": 21850.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 2869.0,
+         "items": 1,
+         "low": 2869.0,
+         "mean": 2869.0,
+         "n": 1
+        },
+        "champion": {
+         "net": 18981.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": 18972.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 1919.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 1106.5,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.5,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 1,
+        "fp": 0,
+        "tn": 0,
+        "tp": 1
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 147.0,
+       "net_mean_error": -147.0,
+       "partial_sales": 0,
+       "precision": 1.0,
+       "recall": 0.5,
+       "sold_units_mae": 1.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    },
+    "S3": {
+     "flags": [
+      "reappear",
+      "cap_units"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": -600.0,
+         "sold_units": 0,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": -609.0,
+         "sold_units": 0,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 0.0,
+         "items": 1,
+         "low": 0.0,
+         "mean": 0.0,
+         "n": 1
+        },
+        "champion": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": -609.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 21500.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 10897.0,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.0,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 2,
+        "fp": 0,
+        "tn": 0,
+        "tp": 0
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 10897.0,
+       "net_mean_error": -10897.0,
+       "partial_sales": 0,
+       "precision": null,
+       "recall": 0.0,
+       "sold_units_mae": 11.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
     }
    }
   },
-  "S1": {
-   "flags": {
-    "reappear": true
+  "approx:300": {
+   "corrections": {
+    "S1 vs S0": {
+     "inferred_changed": 1,
+     "net_delta_s_minus_s0": {
+      "app_rec": -22450.0,
+      "champion": -19581.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 1,
+      "champion": 1,
+      "observed": 0
+     }
+    },
+    "S2 vs S0": {
+     "inferred_changed": 0,
+     "net_delta_s_minus_s0": {
+      "app_rec": 0.0,
+      "champion": 0.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 0,
+      "champion": 0,
+      "observed": 0
+     }
+    },
+    "S3 vs S0": {
+     "inferred_changed": 1,
+     "net_delta_s_minus_s0": {
+      "app_rec": -22450.0,
+      "champion": -19581.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 1,
+      "champion": 1,
+      "observed": 0
+     }
+    }
    },
-   "opportunities": {
-    "cancelled": 1,
-    "incomplete": 1,
-    "posts": 4,
-    "used": 2
+   "decision_sources": {
+    "app_rec": {
+     "kpi_snapshot": 1,
+     "no_snapshot": 5
+    },
+    "champion": {
+     "api_book:snapshot_aggregate": 1,
+     "empty_book:snapshot_aggregate": 2,
+     "ingame_search": 3
+    },
+    "observed": {
+     "post": 6
+    }
    },
    "rows": [
     {
@@ -266,24 +1144,36 @@
       }
      },
      "duration_h": 8,
-     "inferred_sold": 0,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "net": 20900.0,
+      "sold": 20,
+      "state": "checked"
+     },
      "item_id": 2589,
      "key": "Tester||1797004800|2589||n.0|20|1100",
      "market": "pve_horde",
-     "observed_sold": 20,
+     "observed": {
+      "method": "confirmed",
+      "net": 20900.0,
+      "sold": 20,
+      "status": "sold"
+     },
      "outcomes": {
       "app_rec": {
        "evidence": "simulated",
-       "net": -600.0,
-       "sold": 0
+       "net": 21850.0,
+       "sold": 20
       },
       "champion": {
        "evidence": "simulated",
-       "net": -600.0,
-       "sold": 0
+       "net": 18981.0,
+       "sold": 20
       },
       "observed": {
        "evidence": "observed",
+       "method": "confirmed",
        "net": 20900.0,
        "sold": 20
       }
@@ -299,10 +1189,9 @@
        "source": "no_snapshot"
       },
       "champion": {
+       "membership": "snapshot_aggregate",
        "price": 4799,
-       "snapshots": [
-        1797004800
-       ],
+       "snapshot": 1797001200,
        "source": "api_book"
       },
       "observed": {
@@ -311,150 +1200,4121 @@
       }
      },
      "duration_h": 8,
-     "inferred_sold": null,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
      "item_id": 4306,
      "key": "Tester||1797004860|4306||n.0|1|5000",
      "market": "pve_horde",
-     "observed_sold": 0,
+     "observed": {
+      "method": "unique",
+      "net": -200.0,
+      "sold": 0,
+      "status": "expired"
+     },
      "outcomes": {
       "app_rec": {
        "evidence": "no_decision"
       },
       "champion": {
-       "evidence": "not_simulated"
+       "evidence": "not_simulated",
+       "reason": "gear"
       },
       "observed": {
        "evidence": "observed",
+       "method": "unique",
        "net": -200.0,
        "sold": 0
       }
      },
      "posted_at": 1797004860,
      "quantity": 1
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "membership": "snapshot_aggregate",
+       "price": null,
+       "snapshot": 1797019200,
+       "source": "empty_book"
+      },
+      "observed": {
+       "price": 300,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 5000,
+     "key": "Tester||1797022800|5000||n.0|1|300",
+     "market": "pve_horde",
+     "observed": {
+      "method": "heuristic",
+      "net": 285.0,
+      "sold": 1,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "no_decision"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "heuristic",
+       "net": 285.0,
+       "sold": 1
+      }
+     },
+     "posted_at": 1797022800,
+     "quantity": 1
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "membership": "snapshot_aggregate",
+       "price": null,
+       "snapshot": 1797019200,
+       "source": "empty_book"
+      },
+      "observed": {
+       "price": 300,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 5000,
+     "key": "Tester||1797022860|5000||n.0|1|300",
+     "market": "pve_horde",
+     "observed": {
+      "method": "heuristic",
+      "net": 285.0,
+      "sold": 1,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "no_decision"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "heuristic",
+       "net": 285.0,
+       "sold": 1
+      }
+     },
+     "posted_at": 1797022860,
+     "quantity": 1
+    },
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 89,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 100,
+       "source": "post"
+      }
+     },
+     "duration_h": 2,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "net": -9.0,
+      "sold": 0,
+      "state": "checked"
+     },
+     "item_id": 6000,
+     "key": "Tester||1797026400|6000||n.0|3|100",
+     "market": "pve_horde",
+     "observed": {
+      "method": "confirmed",
+      "net": 285.0,
+      "sold": 3,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "simulated",
+       "net": -9.0,
+       "sold": 0
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "confirmed",
+       "net": 285.0,
+       "sold": 3
+      }
+     },
+     "posted_at": 1797026400,
+     "quantity": 3
+    },
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 189,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 200,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "censored"
+     },
+     "item_id": 4000,
+     "key": "Tester||1797102000|4000||n.0|5|200",
+     "market": "pve_horde",
+     "observed": {
+      "method": "unique",
+      "net": 950.0,
+      "sold": 5,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "censored",
+       "reason": "listing time ends after now"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "unique",
+       "net": 950.0,
+       "sold": 5
+      }
+     },
+     "posted_at": 1797102000,
+     "quantity": 5
     }
    ],
-   "summary": {
-    "by_policy": {
-     "app_rec": {
-      "no_decision": {
-       "n": 1,
-       "net": 0.0,
-       "sold_units": 0,
-       "units": 0
+   "scenarios": {
+    "S0": {
+     "flags": [],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": 21850.0,
+         "sold_units": 20,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": 18972.0,
+         "sold_units": 20,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
       },
-      "simulated": {
+      "equivalent": {
+       "app_rec": {
+        "net": 21850.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": 18981.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
        "n": 1,
-       "net": -600.0,
-       "sold_units": 0,
-       "units": 20
-      }
-     },
-     "champion": {
-      "not_simulated": {
-       "n": 1,
-       "net": 0.0,
-       "sold_units": 0,
-       "units": 0
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
       },
-      "simulated": {
-       "n": 1,
-       "net": -600.0,
-       "sold_units": 0,
-       "units": 20
-      }
-     },
-     "observed": {
-      "observed": {
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": 21850.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 2869.0,
+         "items": 1,
+         "low": 2869.0,
+         "mean": 2869.0,
+         "n": 1
+        },
+        "champion": {
+         "net": 18981.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": 18972.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 1919.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 1106.5,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.5,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 1,
+        "fp": 0,
+        "tn": 0,
+        "tp": 1
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
        "n": 2,
-       "net": 20700.0,
-       "sold_units": 20,
-       "units": 21
+       "net_mae": 147.0,
+       "net_mean_error": -147.0,
+       "partial_sales": 0,
+       "precision": 1.0,
+       "recall": 0.5,
+       "sold_units_mae": 1.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
       }
      }
     },
-    "equivalent": {
-     "app_rec": {
-      "net": -600.0,
-      "observed": 0,
-      "simulated": 1
+    "S1": {
+     "flags": [
+      "reappear"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": -600.0,
+         "sold_units": 0,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": -609.0,
+         "sold_units": 0,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 0.0,
+         "items": 1,
+         "low": 0.0,
+         "mean": 0.0,
+         "n": 1
+        },
+        "champion": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": -609.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 21500.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 10897.0,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.0,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 2,
+        "fp": 0,
+        "tn": 0,
+        "tp": 0
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 10897.0,
+       "net_mean_error": -10897.0,
+       "partial_sales": 0,
+       "precision": null,
+       "recall": 0.0,
+       "sold_units_mae": 11.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    },
+    "S2": {
+     "flags": [
+      "cap_units"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": 21850.0,
+         "sold_units": 20,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": 18972.0,
+         "sold_units": 20,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": 21850.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": 18981.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": 21850.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 2869.0,
+         "items": 1,
+         "low": 2869.0,
+         "mean": 2869.0,
+         "n": 1
+        },
+        "champion": {
+         "net": 18981.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": 18972.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 1919.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 1106.5,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.5,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 1,
+        "fp": 0,
+        "tn": 0,
+        "tp": 1
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 147.0,
+       "net_mean_error": -147.0,
+       "partial_sales": 0,
+       "precision": 1.0,
+       "recall": 0.5,
+       "sold_units_mae": 1.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    },
+    "S3": {
+     "flags": [
+      "reappear",
+      "cap_units"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": -600.0,
+         "sold_units": 0,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": -609.0,
+         "sold_units": 0,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 0.0,
+         "items": 1,
+         "low": 0.0,
+         "mean": 0.0,
+         "n": 1
+        },
+        "champion": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": -609.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 21500.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 10897.0,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.0,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 2,
+        "fp": 0,
+        "tn": 0,
+        "tp": 0
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 10897.0,
+       "net_mean_error": -10897.0,
+       "partial_sales": 0,
+       "precision": null,
+       "recall": 0.0,
+       "sold_units_mae": 11.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    }
+   }
+  },
+  "approx:3600": {
+   "corrections": {
+    "S1 vs S0": {
+     "inferred_changed": 1,
+     "net_delta_s_minus_s0": {
+      "app_rec": -22450.0,
+      "champion": -19581.0,
+      "observed": 0.0
      },
-     "app_rec_minus_champion": {
-      "high": 0.0,
-      "items": 1,
-      "low": 0.0,
-      "mean": 0.0,
-      "n": 1
+     "outcomes_changed": {
+      "app_rec": 1,
+      "champion": 1,
+      "observed": 0
+     }
+    },
+    "S2 vs S0": {
+     "inferred_changed": 0,
+     "net_delta_s_minus_s0": {
+      "app_rec": 0.0,
+      "champion": 0.0,
+      "observed": 0.0
      },
-     "champion": {
-      "net": -600.0,
-      "observed": 0,
-      "simulated": 1
+     "outcomes_changed": {
+      "app_rec": 0,
+      "champion": 0,
+      "observed": 0
+     }
+    },
+    "S3 vs S0": {
+     "inferred_changed": 1,
+     "net_delta_s_minus_s0": {
+      "app_rec": -22450.0,
+      "champion": -19581.0,
+      "observed": 0.0
      },
-     "items": 1,
-     "n": 1,
-     "observed": {
+     "outcomes_changed": {
+      "app_rec": 1,
+      "champion": 1,
+      "observed": 0
+     }
+    }
+   },
+   "decision_sources": {
+    "app_rec": {
+     "kpi_snapshot": 1,
+     "no_snapshot": 5
+    },
+    "champion": {
+     "api_book:snapshot_aggregate": 1,
+     "empty_book:snapshot_aggregate": 2,
+     "ingame_search": 3
+    },
+    "observed": {
+     "post": 6
+    }
+   },
+   "rows": [
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "available_at": 1796918400,
+       "price": 1150,
+       "run_id": "<run>",
+       "source": "kpi_snapshot"
+      },
+      "champion": {
+       "price": 999,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 1100,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
       "net": 20900.0,
-      "observed": 1,
-      "simulated": 0
+      "sold": 20,
+      "state": "checked"
      },
-     "observed_minus_champion": {
-      "high": 21500.0,
-      "items": 1,
-      "low": 21500.0,
-      "mean": 21500.0,
-      "n": 1
-     }
-    },
-    "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
-    "pairs": {
-     "app_rec_vs_champion": {
-      "app_rec": -600.0,
-      "champion": -600.0,
-      "difference": {
-       "high": 0.0,
-       "items": 1,
-       "low": 0.0,
-       "mean": 0.0,
-       "n": 1
+     "item_id": 2589,
+     "key": "Tester||1797004800|2589||n.0|20|1100",
+     "market": "pve_horde",
+     "observed": {
+      "method": "confirmed",
+      "net": 20900.0,
+      "sold": 20,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "simulated",
+       "net": 21850.0,
+       "sold": 20
       },
-      "items": 1,
-      "n": 1,
-      "simulated": {
-       "app_rec": 1,
-       "champion": 1
+      "champion": {
+       "evidence": "simulated",
+       "net": 18981.0,
+       "sold": 20
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "confirmed",
+       "net": 20900.0,
+       "sold": 20
       }
      },
-     "observed_vs_champion": {
-      "champion": -600.0,
-      "difference": {
-       "high": 21500.0,
-       "items": 1,
-       "low": 21500.0,
-       "mean": 21500.0,
-       "n": 1
+     "posted_at": 1797004800,
+     "quantity": 20
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
       },
-      "items": 1,
-      "n": 1,
-      "observed": 20900.0,
-      "simulated": {
-       "champion": 1,
-       "observed": 0
+      "champion": {
+       "membership": "snapshot_aggregate",
+       "price": 4799,
+       "snapshot": 1797001200,
+       "source": "api_book"
+      },
+      "observed": {
+       "price": 5000,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 4306,
+     "key": "Tester||1797004860|4306||n.0|1|5000",
+     "market": "pve_horde",
+     "observed": {
+      "method": "unique",
+      "net": -200.0,
+      "sold": 0,
+      "status": "expired"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "not_simulated",
+       "reason": "gear"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "unique",
+       "net": -200.0,
+       "sold": 0
+      }
+     },
+     "posted_at": 1797004860,
+     "quantity": 1
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "membership": "snapshot_aggregate",
+       "price": null,
+       "snapshot": 1797019200,
+       "source": "empty_book"
+      },
+      "observed": {
+       "price": 300,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 5000,
+     "key": "Tester||1797022800|5000||n.0|1|300",
+     "market": "pve_horde",
+     "observed": {
+      "method": "heuristic",
+      "net": 285.0,
+      "sold": 1,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "no_decision"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "heuristic",
+       "net": 285.0,
+       "sold": 1
+      }
+     },
+     "posted_at": 1797022800,
+     "quantity": 1
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "membership": "snapshot_aggregate",
+       "price": null,
+       "snapshot": 1797019200,
+       "source": "empty_book"
+      },
+      "observed": {
+       "price": 300,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 5000,
+     "key": "Tester||1797022860|5000||n.0|1|300",
+     "market": "pve_horde",
+     "observed": {
+      "method": "heuristic",
+      "net": 285.0,
+      "sold": 1,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "no_decision"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "heuristic",
+       "net": 285.0,
+       "sold": 1
+      }
+     },
+     "posted_at": 1797022860,
+     "quantity": 1
+    },
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 89,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 100,
+       "source": "post"
+      }
+     },
+     "duration_h": 2,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "net": -9.0,
+      "sold": 0,
+      "state": "checked"
+     },
+     "item_id": 6000,
+     "key": "Tester||1797026400|6000||n.0|3|100",
+     "market": "pve_horde",
+     "observed": {
+      "method": "confirmed",
+      "net": 285.0,
+      "sold": 3,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "simulated",
+       "net": -9.0,
+       "sold": 0
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "confirmed",
+       "net": 285.0,
+       "sold": 3
+      }
+     },
+     "posted_at": 1797026400,
+     "quantity": 3
+    },
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 189,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 200,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "censored"
+     },
+     "item_id": 4000,
+     "key": "Tester||1797102000|4000||n.0|5|200",
+     "market": "pve_horde",
+     "observed": {
+      "method": "unique",
+      "net": 950.0,
+      "sold": 5,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "censored",
+       "reason": "listing time ends after now"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "unique",
+       "net": 950.0,
+       "sold": 5
+      }
+     },
+     "posted_at": 1797102000,
+     "quantity": 5
+    }
+   ],
+   "scenarios": {
+    "S0": {
+     "flags": [],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": 21850.0,
+         "sold_units": 20,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": 18972.0,
+         "sold_units": 20,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": 21850.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": 18981.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": 21850.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 2869.0,
+         "items": 1,
+         "low": 2869.0,
+         "mean": 2869.0,
+         "n": 1
+        },
+        "champion": {
+         "net": 18981.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": 18972.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 1919.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 1106.5,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.5,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 1,
+        "fp": 0,
+        "tn": 0,
+        "tp": 1
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 147.0,
+       "net_mean_error": -147.0,
+       "partial_sales": 0,
+       "precision": 1.0,
+       "recall": 0.5,
+       "sold_units_mae": 1.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
       }
      }
     },
-    "simulator_vs_observed": {
-     "agree": 0,
-     "n": 1,
-     "share": 0.0
+    "S1": {
+     "flags": [
+      "reappear"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": -600.0,
+         "sold_units": 0,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": -609.0,
+         "sold_units": 0,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 0.0,
+         "items": 1,
+         "low": 0.0,
+         "mean": 0.0,
+         "n": 1
+        },
+        "champion": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": -609.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 21500.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 10897.0,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.0,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 2,
+        "fp": 0,
+        "tn": 0,
+        "tp": 0
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 10897.0,
+       "net_mean_error": -10897.0,
+       "partial_sales": 0,
+       "precision": null,
+       "recall": 0.0,
+       "sold_units_mae": 11.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    },
+    "S2": {
+     "flags": [
+      "cap_units"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": 21850.0,
+         "sold_units": 20,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": 18972.0,
+         "sold_units": 20,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": 21850.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": 18981.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": 21850.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 2869.0,
+         "items": 1,
+         "low": 2869.0,
+         "mean": 2869.0,
+         "n": 1
+        },
+        "champion": {
+         "net": 18981.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": 18972.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 1919.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 1106.5,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.5,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 1,
+        "fp": 0,
+        "tn": 0,
+        "tp": 1
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 147.0,
+       "net_mean_error": -147.0,
+       "partial_sales": 0,
+       "precision": 1.0,
+       "recall": 0.5,
+       "sold_units_mae": 1.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    },
+    "S3": {
+     "flags": [
+      "reappear",
+      "cap_units"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": -600.0,
+         "sold_units": 0,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": -609.0,
+         "sold_units": 0,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 0.0,
+         "items": 1,
+         "low": 0.0,
+         "mean": 0.0,
+         "n": 1
+        },
+        "champion": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": -609.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 21500.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 10897.0,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.0,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 2,
+        "fp": 0,
+        "tn": 0,
+        "tp": 0
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 10897.0,
+       "net_mean_error": -10897.0,
+       "partial_sales": 0,
+       "precision": null,
+       "recall": 0.0,
+       "sold_units_mae": 11.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    }
+   }
+  },
+  "approx:900": {
+   "corrections": {
+    "S1 vs S0": {
+     "inferred_changed": 1,
+     "net_delta_s_minus_s0": {
+      "app_rec": -22450.0,
+      "champion": -19581.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 1,
+      "champion": 1,
+      "observed": 0
+     }
+    },
+    "S2 vs S0": {
+     "inferred_changed": 0,
+     "net_delta_s_minus_s0": {
+      "app_rec": 0.0,
+      "champion": 0.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 0,
+      "champion": 0,
+      "observed": 0
+     }
+    },
+    "S3 vs S0": {
+     "inferred_changed": 1,
+     "net_delta_s_minus_s0": {
+      "app_rec": -22450.0,
+      "champion": -19581.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 1,
+      "champion": 1,
+      "observed": 0
+     }
+    }
+   },
+   "decision_sources": {
+    "app_rec": {
+     "kpi_snapshot": 1,
+     "no_snapshot": 5
+    },
+    "champion": {
+     "api_book:snapshot_aggregate": 1,
+     "empty_book:snapshot_aggregate": 2,
+     "ingame_search": 3
+    },
+    "observed": {
+     "post": 6
+    }
+   },
+   "rows": [
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "available_at": 1796918400,
+       "price": 1150,
+       "run_id": "<run>",
+       "source": "kpi_snapshot"
+      },
+      "champion": {
+       "price": 999,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 1100,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "net": 20900.0,
+      "sold": 20,
+      "state": "checked"
+     },
+     "item_id": 2589,
+     "key": "Tester||1797004800|2589||n.0|20|1100",
+     "market": "pve_horde",
+     "observed": {
+      "method": "confirmed",
+      "net": 20900.0,
+      "sold": 20,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "simulated",
+       "net": 21850.0,
+       "sold": 20
+      },
+      "champion": {
+       "evidence": "simulated",
+       "net": 18981.0,
+       "sold": 20
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "confirmed",
+       "net": 20900.0,
+       "sold": 20
+      }
+     },
+     "posted_at": 1797004800,
+     "quantity": 20
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "membership": "snapshot_aggregate",
+       "price": 4799,
+       "snapshot": 1797001200,
+       "source": "api_book"
+      },
+      "observed": {
+       "price": 5000,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 4306,
+     "key": "Tester||1797004860|4306||n.0|1|5000",
+     "market": "pve_horde",
+     "observed": {
+      "method": "unique",
+      "net": -200.0,
+      "sold": 0,
+      "status": "expired"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "not_simulated",
+       "reason": "gear"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "unique",
+       "net": -200.0,
+       "sold": 0
+      }
+     },
+     "posted_at": 1797004860,
+     "quantity": 1
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "membership": "snapshot_aggregate",
+       "price": null,
+       "snapshot": 1797019200,
+       "source": "empty_book"
+      },
+      "observed": {
+       "price": 300,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 5000,
+     "key": "Tester||1797022800|5000||n.0|1|300",
+     "market": "pve_horde",
+     "observed": {
+      "method": "heuristic",
+      "net": 285.0,
+      "sold": 1,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "no_decision"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "heuristic",
+       "net": 285.0,
+       "sold": 1
+      }
+     },
+     "posted_at": 1797022800,
+     "quantity": 1
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "membership": "snapshot_aggregate",
+       "price": null,
+       "snapshot": 1797019200,
+       "source": "empty_book"
+      },
+      "observed": {
+       "price": 300,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 5000,
+     "key": "Tester||1797022860|5000||n.0|1|300",
+     "market": "pve_horde",
+     "observed": {
+      "method": "heuristic",
+      "net": 285.0,
+      "sold": 1,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "no_decision"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "heuristic",
+       "net": 285.0,
+       "sold": 1
+      }
+     },
+     "posted_at": 1797022860,
+     "quantity": 1
+    },
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 89,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 100,
+       "source": "post"
+      }
+     },
+     "duration_h": 2,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "net": -9.0,
+      "sold": 0,
+      "state": "checked"
+     },
+     "item_id": 6000,
+     "key": "Tester||1797026400|6000||n.0|3|100",
+     "market": "pve_horde",
+     "observed": {
+      "method": "confirmed",
+      "net": 285.0,
+      "sold": 3,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "simulated",
+       "net": -9.0,
+       "sold": 0
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "confirmed",
+       "net": 285.0,
+       "sold": 3
+      }
+     },
+     "posted_at": 1797026400,
+     "quantity": 3
+    },
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 189,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 200,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "censored"
+     },
+     "item_id": 4000,
+     "key": "Tester||1797102000|4000||n.0|5|200",
+     "market": "pve_horde",
+     "observed": {
+      "method": "unique",
+      "net": 950.0,
+      "sold": 5,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "censored",
+       "reason": "listing time ends after now"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "unique",
+       "net": 950.0,
+       "sold": 5
+      }
+     },
+     "posted_at": 1797102000,
+     "quantity": 5
+    }
+   ],
+   "scenarios": {
+    "S0": {
+     "flags": [],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": 21850.0,
+         "sold_units": 20,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": 18972.0,
+         "sold_units": 20,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": 21850.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": 18981.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": 21850.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 2869.0,
+         "items": 1,
+         "low": 2869.0,
+         "mean": 2869.0,
+         "n": 1
+        },
+        "champion": {
+         "net": 18981.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": 18972.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 1919.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 1106.5,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.5,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 1,
+        "fp": 0,
+        "tn": 0,
+        "tp": 1
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 147.0,
+       "net_mean_error": -147.0,
+       "partial_sales": 0,
+       "precision": 1.0,
+       "recall": 0.5,
+       "sold_units_mae": 1.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    },
+    "S1": {
+     "flags": [
+      "reappear"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": -600.0,
+         "sold_units": 0,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": -609.0,
+         "sold_units": 0,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 0.0,
+         "items": 1,
+         "low": 0.0,
+         "mean": 0.0,
+         "n": 1
+        },
+        "champion": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": -609.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 21500.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 10897.0,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.0,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 2,
+        "fp": 0,
+        "tn": 0,
+        "tp": 0
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 10897.0,
+       "net_mean_error": -10897.0,
+       "partial_sales": 0,
+       "precision": null,
+       "recall": 0.0,
+       "sold_units_mae": 11.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    },
+    "S2": {
+     "flags": [
+      "cap_units"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": 21850.0,
+         "sold_units": 20,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": 18972.0,
+         "sold_units": 20,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": 21850.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": 18981.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": 21850.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 2869.0,
+         "items": 1,
+         "low": 2869.0,
+         "mean": 2869.0,
+         "n": 1
+        },
+        "champion": {
+         "net": 18981.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": 18972.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 1919.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 1106.5,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.5,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 1,
+        "fp": 0,
+        "tn": 0,
+        "tp": 1
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 147.0,
+       "net_mean_error": -147.0,
+       "partial_sales": 0,
+       "precision": 1.0,
+       "recall": 0.5,
+       "sold_units_mae": 1.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    },
+    "S3": {
+     "flags": [
+      "reappear",
+      "cap_units"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": -600.0,
+         "sold_units": 0,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 2,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "not_simulated": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": -609.0,
+         "sold_units": 0,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 0.0,
+         "items": 1,
+         "low": 0.0,
+         "mean": 0.0,
+         "n": 1
+        },
+        "champion": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": -609.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 21500.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 10897.0,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.0,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 2,
+        "fp": 0,
+        "tn": 0,
+        "tp": 0
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 10897.0,
+       "net_mean_error": -10897.0,
+       "partial_sales": 0,
+       "precision": null,
+       "recall": 0.0,
+       "sold_units_mae": 11.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    }
+   }
+  },
+  "strict": {
+   "corrections": {
+    "S1 vs S0": {
+     "inferred_changed": 1,
+     "net_delta_s_minus_s0": {
+      "app_rec": -22450.0,
+      "champion": -19581.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 1,
+      "champion": 1,
+      "observed": 0
+     }
+    },
+    "S2 vs S0": {
+     "inferred_changed": 0,
+     "net_delta_s_minus_s0": {
+      "app_rec": 0.0,
+      "champion": 0.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 0,
+      "champion": 0,
+      "observed": 0
+     }
+    },
+    "S3 vs S0": {
+     "inferred_changed": 1,
+     "net_delta_s_minus_s0": {
+      "app_rec": -22450.0,
+      "champion": -19581.0,
+      "observed": 0.0
+     },
+     "outcomes_changed": {
+      "app_rec": 1,
+      "champion": 1,
+      "observed": 0
+     }
+    }
+   },
+   "decision_sources": {
+    "app_rec": {
+     "kpi_snapshot": 1,
+     "no_snapshot": 5
+    },
+    "champion": {
+     "api_availability_unknown": 3,
+     "ingame_search": 3
+    },
+    "observed": {
+     "post": 6
+    }
+   },
+   "rows": [
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "available_at": 1796918400,
+       "price": 1150,
+       "run_id": "<run>",
+       "source": "kpi_snapshot"
+      },
+      "champion": {
+       "price": 999,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 1100,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "net": 20900.0,
+      "sold": 20,
+      "state": "checked"
+     },
+     "item_id": 2589,
+     "key": "Tester||1797004800|2589||n.0|20|1100",
+     "market": "pve_horde",
+     "observed": {
+      "method": "confirmed",
+      "net": 20900.0,
+      "sold": 20,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "simulated",
+       "net": 21850.0,
+       "sold": 20
+      },
+      "champion": {
+       "evidence": "simulated",
+       "net": 18981.0,
+       "sold": 20
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "confirmed",
+       "net": 20900.0,
+       "sold": 20
+      }
+     },
+     "posted_at": 1797004800,
+     "quantity": 20
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": null,
+       "source": "api_availability_unknown"
+      },
+      "observed": {
+       "price": 5000,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 4306,
+     "key": "Tester||1797004860|4306||n.0|1|5000",
+     "market": "pve_horde",
+     "observed": {
+      "method": "unique",
+      "net": -200.0,
+      "sold": 0,
+      "status": "expired"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "no_decision"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "unique",
+       "net": -200.0,
+       "sold": 0
+      }
+     },
+     "posted_at": 1797004860,
+     "quantity": 1
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": null,
+       "source": "api_availability_unknown"
+      },
+      "observed": {
+       "price": 300,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 5000,
+     "key": "Tester||1797022800|5000||n.0|1|300",
+     "market": "pve_horde",
+     "observed": {
+      "method": "heuristic",
+      "net": 285.0,
+      "sold": 1,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "no_decision"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "heuristic",
+       "net": 285.0,
+       "sold": 1
+      }
+     },
+     "posted_at": 1797022800,
+     "quantity": 1
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": null,
+       "source": "api_availability_unknown"
+      },
+      "observed": {
+       "price": 300,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "gear"
+     },
+     "item_id": 5000,
+     "key": "Tester||1797022860|5000||n.0|1|300",
+     "market": "pve_horde",
+     "observed": {
+      "method": "heuristic",
+      "net": 285.0,
+      "sold": 1,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "no_decision"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "heuristic",
+       "net": 285.0,
+       "sold": 1
+      }
+     },
+     "posted_at": 1797022860,
+     "quantity": 1
+    },
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 89,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 100,
+       "source": "post"
+      }
+     },
+     "duration_h": 2,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "net": -9.0,
+      "sold": 0,
+      "state": "checked"
+     },
+     "item_id": 6000,
+     "key": "Tester||1797026400|6000||n.0|3|100",
+     "market": "pve_horde",
+     "observed": {
+      "method": "confirmed",
+      "net": 285.0,
+      "sold": 3,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "simulated",
+       "net": -9.0,
+       "sold": 0
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "confirmed",
+       "net": 285.0,
+       "sold": 3
+      }
+     },
+     "posted_at": 1797026400,
+     "quantity": 3
+    },
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 189,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 200,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "house": 114,
+     "house_source": "home_house",
+     "inferred": {
+      "state": "censored"
+     },
+     "item_id": 4000,
+     "key": "Tester||1797102000|4000||n.0|5|200",
+     "market": "pve_horde",
+     "observed": {
+      "method": "unique",
+      "net": 950.0,
+      "sold": 5,
+      "status": "sold"
+     },
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "censored",
+       "reason": "listing time ends after now"
+      },
+      "observed": {
+       "evidence": "observed",
+       "method": "unique",
+       "net": 950.0,
+       "sold": 5
+      }
+     },
+     "posted_at": 1797102000,
+     "quantity": 5
+    }
+   ],
+   "scenarios": {
+    "S0": {
+     "flags": [],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": 21850.0,
+         "sold_units": 20,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 3,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": 18972.0,
+         "sold_units": 20,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": 21850.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": 18981.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": 21850.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 2869.0,
+         "items": 1,
+         "low": 2869.0,
+         "mean": 2869.0,
+         "n": 1
+        },
+        "champion": {
+         "net": 18981.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": 18972.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 1919.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 1106.5,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.5,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 1,
+        "fp": 0,
+        "tn": 0,
+        "tp": 1
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 147.0,
+       "net_mean_error": -147.0,
+       "partial_sales": 0,
+       "precision": 1.0,
+       "recall": 0.5,
+       "sold_units_mae": 1.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    },
+    "S1": {
+     "flags": [
+      "reappear"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": -600.0,
+         "sold_units": 0,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 3,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": -609.0,
+         "sold_units": 0,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 0.0,
+         "items": 1,
+         "low": 0.0,
+         "mean": 0.0,
+         "n": 1
+        },
+        "champion": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": -609.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 21500.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 10897.0,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.0,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 2,
+        "fp": 0,
+        "tn": 0,
+        "tp": 0
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 10897.0,
+       "net_mean_error": -10897.0,
+       "partial_sales": 0,
+       "precision": null,
+       "recall": 0.0,
+       "sold_units_mae": 11.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    },
+    "S2": {
+     "flags": [
+      "cap_units"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": 21850.0,
+         "sold_units": 20,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 3,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": 18972.0,
+         "sold_units": 20,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": 21850.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": 18981.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": 21850.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 2869.0,
+         "items": 1,
+         "low": 2869.0,
+         "mean": 2869.0,
+         "n": 1
+        },
+        "champion": {
+         "net": 18981.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": 18972.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 1919.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 1106.5,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.5,
+         "validation_net_mae": 147.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.5,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 1,
+        "fp": 0,
+        "tn": 0,
+        "tp": 1
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 147.0,
+       "net_mean_error": -147.0,
+       "partial_sales": 0,
+       "precision": 1.0,
+       "recall": 0.5,
+       "sold_units_mae": 1.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
+    },
+    "S3": {
+     "flags": [
+      "reappear",
+      "cap_units"
+     ],
+     "summary": {
+      "by_policy": {
+       "app_rec": {
+        "no_decision": {
+         "n": 5,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 1,
+         "net": -600.0,
+         "sold_units": 0,
+         "units": 20
+        }
+       },
+       "champion": {
+        "censored": {
+         "n": 1,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "no_decision": {
+         "n": 3,
+         "net": 0.0,
+         "sold_units": 0,
+         "units": 0
+        },
+        "simulated": {
+         "n": 2,
+         "net": -609.0,
+         "sold_units": 0,
+         "units": 23
+        }
+       },
+       "observed": {
+        "observed:confirmed": {
+         "n": 2,
+         "net": 21185.0,
+         "sold_units": 23,
+         "units": 23
+        },
+        "observed:heuristic": {
+         "n": 2,
+         "net": 570.0,
+         "sold_units": 2,
+         "units": 2
+        },
+        "observed:unique": {
+         "n": 2,
+         "net": 750.0,
+         "sold_units": 5,
+         "units": 6
+        }
+       }
+      },
+      "equivalent": {
+       "app_rec": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "champion": {
+        "net": -600.0,
+        "observed": 0,
+        "simulated": 1
+       },
+       "items": 1,
+       "n": 1,
+       "observed": {
+        "net": 20900.0,
+        "observed": 1,
+        "simulated": 0
+       }
+      },
+      "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+      "pairs": {
+       "app_rec_vs_champion": {
+        "app_rec": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "app_rec_minus_champion": {
+         "definition": "app_rec minus champion, copper per opportunity",
+         "high": 0.0,
+         "items": 1,
+         "low": 0.0,
+         "mean": 0.0,
+         "n": 1
+        },
+        "champion": {
+         "net": -600.0,
+         "observed": 0,
+         "simulated": 1
+        },
+        "items": 1,
+        "n": 1,
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       },
+       "observed_vs_champion": {
+        "champion": {
+         "net": -609.0,
+         "observed": 0,
+         "simulated": 2
+        },
+        "items": 2,
+        "n": 2,
+        "observed": {
+         "net": 21185.0,
+         "observed": 2,
+         "simulated": 0
+        },
+        "observed_minus_champion": {
+         "definition": "observed minus champion, copper per opportunity",
+         "high": 21500.0,
+         "items": 2,
+         "low": 294.0,
+         "mean": 10897.0,
+         "n": 2
+        },
+        "simulator_uncertainty": {
+         "note": "the interval above is sampling uncertainty only; the simulator's own error (validation) is not in it",
+         "simulated_outcomes": 2,
+         "validation_accuracy": 0.0,
+         "validation_net_mae": 10897.0
+        }
+       }
+      },
+      "simulator_validation": {
+       "accuracy": 0.0,
+       "commodity_opportunities": 3,
+       "confusion": {
+        "fn": 2,
+        "fp": 0,
+        "tn": 0,
+        "tp": 0
+       },
+       "coverage": 0.666667,
+       "definition": "positive = at least one unit sold; net error = simulated minus observed, copper per post; the simulator sells all or nothing",
+       "majority_baseline": 1.0,
+       "n": 2,
+       "net_mae": 10897.0,
+       "net_mean_error": -10897.0,
+       "partial_sales": 0,
+       "precision": null,
+       "recall": 0.0,
+       "sold_units_mae": 11.5,
+       "specificity": null,
+       "states": {
+        "censored": 1,
+        "checked": 2,
+        "gear": 3
+       }
+      }
+     }
     }
    }
   }
  },
- "todays_numbers": {
+ "opportunities": {
+  "cancelled": 1,
+  "incomplete": 1,
+  "posts": 8,
+  "used": 6
+ },
+ "regression_check": {
   "differ": [],
-  "net_app": 20700.0,
-  "net_replay": 20700.0,
-  "posts": 2,
-  "same": 2
+  "kind": "regression (same pairing algorithm), not independent validation",
+  "net_app": 22505.0,
+  "net_replay": 22505.0,
+  "posts": 6,
+  "same": 6
+ },
+ "sale_units": {
+  "S0": {
+   "external": 10,
+   "own": 25,
+   "unknown": 38,
+   "windows": 2
+  },
+  "S1": {
+   "external": 10,
+   "own": 25,
+   "unknown": 8,
+   "windows": 2
+  },
+  "S2": {
+   "external": 10,
+   "own": 25,
+   "unknown": 35,
+   "windows": 2
+  },
+  "S3": {
+   "external": 10,
+   "own": 25,
+   "unknown": 5,
+   "windows": 2
+  }
  }
 }

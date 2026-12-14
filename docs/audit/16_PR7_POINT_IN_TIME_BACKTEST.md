@@ -1,6 +1,6 @@
-# 16 — PR 7 Point-in-Time Backtesting: design, leakage rules, baseline and first correction
+# 16 — PR 7A Point-in-Time Backtesting: replay foundation
 
-Scope: roadmap 10 §PR 7 and 04 §8.2, with the priorities the user set on 14-12-2026:
+Scope: roadmap 10 §PR 7A and 04 §8.2. The priorities the user set on 14-12-2026, in order:
 
 1. deterministic reproducibility;
 2. no look-ahead bias or data leakage;
@@ -11,55 +11,83 @@ Scope: roadmap 10 §PR 7 and 04 §8.2, with the priorities the user set on 14-12
 7. traceability of data, configuration, code and results;
 8. observed, inferred and simulated results kept apart.
 
-- **Built:** `downloader/auction_forever/pitbacktest.py` (offline command-line tool), `downloader/tests/test_pitbacktest.py` (15 tests) and the golden file `downloader/tests/data/pit_golden_results.json`.
-- **No production change.** The tool only reads a backup. It writes nothing to the app's databases and adds no setting. It changes no price, rule, model or addon. It declares no policy better (04 §4.6).
-- **Not built here** (see §9): corrections 2–6 of 04 §8.1, re-running the item statistics under a correction (04 §8.2 step 4), and gear simulation.
+**Revised after the user's independent review of 14-12-2026** (P0-23, P0-24, P0-25, P1-26, P1-27, P1-28 and the traceability notes). §12 answers each finding. The sections below describe the code as it is now.
+
+- **Built:**
+  - `downloader/auction_forever/pitbacktest.py`, an offline command-line tool;
+  - `downloader/tests/test_pitbacktest.py`, 28 tests;
+  - the golden file `downloader/tests/data/pit_golden_results.json`.
+- **No production change.** The tool only reads a backup or an extract of one. It adds no setting. It changes no price, rule, model or addon. It declares no policy better (04 §4.6).
+- **PR 7A only** (roadmap 10). Not built here:
+  - **PR 7B:** the isolated recomputation of the item statistics, and the A2-01 impact engine;
+  - **corrections 2–6 of 04 §8.1:** come after PR 8 / PR 9.
 
 ## 1. How to run it
 
 ```
 cd downloader
+# a whole backup
 python -m auction_forever.pitbacktest "<data>/backups" 20261213-130333 --now 1797161449 --days 14 --out report.json
+# a backup too large to read within a time limit: build an extract first (resumable), then run on it
+python -m auction_forever.pitbacktest "<data>/backups" 20261213-130333 --now 1797161449 --days 14 --extract-to "<data>/work/p7b"
+python -m auction_forever.pitbacktest "<data>/work/p7b" pit --now 1797161449 --days 14 --out report.json
 ```
 
-- The tool opens the three files of the backup (`history-`, `stats-`, `addon-<stamp>.db`) with `dataquality.open_backup`, immutable and read-only. It refuses a backup that still has a `-wal` file.
-- It prints the SHA-256 of the results.
-- The same backup, `now`, `--days` and code commit always give the same results and the same hash (§6).
+- The tool opens the three files of the backup immutable and read-only (`dataquality.open_backup`). It refuses a backup that still has a `-wal` file.
+- `--out` is refused in the source folder and over any database file. `--extract-to` is refused in the source folder.
+- The same inputs always give the same results and the same SHA-256 (§7).
 
-## 2. The unit: an opportunity
+## 2. Opportunities
 
 An opportunity is one of your own posts (`my_posts`) made in `[now − days, now)` whose observed result is complete at `now`, meaning every unit came back by mail as sold or expired.
 
 - Mails received after `now` are not read.
-- A post with units still listed or waiting for mail is counted as `incomplete` and left out.
-- A post with a cancelled unit is counted as `cancelled` and left out (censored, A3-37).
+- Posts still listed are counted as `incomplete` and left out.
+- Posts with a cancelled unit are counted as `cancelled` and left out (censored, A3-37).
 - Every policy is priced on the same opportunities.
-- The pairing of posts and mails is the app's own (`sellresults.pair` / `account`). §7 checks this reproduces the Selling results.
+- **House.** Each opportunity gets the house it was posted in:
+  - your house for that faction (in-game scans, `meta home_houses_<region>`); or
+  - the only house of the market with API data.
+
+  Never several houses together. Without a house, nothing is simulated and the API book is not used.
 
 ## 3. Policies
 
-| Policy | Price | Source, in order |
+| Policy | Price | Source |
 |---|---|---|
 | `observed` | the price you posted | the post |
-| `champion` | cheapest other auction − 1 copper (the minimum valid decrement, 04 §4.6) | the Price Broker search on screen at the click (`lowest`, only when that search had answered, `ah_state = done`); else the API order book of the newest snapshot at or before the post; else no decision (`no_book` / `empty_book`) |
-| `app_rec` | the app's recommended price | the newest daily statistics picture with `available_at <= t` (`kpi_snapshots`, PR 5); else no decision (`no_snapshot`) |
+| `champion` | cheapest other auction − 1 copper | the Price Broker search on screen at the click (`lowest`, only when it had answered; written by the addon at that moment). Only in the approximate replay: the cheapest price of the newest API picture available, in your house |
+| `app_rec` | the app's recommended price | the newest daily statistics picture with `available_at <= t` (`kpi_snapshots`, PR 5). `available_at` is when the app published it; the addon saw it later, after the price file was written and loaded |
 
 None of these is tuned or optimised here.
 
-## 4. Point in time: what a decision may read
+## 4. Two replays: strict and approximate (P0-23)
 
-A decision at time `t` reads only these four things.
+**What the database knows.** It stores when an API picture was *taken* (`snapshots.taken_at`, the data time). It does not store when the app downloaded it:
 
-1. **The post's own fields**, which the addon wrote at `t`: price, units, listing time, deposit, `lowest`, `ah_state`.
-2. **The order book**, for each house of the market, at `S` = the newest snapshot with `taken_at <= t`:
-   - only auctions with `first_seen <= S` and `last_seen >= S`;
-   - counted by `start_quantity`, because `quantity` holds the units left at the *last* sighting, which is known only later;
-   - only the cheapest price is used.
-3. **`kpi_snapshots`** rows with `available_at <= t`, from runs with status published.
-4. **The market's houses** (`houses`, `snapshots`).
+- `api_requests` counts calls per minute with no house;
+- `last_modified` is the API's own data time.
 
-A decision never reads these columns, which are filled or changed after the auction ends:
+No download time is invented.
 
+| | Strict | Approximate (`approx:<delay>`) |
+|---|---|---|
+| API picture available at t | **never** (its availability cannot be established) | when `taken_at + delay <= t`, for each delay in 0, 5, 15, 60 minutes (sensitivity) |
+| Champion without the search on screen | no decision (`api_availability_unknown`) | cheapest price of that picture |
+| Search on screen, statistics pictures | used (their time is recorded) | used |
+
+**Snapshot membership.** In the approximate replay, the cheapest price is the picture's own per-item minimum (`item_snapshots`, or `variant_snapshots` by suffix). That is exactly the auctions in that picture, so an auction missing from an intermediate picture is not counted (membership `snapshot_aggregate`).
+
+Only when the per-item rows of that picture were not kept is the book rebuilt from first and last sightings. This assumes continuous listing in between, and the decision is marked `reconstructed`. On the real backup, no decision needed it.
+
+**Assumptions recorded per decision:**
+- the source;
+- the picture's time;
+- the membership.
+
+**Per replay mode:** counts by source (`decision_sources`). The report gives every mode separately. Results are never mixed across modes.
+
+Decisions never read these columns, which are known only later:
 - `ended_at`;
 - `outcome`;
 - `sold_quantity`;
@@ -67,160 +95,188 @@ A decision never reads these columns, which are filled or changed after the auct
 - `cancel_signal` / `cancel_ref`;
 - `p_sold`.
 
-Outcomes may read final labels, but only those known by `now`: mails are capped at `now`, and sales are read only inside the post's listing window.
-
-## 5. Truncation invariance and the leakage tests
-
-`truncate(conn, T)` rebuilds a **writable copy** of the database as it was at `T`:
-
-- removes snapshots taken after `T`;
-- removes auctions first seen after `T`;
-- removes posts and mails after `T`;
-- removes statistics pictures that became available after `T`;
-- on the remaining auctions, undoes what was learnt after `T`:
-  - end, outcome, signals, `p_sold` and sold units are cleared;
-  - `last_seen` is moved back to the newest snapshot at or before `T`.
-
-`decisions_at(conn, since, T)` gives every policy's decision for the posts made at or before `T`, whatever their outcome.
-
-| Test | What it proves |
-|---|---|
-| `test_truncation_invariance` (T = 30 min, 2.5 h, 20 h after the first post, and `now`) | the decisions on the truncated copy equal those on the full database |
-| `test_the_invariance_test_catches_a_leak` | negative control: a policy that reads the statistics picture regardless of when it was published gives different decisions on the truncated copy, so the test can fail |
-| `test_future_fields_change_no_decision` | end, outcome, units left, `p_sold`, sold units and cancel signals rewritten to nonsense: no decision moves. This also covers `quantity`, which truncation cannot restore |
-| `test_decisions_read_only_what_was_available_at_the_post` | a picture published one hour after the post is not used; the older one is |
-| `test_the_api_book_ignores_later_listings_and_later_sales` | an auction first seen after the snapshot is not in the book; units are counted as first listed |
-| `test_mails_after_now_are_not_read` | a mail received after `now` does not complete a post |
-
-## 6. Reproducibility and traceability
-
-The report header holds:
-
-| Field | What it is |
-|---|---|
-| `report_version` | version of the report format |
-| `region`, `now`, `days`, `since` | the inputs of the replay |
-| `source` | the backup stamp |
-| `app_version` | the app version |
-| `code_commit` | `git rev-parse HEAD`, or `AF_CODE_COMMIT` |
-| `settings_hash` | settings of the process that ran the replay |
-| `backup_settings_sha256` | the `settings-<stamp>.json` saved with the backup |
-| `policies`, `corrections` | what was replayed |
-| `production_unchanged: true` | the replay changed nothing in the app |
-| `database` | a fingerprint: schema version, row counts, newest snapshot, data after `now`, and a SHA-256 of every own post and mail (the yardstick, sorted whole rows, so it is the same on any schema version and row order) |
-
-The results are hashed over canonical JSON (sorted keys, fixed separators), with no clocks and no unordered sets. The bootstrap uses a fixed seed (`SEED = 20261214`, 1,000 draws).
-
-Determinism tests:
-
-- the same report twice is byte-identical;
-- a copy of the database gives the same results hash and fingerprint.
-
-The golden-file test pins every number of the fixture's results. Run ids are normalised so that the test does not depend on the settings hash. Regenerate the golden file with `AF_UPDATE_GOLDEN=1` only on purpose.
-
-## 7. Baseline S0 and corrections, kept apart
-
-- **S0** runs with every correction flag off. It is the reproducible baseline.
-- **S1** turns on `reappear` alone, and its difference from S0 is reported (`corrections["S1 reappear"]`):
-  - outcomes changed, per policy;
-  - net change;
-  - simulator agreement before and after.
-- Later corrections add S2, S3… in the order of 04 §8.1, each compared with S0. When there is more than one, cumulative runs and leave-one-out runs are added.
-
-**S0 reproduces today's numbers.** `results.todays_numbers` compares S0's observed result of every opportunity with the app's own Selling results (`sellresults.load`) for the same post: units sold and net. `test_the_baseline_reproduces_the_apps_selling_results` checks this on the fixture.
-
-**The `reappear` flag (A2-01).** With the flag on:
-
-- an auction seen again at or after its end (`last_seen >= ended_at`) is not a sale;
-- no sale counts more units than were listed (`min(sold_quantity, start_quantity)`).
-
-It affects only simulated outcomes. Decisions, observed results and the app's statistics do not change.
-
-The flag is a parameter of the replay only: it is **not** a setting in `tuning.py`. 04 §8.2 step 2 proposed one, but a production flag belongs to the PR 10 change that would propose switching it on. Adding it now would put dead code into production.
-
-## 8. Evidence levels
+## 5. Outcomes, evidence and horizons
 
 | Level | Meaning |
 |---|---|
-| `observed` | the policy's price is the posted price, within the Selling-results tolerance (0.2 %): the mailbox result (L1) |
-| `simulated` | another price, commodities only. The pricing-redesign rule: the whole stack sells within the post's listing time when at least its units were bought by others at a higher unit price in `(t, t + listing time]`; otherwise nothing sells and the deposit is lost. Net = sold × price × (1 − cut) − deposit × unsold / units |
-| `not_simulated` | gear (no rule; 04 §4.6), or no listing time |
-| `no_decision` | the policy had no price (no book, no statistics picture) |
-| `inferred` | the simulator applied to the posted price (`inferred_sold`), reported against the observed result (`simulator_vs_observed`) |
+| `observed:confirmed` | the policy's price is **exactly** the posted price (P1-26: one copper is another action), and a mail carries the post's sure auction id |
+| `observed:unique` | exact price; no other post of the character and item had an overlapping listing window, so the mails could only be this post's |
+| `observed:heuristic` | exact price; the mails were tied by time, units and price among several candidate posts |
+| `simulated` | another price, commodities only, in the post's house. The pricing-redesign rule: the whole stack sells when at least its units were bought at a higher unit price in `(t, t + listing time]` from auctions **not identified as yours**; otherwise nothing sells and the deposit is lost |
+| `censored` | the listing window ends after `now` (P0-24): the result is not known yet, and it is never counted as unsold |
+| `not_simulated` | gear, no listing time, or the house unknown |
+| `no_decision` | the policy had no price |
 
-The summary gives three views:
+**Matured horizons (P0-24).**
+- A simulated outcome needs `t + listing time <= now`. Its sales ended in the window, and "ended" means a picture taken at or before the window end no longer had the auction.
+- The cancel signals are set from that same picture.
+- So nothing after `now` is read, and adding data after `now` changes no result. A test adds pictures, sales, a mail and a statistics picture after `now`, and the results stay identical.
 
-- **per policy and level:** counts, net, units;
-- **equivalent opportunities:**
-  - `equivalent`: only the opportunities where every policy is observed or simulated;
-  - `pairs`: each policy against the champion, on the opportunities where both are;
-  - in both, the number of simulated outcomes behind the totals, and the mean paired difference per opportunity with an item-cluster bootstrap 95 % interval;
-- **a fixed note:** simulated outcomes are counterfactual estimates, and no policy is declared better from them (04 §4.6).
+**Attribution (P0-25).** Every sale of a window is one of:
+- `own`: one of your sure auction ids, an auction your mail was matched to, or a seller of yours seen in game (`addon_sellers`);
+- `external`: a seller seen in game who is not you;
+- `unknown`: the API has no seller.
 
-## 9. Limitations
+Own sales never count for the simulator. Units by attribution are reported (`sale_units`). Sales in other houses of the market are never read.
 
-- **No ingest time is stored.** "Newest snapshot at or before `t`" uses the data time (`taken_at`), so the book is optimistic by the API delay (about 3 minutes, see ingame-timing-lag). Three quarters of the champion decisions (273 of 364) use the search on screen instead.
-- **The API book includes your own auctions**, because the seller is not in the API. The search on screen excludes them.
-- **No per-snapshot membership** is stored: a reappearing auction is counted in the book of a snapshot where it was briefly missing.
-- **`kpi_snapshots` exist only from 13-12-2026 (PR 5).** Older backups give `app_rec` no decision. The policy becomes comparable as pictures accumulate.
-- **Gear is not simulated.** Unsold stock is valued at 0: no relist value and no holding cost.
-- **The simulator is a rule, not a model.** It agreed 84 % with your own commodity posts (§10). Its errors go both ways.
-- **Not built:**
-  - corrections 2–6 of 04 §8.1. Step 2 (duplicates and reconciliation of the truth set) and step 3 depend on the unified pairing of PR 9, and steps 4–6 change the item statistics;
-  - the re-run of the statistics under a correction (04 §8.2 step 4). It needs the sandbox recompute per scenario, about 3 × 200 s per correction on the device.
+**Inferred.** The same rule applied to the posted price, validated against what was observed (§6).
 
-  Each will be added as a flag of this tool with its own S-run when asked.
-- **The truncation test runs on the fixture.** A truncated copy of the 3 GB real backup does not fit the device's 180 s limit per call. The real-data run below checks determinism and S0 against the Selling results.
+## 6. Comparisons and simulator validation (P1-27)
 
-## 10. First run on real data (backup 20261213-130333, schema 20)
+- **Per policy and evidence level:** counts, net, units (observed split by tie method).
+- **`equivalent`:** only the opportunities where every policy is observed or simulated.
+- **`pairs`:** each policy against the champion, on the opportunities where both are. Each pair holds:
+  - totals for each side, with how many of them are simulated;
+  - `<policy>_minus_champion`: the mean paired difference, **policy minus champion**, in copper per opportunity, with an item-cluster bootstrap 95 % interval. This is sampling uncertainty only;
+  - `simulator_uncertainty`: the simulated outcomes behind the pair and the simulator's own validation error, which is **not** in the interval.
+- **`simulator_validation`:** on the opportunities the simulator can score at the posted price ("positive" = at least one unit sold):
+  - confusion matrix;
+  - accuracy, precision, recall and specificity;
+  - majority-class baseline;
+  - partial sales (the rule sells all or nothing);
+  - sold-units mean absolute error, and net mean error and mean absolute error;
+  - coverage, with the states that were not checked (censored, gear…).
+- A fixed note: simulated outcomes are counterfactual estimates, and no policy is declared better from them.
 
-Run on the device:
+## 7. Reproducibility and traceability
 
-- `now` = 13-12-2026 11:30:49 UTC (the newest snapshot of the backup), 14 days, code commit `d82aac0`.
-- Report: `/mnt/project-files/phase0/pr7/pit-report-real-20261213.json`.
-- The device's VM reads the backup over a network folder at about 2.5 s per item. The run therefore used an extract of the backup holding:
-  - every table the replay reads, whole;
-  - the auctions of house 114 for the 165 items of the opportunities, whole: 2,223,431 rows.
+The report header holds:
 
-  The extract was built in nine read-only calls. The app on your PC has no such limit and can read the backup directly.
-
-The replay took 71 s. The same results hash `fd23429b…` came out on two runs.
-
-| | |
+| Field | Content |
 |---|---|
-| Own posts in the window | 430 |
-| Incomplete at `now` (left out) | 37 |
-| With a cancelled unit (left out) | 0 |
-| Opportunities | 393 (168 commodity posts with a listing time) |
-| **S0 vs the app's Selling results** | **393 of 393 identical** (units sold and net); net 774,685 c in both |
-| Champion decision source | search on screen 273, API book 91, no other auction in the book 29 |
-| `app_rec` | no decision on all 393: this backup predates `kpi_snapshots` |
-| Champion outcome | observed 194 (the champion price *is* the posted price: you posted at cheapest − 1 c), simulated 75, not simulated 95 (gear), no decision 29 |
-| Observed vs champion, 269 opportunities on 124 items | observed 603,258 c, champion 600,968.6 c (75 of them simulated); mean paired difference +8.5 c per opportunity, 95 % interval −64.3 to +85.8 c. **No difference can be read; none is declared** |
-| Simulator vs observed (168 commodity posts) | 141 agree (84.0 %): 101 sold/sold, 40 unsold/unsold, 19 said unsold but sold, 8 said sold but did not |
-| A2-01 rows ended in the window (items of the opportunities) | 4,027, all labelled sold; 92 sold more units than listed |
-| **S1 `reappear` vs S0** | removes 5,618 of 420,029 units (1.3 %) of others' sales, in 9 of the 168 sale windows. **0 outcomes changed, net change 0**, simulator agreement unchanged (84.0 %). In these windows the units sold above the price were far more than the stack, with or without the phantom sales |
+| `report_version`, `region`, `now`, `days`, `since`, `modes`, `policies`, `corrections` | the inputs |
+| `source`, `source_kind` | `full_backup`, or `extract` with its manifest: source backup, now, days, houses, item count and scope |
+| `code` | commit; whether the working copy differs from it; SHA-256 of every module the replay runs (`pitbacktest`, `sellresults`, `ownresults`, `markets`, `sellmodel`, `kpisnapshot`, `homehouse`) |
+| `settings` | every value the replay computes with: decrement, seed, bootstrap draws, delays, scenarios, cut rates, exact match, mail-pairing slack and tolerance, hash of the process settings |
+| `backup_settings_sha256` | the `settings-<stamp>.json` saved with the backup |
+| `database` | row count and SHA-256, table by table, of every row the replay can read (houses, snapshots, `item_snapshots` and `variant_snapshots` of the items, their auctions and sellers, `kpi_snapshots` and runs, posts, mails, home house); one `inputs_sha256` over all of them; pictures after `now` |
+| `production_unchanged: true` | the replay changed nothing in the app |
 
-Reading: on your own posts of 29-11 to 13-12, the reappear correction does not move any replayed outcome. Its effect on the item statistics (demand, chances; 04 §8.2 step 4) is a separate question that this replay does not answer yet.
+- The results are hashed over canonical JSON. The bootstrap seed is fixed.
+- **Tests:**
+  - the same report twice is byte-identical;
+  - a copy gives the same hash;
+  - one changed input row changes the fingerprint;
+  - an extract gives exactly the results and `inputs_sha256` of the whole backup;
+  - the golden file pins every number (`AF_UPDATE_GOLDEN=1` regenerates it, only on purpose).
 
-## 11. Acceptance (roadmap 10 §PR 7)
+## 8. Truncation invariance and leakage tests
+
+`truncate(conn, T, delay=None)` rebuilds a **copy** as it was at `T`:
+- it deletes later pictures (with their per-item rows), auctions, posts, mails and statistics pictures;
+- it undoes what was learnt later about the remaining auctions.
+
+With `delay`, it deletes the pictures taken less than `delay` before `T`. Availability is then applied by deletion, independently of the replay's own filter.
+
+| Test | What it proves |
+|---|---|
+| `test_truncation_invariance` (4 cut times × 5 replay modes) | same decisions on the truncated copy |
+| `test_availability_applied_by_truncation_matches_the_replay` (every post × 4 delays) | the copy cut with that delay, replayed with "everything left is available", decides exactly as `approx:<delay>` on the full database |
+| `test_picture_taken_before_the_decision_but_downloaded_after_it` | a picture 2 minutes before the post is used at delay 0, not at 5 minutes, never in strict |
+| `test_an_auction_absent_from_an_intermediate_picture_is_not_in_its_book` | the picture's own rows exclude it; the rebuilt book includes it and is marked `reconstructed` |
+| `test_the_invariance_test_catches_a_leak` | negative control: a policy that reads a statistics picture published later is caught |
+| `test_future_fields_change_no_decision` | end, outcome, units left, `p_sold`, sold units and signals rewritten to nonsense: no decision moves, in any mode |
+| `test_data_after_now_changes_no_completed_result` | P0-24 |
+| `test_a_window_ending_after_now_is_censored_not_unsold` | P0-24 |
+| `test_only_your_own_sales_never_make_a_simulated_sale`, `test_sales_in_another_house_never_count`, `test_the_house_must_be_known` | P0-25 |
+| `test_one_copper_is_another_action`, `test_how_each_observed_result_was_tied_to_its_post` | P1-26 |
+| `test_simulator_validation_and_directional_labels` | P1-27 |
+| `test_each_correction_alone_and_both` | P1-28 |
+
+## 9. Corrections, kept apart from the baseline (P1-28)
+
+| Scenario | Flags | Meaning |
+|---|---|---|
+| S0 | none | baseline |
+| S1 | `reappear` | an auction seen again at or after its end is not a sale (A2-01) |
+| S2 | `cap_units` | no sale counts more units than were listed |
+| S3 | both | combined |
+
+- Each scenario is reported against S0 of the same replay mode: outcomes changed per policy, net change, inferred outcomes changed, and units removed from the windows (`sale_units`).
+- The flags are parameters of the replay only. They are not settings in `tuning.py`, and nothing in the app reads them.
+- **These scenarios change only the simulated sale units of the windows.** They do not recompute the item statistics, the recommendations or the exported decisions. An unchanged simulated outcome therefore says nothing about A2-01's effect on demand, percentiles, probabilities or recommended prices: that is PR 7B.
+
+## 10. Limitations
+
+- **The strict replay has no API book.** 120 of 393 real opportunities have no champion in strict mode. The approximate replay fills them under a stated delay.
+- **Own auctions in the API picture.** The book (the picture's own minimum) includes your own auctions, because the API has no seller. The search on screen excludes them.
+- **Attribution is mostly unknown.** On the real data, 99.97 % of window units have no seller. Only identified own sales are left out, so the simulator may still count some of your sales as demand.
+- **Partial purchases.** A window counts an ended auction's sold units, including those bought before the post. It misses partial purchases in the window of auctions still listed at its end. This is not changed here (no simulator change in this PR).
+- **The pairing is the app's.** The S0 check against the Selling results is a regression test of the same algorithm, not an independent L1 validation. On this backup (schema 20) no post has a sure auction id, so no observed result is `confirmed`.
+- **Statistics pictures (`kpi_snapshots`) exist from 13-12-2026.** The 13-12 backup gives `app_rec` no decision.
+- **Gear is not simulated.** Unsold stock is valued at 0.
+- **The truncation test on real data uses a subset.** It ran on 32 items and 104 posts of the extract: a truncated copy of the whole extract (2.2 million auctions) does not fit the device's 180 s per call.
+
+## 11. Real data: backup 20261213-130333, rerun
+
+The rerun used:
+- `now` = 13-12-2026 11:30:49 UTC, 14 days;
+- the extract built by the tool itself (`--extract-to`): 165 items, 2,223,431 auctions, 54,735 per-item picture rows, 193,652 per-suffix rows, 205 sellers;
+- report `/mnt/project-files/phase0/pr7/pit-report-real-20261213-v2.json`.
+
+The report took 51 s. The same results hash came out on two runs.
+
+| | Before (d82aac0) | Now: strict | Now: approx 0 / 5 / 15 / 60 min |
+|---|---|---|---|
+| Opportunities (incomplete 37, cancelled 0) | 393 | 393 | 393 |
+| S0 vs Selling results (regression) | 393/393 | 393/393 | same |
+| Champion from search on screen / API book / no book | 273 / 91 / 29 | 273 / **0** / 120 (availability unknown) | 273 / 91·96·96·98 / 29·24·24·22 |
+| Champion outcome observed | 194 (0.2 % tolerance) | **166** (exact price: 109 unique, 57 heuristic) | 178 / 178 / 179 / 175 |
+| Champion simulated / censored | 75 / — | 75 / **2** | 75 / 2 |
+| Pair, observed **minus** champion | n 269, +8.5 c (−64 … +86) | n 241, +8.6 c (−73 … +100) | n 253, +8.2 c (−70 … +92) at 0 min; 254, +8.2 at 15 min; 250, +8.3 at 60 min |
+| Simulator vs observed | 141/168 agree (84.0 %) | 137/163 (84.0 %); majority baseline 70.6 %; precision 0.92, recall 0.84, specificity 0.83; tp 97, fp 8, fn 18, tn 40; 1 partial sale; sold-units MAE 0.41; net error −182 c mean, 264 c MAE; 5 censored | same |
+| Window sale units (163 windows) | 420,029, all counted | own 108 (left out), external 15, unknown 408,968 | same |
+| S1 reappear / S2 cap / S3 both: units removed | 5,618 (reappear+cap together) | 5,618 / 608 / 5,618 | same |
+| Outcomes changed by S1 / S2 / S3 | 0 | **0 / 0 / 0**, in every mode | |
+
+**Why the numbers moved:**
+- the exact price (28 champion outcomes are no longer counted as observed);
+- the strict replay dropping every API-book decision;
+- 5 windows ending after `now` are now censored;
+- own sales left out of the windows;
+- the house restriction (no effect here: only house 114 has data).
+
+**What did not move:**
+- S0's observed results;
+- the opportunities;
+- that no difference between your price and the champion can be read (the interval spans zero in every mode).
+
+**Reading the corrections.** On these 163 windows, removing the reappearing "sales" (1.4 % of units) or capping units (0.15 %) changes no simulated outcome, because the units sold above the price are far more than the stack either way. This says nothing about A2-01's effect on the item statistics, which is PR 7B.
+
+**Truncation on real data** (subset: 32 items, 104 posts, 113,983 auctions):
+- cut at 11, 7 and 3 days before `now` and at `now`, in all 5 modes: decisions identical (7, 34, 85 and 104 posts);
+- availability truncation for 2 posts that use the API book: identical at every delay tried. The champion moved from 64,999 to 65,098 c, and from 182 to 194 c, between 0 and 60 minutes.
+
+## 12. Answers to the review of 14-12-2026
+
+| Finding | Verdict | Evidence | Correction | Tests | Residual |
+|---|---|---|---|---|---|
+| P0-23 availability | **Confirmed** | `snapshot_at` used `taken_at` (data time). `book_at` assumed membership between first and last sighting. No download time exists (`api_requests` is per minute, with no house) | strict replay (no API picture) and approximate replay per delay, kept apart; per-picture minimum from `item_snapshots` / `variant_snapshots`; `reconstructed` only when those rows are missing, and marked | picture downloaded after the decision; absent auction; availability by independent truncation (every post × 4 delays); real subset | the book includes your own auctions; the delay is an assumption |
+| P0-24 horizon | **Confirmed** | `_sales` used `t + listing time` even after `now` | `censored` when the window ends after `now`; ends and signals come from pictures before the window end | early observed sale + later counterfactual; data after now changes nothing | partial purchases (§10) |
+| P0-25 own sales / market | **Confirmed** | `sales_after` read every house of the market and every seller | only the post's house (your house, else the only house with data, else not simulated); own / external / unknown attribution; own left out | own-only window; another house; unknown house | 99.97 % of units have no seller |
+| P1-26 exact evidence | **Confirmed** | `outcome` reused the observed result within 0.2 % | exact price; tie method confirmed / unique / heuristic; the S0 check renamed a regression | one copper; tie methods | no sure ids before schema 21 |
+| P1-27 validation | **Partially confirmed**: the key was already `observed_minus_champion`, but the text and the message wrote "champion vs your price" | | `definition` on every difference; confusion matrix and metrics; sampling and simulator uncertainty kept apart | validation and labels | the simulator is unchanged on purpose |
+| P1-28 scope | **Confirmed** | S1 changed only sale units and mixed two corrections | S1 reappear, S2 cap, S3 both; roadmap split into 7A / 7B; no claim on economic impact | each alone and both | PR 7B |
+| Traceability | **Confirmed** | the fingerprint covered only posts and mails | hash per input table; code file hashes and dirty flag; effective settings; extract manifest; `--out` and `--extract-to` guards | fingerprint change; extract equals backup; CLI guards | |
+
+## 13. Acceptance (roadmap 10 §PR 7A)
 
 | Criterion | Status |
 |---|---|
-| Invariance test passes | **Pass** on the fixture (4 cut times + negative control); not run on the real backup (§9) |
-| Report reproducible from (backup stamp, `now`, commit) | **Pass**: same hash twice on real data; header records all three |
-| S0 reproduces today's numbers exactly | **Pass**: 393/393 posts identical to the Selling results |
-| Leakage tests (A3-45) | **Pass** (§5) |
-| Golden-file test on a fixture DB | **Pass** |
-| Flags for each correction of 04 §8.1, default off | **Partial**: step 1 (`reappear`) built; steps 2–6 not built (§9) |
+| Invariance test passes | **Pass**: fixture (strict, approximate, availability by independent truncation) and real subset |
+| Report reproducible from (backup stamp, `now`, commit) | **Pass**: same hash twice; header has the full input fingerprint |
+| S0 reproduces today's numbers | **Pass** (393/393), as a regression test |
+| Leakage tests, golden file | **Pass** |
+| Flags for 04 §8.1 | step 1 split into S1 / S2 / S3; steps 2–6 after PR 8 / PR 9 |
 | Rollback | revert; nothing in production reads this module |
 
-## 12. In-game validations still open (not affected by this PR)
+## 14. Still open (not affected by this PR)
 
-- B-05;
-- a Blizzard-tab purchase while another purchase is pending;
-- PR 99 diagnostics in the client;
-- J-06, J-09 (deferred by the user), J-10;
-- full backup restore.
-
-Decision Journal operational acceptance runs until 20-12-2026 18:38.
+- In-game validations:
+  - B-05;
+  - a Blizzard-tab purchase while another purchase is pending;
+  - PR 99 diagnostics in the client;
+  - J-06, J-09 (deferred by the user), J-10;
+  - full backup restore.
+- Decision Journal operational acceptance: until 20-12-2026 18:38.
+- PR 7B: only after PR 105 is approved.
