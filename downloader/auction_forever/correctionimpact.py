@@ -579,8 +579,14 @@ def l1_evidence(run: dict) -> dict:
     reasons = {r: 0 for r in L1_REASONS}
     for v in l1["excluded"].values():
         reasons[v["reason"]] += 1
+    truths: dict[str, int] = {}
+    for v in l1["clean"].values():
+        truths[v["truth"]] = truths.get(v["truth"], 0) + 1
     return {"mailed_auctions": len(l1["clean"]) + len(l1["excluded"]),
-            "clean_single_outcome": len(l1["clean"]), "excluded": reasons}
+            "clean_single_outcome": len(l1["clean"]), "excluded": reasons,
+            "clean_truths": dict(sorted(truths.items())),
+            # with sales only as truth, a false sale (the error A2-01 makes) cannot be seen
+            "can_see_false_sales": any(t != "sold" for t in truths)}
 
 
 def _run_stored_code(folder: Path, stamp: str, work: Path, region: str, run: dict,
@@ -1088,7 +1094,8 @@ def cohorts(s0r: dict, cmp: dict, touched: set[str], classes: dict[str, int]) ->
     liq, bounds = liquidity_cohorts(s0r)
     keys = sorted(set(s0r["kpis"]) | set(rows))
     dims: dict[str, dict[str, list]] = {"level": {}, "liquidity": {}, "kind": {}, "touch": {},
-                                        "level_x_touch": {}, "level_x_liquidity": {}}
+                                        "level_x_touch": {}, "level_x_liquidity": {},
+                                        "market_touch_x_liquidity": {}, "market_touch_x_kind": {}}
     for key in keys:
         scope, item, suffix = (key.split("|") + ["", ""])[:3]
         level = "market" if markets.is_market(scope) else "region_all"
@@ -1099,6 +1106,9 @@ def cohorts(s0r: dict, cmp: dict, touched: set[str], classes: dict[str, int]) ->
                            ("level_x_touch", f"{level}/{touch}"),
                            ("level_x_liquidity", f"{level}/{lq}")):
             dims[dim].setdefault(value, []).append(key)
+        if level == "market":     # what is exported: liquidity and kind within touched or not
+            dims["market_touch_x_liquidity"].setdefault(f"{touch}/{lq}", []).append(key)
+            dims["market_touch_x_kind"].setdefault(f"{touch}/{kind}", []).append(key)
     return {"liquidity_bounds_sold_units": bounds, "low_sales_below": LOW_SALES,
             **{dim: {v: _cohort_stats(ks, rows) for v, ks in sorted(groups.items())}
                for dim, groups in dims.items()}}
@@ -1141,6 +1151,8 @@ def near_threshold(cmp: dict) -> dict:
             "flip_statistics_median_rel": _dist([d["stats_median_rel"] for d in flips.values()
                                                  if d["stats_median_rel"] is not None]),
             "price_or_chance_only": len(above) - len(flips),
+            "price_or_chance_export_score": _dist([d["export_score"] for k, d in above.items()
+                                                   if k not in flips]),
             "top": [{"key": k, "decision_field": rows[k]["decision_field"],
                      "stats_median_rel": rows[k]["stats_median_rel"],
                      "stats_max_rel": rows[k]["stats_max_rel"],

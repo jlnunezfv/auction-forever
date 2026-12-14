@@ -144,6 +144,7 @@ def test_the_label_is_scored_on_your_mail(rep):
     assert ch["independent_validation"] is True
     assert v["evidence"]["clean_single_outcome"] == 1
     assert v["evidence"]["mailed_auctions"] == 1
+    assert v["evidence"]["can_see_false_sales"] is True      # an expiry mail
     assert v["label_changes"]["S2 vs S0r"]["changed"] == 1     # units only
     assert "Not scored" in v["probabilities"]
     assert rep["results"]["economic_claim"].startswith("none")
@@ -464,6 +465,7 @@ def test_p1_34_mails_are_grouped_and_only_clean_evidence_is_scored():
     ev = ci.l1_evidence({"l1": got})
     assert ev["mailed_auctions"] == 7 and ev["clean_single_outcome"] == 1
     assert ev["excluded"]["duplicate"] == 1
+    assert ev["clean_truths"] == {"expired": 1} and ev["can_see_false_sales"] is True
     score = ci.l1_score({"l1": got})
     assert score["n"] == 1 and score["fp"] == 1
 
@@ -486,6 +488,7 @@ def test_section_9_cohorts_cover_every_row(rep):
         assert sum(v["n"] for v in co[dim].values()) == corr["rows"], dim
         assert sum(v["changed"] for v in co[dim].values()) == corr["rows_changed"], dim
     assert set(co["level"]) <= {"market", "region_all"}
+    assert sum(v["n"] for v in co["market_touch_x_liquidity"].values()) == co["level"]["market"]["n"]
     assert co["touch"]["direct"]["changed"] > 0
     assert "decision_field_flips" in a["near_threshold"]
     assert a["global_path"]["rows_changed"] == corr["rows_changed"]
