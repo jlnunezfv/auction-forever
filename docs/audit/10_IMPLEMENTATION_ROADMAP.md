@@ -99,6 +99,10 @@ Phase 0 audit, 13-12-2026; **revised after the user's external review**. **Appro
 * **Acceptance:** invariance test passes; report reproducible from (backup stamp, `now`, commit); S0 run reproduces today's numbers exactly.
 * **Tests:** leakage tests (A3-45), golden-file test of the report on a fixture DB.
 * **Rollback:** revert; production unaffected (flags off).
+* **Status (2026-12-14):** started on the user's authorization of 14-12 06:11 (in-game validations kept open). Built on branch `claude/pr7-pit-backtest-*`, not merged until the user's explicit approval. Report: `docs/audit/16_PR7_POINT_IN_TIME_BACKTEST.md`.
+  * `pitbacktest.py`: observed / champion (cheapest − 1 c) / app recommendation, each read point in time; evidence levels observed / simulated / not simulated / inferred; reappear correction (A2-01) as a replay flag, default off (no production setting).
+  * Real backup 20261213-130333: 393 opportunities, S0 identical to the Selling results on 393/393, same results hash twice; S1 reappear changes 0 outcomes (1.3 % of window sales removed).
+  * Not built: corrections 2–6 and the statistics re-run per correction (16 §9).
 
 ### PR 8 — Decision Journal Full Decision Coverage
 * **Scope:** opportunity life cycle and dedupe; WAIT / VENDOR / DISENCHANT / NONE; overflow path and warnings (06 §2, §6).

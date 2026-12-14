@@ -1611,6 +1611,41 @@ unreadable and conflicting records and unexplained gaps. Zero unexplained gaps d
 that nothing was lost. /pbf journal off stops recording new posts only: waiting records are kept
 and still imported and acknowledged.</p>
 """),
+        ("pitbacktest", "29. Point-in-time backtest (Phase 0, PR 7)", """
+<p><b>What it is.</b> An offline tool (python -m auction_forever.pitbacktest &lt;backups folder&gt;
+&lt;stamp&gt; --now &lt;unix time&gt; --days &lt;n&gt;) that replays pricing policies on your own
+past posts and scores them on what happened. It only reads a backup: it changes no price,
+setting, rule or database, and the app never reads its results.</p>
+<p><b>Opportunities.</b> Your posts of the window whose result is complete at "now" (every
+unit came back by mail as sold or expired; mails after "now" are not read). Posts still listed
+or with a cancelled unit are counted and left out. Every policy is priced on the same posts.</p>
+<p><b>Policies.</b> Observed: the price you posted. Champion: the cheapest other auction minus
+1 copper, from the Price Broker search on screen at the click when it had answered, else from
+the API order book of the newest snapshot at or before the post. App recommendation: the
+recommended price of the newest daily statistics picture published before the post (section 27).
+Nothing is optimised.</p>
+<p><b>Point in time.</b> A decision reads only the post's own fields, the auctions listed in
+that snapshot (first seen at or before it, last seen at or after it, counted by the units first
+listed) and statistics pictures already published. It never reads an auction's end, outcome,
+units left, cancel signal or sale chance, which are known only later. A test rebuilds the
+database as it was at a cut time and checks that no decision at or before it changes.</p>
+<p><b>Evidence levels.</b> Observed: the policy's price is the posted price (the mailbox result).
+Simulated (commodities only): the whole stack sells when others bought at least its units at a
+higher unit price within the listing time, else nothing sells and the deposit is lost. Not
+simulated: gear. Inferred: the same rule applied to the posted price, compared with what
+happened. Totals are given per level, on the posts every policy could be scored on, and for each
+policy against the champion with a bootstrap interval by item. Simulated results are estimates:
+no policy is declared better from them.</p>
+<p><b>Corrections.</b> The baseline (S0) runs with every correction off and must reproduce the
+Selling results post by post. Each data-bias correction is a flag of the replay, off by default,
+reported as its own run against S0. Built: reappearing auctions (an auction seen again after
+its end is not a sale, and no sale counts more units than were listed).</p>
+<p><b>Reproducibility.</b> The report records the backup, "now", the window, the code commit,
+the app version, the settings hash and a fingerprint of the data (counts and a hash of your
+posts and mails), with a SHA-256 of its results: the same inputs give the same bytes. Limits:
+the snapshot time is the data time (the download delay is not stored), the API book includes
+your own auctions, and statistics pictures exist only from 13-12-2026.</p>
+"""),
     ]
 
 

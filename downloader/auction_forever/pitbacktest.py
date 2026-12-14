@@ -607,6 +607,10 @@ def main(argv=None) -> int:
                      source=f"backup {args.stamp}")
     finally:
         conn.close()
+    # the settings saved with the backup (the replay itself prices nothing with them)
+    saved = Path(args.folder) / f"settings-{args.stamp}.json"
+    rep["header"]["backup_settings_sha256"] = (
+        hashlib.sha256(saved.read_bytes()).hexdigest() if saved.exists() else None)
     text = json.dumps(rep, indent=1, sort_keys=True)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

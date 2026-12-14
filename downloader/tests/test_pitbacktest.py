@@ -324,4 +324,5 @@ def test_command_line_on_a_backup_never_writes(tmp_path, db, capsys, monkeypatch
     assert capsys.readouterr().out.strip() == rep["results_sha256"]
     assert rep["header"]["source"] == "backup x"
     assert rep["header"]["code_commit"] == COMMIT
+    assert rep["header"]["backup_settings_sha256"] is None
     assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
