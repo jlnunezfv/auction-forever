@@ -1,12 +1,12 @@
 # 20 — PR 10A: Experimental Readiness and Validation Baseline
 
-Phase 0, 14-12-2026. Offline and read-only: `downloader/auction_forever/validationbaseline.py`, tests in `tests/test_validationbaseline.py`, methodology section 33. Nothing here changes a price, a setting, a statistic or anything in game, and no correction is activated. The baseline is built from **one backup (20261213-130333, market pve_horde, 01-12 → 13-12)**. Its findings are not generalized to other markets or periods.
+Phase 0, 14-12-2026; revised the same day after the review of PR #109 (§11–§15). Offline and read-only: `downloader/auction_forever/validationbaseline.py`, tests in `tests/test_validationbaseline.py`, methodology section 33. Nothing here changes a price, a setting, a statistic or anything in game, and no correction is activated. The baseline is built from **one backup (20261213-130333, market pve_horde, 01-12 → 13-12)**. Its findings are not generalized to other markets or periods.
 
 ## 1. Purpose and what this is not
 
 The aim is a trustworthy yardstick before any statistical model or economic policy changes. A correction must be judged by what it improves, not by how much it changes the statistics. This PR therefore builds four things:
 
-* the evidence a correction can be scored on (the validation dataset, with its grades);
+* the evidence a correction can be scored on (the validation dataset, with separate evidence axes);
 * a frozen record of today's behaviour (the baseline);
 * a measure of how far each evidence subset is from the whole (selection bias);
 * a pre-registered protocol and a feasibility verdict for each planned step.
@@ -15,149 +15,163 @@ It does **not** apply a correction, fit a model, change a price, propose a stop-
 
 ## 2. The validation dataset (`build_dataset`)
 
-**Rows.** There is one row per own post up to the evaluation cutoff. That is the whole eligible universe of 430 posts, not a sample. Every row comes from one reconciliation at the common cutoff (`accounting.Book`, PR 9), with the outcome taken at the 168 h horizon (the final outcome: every listing has ended).
+**Rows.** There is one row per own post made by the outcome event cutoff and imported by the evidence-availability time. That is the whole eligible universe of 430 posts, not a sample. Every row comes from one reconciliation (`accounting.Book(cutoff, available_by)`, PR 9), with the outcome taken at the 168 h horizon (the final outcome: every listing has ended).
 
-**Outcome kinds** (never merged):
-* `full_sale`, `partial_sale`;
-* `full_expiry`, `residual_expiry` (sold in part, the rest expired), `partial_expiry`;
-* `cancellation`, `mixed`;
-* `censored` (still listed at the cutoff), `unresolved` (past its listing time with no mail).
+**Five times** (`times_of`, review P0-49), recorded in the manifest and never merged:
 
-**Evidence grade** (mail side, one per post):
-
-| Grade | Meaning | Real copy |
+| Time | Meaning | Real copy |
 |---|---|---|
-| `confirmed_identity` | every unit resolved by exact evidence (one id namespace, `ID_NAMESPACES_EQUIVALENT`) | **0** |
-| `unique_mail` | every unit resolved, each mail tied to this post alone | 389 posts / 1,105 units |
-| `ambiguous` | a unit without a mail while a mail could be this post's | 3 / 8 |
-| `unresolved` | units past their listing time with no mail | 31 / 118 |
-| `censored` | units still listed at the cutoff | 7 / 12 |
+| statistics computed at | the stored statistics' clock | 1797161539 |
+| decision time | per row: the post's `posted_at` (journal: the decision's `at`) | per row |
+| outcome event cutoff | the last post / mail / API ending counted | 1797161539 (default: the statistics time) |
+| evidence available by | rows imported later are ignored (posts, mails, journal) | 1797161539 |
+| retrospective vintage | the API's auctions table is its final state at the backup | labelled, see below |
 
-**API link** (`api_grade`). This is a second, independent axis: heuristic_unique / ambiguous / none / no_house, from `outcomes.api_links` over all 430 posts (PR 9 rules). Each linked row also carries the API's raw outcome, its cancellation signal, and the label the classifier gives (`api_label`: sold with a relist or undercut signal becomes cancelled). A heuristic link is never treated as confirmed identity: the level `L3_confirmed_identity` is empty.
+**Temporal checks** (`temporal_checks`): the PR 7B preflight is reused (no input row after the statistics time, one statistics vintage). If it fails, the production baseline is **refused**, never filtered. The checks also count posts, mails, API endings and snapshots after the cutoff, and imports after the availability time. Real copy: all zero, preflight ok, one vintage.
 
-**Journal.** Each row also records:
-* the decision behind the post, its action, and whether the action is operationally unvalidated (VENDOR, DISENCHANT);
-* its conflict state (`decisionjournal.decision_conflicts`). Conflicted rows have `clean = 0` and stay out of clean evaluation.
+**API state at the cutoff** (`api_state`): an API auction that ended after the cutoff, or has not ended, is `open_at_cutoff` and has no label. An ended one has `ended_retrospective_label`: its label is the API's final one, which no decision could have seen at the time. It is used only to describe the API classifier, never as a point-in-time input.
 
-Decisions that are not posts are counted per action (`decisions_without_posts`).
+**Separate evidence axes** (review P0-50; the old single "grade" is gone):
 
-**Binary observation** (`sold_all`): 1 for a full sale and 0 for a full non-sale, and only on `confirmed_identity` / `unique_mail` rows. A partial, censored or unresolved row is never a binary observation.
+| Axis | Values | Real copy |
+|---|---|---|
+| `mail_identity` (mail-to-post) | exact / unique / ambiguous / unknown / pending | unique 389, unknown 31, pending 7, ambiguous 3, exact 0 |
+| `api_identity` (post-to-API) | heuristic_unique / ambiguous / none (`confirmed` only if `API_IDENTITY_CONFIRMED`) | heuristic_unique 204, ambiguous 96, none 130, confirmed **0** |
+| `completeness` | complete / censored / unresolved | 389 / 7 / 34 |
+| `outcome_class` | sold_all / none_sold / partial (complete only) | 208 / 180 / 1 |
+| `status` | clean / conflict | 430 clean |
+| `validation` | no_journal / journal / operationally_unvalidated | 430 no_journal |
+
+The API identity is always the triple **region + house_id + auction_id** (`outcomes.api_links` now returns `(house_id, auction_id)`; `accounting._api_rows` and `api_state` read by all three). An auction id is never looked up alone, so the same id in another house is never read.
+
+**Binary observation** (`sold_all`): 1 for a full sale, 0 for a full non-sale, only when the mail identity is exact or unique and the outcome is complete. A partial sale is a full observation but not a binary one.
+
+**Holdout:** a keyed hash of item and suffix (`pr10a-holdout-20261214`) puts 1 item in 5 in the holdout: 39 of 177 items here. The split is frozen in the code and recorded in the manifest.
 
 **Manifest** (`manifest.json`):
-* inputs: the SHA-256 of every byte of the three backup files; the hashes of posts, mails and journal (`outcomes.inputs_hash`, `journal_hash`);
-* code: the commit and the whole-package hash (`correctionimpact.code_hash`);
-* parameters: the pairing parameters (`outcomes.PARAMS`), the accounting policy, and the statistics run with its settings hash and where those settings came from;
-* the evaluation cutoff (the stored statistics' clock: production and evidence share one cutoff);
-* the evidence vintage (newest import used) and the universe;
-* the dataset's own SHA-256.
+* inputs: the SHA-256 of every byte of the three backup files; the hashes of posts, mails and journal;
+* code: the whole-package hash (`correctionimpact.code_hash`) and per-file hashes;
+* the pairing parameters, the accounting policy, the statistics run with its settings hash and source;
+* the **full effective settings** (289 values, defaults filled in, `correctionimpact.effective_settings`) and their SHA-256;
+* the five times and the temporal checks;
+* the identity key and whether confirmed identity exists (`false`);
+* the holdout, the universe, the analysis status (exploratory) and the dataset's own SHA-256.
 
-**Real copy:**
-* dataset SHA-256 `29469b42…d552`, byte-identical on two runs (all five output files identical);
-* about 90 s per run;
+**Real copy (v2):**
+* dataset SHA-256 `dc4ff07a…c82c`, byte-identical on two runs (all five output files identical);
+* about 70 s per run;
 * the copy is made and deleted by the tool and never overlaps the backups.
 
 ## 3. The frozen baseline (`baseline.json`)
 
-Two different things are kept apart.
+Four different things are kept apart (review P0-51).
 
-* **Production behaviour:**
+* **Production behaviour** (refused if the temporal checks fail):
   * the stored statistics: 109,334 rows, SHA-256 `0b55e14b…`;
-  * the Data.lua entries the addon reads: 54,436 rows, SHA-256 `018d6abc…`;
-  * for the 177 item rows you posted, every stored value the protocols use: chances 8 h / 24 h, P25–P90, velocity, demand P50, ended auctions, auctions with a sale, sold units, recommended price and its chances, 8 h price, grade;
-  * the API label mix of those items over the 14-day label window: sold 739,260; cancelled 653,215; unknown 661,173; expired 435,480.
-* **Predefined Champion policy** (04 §4.6): the cheapest other auction minus 1 copper, replayed point in time by PR 7A, not production. The replay's report SHA-256, results SHA-256 and code are recorded, with its strict S0 summary: on 241 equivalent opportunities, observed minus Champion is +8.6 c per opportunity, 95 % interval −73 to +100 c; the simulator's accuracy is .84.
-* **PR 7B correction impact:** report SHA-256 and header (the A2-01 baseline: S0c equal to the stored statistics up to rounding).
-* **Sample sizes and exclusions:**
-  * 430 posts; 389 full observations, all clean (0 conflicted);
-  * excluded: censored 7, unresolved 31, ambiguous 3.
+  * an **exported projection**: 54,436 rows, SHA-256 `018d6abc…`. It is today's export code applied to the stored statistics. It is **not** the Data.lua bytes written then, nor what the addon loaded: neither is in the backup;
+  * for the 177 item rows you posted, every stored value the protocols use;
+  * the API label mix of those items over the 14-day label window (retrospective labels): sold 739,260; cancelled 653,215; unknown 661,173; expired 435,480.
+* **PR 7A price replay** (limited: commodity price only, cheapest other auction minus the minimum decrement; gear not simulated). A 7A report names its backup but carries no byte hashes of it, so its compatibility **cannot be established**: it is kept as a **historical reference**. Its other checks are reported: content hash ok, region ok, backup named, window ok (its clock is 90 s before the cutoff with 0 events in between), universe ok.
+* **Full economic Champion** (04 §4.6 / 07 §1: commodities at cheapest − step for 24 h with repost; gear max(vendor, disenchant net, AH); hold): **not implemented**. It must be built and validated before 10H.
+* **PR 7B correction impact:** **compatible** (content hash, region, backup bytes of all three files, statistics time and settings hash all match), so it is the same experimental baseline.
 
-**Settings.** The backup does not record the settings of its statistics run (no `kpi_market_runs` row: it predates PR 6). The tool takes the settings PR 7B was given (`settings_source = pr7b_report_header`, hash `d93591ecd1c9`), and `--settings` overrides them.
+**Settings.** The backup does not record the settings of its statistics run (no `kpi_market_runs` row: it predates PR 6). The tool takes the settings PR 7B was given (`settings_source = pr7b_report_header`, hash `d93591ecd1c9`); `--settings` overrides them. The effective settings, defaults included, are written in full.
 
 ## 4. Evidence quality and selection bias (`evidence_quality.json`)
 
-**Coverage.** 90.5 % of posts are full observations. The unit sell-through is 74.8 % on resolved units, and between 67.1 % and 77.3 % if the 118 unresolved units were all unsold or all sold.
+**Denominators** (never mixed): 430 posts; 389 complete outcomes; 388 binary full observations (208 full sales, 180 full negatives); 1 partial sale; 7 censored; 34 unresolved. Units: 826 sold, 279 failed, 138 unresolved or pending. The unit sell-through is 74.8 % on resolved units, and between 66.4 % and 77.6 % if the unresolved units were all unsold or all sold.
 
-**Selection.** Each validation subset is compared with the whole universe by standardized mean difference (SMD; above 0.1 is noticeable, above 0.25 large):
+**Selection.** Each subset against the whole universe by standardized mean difference (SMD; above 0.1 noticeable, above 0.25 large). Intervals: nominal Wilson (independence assumed) and item-cluster bootstrap (168 items, 2,000 draws, seed 20261214).
 
-| Subset | Posts | Share | Sell-through (full obs.) | Gear SMD | 2 h duration SMD | High-liquidity SMD | log price SMD |
-|---|---|---|---|---|---|---|---|
-| full observations | 389 | 90.5 % | 53.6 % [48.6, 58.5] | +0.01 | −0.06 | −0.01 | +0.04 |
-| API heuristic-unique | 204 | 47.4 % | 31.3 % [25.0, 38.4] | **+0.32** | **−0.30** | −0.24 | +0.21 |
-| binary API validation sample | 182 | 42.3 % | 31.3 % [25.0, 38.4] | **+0.34** | **−0.38** | **−0.25** | **+0.27** |
+| Subset | Posts | Sell-through | Nominal 95 % | Item-cluster 95 % | Gear SMD | 2 h SMD | High-liquidity SMD | log price SMD |
+|---|---|---|---|---|---|---|---|---|
+| full observations | 389 | 53.6 % | [48.6, 58.5] | [45.8, 61.7] | < 0.1 | < 0.1 | < 0.1 | < 0.1 |
+| API heuristic-unique | 204 | 31.3 % | [25.0, 38.4] | [24.1, 40.7] | **+0.32** | **−0.30** | −0.24 | +0.21 |
+| binary API validation sample | 182 | 31.3 % | [25.0, 38.4] | [24.1, 40.7] | **+0.34** | **−0.38** | **−0.25** | **+0.27** |
 
-The full observations represent the universe well. **The sample on which the API labels can be validated does not.** It is gear-heavy, has fewer 2 h posts, has lower liquidity, and has a sell-through 22 points below the universe. Any API label accuracy measured on it describes that subset, not your posts in general.
+**Gear vs commodities** (L2, heuristic links):
 
-**Gear vs commodities:**
-
-| Segment | Posts | Full obs. | Sell-through | API-unique share | API false sales (decided negatives) | API missed sales (decided positives) |
+| Segment | Posts | Binary full obs. | Sell-through (nominal) | API-unique share | False sales / decided negatives | Missed sales / decided positives |
 |---|---|---|---|---|---|---|
-| commodity | 311 | 279 | 60.6 % [54.7, 66.1] | 37.6 % | 0 / 37 | 8 / 29 (28 %) |
+| commodity | 311 | 279 | 60.6 % [54.7, 66.1] | 37.6 % | 0 / 37 | 8 / 29 |
 | gear | 119 | 109 | 35.8 % [27.4, 45.1] | 73.1 % | 1 / 31 | 2 / 23 |
 
-**How the API label accuracy depends on the identity required** (`api_label_by_identity_level`):
+**API label at nested identity levels** (`api_label_by_identity_level`; `nested = true` is checked):
 
-| Level | Posts | Own negatives | API decided (sold / expired / cancelled) | False sales (classifier label) | Own positives decided | Missed sales |
-|---|---|---|---|---|---|---|
-| L0 API unique, mail evidence exact/unique | 183 | 125 | 68 | 1 (1.5 %, [0.3, 7.9]) | 52 | 10 (19 %, [10.8, 31.9]) |
-| L1 + full observation | 182 | 125 | 68 | 1 | 52 | 10 |
-| L2 + clean (no conflict) | 182 | 125 | 68 | 1 | 52 | 10 |
-| L3 confirmed identity | 0 | 0 | — | — | — | — |
+| Level | Posts | Own negatives | API decided | Open at cutoff | API unknown | False sales | Own positives decided | Missed sales |
+|---|---|---|---|---|---|---|---|---|
+| L0 mail exact/unique + API heuristic-unique | 183 | 125 | 68 | 0 | 57 | 1 (1.5 %, nominal [0.3, 7.9]) | 52 | 10 (19 %, nominal [10.8, 31.9]) |
+| L1 + complete binary | 182 | 125 | 68 | 0 | 57 | 1 | 52 | 10 |
+| L2 + clean | 182 | 125 | 68 | 0 | 57 | 1 | 52 | 10 |
+| L3 + confirmed post-to-API identity | **0** | — | — | — | — | — | — | — |
 
-**Cancellation signal** (`cancel_signal_check`): of the 53 API "sold" endings on full observations, 10 carry a relist or undercut signal.
-* 9 of those 10 are posts you **sold** (all mails say sold). The signal turns them into cancellations: wrong.
-* 1 of the 10 is a post that expired. Its re-labelling is right: it is one of the two raw false sales of PR 9 (P0-48).
-* The other raw false sale has no signal.
+L0 → L1 drops the one partial sale. L1 = L2 because this backup has no journal conflicts. L3 is empty by construction until an in-game identity exists.
+
+**Cancellation signal:** of 53 API "sold" endings at L2, 10 carry the relist signal (0 undercut). 9 are posts you sold (8 commodity, 1 gear). 1 expired: the signal is right there. One more own negative is called sold with no signal.
+
+**Availability** (`availability_lags`): complete evidence arrived a median 7.0 h after the post, P95 24.4 h, P99 28.0 h, maximum 30.8 h. The embargo derived from it is **52 h** = max(P99, longest listing 24 h + sale slack 2 h) + maturity 24 h.
 
 ## 5. Clustering and feasibility (`feasibility.json`)
 
-**Clustering:**
-* 388 binary full observations: 279 commodity, 109 gear; 168 items; 13 days;
-* sell rate 53.6 %;
-* ICC by item **0.28** (design effect 1.37);
-* ICC by day 0.05, which gives a design effect of **2.32** because a day holds about 30 posts. The larger effect is used (too few clusters for a two-way estimate);
-* about 230 full observations a week in this period.
+**Clustering:** 388 binary full observations; 168 items; 13 days. ICC by item 0.28 (design effect 1.37); ICC by day 0.05 (design effect **2.32**, since a day holds about 30 posts); the larger is used. The sell rate's item-cluster interval [45.8, 61.7] is wider than the nominal one [48.6, 58.5]. With 13 days, no day-cluster interval is computed (fewer than 20 clusters); the limitation is stated instead. About 230 full observations a week in this period.
 
-| Step | Correction | Kind | Verifiable now | Sample now | Precision / MDE (α .05, power .8) | Verdict |
-|---|---|---|---|---|---|---|
-| 10B | A2-01 reappearing auctions, phantom sales | deterministic, then empirical label effect | yes, mechanically (PR 7B: 29,751 re-opened rows) | 68 decided own negatives | false-sale rate 1.5 % [0.3, 7.9]; MDE 4.1 points | deterministic part now; label effect **not detectable** |
-| 10C | duplicates, truth-set reconciliation, migration of old pairing consumers | deterministic | yes (PR 9 conservation, one pairing, legacy diffs explained) | 430 posts | equality on frozen inputs | **evaluable now, no statistical sample needed** |
-| 10D | own-calibration selection bias (A3-06, A3-37) | empirical | as a bias estimate (§4) | 388 | MDE between two halves 21.6 points; 906 per group for 10 points (≈ 6 weeks) | bias measurable now; correction effect needs ≈ 6 weeks of posts |
-| 10E | sale / cancellation / expiry labels | empirical | partly | 68 negatives, 52 positives (heuristic links) | false sale [0.3, 7.9] %, missed sale [10.8, 31.9] % | relist signal error measurable; unknown endings (57 of 125 negatives) **not identifiable** |
-| 10F | global demand factors (sale check) | empirical | no | 120 | — | after 10B–10E only (its meaning changes with each) |
-| 10G | probability recalibration | empirical | no | **0** journal decisions with a shown chance (this backup predates the journal) | — | **not evaluable**; collect prospectively |
-| 10H | Champion–Challenger economics | economic | no | 388 | 04 §4.3: hundreds to thousands per arm | **not evaluable**; shadow mode and replay only |
+| Step | Design | Needs confirmed API identity | Sample now | Power / precision | Verdict (computed) |
+|---|---|---|---|---|---|
+| 10B | paired (same own negatives before / after) | yes, for the label part | 68 decided negatives | exact binomial: **undetectable at any effect** (P(0 events \| 1.5 %) = 0.37); McNemar floor 6 discordant pairs | deterministic part now; label effect not detectable |
+| 10C | not statistical | no | 430 posts | equality on frozen inputs | evaluable now |
+| 10D | descriptive bias, then independent holdout | no | 388 | MDE two halves 21.6 points; 906 per group for 10 points (≈ 6.2 weeks) | bias measurable now |
+| 10E | paired (same endings re-labelled) | yes | 68 neg. / 52 pos.; 57 negatives without an API ending | false sale [0.3, 7.9] %, missed [10.8, 31.9] % (nominal) | not evaluable confirmatorily |
+| 10F | ratio, cluster bootstrap | yes | 120 | — | after 10B–10E |
+| 10G | paired, holdout | no | **0** eligible (funnel §12) | 785 per horizon to estimate within ±5 points | not evaluable |
+| 10H | shadow, paired on the same opportunities | no | 0 decisions | readiness §12 | not ready: every component blocking |
 
-The reference effect of 10 points is an **assumption**. The minimum effect worth acting on is the user's business choice (04 §4.3).
+The verdicts are computed from the data given (tested on synthetic later backups), never fixed to this one. The MDEs and sizes are **planning estimates**, not evidence that a correction works. The reference effect of 10 points is an assumption; the effect worth acting on is the user's choice (04 §4.3).
 
 ## 6. Pre-registered protocols (prepared, not implemented)
 
-These rules are common to every protocol.
+These rules are common to every protocol (review P1-53).
+
+**Status.** Every figure in this document comes from a backup that has already been examined: it is **exploratory**. It may suggest hypotheses and plan sample sizes; it cannot confirm a correction. A confirmatory test runs on a **prospective sample**: posts made after the protocol is frozen, read on a date fixed in advance.
+
+**Frozen before any evaluation** (recorded in the correction's PR before it reads any outcome):
+* the item split: the keyed hash `pr10a-holdout-20261214`, 1 item in 5 in the holdout, never used for fitting, selection or gating;
+* the fitting protocol: walk-forward by day on the non-holdout items, fit on days ≤ d, evaluate on days > d + embargo;
+* the embargo and maturity, **from actual availability**: embargo = max(P99 availability lag, longest listing + sale slack) + maturity = **52 h** on this backup (§4), recomputed on the backup used and never shorter than 50 h;
+* the reading date: the first date the prospective sample reaches the planned size, fixed in the PR, read once;
+* the primary metric, the MDE assumed and the guardrail thresholds (below).
 
 **Data and code:**
-* the frozen dataset, manifest and baseline of this PR, or a new frozen baseline made by the same tool on a later backup (recorded, never silently replaced);
+* a frozen dataset, manifest and baseline made by this tool (recorded, never silently replaced);
 * one correction per run, behind its own flag, default off (04 §8.2);
 * corrections cumulative S0 → S1 … in the order of 04 §8.1, plus leave-one-out.
 
-**Separation:**
-* items are split by a keyed hash: 20 % holdout, never used for fitting, selection or gating (04 §6.5);
-* within the rest, walk-forward by day: fit or calibrate on days ≤ d, evaluate on days > d + embargo;
-* embargo = the longest listing (24 h) + the sale-mail slack (2 h) + the maturity of an outcome (24 h) = 50 h.
-
-**Censoring:** a row is used only if it is a full observation at its own cutoff. Censored, unresolved and ambiguous rows are reported as bounds (best / worst), never as failures.
+**Denominators:** rates at post level use binary full observations (partial sales excluded, and counted apart); unit rates use resolved units, with unresolved and pending units as best / worst bounds; censored, unresolved and ambiguous rows are never failures. Each report states which denominator it uses.
 
 **Uncertainty:**
-* two-way cluster bootstrap (item, day), 2,000 draws, seed 20261214;
-* Wilson intervals for single rates;
+* single rates: Wilson intervals, labelled **nominal** (independence assumed);
+* clustered estimates: item-cluster bootstrap (2,000 draws, seed 20261214) where at least 20 clusters exist; a day-cluster or two-way bootstrap once 20 or more days exist; otherwise the limitation is reported;
+* rare events (false sales, phantom sales): exact binomial power, or simulation, never the normal approximation;
+* designs kept apart: **paired** (the same observations before / after a correction: McNemar or paired bootstrap) and **independent** (two groups: two-sample comparison with the design effect);
 * every null result reported with its MDE.
 
-**Decision rule:** a correction is proposed for production only if:
-* its primary metric improves with an interval that excludes zero, on the holdout;
-* no guardrail is breached;
-* the deterministic checks pass.
+**Acceptance, kept apart:**
+* **deterministic** (invariants, equality on frozen inputs): pass or fail, no sample;
+* **empirical** (labels, calibration): the primary metric improves on the holdout with an interval that excludes zero, on the prospective sample;
+* **economic** (10H only): 04 §4.3.
 
 A correction that merely changes statistics is not an improvement. No economic claim is made from Brier, ECE, label accuracy or exported prices.
 
-**Activation:** each correction is a separate PR, separately reviewed and approved, with a 14-day guardrail observation period (07 §4). Rollback = its flag back to the default.
+**Guardrails, defined before activation** (07 §4, thresholds fixed here; any change is a new review):
+
+| Guardrail | Threshold for rollback (14-day observation) |
+|---|---|
+| deposits lost per day (7-day mean) | more than 25 % above the frozen baseline period |
+| sell-through of full observations | more than 10 points below the baseline, outside its item-cluster interval |
+| promised vs achieved (04 §5) | the gap widens by more than 5 points |
+| exported decisions changed | outside the 7B attribution of that correction |
+| data age at decision (journal) | share of decisions on data older than 2 h above 20 % |
+
+**Activation:** each correction is a separate PR, separately reviewed and approved, with a 14-day guardrail observation period. Rollback = its flag back to the default.
 
 ### 10B — A2-01 reappearing auctions and phantom sales
 * **Hypothesis:** auctions that end and are seen again are counted as ended (and partly sold) twice; re-opening them reduces phantom sales in the labels, demand and probabilities.
@@ -168,7 +182,8 @@ A correction that merely changes statistics is not an improvement. No economic c
 * **Primary metric:**
   * deterministic: invariants (no auction ends twice; sold ≤ listed; S0r identical to S0 without the flag);
   * empirical: API false-sale rate on own full negatives (L2).
-* **MDE now:** 4.1 points on a 1.5 % rate (68 negatives). Detecting a halving of the rate would need roughly 2,000 decided negatives. **Not feasible empirically**: it is judged on the deterministic invariants and the 7B impact (where and how much the statistics move), with no claim of label improvement.
+* **Power now:** exact one-sided binomial on 68 decided negatives at a 1.5 % rate: even 0 false sales after the correction would not be significant (P = 0.37). **Not detectable empirically at any effect.** It is judged on the deterministic invariants and the 7B impact (where and how much the statistics move), with no claim of label improvement. The paired McNemar floor is 6 discordant pairs in one direction.
+* **Needs confirmed API identity** for the label part; the deterministic part does not.
 * **Guardrails:** exported decisions changed above the 7B thresholds stay within the 7B attribution; deposits lost per day (07 §4).
 * **Rollback:** flag off.
 
@@ -186,7 +201,8 @@ A correction that merely changes statistics is not an improvement. No economic c
 * **Population:** all full observations; the API-linked subset; strata gear / commodity.
 * **Primary metric:** difference in sell rate between the yardstick as built today and the full-observation universe, by stratum; then the calibration error of `own_*` columns on the holdout.
 * **MDE now:** 21.6 points between two halves; 906 per group for 10 points (≈ 6 weeks at the observed volume).
-* **Uncertainty:** cluster bootstrap.
+* **Uncertainty:** item-cluster bootstrap; independent design.
+* **Needs:** own mail-to-post outcomes only, no API identity.
 * **Guardrails:** promised vs achieved (04 §5) does not worsen.
 * **Rollback:** flag off.
 
@@ -217,15 +233,16 @@ A correction that merely changes statistics is not an improvement. No economic c
 
 ### 10G — Probability recalibration (A3-20–22, A3-27)
 * **Hypothesis:** the shown chances are conservative (04 §5: under-promise by 2–20 points).
-* **Population:** journal decisions with a shown chance (`shown_chance`, PR 6) and a full outcome at the chance's horizon, censoring-aware.
+* **Population:** the eligibility funnel of §12 (shown chance with its horizon, action = recommendation, recommendation provenance, one linked post, mature at the chance's horizon, complete binary outcome, exact / unique and clean).
 * **Primary metric:** Brier and ECE by horizon on the holdout, against the identity map.
-* **Feasibility:** **0** such decisions in this backup. Needs a later backup, after the journal's 7-day acceptance (20-12), and several hundred decisions per horizon (estimating a calibration error within ±5 points needs about 400 at p ≈ 0.5).
+* **Feasibility:** **0** such decisions in this backup. Needs a later backup, after the journal's 7-day acceptance (20-12), and several hundred decisions per horizon (estimating a calibration error within ±5 points needs about 400 at p ≈ 0.5 against a fixed value, 785 for the planning helper's two-sided 80 % power).
 * **Guardrails:** promised vs achieved; share of decisions shown on stale data.
 
 ### 10H — Champion–Challenger economic experiments
 * **Hypothesis:** a Challenger rule earns more net gold per eligible opportunity than the Champion.
 * **Population:** journal opportunities (PR 8), not posts.
 * **Primary metric:** net gold per eligible opportunity, including deposits lost and vendor / disenchant value once validated. INGPAH stays not computable until the counterfactual, cost and time coverage exist; the 07 §2 cash-flow proxy is reported alongside, labelled.
+* **Readiness first** (§12): opportunity identity, Champion and Challenger candidates, economic outcome, acquisition cost, activity time and operational validation must each reach their threshold. The full economic Champion must exist.
 * **Feasibility:** 04 §4.3 sizes (≈ 1,300–7,000 per arm for a +3.5 % commodity effect; ≈ 650–1,300 for +50 % on gear) against about 230 full observations a week. **Shadow mode and point-in-time replay only**; no live A/B.
 * **Guardrails:** 07 §4.
 
@@ -249,41 +266,95 @@ What is missing for future economic experiments:
 | Hypothesis | Result |
 |---|---|
 | Some deterministic defects can be verified without a large sample | **Supported**: 10B invariants and 10C equality need no statistical sample |
-| Outcome-evidence uncertainty may dominate some corrections' effects | **Supported**: false-sale rate 1.5 % with interval 0.3–7.9 %; 57 of 125 negatives have no API ending |
-| The 125 negatives shrink under stricter identity | **Contradicted at L1 / L2** (125 → 125: all are full, clean observations); **supported at L3** (0 with confirmed identity). Under the classifier's own label, the raw false sales are 1, not 2 (one carries the relist signal) |
-| Results differ between commodities and gear | **Supported**: sell-through 60.6 % vs 35.8 %; API link coverage 38 % vs 73 %; missed sales concentrate in commodities (8 of 10) |
-| Errors concentrate in particular liquidity cohorts | **Not evaluable here**: 354 of 430 posts are in the top liquidity quartile, so the cohorts do not separate; the stored chances are computed after the outcomes, so scoring them would leak |
-| Existing evidence is insufficient for several changes | **Supported**: 10E (unknown endings), 10F, 10G and 10H are not evaluable now |
+| Outcome-evidence uncertainty may dominate some corrections' effects | **Supported**: false-sale rate 1.5 % (nominal 0.3–7.9 %); 57 of 125 negatives have no API ending; the 10B label effect is undetectable at any size on 68 negatives |
+| The 125 negatives shrink under stricter identity | **Contradicted at L1 / L2** (125 → 125); **supported at L3** (0 with confirmed identity) |
+| Results differ between commodities and gear | **Supported**: sell-through 60.6 % vs 35.8 %; API link coverage 38 % vs 73 %; missed sales 8 of 10 in commodities |
+| Errors concentrate in particular liquidity cohorts | **Not evaluable here**: 354 of 430 posts are in the top liquidity quartile |
+| Existing evidence is insufficient for several changes | **Supported**: 10E, 10F, 10G and 10H are not evaluable now |
 
 ## 9. Findings, contradictory evidence and unanswered questions
 
-**Findings** (this backup only):
-1. The full observations are a faithful sample of the universe (all |SMD| < 0.07). The API-linkable subset is not: gear +0.34, 2 h posts −0.38, liquidity −0.25, sell-through 31 % vs 54 %.
-2. The relist / undercut cancellation signal is wrong on 9 of 10 own posts it flagged. All 9 were sold, 8 of them commodities. This agrees with the earlier finding "relist wrong 8/10" (02).
-3. Outcomes cluster strongly by item (ICC 0.28) and moderately by day; posts per day make the day effect the larger (×2.3).
-4. No observation has confirmed in-game identity: every API validation is heuristic.
-5. The backup predates the journal: 0 journal-linked posts. PR 6 / PR 8 observations remain operationally unvalidated and are not in this baseline.
+**Findings kept** (this backup only, exploratory):
+1. **0 %** of posts have a confirmed post-to-API identity: every API validation is heuristic, and L3 is empty.
+2. The full observations represent the universe (all |SMD| < 0.1). The API-linkable subset does not: gear +0.34, 2 h posts −0.38, liquidity −0.25, sell-through 31 % vs 54 %.
+3. Commodities and gear differ in sell-through, API link coverage and in where the API's errors fall.
+4. The relist signal re-labels **9 own sales** as cancellations (8 commodity, 1 gear) and is right once.
+5. **Missed sales are more common than false sales**: 10 of 52 decided positives against 1 of 68 decided negatives.
+6. Posts of the same item are dependent (ICC 0.28); days add a larger design effect (×2.3).
+7. Several corrections have low or no power (10B label effect undetectable; 10D needs ≈ 6 weeks for 10 points).
+8. Deterministic evaluation (10B invariants, 10C) and empirical evaluation are separate, and the deterministic one is possible now.
+9. The backup predates the journal: 0 journal-linked posts, 0 eligible 10G observations, 10H not ready.
 
 **Contradictory evidence kept:**
-* The API rarely calls a true non-sale a sale (1 of 68 decided). The bigger label error is the opposite: sales called cancellations.
+* The gear mix is **not** the main reason the linked subset sells less: it explains 15 % of the gap, gear and duration together 21 % (§13). Within every commodity stratum the linked posts sell far less. The likelier reason is that **linkability depends on the outcome itself** (an unsold auction stays listed for its whole duration and is seen in more snapshots; a commodity that sells fast may vanish before a unique link forms). This is a hypothesis from descriptive data, not a proven mechanism.
+* The relist signal fired on sales 1.5–5 h into an 8 h listing; the one correct flag ended at the listing's end (§14). Closeness to expiry separates them here (n = 10).
 * 10C needs no sample, so not every step is blocked by data.
 
 **Unanswered:**
-* whether the 9 flagged sales are relists that the API saw as the same auction id;
-* how the API's picture gaps distribute around expiry times;
+* whether the 9 flagged sales are relists the API saw under the same auction id;
+* how the API's snapshot gaps distribute around these endings (not in the dataset; needs the snapshot times per house);
 * the minimum effect worth acting on, per metric (a business choice);
 * whether a later backup with the journal changes the selection picture.
 
 ## 10. Tests, reproduction, rollback, not in scope
 
-* **Tests** (`tests/test_validationbaseline.py`, 14):
-  * kinds and grades kept apart; ambiguous grade; conflicted evidence not clean; unvalidated journal actions;
-  * the API link as a separate heuristic axis; independence of input order;
-  * the selection report; the cancel-signal check and segments;
-  * ICC, design effect, MDE and sample size; Wilson and SMD;
-  * feasibility never forcing a conclusion;
-  * the manifest bound to its inputs (new evidence, new hashes);
-  * refusal to write over an output or inside the backups.
-* **Reproduce:** `python -m auction_forever.validationbaseline <backups> 20261213-130333 --work <dir> --out <dir> --pit-report pit-report-real-20261213-v2.json --impact-report correction-impact-real-20261213-v3.json`. Outputs are in `/mnt/project-files/phase0/pr10a/`.
-* **Rollback:** delete the module, its tests and this document; nothing else reads them.
+* **Tests** (`tests/test_validationbaseline.py`, 28; suite 847):
+  * axes: kinds and axes kept apart; ambiguous mail identity; conflicts as a status; unvalidated actions;
+  * API identity: confirmed mail with a heuristic API link never reaches L3; the same auction id in another house never read; partial outcomes out of the binary levels; nested levels and conflicts leaving L2;
+  * time: an API ending after the cutoff is open at the cutoff; evidence imported after the availability time is ignored; a future snapshot or a second statistics vintage refuses the production baseline;
+  * provenance: a 7B report from another backup, another statistics time or other settings is a historical reference; a tampered 7B report is invalid; a 7A report never binds and an incompatible window is shown; compute records times, effective settings and the projection basis;
+  * eligibility: the 10G funnel on a synthetic later journal (no shown chance, action ≠ recommendation, unknown provenance, immature horizon, conflict, one eligible); 10H readiness blocking; feasibility verdicts change with the data;
+  * statistics: exact rare-event power and McNemar floor; cluster bootstrap seeded and refused below 20 clusters; ICC, design effect, MDE, Wilson, SMD; the frozen holdout split;
+  * descriptive questions; the cancel-signal check; input-order independence; refusal to write over an output or inside the backups.
+* **Reproduce:** `python -m auction_forever.validationbaseline <backups> 20261213-130333 --work <dir> --out <dir> --pit-report pit-report-real-20261213-v2.json --impact-report correction-impact-real-20261213-v3.json`. Outputs: `/mnt/project-files/phase0/pr10a/real-20261213-v2/` (run from a clean export of the branch, twice, byte-identical).
+* **Rollback:** delete the module, its tests and this document; revert the `api_links` return value to the auction id alone (`outcomes.py`, `accounting.py`). Nothing else reads them.
 * **Not in scope (kept):** pricing changes, activation of any correction, new models, stop-relisting, liquidation / inventory / capital optimisation, automatic trading, causal claims.
+
+## 11. Review of PR #109: answers per finding
+
+| Finding | Status | Code evidence | Correction | Tests | Residual limitation |
+|---|---|---|---|---|---|
+| **P0-49** temporal integrity | **Confirmed** | v1 used one cutoff for everything, read the API's final `outcome` with no check against the cutoff, used journal rows whatever their import time, and did not run the 7B preflight | `times_of` (five times); `temporal_checks` reuses `correctionimpact.preflight` and refuses the production baseline on later data or mixed vintages; `api_state` marks endings after the cutoff `open_at_cutoff` and labels the rest `ended_retrospective_label`; `Book(cutoff, available_by)` and journal reads filtered by `imported_at` | `test_an_api_ending_after_the_cutoff…`, `test_evidence_imported_after_the_availability_time…`, `test_later_data_or_mixed_vintages…` | the API table is a final state: an auction's state at an earlier time is reconstructed from `ended_at` only; no table is versioned (by instruction) |
+| **P0-50** API identity | **Confirmed** | `outcomes.api_links` returned the auction id alone and `accounting._api_rows` / v1 looked it up by `auction_id` only; one "grade" mixed mail identity, completeness and censoring; levels were not checked for nesting | `api_links` returns `(house_id, auction_id)`; all reads use region + house + auction; four separate axes (§2); L0 → L3 nested and checked (`nested`); L3 needs `api_identity = confirmed`, which stays empty | `test_duplicate_auction_ids_in_other_houses…`, `test_confirmed_mail_identity_with_a_heuristic_api_link…`, `test_partial_outcomes…`, `test_the_levels_are_nested…` | confusion tables recalculated: unchanged (1 / 68, 10 / 52) because this backup has one house per market; still heuristic |
+| **P0-51** provenance | **Confirmed** | v1 attached the 7A / 7B reports without checking backup, window or settings; called the reconstructed export "the Data.lua entries"; called the 7A replay "the Champion"; recorded only a settings hash | `compat_7b` / `compat_7a` (content hash, region, backup bytes, statistics time, settings, window, universe) → compatible / historical_reference / invalid; 7A always historical (no byte hashes); `exported_basis` = reconstructed projection; Champion split into `pr7a_price_replay` and `full_economic_champion` (not implemented); full effective settings + SHA-256 in the manifest | `test_a_7b_report_from_another_backup…`, `test_a_7a_report_never_binds…`, `test_compute_records_effective_settings…` | the Data.lua the addon loaded then is not in any backup and cannot be checked; 7A could bind only if its reports carried the backup's byte hashes |
+| **P0-52** eligibility | **Confirmed** | v1 counted journal-linked posts as 10G-eligible, treated 10H readiness as a sample size, and its verdicts were text fixed to this backup | `eligibility_10g` (funnel of 8 steps, by horizon); `readiness_10h` (7 coverage components with thresholds, blocking list, full Champion not implemented); verdicts computed from the data | `test_the_10g_funnel…`, `test_10h_readiness_blocks…`, `test_feasibility_is_computed_from_the_data…` | a backup after 20-12 is **not** automatically sufficient: it must pass the funnel and readiness; thresholds are a proposal for review |
+| **P1-53** protocols | **Confirmed** | v1 called Wilson intervals plain intervals, used the normal approximation for a 1.5 % rate, mixed paired and independent designs, and fixed no split, reading date or guardrail threshold | nominal labels; `exact_mde_decrease`, `mcnemar_min_discordant`; `cluster_bootstrap` (item clusters; refused below 20 clusters); designs per step; frozen keyed holdout; embargo from availability (52 h); exploratory status; guardrail thresholds; denominators (§6) | `test_exact_power…`, `test_cluster_bootstrap…`, `test_the_holdout_split_is_frozen`, `test_selection_report…denominators` | no two-way (item × day) bootstrap: 13 days only; MDEs remain planning estimates |
+
+**Reproduction of every finding:** run the command of §10 on backup 20261213-130333; the axes, levels, compatibility verdicts, funnel and readiness are in `evidence_quality.json`, `baseline.json` and `feasibility.json`.
+
+## 12. 10G eligibility and 10H readiness
+
+**10G funnel** (journal decisions made by the cutoff and imported by the availability time): POST / OVERRIDE decisions → with a shown chance and its horizon → action equals the recommendation (POST at the recommended price) → recommendation provenance (computed and published times) → exactly one linked post → mature at the chance's horizon (+24 h) → complete binary outcome at that horizon → exact / unique evidence and no conflict. **Real copy: 0 at every step** (no journal in this backup).
+
+**10H readiness** (coverage over journal decisions, thresholds proposed for review): opportunity identity ≥ 95 %, Champion candidate ≥ 95 %, Challenger candidate ≥ 95 %, economic outcome ≥ 80 %, acquisition cost ≥ 80 %, activity time ≥ 80 %, operationally validated = 100 %. **Real copy: 0 decisions; every component blocking.** The full economic Champion must also exist. Sample size is reported separately and does not make a step ready.
+
+## 13. The review's §9 questions (descriptive only, no model)
+
+Among 388 clean binary full observations: 182 linked (heuristic-unique API link), 206 unlinked.
+
+1. **How much of the imbalance does the gear mix explain?** Linked 31.3 % vs unlinked 73.3 % (gap −42 points). Within gear strata the gap is −35.7 points: the gear mix explains **15 %**.
+2. **Does it remain within category and duration strata?** Yes: −33.0 points within gear × duration (21 % explained). In every commodity stratum the linked posts sell 34–48 points less (2 h 22 % vs 57 %; 8 h 33 % vs 81 %; 24 h 46 % vs 86 %).
+3. **Missed sales: relist vs undercut.** 10 missed: 9 by the relist signal, 0 undercut, 1 the API called expired.
+4. **Linked vs unlinked characteristics** (SMD): gear +0.70, high liquidity −0.56, 2 h duration −0.55, log price +0.43, 24 h −0.23, app/smart price −0.15, price vs lowest +0.13, quantity −0.05.
+5. **Direction of calibration bias.** A yardstick built on API-linked posts would show a sell rate **far below** your posts' (31 % vs 54 %); a probability calibrated on it would be biased **downward**, and the bias is not removed by re-weighting gear or duration. The sold-only API cases (A3-06) push the other way; their net size is what 10D measures.
+6. **Which experiments need confirmed API identity?** 10B (label part), 10E and 10F: they score the API's label against your own outcome on the same auction.
+7. **Which can use mail-to-post outcomes alone?** 10C (deterministic), 10D (bias against your own full observations), 10G (shown chance vs your own outcome) and 10H (net gold per opportunity from mails and the ledger).
+
+## 14. The review's new hypotheses
+
+| Hypothesis | Evidence here | Status |
+|---|---|---|
+| Commodity turnover reduces API identifiability | commodity link share 38 % vs gear 73 %; linked commodities sell far less than unlinked ones in every duration | **Supported descriptively**; mechanism not shown |
+| The calibration sample's composition explains part of the errors | composition (gear, duration) explains 15–21 % of the linked / unlinked gap | **Partially supported**: most of the gap is outcome-dependent linkability, not composition |
+| The relist signal depends on item type, snapshot gap and closeness to expiry | 9 of 10 flags on commodities; the 9 wrong flags ended 1.5–5.0 h into the listing (8 h or 24 h), the right one at 8.3 h of 8 h | **Supported for type and closeness to expiry** (n = 10); snapshot gap **not measured** |
+| Missed sales matter more than false sales | 10 / 52 vs 1 / 68 | **Supported** on heuristic links |
+| An apparent calibration gain may vanish prospectively | the sample is exploratory and outcome-selected | **Not testable yet**; handled by the prospective confirmatory rule (§6) |
+| The journal raises coverage but does not solve API identity | the journal links decisions to posts, not posts to API auctions (`api_identity` is independent of `journal_action`) | **Supported by design**; to be measured on a later backup |
+| Deterministic fixes have value without detectable economics | 10B / 10C deterministic checks are possible now; no economic effect is detectable | **Supported** |
+
+## 15. 10B preparation (prepared, not implemented, not activated)
+
+* **Already available:** the PR 7B engine (`correctionimpact.py`, S1 reappear) measures where and how much A2-01 moves the statistics on a frozen copy; this PR provides the frozen baseline and the own-outcome yardstick.
+* **Deterministic acceptance** (no sample): no API auction ends twice; sold ≤ listed; S0 with the flag off identical to the stored statistics (7B S0c); every changed row attributed to the correction (7B); no Data.lua change with the flag off.
+* **Empirical part:** reported descriptively only (paired, same 68 negatives); no claim, since the exact test cannot detect any effect on this sample. It becomes testable only with confirmed API identity.
+* **What a 10B PR would contain:** the flag (default off), the invariant tests, a 7B report on the latest backup, this tool's baseline on the same backup (compatible), and the guardrail thresholds of §6. It would stay unmerged until review and would not be activated without a separate approval.
