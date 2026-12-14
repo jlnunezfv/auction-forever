@@ -357,6 +357,9 @@ function Ledger.OnMoney()
     local char = Ledger.Char()
     char.money, char.updatedAt = now, time()
     local p = TakePending(delta)
+    if p and p.journal and ns.Journal then
+        pcall(ns.Journal.VendorMoney, p.journal, p.expected ~= nil and p.expected == delta, delta)
+    end
     if p and p.parts and p.expected == math.abs(delta) then
         -- an exact split (auction sale: price, cut, deposit back)
         local balance = now - delta
@@ -576,6 +579,9 @@ function Ledger.InstallHooks()
         local _, _, price, quantity = GetBuybackItemInfo(index)
         Ledger.Expect({ source = "buyback", sign = -1, expected = price,
                         itemID = ItemIDFromLink(link), count = quantity })
+        if ns.Journal and ns.Journal.Buyback then
+            ns.Journal.Buyback(ItemIDFromLink(link), quantity)
+        end
     end)
     local function UseItem(bag, slot)
         if not IsOpen("merchant") or not (C_Container and C_Container.GetContainerItemInfo) then
@@ -587,9 +593,15 @@ function Ledger.InstallHooks()
         end
         local count = info.stackCount or 1
         local each = SellPrice(info.hyperlink or info.itemID)
-        Ledger.Expect({ source = "vendor_sell", sign = 1,
-                        expected = each and each > 0 and each * count or nil,
-                        itemID = info.itemID, count = count })
+        local p = { source = "vendor_sell", sign = 1,
+                    expected = each and each > 0 and each * count or nil,
+                    itemID = info.itemID, count = count }
+        Ledger.Expect(p)
+        -- PR 8: the decision journal's VENDOR of this stack (only for an item
+        -- evaluated in the Price Broker tab); the gold decides its execution
+        if ns.Journal and ns.Journal.Vendor then
+            p.journal = ns.Journal.Vendor(info, count, each and each > 0 and each or nil)
+        end
     end
     Hook(C_Container, "UseContainerItem", UseItem)
     Hook(_G, "UseContainerItem", UseItem)

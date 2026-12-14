@@ -346,6 +346,26 @@ price and never stops a post: any error inside it is caught and counted.
 errors. `/pbf journal off` stops recording new posts only (rollback): records
 already waiting are kept and still imported; `/pbf journal on` resumes.
 
+Full decision coverage (2.10.0, Phase 0 PR 8): every item you look at in
+the tab opens one opportunity (per character, market, item and suffix) that
+stays the same across re-selection, search refresh, tab switch, closing and
+reopening the auction house and /reload, and ends with exactly one record.
+Explicit: POST / OVERRIDE, VENDOR (you sold the stack at a merchant: the gold
+of exactly the expected amount confirms it, a buyback reverses it) and
+DISENCHANT (the Disenchant spell sent on the item: the spell's success or
+failure is its execution). Inferred, never a choice: WAIT / NONE when nobody
+acted for 6 h since the last look (or 24 h since it opened) and the units are
+still in the bags (NONE when no recommendation could be given). Unknown:
+UNRESOLVED when the units left the bags with no action seen (mail, bank,
+trade, crafting or destroying are never called a sale), another character's
+opportunity unseen for 7 days, or one evicted from the table of open ones (400
+at most). Each record keeps the units when it opened, added and gone while
+open, and at its end; acting on part of them opens the rest as a child
+opportunity (parent link), and each opportunity names the previous one of
+the same item. VENDOR and DISENCHANT are recorded only for items looked at in
+the tab. Records are version 2 (52 fields); overflow lines name the action
+(`full:WAIT`).
+
 Diagnostics (2.5.0, read only: they never post, buy, cancel or search):
 `/pbf diag` prints versions, the app data (age, markets, items), market,
 settings, a pending post or purchase and every saved log against its limit;

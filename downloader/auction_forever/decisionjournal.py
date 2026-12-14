@@ -1,10 +1,15 @@
-"""The decision journal, app side (Phase 0 PR 6, Decision Journal MVP).
+"""The decision journal, app side (Phase 0 PR 6 MVP, PR 8 full coverage).
 
 Price Broker Forever 2.8.0+ writes one record per post made from its tab
 (Journal.lua): the recommendation as one observation captured when it was
 produced, what you did, what the post call returned, and which data and
 settings the recommendation came from; later, execution records say how far
-the game is known to have carried the post out. This module
+the game is known to have carried the post out. Since 2.10.0 (record version
+2, PR 8) every opportunity looked at in the tab ends with one record: an
+explicit action (POST / OVERRIDE / VENDOR / DISENCHANT), an inferred one
+(WAIT / NONE: the units were held, nobody acted) or UNRESOLVED (the units left
+the bags with no action seen, or it expired or was evicted unseen); the open
+ones come with the saved file (dj.open). This module
 
 * reads the records of the saved file (PriceBrokerForeverDB.dj) and stores
   each one whole (raw) with its fields as columns (dj_decision,
@@ -32,8 +37,8 @@ the game is known to have carried the post out. This module
   conflict.
 
 Nothing here changes a price, a recommendation or any table outside the
-journal's. The outcome of a decision (dj_outcome) is PR 9's work; WAIT /
-VENDOR / DISENCHANT / NONE decisions are PR 8's.
+journal's. The outcome of a decision (dj_outcome) is PR 9's work: no gold,
+sale or value is worked out here for any action.
 """
 
 from __future__ import annotations
@@ -50,28 +55,46 @@ from .dbtx import addon_tx
 
 log = logging.getLogger(__name__)
 
-VERSION = 1  # record layout this app reads in full (Journal.VERSION)
+VERSION = 2  # record layout this app reads in full (Journal.VERSION)
 # The decision record of version 1, in order (Journal.FIELDS in Journal.lua).
-FIELDS = ("v", "d", "o", "op", "oat", "orv", "c", "t", "m", "i", "s", "b",
-          "rt", "rk", "rp", "rd", "rq", "rm", "rh", "rc",
-          "a", "ap", "aq", "ad", "am", "ah",
-          "ps", "ex", "p", "ph", "av", "x", "ta", "ts", "tc", "tp", "tl", "mv",
-          "ub", "ue", "uo", "dd", "ag", "sa")
+FIELDS_V1 = ("v", "d", "o", "op", "oat", "orv", "c", "t", "m", "i", "s", "b",
+             "rt", "rk", "rp", "rd", "rq", "rm", "rh", "rc",
+             "a", "ap", "aq", "ad", "am", "ah",
+             "ps", "ex", "p", "ph", "av", "x", "ta", "ts", "tc", "tp", "tl", "mv",
+             "ub", "ue", "uo", "dd", "ag", "sa")
+# Version 2 (PR 8) appends the evidence class and the opportunity's units.
+FIELDS = FIELDS_V1 + ("ev", "em", "oq0", "oq", "qa", "bl", "ob", "ols")
+FIELDS_OF = {1: FIELDS_V1, 2: FIELDS}
+# An open opportunity (Journal.OPEN_FIELDS); PR 6 wrote the first five.
+OPEN_FIELDS = ("id", "at", "rev", "parent", "rp", "rk", "rt", "seen", "q0", "q", "ob", "qa", "bl")
 # The execution record (Journal.EXEC_FIELDS), "E" + version.
 EXEC_FIELDS = ("v", "e", "d", "t", "r", "id", "mt", "dt")
 INTS = {"oat", "orv", "t", "i", "b", "rt", "rp", "rd", "rq", "ap", "aq", "ad", "ps", "ph",
-        "ta", "ts", "tc", "tp", "tl", "ub", "ue", "uo", "ag", "sa", "id"}
+        "ta", "ts", "tc", "tp", "tl", "ub", "ue", "uo", "ag", "sa", "id",
+        "oq0", "oq", "qa", "bl", "ols"}
 FLOATS = {"p", "dd"}
 REQUIRED = ("d", "c", "t", "i", "a")
-ACTIONS = ("POST", "OVERRIDE")                        # PR 6; PR 8 adds the others
+# What each action is as evidence (PR 8): explicit = the player did it (and
+# the addon saw it), inferred = nobody acted and the units were held,
+# unknown = no attribution is possible. A record whose class does not match
+# its action does not read: nothing is ever upgraded on the way.
+EVIDENCE = {"POST": "explicit", "OVERRIDE": "explicit", "VENDOR": "explicit",
+            "DISENCHANT": "explicit", "WAIT": "inferred", "NONE": "inferred",
+            "UNRESOLVED": "unknown"}
+ACTIONS = tuple(EVIDENCE)
+POST_ACTIONS = ("POST", "OVERRIDE")
+METHODS = ("post", "merchant", "spell", "timeout", "left_bags", "expired", "evicted")
 REC_KINDS = ("POST", "WAIT", "VENDOR", "DE", "NONE")
-RESULTS = ("confirmed", "failed", "unknown")
+RESULTS = ("confirmed", "failed", "unknown", "reversed")
+# A confirmation that names no auction: a vendor sale (the exact gold) or a
+# disenchant (the cast succeeded). A post is confirmed only with its auction.
+CONFIRMED_WITHOUT_AUCTION = ("ledger_exact", "spellcast")
 CODES = ("BASE_UNDERCUT", "APP_PRICE", "WALL", "WALL_CAPPED_P75", "FLOOR_WAIT", "RESERVE_WAIT",
          "CRAFT_FLOOR_WAIT", "CRAFT_FLOOR_RAISE", "GEAR_POST", "GEAR_VENDOR", "GEAR_DE",
          "GEAR_WAIT", "NO_DATA", "STALE_DATA", "SEARCH_INCOMPLETE", "USER_PRICE", "USER_MODE",
          "FLOOR_RAISE", "FLIP_RESALE", "APP_QUEUE_PRICE", "NEVER_BELOW",
          "USER_DURATION", "USER_QUANTITY", "SETTINGS_CHANGED")
-OVERFLOW_CAUSES = ("full", "serialize", "capture", "folded")
+OVERFLOW_CAUSES = ("full", "serialize", "capture", "folded")   # [":" + action] since PR 8
 ID_RE = re.compile(r"^([^:|]+):([^:|]+):(\d+)$")
 OPP_RE = re.compile(r"^([^:|]+):([^:|]+):o(\d+)$")
 ESCAPE_RE = re.compile(r"%([0-9A-Fa-f]{2})")
@@ -100,6 +123,7 @@ class Report:
     explicit_links: int = 0
     recovered_links: int = 0
     ambiguous_links: int = 0
+    open_opportunities: int = 0
     warnings: list = field(default_factory=list)
 
     def as_dict(self) -> dict:
@@ -163,19 +187,31 @@ def parse(record) -> dict:
     if not parts[0].isdigit():
         raise Malformed("no journal version")
     version = int(parts[0])
-    if version < 1 or (version == VERSION and len(parts) != len(FIELDS)) or \
+    names = FIELDS_OF.get(version, FIELDS)
+    if version < 1 or (version <= VERSION and len(parts) != len(names)) or \
             (version > VERSION and len(parts) < len(FIELDS)):
         raise Malformed(f"version {version} with {len(parts)} fields")
-    out = _fields(FIELDS, parts)
+    out = _fields(names, parts)
     out["v"] = version
+    if version == 1:            # PR 6 recorded posts only: explicit by construction
+        out["ev"], out["em"] = "explicit", "post"
     for name in REQUIRED:
         if out.get(name) is None:
             raise Malformed(f"field {name} is empty")
     out["install"], out["session"], out["seq"] = _id(out["d"], "decision")
     if out.get("o") is not None and not OPP_RE.match(out["o"]):
         raise Malformed(f"opportunity id {out['o'][:60]!r}")
-    if out["a"] not in ACTIONS:
+    if out["a"] not in ACTIONS or (version == 1 and out["a"] not in POST_ACTIONS):
         raise Malformed(f"action {out['a'][:20]!r}")
+    if version >= 2 and out.get("ev") != EVIDENCE[out["a"]]:
+        raise Malformed(f"evidence {str(out.get('ev'))[:20]!r} for action {out['a']}")
+    if version >= 2 and out.get("em") is not None and out["em"] not in METHODS:
+        raise Malformed(f"method {out['em'][:20]!r}")
+    if out.get("ob") is not None and not OPP_RE.match(out["ob"]):
+        raise Malformed(f"previous opportunity id {out['ob'][:60]!r}")
+    for name in ("oq0", "oq", "qa", "bl", "aq"):
+        if out.get(name) is not None and out[name] < 0:
+            raise Malformed(f"field {name} is negative")
     if out.get("rk") is not None and out["rk"] not in REC_KINDS:
         raise Malformed(f"recommendation kind {out['rk'][:20]!r}")
     if out.get("p") is not None and not 0.0 <= out["p"] <= 1.0:
@@ -197,7 +233,7 @@ def parse_exec(record) -> dict:
     if not parts[0][1:].isdigit():
         raise Malformed("no execution record version")
     version = int(parts[0][1:])
-    if version < 1 or (version == VERSION and len(parts) != len(EXEC_FIELDS)) or \
+    if version < 1 or (version <= VERSION and len(parts) != len(EXEC_FIELDS)) or \
             (version > VERSION and len(parts) < len(EXEC_FIELDS)):
         raise Malformed(f"execution version {version} with {len(parts)} fields")
     out = _fields(EXEC_FIELDS, parts)
@@ -207,9 +243,10 @@ def parse_exec(record) -> dict:
             raise Malformed(f"field {name} is empty")
     out["install"], out["session"], out["seq"] = _id(out["e"], "execution")
     _id(out["d"], "decision")
-    if out["r"] not in RESULTS:
+    if out["r"] not in RESULTS or (version == 1 and out["r"] == "reversed"):
         raise Malformed(f"result {out['r'][:20]!r}")
-    if out["r"] == "confirmed" and out.get("id") is None:
+    if out["r"] == "confirmed" and out.get("id") is None and \
+            out.get("mt") not in CONFIRMED_WITHOUT_AUCTION:
         raise Malformed("confirmed without an auction id")
     return out
 
@@ -222,9 +259,15 @@ def parse_overflow(line) -> tuple | None:
     if len(parts) != 5 or not all(p.isdigit() for p in parts[1:4]):
         return None
     session, a, b, n, cause = parts[0], int(parts[1]), int(parts[2]), int(parts[3]), parts[4]
-    if cause not in OVERFLOW_CAUSES or b < a or not session:
+    base, _, action = cause.partition(":")
+    if base not in OVERFLOW_CAUSES or (action and action not in ACTIONS) or b < a or not session:
         return None
     return session, a, b, n, cause
+
+
+def overflow_action(cause: str) -> str | None:
+    """The action an overflow line names ('full:WAIT' -> 'WAIT'), None when none."""
+    return cause.partition(":")[2] or None
 
 
 def _list(v) -> list:
@@ -253,7 +296,9 @@ DECISION_COLUMNS = (
     "post_seq", "shown_chance", "shown_chance_h", "units_below", "units_same",
     "units_own_same", "daily_demand", "data_age_s", "search_age_s", "data_generated_at",
     "data_snapshot_at", "data_computed_at", "data_published_at", "data_loaded_at",
-    "addon_version", "model_versions", "arms", "link_method", "raw")
+    "addon_version", "model_versions", "arms", "link_method", "raw",
+    "evidence", "method", "opp_units_open", "opp_units", "opp_units_added", "opp_units_gone",
+    "prev_opportunity_id", "opp_last_seen")
 
 
 def _dispatch_status(ex: str | None) -> str:
@@ -266,7 +311,11 @@ def _dispatch_status(ex: str | None) -> str:
 
 def _decision_row(region: str, r: dict, raw: str, now: int) -> tuple:
     status = _dispatch_status(r.get("ex"))
+    if r["a"] not in ("VENDOR", "DISENCHANT") and r.get("ex") is None:
+        status = "not_applicable"          # WAIT / NONE / UNRESOLVED: nothing was dispatched
     link = None if status == "awaiting" else "not_sent"
+    if r["a"] not in POST_ACTIONS:
+        link = "not_a_post"
     return (region, r["d"], r["install"], r["session"], r["seq"], r.get("o"), r["v"], r["c"],
             r["t"], now, r.get("m"), r["i"], r.get("s") or "", r.get("b"),
             r.get("rt"), r.get("rk"), r.get("rp"), r.get("rd"), r.get("rq"), r.get("rm"),
@@ -274,7 +323,9 @@ def _decision_row(region: str, r: dict, raw: str, now: int) -> tuple:
             r.get("am"), r.get("ah"), r.get("ex"), status, r.get("ps"), r.get("p"),
             r.get("ph"), r.get("ub"), r.get("ue"), r.get("uo"), r.get("dd"), r.get("ag"),
             r.get("sa"), r.get("ta"), r.get("ts"), r.get("tc"), r.get("tp"), r.get("tl"),
-            r.get("av"), r.get("mv"), r.get("x"), link, raw)
+            r.get("av"), r.get("mv"), r.get("x"), link, raw,
+            r.get("ev"), r.get("em"), r.get("oq0"), r.get("oq"), r.get("qa"), r.get("bl"),
+            r.get("ob"), r.get("ols"))
 
 
 def _gap(conn, region, install, session, seq_from, seq_to, cause, n, character, detail, now):
@@ -375,15 +426,20 @@ def exec_status(conn, region: str, decision_id: str) -> tuple[str, int | None]:
     status = _dispatch_status(row[0])
     if status != "awaiting":
         return status, None
-    seen = conn.execute("SELECT result, auction_id FROM dj_execution WHERE region=? AND"
+    seen = conn.execute("SELECT result, auction_id, method FROM dj_execution WHERE region=? AND"
                         " decision_id=?", (region, decision_id)).fetchall()
-    results = {r for r, _ in seen}
+    results = {r for r, _, _ in seen}
     if not results:
         return "awaiting", None
+    if results == {"confirmed", "reversed"}:
+        return "reversed", None    # PR 8: a vendor sale confirmed, then bought back
     if len(results) > 1:
         return "unknown", None
     result = results.pop()
-    ids = {a for _, a in seen if a is not None}
+    ids = {a for _, a, _ in seen if a is not None}
+    if result == "confirmed" and not ids and all(m in CONFIRMED_WITHOUT_AUCTION
+                                                 for _, _, m in seen):
+        return "confirmed", None   # PR 8: a vendor sale (exact gold) or a disenchant (the cast)
     if result == "confirmed" and len(ids) != 1:
         return "unknown", None     # review P0-17b: two auction ids are no reference
     return result, (ids.pop() if result == "confirmed" else None)
@@ -402,7 +458,8 @@ def link_posts(conn, region: str) -> dict:
     counts = {"explicit": 0, "recovered": 0, "ambiguous": 0, "none": 0}
     rows = conn.execute(
         "SELECT decision_id, character, at, item_id, suffix, action_qty, action_price, post_seq"
-        " FROM dj_decision WHERE region=? AND dispatch = 'sent'", (region,)).fetchall()
+        " FROM dj_decision WHERE region=? AND dispatch = 'sent' AND action IN ('POST', 'OVERRIDE')",
+        (region,)).fetchall()
     named: dict = {}
     for decision, char, at, item, suffix, qty, price, post_seq in conn.execute(
             "SELECT decision_id, character, posted_at, item_id, suffix, quantity, unit_price, seq"
@@ -504,6 +561,10 @@ def import_journal(conn: sqlite3.Connection, db: dict, region: str,
                     rep.newer_version += 1 if r["newer"] else 0
                 if r.get("o"):
                     _opportunity(conn, region, r)
+            opened = dj.get("open")
+            if isinstance(opened, dict):
+                rep.open_opportunities = _open_opportunities(conn, region, install, opened,
+                                                             now, rep)
             for e, raw in executions:
                 touched.add((e["install"], e["session"]))
                 row = (region, e["e"], e["install"], e["session"], e["seq"], e["d"], e["t"],
@@ -557,7 +618,7 @@ def import_journal(conn: sqlite3.Connection, db: dict, region: str,
                             " the same id (all kept; those ids stay in game until resolved)")
     if rep.malformed:
         rep.warnings.append(f"{rep.malformed} decision journal line(s) could not be read")
-    full = [p for p in (parse_overflow(x) for x in lines) if p and p[4] == "full"]
+    full = [p for p in (parse_overflow(x) for x in lines) if p and p[4].partition(":")[0] == "full"]
     if full:
         rep.warnings.append(f"the decision journal was full in game: {sum(p[3] for p in full)}"
                             " record(s) not written (import more often)")
@@ -567,19 +628,96 @@ def import_journal(conn: sqlite3.Connection, db: dict, region: str,
     return rep
 
 
+CLOSE_KINDS = {"POST": "sent", "OVERRIDE": "sent", "VENDOR": "vendor", "DISENCHANT": "de",
+               "WAIT": "wait", "NONE": "none", "UNRESOLVED": "unresolved"}
+
+
 def _opportunity(conn, region: str, r: dict) -> None:
     m = OPP_RE.match(r["o"])
     conn.execute(
         "INSERT OR IGNORE INTO dj_opportunity (region, opportunity_id, parent_id, install,"
-        " character, market, item_id, suffix, opened_at, revisions) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        " character, market, item_id, suffix, opened_at, revisions, prev_id, state)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,'open')",
         (region, r["o"], r.get("op"), m.group(1) if m else r["install"], r["c"], r.get("m"),
-         r["i"], r.get("s") or "", r.get("oat") or r["t"], r.get("orv") or 0))
-    conn.execute("UPDATE dj_opportunity SET revisions = MAX(revisions, ?) WHERE region=? AND"
-                 " opportunity_id=?", (r.get("orv") or 0, region, r["o"]))
-    if r.get("ex") == "sent":
-        conn.execute("UPDATE dj_opportunity SET closed_at = ?, close_kind = 'sent' WHERE"
-                     " region=? AND opportunity_id=? AND (closed_at IS NULL OR closed_at > ?)",
-                     (r["t"], region, r["o"], r["t"]))
+         r["i"], r.get("s") or "", r.get("oat") or r["t"], r.get("orv") or 0, r.get("ob")))
+    conn.execute("UPDATE dj_opportunity SET revisions = MAX(revisions, ?), prev_id ="
+                 " COALESCE(prev_id, ?) WHERE region=? AND opportunity_id=?",
+                 (r.get("orv") or 0, r.get("ob"), region, r["o"]))
+    # what ends it: a post, vendor sale or disenchant sent, or an inferred /
+    # unresolved end (a post not sent leaves it open, PR 6)
+    ends = r.get("ex") == "sent" or r["a"] in ("WAIT", "NONE", "UNRESOLVED")
+    if ends:
+        conn.execute(
+            "UPDATE dj_opportunity SET closed_at = ?, close_kind = ?, state = 'closed',"
+            " close_decision_id = ?, close_evidence = ?, units_open = COALESCE(?, units_open),"
+            " units = COALESCE(?, units), units_added = COALESCE(?, units_added),"
+            " units_gone = COALESCE(?, units_gone), last_seen = MAX(COALESCE(last_seen, 0),"
+            " COALESCE(?, 0)) WHERE region=? AND opportunity_id=? AND (closed_at IS NULL OR"
+            " closed_at > ?)",
+            (r["t"], CLOSE_KINDS[r["a"]], r["d"], r.get("ev"), r.get("oq0"), r.get("oq"),
+             r.get("qa"), r.get("bl"), r.get("ols"), region, r["o"], r["t"]))
+
+
+def parse_open(key, text) -> dict:
+    """One open opportunity of the saved file (dj.open[key]): its key
+    (character|market|item|suffix) and fields (Journal.OPEN_FIELDS); PR 6
+    entries have the first five. Malformed when it does not read."""
+    if not isinstance(key, str) or not isinstance(text, str):
+        raise Malformed("open opportunity not a string")
+    kparts = key.split("|")
+    if len(kparts) != 4 or not kparts[2].isdigit() or "-" not in kparts[0]:
+        raise Malformed(f"open opportunity key {key[:60]!r}")
+    parts = text.split("|")
+    if len(parts) < 5 or len(parts) > len(OPEN_FIELDS):
+        raise Malformed(f"open opportunity with {len(parts)} fields")
+    out: dict = {}
+    for name, value in zip(OPEN_FIELDS, parts):
+        value = unescape(value)
+        if name in ("id", "parent", "rk", "ob"):
+            out[name] = value or None
+        else:
+            out[name] = _int(name, value)
+    if not out["id"] or not OPP_RE.match(out["id"]) or out.get("at") is None:
+        raise Malformed(f"open opportunity id {str(out.get('id'))[:60]!r}")
+    if out.get("rk") is not None and out["rk"] not in REC_KINDS:
+        raise Malformed(f"recommendation kind {out['rk'][:20]!r}")
+    out["character"], out["market"] = kparts[0], kparts[1]
+    out["item_id"], out["suffix"] = int(kparts[2]), kparts[3]
+    return out
+
+
+def _open_opportunities(conn, region: str, install: str, entries: dict, now: int,
+                        rep: Report) -> int:
+    """The opportunities still open in game (a snapshot of this file): stored
+    as 'open' with their last look and units. A newer file's figures win
+    (last_seen only grows); an opportunity already closed by its record is
+    never reopened."""
+    n = 0
+    for key, text in sorted(entries.items(), key=lambda kv: str(kv[0])):
+        try:
+            o = parse_open(key, text)
+        except Malformed as exc:
+            rep.malformed += 1
+            raw = f"{key}={text}"
+            _gap(conn, region, install or "?", "?" + _hash(raw)[:12], 0, 0, "malformed", 1, None,
+                 json.dumps({"why": "open opportunity: " + str(exc), "raw": raw[:2000]}), now)
+            continue
+        m = OPP_RE.match(o["id"])
+        conn.execute(
+            "INSERT OR IGNORE INTO dj_opportunity (region, opportunity_id, parent_id, install,"
+            " character, market, item_id, suffix, opened_at, revisions, prev_id, state)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,'open')",
+            (region, o["id"], o.get("parent"), m.group(1) if m else install, o["character"],
+             o["market"], o["item_id"], o["suffix"], o["at"], o.get("rev") or 0, o.get("ob")))
+        conn.execute(
+            "UPDATE dj_opportunity SET revisions = MAX(revisions, ?), last_seen = ?,"
+            " rec_kind = ?, units_open = ?, units = ?, units_added = ?, units_gone = ?,"
+            " snapshot_at = ? WHERE region=? AND opportunity_id=? AND state = 'open' AND"
+            " COALESCE(last_seen, 0) <= ?",
+            (o.get("rev") or 0, o.get("seen") or o["at"], o.get("rk"), o.get("q0"), o.get("q"),
+             o.get("qa"), o.get("bl"), now, region, o["id"], o.get("seen") or o["at"]))
+        n += 1
+    return n
 
 
 # -- acknowledgement -------------------------------------------------------------------
@@ -691,6 +829,14 @@ def coverage(conn: sqlite3.Connection, region: str, since: int, until: int) -> d
              " found_at >= ? AND found_at < ? AND resolved_at IS NULL GROUP BY cause",
              (region, since, until)).fetchall()
     by = {c: {"ranges": k, "records": n} for c, k, n in gaps}
+    overflow_by_action: dict[str, int] = {}
+    overflow_records = 0
+    for c, _k, n in gaps:
+        base, _, action = c.partition(":")
+        if base in OVERFLOW_CAUSES:
+            overflow_records += n
+            overflow_by_action[action or "unnamed"] = overflow_by_action.get(action or "unnamed",
+                                                                             0) + n
     conflicts = q("SELECT COUNT(*) FROM dj_conflict WHERE region=? AND resolved_at IS NULL",
                   (region,)).fetchone()[0]
     eligible = len(posts)
@@ -704,10 +850,59 @@ def coverage(conn: sqlite3.Connection, region: str, since: int, until: int) -> d
         "decisions_by_link": links, "ambiguous_links": links.get("ambiguous", 0),
         "decisions_by_execution": status,
         "unknown_execution": status.get("unknown", 0) + status.get("awaiting", 0),
-        "overflow_records": sum(by.get(c, {}).get("records", 0) for c in OVERFLOW_CAUSES),
+        "overflow_records": overflow_records,
+        "overflow_by_action": overflow_by_action,
         "malformed": by.get("malformed", {}).get("records", 0),
         "conflicts_unresolved": conflicts,
         "unexplained_gaps": by.get("unknown", {}).get("ranges", 0),
         "note": "zero unexplained gaps does not prove that no decision was lost: a session lost"
                 " whole before the game saved it leaves no gap (docs/audit/06 6.1)",
+        **opportunity_coverage(conn, region, since, until),
+    }
+
+
+def opportunity_coverage(conn: sqlite3.Connection, region: str, since: int, until: int) -> dict:
+    """PR 8 (docs/audit/18): the opportunities opened in [since, until), how
+    they ended, the records per action and evidence class, the units that do
+    not add up, and opportunity numbers never seen (neither a record nor an
+    open entry: lost with an overflow, or a file not imported yet)."""
+    q = conn.execute
+    try:
+        states = dict(q("SELECT COALESCE(close_kind, state), COUNT(*) FROM dj_opportunity WHERE"
+                        " region=? AND opened_at >= ? AND opened_at < ? GROUP BY 1",
+                        (region, since, until)).fetchall())
+        actions: dict = {}
+        for action, evidence, n in q(
+                "SELECT action, COALESCE(evidence, 'explicit'), COUNT(*) FROM dj_decision WHERE"
+                " region=? AND at >= ? AND at < ? GROUP BY 1, 2", (region, since, until)):
+            actions.setdefault(action, {})[evidence] = n
+        unbalanced = q(
+            "SELECT COUNT(*) FROM dj_decision WHERE region=? AND at >= ? AND at < ? AND"
+            " opp_units IS NOT NULL AND opp_units_open IS NOT NULL AND opp_units_open +"
+            " COALESCE(opp_units_added, 0) - COALESCE(opp_units_gone, 0) <> opp_units",
+            (region, since, until)).fetchone()[0]
+        over_held = q(
+            "SELECT COUNT(*) FROM dj_decision WHERE region=? AND at >= ? AND at < ? AND"
+            " opp_units IS NOT NULL AND action_qty IS NOT NULL AND action_qty > opp_units",
+            (region, since, until)).fetchone()[0]
+        ids = [i for (i,) in q("SELECT opportunity_id FROM dj_opportunity WHERE region=?",
+                               (region,))]
+    except sqlite3.OperationalError:     # a database before version 24
+        return {}
+    seen: dict = {}
+    for i in ids:
+        m = OPP_RE.match(i)
+        if m:
+            seen.setdefault((m.group(1), m.group(2)), set()).add(int(m.group(3)))
+    not_seen = sum(max(nums) - len(nums) for nums in seen.values())
+    return {
+        "opportunities": states,
+        "opportunities_open": states.get("open", 0),
+        "decisions_by_action": actions,
+        "units_not_adding_up": unbalanced,
+        "action_units_above_held": over_held,
+        "opportunity_numbers_not_seen": not_seen,
+        "opportunity_note": "an opportunity number never seen was opened in game but neither its"
+                            " record nor its open entry reached the app (overflow, a file not"
+                            " imported yet, or lost before the game saved it)",
     }
