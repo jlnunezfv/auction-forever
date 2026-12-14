@@ -214,7 +214,7 @@ The rerun used:
 - the extract built by the tool itself (`--extract-to`): 165 items, 2,223,431 auctions, 54,735 per-item picture rows, 193,652 per-suffix rows, 205 sellers;
 - report `/mnt/project-files/phase0/pr7/pit-report-real-20261213-v2.json`.
 
-The report took 51 s. The same results hash came out on two runs.
+The report took 51 s, on code commit `98a1e5a`. Two runs gave byte-identical files, with results hash `cdc30929…` and inputs hash in the header.
 
 | | Before (d82aac0) | Now: strict | Now: approx 0 / 5 / 15 / 60 min |
 |---|---|---|---|
