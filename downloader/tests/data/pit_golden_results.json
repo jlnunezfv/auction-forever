@@ -4,6 +4,19 @@
   "reappeared": 1,
   "sold_over_listed": 0
  },
+ "evidence_vintage": {
+  "labels": "outcome, sold units, last seen and cancel signal as the backup holds them; no historical label versions exist",
+  "last_seen_after_now": 0,
+  "units_last_seen_after_now": 0,
+  "window_sales": 6,
+  "window_units": 73
+ },
+ "home_houses": {
+  "basis": "in-game scans and Settings as stored in the source (all scans, also those after the decisions): retrospective, not necessarily what was known at decision time",
+  "mapping": {
+   "horde": 114
+  }
+ },
  "houses": {
   "home_house": 6
  },

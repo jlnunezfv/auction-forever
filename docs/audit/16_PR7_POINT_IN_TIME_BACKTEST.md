@@ -35,6 +35,7 @@ python -m auction_forever.pitbacktest "<data>/work/p7b" pit --now 1797161449 --d
 
 - The tool opens the three files of the backup immutable and read-only (`dataquality.open_backup`). It refuses a backup that still has a `-wal` file.
 - `--out` is refused in the source folder and over any database file. `--extract-to` is refused in the source folder.
+- **Extract integrity (P0-29).** An extract is resumed only from the same backup and window: its manifest holds the source, region, `now`, `days` and a `source_identity` hash (schema version, API pictures, your posts and mails, in-game scans, stored home house). A different value is refused (`refused: …`, exit code 2), and a folder that holds another database is never turned into an extract. A report on an extract is refused while items are still to copy, when its manifest is incomplete, when it was made for another region, `now` or `days`, or when its content no longer has its source's identity. Exit code 3 means "extract not finished yet: run again".
 - The same inputs always give the same results and the same SHA-256 (§7).
 
 ## 2. Opportunities
@@ -121,6 +122,18 @@ Own sales never count for the simulator. Units by attribution are reported (`sal
 
 **Inferred.** The same rule applied to the posted price, validated against what was observed (§6).
 
+**Three different times (P0-24b).**
+
+| Concept | What it guarantees | Where |
+|---|---|---|
+| Decision-time integrity | a decision reads only what was available at the post (§4); no field learnt later (end, outcome, sold units, last seen, cancel signal, `p_sold`) is ever read by a decision | `header.integrity.decision_time`; tests §8 |
+| Evaluation horizon | an outcome is scored only when its listing window ended at or before `now`; later windows are censored | `header.integrity.evaluation_horizon` |
+| Evidence vintage | the labels used to **score** windows (`outcome`, `sold_quantity`, `last_seen`, `cancel_signal`) are the source's **final state**, not the values known at `now`. The database keeps no historical version of a label, so the replay does **not** claim an exact as-of-now reconstruction of outcomes | `header.integrity.evidence_vintage` (source and its newest picture); `results.evidence_vintage` |
+
+- `results.evidence_vintage` counts the window sales whose `last_seen` is after `now` (an auction seen again or updated after `now`) and their units. These are **valid retrospective revisions** of the evaluation evidence: they may move a scored outcome. They are never **forbidden future information** for a decision: no decision reads them, and a test that revises an existing auction after `now` (seen again, fewer units sold) shows every decision unchanged in every mode.
+- **Attribution is cut at `now` where a time exists**: your posts count from `posted_at < now`, your mails from `received_at <= now`, sellers seen in game from `seen_at <= now`. Two parts remain retrospective and are stated as such: how sure a post's auction id is (`id_match`), and which API auction a mail was matched to (both as the source holds them).
+- No historical auction-versioning system is built here (out of scope).
+
 ## 6. Comparisons and simulator validation (P1-27)
 
 - **Per policy and evidence level:** counts, net, units (observed split by tie method).
@@ -145,11 +158,14 @@ The report header holds:
 | Field | Content |
 |---|---|
 | `report_version`, `region`, `now`, `days`, `since`, `modes`, `policies`, `corrections` | the inputs |
-| `source`, `source_kind` | `full_backup`, or `extract` with its manifest: source backup, now, days, houses, item count and scope |
+| `source`, `source_kind` | `full_backup`, or `extract` with its manifest: source backup, `source_identity`, region, now, days, houses, item count and scope (validated before any result, P0-29) |
+| `integrity` | decision time, evaluation horizon and evidence vintage (§5) |
 | `code` | commit; whether the working copy differs from it; SHA-256 of every module the replay runs (`pitbacktest`, `sellresults`, `ownresults`, `markets`, `sellmodel`, `kpisnapshot`, `homehouse`) |
 | `settings` | every value the replay computes with: decrement, seed, bootstrap draws, delays, scenarios, cut rates, exact match, mail-pairing slack and tolerance, hash of the process settings |
 | `backup_settings_sha256` | the `settings-<stamp>.json` saved with the backup |
-| `database` | row count and SHA-256, table by table, of every row the replay can read (houses, snapshots, `item_snapshots` and `variant_snapshots` of the items, their auctions and sellers, `kpi_snapshots` and runs, posts, mails, home house); one `inputs_sha256` over all of them; pictures after `now` |
+| `database` | row count and SHA-256, table by table, of every row the replay can read (houses, snapshots, `item_snapshots` and `variant_snapshots` of the items, their auctions and sellers, `kpi_snapshots` and runs, posts, mails, stored home house, `addon_scans`); one `inputs_sha256` over all of them; pictures after `now` |
+
+**Home house (P0-29).** The house a post is replayed in comes from `homehouse.detect` (the in-game scans, `addon_scans`) and the stored mapping (`meta home_houses_<region>`). Both are copied whole into an extract and both are in the fingerprint, so an extract resolves the same mapping as its backup (tested with a mapping that comes only from the scans). The mapping is reported in `results.home_houses` with its basis: it uses **all** scans of the source, also those after the decisions, so it is **retrospective**, not necessarily the mapping known at decision time.
 | `production_unchanged: true` | the replay changed nothing in the app |
 
 - The results are hashed over canonical JSON. The bootstrap seed is fixed.
@@ -157,7 +173,8 @@ The report header holds:
   - the same report twice is byte-identical;
   - a copy gives the same hash;
   - one changed input row changes the fingerprint;
-  - an extract gives exactly the results and `inputs_sha256` of the whole backup;
+  - an extract gives exactly the results and `inputs_sha256` of the whole backup, also when the home house comes only from the in-game scans;
+  - an extract is not resumed with another backup, `now` or `days`; an unfinished, incomplete, changed or mismatched extract gives no report;
   - the golden file pins every number (`AF_UPDATE_GOLDEN=1` regenerates it, only on purpose).
 
 ## 8. Truncation invariance and leakage tests
@@ -204,6 +221,8 @@ With `delay`, it deletes the pictures taken less than `delay` before `T`. Availa
 - **Partial purchases.** A window counts an ended auction's sold units, including those bought before the post. It misses partial purchases in the window of auctions still listed at its end. This is not changed here (no simulator change in this PR).
 - **The pairing is the app's.** The S0 check against the Selling results is a regression test of the same algorithm, not an independent L1 validation. On this backup (schema 20) no post has a sure auction id, so no observed result is `confirmed`.
 - **Statistics pictures (`kpi_snapshots`) exist from 13-12-2026.** The 13-12 backup gives `app_rec` no decision.
+- **Labels are the source's final state.** Outcomes are scored on the backup's last values (§5, evidence vintage); no historical label versions exist, so an exact as-of-now outcome reconstruction is not claimed.
+- **The home-house mapping is retrospective** (§7).
 - **Gear is not simulated.** Unsold stock is valued at 0.
 - **The truncation test on real data uses a subset.** It ran on 32 items and 104 posts of the extract: a truncated copy of the whole extract (2.2 million auctions) does not fit the device's 180 s per call.
 
@@ -257,6 +276,8 @@ The report took 51 s, on code commit `98a1e5a`. Two runs gave byte-identical fil
 | P1-26 exact evidence | **Confirmed** | `outcome` reused the observed result within 0.2 % | exact price; tie method confirmed / unique / heuristic; the S0 check renamed a regression | one copper; tie methods | no sure ids before schema 21 |
 | P1-27 validation | **Partially confirmed**: the key was already `observed_minus_champion`, but the text and the message wrote "champion vs your price" | | `definition` on every difference; confusion matrix and metrics; sampling and simulator uncertainty kept apart | validation and labels | the simulator is unchanged on purpose |
 | P1-28 scope | **Confirmed** | S1 changed only sale units and mixed two corrections | S1 reappear, S2 cap, S3 both; roadmap split into 7A / 7B; no claim on economic impact | each alone and both | PR 7B |
+| P0-24b label vintage (final review) | **Confirmed** | `raw_sales` scores windows on final-state fields (`outcome`, `sold_quantity`, `last_seen`, `cancel_signal`); `own_identity` read posts and mails with no time cut | decision time / horizon / evidence vintage stated in the header; `results.evidence_vintage` counts revisions after `now`; posts, mails and in-game sellers cut at `now`; id certainty and mail matching declared retrospective | auction updated and seen again after `now`: decisions unchanged in every mode, revision counted; later post, mail and seller make no sale yours | no historical label versions (not built) |
+| P0-29 extract integrity (final review) | **Confirmed** | a resume did not check its source or window; a report ran on an unfinished extract; `addon_scans` (home house) was not in the extract or the fingerprint | `source_identity` + region / now / days checked on resume and on report; unfinished, incomplete or changed extracts refused (exit 2); `addon_scans` copied whole and fingerprinted; mapping reported as retrospective | resume with another backup, `now` or `days`; unfinished extract; changed content; missing manifest key; backup vs extract with the home house from scans only | the source identity covers the tables copied whole; per-item rows are covered by the fingerprint |
 | Traceability | **Confirmed** | the fingerprint covered only posts and mails | hash per input table; code file hashes and dirty flag; effective settings; extract manifest; `--out` and `--extract-to` guards | fingerprint change; extract equals backup; CLI guards | |
 
 ## 13. Acceptance (roadmap 10 §PR 7A)

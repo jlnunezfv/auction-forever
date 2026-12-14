@@ -1986,4 +1986,14 @@ effect on demand, chances and prices is a separate step (PR 7B).
 
 **Reproducibility.** The report records the source (whole backup or extract), "now", the
 window, the code commit and a hash of each module, every value the replay uses, and a hash of
-every input table, with a SHA-256 of its results: the same inputs give the same bytes.
+every input table, with a SHA-256 of its results: the same inputs give the same bytes. An extract
+is resumed and replayed only when its manifest, its source's identity, the region, "now" and the
+window match, and only once it is complete.
+
+**Three different times.** Decisions read only what was available at the post. Outcomes
+are scored only for listing windows that ended by "now". The labels used to score them (ended,
+sold units, last seen, cancellation signals) are the backup's final state: no older version of
+a label is kept, so a result is not an exact reconstruction of what was known at "now". Sales
+revised after "now" (an auction seen again or updated) are counted in the report; they may move
+a score, never a decision. Your posts, mails and sellers seen in game count as yours only from
+their time; your home house is taken from all in-game scans of the backup (retrospective).

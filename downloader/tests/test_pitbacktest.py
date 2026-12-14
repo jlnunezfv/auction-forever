@@ -8,11 +8,14 @@ changes no decision (truncation invariance, with availability applied
 independently), that counterfactual windows ending after now are censored,
 that your own sales and other houses never drive a simulated sale, that only
 an exact price reuses the observed result, the simulator validation, each
-correction alone and together, determinism, the extract, and a golden file."""
+correction alone and together, determinism, evidence revised after now,
+attribution cut at now, the extract and its integrity checks, and a golden
+file."""
 
 import json
 import os
 import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -554,3 +557,168 @@ def test_an_extract_gives_the_same_results_as_the_backup(tmp_path, db, monkeypat
     assert a["header"]["database"]["inputs_sha256"] == b["header"]["database"]["inputs_sha256"]
     assert b["header"]["source_kind"]["kind"] == "extract"
     assert b["header"]["source_kind"]["source"] == "backup x"
+
+
+# -- P0-24b: evidence vintage and attribution cut at now --------------------------------------
+def test_an_auction_updated_or_reappearing_after_now_moves_no_decision(tmp_path, db):
+    """Auction 2 (in P1's window) is seen again after now with fewer units
+    sold: a revision of the label the backup holds. Decisions are identical
+    in every mode; the revision is counted as evidence vintage and may move
+    only retrospective outcome evidence."""
+    before = report(db.conn)
+    copy = copy_of(tmp_path, db, "revised")
+    try:
+        c = copy.conn
+        c.execute("UPDATE auctions SET last_seen = ?, sold_quantity = 7 WHERE auction_id = 2",
+                  (NOW + 2 * H,))
+        later = {2: (HOME, 2589, 1200, 10, NOW + H, NOW + 2 * H, None, None, 0, None, ())}
+        _snapshots(c, later, [NOW + H, NOW + 2 * H])
+        c.commit()
+        after = report(c)
+        for mode in pitbacktest.modes():
+            assert pitbacktest.decisions_at(db.conn, "eu", T0 - DAY, NOW, mode) == \
+                pitbacktest.decisions_at(c, "eu", T0 - DAY, NOW, mode)
+            for a, b in zip(before["results"]["modes"][mode]["rows"],
+                            after["results"]["modes"][mode]["rows"]):
+                assert a["decisions"] == b["decisions"]
+        assert before["results"]["evidence_vintage"]["last_seen_after_now"] == 0
+        vintage = after["results"]["evidence_vintage"]
+        assert vintage["last_seen_after_now"] == 1
+        assert vintage["units_last_seen_after_now"] == 7
+        assert vintage["window_units"] == before["results"]["evidence_vintage"]["window_units"] - 3
+        assert "not an exact as-of-now" in after["header"]["integrity"]["evidence_vintage"]
+    finally:
+        copy.close()
+
+
+def test_your_posts_mails_and_sellers_after_now_never_make_a_sale_own(tmp_path, db):
+    copy = copy_of(tmp_path, db, "later-identity")
+    try:
+        c = copy.conn
+        ctx, o = the_opp(c, 2589)
+        assert [r[0] for r in pitbacktest.raw_sales(ctx, o)
+                if r[-1] == "own"] == [9001]
+        # learnt only after now: a mail matched to auction 3, a sure post id on
+        # auction 4, your character seen selling auction 2
+        _mail(c, "late", NOW + H, "sold", 2589, 30, 1300, 1950, aid=3)
+        _post(c, NOW + H, 2589, 5, 1250, 8, 100, True, aid=4)
+        c.execute("UPDATE addon_sellers SET seller = 'Tester', seen_at = ? WHERE auction_id = 2",
+                  (NOW + H,))
+        c.commit()
+        ctx, o = the_opp(c, 2589)
+        assert [r[0] for r in pitbacktest.raw_sales(ctx, o) if r[-1] == "own"] == [9001]
+        assert {r[0]: r[-1] for r in pitbacktest.raw_sales(ctx, o)}[2] == "unknown"
+        # the same facts known by now do count
+        c.execute("UPDATE addon_sellers SET seen_at = ? WHERE auction_id = 2", (T0,))
+        c.commit()
+        ctx, o = the_opp(c, 2589)
+        assert {r[0]: r[-1] for r in pitbacktest.raw_sales(ctx, o)}[2] == "own"
+    finally:
+        copy.close()
+
+
+def test_the_report_states_its_integrity_and_home_house_basis(db):
+    rep = report(db.conn)
+    integrity = rep["header"]["integrity"]
+    assert set(integrity) == {"decision_time", "evaluation_horizon", "evidence_vintage"}
+    assert str(T0 + 30 * H) in integrity["evidence_vintage"]   # newest picture
+    assert rep["header"]["source_kind"] == {"kind": "full_backup"}
+    home = rep["results"]["home_houses"]
+    assert home["mapping"] == {"horde": HOME}
+    assert "retrospective" in home["basis"]
+
+
+# -- P0-29: extract integrity ----------------------------------------------------------------
+def _args(folder, now=NOW, days=3):
+    return [str(folder), "x", "--now", str(now), "--days", str(days)]
+
+
+def test_an_extract_resumes_only_from_the_same_backup_and_window(tmp_path, db, capsys):
+    folder = _backup(tmp_path, db)
+    ext = tmp_path / "extract"
+    assert pitbacktest.main(_args(folder) + ["--extract-to", str(ext), "--budget", "0"]) == 3
+    before = (ext / "history-pit.db").read_bytes()
+    capsys.readouterr()
+    assert pitbacktest.main(_args(folder, now=NOW - H) + ["--extract-to", str(ext)]) == 2
+    assert "now" in capsys.readouterr().err
+    assert pitbacktest.main(_args(folder, days=2) + ["--extract-to", str(ext)]) == 2
+    assert "days" in capsys.readouterr().err
+    # another backup (one more API picture) with the same stamp and window
+    con = sqlite3.connect(folder / "history-x.db")
+    con.execute("INSERT INTO snapshots (region, house_id, taken_at, auctions)"
+                " VALUES ('eu', 114, ?, 0)", (T0 - 10 * H,))
+    con.commit()
+    con.close()
+    assert pitbacktest.main(_args(folder) + ["--extract-to", str(ext)]) == 2
+    assert "source_identity" in capsys.readouterr().err
+    assert (ext / "history-pit.db").read_bytes() == before
+    # a folder holding another database is never turned into an extract
+    alien = tmp_path / "alien"
+    alien.mkdir()
+    con = sqlite3.connect(alien / "history-pit.db")
+    con.execute("CREATE TABLE t (x)")
+    con.commit()
+    con.close()
+    assert pitbacktest.main(_args(folder) + ["--extract-to", str(alien)]) == 2
+
+
+def test_an_unfinished_or_mismatched_extract_gives_no_report(tmp_path, db, capsys, monkeypatch):
+    folder = _backup(tmp_path, db)
+    monkeypatch.setenv("AF_CODE_COMMIT", COMMIT)
+    ext = tmp_path / "extract"
+    assert pitbacktest.main(_args(folder) + ["--extract-to", str(ext), "--budget", "0"]) == 3
+    on_extract = [str(ext), pitbacktest.EXTRACT_STAMP, "--now", str(NOW), "--days", "3",
+                  "--out", str(tmp_path / "r.json")]
+    capsys.readouterr()
+    assert pitbacktest.main(on_extract) == 2
+    assert "unfinished" in capsys.readouterr().err
+    assert not (tmp_path / "r.json").exists()
+    assert pitbacktest.main(_args(folder) + ["--extract-to", str(ext)]) == 0
+    # finished, but asked for another window
+    wrong = list(on_extract)
+    wrong[3] = str(NOW + H)
+    assert pitbacktest.main(wrong) == 2
+    assert pitbacktest.main(on_extract) == 0
+    # content changed since, or a manifest key missing: refused
+    con = sqlite3.connect(ext / "history-pit.db")
+    con.execute("DELETE FROM my_posts WHERE item_id = 6000")
+    con.commit()
+    con.close()
+    assert pitbacktest.main(on_extract) == 2
+    assert "source identity" in capsys.readouterr().err
+    con = sqlite3.connect(ext / "history-pit.db")
+    con.execute("DELETE FROM pit_extract WHERE key = 'days'")
+    con.commit()
+    con.close()
+    assert pitbacktest.main(on_extract) == 2
+    assert "manifest incomplete" in capsys.readouterr().err
+
+
+def test_an_extract_equals_the_backup_when_the_home_house_comes_from_scans(tmp_path, db,
+                                                                         monkeypatch):
+    """No stored home house: it is found from the in-game scans, which the
+    extract copies whole and the fingerprint covers."""
+    c = db.conn
+    c.execute("DELETE FROM meta WHERE key = 'home_houses_eu'")
+    for k in range(3):
+        c.execute("INSERT INTO addon_scans (scan_id, region, house_label, started_at, status,"
+                  " api_house_id, matched) VALUES (?, 'eu', 'Horde', ?, 'complete', 114, 50)",
+                  (f"s{k}", T0 + k * H))
+    c.commit()
+    assert report(c)["results"]["home_houses"]["mapping"] == {"horde": HOME}
+    folder = _backup(tmp_path, db)
+    monkeypatch.setenv("AF_CODE_COMMIT", COMMIT)
+    ext = tmp_path / "extract"
+    assert pitbacktest.main(_args(folder) + ["--extract-to", str(ext)]) == 0
+    full = pitbacktest.open_backup(folder, "x")
+    part = pitbacktest.open_backup(ext, pitbacktest.EXTRACT_STAMP)
+    try:
+        a, b = report(full), report(part)
+    finally:
+        full.close()
+        part.close()
+    assert b["results"]["home_houses"]["mapping"] == {"horde": HOME}
+    assert a["results_sha256"] == b["results_sha256"]
+    assert a["header"]["database"]["tables"]["addon_scans"] == \
+        b["header"]["database"]["tables"]["addon_scans"]
+    assert a["header"]["database"]["inputs_sha256"] == b["header"]["database"]["inputs_sha256"]

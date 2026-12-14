@@ -142,7 +142,7 @@ class Context:
         self.now = int(now)
         self.houses_of = market_houses(conn, region)
         self.home = home_houses(conn, region)
-        self.own_ids, self.own_chars = own_identity(conn, region)
+        self.own_ids, self.own_chars = own_identity(conn, region, self.now)
         self.raw_sales: dict = {}
         self.has_aggregate: dict = {}
 
@@ -197,15 +197,19 @@ def home_houses(conn, region: str) -> dict[str, int]:
         return {}
 
 
-def own_identity(conn, region: str) -> tuple[set, set]:
-    """Auction ids known to be yours (sure ids of your posts, auctions your
-    mails were matched to) and your characters' names (lower case)."""
+def own_identity(conn, region: str, now: int) -> tuple[set, set]:
+    """Auction ids known to be yours (sure ids of your posts made before now,
+    auctions your mails received by now were matched to) and your
+    characters' names (lower case). Cut at now by the time of the post or
+    mail; how sure an id is (id_match) and which API auction a mail was
+    matched to are the backup's final state: retrospective evidence."""
     from .ownresults import trusted_id
     ids: set = set()
     chars: set = set()
     cur = None
     try:
-        cur = conn.execute("SELECT * FROM my_posts WHERE region = ?", (region,))
+        cur = conn.execute("SELECT * FROM my_posts WHERE region = ? AND posted_at < ?",
+                           (region, now))
     except sqlite3.OperationalError:
         pass
     if cur is not None:
@@ -217,7 +221,7 @@ def own_identity(conn, region: str) -> tuple[set, set]:
             if a:
                 ids.add(int(a))
     for character, aid in _rows(conn, "SELECT character, auction_id FROM my_auction_results"
-                                " WHERE region = ?", (region,)):
+                                " WHERE region = ? AND received_at <= ?", (region, now)):
         chars.add(_name(character))
         if aid:
             ids.add(int(aid))
@@ -316,8 +320,13 @@ def decide(ctx: Context, opp: Opportunity, mode: str) -> dict:
 def raw_sales(ctx: Context, opp: Opportunity) -> list[tuple]:
     """Every API sale of the item in the post's house ended in its listing
     window: (auction id, unit price, sold units, listed units, last seen,
-    ended at, attribution). Ended means a picture taken at or before the
-    window end (and so before now) no longer had it."""
+    ended at, attribution). The window ends at or before now (evaluation
+    horizon), but outcome, sold units, last seen and cancel signal are read
+    as the backup holds them (evidence vintage): a later picture may have
+    revised them after now (review P0-24b). Those revisions are counted
+    (evidence_vintage); no historical version of a label is stored, so the
+    outcome is not an exact reconstruction of what was known at now. A
+    decision never reads these fields."""
     key = opp.key
     if key in ctx.raw_sales:
         return ctx.raw_sales[key]
@@ -344,7 +353,7 @@ def attribution(ctx: Context, house: int | None, aid: int) -> str:
     if aid in ctx.own_ids:
         return "own"
     row = _rows(ctx.conn, "SELECT seller FROM addon_sellers WHERE region=? AND house_id=?"
-                " AND auction_id=?", (ctx.region, house, aid))
+                " AND auction_id=? AND seen_at <= ?", (ctx.region, house, aid, ctx.now))
     if not row or not row[0][0]:
         return "unknown"
     return "own" if _name(row[0][0]) in ctx.own_chars else "external"
@@ -654,6 +663,27 @@ def sale_units(ctx: Context, opps: list[Opportunity]) -> dict:
     return out
 
 
+def evidence_vintage(ctx: Context, opps: list[Opportunity]) -> dict:
+    """How much of the evaluation evidence the backup holds in a state that
+    was revised after now: window sales last seen after now (reappeared or
+    still updated later). Valid retrospective evidence for scoring
+    outcomes; never used by a decision."""
+    rows = units = revised = revised_units = 0
+    for o in opps:
+        if gate(ctx, o):
+            continue
+        for _aid, _p, sold, _start, last_seen, _ended, _who in raw_sales(ctx, o):
+            rows += 1
+            units += sold
+            if last_seen is not None and last_seen > ctx.now:
+                revised += 1
+                revised_units += sold
+    return {"window_sales": rows, "window_units": units,
+            "last_seen_after_now": revised, "units_last_seen_after_now": revised_units,
+            "labels": "outcome, sold units, last seen and cancel signal as the backup holds"
+                      " them; no historical label versions exist"}
+
+
 def regression_check(ctx: Context, days: int, rows: list[dict]) -> dict:
     """S0's observed results against the app's own Selling results
     (sellresults.load) for the same posts. A regression test of the replay's
@@ -745,6 +775,7 @@ def fingerprint(ctx: Context, opps: list[Opportunity]) -> dict:
         "my_auction_results": _digest(conn, "SELECT * FROM my_auction_results WHERE region = ?",
                                       (region,)),
         "home_meta": _digest(conn, "SELECT * FROM meta WHERE key LIKE 'home_houses_%'"),
+        "addon_scans": _digest(conn, "SELECT * FROM addon_scans WHERE region = ?", (region,)),
     }
     one = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
     newest = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region=?",
@@ -788,16 +819,59 @@ def effective_settings() -> dict:
             "process_settings_hash": kpisnapshot.settings_hash()}
 
 
+def ctx_newest(conn, region: str):
+    row = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region=?", (region,)).fetchone()
+    return row[0] if row else None
+
+
+class ExtractError(Exception):
+    """An extract that does not match its source or is not finished."""
+
+
+MANIFEST_KEYS = ("source", "region", "now", "days", "houses", "items", "scope",
+                 "source_identity")
+
+
+def source_identity(conn, region: str) -> str:
+    """A hash of what identifies a backup for the replay: schema version,
+    API pictures, your posts and mails, in-game scans (home house). The
+    same on the backup and on a complete extract of it (copied whole)."""
+    parts = {"schema": _digest(conn, "SELECT value FROM meta WHERE key='schema_version'"),
+             "snapshots": _digest(conn, "SELECT * FROM snapshots WHERE region = ?", (region,)),
+             "my_posts": _digest(conn, "SELECT * FROM my_posts WHERE region = ?", (region,)),
+             "mails": _digest(conn, "SELECT * FROM my_auction_results WHERE region = ?",
+                              (region,)),
+             "addon_scans": _digest(conn, "SELECT * FROM addon_scans WHERE region = ?",
+                                    (region,)),
+             "home_meta": _digest(conn, "SELECT * FROM meta WHERE key LIKE 'home_houses_%'")}
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+
 def canonical(obj) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-def source_kind(conn) -> dict:
-    """A whole backup, or an extract made by make_extract (with its manifest)."""
-    rows = _rows(conn, "SELECT key, value FROM pit_extract ORDER BY key")
-    if rows:
-        return {"kind": "extract", **{k: v for k, v in rows}}
-    return {"kind": "full_backup"}
+def source_kind(conn, region: str | None = None, now: int | None = None,
+                days: int | None = None) -> dict:
+    """A whole backup, or a COMPLETE extract made by make_extract whose
+    manifest is valid, whose content still has its source's identity and
+    whose region, now and days are those asked (review P0-29)."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "pit_extract" not in tables:
+        return {"kind": "full_backup"}
+    manifest = dict(_rows(conn, "SELECT key, value FROM pit_extract"))
+    missing = [k for k in MANIFEST_KEYS if k not in manifest]
+    if missing or "pit_extract_items" not in tables:
+        raise ExtractError(f"extract manifest incomplete: {missing or 'no item list'}")
+    left = conn.execute("SELECT COUNT(*) FROM pit_extract_items WHERE done = 0").fetchone()[0]
+    if left:
+        raise ExtractError(f"unfinished extract: {left} items still to copy")
+    for key, want in (("region", region), ("now", now), ("days", days)):
+        if want is not None and manifest[key] != str(want):
+            raise ExtractError(f"extract made for {key}={manifest[key]}, asked {want}")
+    if source_identity(conn, manifest["region"]) != manifest["source_identity"]:
+        raise ExtractError("extract content no longer matches its source identity")
+    return {"kind": "extract", **dict(sorted(manifest.items()))}
 
 
 def report(conn, region: str, now: int, days: int, source: str = "",
@@ -807,6 +881,7 @@ def report(conn, region: str, now: int, days: int, source: str = "",
     from . import __version__
     now = int(now)
     since = now - int(days) * 86400
+    kind = source_kind(conn, region, now, days)     # refuses a bad or unfinished extract
     ctx = Context(conn, region, now)
     opps, counts = opportunities(ctx, since)
     results: dict = {"opportunities": counts,
@@ -825,16 +900,33 @@ def report(conn, region: str, now: int, days: int, source: str = "",
                             for name, _f in SCENARIOS[1:]}}
     base = results["modes"]["strict"]["rows"]
     results["sale_units"] = sale_units(ctx, opps)
+    results["evidence_vintage"] = evidence_vintage(ctx, opps)
+    results["home_houses"] = {"mapping": dict(sorted(ctx.home.items())),
+                              "basis": "in-game scans and Settings as stored in the source"
+                                       " (all scans, also those after the decisions):"
+                                       " retrospective, not necessarily what was known at"
+                                       " decision time"}
     results["regression_check"] = regression_check(ctx, days, base)
     results["a2_01_in_window"] = reappear_rows(conn, region, since, now)
     code = code_version()
     if commit:
         code["commit"] = commit
     header = {"report_version": REPORT_VERSION, "region": region, "now": now, "days": days,
-              "since": since, "source": source, "source_kind": source_kind(conn),
+              "since": since, "source": source, "source_kind": kind,
               "app_version": __version__, "code": code, "settings": effective_settings(),
               # nothing in the app reads this module or its flags
-              "production_unchanged": True, "modes": modes(),
+              "production_unchanged": True,
+              "integrity": {
+                  "decision_time": "decisions read only data available at the post (strict:"
+                                   " recorded availability; approximate: stated delay); no"
+                                   " field known only later",
+                  "evaluation_horizon": f"outcomes need a listing window ending at or before"
+                                        f" now ({now}); later windows are censored",
+                  "evidence_vintage": f"labels as held by the source, newest picture"
+                                      f" {ctx_newest(conn, region)}; revisions after now are"
+                                      " counted in results.evidence_vintage, not undone;"
+                                      " not an exact as-of-now reconstruction"},
+              "modes": modes(),
               "policies": list(POLICIES), "corrections": list(CORRECTIONS),
               "database": fingerprint(ctx, opps)}
     return {"header": header, "results": results,
@@ -902,7 +994,7 @@ def decisions_at(conn, region: str, since: int, t: int, mode: str) -> list:
 
 # -- extract (a backup too large to read whole within a time limit) ---------------------------
 EXTRACT_WHOLE = ("houses", "snapshots", "meta", "my_posts", "my_auction_results",
-                 "kpi_snapshots", "kpi_snapshot_runs")
+                 "kpi_snapshots", "kpi_snapshot_runs", "addon_scans")
 EXTRACT_PER_ITEM = ("auctions", "item_snapshots", "variant_snapshots", "addon_sellers")
 
 
@@ -919,7 +1011,18 @@ def make_extract(src, out_dir: Path, region: str, now: int, days: int, source: s
     try:
         dst.execute("PRAGMA journal_mode=DELETE")
         have = {r[0] for r in dst.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "pit_extract" not in have:
+        identity = source_identity(src, region)
+        if have and "pit_extract" not in have:
+            raise ExtractError("the extract folder holds another database")
+        if "pit_extract" in have:
+            manifest = dict(dst.execute("SELECT key, value FROM pit_extract"))
+            asked = {"source": source, "region": region, "now": str(now), "days": str(days),
+                     "source_identity": identity}
+            differ = [k for k, v in asked.items() if manifest.get(k) != v]
+            if differ:
+                raise ExtractError("this extract was made from another source or window:"
+                                   f" {', '.join(differ)} differ")
+        else:
             ctx = Context(src, region, now)
             opps, _ = opportunities(ctx, now - days * 86400)
             items = sorted({o.item_id for o in opps})
@@ -939,7 +1042,8 @@ def make_extract(src, out_dir: Path, region: str, now: int, days: int, source: s
             dst.execute("CREATE TABLE pit_extract_items (item_id INTEGER PRIMARY KEY,"
                         " done INTEGER NOT NULL DEFAULT 0)")
             dst.executemany("INSERT INTO pit_extract VALUES (?, ?)", [
-                ("source", source), ("region", region), ("now", str(now)),
+                ("source", source), ("source_identity", identity),
+                ("region", region), ("now", str(now)),
                 ("days", str(days)), ("houses", json.dumps(houses)),
                 ("items", str(len(items))),
                 ("scope", "whole: " + ", ".join(EXTRACT_WHOLE) + "; for the items of the"
@@ -1031,18 +1135,25 @@ def main(argv=None) -> int:
             return 2
     conn = open_backup(folder, args.stamp)
     try:
-        if args.extract_to:
-            if Path(args.extract_to).resolve() == folder.resolve():
-                print("refused: the extract may not be written into the backup folder",
-                      file=sys.stderr)
-                return 2
-            state = make_extract(conn, Path(args.extract_to), args.region, args.now, args.days,
-                                 source=f"backup {args.stamp}", budget_s=args.budget)
-            print(json.dumps(state))
-            return 0 if state["done"] else 3
-        rep = report(conn, args.region, args.now, args.days, source=f"backup {args.stamp}")
+        return _run(args, folder, conn)
+    except ExtractError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
     finally:
         conn.close()
+
+
+def _run(args, folder: Path, conn) -> int:
+    if args.extract_to:
+        if Path(args.extract_to).resolve() == folder.resolve():
+            print("refused: the extract may not be written into the backup folder",
+                  file=sys.stderr)
+            return 2
+        state = make_extract(conn, Path(args.extract_to), args.region, args.now, args.days,
+                             source=f"backup {args.stamp}", budget_s=args.budget)
+        print(json.dumps(state))
+        return 0 if state["done"] else 3
+    rep = report(conn, args.region, args.now, args.days, source=f"backup {args.stamp}")
     saved = folder / f"settings-{args.stamp}.json"
     rep["header"]["backup_settings_sha256"] = (
         hashlib.sha256(saved.read_bytes()).hexdigest() if saved.exists() else None)
