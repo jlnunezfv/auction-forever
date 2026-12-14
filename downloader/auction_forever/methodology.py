@@ -1678,14 +1678,32 @@ behind the stored statistics, with the clock frozen at its time.</p>
 difference is reported, never hidden: rows that differ only by floating-point rounding (another
 platform's maths library, relative difference at most 1e-9) are counted apart, and the
 exported entries are compared as the addon reads them.</p>
+<p><b>Integrity.</b> Every scenario is bound to the SHA-256 of every byte of the three backup
+files, the settings in effect (defaults included), the engine window and the label window, the
+code and the environment; it is saved with a hash of its content (without the elapsed time) and
+checked again before it is reused or compared, so a changed backup row or a changed result is
+refused even when the backup's name is the same. A backup that holds data after the stored
+statistics were computed, or statistics of different times, is refused. The work folder is made
+by the tool, used by one run at a time, never overlaps the backup folder, and every copy is a
+fresh folder deleted afterwards. The settings of the stored run are in effect for the
+correction, the rebuild, the recompute and the export alike.</p>
 <p><b>Impact.</b> For S1, S2 and S3 against S0r: absolute and relative changes per column
-(median, P90, P95, maximum), rows unchanged, changed only in the statistics, changed in what
-the addon receives, and changed in a way that counts (a recommended price by 1 % or more, a
-shown chance by 5 points or more, or another decision); the 20 most affected items; every
-changed row attributed to the correction that touched its item, or to market-wide figures, and
-in S3 to one correction or to both together.</p>
+(median, P90, P95, maximum), and four layers: statistics changed, exported fields changed,
+exported fields changed above analytical thresholds (a price by 1 % or more, a chance by 5
+points or more, or a when / duration / reason field), and decisions actually taken (not
+measured: the addon decides with the live auction house, which this tool does not replay). The
+exported fields are the per-item Data.lua projection, not the whole historical file. The 20 most
+affected rows; every changed row attributed to the correction that touched its item, or to
+market-wide figures, and in S3 to one correction or to both together. The changes are also
+split by liquidity (no sale, fewer than 5 auctions with a sale, then quartiles of units sold),
+gear or not, items touched or not, market rows or region rows, with their concentration and
+whether the changed decision fields sat near a threshold.</p>
 <p><b>Validation.</b> Your auctions with a mail matched to an API auction are the truth for
-their label (sold or not); the labelling rule reads no mail, so this is out of sample. Chances
+their label (sold or not); the labelling rule reads no mail, so this is out of sample. Mails
+are grouped per auction and only one mail for one auction of one house with a whole result is
+scored; conflicting, duplicated, partial and house-ambiguous evidence is counted by reason and
+left out. When no corrected auction has such evidence, the report says the correction has no
+independent validation. Chances
 are not scored: the recomputed statistics hold everything up to the backup, and scoring past
 decisions with them would use later information. A change in the statistics is not an
 economic improvement: that needs the replay and a controlled experiment.</p>
