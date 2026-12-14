@@ -1839,6 +1839,28 @@ value) and negative evidence. The agreed North Star proxy is net auction house c
 hour, purchases included; income per active hour (INGPAH) is not computable yet. Nothing here
 changes a price, a recommendation or anything in game.</p>
 """),
+        ("validation", "33. Validation baseline and experimental readiness (Phase 0, PR 10A)", """
+<p>An offline tool builds, from one backup copied aside, the yardstick on which any later
+statistical correction will be judged. One row per own post up to the cutoff (the time of the
+stored statistics, so that the app's behaviour and the evidence share one moment), from the one
+reconciliation of section 32 at the final outcome (168 h). Each row has an outcome kind (full or
+partial sale, full or residual expiry, cancellation, still listed, unresolved) and an evidence
+grade: confirmed identity (none today: your posts' ids and the API's are not known to be the same
+namespace), unique mail, ambiguous, unresolved or still listed. Only confirmed or unique rows with
+every unit resolved count as a yes/no observation. The link of a post to an API auction is a
+second, heuristic axis, never treated as confirmed identity. Journal evidence that is conflicted
+is left out of clean evaluation, and vendor sales and disenchants stay operationally
+unvalidated.</p>
+<p>The baseline is frozen with fingerprints of every input byte, the code, the settings, the
+cutoff and the newest evidence used, and the dataset's own hash: two runs give identical files.
+The app's own behaviour (stored statistics and the prices sent to the addon) is kept apart from
+the reference Champion policy (cheapest other auction minus one copper, replayed by the
+point-in-time backtest). A selection report compares each validation subset with all your posts
+(standardized differences), and a feasibility table gives, for each planned correction, the
+sample available, the clustering by item and by day, the smallest effect it could detect and a
+verdict; when the sample is too small it says so. Nothing here changes a price, a statistic or
+anything in game.</p>
+"""),
     ]
 
 
