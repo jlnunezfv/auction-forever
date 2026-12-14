@@ -409,6 +409,7 @@ class VendorTest(CoverageCase):
 
 class DisenchantTest(CoverageCase):
     def test_a_disenchant_confirmed_by_the_spell(self):
+        self.j.DE_CONFIRM = True                                   # off by default until J-15
         self.select("Old Sword")
         self.disenchant(2, 1)
         (r,) = self.all_records()

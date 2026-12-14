@@ -2075,11 +2075,17 @@ exactly the expected amount was expected by no other operation, came while the m
 was open, and the units left the bags; several operations expecting the same gold make it
 unknown (the order they were sent in is no proof), and gold alone confirms nothing. A buyback
 reverses a confirmed sale only once its gold went and the units came back, and only when one
-sale fits (variants of one item and identical stacks stay unknown). A disenchant is confirmed
-only when that cast succeeded and the item clicked for it left its bag slot; a cast with no
+sale fits (variants of one item and identical stacks stay unknown); each buyback is its own
+attempt, the sales that fit are checked again when it settles, a sale is reversed at most once
+and one return of units never settles two buybacks. A disenchant could be confirmed only when
+that cast succeeded, the item clicked for it left its bag slot and the item count fell (moving
+it to another bag never confirms); this confirmation is off until the in-game test J-15 shows
+the game's events are reliable, so every disenchant stays unknown for now. VENDOR and
+DISENCHANT evidence is not yet validated in the game. A cast with no
 clicked item, a stale one or two different ones is counted as not attributable, never
 recorded. Units of an attempt that failed, was not confirmed or was bought back are returned,
-never new inventory. Inferred: when nobody acted for 6 hours since the last look, or 24 hours
+never new inventory; units of a confirmed attempt that the bags still show (the game confirmed
+before the bags refreshed) are not new inventory either. Inferred: when nobody acted for 6 hours since the last look, or 24 hours
 since it opened, and the units are still in the bags, the opportunity ends WAIT (a
 recommendation was shown) or NONE (none could be given); "timeout_changed" when units came or
 went meanwhile. This says only that the units were held, never that you chose to wait.
@@ -2101,7 +2107,10 @@ ends an opportunity; other content under the same id is kept as a conflict. Two 
 end one opportunity are a contradiction: both are kept, the earlier end is shown and the
 opportunity is marked "conflict". Two open snapshots with the same last look and different
 figures leave those figures unknown. Execution evidence of another kind of action (a spellcast
-for a post, a buyback for a disenchant) makes the execution unknown.
+for a post, a buyback for a disenchant) makes the execution unknown. The end shown for a
+contradicted opportunity is only a display convention: contradicted endings, decisions or
+executions with a conflicting copy and execution evidence that does not fit are left out of
+every clean count and reported apart, whatever the import order.
 
 **Three cohorts.** Opportunities opened in a period, records made in it and the attempts'
 executions are different counts with different denominators; coverage reports them apart and

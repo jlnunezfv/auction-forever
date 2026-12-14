@@ -978,7 +978,10 @@ def opportunity_coverage(conn: sqlite3.Connection, region: str, since: int, unti
     a file not imported yet), contradictions and interruptions."""
     q = conn.execute
     try:
-        states = dict(q("SELECT COALESCE(close_kind, state), COUNT(*) FROM dj_opportunity WHERE"
+        # a contradicted ending is reported as 'conflict', never as the ending
+        # shown (that one is only a display convention, review P0-38b)
+        states = dict(q("SELECT CASE WHEN state = 'conflict' THEN 'conflict' ELSE"
+                        " COALESCE(close_kind, state) END, COUNT(*) FROM dj_opportunity WHERE"
                         " region=? AND opened_at >= ? AND opened_at < ? GROUP BY 1",
                         (region, since, until)).fetchall())
         actions: dict = {}
@@ -991,11 +994,35 @@ def opportunity_coverage(conn: sqlite3.Connection, region: str, since: int, unti
             " opp_units IS NOT NULL AND opp_units_open IS NOT NULL AND opp_units_open +"
             " COALESCE(opp_units_added, 0) + COALESCE(opp_units_returned, 0) -"
             " COALESCE(opp_units_gone, 0) <> opp_units", (region, since, until)).fetchone()[0]
-        attempts = dict(q(
-            "SELECT COALESCE(d.exec_status, 'awaiting'), COUNT(*) FROM dj_opportunity o JOIN"
-            " dj_decision d ON d.region = o.region AND d.decision_id = o.close_decision_id"
-            " WHERE o.region=? AND o.opened_at >= ? AND o.opened_at < ? AND"
-            " o.close_evidence = 'explicit' GROUP BY 1", (region, since, until)).fetchall())
+        attempts: dict = {}
+        clean: dict = {}
+        excluded = {"conflicting_closure": 0, "conflicting_decision": 0,
+                    "conflicting_execution": 0, "incompatible_execution": 0}
+        for action, status, closure, dec, ex, compat, n in q(
+                "SELECT d.action, COALESCE(d.exec_status, 'awaiting'),"
+                " o.state = 'conflict',"
+                " EXISTS (SELECT 1 FROM dj_conflict c WHERE c.region = d.region AND"
+                "  c.record_id = d.decision_id AND c.kind = 'decision' AND c.resolved_at IS NULL),"
+                " EXISTS (SELECT 1 FROM dj_conflict c JOIN dj_execution e ON e.region = c.region"
+                "  AND e.record_id = c.record_id WHERE c.region = d.region AND c.kind ="
+                "  'execution' AND c.resolved_at IS NULL AND e.decision_id = d.decision_id),"
+                " COALESCE(d.exec_compatible, 1), COUNT(*)"
+                " FROM dj_opportunity o JOIN dj_decision d ON d.region = o.region AND"
+                " d.decision_id = o.close_decision_id WHERE o.region=? AND o.opened_at >= ? AND"
+                " o.opened_at < ? AND o.close_evidence = 'explicit' GROUP BY 1, 2, 3, 4, 5, 6",
+                (region, since, until)):
+            if closure:
+                excluded["conflicting_closure"] += n
+            elif dec:
+                excluded["conflicting_decision"] += n
+            elif ex:
+                excluded["conflicting_execution"] += n
+            elif not compat:
+                excluded["incompatible_execution"] += n
+            else:
+                attempts[status] = attempts.get(status, 0) + n
+                by = clean.setdefault(action, {})
+                by[status] = by.get(status, 0) + n
         in_conflict = q(
             "SELECT COUNT(*) FROM dj_opportunity WHERE region=? AND opened_at >= ? AND"
             " opened_at < ? AND state = 'conflict'", (region, since, until)).fetchone()[0]
@@ -1028,6 +1055,19 @@ def opportunity_coverage(conn: sqlite3.Connection, region: str, since: int, unti
         "decisions_by_action": actions,
         "units_not_adding_up": unbalanced,
         "attempt_closures_by_execution": attempts,
+        "clean_attempt_closures_by_action": clean,
+        "attempt_closures_excluded": excluded,
+        "conflict_note": "clean counts leave out every opportunity whose ending is contradicted"
+                         " (a second record also ended it), whose closing decision or one of its"
+                         " execution records has an unresolved conflicting copy, or whose"
+                         " execution evidence does not fit the action; all of that evidence is"
+                         " kept and counted apart. The ending shown for a contradicted"
+                         " opportunity (the earliest) is a display convention, not a reliable"
+                         " economic conclusion",
+        "operationally_unvalidated_actions": ["VENDOR", "DISENCHANT"],
+        "operational_note": "VENDOR and DISENCHANT evidence is operationally unvalidated until"
+                            " in-game cases J-12..J-16 pass; confirmed DISENCHANT is off in the"
+                            " addon until J-15",
         "opportunities_in_conflict": in_conflict,
         "snapshot_conflicts": snapshot_conflicts,
         "execution_evidence_incompatible": incompatible,

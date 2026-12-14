@@ -212,3 +212,65 @@ def test_unsupported_captures_are_counted_gaps(db):
     assert rep.malformed == 0
     cov = dj.coverage(db.conn, "eu", 0, T0 + 3600)
     assert cov["overflow_by_action"] == {"DISENCHANT": 1}
+
+
+# -- conflicts never reach clean economic counts (review P0-38b) ----------------------------
+def clean(db):
+    cov = dj.coverage(db.conn, "eu", T0 - 3600, T0 + 3600)
+    return cov["clean_attempt_closures_by_action"], cov["attempt_closures_excluded"]
+
+
+def vendor_ok(seq=10, opp=5):
+    """A clean, confirmed vendor sale on another opportunity: always counted."""
+    return [rec2(seq, "VENDOR", opp=opp, aq=4),
+            exe(seq + 1, seq, "confirmed", method="ledger_exact").replace("E1|", "E2|")]
+
+
+CONFLICT_CASES = {
+    # two records end opportunity 1
+    "closure": [saved2([rec2(1, "VENDOR", opp=1, aq=4, t=T0),
+                        exe(2, 1, "confirmed", method="ledger_exact").replace("E1|", "E2|")]),
+                saved2([rec2(3, "WAIT", opp=1, t=T0 + 50)])],
+    # one decision id with two contents
+    "decision": [saved2([rec2(1, "VENDOR", opp=1, aq=4),
+                         exe(2, 1, "confirmed", method="ledger_exact").replace("E1|", "E2|")]),
+                 saved2([rec2(1, "VENDOR", opp=1, aq=3)])],
+    # one execution record id with two contents
+    "execution": [saved2([rec2(1, "VENDOR", opp=1, aq=4),
+                          exe(2, 1, "confirmed", method="ledger_exact").replace("E1|", "E2|")]),
+                  saved2([rec2(1, "VENDOR", opp=1, aq=4),
+                          exe(2, 1, "failed", method="ledger_exact").replace("E1|", "E2|")])],
+}
+
+
+@pytest.mark.parametrize("kind", sorted(CONFLICT_CASES))
+@pytest.mark.parametrize("reverse", [False, True])
+def test_conflicts_stay_out_of_clean_counts_in_either_order(tmp_path, kind, reverse):
+    files = CONFLICT_CASES[kind] + [saved2(vendor_ok())]
+    order = [files[1], files[0], files[2]] if reverse else files
+    db = HistoryDB(tmp_path / f"{kind}{reverse}.db")
+    for f in order:
+        run(db, f)
+    by_action, excluded = clean(db)
+    assert by_action == {"VENDOR": {"confirmed": 1}}       # only the clean sale
+    assert sum(excluded.values()) == 1
+    assert excluded[f"conflicting_{kind}"] == 1
+    assert db.conn.execute("SELECT COUNT(*) FROM dj_conflict").fetchone()[0] >= 1   # kept
+    db.close()
+
+
+def test_a_contradicted_opportunity_counts_as_conflict_not_as_its_shown_end(db):
+    run(db, CONFLICT_CASES["closure"][0])
+    run(db, CONFLICT_CASES["closure"][1])
+    cov = dj.coverage(db.conn, "eu", T0 - 3600, T0 + 3600)
+    assert cov["opportunities"] == {"conflict": 1}
+    assert state(db)[:3] == ("conflict", "vendor", d(1))   # display convention only
+    assert "display convention" in cov["conflict_note"]
+    assert cov["operationally_unvalidated_actions"] == ["VENDOR", "DISENCHANT"]
+
+
+def test_incompatible_execution_is_excluded_from_clean_counts(db):
+    run(db, saved2([rec2(1, "VENDOR", opp=1, aq=4),
+                    exe(2, 1, "confirmed", method="spellcast").replace("E1|", "E2|")]))
+    by_action, excluded = clean(db)
+    assert by_action == {} and excluded["incompatible_execution"] == 1

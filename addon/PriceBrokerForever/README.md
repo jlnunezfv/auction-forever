@@ -355,10 +355,13 @@ and DISENCHANT (the Disenchant spell sent on the one item clicked for it). An
 attempt is not a disposition: a vendor sale is confirmed only when the gold of
 exactly the expected amount was expected by nothing else, came while the
 merchant was open and the units left the bags; a buyback reverses it only once
-its gold went and the units came back, when one sale fits; a disenchant is
-confirmed only when the cast succeeded and the clicked item left its slot (a
-cast with no clicked item, a stale one or two items is counted as not
-attributable, never recorded). Inferred, never a choice: WAIT / NONE when
+its gold went and the units came back, when one sale fits (each buyback its
+own attempt, a sale reversed at most once); a disenchant could be confirmed
+only when the cast succeeded, the clicked item left its slot and the count fell
+(a bag move never confirms), but that confirmation is OFF until in-game test
+J-15 passes, so every disenchant stays unknown (a cast with no clicked item, a
+stale one or two items is counted as not attributable, never recorded). VENDOR
+and DISENCHANT evidence is operationally unvalidated until J-12..J-16 pass. Inferred, never a choice: WAIT / NONE when
 nobody acted for 6 h since the last look (or 24 h since it opened) and the
 units are still in the bags (NONE when no recommendation could be given;
 `timeout_changed` when units came or went meanwhile). Unknown: UNRESOLVED when

@@ -302,7 +302,7 @@ def test_the_lifecycle_written_by_the_addon_imports(tmp_path):
     game.select("Wool Cloth")
     game.vendor(1, 3, 25, gold=100)                       # VENDOR, confirmed
     game.select("Old Sword")
-    game.disenchant(2, 1)                                 # DISENCHANT, confirmed
+    game.disenchant(2, 1)                                 # DISENCHANT, unknown: off until J-15
     game.select("Linen Cloth")                            # the child, then held
     game.close_ah()
     game.later(7 * 3600)
@@ -336,7 +336,7 @@ def test_the_lifecycle_written_by_the_addon_imports(tmp_path):
                            ).fetchall()
     assert [a for a in acts] == [("POST", "explicit", "unknown"),    # 7 h: no creation event
                                  ("VENDOR", "explicit", "confirmed"),
-                                 ("DISENCHANT", "explicit", "confirmed"),
+                                 ("DISENCHANT", "explicit", "unknown"),   # attribution_off
                                  ("WAIT", "inferred", "not_applicable")]
     child, parent = db.conn.execute(
         "SELECT o.opportunity_id, o.parent_id FROM dj_opportunity o JOIN dj_decision d ON"

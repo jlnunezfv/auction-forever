@@ -771,12 +771,15 @@ local function ParseClosed(text)
     end
     return { id = id, at = at, rest = tonumber(parts[3]), units = tonumber(parts[4]),
              d = parts[5] ~= "" and parts[5] or nil, st = parts[6] ~= "" and parts[6] or nil,
-             unknownRest = parts[3] == "?" }
+             gone = parts[7] == "1", unknownRest = parts[3] == "?" }
 end
 
+-- "id|at|rest|units|decision|state|gone": gone = 1 once a reading of the
+-- bags after the action showed only the rest (review P0-37b).
 local function ClosedText(c)
     return table.concat({ c.id, tostring(c.at), c.unknownRest and "?" or tostring(c.rest or 0),
-                          tostring(c.units or ""), c.d or "", c.st or "" }, "|")
+                          tostring(c.units or ""), c.d or "", c.st or "", c.gone and "1" or "" },
+                        "|")
 end
 
 function Journal.PruneClosed(dj, now)
@@ -869,6 +872,32 @@ local function CountOf(counts, key)
     return counts[tostring(itemID) .. "|" .. (suffix or "")] or 0
 end
 
+-- The bags were read (BAG_UPDATE_DELAYED): an action of this character whose
+-- key now holds no more than the rest it left has been seen gone (review
+-- P0-37b). Evidence only from a reading, never from time.
+function Journal.NoteBags()
+    local dj = DB()
+    if not (dj and Journal.session) then
+        return
+    end
+    local me, counts = ns.CharKey(), nil
+    for key, text in pairs(dj.closed) do
+        local c = ParseClosed(text)
+        if c and c.units and c.d and not c.gone and not c.unknownRest and KeyParts(key) == me then
+            counts = counts or Journal.BagCounts()
+            local n = CountOf(counts, key)
+            if not counts then
+                return
+            end
+            if n and n <= (c.rest or 0) then
+                c.gone = true
+                dj.closed[key] = ClosedText(c)
+            end
+        end
+    end
+end
+
+
 -- The recommendation shown, kept on the opportunity for every record that
 -- ends it (review P1-40): the frozen observation of Journal.Recommend.
 local REC_KEPT = { "rd", "rq", "rm", "rh", "x", "ta", "ts", "tc", "tp", "tl", "mv", "dd" }
@@ -910,7 +939,14 @@ local function OpenNew(dj, key, now, count, price, kind, rec)
             o.q0, o.q = prev.rest, prev.rest
             o.qp, o.pd = prev.units, prev.d
             if prev.st == "c" then
-                o.pc, o.qp = 1, 0         -- confirmed: consumed; more units now are new ones
+                -- confirmed: consumed. Once the bags were seen without them,
+                -- more units are new; before that (the bags not refreshed yet)
+                -- a higher count may still be them: returned-or-lagging (qr),
+                -- never new, and taken out again when the bags catch up
+                o.pc = 1
+                if prev.gone then
+                    o.qp = 0
+                end
             end
             Touch(o, count)
         end
@@ -1226,15 +1262,15 @@ end
 -- An attempt (vendor sale or buyback token) whose gold cannot be attributed
 -- to it: a vendor sale becomes unknown; a buyback reverses nothing, and
 -- every confirmed sale it could have bought back becomes unknown.
+local FitsOf     -- defined below
 local function Doubt(dj, token, method, why, now)
     local a = Journal.attempts[token]
     if a and a.kind == "BUYBACK" then
         Journal.attempts[token] = nil
         dj.pending[token] = nil
-        for _, s in ipairs(a.fits) do
-            if not s.reversed then
-                Journal.Evidence(s.d, "unknown", nil, method, why, now)
-            end
+        for _, s in ipairs(FitsOf(a.key, a.units)) do
+            s.doubted = true            -- never reversed later by another buyback
+            Journal.Evidence(s.d, "unknown", nil, method, why, now)
         end
         return
     end
@@ -1283,12 +1319,19 @@ function Journal.LedgerMoney(picked, exacts, delta, merchantOpen, now)
     end
 end
 
--- Attempts whose gold came are settled by the bags: a vendor sale once its
--- units left the bags of that item; a buyback once they came back; a
--- disenchant (cast succeeded) once its target slot no longer holds that
--- item. `final` (true, or a set of due decisions: the timeout, Sweep): what
--- is not settled then becomes unknown; a buyback is dropped (nothing
--- reversed; its gold alone came: the sales it fits become unknown).
+-- Attempts whose gold came are settled by the bags (review P0-35b): one
+-- change of the bags is never evidence for two attempts. Attempts of the
+-- same kind and key that are waiting together are settled together:
+--   vendor sales: confirmed only when the units of all of them with their
+--     gold have left the bags (fewer gone: none of them, the allocation is
+--     not known);
+--   buybacks: only when the units of all of them with their gold are back,
+--     and each fits exactly one confirmed sale, a different one (else every
+--     sale they fit becomes unknown);
+--   a disenchant (cast succeeded): its target slot no longer holds the item
+--     AND one unit of that item left the bags (moving it is no evidence).
+-- `final` (true, or a set of due decisions: the timeout, Sweep): what is not
+-- settled then becomes unknown; a buyback without gold is dropped.
 function Journal.Resolve(now, final)
     local dj = DB()
     if not dj then
@@ -1296,49 +1339,151 @@ function Journal.Resolve(now, final)
     end
     now = now or time()
     local counts
-    for d, a in pairs(Journal.attempts) do
-        local due = final == true or (type(final) == "table" and final[d])
+    local function Count(key)
+        counts = counts or Journal.BagCounts()
+        return CountOf(counts, key)
+    end
+    local function Due(d)
+        return final == true or (type(final) == "table" and final[d])
+    end
+    -- the attempts still waiting, grouped by kind and key (sorted: deterministic)
+    local groups, order = {}, {}
+    local ids = {}
+    for d in pairs(Journal.attempts) do
+        ids[#ids + 1] = d
+    end
+    table.sort(ids)
+    for _, d in ipairs(ids) do
+        local a = Journal.attempts[d]
         if not dj.pending[d] then
             Journal.attempts[d] = nil
-        elseif a.kind == "VENDOR" and a.money then
-            counts = counts or Journal.BagCounts()
-            local left = CountOf(counts, a.key)
-            if left and left <= a.held - a.units then
-                Journal.Evidence(d, "confirmed", nil, "ledger_exact", "gold " .. a.money
-                    .. ", bags " .. a.held .. " -> " .. left, now)
-                Journal.sold[#Journal.sold + 1] = { d = d, itemID = a.itemID, link = a.link,
-                                                    key = a.key, count = a.units }
-            elseif due then
-                Journal.Evidence(d, "unknown", nil, "bags_unchanged", "gold " .. a.money
-                    .. " came but the units did not leave the bags", now)
+        else
+            local g = a.kind .. "|" .. a.key
+            if not groups[g] then
+                groups[g] = {}
+                order[#order + 1] = g
             end
-        elseif a.kind == "BUYBACK" and a.money then
-            counts = counts or Journal.BagCounts()
-            local now_ = CountOf(counts, a.key)
-            if now_ and now_ >= a.held + a.units then
-                Journal.attempts[d] = nil
-                dj.pending[d] = nil
-                Journal.Reverse(a, now)
-            elseif due then
-                Doubt(dj, d, "buyback_unconfirmed", "the buyback's gold came but the units "
-                    .. "did not come back to the bags", now)
+            table.insert(groups[g], d)
+        end
+    end
+    for _, g in ipairs(order) do
+        local list = groups[g]
+        local kind = Journal.attempts[list[1]].kind
+        local key = Journal.attempts[list[1]].key
+        local paid, units, allUnits, maxHeld, minHeld = {}, 0, 0, 0, nil
+        for _, d in ipairs(list) do
+            local a = Journal.attempts[d]
+            maxHeld = math.max(maxHeld, a.held or 0)
+            minHeld = math.min(minHeld or a.held or 0, a.held or 0)
+            allUnits = allUnits + (a.units or 0)
+            if a.money then
+                paid[#paid + 1] = d
+                units = units + a.units
             end
-        elseif a.kind == "BUYBACK" and due then
-            Journal.attempts[d] = nil        -- no gold: the buyback did not happen
-            dj.pending[d] = nil
-        elseif a.kind == "DISENCHANT" and a.cast then
-            local info = C_Container and C_Container.GetContainerItemInfo(a.bag, a.slot)
-            if not (info and info.hyperlink == a.link) then
-                if Journal.DE_CONFIRM then
-                    Journal.Evidence(d, "confirmed", nil, "spellcast",
-                        "cast succeeded; its target slot no longer holds the item", now)
-                else
-                    Journal.Evidence(d, "unknown", nil, "attribution_off",
-                        "cast succeeded; confirmed disenchant attribution is switched off", now)
+        end
+        -- evidence used by a settled attempt is not there for the others of
+        -- the group still waiting: their baseline moves past it
+        local function Consumed(settled)
+            for _, d in ipairs(list) do
+                local b = Journal.attempts[d]
+                if b and not settled[d] then
+                    if kind == "VENDOR" then
+                        b.held = math.min(b.held or 0, maxHeld - units)
+                    else
+                        b.held = math.max(b.held or 0, minHeld + units)
+                    end
                 end
-            elseif due then
-                Journal.Evidence(d, "unknown", nil, "target_still_there",
-                    "cast succeeded but its target is still in the bags", now)
+            end
+        end
+        if kind == "VENDOR" and #paid > 0 then
+            -- every sale of the item still waiting (with its gold or not) must
+            -- have left: which of them a smaller change was is not known
+            local left = Count(key)
+            if left and left <= maxHeld - allUnits then
+                local settled = {}
+                for _, d in ipairs(paid) do
+                    settled[d] = true
+                end
+                Consumed(settled)
+                for _, d in ipairs(paid) do
+                    local a = Journal.attempts[d]
+                    Journal.Evidence(d, "confirmed", nil, "ledger_exact", "gold " .. a.money
+                        .. ", bags " .. a.held .. " -> " .. left .. (#paid > 1 and (", with "
+                        .. (#paid - 1) .. " other sale(s) of this item") or ""), now)
+                    Journal.sold[#Journal.sold + 1] = { d = d, itemID = a.itemID, link = a.link,
+                                                        key = a.key, count = a.units }
+                end
+            else
+                for _, d in ipairs(paid) do
+                    if Due(d) then
+                        Journal.Evidence(d, "unknown", nil, "bags_unchanged", "gold "
+                            .. Journal.attempts[d].money .. " came but the units did not all leave"
+                            .. " the bags" .. (#paid > 1 and " (several sales of this item)" or ""), now)
+                    end
+                end
+            end
+        elseif kind == "BUYBACK" then
+            local back = #paid > 0 and Count(key) or nil
+            if back and back >= minHeld + units then
+                local settled = {}
+                for _, d in ipairs(paid) do
+                    settled[d] = true
+                end
+                Consumed(settled)
+                local claimed, clean = {}, true
+                for _, d in ipairs(paid) do
+                    local fits = FitsOf(key, Journal.attempts[d].units)
+                    if #fits ~= 1 or claimed[fits[1]] then
+                        clean = false
+                    else
+                        claimed[fits[1]] = d
+                    end
+                end
+                for _, d in ipairs(paid) do
+                    if clean then
+                        local a = Journal.attempts[d]
+                        Journal.attempts[d] = nil
+                        dj.pending[d] = nil
+                        Journal.Reverse(FitsOf(key, a.units)[1], a, now)
+                    else
+                        Doubt(dj, d, "buyback_ambiguous", "the buybacks of this item cannot be"
+                            .. " allocated to one confirmed sale each", now)
+                    end
+                end
+            else
+                for _, d in ipairs(paid) do
+                    if Due(d) then
+                        Doubt(dj, d, "buyback_unconfirmed", "the buyback's gold came but the"
+                            .. " units did not all come back to the bags", now)
+                    end
+                end
+            end
+            for _, d in ipairs(list) do
+                local a = Journal.attempts[d]
+                if a and not a.money and Due(d) then
+                    Journal.attempts[d] = nil    -- no gold: the buyback did not happen
+                    dj.pending[d] = nil
+                end
+            end
+        elseif kind == "DISENCHANT" then
+            for _, d in ipairs(list) do
+                local a = Journal.attempts[d]
+                if a.cast then
+                    local info = C_Container and C_Container.GetContainerItemInfo(a.bag, a.slot)
+                    local left = Count(key)
+                    local gone = not (info and info.hyperlink == a.link)
+                        and left ~= nil and a.held ~= nil and left <= a.held - 1
+                    if gone and Journal.DE_CONFIRM then
+                        Journal.Evidence(d, "confirmed", nil, "spellcast", "cast succeeded; its"
+                            .. " target left its slot and the bags hold one fewer", now)
+                    elseif gone then
+                        Journal.Evidence(d, "unknown", nil, "attribution_off", "cast succeeded;"
+                            .. " confirmed disenchant attribution is off until J-15", now)
+                    elseif Due(d) then
+                        Journal.Evidence(d, "unknown", nil, "target_still_there", "cast succeeded"
+                            .. " but its target is still in the bags", now)
+                    end
+                end
             end
         end
     end
@@ -1347,8 +1492,25 @@ end
 -- The confirmed vendor sales of this session (for buybacks).
 Journal.sold = {}
 
+-- The confirmed sales a buyback of `units` of `key` could be undoing, as
+-- they stand now: never one already reversed, or made unknown by an earlier
+-- buyback (review P0-35b: candidates are checked again at settlement).
+FitsOf = function(key, units)
+    local fits = {}
+    for _, s in ipairs(Journal.sold) do
+        if s.key == key and (units == nil or s.count == units) and not s.reversed
+            and not s.doubted then
+            fits[#fits + 1] = s
+        end
+    end
+    return fits
+end
+
+Journal.bseq = 0            -- buyback attempts of this session
+
 -- An item bought back from the merchant (the ledger's BuybackItem hook):
--- nothing is reversed yet. Returns a token the ledger keeps with its pending
+-- nothing is reversed yet. Returns a token (unique per attempt, also for
+-- the same item twice in one second) the ledger keeps with its pending
 -- gold; the reversal needs the gold (unique, exact, merchant open) and the
 -- units back in the bags (Resolve).
 function Journal.Buyback(link, count, now)
@@ -1363,19 +1525,15 @@ function Journal.Buyback(link, count, now)
             return nil
         end
         local key = ItemKey({ itemID = itemID }, link)
-        local fits = {}
-        for _, s in ipairs(Journal.sold) do
-            if s.key == key and (count == nil or s.count == count) and not s.reversed then
-                fits[#fits + 1] = s
-            end
-        end
-        if #fits == 0 then
+        local units = tonumber(count) or 1
+        if #FitsOf(key, units) == 0 then
             return nil
         end
-        local token = "B" .. itemID .. ":" .. now .. ":" .. #Journal.sold
+        Journal.bseq = Journal.bseq + 1
+        local token = string.format("B:%s:%d", Journal.session, Journal.bseq)
         dj.pending[token] = now .. "|BUYBACK"
-        Journal.attempts[token] = { kind = "BUYBACK", key = key, units = tonumber(count) or 1,
-                                    held = CountOf(Journal.BagCounts(), key) or 0, fits = fits }
+        Journal.attempts[token] = { kind = "BUYBACK", key = key, units = units,
+                                    held = CountOf(Journal.BagCounts(), key) or 0 }
         return token
     end)
     if ok then
@@ -1386,23 +1544,17 @@ function Journal.Buyback(link, count, now)
     return nil
 end
 
--- A buyback settled: one fitting sale is reversed; several (variants,
--- identical stacks) each get unknown evidence.
-function Journal.Reverse(a, now)
-    if #a.fits == 1 then
-        local s = a.fits[1]
-        s.reversed = true
-        Journal.Evidence(s.d, "reversed", nil, "buyback",
-            "bought back from the merchant: " .. tostring(a.units), now)
-        local dj = DB()
-        if dj then
-            Journal.AttemptResult(dj, s.d, "r", s.count)
-        end
-    else
-        for _, s in ipairs(a.fits) do
-            Journal.Evidence(s.d, "unknown", nil, "buyback_ambiguous",
-                #a.fits .. " vendor sales of this item fit a buyback", now)
-        end
+-- Buyback `a` settled on sale `s` (its only fit): reversed, once.
+function Journal.Reverse(s, a, now)
+    if not s or s.reversed then
+        return
+    end
+    s.reversed = true
+    Journal.Evidence(s.d, "reversed", nil, "buyback",
+        "bought back from the merchant: " .. tostring(a.units), now)
+    local dj = DB()
+    if dj then
+        Journal.AttemptResult(dj, s.d, "r", s.count)
     end
 end
 
@@ -1411,7 +1563,7 @@ end
 -- Confirmed DISENCHANT needs the cast's success AND its target slot no
 -- longer holding the item (review P0-36). In-game case J-15 decides whether
 -- Forever gives both; false: a successful cast stays unknown.
-Journal.DE_CONFIRM = true
+Journal.DE_CONFIRM = false   -- off until J-15 (user, 14-12-2026)
 
 function Journal.IsDisenchant(spellID)
     if spellID and Journal.DE_SPELLS[spellID] then
@@ -1484,14 +1636,15 @@ function Journal.DisenchantSent(castGUID, now)
             return nil
         end
         local key = ItemKey(t.info)
-        local o = ActionOpportunity(dj, key, CountOf(Journal.BagCounts(), key), now)
+        local held = CountOf(Journal.BagCounts(), key)
+        local o = ActionOpportunity(dj, key, held, now)
         if not o then
             return nil
         end
         local d = Dispose(dj, key, o, "DISENCHANT", "spell", 1, { ex = "sent" }, now)
         dj.pending[d] = now .. "|DISENCHANT"
         Journal.attempts[d] = { kind = "DISENCHANT", key = key, bag = t.bag, slot = t.slot,
-                                link = t.link, units = 1 }
+                                link = t.link, units = 1, held = held }
         if castGUID then
             Journal.casts[castGUID] = d
         end
@@ -1779,9 +1932,11 @@ function Journal.StatusLines()
         tostring(Journal.session),
         Journal.errors or 0, Journal.lastError and (" (last: " .. Journal.lastError .. ")") or "")
     lines[#lines + 1] = string.format("Not attributable this session: %d (last: %s). Observation"
-        .. " interrupted %d time(s) (last: %s).", Journal.unsupported or 0,
-        tostring(Journal.lastUnsupported or "none"), tonumber(dj.interruptions) or 0,
-        tostring(dj.lastInterruption or "none"))
+        .. " interrupted %d time(s) (last: %s). VENDOR and DISENCHANT evidence: operationally"
+        .. " unvalidated until in-game cases J-12..J-16 pass; confirmed DISENCHANT %s.",
+        Journal.unsupported or 0, tostring(Journal.lastUnsupported or "none"),
+        tonumber(dj.interruptions) or 0, tostring(dj.lastInterruption or "none"),
+        Journal.DE_CONFIRM and "ON" or "off")
     local part = Journal.LoadPart()
     if part then
         lines[#lines + 1] = part
@@ -1837,6 +1992,7 @@ end)
 -- the bags changed: attempts waiting for them (a vendor sale's units gone,
 -- a buyback's back, a disenchant's target gone) are settled
 ns.RegisterEvent("BAG_UPDATE_DELAYED", function()
+    pcall(Journal.NoteBags)
     pcall(Journal.Resolve)
 end)
 

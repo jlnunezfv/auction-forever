@@ -153,8 +153,130 @@ class VendorAttributionTest(AttemptCase):
         self.assertEqual(reversed_, [second["d"]])
 
 
+class BuybackIdentityTest(AttemptCase):
+    """P0-35b: one buyback attempt, one identity; evidence used once."""
+
+    def sell_two_wool(self, second=4):
+        self.bag(3, 2, 2592, second, name="Wool Cloth")
+        self.refresh()
+        self.select("Wool Cloth")
+        self.vendor(1, 3, 25, gold=100)
+        self.vendor(3, 2, 25, gold=25 * second)
+
+    def test_two_buybacks_in_one_second_have_their_own_identity(self):
+        self.sell_two_wool(second=3)
+        self.lua.execute(f'Mock.buyback[1] = {{ link = "{WOOL}", price = 100, count = 4 }}; BuybackItem(1);'
+                         f' Mock.buyback[1] = {{ link = "{WOOL}", price = 75, count = 3 }}; BuybackItem(1)')
+        tokens = [k for k in self.pending() if k.startswith("B:")]
+        self.assertEqual(len(tokens), 2)
+        self.bag(1, 3, 2592, 4, link=WOOL)
+        self.bag(3, 2, 2592, 3, link=WOOL)
+        self.bags_changed()
+        self.gold(-100)
+        self.gold(-75)
+        self.assertEqual(sorted(e["r"] for e in self.execs()),
+                         ["confirmed", "confirmed", "reversed", "reversed"])
+
+    def test_one_return_of_units_never_settles_two_buybacks(self):
+        self.sell_two_wool(second=3)                              # sales of 4 and of 3
+        self.lua.execute(f'Mock.buyback[1] = {{ link = "{WOOL}", price = 100, count = 4 }}; BuybackItem(1)')
+        self.lua.execute(f'Mock.buyback[1] = {{ link = "{WOOL}", price = 75, count = 3 }}; BuybackItem(1)')
+        self.bag(1, 3, 2592, 4, link=WOOL)                        # only the 4 came back
+        self.bags_changed()
+        self.gold(-100)
+        self.gold(-75)                                            # its gold went, its units did not
+        self.timeout()
+        self.assertEqual([(e["r"], e["mt"]) for e in self.execs()[2:]],
+                         [("reversed", "buyback"), ("unknown", "buyback_unconfirmed")])
+
+    def test_two_buybacks_that_fit_the_same_sales_stay_ambiguous(self):
+        self.sell_two_wool()                                      # two sales of 4
+        self.lua.execute(f'Mock.buyback[1] = {{ link = "{WOOL}", price = 100, count = 4 }}; BuybackItem(1)')
+        self.bag(1, 3, 2592, 4, link=WOOL)
+        self.bags_changed()
+        self.gold(-100)
+        self.assertEqual([e["mt"] for e in self.execs()[2:]], ["buyback_ambiguous"] * 2)
+        self.assertNotIn("reversed", [e["r"] for e in self.execs()])
+
+    def test_repeated_calls_for_one_sale_reverse_it_once(self):
+        self.select("Wool Cloth")
+        self.vendor(1, 3, 25, gold=100)
+        self.lua.execute(f'Mock.buyback[1] = {{ link = "{WOOL}", price = 100, count = 4 }};'
+                         " BuybackItem(1); BuybackItem(1)")                   # a double click
+        self.bag(1, 3, 2592, 4, link=WOOL)
+        self.bags_changed()
+        self.gold(-100)                                           # two exact candidates: ambiguous
+        self.timeout()
+        self.assertEqual([e["r"] for e in self.execs()].count("reversed"), 0)
+        self.assertEqual(self.pending(), {})
+
+    def test_a_stale_candidate_is_dropped_at_settlement(self):
+        self.select("Wool Cloth")
+        self.vendor(1, 3, 25, gold=100)
+        self.lua.execute(f'Mock.buyback[1] = {{ link = "{WOOL}", price = 100, count = 4 }}; BuybackItem(1)')
+        sale = self.j.sold[1]
+        sale.doubted = True                                       # made unknown meanwhile
+        self.bag(1, 3, 2592, 4, link=WOOL)
+        self.bags_changed()
+        self.gold(-100)
+        self.assertNotIn("reversed", [e["r"] for e in self.execs()])
+
+    def test_two_sales_one_bag_change_confirm_neither(self):
+        # overlapping evidence: one stack left the bags, two sales claim it
+        self.bag(3, 2, 2592, 3, name="Wool Cloth")
+        self.refresh()
+        self.select("Wool Cloth")
+        self.vendor(1, 3, 25, remove=False)
+        self.vendor(3, 2, 25, remove=False)
+        self.take(1, 3)
+        self.bags_changed()
+        self.gold(100)
+        self.gold(75)
+        self.assertEqual(self.execs(), [])
+        self.timeout()
+        self.assertEqual(self.results(), [("unknown", "bags_unchanged")] * 2)
+
+    def test_two_sales_whose_units_both_left_confirm_both(self):
+        self.bag(3, 2, 2592, 3, name="Wool Cloth")
+        self.refresh()
+        self.select("Wool Cloth")
+        self.vendor(1, 3, 25, remove=False)
+        self.vendor(3, 2, 25, remove=False)
+        self.take(1, 3)
+        self.take(3, 2)
+        self.bags_changed()
+        self.gold(100)
+        self.gold(75)
+        self.assertEqual(self.results(), [("confirmed", "ledger_exact")] * 2)
+
+
+class DisenchantDefaultTest(AttemptCase):
+    def test_confirmed_disenchant_is_off_by_default(self):
+        self.assertFalse(self.j.DE_CONFIRM)
+        self.select("Old Sword")
+        self.disenchant(2, 1)
+        self.assertEqual(self.results(), [("unknown", "attribution_off")])
+        self.assertIn("unvalidated", self.j.StatusLines()[2])
+
+
 class DisenchantTargetTest(AttemptCase):
-    """P0-36: the cast and the identity of its target are separate evidence."""
+    """P0-36: the cast and the identity of its target are separate evidence.
+    The mechanism is tested with confirmation switched on (as J-15 would);
+    by default it is off (review P0-36 final)."""
+
+    def setUp(self):
+        super().setUp()
+        self.j.DE_CONFIRM = True
+
+    def test_moving_the_item_to_another_bag_never_confirms(self):
+        self.select("Old Sword")
+        self.disenchant(2, 1, consume=False)
+        self.bag(3, 1, 1234, 1, link=SWORD)                       # moved, not destroyed
+        self.take(2, 1)
+        self.bags_changed()
+        self.assertEqual(self.execs(), [])
+        self.timeout()
+        self.assertEqual(self.results(), [("unknown", "target_still_there")])
 
     def test_two_items_clicked_for_one_cast_are_not_attributed(self):
         self.select("Old Sword")
@@ -296,11 +418,43 @@ class ContinuityTest(AttemptCase):
         self.post("5")
         self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_AUCTION_CREATED", 777)')
         self.assertEqual(self.results(), [("confirmed", "single")])
-        self.set_count(0, 1, 25)                                   # 15 left + 10 looted at once
+        self.set_count(0, 1, 15)                                   # the bags show the 5 gone
+        self.bags_changed()
+        self.set_count(0, 1, 25)                                   # then 10 looted
+        self.bags_changed()
         self.refresh()
         self.select("Linen Cloth")
         o = self.opp(2589)
         self.assertEqual((o["q0"], o["q"], o["qa"], o["qr"]), ("15", "25", "10", "0"))
+
+    def test_confirmation_before_the_bags_refresh_is_not_new_inventory(self):
+        # review P0-37b: 20 held, 5 posted, confirmed while the bags still show 20
+        self.select("Linen Cloth")
+        self.post("5")
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_AUCTION_CREATED", 779)')
+        self.select("Linen Cloth")                                 # successor opens at 20
+        o = self.opp(2589)
+        self.assertEqual((o["q0"], o["q"], o["qa"], o["qr"], o["pc"]), ("15", "20", "0", "5", "1"))
+        self.set_count(0, 1, 15)                                   # the bags catch up
+        self.bags_changed()
+        self.refresh()
+        self.select("Linen Cloth")
+        o = self.opp(2589)
+        self.assertEqual((o["q"], o["qa"], o["qr"], o["bl"], o["qp"]), ("15", "0", "0", "0", "0"))
+        self.post("15")
+        self.check_units(self.posts()[1])
+
+    def test_loot_before_any_bag_reading_stays_unresolved_not_new(self):
+        # no reading between the confirmation and 10 looted: lag and loot cannot be
+        # told apart; the 5 stay qr (returned-or-lagging), only the rest is new
+        self.select("Linen Cloth")
+        self.post("5")
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_AUCTION_CREATED", 780)')
+        self.set_count(0, 1, 25)
+        self.refresh()
+        self.select("Linen Cloth")
+        o = self.opp(2589)
+        self.assertEqual((o["q0"], o["q"], o["qr"], o["qa"]), ("15", "25", "5", "5"))
 
     def test_a_confirmation_after_the_child_opened_ends_the_explanation(self):
         self.select("Linen Cloth")
