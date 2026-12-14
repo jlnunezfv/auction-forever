@@ -2244,3 +2244,22 @@ first-in-first-out cost estimates) are shown but never count as coverage. Every 
 backup (exploratory); a confirmatory test needs a later, prospective sample, a frozen item
 split and a reading date fixed in advance. Nothing here changes a price, a statistic or
 anything in game.
+
+## 34. Auctions listed again after they ended (A2-01, Phase 0, PR 10B)
+
+When an auction is missing from one download, the app ends it at that download and guesses
+its outcome from the time it had left: with hourly downloads an auction with 2 hours or more
+left counts as sold, and its units are added to the hour's sales. Some auctions are missing
+from one or a few downloads and then listed again (on your house, 29,751 auctions over two
+weeks, about 2 % of the endings of 80 downloads). Until now the app kept the first end and its
+sale, never saw the real end, and added every later purchase on top (an auction could look as
+if it sold more units than it listed).
+
+With off on, an ended auction listed again with the same item, suffix, unit
+price and no more units than when last seen is re-opened before the download is compared: its
+first end and the sale counted then are undone, and it ends when it really disappears. An id
+listed again with another item, price or more units is never merged; it is recorded as a
+conflict. Every change is kept with the values before it, so it can be undone exactly, and
+the daily sums of the days it touched are added up again. A repair of the auctions already
+stored applies the same rule (ending them at the first download after they were last seen).
+Off by default; turning it on is a separate decision after review.
