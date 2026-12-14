@@ -257,18 +257,39 @@ def report(results, **header):
 FILES = {"history": {"sha256": "aa"}, "addon": {"sha256": "bb"}}
 
 
-def test_a_7b_report_from_another_backup_is_only_a_historical_reference():
-    same = report({"x": 1}, inputs={"region": "eu", "now": CUT, "settings_hash": "s",
-                                    "source_files": FILES})
-    assert vb.compat_7b(same, FILES, "eu", CUT, "s")["status"] == "compatible"
-    other = report({"x": 1}, inputs={"region": "eu", "now": CUT, "settings_hash": "s",
-                                     "source_files": {**FILES, "history": {"sha256": "zz"}}})
-    v = vb.compat_7b(other, FILES, "eu", CUT, "s")
+def inputs7b(**over):
+    base = {"region": "eu", "now": CUT, "settings_hash": "s", "source_files": FILES,
+            "settings_effective_sha256": "eff", "engine_window_days": 14,
+            "label_window_days": 14}
+    return {**base, **over}
+
+
+def c7b(rep, source="kpi_snapshot_runs", preflight=True, eff="eff", window=14, now=CUT,
+        settings="s"):
+    return vb.compat_7b(rep, FILES, "eu", now, settings, eff, window, preflight, source)
+
+
+def test_a_7b_report_is_the_same_baseline_only_when_everything_matches():
+    same = report({"x": 1}, inputs=inputs7b())
+    assert c7b(same)["status"] == "compatible"
+    other = report({"x": 1}, inputs=inputs7b(source_files={**FILES,
+                                                           "history": {"sha256": "zz"}}))
+    v = c7b(other)
     assert v["status"] == "historical_reference" and v["checks"]["backup_bytes"] is False
-    assert vb.compat_7b(same, FILES, "eu", CUT - H, "s")["status"] == "historical_reference"
-    assert vb.compat_7b(same, FILES, "eu", CUT, "t")["checks"]["settings"] is False
+    assert c7b(same, now=CUT - H)["status"] == "historical_reference"
+    assert c7b(same, settings="t")["checks"]["settings"] is False
+    # review P0-51b: effective settings, windows, preflight, circular provenance
+    assert c7b(same, eff="other")["checks"]["effective_settings"] is False
+    assert c7b(report({"x": 1}, inputs=inputs7b(label_window_days=7)))["checks"][
+        "label_window"] is False
+    assert c7b(same, window=28)["status"] == "historical_reference"
+    assert c7b(same, preflight=False)["checks"]["temporal_preflight"] is False
+    circular = c7b(same, source="pr7b_report_header")
+    assert circular["status"] == "historical_reference"
+    assert circular["checks"]["settings_independently_verified"] is False
+    assert "circular" in circular["settings_note"]
     tampered = {**same, "results": {"x": 2}}
-    assert vb.compat_7b(tampered, FILES, "eu", CUT, "s")["status"] == "invalid"
+    assert c7b(tampered)["status"] == "invalid"
 
 
 def test_a_7a_report_never_binds_and_an_incompatible_window_is_shown(db):
@@ -310,6 +331,7 @@ def test_compute_records_effective_settings_times_and_keeps_projection_apart(db,
     imp.write_text(json.dumps(report({"y": 1}, inputs={"region": "eu", "now": CUT,
                                                        "settings_hash": "other",
                                                        "source_files": files})))
+    assert m["statistics_run"]["settings_source"] == "given"
     c = vb.compute(db.conn, "eu", 168, files, "s", impact_report=str(imp), settings={})
     assert c["baseline"]["correction_impact_7b"]["role"] == "separate historical reference"
     put_mail(db, mail(9, T0 + 24 * H + 60, "expired", item=1608))  # new evidence: new hash
@@ -318,51 +340,106 @@ def test_compute_records_effective_settings_times_and_keeps_projection_apart(db,
 
 
 # -- eligibility and readiness (review P0-52) ---------------------------------------------------
-def shown(db, did, chance=0.8, h=24, rec_price=100, action_price=100, prov=True):
+def shown(db, did, chance=0.8, h=8, rec_price=100, action_price=100, prov=True, rec_qty=5,
+          dur=24, published=T0 - H):
     db.conn.execute("UPDATE dj_decision SET shown_chance = ?, shown_chance_h = ?, rec_kind ="
-                    " 'POST', rec_price = ?, action_price = ?, data_computed_at = ?,"
-                    " data_published_at = ? WHERE decision_id = ?",
-                    (chance, h, rec_price, action_price, T0 - H if prov else None,
-                     T0 - H if prov else None, did))
+                    " 'POST', rec_price = ?, action_price = ?, rec_qty = ?, rec_duration_h = ?,"
+                    " action_duration_h = ?, data_computed_at = ?, data_published_at = ?"
+                    " WHERE decision_id = ?",
+                    (chance, h, rec_price, action_price, rec_qty, dur, dur,
+                     T0 - 2 * H if prov else None, published if prov else None, did))
 
 
-def test_the_10g_funnel_keeps_only_eligible_forecasts(db):
-    items = (2589, 5471, 1608, 7909, 8153, 2592)
-    for i, item in enumerate(items, 1):
-        put_post(db, post(i, item=item, decision=f"i:s:{i}",
-                          at=CUT - 30 * H if i == 4 else T0))
-        put_mail(db, mail(i, T0 + 2 * H, "sold", item=item))
-    journal(db, [dec(f"i:s:{i}", i, item, "POST", 5, 100, "confirmed", 5, link="explicit")
-                 for i, item in enumerate(items, 1)])
-    shown(db, "i:s:1")                                   # eligible
-    shown(db, "i:s:3", action_price=90)                  # action is not the recommendation
-    shown(db, "i:s:4")                                   # posted 30 h before the cutoff
-    shown(db, "i:s:5")
+def test_the_10g_funnel_is_per_horizon_and_keeps_uncertain_forecasts_out(db):
+    # (n, item, posted at, own mails, journal changes, eligible?)
+    cases = [
+        (1, 2589, T0, [(2 * H, "sold")], {}),                              # eligible, 8 h: 1
+        (2, 5471, T0, [(2 * H, "sold")], None),                            # no chance shown
+        (3, 1608, T0, [(2 * H, "sold")], {"action_price": 90}),            # not the rec
+        (4, 7909, T0, [(2 * H, "sold")], {"rec_qty": 10}),                 # other quantity
+        (5, 8153, T0, [(2 * H, "sold")], {"published": T0 + H}),           # published later
+        (6, 2592, CUT - 20 * H, [], {}),                                   # not mature
+        (7, 2593, T0, [(2 * H, "sold")], {}),                              # conflicted
+        (8, 2594, T0, [(24 * H + 60, "expired")], {}),                     # open at 8 h -> 0
+        (9, 2595, T0, [(10 * H, "sold")], {}),                             # sale time unknown
+        (10, 2596, T0, [(30 * H, "sold")], {"h": 24}),                     # 24 h: mail late
+        (11, 2597, T0, [(3 * H, "sold")], {"h": 24}),                      # eligible, 24 h: 1
+        (12, 2598, T0, [(2 * H, "sold")], {"dur": 2}),                     # listing < horizon
+    ]
+    for n, item, at, mails, _j in cases:
+        put_post(db, post(n, item=item, at=at, decision=f"i:s:{n}"))
+        for k, (dt, kind) in enumerate(mails):
+            put_mail(db, mail(100 * n + k, at + dt, kind, item=item))
+    journal(db, [dec(f"i:s:{n}", n, item, "POST", 5, 100, "confirmed", 5, link="explicit",
+                     at=at) for n, item, at, _m, _j in cases])
+    for n, _i, _a, _m, j in cases:
+        if j is not None:
+            shown(db, f"i:s:{n}", **j)
+    db.conn.execute("UPDATE dj_decision SET action_duration_h = 24 WHERE decision_id ="
+                    " 'i:s:12'")                                           # posted for 24 h
+    db.conn.execute("UPDATE my_posts SET duration_h = 2 WHERE decision_id = 'i:s:12'")
     db.conn.execute("INSERT INTO dj_conflict (region, record_id, payload_hash, kind, raw,"
-                    " found_at) VALUES ('eu','i:s:5','x','decision','',?)", (T0,))
-    shown(db, "i:s:6", prov=False)                       # provenance unknown
-    # i:s:2: linked, but no chance shown
+                    " found_at) VALUES ('eu','i:s:7','x','decision','',?)", (T0,))
     g = vb.eligibility_10g(db.conn, "eu", vb.times_of(CUT))
-    f = g["funnel"]
-    assert f["post_decisions"] == 6 and f["with_shown_chance"] == 5
-    assert f["action_is_recommendation"] == 4 and f["with_recommendation_provenance"] == 3
-    assert f["mature_at_chance_horizon"] == 2 and f["unique_or_exact_and_clean"] == 1
-    assert g["eligible_by_horizon_h"] == {24: 1}
+    assert g["eligible_by_horizon_h"] == {8: 2, 24: 1}
+    f8, f24 = g["funnel_by_horizon_h"][8], g["funnel_by_horizon_h"][24]
+    assert f8["with_shown_chance"] == 9 and f8["action_is_recommendation"] == 8
+    assert f8["quantity_and_duration_consistent"] == 6     # rec_qty 10, 2 h listing out
+    assert f8["with_temporal_provenance"] == 5
+    assert f8["mature_at_chance_horizon"] == 4             # the recent post out
+    assert f8["final_outcome_complete_and_clean"] == 3     # the conflict out
+    assert f8["event_decided"] == 2                        # the late sale mail out
+    assert g["decision_by_horizon_h"][8] == {"decided_after_horizon": 1,
+                                             "decided_at_horizon": 2,
+                                             "uncertain_sale_time": 1}
+    assert f24["event_decided"] == 1
+    r8 = g["readiness_by_horizon_h"][8]
+    assert r8["eligible"] == 2 and r8["event_rate"] == 0.5 and not r8["precision_ready"]
+    assert r8["precision_target_n"] < r8["improvement_detection_n"]
+    assert "never" in g["targets"]["pooling"] and "not established" in g["event_semantics"]
 
 
-def test_10h_readiness_blocks_on_missing_components(db):
-    put_post(db, post(1, decision="i:s:1"))
-    put_mail(db, mail(1, T0 + 2 * H, "sold"))
-    journal(db, [dec("i:s:1", 1, 2589, "POST", 5, 100, "confirmed", 5, link="explicit"),
-                 dec("i:s:2", 2, 5471, "VENDOR", 7, 30, "confirmed", 7)])
+def opp_journal(db, n=3, conflict_on=None):
+    for i in range(1, n + 1):
+        put_post(db, post(i, item=2589 + i, decision=f"i:s:{i}"))
+        put_mail(db, mail(i, T0 + 2 * H, "sold", item=2589 + i))
+    journal(db, [dec(f"i:s:{i}", i, 2589 + i, "POST", 5, 100, "confirmed", 5,
+                     link="explicit") for i in range(1, n + 1)])
+    db.conn.execute("UPDATE dj_decision SET baseline_price = 99, arms = 'A:100,B:95'")
+    if conflict_on:
+        db.conn.execute("INSERT INTO dj_conflict (region, record_id, payload_hash, kind, raw,"
+                        " found_at) VALUES ('eu',?,'x','decision','',?)", (conflict_on, T0))
+
+
+def test_10h_stays_not_ready_with_superficially_complete_proxies(db):
+    opp_journal(db, conflict_on="i:s:3")
     rows = vb.build_dataset(db.conn, "eu", CUT, api=False)
     r = vb.readiness_10h(db.conn, "eu", vb.times_of(CUT), rows)
-    assert r["decisions"] == 2 and r["ready"] is False
-    assert {"champion_candidate", "challenger_candidate", "operationally_validated"} \
-        <= set(r["blocking"])
-    assert r["coverage"]["opportunity_identity"] == 1.0
+    assert r["eligible_opportunities"] == 2 and r["conflicted_opportunities"] == 1
+    p = r["proxies_not_validated"]
+    assert p["opportunities_with_baseline_price"] == 1.0
+    assert p["opportunities_with_arms_field"] == 1.0
+    assert p["opportunities_with_complete_linked_outcome"] == 1.0
+    assert r["ready"] is False
+    assert set(r["blocking"]) == {"champion_candidate", "challenger_candidate",
+                                  "economic_outcome", "acquisition_cost", "activity_time",
+                                  "operationally_validated"}
+    assert r["coverage_validated"]["challenger_candidate"] is None
+    assert "arms field is not" in r["blocking_reasons"]["challenger_candidate"]
+    assert "FIFO" in r["blocking_reasons"]["acquisition_cost"]
+
+
+def test_10h_fails_closed_even_when_every_flag_is_on(db, monkeypatch):
+    for flag in ("FULL_CHAMPION_IMPLEMENTED", "CHALLENGER_FORECASTS_RECORDED",
+                 "LINKED_ACQUISITION_COST", "JOURNAL_OPERATIONALLY_ACCEPTED"):
+        monkeypatch.setattr(vb, flag, True)
+    opp_journal(db)
+    rows = vb.build_dataset(db.conn, "eu", CUT, api=False)
+    r = vb.readiness_10h(db.conn, "eu", vb.times_of(CUT), rows)
+    assert r["ready"] is False and "activity_time" in r["blocking"]   # no AH coverage
+    assert "acquisition_cost" in r["blocking"]                        # no linked costs here
     empty = vb.readiness_10h(db.conn, "eu", vb.times_of(T0 - H), [])
-    assert empty["ready"] is False and empty["decisions"] == 0
+    assert empty["ready"] is False and empty["eligible_opportunities"] == 0
 
 
 def test_feasibility_is_computed_from_the_data_never_fixed(db):
@@ -376,11 +453,16 @@ def test_feasibility_is_computed_from_the_data_never_fixed(db):
     assert steps["10H"]["verdict"].startswith("not ready")
     assert steps["10B"]["sample"] == 0 and steps["10B"]["needs_confirmed_api_identity"]
     assert not steps["10D"]["needs_confirmed_api_identity"]
-    g = {"funnel": {}, "eligible_by_horizon_h": {24: 900}}
+    g = {"funnel": {}, "eligible_by_horizon_h": {8: 400, 24: 900},
+         "readiness_by_horizon_h": {
+             8: {"eligible": 400, "precision_ready": True, "improvement_ready": False},
+             24: {"eligible": 900, "precision_ready": True, "improvement_ready": True}}}
     f2 = vb.feasibility(rows, vb.api_label_dependence(rows), {}, 1.0, g,
-                        {"ready": True, "blocking": [], "decisions": 50})
+                        {"ready": True, "blocking": [], "eligible_opportunities": 50})
     s2 = {c["step"]: c for c in f2["corrections"]}
-    assert s2["10G"]["verdict"].startswith("sample sufficient")
+    assert s2["10G"]["sample_by_horizon_h"] == {8: 400, 24: 900}      # never pooled
+    assert "8 h: 400 eligible, precision target reached" in s2["10G"]["verdict"]
+    assert "24 h: 900 eligible, improvement-detection size reached" in s2["10G"]["verdict"]
     assert s2["10H"]["verdict"].startswith("components covered")
 
 

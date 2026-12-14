@@ -737,12 +737,51 @@ def descriptive_questions(rows: list[dict]) -> dict:
 
 
 # -- experiment-specific eligibility and readiness (review P0-52) -------------------------------
+G_STEPS = ("post_decisions", "with_shown_chance", "action_is_recommendation",
+           "quantity_and_duration_consistent", "with_temporal_provenance",
+           "linked_to_one_consistent_post", "mature_at_chance_horizon",
+           "final_outcome_complete_and_clean", "event_decided")
+PRECISION_HALF_WIDTH = 0.05      # 10G precision target: a calibration rate within +-5 points
+EVENT_SEMANTICS = (
+    "the shown chance is the app's c<h> = rec_prob_<h>h (measured fill table, methodology 23):"
+    " a chance at the recommended price, for the app's usual stack, within h hours of a listing"
+    " at least h long. Whether its event is 'every unit sold' or 'at least one unit sold' is"
+    " not established by the model's documentation, so only observations on which both"
+    " readings agree (every unit sold within h, or no unit sold at all) are eligible; a"
+    " partial sale or a sale whose time within h cannot be shown is uncertain and ineligible")
+
+
+def _g_event(book, p, h: int) -> tuple[str, int | None]:
+    """(how, event) for one forecast observation: whether the predicted
+    event happened within h hours, from the final reconciliation. A listing
+    still open at h can be decided later: no unit ever sold -> 0 after the
+    listing ended; every sale mail received by h -> 1 (a mail follows its
+    sale). Anything else is uncertain (a sale mail after h may be a sale
+    before h: mails can lag, PR 9 D-1)."""
+    final = book.outcome(p, HORIZON_H)
+    if completeness_of(final) != "complete" or final["evidence"] not in ("exact", "unique"):
+        return "final_outcome_uncertain", None
+    cls = outcome_class(final, p.quantity)
+    end = p.posted_at + (p.duration_h or 0) * 3600
+    if cls == "none_sold":
+        return ("decided_at_horizon" if end <= p.posted_at + h * 3600
+                else "decided_after_horizon"), 0
+    if cls == "sold_all":
+        at_h = book.outcome(p, h)
+        if at_h["sold_qty"] == p.quantity:
+            return "decided_at_horizon", 1
+        return "uncertain_sale_time", None
+    return "partial_sale_semantics_unknown", None
+
+
 def eligibility_10g(conn, region: str, times: dict) -> dict:
     """The forecast observations a probability recalibration could be
-    scored on, step by step. A journal-linked post is not enough: the chance
-    must have been shown, the action must be the recommendation, its
-    provenance known, the outcome mature at the chance's horizon, complete,
-    with unique or exact evidence and no conflict."""
+    scored on, step by step and PER HORIZON (review P0-52b; never pooled).
+    The forecast, the recommendation, the action and the linked post must
+    agree on price, quantity and duration; the recommendation's data must
+    be computed and published before the decision; the outcome final,
+    complete, exact or unique, clean; the predicted event decided
+    (EVENT_SEMANTICS). Uncertain observations stay ineligible."""
     cut, avail = times["outcome_event_cutoff"], times["evidence_available_by"]
     book = acc.Book(conn, region, cut, avail)
     post_of: dict = defaultdict(list)
@@ -750,86 +789,182 @@ def eligibility_10g(conn, region: str, times: dict) -> dict:
         if p.decision_id:
             post_of[p.decision_id].append(p)
     _a, conflicts = _journal(conn, region)
-    steps: dict = {k: 0 for k in (
-        "post_decisions", "with_shown_chance", "action_is_recommendation",
-        "with_recommendation_provenance", "linked_to_one_post", "mature_at_chance_horizon",
-        "complete_binary_at_horizon", "unique_or_exact_and_clean")}
-    by_h: dict = defaultdict(int)
+    total: dict = {k: 0 for k in G_STEPS}
+    by_h: dict = defaultdict(lambda: {k: 0 for k in G_STEPS})
+    how_by_h: dict = defaultdict(lambda: defaultdict(int))
+    events_by_h: dict = defaultdict(list)
+
+    def step(h, name):
+        total[name] += 1
+        if h is not None:
+            by_h[h][name] += 1
+
     for r in acc._rows(conn, "SELECT * FROM dj_decision WHERE region=? AND at <= ? AND"
                        " imported_at <= ? AND action IN ('POST', 'OVERRIDE')",
                        (region, cut, avail)):
-        steps["post_decisions"] += 1
-        if r.get("shown_chance") is None or not r.get("shown_chance_h"):
+        h = int(r["shown_chance_h"]) if r.get("shown_chance_h") else None
+        step(h, "post_decisions")
+        c = r.get("shown_chance")
+        if c is None or h is None or not 0 <= c <= 1:
             continue
-        steps["with_shown_chance"] += 1
+        step(h, "with_shown_chance")
         if not (r["action"] == "POST" and r.get("rec_kind") == "POST"
                 and r.get("rec_price") is not None and r.get("action_price") == r["rec_price"]):
             continue
-        steps["action_is_recommendation"] += 1
-        if r.get("data_computed_at") is None or r.get("data_published_at") is None:
+        step(h, "action_is_recommendation")
+        aq, ad = r.get("action_qty"), r.get("action_duration_h")
+        if aq is None or ad is None or ad < h \
+                or (r.get("rec_qty") is not None and aq != r["rec_qty"]) \
+                or (r.get("rec_duration_h") is not None and ad != r["rec_duration_h"]):
             continue
-        steps["with_recommendation_provenance"] += 1
+        step(h, "quantity_and_duration_consistent")
+        comp, pub, at = r.get("data_computed_at"), r.get("data_published_at"), r["at"]
+        loaded = r.get("data_loaded_at")
+        if comp is None or pub is None or not comp <= pub <= at \
+                or (loaded is not None and not pub <= loaded <= at):
+            continue
+        step(h, "with_temporal_provenance")
         found = post_of.get(r["decision_id"], [])
         if len(found) != 1:
             continue
         p = found[0]
-        steps["linked_to_one_post"] += 1
-        h = int(r["shown_chance_h"])
+        if (p.unit_price, p.quantity, p.duration_h) != (r["action_price"], aq, ad):
+            continue
+        step(h, "linked_to_one_consistent_post")
         if p.posted_at + (h + oc.MATURE_H) * 3600 > cut:
             continue
-        steps["mature_at_chance_horizon"] += 1
-        o = book.outcome(p, h)
-        if outcome_class(o, p.quantity) not in ("sold_all", "none_sold"):
+        step(h, "mature_at_chance_horizon")
+        how, event = _g_event(book, p, h)
+        how_by_h[h][how] += 1
+        if how == "final_outcome_uncertain" or r["decision_id"] in conflicts:
             continue
-        steps["complete_binary_at_horizon"] += 1
-        if o["evidence"] not in ("exact", "unique") or r["decision_id"] in conflicts:
+        step(h, "final_outcome_complete_and_clean")
+        if event is None:
             continue
-        steps["unique_or_exact_and_clean"] += 1
-        by_h[h] += 1
-    return {"funnel": steps, "eligible_by_horizon_h": dict(sorted(by_h.items())),
-            "event": "every unit sold within the chance's horizon (a partial sale is not an"
-                     " observation of that event)"}
+        step(h, "event_decided")
+        events_by_h[h].append((c, event))
+    precision_n = math.ceil(Z_A ** 2 * 0.25 / PRECISION_HALF_WIDTH ** 2)
+    improvement_n = n_for(0.5, PRECISION_HALF_WIDTH) or 0
+    readiness = {}
+    for h in sorted(set(by_h) | set(events_by_h)):
+        n = len(events_by_h[h])
+        readiness[h] = {
+            "eligible": n,
+            "mean_shown_chance": _round(sum(c for c, _e in events_by_h[h]) / n) if n else None,
+            "event_rate": _round(sum(e for _c, e in events_by_h[h]) / n) if n else None,
+            "precision_target_n": precision_n,
+            "precision_ready": n >= precision_n,
+            "improvement_detection_n": improvement_n,
+            "improvement_ready": n >= improvement_n}
+    return {"funnel": total, "funnel_by_horizon_h": {h: by_h[h] for h in sorted(by_h)},
+            "decision_by_horizon_h": {h: dict(sorted(v.items()))
+                                      for h, v in sorted(how_by_h.items())},
+            "eligible_by_horizon_h": {h: len(events_by_h[h]) for h in sorted(events_by_h)},
+            "readiness_by_horizon_h": readiness,
+            "event_semantics": EVENT_SEMANTICS,
+            "targets": {
+                "precision": f"a calibration rate within +-{PRECISION_HALF_WIDTH:.2f} at p 0.5"
+                             f" (95 %): {precision_n} per horizon",
+                "improvement": f"detect a {PRECISION_HALF_WIDTH:.2f} shift at p 0.5 (two-sided"
+                               f" 5 %, power 80 %): {improvement_n} per horizon",
+                "pooling": "never: each horizon must reach its own target"}}
+
+
+# What exists today (review P0-52c). Each is a fact about the code and the
+# operational state, changed only by the PR that builds or validates it.
+FULL_CHAMPION_IMPLEMENTED = False      # 04 §4.6 / 07 §1 economic Champion
+CHALLENGER_FORECASTS_RECORDED = False  # no journal field holds a Challenger's own recommendation
+LINKED_ACQUISITION_COST = False        # costs are FIFO estimates, not lots linked to sales
+ACTIVITY_TIME_ESTABLISHED = False      # AH/mailbox open-close coverage cannot be established
+JOURNAL_OPERATIONALLY_ACCEPTED = False # PR 6 / PR 8 acceptance pending; VENDOR / DE unvalidated
 
 
 def readiness_10h(conn, region: str, times: dict, rows: list[dict]) -> dict:
-    """The eligible opportunity universe (journal decisions and their
-    opportunities, not post outcomes) and the coverage of each component an
-    economic comparison needs, against READINESS. Computed, never assumed."""
+    """Fail-closed readiness of an economic comparison (review P0-52c). The
+    denominator is the ELIGIBLE OPPORTUNITIES (journal opportunities made by
+    the cutoff, imported by the availability time, with no conflicted
+    decision). Validated coverage is given only for a component that exists;
+    otherwise it is None and blocks. Proxies (a non-empty arms field, an
+    observed AH interval, FIFO cost estimates, outcomes of linked posts) are
+    reported apart and never count as validated coverage."""
     cut, avail = times["outcome_event_cutoff"], times["evidence_available_by"]
     dec = acc._rows(conn, "SELECT decision_id, opportunity_id, action, baseline_price, arms,"
                     " exec_status FROM dj_decision WHERE region=? AND at <= ? AND imported_at"
                     " <= ?", (region, cut, avail))
-    opps = {d["opportunity_id"] for d in dec if d["opportunity_id"]}
-    n = len(dec)
+    _a, conflicts = _journal(conn, region)
+    by_opp: dict = defaultdict(list)
+    for d in dec:
+        if d["opportunity_id"]:
+            by_opp[d["opportunity_id"]].append(d)
+    eligible = {o: ds for o, ds in by_opp.items()
+                if not any(d["decision_id"] in conflicts for d in ds)}
+    n = len(eligible)
     linked = {r["decision_id"]: r for r in rows if r["decision_id"]}
 
     def share(k):
         return round(k / n, 4) if n else None
-    econ = sum(1 for d in dec if (d["decision_id"] in linked and linked[d["decision_id"]][
-        "completeness"] == "complete") or (d["action"] == "VENDOR"
-                                           and d["exec_status"] == "confirmed"))
-    unval = sum(1 for d in dec if d["action"] in oc.UNVALIDATED)
+
+    def any_of(pred):
+        return share(sum(1 for ds in eligible.values() if any(pred(d) for d in ds)))
     since = min((r["posted_at"] for r in rows), default=cut)
     t = acc.time_spent(conn, region, since, cut)
     book = acc.Book(conn, region, cut, avail)
     cb = acc.cost_basis(conn, region, book, {p.key for p in book.posts}, HORIZON_H)
     sold = cb["sold_units_reported"]
+    proxies = {
+        "decisions_with_opportunity_id": share(sum(1 for d in dec if d["opportunity_id"]))
+        if n else None,
+        "opportunities_with_baseline_price": any_of(lambda d: d["baseline_price"] is not None),
+        "opportunities_with_arms_field": any_of(lambda d: bool(d["arms"])),
+        "opportunities_with_complete_linked_outcome": any_of(
+            lambda d: d["decision_id"] in linked
+            and linked[d["decision_id"]]["completeness"] == "complete"),
+        "sold_units_with_fifo_cost_estimate": round(cb["fifo_estimated"]["units"] / sold, 4)
+        if sold else None,
+        "ah_open_observed_minutes": t["ah_open"]["observed_min"],
+        "opportunities_with_unvalidated_action": any_of(lambda d: d["action"]
+                                                        in oc.UNVALIDATED)}
     coverage = {
-        "opportunity_identity": share(sum(1 for d in dec if d["opportunity_id"])),
-        "champion_candidate": share(sum(1 for d in dec if d["baseline_price"] is not None)),
-        "challenger_candidate": share(sum(1 for d in dec if d["arms"])),
-        "economic_outcome": share(econ),
-        "acquisition_cost": round(cb["fifo_estimated"]["units"] / sold, 4) if sold else None,
-        "activity_time": (1.0 if t["ah_open"]["observed_min"] > 0 else 0.0) if n else None,
-        "operationally_validated": share(n - unval)}
+        "opportunity_identity": share(n) if n else None,
+        "champion_candidate": proxies["opportunities_with_baseline_price"]
+        if FULL_CHAMPION_IMPLEMENTED else None,
+        "challenger_candidate": proxies["opportunities_with_arms_field"]
+        if CHALLENGER_FORECASTS_RECORDED else None,
+        "economic_outcome": proxies["opportunities_with_complete_linked_outcome"]
+        if LINKED_ACQUISITION_COST else None,
+        "acquisition_cost": proxies["sold_units_with_fifo_cost_estimate"]
+        if LINKED_ACQUISITION_COST else None,
+        "activity_time": None,
+        "operationally_validated": (share(n) - (proxies["opportunities_with_unvalidated_action"]
+                                                or 0)) if n and JOURNAL_OPERATIONALLY_ACCEPTED
+        else None}
+    reasons = {
+        "champion_candidate": None if FULL_CHAMPION_IMPLEMENTED else
+        "the full economic Champion does not exist",
+        "challenger_candidate": None if CHALLENGER_FORECASTS_RECORDED else
+        "Challenger recommendations are not recorded (an arms field is not a Challenger"
+        " forecast)",
+        "economic_outcome": None if LINKED_ACQUISITION_COST else
+        "an economic outcome needs the acquisition cost of the units sold",
+        "acquisition_cost": None if LINKED_ACQUISITION_COST else
+        "FIFO estimates are not linked acquisition costs",
+        "activity_time": "activity-time coverage cannot be established (an observed AH"
+                         " interval is not coverage of the period)"
+        if not ACTIVITY_TIME_ESTABLISHED else None,
+        "operationally_validated": None if JOURNAL_OPERATIONALLY_ACCEPTED else
+        "journal operational acceptance pending; VENDOR / DISENCHANT unvalidated",
+        "opportunity_identity": None if n else "no eligible opportunity"}
     blocking = sorted(k for k, need in READINESS.items()
-                      if coverage[k] is None or coverage[k] < need)
-    return {"opportunities": len(opps), "decisions": n, "coverage": coverage,
-            "thresholds": READINESS, "blocking": blocking or ([] if n else ["no decisions"]),
-            "ready": not blocking and n > 0,
-            "full_champion": "not implemented: the economic Champion of 04 §4.6 / 07 §1"
-                             " (vendor, disenchant, hold, 24 h repost) remains to be built and"
-                             " validated before 10H"}
+                      if (v := coverage[k]) is None or v < need)
+    return {"eligible_opportunities": n, "decisions": len(dec),
+            "conflicted_opportunities": len(by_opp) - n,
+            "denominator": "eligible opportunities (no conflicted decision)",
+            "coverage_validated": coverage, "proxies_not_validated": proxies,
+            "blocking_reasons": {k: reasons[k] or "below threshold" for k in blocking},
+            "thresholds": READINESS, "blocking": blocking, "ready": not blocking,
+            "full_champion": "implemented" if FULL_CHAMPION_IMPLEMENTED else
+            "not implemented: the economic Champion of 04 §4.6 / 07 §1 (vendor, disenchant,"
+            " hold, 24 h repost) remains to be built and validated before 10H"}
 
 
 # -- feasibility (planning estimates) -------------------------------------------------------------
@@ -852,10 +987,22 @@ def feasibility(rows: list[dict], dep: dict, decisions: dict, weeks: float,
     fs_rate = l2["api_false_sale_rate"]
     exact_10b = exact_mde_decrease(fs_rate or 0.0, neg_n)
     n_diff = n_for(sold_rate if sold_rate is not None else 0.5, PLANNING_EFFECT, design, 2)
-    g = g or {"funnel": {}, "eligible_by_horizon_h": {}}
-    g_n = sum(g["eligible_by_horizon_h"].values())
-    g_needed = n_for(0.5, 0.05)            # a calibration error within +-5 points at p ~ .5
-    hready = hready or {"ready": False, "blocking": ["no journal"], "decisions": 0}
+    g = g or {"funnel": {}, "eligible_by_horizon_h": {}, "readiness_by_horizon_h": {}}
+    g_ready = g.get("readiness_by_horizon_h") or {}
+    g_n = {h: v["eligible"] for h, v in g_ready.items()}
+
+    def g_verdict():
+        if not any(g_n.values()):
+            return "not evaluable: no eligible forecast observation at any horizon"
+        parts = []
+        for h, v in sorted(g_ready.items()):
+            state = ("improvement-detection size reached" if v["improvement_ready"]
+                     else "precision target reached" if v["precision_ready"]
+                     else "below the precision target")
+            parts.append(f"{h} h: {v['eligible']} eligible, {state}")
+        return "; ".join(parts) + " (per horizon, never pooled; exploratory until a" \
+                                  " prospective sample)"
+    hready = hready or {"ready": False, "blocking": ["no journal"], "eligible_opportunities": 0}
     confirmed = sum(1 for r in rows if r["api_identity"] == "confirmed")
 
     def weeks_for(n_needed):
@@ -927,15 +1074,11 @@ def feasibility(rows: list[dict], dep: dict, decisions: dict, weeks: float,
             {"step": "10G", "correction": "probability recalibration",
              "acceptance": "empirical",
              "design": "paired: the same forecast observations scored by both maps, holdout",
-             "eligibility": g, "sample": g_n, "planning_n_per_horizon": g_needed,
-             "needs_confirmed_api_identity": False,
-             "verdict": ("not evaluable: no eligible forecast observation" if not g_n else
-                         "eligible observations below the planning size" if g_n < g_needed
-                         else "sample sufficient for planning; still exploratory until a"
-                              " prospective sample")},
+             "eligibility": g, "sample_by_horizon_h": g_n,
+             "needs_confirmed_api_identity": False, "verdict": g_verdict()},
             {"step": "10H", "correction": "Champion-Challenger economic experiments",
              "acceptance": "economic", "design": "shadow (paired on the same opportunities)",
-             "readiness": hready, "sample": hready.get("decisions", 0),
+             "readiness": hready, "sample": hready.get("eligible_opportunities", 0),
              "needs_confirmed_api_identity": False,
              "verdict": ("not ready: " + ", ".join(hready["blocking"])) if not hready["ready"]
              else "components covered; the sample sizes of 04 §4.3 still apply"},
@@ -980,19 +1123,43 @@ def _verdict(checks: dict) -> dict:
     return {"status": status, "checks": checks}
 
 
-def compat_7b(rep: dict, files: dict, region: str, stats_now: int, settings_hash: str) -> dict:
-    """A PR 7B report is the same baseline only on the same backup bytes,
-    region, statistics time and settings."""
+INDEPENDENT_SETTINGS = ("kpi_snapshot_runs", "given")
+
+
+def compat_7b(rep: dict, files: dict, region: str, stats_now: int, settings_hash: str,
+              effective_sha: str | None = None, window_days: int | None = None,
+              preflight_ok: bool = False, settings_source: str = "kpi_snapshot_runs") -> dict:
+    """A PR 7B report is the same experimental baseline only on the same
+    backup bytes, region, statistics time, recorded and EFFECTIVE settings
+    (defaults included), engine and label windows, and a successful
+    temporal preflight here (review P0-51b). Settings this tool took from
+    the report itself match it by construction: that is circular, reported
+    as 'not independently verified', and the report is then a historical
+    reference, never the same baseline."""
     inp = (rep.get("header") or {}).get("inputs") or {}
     sf = inp.get("source_files") or {}
     checks = {
         "content_hash": _report_hash_ok(rep),
         "region": inp.get("region") == region,
-        "backup_bytes": bool(sf) and all(sf.get(k, {}).get("sha256") == v.get("sha256")
-                                         for k, v in files.items()),
+        "backup_bytes": bool(sf) and bool(files) and all(
+            sf.get(k, {}).get("sha256") == v.get("sha256") for k, v in files.items()),
         "statistics_time": inp.get("now") == stats_now,
-        "settings": inp.get("settings_hash") == settings_hash}
-    return _verdict(checks)
+        "settings": inp.get("settings_hash") == settings_hash,
+        "effective_settings": effective_sha is not None
+        and inp.get("settings_effective_sha256") == effective_sha,
+        "engine_window": window_days is not None
+        and inp.get("engine_window_days") == window_days,
+        "label_window": window_days is not None
+        and inp.get("label_window_days") == window_days,
+        "temporal_preflight": bool(preflight_ok),
+        "settings_independently_verified": settings_source in INDEPENDENT_SETTINGS}
+    out = _verdict(checks)
+    out["settings_source"] = settings_source
+    if not checks["settings_independently_verified"]:
+        out["settings_note"] = ("the statistics settings were taken from this report's own"
+                                " header (the backup does not record them): agreement is"
+                                " circular, not an independent verification")
+    return out
 
 
 def compat_7a(rep: dict, region: str, stamp: str, cutoff: int, events_between: int,
@@ -1130,8 +1297,7 @@ def run(folder: Path, stamp: str, work: Path, out: Path, horizon_h: int = HORIZO
         conn = ci.connect_copy(history)
         try:
             result = compute(conn, REGION, horizon_h, files, stamp, pit_report, impact_report,
-                             settings)
-            result["manifest"]["statistics_run"]["settings_source"] = source
+                             settings, settings_source=source)
         finally:
             conn.close()
     finally:
@@ -1148,9 +1314,11 @@ def run(folder: Path, stamp: str, work: Path, out: Path, horizon_h: int = HORIZO
 def compute(conn, region: str, horizon_h: int, files: dict, stamp: str,
             pit_report: str | None = None, impact_report: str | None = None,
             settings: dict | None = None, event_cutoff: int | None = None,
-            available_by: int | None = None) -> dict:
+            available_by: int | None = None, settings_source: str | None = None) -> dict:
     """Everything, on an open copy (the five times: times_of)."""
     stored = ci.stored_run(conn, region, settings)
+    settings_source = settings_source or ("given" if settings is not None
+                                          else "kpi_snapshot_runs")
     times = times_of(stored["now"], event_cutoff, available_by)
     temporal = temporal_checks(conn, region, times)
     rows = build_dataset(conn, region, times, horizon_h)
@@ -1177,7 +1345,9 @@ def compute(conn, region: str, horizon_h: int, files: dict, stamp: str,
         pnow = int((pit.get("header") or {}).get("now") or cut)
         compat_a = compat_7a(pit, region, stamp, cut, _events_between(conn, region, pnow, cut),
                              len(rows))
-    compat_b = compat_7b(impact, files, region, stored["now"], stored["settings_hash"]) \
+    compat_b = compat_7b(impact, files, region, stored["now"], stored["settings_hash"],
+                         content_sha256(pitbacktest.canonical(effective)), window,
+                         temporal["preflight"]["status"] == "ok", settings_source) \
         if impact else None
     manifest = {
         "dataset_version": DATASET_VERSION, "analysis_status": ANALYSIS_STATUS,
@@ -1189,7 +1359,9 @@ def compute(conn, region: str, horizon_h: int, files: dict, stamp: str,
                    "posts": len(posts), "mails": len(mails)},
         "code": {**pitbacktest.code_version(), "package_sha256": ci.code_hash()},
         "pairing_parameters": oc.PARAMS, "accounting_policy": oc.POLICY_VERSION,
-        "statistics_run": {k: stored[k] for k in ("now", "run_id", "basis", "settings_hash")},
+        "statistics_run": {**{k: stored[k] for k in ("now", "run_id", "basis",
+                                                      "settings_hash")},
+                           "settings_source": settings_source},
         "statistics_settings_effective": effective,
         "statistics_settings_effective_sha256": content_sha256(pitbacktest.canonical(effective)),
         "times": times, "temporal_checks": temporal,
