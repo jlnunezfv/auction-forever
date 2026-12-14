@@ -1775,32 +1775,54 @@ worked out for any action here: outcomes are PR 9's.</p>
 """),
         ("outcomes", "32. Outcomes and accounting: one pairing, versioned (Phase 0, PR 9)", """
 <p><b>One pairing.</b> Every mailbox result (sale, expiry, cancellation) is tied to your posts by
-one engine, always on the same character, item and suffix. A mail gets one class:
-<b>exact</b> (a sale mail carrying the post's trusted auction id), <b>unique</b> (exactly one post
-fits its own evidence and has room for its units), <b>ambiguous</b> (several posts fit, or two mails
-contend for one post: no unit is given) or <b>unknown</b> (no post fits; the failing rule is kept).
-Evidence: a sale must be within 0.2 % of the post's unit price and arrive between 10 minutes
-before the post and 2 hours after its listing ended; an expiry must arrive within 15 minutes of
-the post time plus its duration (a post of unknown duration never takes one); a cancellation
-must fall inside the listing time. Decided in rounds, independent of input order. The two older
-pairings (calibration and Selling results) are unchanged; their differences with this engine are
-listed with a reason.</p>
-<p><b>Outcomes in time.</b> Each post has an outcome at 24, 72 and 168 hours, built only from mails
-that had arrived by then. Units with no mail that can be given are <b>unresolved</b>, never "not
-sold"; units still listed are pending; an unknown deposit stays unknown. Outcomes are versions
-added only when their content changes (first, late evidence, a new pairing code), recomputed
-until the horizon plus 7 days and then frozen; nothing is updated or deleted. Journal decisions
-take the outcome of their own post; a vendor sale counts only when its gold was confirmed; a
-disenchant never has a realized value.</p>
-<p><b>Accounting.</b> Net realized gold = sale proceeds − auction house cut − deposits lost on
-expired or cancelled posts. A cost you do not know is never counted as zero: proceeds of units
-with no known purchase cost are reported apart. Gold moved between your own characters and gold
-the ledger did not see are not income. The report also shows how concentrated the results are
-(top items, repeated expiries), how far posts of one item are from independent, vendor value
-versus relisting, and how much negative evidence (expiries tied to their post) exists. The
-North Star income per active hour is not computable yet (auction house time is not recorded);
-only labelled proxies are shown. Nothing here changes a price, a recommendation or anything in
-game.</p>
+one engine, on the same character, realm (when both are known), auction house (when both are
+known), item and suffix. A mail gets one class: <b>exact</b> (confirmed identity: one auction id
+on both sides, in one id namespace, with nothing else contradicting it), <b>unique</b> (a
+heuristic match: exactly one post fits its evidence and has room for its units), <b>ambiguous</b>
+(several posts fit, or mails contend for one post: no unit is given) or <b>unknown</b> (no post
+fits; the failing rule is kept). Your posts carry the game client's auction id; a sale mail
+carries an API auction id found by matching, and the two are not known to be the same id
+namespace, so ids neither confirm nor exclude a pairing and no mail is exact today. Evidence: a
+sale within 0.2 % of the post's unit price (a sale mail without a price is weaker evidence,
+labelled so) between 10 minutes before the post and 2 hours after its listing ended; an expiry
+within 15 minutes of the post time plus its duration ("residual" when part of the post had sold,
+"full" otherwise); a cancellation inside the listing time. Decided in rounds, independent of
+input order. Linking a post to an API auction (needed to check the API's labels) is a separate,
+heuristic measurement and never feeds this pairing. The two older pairings (calibration and
+Selling results) are unchanged; their differences with this engine are listed with a reason.</p>
+<p><b>Outcomes in time.</b> Each post has an outcome at 24, 72 and 168 hours after it was made,
+built from the mails received by then (event time). It is a reconstruction from the evidence
+imported so far, not what the app knew at that moment: mails imported after the cutoff are
+counted as late. An outcome is <b>provisional</b> until a day after its cutoff, then
+<b>mature</b>, and <b>frozen</b> a week after its cutoff; only a version computed mature can be
+frozen, so a late run never freezes provisional figures. Versions are only added (first, late
+evidence, matured, a new pairing code). Units with no mail that can be given are unresolved,
+never "not sold". Journal decisions take the outcome of their own post (and name its version);
+the execution evidence used is the one recorded by the cutoff, so a later buyback never changes
+an earlier horizon; decisions with contradicted evidence (the journal's conflict rules) or named
+by several posts have no outcome values; vendor sales and disenchants stay operationally
+unvalidated until the in-game tests pass; a disenchant never has a realized value; WAIT and NONE
+are an inferred holding, not proof that the same units were held throughout.</p>
+<p><b>Per-post outcomes are not added up for money.</b> Each post uses its own cutoff, so one
+mail can sit on one post at one cutoff and on another later. The accounting reconciles every
+post and mail once at one common cutoff, where each mail, unit and deposit counts once (checked
+on every report).</p>
+<p><b>Accounting.</b> Layers, each with what is unknown reported apart and never as zero: gross
+proceeds; proceeds after a known auction house cut; auction house contribution after the deposits
+lost on failed listings; realized profit only where a purchase cost can be attributed. The
+deposit of a post is split exactly into returned (sold units), lost (expired or cancelled units)
+and unresolved (unknown). Purchase costs come from one lot ledger over all history, per
+character, item and suffix: each lot is used once, never for units posted before it was bought,
+and craft purchases are treated as consumed. Every such cost is an estimate (first in first out
+on an incomplete inventory history); proceeds of units with no purchase behind them are not
+profit. Gold moved between your own characters and gold the ledger did not see are not income;
+vendor gold is already in the cash flow and is not added again. The report names its scopes
+(cash-flow period, posting cohort, outcome horizon, evidence cutoff, activity time; there is no
+inventory snapshot) and shows concentration, independence of repeated posts (against a shuffled
+reference, descriptive only), per-attempt vendor comparisons (never summed into liquidation
+value) and negative evidence. The agreed North Star proxy is net auction house cash per logged-in
+hour, purchases included; income per active hour (INGPAH) is not computable yet. Nothing here
+changes a price, a recommendation or anything in game.</p>
 """),
     ]
 

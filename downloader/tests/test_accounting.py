@@ -44,33 +44,125 @@ def setup_sales(db):
     oc.update(db.conn, "eu", now=T0 + 200 * H)
 
 
+CUT = T0 + 200 * H        # one evidence cutoff for every report of a test
+
+
+def rep(db, since=T0 - H, until=T0 + H, **kw):
+    kw.setdefault("cutoff", CUT)
+    return acc.report(db.conn, "eu", since, until, **kw)
+
+
 def test_realized_counts_only_reconciled_sales(db):
     setup_sales(db)
-    r = acc.report(db.conn, "eu", T0 - H, T0 + H, horizon_h=168)["realized"]["totals"]
-    assert (r["sold_qty"], r["gross"], r["cut"]) == (10, 1000, 50)
-    assert (r["expired_qty"], r["unresolved_qty"]) == (5, 4)    # post 3: no mail -> unresolved
-    assert r["deposit_lost"] == 20 and r["deposit_returned"] == 50
-    assert r["net_realized"] == 1000 - 50 - 20                  # an auction is not a sale
+    r = rep(db, horizon_h=168)["realized"]
+    t = r["totals"]
+    assert (t["sold_qty"], t["gross_known"], t["cut_known"]) == (10, 1000, 50)
+    assert (t["expired_qty"], t["unresolved_qty"]) == (5, 4)    # post 3: no mail -> unresolved
+    assert t["deposit_lost_known"] == 20 and t["deposit_returned"] == 50
+    assert t["deposit_unresolved"] == 16                         # post 3: unknown, not zero
+    assert t["ah_contribution_known"] == 1000 - 50 - 20          # an auction is not a sale
+    assert r["sensitivity_to_unresolved"]["deposit_lost_range"] == [20, 36]
+    assert r["fully_supported"]["contribution"] == 930
 
 
 def test_unknown_cost_is_never_zero(db):
     setup_sales(db)
-    cb = acc.report(db.conn, "eu", T0 - H, T0 + H)["cost_basis"]
-    assert cb["known_cost"]["units"] == 0
-    assert cb["unknown_cost"] == {"units": 10, "proceeds": 950, "realized_profit": None}
+    cb = rep(db)["cost_basis"]
+    assert cb["fifo_estimated"]["units"] == 0
+    assert cb["unknown_cost"] == {"units": 10, "by_reason": {"no_purchase": 10},
+                                  "proceeds_after_cut": 950, "profit": None}
 
 
-def test_purchases_before_the_sale_give_a_cost_first_in_first_out(db):
+def test_purchases_before_the_post_give_an_estimated_cost(db):
     buy(db, T0 - 5 * H, 6, 40)
     buy(db, T0 - 4 * H, 10, 60)
-    buy(db, T0 + 50 * H, 10, 1)                                  # after the sale: not used
+    buy(db, T0 + H, 10, 1)                                       # after the post: never these units
     buy(db, T0 - 6 * H, 10, 1, paper=1)                          # a paper trade: not used
     setup_sales(db)
-    cb = acc.report(db.conn, "eu", T0 - H, T0 + H)["cost_basis"]
-    assert cb["known_cost"] == {"units": 10, "cost": 6 * 40 + 4 * 60, "proceeds": 950,
-                                "realized_profit": 950 - 480}
-    assert cb["unknown_cost"]["units"] == 0
+    cb = rep(db)["cost_basis"]
+    f = cb["fifo_estimated"]
+    assert (f["units"], f["cost"], f["proceeds_after_cut"]) == (10, 6 * 40 + 4 * 60, 950)
+    assert f["estimated_profit"] == 950 - 480 and "estimated" in f["label"]
+    assert cb["unknown_cost"]["units"] == 0 and cb["actual_linked"]["units"] == 0
     assert cb["purchase_sections"] == {"flip": 10}
+
+
+def test_a_purchase_after_the_post_never_pays_for_its_units(db):
+    put_post(db, post(1, qty=5))
+    buy(db, T0 + 600, 5, 10)                                     # bought after posting
+    put_mail(db, mail(1, T0 + 2 * H, "sold"))
+    cb = rep(db)["cost_basis"]
+    assert cb["unknown_cost"]["by_reason"] == {"lot_bought_after_the_post": 5}
+
+
+def test_lots_are_used_once_across_periods_and_prior_sales(db):
+    # two non-overlapping periods: a lot used by the first sale is gone for the second
+    buy(db, T0 - H, 5, 10)
+    put_post(db, post(1, qty=5))
+    put_post(db, post(2, at=T0 + 50 * H, qty=5))
+    put_mail(db, mail(1, T0 + 2 * H, "sold"))
+    put_mail(db, mail(2, T0 + 52 * H, "sold"))
+    one = rep(db, T0 - H, T0 + 40 * H)["cost_basis"]
+    two = rep(db, T0 + 40 * H, T0 + 80 * H)["cost_basis"]
+    both = rep(db, T0 - H, T0 + 80 * H)["cost_basis"]
+    assert one["fifo_estimated"]["units"] == 5 and two["fifo_estimated"]["units"] == 0
+    assert two["unknown_cost"]["by_reason"] == {"lots_already_used": 5}
+    for k in ("units", "cost"):
+        assert one["fifo_estimated"][k] + two["fifo_estimated"][k] == both["fifo_estimated"][k]
+    assert one["unknown_cost"]["units"] + two["unknown_cost"]["units"] == \
+        both["unknown_cost"]["units"]
+
+
+def test_partial_sales_use_lots_at_their_own_mail_times(db):
+    buy(db, T0 - H, 4, 10)
+    a, b = post(1, qty=10, dur=48), post(2, at=T0 + 600, qty=6, unit=200)
+    put_post(db, a)
+    put_post(db, b)
+    put_mail(db, mail(1, T0 + 5 * H, "sold", qty=6))             # a, later
+    put_mail(db, mail(2, T0 + 2 * H, "sold", qty=6, unit=200))   # b, first: takes the 4 units
+    cb = rep(db)["cost_basis"]
+    assert cb["fifo_estimated"]["units"] == 4
+    assert cb["fifo_estimated"]["proceeds_after_cut"] == round((1200 - 60) / 6 * 4)
+
+
+def test_other_characters_and_craft_purchases_give_no_cost(db):
+    db.conn.execute("INSERT INTO my_buys (region, character, bought_at, item_id, quantity,"
+                    " unit_price, source, paper, buy_for) VALUES ('eu','Helms-',?,2589,5,10,"
+                    "'buy tab',0,'flip')", (T0 - H,))
+    buy(db, T0 - H, 5, 10, item=5471, buy_for="craft")
+    put_post(db, post(1))
+    put_post(db, post(2, item=5471))
+    put_mail(db, mail(1, T0 + 2 * H, "sold"))
+    put_mail(db, mail(2, T0 + 2 * H, "sold", item=5471))
+    cb = rep(db)["cost_basis"]
+    assert cb["unknown_cost"]["by_reason"] == {"craft_lots_only": 5,
+                                               "lot_of_another_character": 5}
+
+
+def test_unknown_money_is_never_zero(db):
+    put_post(db, post(1, dep=None))                              # deposit unknown
+    put_post(db, post(2, item=5471))
+    put_post(db, post(3, item=8153))
+    put_mail(db, mail(1, T0 + 2 * H, "sold", no_price=True))     # gross unknown
+    put_mail(db, mail(2, T0 + 2 * H, "sold", item=5471, unit=100, gross=500, cut=None))
+    put_mail(db, mail(3, T0 + 3 * H, "cancelled", item=8153))
+    r = rep(db)["realized"]
+    t, inc = r["totals"], r["incomplete"]
+    assert inc["sold_units_gross_unknown"] == 5 and inc["sold_units_cut_unknown"] == 5
+    assert inc["gross_with_cut_unknown"] == 500 and inc["posts_deposit_unknown"] == 1
+    assert t["gross_known"] == 500 and t["proceeds_after_known_cut"] == 0
+    assert t["deposit_lost_known"] == 40                         # the cancelled post
+    assert r["fully_supported"]["posts"] == 1                    # the cancellation only
+
+
+def test_repeated_failed_listings_are_counted_per_item(db):
+    for n in range(3):
+        put_post(db, post(n + 1, at=T0 + n * 25 * H))
+        put_mail(db, mail(n + 1, T0 + n * 25 * H + 24 * H + 5))
+    fc = rep(db, T0 - H, T0 + 100 * H)["failures_and_concentration"]
+    assert fc["items_failed_twice_or_more"] == 1 and fc["deposit_lost_on_those"] == 120
+    va = rep(db, T0 - H, T0 + 100 * H)["vendor_per_attempt"]
+    assert "never summed" in va["note"]
 
 
 def test_transfers_between_own_characters_and_untracked_gold_are_not_wealth(db):
@@ -87,44 +179,64 @@ def test_transfers_between_own_characters_and_untracked_gold_are_not_wealth(db):
     assert cf["ah_net_cash"] == 1000
 
 
-def test_ingpah_is_not_computable_and_proxies_are_labelled(db):
+def test_ingpah_is_not_computable_and_the_agreed_proxy_comes_first(db):
     setup_sales(db)
-    rep = acc.report(db.conn, "eu", T0 - H, T0 + H)
-    assert rep["ingpah"]["status"] == "not computable"
-    assert rep["proxies"]["net_realized_per_observed_ah_hour"] is None
-    assert rep["proxies"]["ah_time_status"].startswith("unavailable")
-    assert "not INGPAH" in rep["proxies"]["label"]
+    ledger(db, "Jhul-", T0, "login", 0, seq=1)
+    ledger(db, "Jhul-", T0 + 600, "ah_buy", -300, seq=2)
+    ledger(db, "Jhul-", T0 + 900, "ah_sale", 1000, seq=3)
+    ledger(db, "Jhul-", T0 + 1800, "logout", 0, seq=4)
+    r = rep(db)
+    assert r["ingpah"]["status"] == "not computable"
+    ns = r["proxies"]["north_star_proxy"]
+    assert ns["value"] == pytest.approx(700 / 0.5)               # purchases included
+    assert r["proxies"]["ah_contribution_per_observed_ah_hour"]["status"].startswith(
+        "unavailable")
+    assert "not INGPAH" in r["proxies"]["label"]
+    assert r["scopes"]["inventory_snapshot"] is None
 
 
 def test_observed_auction_house_time_gives_a_proxy(db):
     setup_sales(db)
     ledger(db, "Jhul-", T0, "ah_open", 0, seq=1)
     ledger(db, "Jhul-", T0 + 1800, "ah_close", 0, seq=2)
-    rep = acc.report(db.conn, "eu", T0 - H, T0 + H)
-    assert rep["time"]["ah_open"]["observed_min"] == 30
-    assert rep["proxies"]["net_realized_per_observed_ah_hour"] == 930 / 0.5
+    r = rep(db)
+    assert r["time"]["ah_open"]["observed_min"] == 30
+    assert r["proxies"]["ah_contribution_per_observed_ah_hour"]["value"] == 930 / 0.5
 
 
 def test_negative_evidence_is_counted_by_match_class(db):
     setup_sales(db)
-    ne = acc.negative_evidence(db.conn, "eu")
+    ne = rep(db)["negative_evidence"]
     assert ne["mails"]["expired"]["unique"] == 1
-    assert ne["reliable_negative_mails_now"] == 1
-    assert ne["mails_with_auction_id_before"] == 0
+    assert ne["reliable_negative_mails"] == 1
+    assert ne["sale_mails_with_an_inferred_api_id"] == 0
+    assert ne["expiry_mails_by_kind"] == {"full": 1}
 
 
-def test_repeated_posts_of_one_item_are_checked_for_independence():
-    posts = []
+def test_journal_dispositions_keep_their_validation_and_skip_conflicts(db):
+    from test_outcomes import dec, journal
+    journal(db, [dec("i:s:1", 1, 5471, "VENDOR", 7, 30, "confirmed", 7),
+                 dec("i:s:2", 2, 5471, "VENDOR", 7, 30, "confirmed", 7)])
+    db.conn.execute("INSERT INTO dj_conflict (region, record_id, payload_hash, kind, raw,"
+                    " found_at) VALUES ('eu','i:s:2','h','decision','x',?)", (T0,))
+    jd = rep(db)["journal_dispositions"]["actions"]["VENDOR"]
+    assert (jd["decisions"], jd["conflicts"], jd["vendor_gold_confirmed"]) == (2, 1, 210)
+    assert jd["validation"] == "operationally_unvalidated"
+
+
+def test_repeated_posts_of_one_item_are_checked_against_a_permutation_reference():
+    outcomes = []
     for item, results in ((1, [1, 1, 1]), (2, [0, 0, 0]), (3, [1, 0])):
-        for n, sold in enumerate(results):
-            posts.append({"item_id": item, "suffix": "", "evidence": "unique",
-                          "pending_qty": 0, "sold_qty": sold})
-    ind = acc.independence(posts)
+        for sold in results:
+            p = post(len(outcomes) + 1, item=item)
+            outcomes.append((p, {"evidence": "unique", "pending_qty": 0, "sold_qty": sold}))
+    ind = acc.independence(outcomes, n=500)
     assert ind["pairs"] == 3 + 3 + 1 and ind["within_item_agreement"] == 6 / 7
-    assert ind["agreement_if_independent"] == pytest.approx((4 / 8) ** 2 + (4 / 8) ** 2)
+    assert ind["permutation_mean"] < 6 / 7 and 0 < ind["permutation_p"] <= 1
+    assert ind == acc.independence(outcomes, n=500)              # seeded: deterministic
 
 
 def test_an_empty_database_reports_without_failing(db):
-    rep = acc.report(db.conn, "eu", 0, T0)
-    assert rep["realized"]["totals"]["net_realized"] == 0
-    assert rep["cost_basis"]["unknown_cost"]["units"] == 0
+    r = rep(db, 0, T0)
+    assert r["realized"]["totals"].get("ah_contribution_known") == 0
+    assert r["cost_basis"]["unknown_cost"]["units"] == 0 and r["conservation"]["ok"]

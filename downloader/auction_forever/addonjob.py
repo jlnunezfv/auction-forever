@@ -10,6 +10,7 @@ are short transactions that take their turn with the other writers.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -67,9 +68,18 @@ def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
         from .history import HistoryDB, write_tx
         hdb = HistoryDB(Path(db_path))
         try:
+            started = time.monotonic()
+            # reads only: the write lock is taken just to append the versions (doc 19 §10)
+            pl = outcomes.plan(hdb.conn, region)
+            planned = time.monotonic()
             with write_tx(hdb.conn):
-                counts = outcomes.update(hdb.conn, region)
-            log.info("Outcomes (PR 9): %s", counts)
+                if outcomes.inputs_hash(*outcomes.load(hdb.conn, region),
+                                        outcomes.journal_hash(hdb.conn, region)) != pl.digest:
+                    pl = outcomes.plan(hdb.conn, region)    # changed meanwhile: inside the lock
+                counts = outcomes.write(hdb.conn, pl)
+            done = time.monotonic()
+            log.info("Outcomes (PR 9): %s; %.2f s reading, %.2f s holding the write lock",
+                     counts, planned - started, done - planned)
         finally:
             hdb.close()
     except Exception as exc:  # never stop the in-game check for it

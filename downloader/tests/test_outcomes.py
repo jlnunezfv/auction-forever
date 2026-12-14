@@ -16,19 +16,21 @@ H = 3600
 
 
 def post(n, at=T0, qty=5, unit=100, dur=24, item=2589, sfx="", aid=None, dep=40, char="Jhul",
-         decision=None):
+         decision=None, market=None, realm=None):
     return Post(f"{char}|{at}|{item}|{qty}|{unit}|n.{n}", char, at, item, sfx, qty, unit, dur,
-                dep, aid, decision)
+                dep, aid, decision, market, realm)
 
 
 def mail(n, at, outcome="expired", qty=5, unit=None, item=2589, sfx="", aid=None, char="Jhul",
-         gross=None, cut=None):
-    if outcome == "sold" and unit is None:
+         gross=None, cut=None, realm=None, house=None, imported=None, no_price=False,
+         deposit=None):
+    if outcome == "sold" and unit is None and not no_price:
         unit = 100
-    if outcome == "sold" and gross is None:
+    if outcome == "sold" and gross is None and unit is not None:
         gross = unit * qty
         cut = gross * 5 // 100
-    return Mail(f"{char}|m{n}", char, at, outcome, item, sfx, qty, unit, gross, cut, aid)
+    return Mail(f"{char}|m{n}", char, at, outcome, item, sfx, qty, unit, gross, cut, aid,
+                realm, None, house, imported if imported is not None else at, deposit)
 
 
 def classes(rec):
@@ -51,17 +53,79 @@ def test_two_identical_posts_leave_the_expiry_mail_ambiguous():
     assert rec.links == []                                  # no unit is given
 
 
-def test_a_sale_with_the_posts_auction_id_is_exact():
+def test_ids_are_neither_evidence_for_nor_against_a_pairing_by_default():
+    # the post's id is the game client's, the mail's an API id found by matching:
+    # not known to be one namespace (review P0-41)
     a, b = post(1, aid=77), post(2, aid=None)
     rec = oc.reconcile([a, b], [mail(1, T0 + H, "sold", aid=77)])
-    assert classes(rec) == {"Jhul|m1": ("exact", (a.key,))}
-
-
-def test_a_sale_with_another_id_never_fits_a_post_with_a_trusted_id():
-    a = post(1, aid=77)
+    assert rec.matches["Jhul|m1"].match == "ambiguous"       # no "exact" from equal numbers
     rec = oc.reconcile([a], [mail(1, T0 + H, "sold", aid=99)])
-    assert rec.matches["Jhul|m1"].match == "unknown"
+    assert classes(rec) == {"Jhul|m1": ("unique", (a.key,))}  # another number excludes nothing
+
+
+def test_with_one_namespace_an_id_is_exact_only_when_nothing_contradicts_it():
+    a, b = post(1, aid=77), post(2, aid=None)
+    rec = oc.reconcile([a, b], [mail(1, T0 + H, "sold", aid=77)], ids=True)
+    assert classes(rec) == {"Jhul|m1": ("exact", (a.key,))}
+    rec = oc.reconcile([a], [mail(1, T0 + H, "sold", aid=99)], ids=True)
     assert rec.matches["Jhul|m1"].reason == "auction_id"
+    for bad, rule in ((mail(1, T0 + 80 * H, "sold", aid=77), "window"),
+                      (mail(1, T0 + H, "sold", aid=77, sfx="of the Bear"), "suffix"),
+                      (mail(1, T0 + H, "sold", aid=77, unit=150), "price"),
+                      (mail(1, T0 + H, "sold", aid=77, qty=9), "quantity")):
+        m = oc.reconcile([a], [bad], ids=True).matches["Jhul|m1"]
+        assert (m.match, m.reason) == ("unknown", f"id_contradicted:{rule}")
+
+
+def test_competing_exact_mails_are_never_given_by_first_fit():
+    a = post(1, aid=77, qty=5)
+    ms = [mail(1, T0 + H, "sold", aid=77, qty=3), mail(2, T0 + 2 * H, "sold", aid=77, qty=3)]
+    rec = oc.reconcile([a], ms, ids=True)
+    assert {m.match for m in rec.matches.values()} == {"ambiguous"}
+    assert {m.reason for m in rec.matches.values()} == {"id_contended"}
+    assert rec.links == []
+    shared = [a, post(2, aid=77)]
+    assert oc.reconcile(shared, ms[:1], ids=True).matches["Jhul|m1"].reason == "id_shared"
+
+
+def test_the_same_character_name_on_another_realm_is_another_character():
+    a = post(1, realm="Firemaw")
+    m = oc.reconcile([a], [mail(1, T0 + 24 * H, realm="Golemagg")]).matches["Jhul|m1"]
+    assert (m.match, m.reason) == ("unknown", "realm")
+    m = oc.reconcile([a], [mail(1, T0 + 24 * H, realm="")]).matches["Jhul|m1"]
+    assert m.match == "unique"                                 # unknown realm: not a contradiction
+
+
+def test_a_mail_from_another_house_never_fits():
+    a = post(1, market="pve_horde")
+    m = oc.reconcile([a], [mail(1, T0 + 24 * H, house="Alliance")]).matches["Jhul|m1"]
+    assert (m.match, m.reason) == ("unknown", "house")
+    for label in ("Horde", None):
+        assert oc.reconcile([a], [mail(1, T0 + 24 * H, house=label)]).matches[
+            "Jhul|m1"].match == "unique"
+
+
+def test_a_sale_mail_without_price_is_not_price_evidence():
+    a = post(1)
+    rec = oc.reconcile([a], [mail(1, T0 + H, "sold", no_price=True)])
+    m = rec.matches["Jhul|m1"]
+    assert (m.match, m.basis) == ("unique", "window_no_price")
+    o = oc.post_outcome(a, rec.by_post()[a.key], {"Jhul|m1": mail(1, T0 + H, "sold",
+                                                                  no_price=True)}, 0, T0 + 30 * H)
+    assert o["gross"] is None and o["cut"] is None              # unknown money, never zero
+
+
+def test_full_and_residual_expiries_are_told_apart():
+    a = post(1, qty=10)
+    ms = [mail(1, T0 + 2 * H, "sold", qty=4), mail(2, T0 + 24 * H + 5, qty=6)]
+    rec = oc.reconcile([a], ms)
+    o = oc.post_outcome(a, rec.by_post()[a.key], {m.key: m for m in ms}, 0, T0 + 30 * H)
+    assert o["expiry_kind"] == "residual"
+    b = post(2)
+    m = mail(3, T0 + 24 * H + 5)
+    rec = oc.reconcile([b], [m])
+    assert oc.post_outcome(b, rec.by_post()[b.key], {m.key: m}, 0, T0 + 30 * H)[
+        "expiry_kind"] == "full"
 
 
 def test_the_suffix_must_match():
@@ -103,11 +167,11 @@ def test_partial_sales_then_the_rest_expires():
 
 
 def test_units_taken_make_another_mail_unique():
-    # m1 fits only post a (exact id); then a has no room left and m2 can only be b's
-    a, b = post(1, aid=7), post(2, at=T0 + 60)
-    ms = [mail(1, T0 + H, "sold", aid=7), mail(2, T0 + 2 * H, "sold")]
+    # m1 (its expiry time) fits only post a; then a has no room left and m2 can only be b's
+    a, b = post(1), post(2, at=T0 + 60, dur=48)
+    ms = [mail(1, T0 + 24 * H + 5), mail(2, T0 + 2 * H, "sold")]
     rec = oc.reconcile([a, b], ms)
-    assert classes(rec) == {"Jhul|m1": ("exact", (a.key,)), "Jhul|m2": ("unique", (b.key,))}
+    assert classes(rec) == {"Jhul|m1": ("unique", (a.key,)), "Jhul|m2": ("unique", (b.key,))}
 
 
 def test_two_mails_contending_for_one_post_stay_ambiguous():
@@ -175,13 +239,14 @@ def db(tmp_path):
     d.close()
 
 
-def put_post(db, p: Post, ident="n.0"):
+def put_post(db, p: Post, ident=None):
+    ident = ident or p.key.rsplit("|", 1)[1]
     db.conn.execute(
         "INSERT INTO my_posts (region, character, posted_at, item_id, suffix, quantity,"
         " unit_price, duration_h, deposit, imported_at, ident, auction_id, id_match,"
         " decision_id) VALUES ('eu',?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (p.character, p.posted_at, p.item_id, p.suffix, p.quantity, p.unit_price, p.duration_h,
-         p.deposit, T0, ident, p.auction_id, "single" if p.auction_id else None, p.decision_id))
+         p.deposit, T0, ident, p.client_id, "single" if p.client_id else None, p.decision_id))
 
 
 def put_mail(db, m: Mail):
@@ -190,7 +255,7 @@ def put_mail(db, m: Mail):
         " item_id, suffix, quantity, unit_price, gross, cut, auction_id, imported_at)"
         " VALUES ('eu',?,?,?,?,?,?,?,?,?,?,?,?)",
         (m.character, m.key.split("|", 1)[1], m.received_at, m.outcome, m.item_id, m.suffix,
-         m.quantity, m.unit_price, m.gross, m.cut, m.auction_id, T0))
+         m.quantity, m.unit_price, m.gross, m.cut, m.api_id, m.imported_at or T0))
 
 
 def versions(db, table="post_outcome"):
@@ -217,7 +282,7 @@ def test_a_code_change_adds_a_pairing_fix_version(db):
     put_post(db, post(1))
     put_mail(db, mail(1, T0 + 24 * H + 10))
     oc.update(db.conn, "eu", now=T0 + 30 * H)
-    oc.update(db.conn, "eu", now=T0 + 31 * H, code_version="pairing-2")
+    oc.update(db.conn, "eu", now=T0 + 31 * H, code_version="pairing-next")
     reasons = [r for (r,) in db.conn.execute(
         "SELECT reason FROM post_outcome WHERE horizon_h = 72 ORDER BY version")]
     assert reasons == ["first", "pairing_fix"]
@@ -226,40 +291,190 @@ def test_a_code_change_adds_a_pairing_fix_version(db):
     assert changes == ["first", "pairing_fix"]
 
 
-def test_an_outcome_is_frozen_after_its_horizon_plus_7_days(db):
+def test_a_provisional_outcome_is_never_frozen_by_a_late_run(db):
+    # review P0-43: the run after the freeze point must still write the mature figures
     put_post(db, post(1))
-    oc.update(db.conn, "eu", now=T0 + 2 * H)
+    oc.update(db.conn, "eu", now=T0 + 2 * H)                 # every horizon provisional
+    assert {r for (r,) in db.conn.execute("SELECT state FROM post_outcome")} == {"provisional"}
     put_mail(db, mail(1, T0 + 24 * H + 10))
-    c = oc.update(db.conn, "eu", now=T0 + (72 + 7 * 24 + 1) * H)   # 24 and 72 h frozen
-    rows = db.conn.execute("SELECT horizon_h, MAX(version) FROM post_outcome GROUP BY 1"
-                           ).fetchall()
-    assert dict(rows) == {24: 1, 72: 1, 168: 2}
-    assert c["frozen"] == 1                                  # 72 h (24 h did not change)
-    # the mail's own reconciliation is still recorded
-    assert db.conn.execute("SELECT match FROM mail_reconciliation").fetchall() == [("unique",)]
+    c = oc.update(db.conn, "eu", now=T0 + (72 + 7 * 24 + 1) * H)   # a missed week of runs
+    assert c["frozen"] == 0
+    rows = dict(db.conn.execute("SELECT horizon_h || ':' || version, state || ':' || reason"
+                                " FROM post_outcome").fetchall())
+    assert rows["24:2"] == "frozen:matured"                  # same figures, a later state
+    assert rows["72:2"] == "frozen:late_evidence"            # the expiry is now in it
+    assert rows["168:2"] == "mature:late_evidence"
+    # a frozen (mature-computed) version stays when later evidence would change it
+    put_post(db, post(2))                                    # the expiry mail now fits two posts
+    c = oc.update(db.conn, "eu", now=T0 + 250 * H)
+    assert c["frozen"] == 1                                  # 72 h of post 1 (24 h: no change)
+    latest = {r["horizon_h"]: r for h in (24, 72, 168)
+              for r in oc.latest_post_outcomes(db.conn, "eu", h)
+              if r["post_key"] == post(1).key}
+    assert (latest[72]["version"], latest[72]["expired_qty"]) == (2, 5)
+    assert latest[168]["evidence"] == "ambiguous"            # not frozen yet: recomputed
+    assert db.conn.execute("SELECT match FROM mail_reconciliation ORDER BY version DESC"
+                           " LIMIT 1").fetchone() == ("ambiguous",)
+
+
+def journal(db, rows, executions=()):
+    db.conn.executemany(
+        "INSERT INTO dj_decision (region, decision_id, install, session, seq, journal_version,"
+        " character, at, imported_at, item_id, action, action_qty, action_price, dispatch,"
+        " exec_status, opp_units, link_method, continuity, opportunity_id, raw)"
+        " VALUES ('eu',?,'i','s',?,2,'Jhul',?,?,?,?,?,?,?,?,?,?,?,?,'')", rows)
+    db.conn.executemany(
+        "INSERT INTO dj_execution (region, record_id, install, session, seq, decision_id, at,"
+        " result, method, imported_at, raw) VALUES ('eu',?,'i','s',?,?,?,?,?,?,'')", executions)
+
+
+def dec(did, seq, item, action, aq, ap, status, units, dispatch="sent", at=T0, link=None,
+        continuity=None, opp=None):
+    return (did, seq, at, at, item, action, aq, ap, dispatch, status, units, link, continuity,
+            opp or f"o{seq}")
 
 
 def test_decisions_get_their_outcomes(db):
     put_post(db, post(1, decision="i:s:1"))
     put_mail(db, mail(1, T0 + 2 * H, "sold"))
-    db.conn.executemany(
-        "INSERT INTO dj_decision (region, decision_id, install, session, seq, journal_version,"
-        " character, at, imported_at, item_id, action, action_qty, action_price, exec_status,"
-        " opp_units, raw) VALUES ('eu',?,'i','s',?,2,'Jhul',?,?,?,?,?,?,?,?,'')",
-        [("i:s:1", 1, T0, T0, 2589, "POST", 5, 100, "confirmed", 5),
-         ("i:s:2", 2, T0, T0, 5471, "VENDOR", 7, 30, "confirmed", 7),
-         ("i:s:3", 3, T0, T0, 5471, "VENDOR", 7, 30, "reversed", 7),
-         ("i:s:4", 4, T0, T0, 1608, "DISENCHANT", 1, None, "confirmed", 1),
-         ("i:s:5", 5, T0, T0, 7909, "WAIT", 2, None, "not_applicable", 2)])
+    journal(db, [dec("i:s:1", 1, 2589, "POST", 5, 100, "confirmed", 5, link="explicit"),
+                 dec("i:s:2", 2, 5471, "VENDOR", 7, 30, "confirmed", 7),
+                 dec("i:s:3", 3, 5471, "VENDOR", 7, 30, "reversed", 7),
+                 dec("i:s:4", 4, 1608, "DISENCHANT", 1, None, "confirmed", 1),
+                 dec("i:s:5", 5, 7909, "WAIT", 2, None, "not_sent", 2, dispatch=None),
+                 dec("i:s:6", 6, 7909, "WAIT", 2, None, "not_sent", 2, dispatch=None,
+                     continuity="interrupted")],
+            [("e1", 11, "i:s:2", T0 + 60, "confirmed", "ledger_exact", T0),
+             ("e2", 12, "i:s:3", T0 + 60, "confirmed", "ledger_exact", T0),
+             ("e3", 13, "i:s:3", T0 + 120, "reversed", "buyback", T0),
+             ("e4", 14, "i:s:4", T0 + 30, "confirmed", "spellcast", T0)])
     oc.update(db.conn, "eu", now=T0 + 200 * H)
-    got = {d: (s, g, v, de, held, ev) for d, s, g, v, de, held, ev in db.conn.execute(
-        "SELECT decision_id, sold_qty, gross, vendor_gold, de_value, held_qty, evidence"
-        " FROM dj_outcome WHERE horizon_h = 72")}
-    assert got == {"i:s:1": (5, 500, None, None, None, "unique"),
-                   "i:s:2": (7, None, 210, None, None, "exact"),
-                   "i:s:3": (0, None, 0, None, None, "exact"),
-                   "i:s:4": (None, None, None, None, None, "exact"),   # never a value
-                   "i:s:5": (None, None, None, None, 2, "not_applicable")}
+    got = {d: (s, g, v, de, held, ev, val) for d, s, g, v, de, held, ev, val in db.conn.execute(
+        "SELECT decision_id, sold_qty, gross, vendor_gold, de_value, held_qty, evidence,"
+        " validation FROM dj_outcome WHERE horizon_h = 72")}
+    un = "operationally_unvalidated"
+    assert got == {"i:s:1": (5, 500, None, None, None, "unique", None),
+                   "i:s:2": (7, None, 210, None, None, "exact", un),
+                   "i:s:3": (0, None, 0, None, None, "exact", un),
+                   "i:s:4": (None, None, None, None, None, "exact", un),   # never a value
+                   "i:s:5": (None, None, None, None, 2, "inferred", None),
+                   "i:s:6": (None, None, None, None, None, "unknown", None)}
+
+
+def test_a_later_buyback_never_changes_an_earlier_horizon(db):
+    journal(db, [dec("i:s:2", 2, 5471, "VENDOR", 7, 30, "reversed", 7)],
+            [("e1", 11, "i:s:2", T0 + 60, "confirmed", "ledger_exact", T0),
+             ("e2", 12, "i:s:2", T0 + 30 * H, "reversed", "buyback", T0 + 30 * H)])
+    oc.update(db.conn, "eu", now=T0 + 200 * H)
+    got = dict(db.conn.execute("SELECT horizon_h, vendor_gold || ':' || exec_status_at FROM"
+                               " dj_outcome"))
+    assert got == {24: "210:confirmed", 72: "0:reversed", 168: "0:reversed"}
+    # an execution record after the run (a future one) is not used either
+    db.conn.execute("DELETE FROM dj_outcome")
+    oc.update(db.conn, "eu", now=T0 + 2 * H)
+    assert dict(db.conn.execute("SELECT horizon_h, exec_status_at FROM dj_outcome")) == {
+        24: "confirmed", 72: "confirmed", 168: "confirmed"}
+
+
+@pytest.mark.parametrize("kind", ["decision", "execution", "closure", "incompatible",
+                                  "ambiguous_link"])
+def test_contradicted_decisions_have_no_outcome_values(db, kind):
+    # review P0-46: the PR 8 conflict rules, reused (decisionjournal.decision_conflicts)
+    put_post(db, post(1, decision="i:s:1"))
+    put_mail(db, mail(1, T0 + 2 * H, "sold"))
+    journal(db, [dec("i:s:1", 1, 2589, "POST", 5, 100, "confirmed", 5,
+                     link="ambiguous" if kind == "ambiguous_link" else "explicit", opp="o1")],
+            [("e1", 11, "i:s:1", T0 + 5, "confirmed", "single", T0)])
+    if kind == "decision":
+        db.conn.execute("INSERT INTO dj_conflict (region, record_id, payload_hash, kind, raw,"
+                        " found_at) VALUES ('eu','i:s:1','h','decision','x',?)", (T0,))
+    elif kind == "execution":
+        db.conn.execute("INSERT INTO dj_conflict (region, record_id, payload_hash, kind, raw,"
+                        " found_at) VALUES ('eu','e1','h','execution','x',?)", (T0,))
+    elif kind == "closure":
+        db.conn.execute("INSERT INTO dj_opportunity (region, opportunity_id, install,"
+                        " character, item_id, opened_at, state, close_decision_id) VALUES"
+                        " ('eu','o1','i','Jhul',2589,?,'conflict','i:s:1')", (T0,))
+    elif kind == "incompatible":
+        db.conn.execute("UPDATE dj_decision SET exec_compatible = 0")
+    oc.update(db.conn, "eu", now=T0 + 200 * H)
+    rows = db.conn.execute("SELECT evidence, sold_qty, gross FROM dj_outcome").fetchall()
+    assert {r[0] for r in rows} == {"conflict"} and {r[1:] for r in rows} == {(None, None)}
+
+
+def test_several_posts_naming_one_decision_are_a_conflict(db):
+    put_post(db, post(1, decision="i:s:1"))
+    put_post(db, post(2, at=T0 + H, decision="i:s:1"))
+    journal(db, [dec("i:s:1", 1, 2589, "POST", 5, 100, "confirmed", 5, link="explicit")])
+    oc.update(db.conn, "eu", now=T0 + 200 * H)
+    rows = db.conn.execute("SELECT evidence, pair_method, links FROM dj_outcome").fetchall()
+    assert {r[:2] for r in rows} == {("conflict", "several_posts")}
+    assert all(r[2].count("post=") == 2 for r in rows)       # both kept, neither chosen
+
+
+def test_a_decision_outcome_names_the_post_version_it_comes_from(db):
+    put_post(db, post(1, decision="i:s:1"))
+    journal(db, [dec("i:s:1", 1, 2589, "POST", 5, 100, "confirmed", 5, link="explicit")])
+    oc.update(db.conn, "eu", now=T0 + 2 * H)
+    put_mail(db, mail(1, T0 + 3 * H, "sold"))
+    oc.update(db.conn, "eu", now=T0 + 100 * H)
+    for h in oc.HORIZONS:
+        post_v = [r["version"] for r in oc.latest_post_outcomes(db.conn, "eu", h)][0]
+        (links,) = db.conn.execute(
+            "SELECT links FROM dj_outcome WHERE horizon_h=? ORDER BY version DESC LIMIT 1",
+            (h,)).fetchone()
+        assert links == f"post={post(1).key}#v{post_v}"
+
+
+def test_mails_imported_after_the_cutoff_are_counted_as_late(db):
+    put_post(db, post(1))
+    put_mail(db, mail(1, T0 + 20 * H, "sold", imported=T0 + 40 * H))
+    oc.update(db.conn, "eu", now=T0 + 100 * H)
+    (o,) = [r for r in oc.latest_post_outcomes(db.conn, "eu", 24)]
+    assert (o["sold_qty"], o["late_imported_qty"]) == (5, 5)
+    assert o["reconstruction"] == "event_time_retrospective"
+    assert (o["evidence_vintage"], o["evidence_available_at"]) == (T0 + 20 * H, T0 + 40 * H)
+
+
+def test_a_replay_at_an_earlier_time_ignores_later_mails(db):
+    put_post(db, post(1))
+    put_mail(db, mail(1, T0 + 20 * H, "sold"))
+    oc.update(db.conn, "eu", now=T0 + 10 * H)                # the mail is in the database already
+    (o,) = oc.latest_post_outcomes(db.conn, "eu", 24)
+    assert (o["sold_qty"], o["pending_qty"], o["state"]) == (0, 5, "provisional")
+
+
+def test_the_run_manifest_names_the_journal_and_the_policy(db):
+    put_post(db, post(1))
+    oc.update(db.conn, "eu", now=T0 + 2 * H)
+    journal(db, [dec("i:s:9", 9, 5471, "VENDOR", 7, 30, "awaiting", 7)])
+    oc.update(db.conn, "eu", now=T0 + 3 * H)
+    runs = db.conn.execute("SELECT inputs_hash, policy_version, summary FROM outcome_runs"
+                           " ORDER BY run_at").fetchall()
+    assert runs[0][0] != runs[1][0]                          # the journal changed the inputs
+    import json
+    s = json.loads(runs[1][2])
+    assert s["params"]["policy"] == oc.POLICY_VERSION and s["journal_hash"]
+    assert s["conservation"]["ok"] is True
+
+
+def test_per_post_cutoffs_can_put_one_mail_on_two_posts_but_money_counts_it_once(db):
+    # review P0-42: m1 is a's at a's 24 h cutoff (b not posted yet) and b's at b's cutoff
+    a = post(1, dur=48)
+    b = post(2, at=T0 + 24 * H + 300, dur=8)
+    m1 = mail(1, T0 + 24 * H - 100, "sold")                  # 400 s before b: fits b too
+    m2 = mail(2, T0 + 48 * H + 5)                            # a's expiry: a is then full
+    for p in (a, b):
+        put_post(db, p)
+    for m in (m1, m2):
+        put_mail(db, m)
+    oc.update(db.conn, "eu", now=T0 + 200 * H)
+    at24 = {r["post_key"]: r for r in oc.latest_post_outcomes(db.conn, "eu", 24)}
+    assert at24[a.key]["sold_qty"] == 5 and at24[b.key]["sold_qty"] == 5
+    assert oc.horizon_overlap(db.conn, "eu", 24)["mails_on_several_posts"] == 1
+    from auction_forever import accounting as acc
+    r = acc.report(db.conn, "eu", T0 - H, T0 + 100 * H, horizon_h=24, cutoff=T0 + 200 * H)
+    assert r["conservation"]["ok"] and r["realized"]["totals"]["sold_qty"] == 5
 
 
 def test_repeated_updates_are_idempotent(db):

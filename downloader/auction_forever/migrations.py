@@ -384,7 +384,8 @@ def _v24(conn: sqlite3.Connection) -> None:
 
 DJ25_OUTCOME = ("expired_qty INTEGER", "cancelled_qty INTEGER", "pending_qty INTEGER",
                 "unresolved_qty INTEGER", "deposit_returned INTEGER", "links TEXT",
-                "policy_version TEXT", "inputs_hash TEXT")
+                "policy_version TEXT", "inputs_hash TEXT", "validation TEXT", "state TEXT",
+                "cutoff INTEGER", "exec_status_at TEXT")
 
 
 @step(25, "reconcile your posts with your mails once, and keep every outcome's versions")
