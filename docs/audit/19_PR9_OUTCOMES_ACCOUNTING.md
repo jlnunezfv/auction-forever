@@ -267,3 +267,42 @@ Contrary evidence kept: H5 (no attempt lost more deposit than the vendor value),
 * Independence reference: 0.50 → permutation 0.51 (95 % 0.47–0.55).
 * Losses are gear: 91 % of losses in the top 5 items stays; the gear share is now measured (58 % of losses, 64 % of deposits).
 * New: states, late imports, API links (183 unique, D-8), conservation and period-consistency checks, write-lock timing.
+
+## 18. Final review of 14-12-2026 (merge conditions): answers per finding
+
+Real copy v3: `pr9-real-copy-20261213-v3.json` (backup 20261213-130333; results hash `b7830c3982348d7c`, shuffled input orders identical, accounting deterministic, every period check equal, conservation ok). Code: `accounting.py`, `outcomes.py`, `addonjob.py`; methodology section 32 updated.
+
+### P0-44b Cost basis alignment and identity — **Confirmed**
+* **Horizon:** `cost_basis(..., horizon_h)` reports only the cohort's sales whose mail arrived by `min(cutoff, posted_at + h)`, the same units as `realized()`; every earlier sale still consumes its lots. New field `sold_units_reported`. Real copy: 826 = 826 at 24, 72 and 168 h (`cost_units_by_horizon.aligned`); on this backup every sale mail arrives within 24 h of its post, so the three horizons coincide.
+* **Identity:** a character is (name, realm); `Name-Realm` in `my_buys` and the post's realm; the same name on two known realms is two characters; an unknown realm matches either.
+* **Lots with no character:** never used by the clean first in first out and never called "another character"; reason `lot_character_unknown`. Real copy: 0 such lot units.
+* **Vendor dispositions:** a journal VENDOR sale (operationally unvalidated, or conflicted) never consumes a lot cleanly: it holds the units (`vendor_units_holding_lots` by reason), and an auction sale that needs them gets `lot_possibly_used_by_vendor_sale`. Real copy: no confirmed VENDOR decision in this backup (0).
+* **Unknown proceeds:** `estimated_profit` only on units with known proceeds; `units_proceeds_unknown` and `cost_of_units_proceeds_unknown` apart.
+* **Tests:** shorter horizons (24/72/168 and a later period seeing the lot used), missing character, same name on another realm, unvalidated and conflicted vendor sales, unknown proceeds.
+* **Real result:** unchanged: estimated 0 units; unknown 826 units (806 no purchase, 20 another character: a lot of another named character, not a missing one), 92.26 g after cut.
+
+### P0-45b Fully supported and deposits — **Confirmed**
+* **Fully supported** now also needs `pending_qty == 0` and `unresolved_qty == 0` and a known, consistent deposit.
+* **Deposits:** returned = observed in the sale mail (`mail`) or proportional estimate; lost = derived from the original deposit (no mail states it); when returned + lost exceed the deposit the post is `contradictory`: all three parts are None and the post is counted apart (`posts_deposit_contradictory`, `deposits_paid_contradictory`, `failed_units_deposit_contradictory`), never clipped. New `realized.deposits` block. `deposit_lost_range_label`: "conditional on the known original deposits".
+* **Tests:** pending units exclude a post; a contradictory deposit counted apart; observed vs proportional.
+* **Real result:** 0 contradictory posts; returned 10.12 g, all observed in mails (0 proportional); lost 15.73 g (derived); range 15.73–17.87 g conditional on known deposits (22 posts with unknown deposit outside it). Fully supported unchanged: **369 posts, 73.47 g** (the 12 pending units were already on posts outside it).
+
+### P0-48 API link validation — **Confirmed**
+* **Universe:** `outcomes.api_links` is run on every post up to the cutoff (430), not the reliable sample; an auction is unique only when no other post lists it among its candidates (a post with several candidates counts for each).
+* **Houses:** only houses seen in the character's mails whose faction matches the post's market and whose realm matches (when both known); a post of an unknown character or house stays `no_house`.
+* **Binary sample:** only own outcomes with every unit resolved (sold = quantity, or 0 sold and expired + cancelled = quantity; nothing pending or unresolved); `unique_links_not_full_observations` counts the rest. Grade `heuristic_unique`. The API classifier is unchanged.
+* **Tests:** a post listing two auctions makes another post's single candidate ambiguous; houses of another faction or realm excluded; unknown character `no_house`; partial excluded; disagreement record content.
+* **Real result:** unique 183, ambiguous 88, none 118 (unchanged); confusion table: not_sold:expired 66, not_sold:sold 2, not_sold:unknown 57, sold:sold 51, sold:unknown 5, sold:expired 1; partial 1 now excluded.
+* **Evidence records (`api_link.disagreements`):**
+  1. Post Jhul 248694 (Waylaid Crate) ×1 at 114c, 8 h, posted 1796588003; expiry mail 1796616809 (expected end 1796616803, `expiry_time`, unique). API auction 482244347: first seen 1796593187, last seen 1796614126, gone by 1796617751, labelled `sold` with `cancel_signal = relist`. The API's own relist signal already marks it as not a genuine sale.
+  2. Post Jhul 5216 "of Arcane Wrath" ×1 at 2.00 g, 8 h, posted 1796588010; expiry mail 1796616813 (expected end 1796616810). API auction 482246884: last seen 1796614126, gone by 1796617751, labelled `sold` (cancel_signal empty). It disappeared between two pictures that bracket its own expiry time: an expiry the API took for a sale.
+  3. (sold:expired) Post Jhul 8193 ×1 at 1.17 g, 2 h, posted 1796883439; sale mail 1796884105. API auction 545577743 first and last seen 1796885173 (after the sale mail), gone by 1796892406, labelled `expired`: a stale API picture.
+  Descriptive only: two candidate false sales out of 68 decided negatives, both ending inside the picture gap around their expiry time; no classifier change.
+
+### §5 Times, clean datasets and the write check — **Confirmed**
+* **Times:** report scopes give `evidence_event_cutoff` (posted / received by), `evidence_available_until` (latest import in the book), `evidence_available_by` (optional filter: only evidence imported by then) and `computed_at`. Real: event cutoff 1797162588, available until 1797159209, computed 1797267173.
+* **Clean datasets:** `outcomes.clean_outcomes(conn, region, h)` returns the latest post and decision outcomes minus those of decisions conflicted now (also when found after a frozen row was written: `*_frozen` reasons); frozen rows are never rewritten. Real copy: 430 posts, 0 decisions, 0 excluded per horizon.
+* **Write check:** `outcomes.guard` = inputs (posts, mails) + the journal fields used (now also opportunity units, dispatch, character, item, suffix, execution auction id) + stored version state (count, latest computation, version sum of the three outcome tables); `addonjob` compares it inside the write lock and re-plans when it differs. Real: guard equals the plan's, 0.17 s; plan 0.07 s, write lock 0.007 s.
+* **Tests:** a conflict found after freezing excludes both outcomes without changing stored rows; a journal field change and a written version change the guard.
+
+Tests: 819 app tests pass, ruff and mypy clean. Nothing here changes a price, a recommendation, a production page or anything in game; no correction is activated.
