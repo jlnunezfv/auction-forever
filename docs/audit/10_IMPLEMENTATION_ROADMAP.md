@@ -119,6 +119,8 @@ Phase 0 audit, 13-12-2026; **revised after the user's external review**. **Appro
 * **Depends on:** PR 6.
 * **Acceptance:** dedupe cases pass in mocks and in game (S-01, S-10, S-16 extended); no silent loss in the overflow test.
 * **Rollback:** `journal off` or reinstall the PR 6 addon.
+* **Built (14-12-2026, PR 8 branch, unmerged until review):** Price Broker 2.10.0, record version 2, DB version 24 (docs/audit/18). One opportunity per character, market, item and suffix ends with one record: explicit POST / OVERRIDE / VENDOR (merchant click; exact gold confirms, buyback reverses) / DISENCHANT (cast sent; cast result); inferred WAIT / NONE (units held, 6 h without a look or 24 h open); UNRESOLVED (units gone, other character 7 d, evicted from 400 open). Parent and previous links, units kept and checked (opened + added − gone = at the end), overflow by action, open opportunities imported, opportunity numbers never seen reported. The PR 6 silent 24 h forgetting is removed. 34 addon + 24 app tests; migration 24 on a real copy (doc 18 §8). In game: S-01/S-10/S-16 extended and J-12..J-20, none executed.
+* **For PR 9 from PR 8:** the opportunity is the unit of analysis (not the post); WAIT is "held", never a choice; `left_bags` mixes storage and disposal; the same units can be open in two markets; earlier recommendations of an opportunity are counted, not stored.
 
 ### PR 9 — Unified Outcomes and Economic Accounting
 * **Scope:** one post↔mail pairing algorithm with suffix and `pair_method` (A2-23, A2-24); versioned `dj_outcome` with late reconciliation; cost basis with buy source; the North Star proxy and INGPAH (07) computed by one module with `policy_version`.

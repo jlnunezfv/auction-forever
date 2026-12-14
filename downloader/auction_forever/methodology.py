@@ -1570,7 +1570,7 @@ listing time, the units of a recommendation that had a quantity, or the pricing 
 mode changed in between. The chance shown is recorded only when the app estimated it for exactly
 that decision; units listed below and at the recommended price come only from the search already
 on screen. Anything unknown is left empty, never 0. Waiting, vendoring, disenchanting and doing
-nothing are recorded from PR 8 on.</p>
+nothing are recorded from PR 8 on (section 31).</p>
 <p><b>Execution evidence.</b> "Sent" means only that the post call returned without error: it is
 never shown as a listing. Later evidence is written as separate execution records: confirmed
 (the game announced a created auction while this was the only post waiting, with its auction
@@ -1707,6 +1707,38 @@ independent validation. Chances
 are not scored: the recomputed statistics hold everything up to the backup, and scoring past
 decisions with them would use later information. A change in the statistics is not an
 economic improvement: that needs the replay and a controlled experiment.</p>
+"""),
+        ("journalcoverage", "31. Decision journal: every opportunity to its end (Phase 0, PR 8)", """
+<p><b>The opportunity.</b> Price Broker Forever 2.10.0+ opens one opportunity the first time
+you look at an item in its tab: one per character, market, item and suffix. It is the same
+opportunity when you select the item again, the search refreshes, you switch tabs, close and
+reopen the auction house or /reload; a change of the recommended price or kind counts a
+revision. It is a new one only after it ended. Each opportunity ends with exactly one record,
+and keeps its units: in the bags when it opened, added while open, gone while open with no
+action seen, and at its end (opened + added - gone = at the end).</p>
+<p><b>Five things kept apart.</b> The recommendation (what was shown: POST, WAIT, VENDOR, DE or
+NONE) never stands for what you did. Explicit actions are what the addon saw you do: POST or
+OVERRIDE (a post from the tab), VENDOR (you sold the stack at an open merchant) and DISENCHANT
+(you sent the Disenchant spell on the item). Their execution comes later from evidence only: a
+post as before (section 28); a vendor sale is confirmed only by gold of exactly the expected
+amount, reversed when the same item and units are bought back (unknown when several sales fit);
+a disenchant is confirmed by the success of that cast and failed by its failure or interruption.
+Inferred: when nobody acted for 6 hours since the last look, or 24 hours since it opened, and
+the units are still in the bags, the opportunity ends WAIT (a recommendation was shown) or NONE
+(none could be given); this says only that the units were held, never that you chose to wait.
+Unresolved: when the units left the bags with no action seen (mailed, banked, traded, crafted,
+destroyed: never counted as a sale), another character's opportunity was not seen for 7 days, or
+it was evicted from a full table of open ones (400). Opportunities still open come with every
+import, so what stays unresolved is visible.</p>
+<p><b>Parts and links.</b> Acting on part of the units (posting 5 of 20, selling one stack of
+several) ends the opportunity; the rest opens as a new opportunity whose parent is the first.
+Every opportunity names the previous one of the same character, market and item (kept 7 days),
+so a WAIT followed by a post is two linked records. VENDOR and DISENCHANT are recorded only for
+items looked at in the tab.</p>
+<p><b>Nothing lost silently.</b> When the journal is full, a record is counted as overflow by
+action; an open entry that does not read is counted; opportunity numbers that never reached the
+app are reported. No gold, sale or value is worked out for any action here: outcomes are PR 9's.
+</p>
 """),
     ]
 

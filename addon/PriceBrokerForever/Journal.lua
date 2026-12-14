@@ -97,7 +97,7 @@ Journal.MAX_CLOSED = 400        --   and for at most this many keys
 Journal.BAG_LAG = 60            -- seconds after an action in which a higher bag count is stale
 Journal.TARGET_SECONDS = 10     -- an item clicked while a spell was targeting, kept this long
 Journal.MAX_OVERFLOW = 500      -- overflow strings kept (then folded into one)
--- The Disenchant spell (13262 in the classic client; in-game case S-18
+-- The Disenchant spell (13262 in the classic client; in-game case J-15
 -- checks it in Forever). Matched by id, else by the name of that spell.
 Journal.DE_SPELLS = { [13262] = true }
 
