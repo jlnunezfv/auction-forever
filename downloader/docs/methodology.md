@@ -1997,3 +1997,56 @@ a label is kept, so a result is not an exact reconstruction of what was known at
 revised after "now" (an auction seen again or updated) are counted in the report; they may move
 a score, never a decision. Your posts, mails and sellers seen in game count as yours only from
 their time; your home house is taken from all in-game scans of the backup (retrospective).
+
+## 30. Correction impact on the statistics (Phase 0, PR 7B)
+
+**What it is.** An offline tool (python -m auction_forever.correctionimpact <backups
+folder> <stamp> --work <folder> --scenario <name>, then --out <report>)
+that recomputes the item statistics of a backup with the app's own statistics code, once per
+scenario, each in its own throw-away copy of the backup, and compares them item by item. It
+changes no price, setting, database or Data.lua, and the app never runs it.
+
+**Scenarios.** S0: the copy as it is. S0c (optional): S0 computed by the code that made
+the stored statistics, when the backup is older than this code. S0r: the summaries of ended
+auctions added up again, with no correction (the baseline of every correction, so that a
+rebuild difference is never blamed on one). S1: auctions seen again after their end are
+re-opened and end at the first picture after their last sighting, labelled by the app's usual
+rule. S2: no auction sold more units than it listed. S3: both. All use the settings of the run
+behind the stored statistics, with the clock frozen at its time.
+
+**Baseline.** S0 (or S0c) is compared with the statistics stored in the backup. A
+difference is reported, never hidden: rows that differ only by floating-point rounding (another
+platform's maths library, relative difference at most 1e-9) are counted apart, and the
+exported entries are compared as the addon reads them.
+
+**Integrity.** Every scenario is bound to the SHA-256 of every byte of the three backup
+files, the settings in effect (defaults included), the engine window and the label window, the
+code and the environment; it is saved with a hash of its content (without the elapsed time) and
+checked again before it is reused or compared, so a changed backup row or a changed result is
+refused even when the backup's name is the same. A backup that holds data after the stored
+statistics were computed, or statistics of different times, is refused. The work folder is made
+by the tool, used by one run at a time, never overlaps the backup folder, and every copy is a
+fresh folder deleted afterwards. The settings of the stored run are in effect for the
+correction, the rebuild, the recompute and the export alike.
+
+**Impact.** For S1, S2 and S3 against S0r: absolute and relative changes per column
+(median, P90, P95, maximum), and four layers: statistics changed, exported fields changed,
+exported fields changed above analytical thresholds (a price by 1 % or more, a chance by 5
+points or more, or a when / duration / reason field), and decisions actually taken (not
+measured: the addon decides with the live auction house, which this tool does not replay). The
+exported fields are the per-item Data.lua projection, not the whole historical file. The 20 most
+affected rows; every changed row attributed to the correction that touched its item, or to
+market-wide figures, and in S3 to one correction or to both together. The changes are also
+split by liquidity (no sale, fewer than 5 auctions with a sale, then quartiles of units sold),
+gear or not, items touched or not, market rows or region rows, with their concentration and
+whether the changed decision fields sat near a threshold.
+
+**Validation.** Your auctions with a mail matched to an API auction are the truth for
+their label (sold or not); the labelling rule reads no mail, so this is out of sample. Mails
+are grouped per auction and only one mail for one auction of one house with a whole result is
+scored; conflicting, duplicated, partial and house-ambiguous evidence is counted by reason and
+left out. When no corrected auction has such evidence, the report says the correction has no
+independent validation. Chances
+are not scored: the recomputed statistics hold everything up to the backup, and scoring past
+decisions with them would use later information. A change in the statistics is not an
+economic improvement: that needs the replay and a controlled experiment.
