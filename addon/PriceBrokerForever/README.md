@@ -346,6 +346,38 @@ price and never stops a post: any error inside it is caught and counted.
 errors. `/pbf journal off` stops recording new posts only (rollback): records
 already waiting are kept and still imported; `/pbf journal on` resumes.
 
+Full decision coverage (2.10.0, Phase 0 PR 8): every item you look at in
+the tab opens one opportunity (per character, market, item and suffix) that
+stays the same across re-selection, search refresh, tab switch, closing and
+reopening the auction house and /reload, and ends with exactly one record.
+Explicit attempts: POST / OVERRIDE, VENDOR (you sold the stack at a merchant)
+and DISENCHANT (the Disenchant spell sent on the one item clicked for it). An
+attempt is not a disposition: a vendor sale is confirmed only when the gold of
+exactly the expected amount was expected by nothing else, came while the
+merchant was open and the units left the bags; a buyback reverses it only once
+its gold went and the units came back, when one sale fits (each buyback its
+own attempt, a sale reversed at most once); a disenchant could be confirmed
+only when the cast succeeded, the clicked item left its slot and the count fell
+(a bag move never confirms), but that confirmation is OFF until in-game test
+J-15 passes, so every disenchant stays unknown (a cast with no clicked item, a
+stale one or two items is counted as not attributable, never recorded). VENDOR
+and DISENCHANT evidence is operationally unvalidated until J-12..J-16 pass. Inferred, never a choice: WAIT / NONE when
+nobody acted for 6 h since the last look (or 24 h since it opened) and the
+units are still in the bags (NONE when no recommendation could be given;
+`timeout_changed` when units came or went meanwhile). Unknown: UNRESOLVED when
+the units left the bags with no action seen (mail, bank, trade, crafting or
+destroying are never called a sale), observation was interrupted (`/pbf
+journal off`, or an older addon ran), another character's opportunity was
+unseen for 7 days, or one was evicted from the table of open ones (400 at
+most). Each record keeps the units when it opened, added, returned (units of
+an attempt that failed, was not confirmed or was bought back: never new
+inventory), gone with no action, and at its end, plus the recommendation as it
+was shown; acting on part of them opens the rest as a child opportunity
+(parent link), and each opportunity names the previous one of the same item.
+VENDOR and DISENCHANT are recorded only for items looked at in the tab.
+Records are version 2 (54 fields); overflow lines name the action
+(`full:WAIT`, `unsupported:DISENCHANT`). `/pbf journal` shows the counts.
+
 Diagnostics (2.5.0, read only: they never post, buy, cancel or search):
 `/pbf diag` prints versions, the app data (age, markets, items), market,
 settings, a pending post or purchase and every saved log against its limit;

@@ -339,6 +339,49 @@ def _v23(conn: sqlite3.Connection) -> None:
         raise RuntimeError(f"my_posts has {after} rows, not {before}: nothing changed")
 
 
+DJ24_DECISION = ("evidence TEXT", "method TEXT", "opp_units_open INTEGER", "opp_units INTEGER",
+                 "opp_units_added INTEGER", "opp_units_gone INTEGER", "prev_opportunity_id TEXT",
+                 "opp_last_seen INTEGER", "opp_units_returned INTEGER", "continuity TEXT",
+                 "exec_compatible INTEGER")
+DJ24_OPPORTUNITY = ("prev_id TEXT", "state TEXT", "close_decision_id TEXT", "close_evidence TEXT",
+                    "last_seen INTEGER", "rec_kind TEXT", "units_open INTEGER", "units INTEGER",
+                    "units_added INTEGER", "units_gone INTEGER", "snapshot_at INTEGER",
+                    "units_returned INTEGER", "snapshot_conflict INTEGER")
+
+
+@step(24, "record every opportunity you look at to its end (posted, sold to a vendor,"
+          " disenchanted, held or unresolved)")
+def _v24(conn: sqlite3.Connection) -> None:
+    """PR 8 (Decision Journal full coverage, docs/audit/18): additive only.
+    dj_decision and dj_opportunity gain nullable columns (the evidence class,
+    the method and the opportunity's units; the lifecycle state). Decisions
+    of version 1 are explicit posts: evidence 'explicit', method 'post'.
+    Opportunities stored before are 'closed' when a post closed them, else
+    'open'. Every decision's raw record and every other column are kept (row
+    counts checked)."""
+    from .dbfiles import schema_of
+
+    counts = {}
+    for table, columns in (("dj_decision", DJ24_DECISION), ("dj_opportunity", DJ24_OPPORTUNITY)):
+        have = _columns(conn, table)
+        if not have:
+            continue        # no journal tables (they come with the schema)
+        counts[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        for name in columns:
+            if name.split()[0] not in have:
+                conn.execute(f"ALTER TABLE {schema_of(conn, table)}.{table} ADD COLUMN {name}")
+    if "dj_decision" in counts:
+        conn.execute("UPDATE dj_decision SET evidence = 'explicit', method = 'post' WHERE"
+                     " journal_version = 1 AND evidence IS NULL")
+    if "dj_opportunity" in counts:
+        conn.execute("UPDATE dj_opportunity SET state = CASE WHEN closed_at IS NULL THEN 'open'"
+                     " ELSE 'closed' END WHERE state IS NULL")
+    for table, before in counts.items():
+        after = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        if after != before:
+            raise RuntimeError(f"{table} has {after} rows, not {before}: nothing changed")
+
+
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
                "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
                "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",

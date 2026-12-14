@@ -13,7 +13,9 @@ def unescape(text):
     return text.replace("%7C", "|").replace("%0A", "\n").replace("%0D", "\r").replace("%25", "%")
 
 
-class JournalTest(BrokerTestCase):
+class JournalCase(BrokerTestCase):
+    """The journal's helpers (the tests of PR 6 below, of PR 8 in test_journal_coverage.py)."""
+
     def setUp(self):
         super().setUp()
         self.bag(0, 1, 2589, 20, name="Linen Cloth")
@@ -45,6 +47,10 @@ class JournalTest(BrokerTestCase):
             self.assertEqual(len(parts), len(names), raw)
             out.append({k: unescape(v) for k, v in zip(names, parts)})
         return out
+
+    def posts(self):
+        """The POST / OVERRIDE decisions (PR 8 adds the other actions)."""
+        return [r for r in self.records() if r["a"] in ("POST", "OVERRIDE")]
 
     def execs(self):
         f = self.j.EXEC_FIELDS
@@ -100,6 +106,9 @@ class JournalTest(BrokerTestCase):
         self.saved = "PriceBrokerForeverDB = " + dump(self.lua.globals().PriceBrokerForeverDB)
         self.setUp()
 
+
+
+class JournalTest(JournalCase):
     # -- what a decision records ------------------------------------------------------------
 
     def test_a_post_at_the_recommendation(self):
@@ -111,7 +120,7 @@ class JournalTest(BrokerTestCase):
         install, session, seq = r["d"].split(":")
         self.assertEqual((install, session, seq), (db.dj.install, self.j.session, "1"))
         self.assertEqual((r["v"], r["a"], r["rk"], r["rp"], r["ap"], r["aq"], r["ex"]),
-                         ("1", "POST", "POST", "1000", "1000", "5", "sent"))
+                         ("2", "POST", "POST", "1000", "1000", "5", "sent"))
         self.assertEqual(r["c"], "Tester-" + str(self.mock.realm))
         self.assertEqual((r["m"], r["i"], r["s"]), ("pve_horde", "2589", ""))
         self.assertEqual(r["ps"], str(db.postSeq))                 # the post it made
@@ -240,7 +249,7 @@ class JournalTest(BrokerTestCase):
             self.post("1")
         self.assertEqual(len(self.mock.posts), 4)                  # every post went out
         self.assertEqual(len(self.ring()), 2)
-        self.assertEqual(self.overflow(), [f"{self.j.session}|3|4|2|full"])
+        self.assertEqual(self.overflow(), [f"{self.j.session}|3|4|2|full:POST"])
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("decision journal", printed)
         self.assertIn("full", self.j.LoadPart())
@@ -285,11 +294,13 @@ class JournalTest(BrokerTestCase):
         ids = [r["d"] for r in self.records()]
         self.ack({session: "1,3"}, days_later=8)                   # 2 not stored; past KEEP_ACKED_DAYS
         self.reload()
-        self.assertEqual([r["d"] for r in self.records()], [ids[1]])
+        # 8 days later the opportunity looked at but never posted (Wool Cloth)
+        # ends inferred at the auction house: not a post
+        self.assertEqual([r["d"] for r in self.posts()], [ids[1]])
         # the 3 posts had no evidence before the /reload: 3 execution records "unknown"
         self.assertEqual([(e["d"], e["r"], e["mt"]) for e in self.execs()],
                          [(i, "unknown", "reload") for i in ids])
-        self.assertEqual(self.j.unacked, 4)
+        self.assertEqual(self.j.unacked, 5)
 
     def test_stored_decisions_stay_a_while(self):
         self.select("Linen Cloth")
@@ -305,10 +316,10 @@ class JournalTest(BrokerTestCase):
         self.post("1")
         self.ack({self.j.session: "1-99"}, install="otherinstall", days_later=8)
         self.reload()
-        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(len(self.posts()), 1)
         self.ack({"another-session": "1-99"}, days_later=8)
         self.reload()
-        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(len(self.posts()), 1)
 
     def test_diag_shows_the_journal(self):
         self.select("Linen Cloth")
@@ -438,11 +449,15 @@ class JournalTest(BrokerTestCase):
         self.assertEqual(len(self.execs()), 1)                     # evidence of the first still recorded
         self.ack({self.j.session: "1-2"}, days_later=8)
         self.reload()                                              # and the import still clears it
-        self.assertEqual(self.ring(), [])
+        self.assertEqual(self.posts() + self.execs(), [])
+        # PR 8 (review P0-39): an opportunity open when it went off still ends,
+        # with its record, but never inferred held across the unobserved gap
+        self.assertEqual([(r["a"], r["ev"], r["em"], r["oc"], r["i"]) for r in self.records()],
+                         [("UNRESOLVED", "unknown", "interrupted", "interrupted", "2592")])
         self.lua.globals().SlashCmdList.PRICEBROKERFOREVER("journal on")
         self.select("Linen Cloth")
         self.post("1")
-        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(len(self.posts()), 1)
 
     # -- review P1-20: the recommendation as one observation -----------------------------
 

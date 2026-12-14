@@ -246,10 +246,11 @@ local function TakePending(delta)
     Ledger.pending = keep
     local sign = delta > 0 and 1 or -1
     local pick
+    local exacts = {}                -- every operation that expected exactly this amount
     for _, p in ipairs(keep) do      -- the exact amount first
         if p.sign == sign and p.expected == math.abs(delta) then
-            pick = p
-            break
+            pick = pick or p
+            exacts[#exacts + 1] = p
         end
     end
     if not pick then
@@ -268,7 +269,7 @@ local function TakePending(delta)
             end
         end
     end
-    return pick
+    return pick, exacts
 end
 
 -- Windows open (or closed a moment ago) -----------------------------------------------
@@ -356,7 +357,13 @@ function Ledger.OnMoney()
     end
     local char = Ledger.Char()
     char.money, char.updatedAt = now, time()
-    local p = TakePending(delta)
+    local p, exacts = TakePending(delta)
+    -- PR 8 (review P0-35): the decision journal judges its own attempts (a
+    -- unique exact match, the merchant really open, then the bags); the
+    -- ledger's choice above is not changed by it
+    if ns.Journal and ns.Journal.LedgerMoney and ((p and p.journal) or #exacts > 1) then
+        pcall(ns.Journal.LedgerMoney, p, exacts, delta, Ledger.open.merchant == true)
+    end
     if p and p.parts and p.expected == math.abs(delta) then
         -- an exact split (auction sale: price, cut, deposit back)
         local balance = now - delta
@@ -574,8 +581,14 @@ function Ledger.InstallHooks()
     Hook(_G, "BuybackItem", function(index)
         local link = GetBuybackItemLink and GetBuybackItemLink(index)
         local _, _, price, quantity = GetBuybackItemInfo(index)
-        Ledger.Expect({ source = "buyback", sign = -1, expected = price,
-                        itemID = ItemIDFromLink(link), count = quantity })
+        local p = { source = "buyback", sign = -1, expected = price,
+                    itemID = ItemIDFromLink(link), count = quantity }
+        Ledger.Expect(p)
+        -- PR 8: a buyback attempt; a sale is reversed only once its gold and
+        -- the units back in the bags show it happened (review P0-35)
+        if ns.Journal and ns.Journal.Buyback then
+            p.journal = ns.Journal.Buyback(link, quantity)
+        end
     end)
     local function UseItem(bag, slot)
         if not IsOpen("merchant") or not (C_Container and C_Container.GetContainerItemInfo) then
@@ -587,9 +600,15 @@ function Ledger.InstallHooks()
         end
         local count = info.stackCount or 1
         local each = SellPrice(info.hyperlink or info.itemID)
-        Ledger.Expect({ source = "vendor_sell", sign = 1,
-                        expected = each and each > 0 and each * count or nil,
-                        itemID = info.itemID, count = count })
+        local p = { source = "vendor_sell", sign = 1,
+                    expected = each and each > 0 and each * count or nil,
+                    itemID = info.itemID, count = count }
+        Ledger.Expect(p)
+        -- PR 8: the decision journal's VENDOR of this stack (only for an item
+        -- evaluated in the Price Broker tab); the gold decides its execution
+        if ns.Journal and ns.Journal.Vendor then
+            p.journal = ns.Journal.Vendor(info, count, each and each > 0 and each or nil)
+        end
     end
     Hook(C_Container, "UseContainerItem", UseItem)
     Hook(_G, "UseContainerItem", UseItem)

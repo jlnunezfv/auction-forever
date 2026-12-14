@@ -28,14 +28,15 @@ def esc(v):
 
 
 def rec(seq, session=SESSION, install=INSTALL, t=T0, item=2589, qty=5, price=1000, ps=None,
-        ex="sent", char="Tester-Firemaw", opp=1, **kw):
-    f = {"v": 1, "d": f"{install}:{session}:{seq}", "o": f"{install}:{session}:o{opp}",
+        ex="sent", char="Tester-Firemaw", opp=None, **kw):
+    # each sent decision ends its own opportunity (as in game: the next post opens a new one)
+    f = {"v": 1, "d": f"{install}:{session}:{seq}", "o": f"{install}:{session}:o{opp or seq}",
          "oat": t - 30 if t else None, "orv": 0, "c": char, "t": t, "m": "pve_horde", "i": item, "s": None,
          "rk": "POST", "rp": price, "rd": 24, "a": "POST", "ap": price, "aq": qty, "ad": 24,
          "ps": ps if ps is not None else seq, "ex": ex, "rc": "APP_PRICE", "av": "2.8.0",
          "ah": "0badf00d", "ta": T0 - 600, "tl": T0 - 900, "mv": "6/2.0.400/1234abcd/"}
     f.update(kw)
-    return "|".join(esc(f.get(name)) for name in dj.FIELDS)
+    return "|".join(esc(f.get(name)) for name in dj.FIELDS_OF[f["v"]])
 
 
 def saved(records=(), overflow=(), posts=(), install=INSTALL, activated=None):
@@ -136,7 +137,7 @@ def test_malformed_records_are_refused(bad):
 
 
 def test_a_newer_layout_is_read_for_the_known_fields():
-    r = dj.parse("2" + rec(1)[1:] + "|extra|more")
+    r = dj.parse("3" + rec(1, v=2, ev="explicit", em="post")[1:] + "|extra|more")
     assert r["newer"] and r["seq"] == 1
 
 
@@ -617,9 +618,9 @@ def test_migration_23_is_additive(tmp_path):
     c.commit()
     before = c.execute("SELECT * FROM my_posts ORDER BY posted_at, ident").fetchall()
     db.close()
-    db = HistoryDB(path)                                      # runs step 23
+    db = HistoryDB(path)                                      # runs step 23 (and later ones)
     c = db.conn
-    assert migrations.version(c) == 23
+    assert migrations.version(c) == migrations.latest()
     after = c.execute("SELECT * FROM my_posts ORDER BY posted_at, ident").fetchall()
     assert [r[:-2] for r in after] == before and all(r[-2:] == (None, None) for r in after)
     for table in tables[:-1]:

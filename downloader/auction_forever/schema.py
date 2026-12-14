@@ -504,9 +504,26 @@ CREATE TABLE IF NOT EXISTS dj_opportunity (
     item_id        INTEGER NOT NULL,
     suffix         TEXT NOT NULL DEFAULT '',
     opened_at      INTEGER NOT NULL,
-    closed_at      INTEGER,          -- time of the decision that sent a post for it
-    close_kind     TEXT,             -- sent (PR 6); wait / vendor / de / none come with PR 8
+    closed_at      INTEGER,          -- time of the record that ended it
+    close_kind     TEXT,             -- sent (a post sent, PR 6) / vendor / de / wait / none /
+                                     -- unresolved (PR 8)
     revisions      INTEGER NOT NULL DEFAULT 0,
+    -- PR 8 (database version 24): the lifecycle
+    prev_id        TEXT,             -- the previous opportunity of the same character, market, item
+    state          TEXT,             -- open (in game at the last import) / closed
+    close_decision_id TEXT,          -- the record that ended it
+    close_evidence TEXT,             -- explicit / inferred / unknown
+    last_seen      INTEGER,          -- the last time it was looked at
+    rec_kind       TEXT,             -- the last recommendation shown (open ones)
+    units_open     INTEGER,          -- units in the bags when it opened
+    units          INTEGER,          -- at its end (or at the last look, open ones)
+    units_added    INTEGER,          -- came into the bags while open
+    units_gone     INTEGER,          -- left the bags while open with no action seen
+    snapshot_at    INTEGER,          -- import of the file that last showed it open
+    units_returned INTEGER,          -- units of the previous attempt that showed again (review
+                                     -- P0-37: failed / unconfirmed / bought back, never new)
+    snapshot_conflict INTEGER,       -- 1: two open snapshots with the same last look disagreed
+                                     -- (their figures are left unknown, review P0-38)
     PRIMARY KEY (region, opportunity_id)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS dj_decision (
@@ -567,6 +584,22 @@ CREATE TABLE IF NOT EXISTS dj_decision (
                                          -- candidate both ways) / ambiguous / none / not_sent
     post_character    TEXT, post_posted_at INTEGER, post_ident TEXT,
     raw               TEXT NOT NULL,     -- the record exactly as the addon wrote it
+    -- PR 8 (database version 24, record version 2): evidence and units
+    evidence          TEXT,              -- explicit / inferred / unknown (version 1: explicit)
+    method            TEXT,              -- post / merchant / spell / timeout /
+                                         -- timeout_changed / left_bags / expired / evicted /
+                                         -- interrupted
+    opp_units_open    INTEGER,           -- the opportunity's units when it opened
+    opp_units         INTEGER,           --   at this record (before the action)
+    opp_units_added   INTEGER,           --   came into the bags while open
+    opp_units_gone    INTEGER,           --   left with no action seen while open
+    prev_opportunity_id TEXT,            -- the previous opportunity of the same item
+    opp_last_seen     INTEGER,           -- its last look
+    opp_units_returned INTEGER,          -- units of the previous attempt that showed again
+    continuity        TEXT,              -- NULL / interrupted (journal off or an older addon:
+                                         -- no holding inferred across it, review P0-39)
+    exec_compatible   INTEGER,           -- 0: an execution record of a method that cannot
+                                         -- belong to this action was seen (review P0-38)
     PRIMARY KEY (region, decision_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS dj_decision_item ON dj_decision (region, item_id, suffix, at);
@@ -597,7 +630,8 @@ CREATE TABLE IF NOT EXISTS dj_conflict (
     region       TEXT NOT NULL,
     record_id    TEXT NOT NULL,
     payload_hash TEXT NOT NULL,      -- sha1 of the raw text
-    kind         TEXT NOT NULL,      -- decision / execution
+    kind         TEXT NOT NULL,      -- decision / execution / closure (record_id = an
+                                     -- opportunity a second record also ended, PR 8)
     raw          TEXT NOT NULL,
     found_at     INTEGER NOT NULL,
     resolved_at  INTEGER,

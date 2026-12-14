@@ -49,6 +49,8 @@ class BrokerTestCase(unittest.TestCase):
     def setUp(self):
         self.lua = lua51.LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute((HERE / "broker_mock.lua").read_text())
+        if getattr(self, "extra_mock", None):  # more fakes, before the addon's files load
+            self.lua.execute(self.extra_mock)
         if self.app_data:
             self.lua.execute(self.app_data)
         if getattr(self, "app_extra", None):  # more app data, kept across reload()
@@ -826,7 +828,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.9.0")
+        self.assertEqual(meta["Version"], "2.10.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")
