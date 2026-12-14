@@ -1,6 +1,6 @@
 # 20 — PR 10A: Experimental Readiness and Validation Baseline
 
-Phase 0, 14-12-2026; revised the same day after the review of PR #109 (§11–§15). Offline and read-only: `downloader/auction_forever/validationbaseline.py`, tests in `tests/test_validationbaseline.py`, methodology section 33. Nothing here changes a price, a setting, a statistic or anything in game, and no correction is activated. The baseline is built from **one backup (20261213-130333, market pve_horde, 01-12 → 13-12)**. Its findings are not generalized to other markets or periods.
+Phase 0, 14-12-2026; revised the same day after the two reviews of PR #109 (§11–§15). Offline and read-only: `downloader/auction_forever/validationbaseline.py`, tests in `tests/test_validationbaseline.py`, methodology section 33. Nothing here changes a price, a setting, a statistic or anything in game, and no correction is activated. The baseline is built from **one backup (20261213-130333, market pve_horde, 01-12 → 13-12)**. Its findings are not generalized to other markets or periods.
 
 ## 1. Purpose and what this is not
 
@@ -73,7 +73,7 @@ Four different things are kept apart (review P0-51).
   * the API label mix of those items over the 14-day label window (retrospective labels): sold 739,260; cancelled 653,215; unknown 661,173; expired 435,480.
 * **PR 7A price replay** (limited: commodity price only, cheapest other auction minus the minimum decrement; gear not simulated). A 7A report names its backup but carries no byte hashes of it, so its compatibility **cannot be established**: it is kept as a **historical reference**. Its other checks are reported: content hash ok, region ok, backup named, window ok (its clock is 90 s before the cutoff with 0 events in between), universe ok.
 * **Full economic Champion** (04 §4.6 / 07 §1: commodities at cheapest − step for 24 h with repost; gear max(vendor, disenchant net, AH); hold): **not implemented**. It must be built and validated before 10H.
-* **PR 7B correction impact:** **compatible** (content hash, region, backup bytes of all three files, statistics time and settings hash all match), so it is the same experimental baseline.
+* **PR 7B correction impact:** content hash, region, backup bytes of all three files, statistics time, recorded settings hash, **effective** settings SHA-256 (defaults included), engine window (14 d) and label window (14 d) all match, and the temporal preflight passes here. But the settings this tool uses were **taken from the 7B report's own header** (the backup does not record them): their agreement is circular, not an independent verification. The report is therefore a **historical reference**, not the same experimental baseline (`settings_independently_verified = false`). It would bind only on a backup that records its statistics settings (`kpi_market_runs`, PR 6 onward) or with settings given independently (`--settings`).
 
 **Settings.** The backup does not record the settings of its statistics run (no `kpi_market_runs` row: it predates PR 6). The tool takes the settings PR 7B was given (`settings_source = pr7b_report_header`, hash `d93591ecd1c9`); `--settings` overrides them. The effective settings, defaults included, are written in full.
 
@@ -122,8 +122,8 @@ L0 → L1 drops the one partial sale. L1 = L2 because this backup has no journal
 | 10D | descriptive bias, then independent holdout | no | 388 | MDE two halves 21.6 points; 906 per group for 10 points (≈ 6.2 weeks) | bias measurable now |
 | 10E | paired (same endings re-labelled) | yes | 68 neg. / 52 pos.; 57 negatives without an API ending | false sale [0.3, 7.9] %, missed [10.8, 31.9] % (nominal) | not evaluable confirmatorily |
 | 10F | ratio, cluster bootstrap | yes | 120 | — | after 10B–10E |
-| 10G | paired, holdout | no | **0** eligible (funnel §12) | 785 per horizon to estimate within ±5 points | not evaluable |
-| 10H | shadow, paired on the same opportunities | no | 0 decisions | readiness §12 | not ready: every component blocking |
+| 10G | paired, holdout | no | **0** eligible at every horizon (funnel §12) | per horizon: precision 385, improvement 785 | not evaluable |
+| 10H | shadow, paired on the same opportunities | no | 0 eligible opportunities | readiness §12 (fail-closed) | not ready |
 
 The verdicts are computed from the data given (tested on synthetic later backups), never fixed to this one. The MDEs and sizes are **planning estimates**, not evidence that a correction works. The reference effect of 10 points is an assumption; the effect worth acting on is the user's choice (04 §4.3).
 
@@ -285,6 +285,8 @@ What is missing for future economic experiments:
 8. Deterministic evaluation (10B invariants, 10C) and empirical evaluation are separate, and the deterministic one is possible now.
 9. The backup predates the journal: 0 journal-linked posts, 0 eligible 10G observations, 10H not ready.
 
+**Outcome-dependent selection** (the review's restatement, verified on the dataset): among the 388 clean binary full observations, **57 of 208 sold posts (27.4 %)** have a heuristic-unique API link against **125 of 180 unsold posts (69.4 %)**: a link is 2.53 times more frequent on unsold posts. This suggests that the chance of being linked depends on the outcome; it does **not** show the mechanism. Two questions stay open for 10D / 10E: whether fast sales vanish between snapshots before a unique link forms, and how this downward bias of API-linked samples interacts with the upward bias of sold-only API cases (A3-06). Correcting one is **not** assumed to improve global calibration.
+
 **Contradictory evidence kept:**
 * The gear mix is **not** the main reason the linked subset sells less: it explains 15 % of the gap, gear and duration together 21 % (§13). Within every commodity stratum the linked posts sell far less. The likelier reason is that **linkability depends on the outcome itself** (an unsold auction stays listed for its whole duration and is seen in more snapshots; a commodity that sells fast may vanish before a unique link forms). This is a hypothesis from descriptive data, not a proven mechanism.
 * The relist signal fired on sales 1.5–5 h into an 8 h listing; the one correct flag ended at the listing's end (§14). Closeness to expiry separates them here (n = 10).
@@ -298,15 +300,15 @@ What is missing for future economic experiments:
 
 ## 10. Tests, reproduction, rollback, not in scope
 
-* **Tests** (`tests/test_validationbaseline.py`, 28; suite 847):
+* **Tests** (`tests/test_validationbaseline.py`, 29; suite 848):
   * axes: kinds and axes kept apart; ambiguous mail identity; conflicts as a status; unvalidated actions;
   * API identity: confirmed mail with a heuristic API link never reaches L3; the same auction id in another house never read; partial outcomes out of the binary levels; nested levels and conflicts leaving L2;
   * time: an API ending after the cutoff is open at the cutoff; evidence imported after the availability time is ignored; a future snapshot or a second statistics vintage refuses the production baseline;
-  * provenance: a 7B report from another backup, another statistics time or other settings is a historical reference; a tampered 7B report is invalid; a 7A report never binds and an incompatible window is shown; compute records times, effective settings and the projection basis;
-  * eligibility: the 10G funnel on a synthetic later journal (no shown chance, action ≠ recommendation, unknown provenance, immature horizon, conflict, one eligible); 10H readiness blocking; feasibility verdicts change with the data;
+  * provenance: a 7B report from another backup, statistics time, recorded or effective settings, window, a failed preflight or circular settings is a historical reference; a tampered 7B report is invalid; a 7A report never binds and an incompatible window is shown; compute records times, effective settings and the projection basis;
+  * eligibility: the per-horizon 10G funnel on a synthetic later journal (no shown chance, action ≠ recommendation, other quantity, listing shorter than the horizon, data published after the decision, immature, conflict, decided after the horizon, uncertain sale time); 10H stays not ready with complete proxies and with every flag on; feasibility verdicts per horizon change with the data;
   * statistics: exact rare-event power and McNemar floor; cluster bootstrap seeded and refused below 20 clusters; ICC, design effect, MDE, Wilson, SMD; the frozen holdout split;
   * descriptive questions; the cancel-signal check; input-order independence; refusal to write over an output or inside the backups.
-* **Reproduce:** `python -m auction_forever.validationbaseline <backups> 20261213-130333 --work <dir> --out <dir> --pit-report pit-report-real-20261213-v2.json --impact-report correction-impact-real-20261213-v3.json`. Outputs: `/mnt/project-files/phase0/pr10a/real-20261213-v2/` (run from a clean export of the branch, twice, byte-identical).
+* **Reproduce:** `python -m auction_forever.validationbaseline <backups> 20261213-130333 --work <dir> --out <dir> --pit-report pit-report-real-20261213-v2.json --impact-report correction-impact-real-20261213-v3.json`. Outputs: `/mnt/project-files/phase0/pr10a/real-20261213-v3/` (final review; v2 before it) (run from a clean export of the branch, twice, byte-identical).
 * **Rollback:** delete the module, its tests and this document; revert the `api_links` return value to the auction id alone (`outcomes.py`, `accounting.py`). Nothing else reads them.
 * **Not in scope (kept):** pricing changes, activation of any correction, new models, stop-relisting, liquidation / inventory / capital optimisation, automatic trading, causal claims.
 
@@ -320,13 +322,47 @@ What is missing for future economic experiments:
 | **P0-52** eligibility | **Confirmed** | v1 counted journal-linked posts as 10G-eligible, treated 10H readiness as a sample size, and its verdicts were text fixed to this backup | `eligibility_10g` (funnel of 8 steps, by horizon); `readiness_10h` (7 coverage components with thresholds, blocking list, full Champion not implemented); verdicts computed from the data | `test_the_10g_funnel…`, `test_10h_readiness_blocks…`, `test_feasibility_is_computed_from_the_data…` | a backup after 20-12 is **not** automatically sufficient: it must pass the funnel and readiness; thresholds are a proposal for review |
 | **P1-53** protocols | **Confirmed** | v1 called Wilson intervals plain intervals, used the normal approximation for a 1.5 % rate, mixed paired and independent designs, and fixed no split, reading date or guardrail threshold | nominal labels; `exact_mde_decrease`, `mcnemar_min_discordant`; `cluster_bootstrap` (item clusters; refused below 20 clusters); designs per step; frozen keyed holdout; embargo from availability (52 h); exploratory status; guardrail thresholds; denominators (§6) | `test_exact_power…`, `test_cluster_bootstrap…`, `test_the_holdout_split_is_frozen`, `test_selection_report…denominators` | no two-way (item × day) bootstrap: 13 days only; MDEs remain planning estimates |
 
+**Final review (19:25 UTC):**
+
+| Finding | Status | Correction | Tests |
+|---|---|---|---|
+| **P0-51b** effective baseline compatibility | **Confirmed** | `compat_7b` also checks the effective settings SHA-256, the engine and label windows, the temporal preflight here, and whether the settings were verified independently of the report; settings taken from the report header are circular → historical reference with a note; the manifest records `settings_source` | compatible only with every check; other effective settings, label window, engine window, failed preflight, circular settings → historical reference; tampered → invalid |
+| **P0-52b** forecast eligibility | **Confirmed** | per-horizon funnel and readiness (no pooling); price, quantity, duration and temporal provenance consistent across forecast, recommendation, action and post; event semantics not assumed (both readings must agree); a listing open at the horizon decided later kept apart; uncertain sale time ineligible; precision target vs improvement size | `test_the_10g_funnel_is_per_horizon…` (12 synthetic decisions over 8 h / 24 h) and the per-horizon feasibility verdict |
+| **P0-52c** fail-closed 10H | **Confirmed** | eligible opportunities as denominator; validated coverage only for components that exist; proxies apart; blocking reasons | `test_10h_stays_not_ready_with_superficially_complete_proxies`, `test_10h_fails_closed_even_when_every_flag_is_on` |
+
+Residual: the 7B baseline can be bound only on a backup that records its settings; the chance's event semantics should be settled in the model's documentation before 10G; the readiness thresholds remain a proposal.
+
 **Reproduction of every finding:** run the command of §10 on backup 20261213-130333; the axes, levels, compatibility verdicts, funnel and readiness are in `evidence_quality.json`, `baseline.json` and `feasibility.json`.
 
 ## 12. 10G eligibility and 10H readiness
 
-**10G funnel** (journal decisions made by the cutoff and imported by the availability time): POST / OVERRIDE decisions → with a shown chance and its horizon → action equals the recommendation (POST at the recommended price) → recommendation provenance (computed and published times) → exactly one linked post → mature at the chance's horizon (+24 h) → complete binary outcome at that horizon → exact / unique evidence and no conflict. **Real copy: 0 at every step** (no journal in this backup).
+**10G funnel, per horizon** (`eligibility_10g`; review P0-52b). Journal POST / OVERRIDE decisions made by the cutoff and imported by the availability time, step by step **for each chance horizon apart**:
+1. a shown chance in [0, 1] with its horizon;
+2. the action is the recommendation (POST at the recommended price);
+3. quantity and duration consistent: action quantity = recommended quantity (when recorded), listing ≥ the horizon and = the recommended listing (when recorded);
+4. temporal provenance: data computed ≤ published ≤ decision (and loaded in between when recorded);
+5. exactly one linked post with the same price, quantity and listing;
+6. mature at the chance's horizon (+24 h);
+7. final outcome complete, exact or unique, and no conflict;
+8. the predicted event decided.
 
-**10H readiness** (coverage over journal decisions, thresholds proposed for review): opportunity identity ≥ 95 %, Champion candidate ≥ 95 %, Challenger candidate ≥ 95 %, economic outcome ≥ 80 %, acquisition cost ≥ 80 %, activity time ≥ 80 %, operationally validated = 100 %. **Real copy: 0 decisions; every component blocking.** The full economic Champion must also exist. Sample size is reported separately and does not make a step ready.
+**The predicted event.** The shown chance is the app's `c<h>` = `rec_prob_<h>h` (measured fill table, methodology 23): at the recommended price, for the usual stack, within h hours of a listing at least h long. The documentation does **not** establish whether it means every unit or at least one unit sold. Only observations on which both readings agree are eligible: no unit ever sold (0), or every unit sold with every sale mail received by h (1). A partial sale, or a sale whose mail arrived after h (a mail can lag its sale, PR 9 D-1), is **uncertain and ineligible**. A listing still open at h is decided later when it expires with no sale (`decided_after_horizon`), kept apart from `decided_at_horizon`.
+
+**Targets, never pooled:** a precision target (a calibration rate within ±5 points at p 0.5, 95 %: 385 per horizon) and the size to detect a 5-point improvement (two-sided 5 %, power 80 %: 785 per horizon) are reported apart for each horizon. **Real copy: 0 decisions at every step and every horizon** (no journal in this backup).
+
+**10H readiness, fail-closed** (`readiness_10h`; review P0-52c). The denominator is the **eligible opportunities** (journal opportunities with no conflicted decision). Validated coverage is given only for a component that exists; otherwise it is empty and blocks:
+
+| Component | Threshold | Exists today | Proxy reported apart (never coverage) |
+|---|---|---|---|
+| opportunity identity | 95 % | yes (opportunity ids) | decisions with an opportunity id |
+| Champion candidate | 95 % | **no**: the full Champion is not built | opportunities with a baseline price |
+| Challenger candidate | 95 % | **no**: Challenger recommendations are not recorded | opportunities with an arms field (not a Challenger forecast) |
+| economic outcome | 80 % | **no**: needs linked acquisition costs | opportunities with a complete linked outcome |
+| acquisition cost | 80 % | **no**: FIFO estimates are not linked costs | sold units with a FIFO estimate |
+| activity time | 80 % | **no**: coverage cannot be established | observed AH-open minutes |
+| operational validation | 100 % | **no**: journal acceptance pending, VENDOR / DE unvalidated | opportunities with an unvalidated action |
+
+These facts are constants in the code (`FULL_CHAMPION_IMPLEMENTED`, `CHALLENGER_FORECASTS_RECORDED`, `LINKED_ACQUISITION_COST`, `ACTIVITY_TIME_ESTABLISHED`, `JOURNAL_OPERATIONALLY_ACCEPTED`), changed only by the PR that builds or validates each one. A synthetic journal whose proxies are all 100 % stays **not ready**; with every flag on, it is still blocked by activity time. **Real copy: 0 eligible opportunities; not ready.**
 
 ## 13. The review's §9 questions (descriptive only, no model)
 
@@ -357,4 +393,4 @@ Among 388 clean binary full observations: 182 linked (heuristic-unique API link)
 * **Already available:** the PR 7B engine (`correctionimpact.py`, S1 reappear) measures where and how much A2-01 moves the statistics on a frozen copy; this PR provides the frozen baseline and the own-outcome yardstick.
 * **Deterministic acceptance** (no sample): no API auction ends twice; sold ≤ listed; S0 with the flag off identical to the stored statistics (7B S0c); every changed row attributed to the correction (7B); no Data.lua change with the flag off.
 * **Empirical part:** reported descriptively only (paired, same 68 negatives); no claim, since the exact test cannot detect any effect on this sample. It becomes testable only with confirmed API identity.
-* **What a 10B PR would contain:** the flag (default off), the invariant tests, a 7B report on the latest backup, this tool's baseline on the same backup (compatible), and the guardrail thresholds of §6. It would stay unmerged until review and would not be activated without a separate approval.
+* **What a 10B PR would contain:** the flag (default off), the invariant tests, a 7B report on the latest backup, this tool's baseline on the same backup (compatible only if its settings are independently recorded), and the guardrail thresholds of §6. It would stay unmerged until review and would not be activated without a separate approval.
