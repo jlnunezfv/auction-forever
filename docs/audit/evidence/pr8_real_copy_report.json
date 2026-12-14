@@ -1,7 +1,7 @@
 {
  "stamp": "20261213-130333",
  "version_before_24": 23,
- "seconds_to_23": 0.6,
+ "seconds_to_23": 1.6,
  "steps_run": [
   24
  ],
@@ -19,7 +19,10 @@
    "opp_units_added",
    "opp_units_gone",
    "prev_opportunity_id",
-   "opp_last_seen"
+   "opp_last_seen",
+   "opp_units_returned",
+   "continuity",
+   "exec_compatible"
   ],
   "dj_opportunity": [
    "prev_id",
@@ -32,7 +35,9 @@
    "units",
    "units_added",
    "units_gone",
-   "snapshot_at"
+   "snapshot_at",
+   "units_returned",
+   "snapshot_conflict"
   ]
  },
  "dj_rows": {
@@ -53,9 +58,13 @@
   "open": 400,
   "closed": 400,
   "journal_constants": 4606,
-  "journal_bytes": 1099374,
+  "journal_bytes": 1215286,
   "lua_ok": true,
-  "fields_per_record": 52,
+  "fields_per_record": 54,
+  "open_fields": 31,
+  "open_entry_bytes": 350,
+  "open_entries_parse": true,
+  "records_parse": true,
   "pr6_real_file_constants_13_12": 11472,
   "pr6_real_plus_full_v2_journal": 16078,
   "lua_limit": 262143

@@ -1468,7 +1468,7 @@ function UI:ApplySuggestion()
         end)(),
         stale = appData and time() - (appData.generatedAt or 0) > 86400 or nil }) or nil
     if ns.Journal then
-        ns.Journal.Evaluated(item, price, nil, kind)
+        ns.Journal.Evaluated(item, price, nil, kind, self.journalRec)
     end
     self.waitEstimate = self.waitSuggested and estimate or nil
     self:SetPrice(price, reason, false)

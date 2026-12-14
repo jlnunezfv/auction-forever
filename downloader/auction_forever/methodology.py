@@ -1714,31 +1714,55 @@ you look at an item in its tab: one per character, market, item and suffix. It i
 opportunity when you select the item again, the search refreshes, you switch tabs, close and
 reopen the auction house or /reload; a change of the recommended price or kind counts a
 revision. It is a new one only after it ended. Each opportunity ends with exactly one record,
-and keeps its units: in the bags when it opened, added while open, gone while open with no
-action seen, and at its end (opened + added - gone = at the end).</p>
+and keeps its units: in the bags when it opened, added while open, returned (units of the
+previous attempt that showed in the bags again), gone while open with no action seen, and at
+its end (opened + added + returned - gone = at the end). These are counts, not units: the same
+count does not prove the same units.</p>
 <p><b>Five things kept apart.</b> The recommendation (what was shown: POST, WAIT, VENDOR, DE or
-NONE) never stands for what you did. Explicit actions are what the addon saw you do: POST or
-OVERRIDE (a post from the tab), VENDOR (you sold the stack at an open merchant) and DISENCHANT
-(you sent the Disenchant spell on the item). Their execution comes later from evidence only: a
-post as before (section 28); a vendor sale is confirmed only by gold of exactly the expected
-amount, reversed when the same item and units are bought back (unknown when several sales fit);
-a disenchant is confirmed by the success of that cast and failed by its failure or interruption.
-Inferred: when nobody acted for 6 hours since the last look, or 24 hours since it opened, and
-the units are still in the bags, the opportunity ends WAIT (a recommendation was shown) or NONE
-(none could be given); this says only that the units were held, never that you chose to wait.
+NONE, with its price, duration, quantity when it had one, reasons, settings and data
+provenance, frozen when it was shown and kept for every record that ends the opportunity; what
+was not known then stays empty) never stands for what you did. Explicit actions are attempts
+the addon saw you make: POST or OVERRIDE (a post from the tab), VENDOR (you sold the stack at an
+open merchant) and DISENCHANT (you sent the Disenchant spell on the one item you clicked for it).
+An attempt ends the opportunity but is not a disposition: its execution comes later from
+evidence only. A post as before (section 28). A vendor sale is confirmed only when the gold of
+exactly the expected amount was expected by no other operation, came while the merchant window
+was open, and the units left the bags; several operations expecting the same gold make it
+unknown (the order they were sent in is no proof), and gold alone confirms nothing. A buyback
+reverses a confirmed sale only once its gold went and the units came back, and only when one
+sale fits (variants of one item and identical stacks stay unknown). A disenchant is confirmed
+only when that cast succeeded and the item clicked for it left its bag slot; a cast with no
+clicked item, a stale one or two different ones is counted as not attributable, never
+recorded. Units of an attempt that failed, was not confirmed or was bought back are returned,
+never new inventory. Inferred: when nobody acted for 6 hours since the last look, or 24 hours
+since it opened, and the units are still in the bags, the opportunity ends WAIT (a
+recommendation was shown) or NONE (none could be given); "timeout_changed" when units came or
+went meanwhile. This says only that the units were held, never that you chose to wait.
 Unresolved: when the units left the bags with no action seen (mailed, banked, traded, crafted,
-destroyed: never counted as a sale), another character's opportunity was not seen for 7 days, or
-it was evicted from a full table of open ones (400). Opportunities still open come with every
-import, so what stays unresolved is visible.</p>
+destroyed: never counted as a sale), observation was interrupted (the journal was off or an
+older addon ran: no holding is inferred across that gap), another character's opportunity was
+not seen for 7 days, or it was evicted from a full table of open ones (400). Opportunities
+still open come with every import, so what stays unresolved is visible.</p>
 <p><b>Parts and links.</b> Acting on part of the units (posting 5 of 20, selling one stack of
 several) ends the opportunity; the rest opens as a new opportunity whose parent is the first.
 Every opportunity names the previous one of the same character, market and item (kept 7 days),
-so a WAIT followed by a post is two linked records. VENDOR and DISENCHANT are recorded only for
-items looked at in the tab.</p>
+so a WAIT followed by a post is two linked records. The same units can be in several
+opportunities (two markets, sequential attempts): they are linked, never independent
+observations. VENDOR and DISENCHANT are recorded only for items looked at in the tab.</p>
+<p><b>Canonical state.</b> In the app, only the first content stored under a record id makes or
+ends an opportunity; other content under the same id is kept as a conflict. Two records that
+end one opportunity are a contradiction: both are kept, the earlier end is shown and the
+opportunity is marked "conflict". Two open snapshots with the same last look and different
+figures leave those figures unknown. Execution evidence of another kind of action (a spellcast
+for a post, a buyback for a disenchant) makes the execution unknown.</p>
+<p><b>Three cohorts.</b> Opportunities opened in a period, records made in it and the attempts'
+executions are different counts with different denominators; coverage reports them apart and
+says what each cannot show (an opportunity ended by an attempt is not a disposition until it is
+confirmed; folded overflow lines lose the action of their records).</p>
 <p><b>Nothing lost silently.</b> When the journal is full, a record is counted as overflow by
-action; an open entry that does not read is counted; opportunity numbers that never reached the
-app are reported. No gold, sale or value is worked out for any action here: outcomes are PR 9's.
-</p>
+action; an open entry that does not read is counted; a capture that cannot be attributed is
+counted; opportunity numbers that never reached the app are reported. No gold, sale or value is
+worked out for any action here: outcomes are PR 9's.</p>
 """),
     ]
 

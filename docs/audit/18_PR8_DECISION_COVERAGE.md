@@ -2,7 +2,7 @@
 
 Phase 0, roadmap PR 8 (docs/audit/10), design docs/audit/06. Price Broker Forever **2.10.0**, journal record **version 2**, database **version 24**.
 
-**Status:** code, tests and documents done. **Not merged**: it waits for an independent review and explicit approval. **None of the in-game cases below has been run.** The PR 6 seven-day operational acceptance (until 20-12-2026 18:38) is separate and is not affected by this PR.
+**Status:** code, tests and documents done; the independent review of 14-12-2026 (P0-35 to P0-39, P1-40, measurement semantics) is answered in §17 and in `/mnt/project-files/phase0/PR107_review_response.md`. **Not merged**: it waits for explicit approval. **None of the in-game cases below has been run**; VENDOR and DISENCHANT are **not validated** until the Forever cases J-12 to J-16 run. The PR 6 seven-day operational acceptance (until 20-12-2026 18:38) is separate and is not affected by this PR.
 
 What this PR does **not** do: no pricing change, no strategy change, no automatic action in game, no outcome or value model, no cost basis or INGPAH (PR 9), no corrections 2–6. No economic behaviour was changed to make the journal easier: the hooks only watch (they never change a click, a sale or a spell), and every journal error is caught and counted.
 
@@ -37,6 +37,8 @@ One opportunity per **(character, market, item id, suffix)**, holding all units 
 
 Every new opportunity also names the **previous** opportunity of the same key (`ob`), kept 7 days.
 
+**An explicit end is an attempt, not a disposition** (review P0-37). The opportunity ends when the action is sent, because the decision was made then; whether the game carried it out is the attempt's execution (`exec_status`: awaiting, confirmed, failed, unknown, reversed), kept apart. The units of the attempt stay explainable: the next opportunity of the key carries them as `qp` (with the attempt's decision `pd`) until the attempt is confirmed, and units that show in the bags again count as **returned** (`qr`), never as new inventory (`qa`). A confirmed attempt's units are consumed: more units after it are new. Opportunities whose observation was interrupted (journal off, an older addon loaded) carry `ic = 1` and can never end inferred (review P0-39).
+
 ### 2.1 Timings: design 06, MVP (PR 6), PR 8
 
 | | 06 design | PR 6 MVP | PR 8 |
@@ -60,22 +62,26 @@ Every new opportunity also names the **previous** opportunity of the same key (`
 | Recommendation | `rk`, `rp`, `rt` (frozen at the time it was shown) | what the tab showed | what you did |
 | Explicit action | `a` ∈ POST, OVERRIDE, VENDOR, DISENCHANT with `ev = explicit` | the addon saw you do it (post call, merchant sell click, Disenchant cast sent on that item) | that the game carried it out |
 | Observed execution | execution records `E2` | confirmed / failed / unknown / reversed from game events | more than the event shows |
-| Inferred disposition | `a` ∈ WAIT, NONE with `ev = inferred`, `em = timeout` | nobody acted in the window and the units were still in the bags | that you decided to wait |
-| Unresolved | `a = UNRESOLVED`, `ev = unknown` (`left_bags`, `expired`, `evicted`), and opportunities still open | no attribution is possible | a sale, a vendor sale or a disenchant |
+| Attempt vs disposition | the explicit record (attempt) and its `exec_status` (disposition, once confirmed) | the attempt: what was sent | that the units were consumed (only `confirmed` says that, and `reversed` undoes it) |
+| Inferred disposition | `a` ∈ WAIT, NONE with `ev = inferred`, `em = timeout` (count unchanged) or `timeout_changed` (units came or went meanwhile: a qualified inference) | nobody acted in the window, observation was continuous, and units were still in the bags | that you decided to wait; that the units held are the same units (counts, not units) |
+| Unresolved | `a = UNRESOLVED`, `ev = unknown` (`left_bags`, `interrupted`, `expired`, `evicted`), and opportunities still open | no attribution is possible | a sale, a vendor sale or a disenchant; a holding across an unobserved interval |
 
-The app **refuses** any record whose evidence class does not match its action (WAIT `explicit`, VENDOR `inferred`, …; tested): nothing is upgraded on the way.
+The app **refuses** any record whose evidence class or method does not match its action (WAIT `explicit`, VENDOR `inferred`, WAIT `interrupted`, UNRESOLVED `timeout`, VENDOR `spell`, …; tested): nothing is upgraded on the way. Execution evidence must fit the action too (§7).
 
 ### 3.1 Attribution rules per action
 
 | Action | Recorded when | Execution confirmed only when | Unknown / failed when |
 |---|---|---|---|
 | POST / OVERRIDE | post from the tab, as PR 6 | as PR 6 (single creation event) | as PR 6 |
-| VENDOR | `UseContainerItem` at an open merchant (the ledger's existing hook) on an item of an opportunity, item with a vendor price | `PLAYER_MONEY` delta = exactly the expected amount (`ledger_exact`) | other amount (`ledger_inexact`), no gold within 60 s (`timeout`), /reload (`reload`). **Reversed** when the same item and units are bought back; several fitting sales: each `unknown` (`buyback_ambiguous`) |
-| DISENCHANT | `UNIT_SPELLCAST_SENT` of Disenchant within 10 s of an item clicked while a spell was targeting (hooks of `UseContainerItem` / `PickupContainerItem`), item of an opportunity | `UNIT_SPELLCAST_SUCCEEDED` of that cast | `FAILED` / `FAILED_QUIET` / `INTERRUPTED` of that cast = failed; no result in 60 s = unknown. Another spell sent clears the clicked item |
-| WAIT / NONE | timeout, units still held | — (no execution) | — |
-| UNRESOLVED | units gone / another character unseen 7 d / evicted | — | — |
+| VENDOR | `UseContainerItem` at an open merchant (the ledger's existing hook) on an item of an opportunity, item with a vendor price: the **attempt** | all of: the gold came in exactly the expected amount; **no other pending operation** (vendor sale, mail, anything the ledger expects) expected that amount; the merchant window was **really open** (not its grace period); and the bags then show the units gone (`ledger_exact`). Gold first and bags later, or the other way round, both work | several operations expected the amount: each attempt among them `unknown` (`ledger_ambiguous`: the order they were sent in is no proof); other amount `ledger_inexact`; gold after the merchant closed `merchant_closed`; gold but the units still in the bags after 60 s `bags_unchanged`; no attributable gold in 60 s `timeout`; /reload `reload` |
+| Buyback of a confirmed VENDOR | the `BuybackItem` hook records an attempt only (nothing reversed at the hook) | the buyback's gold, unique and exact, with the merchant open, **and** the units back in the bags; one confirmed sale of the same key and count fits: `reversed` (`buyback`) | several sales fit (variants of one item id, identical stacks): each `unknown` (`buyback_ambiguous`); gold not attributable `buyback_unattributed`; gold but no units back `buyback_unconfirmed`; no gold: the buyback failed, nothing reversed, nothing recorded |
+| DISENCHANT | `UNIT_SPELLCAST_SENT` of Disenchant within 10 s of **one** item clicked while a spell was targeting (hooks of `UseContainerItem` / `PickupContainerItem`), item of an opportunity: the attempt, with the target's bag, slot and link | `UNIT_SPELLCAST_SUCCEEDED` of that cast **and** the target slot no longer holds that item (`spellcast`). Target identity and cast execution are separate evidence | `FAILED` / `FAILED_QUIET` / `INTERRUPTED` of that cast = failed (a failure after the success is ignored; repeated events change nothing); success with the item still there after 60 s `target_still_there`; no result in 60 s `timeout`. **Not recorded, counted as `unsupported:DISENCHANT`**: no clicked item, a stale one (> 10 s), two different items clicked, a success with no `SENT` seen. Another spell sent clears the clicked item. `Journal.DE_CONFIRM = false` keeps every success `unknown` (`attribution_off`) |
+| WAIT / NONE | timeout, observation continuous, units still held | — (no execution) | — |
+| UNRESOLVED | units gone / observation interrupted / another character unseen 7 d / evicted | — | — |
 
-What is **never** called a vendor sale or a disenchant: mail, bank, trade, crafting, destroying, bag moves, a sale at a merchant of an item never looked at in the tab, gold that does not match. The Disenchant spell is matched by id 13262, or else by the name of that spell. Whether the clicked item reaches the hook in Forever, and whether `UNIT_SPELLCAST_SENT` fires there, is checked by in-game case J-15. If `SENT` is missing, a `SUCCEEDED` with a recent clicked item still records the decision and confirms it (tested).
+What is **never** called a vendor sale or a disenchant: mail, bank, trade, crafting, destroying, bag moves, a sale at a merchant of an item never looked at in the tab, gold that does not match. The Disenchant spell is matched by id 13262, or else by the name of that spell. **J-15 must establish the real Forever event sequence and the target attribution** (whether the click reaches the hooks, whether `UNIT_SPELLCAST_SENT` fires, the order of `SUCCEEDED` and the bag update). If Forever does not give reliable target attribution, confirmed DISENCHANT is switched off (`DE_CONFIRM = false`, a one-line change) and every disenchant stays `unknown`.
+
+The ledger's own behaviour is unchanged: `TakePending` picks the same operation as before (it now also returns the list of exact candidates), and the same ledger row is written. Only the journal's judgement of its own attempts changed.
 
 ## 4. Identity and deduplication
 
@@ -84,7 +90,9 @@ What is **never** called a vendor sale or a disenchant: mail, bank, trade, craft
 - **Distinct opportunities:** another character, another suffix, another market. These are tested. Several stacks of one item are **one** holding with all their units (tested). Distinct holdings are separated by key, not by stack.
 - **Existing explicit identifiers are kept:** decision ids, post-log `decision`, `journalAck`, the execution record's `d`.
 
-### 4.1 Test matrix (addon: `addon/tests/test_journal_coverage.py`, 34 tests; app: `downloader/tests/test_decision_journal_coverage.py`, 24 tests)
+### 4.1 Test matrix (addon: `addon/tests/test_journal_coverage.py` 34 and, after the review, `addon/tests/test_journal_attempts.py` 39; app: `downloader/tests/test_decision_journal_coverage.py` 25 and `downloader/tests/test_decision_journal_integrity.py` 31)
+
+The review's own cases are listed per finding in §17.
 
 | Scenario (user list) | Tests |
 |---|---|
@@ -104,10 +112,12 @@ What is **never** called a vendor sale or a disenchant: mail, bank, trade, craft
 
 ## 5. Quantities
 
-- Every record of version 2 carries `oq0` (units when opened; for a child, the units the parent's action left), `qa` (added while open), `bl` (gone while open with no action seen) and `oq` (at the record, before the action). Conservation is `oq0 + qa − bl = oq`. The coverage report counts the records where it fails (`units_not_adding_up`) and the actions above the units held (`action_units_above_held`).
-- After an explicit action on part of the units, the rest (`oq − aq`) is the child's `oq0`. For 60 s after the action, a **higher** bag count is taken as the bags not having caught up with the action, not as new units. This guards against a false "added 5" right after posting 5 (tested).
-- WAIT/NONE: `aq` = the units held. UNRESOLVED `left_bags`: `aq` empty and `bl` = all units.
-- VENDOR: `aq` = the stack sold. `ap` = the vendor price of one unit (from the ledger, the price the game reports). DISENCHANT: `aq` = 1.
+- Every record of version 2 carries `oq0` (units when opened; for a child, the units the parent's action left), `qa` (added while open), `qr` (returned: units of the previous attempt of the key that showed in the bags again), `bl` (gone while open with no action seen) and `oq` (at the record, before the action). Conservation is **`oq0 + qa + qr − bl = oq`**. The coverage report counts the records where it fails (`units_not_adding_up`) and the actions above the units held (`action_units_above_held`).
+- After an explicit action on part (or all) of the units, the rest (`oq − aq`) is the next opportunity's `oq0`, and the action's units are explainable (`qp`) until it is confirmed. A **higher** bag count is first those units (`qr`, up to `qp`), then new units (`qa`); a lower count first takes returned units out again. This replaces the 60 s bag-lag guard of the first version: time is no evidence, the attempt's result is. A failed, unknown or reversed attempt keeps its units explainable; a confirmed one ends that (tested: failed partial and full post, failed partial vendor sale, failed disenchant, sale bought back, new loot right after a confirmed post).
+- A PR 6 parent link (`dj.rest`) kept only the id: its rest is **unknown** (`?`), never 1, and the parent link is kept.
+- WAIT/NONE: `aq` = the units held. UNRESOLVED: `aq` empty; `left_bags` has `bl` = all units.
+- VENDOR: `aq` = the stack sold. `ap` = the vendor price of one unit (the price the game reports). DISENCHANT: `aq` = 1.
+- **Counts, not units.** Equal counts do not prove the same units, and a higher count while an attempt is pending can be new loot counted as returned. No unit-level inventory accounting is built (review P0-37: not wanted).
 
 ## 6. Persistence and safety (PR 6 guarantees preserved)
 
@@ -115,12 +125,12 @@ What is **never** called a vendor sale or a disenchant: mail, bank, trade, craft
 |---|---|
 | Durable ack, exact id ranges | unchanged; disposition records and execution records use the same seq numbers |
 | Conflicts kept, id left out of the ack | unchanged |
-| Idempotent import, any order | records unchanged; open entries: insert once, the newest `last_seen` wins, **a closed opportunity is never reopened by an older file** (tested) |
+| Idempotent import, any order | records unchanged. Only **canonical** records (the first content under an id, or the same content again) make or end an opportunity; other content stays in `dj_conflict` and changes no state. Two records that end one opportunity: both kept (`dj_conflict`, kind `closure`), the earlier end shown, state `conflict`. Open entries: only a later `last_seen` replaces the figures; equal `last_seen` with other figures leaves them unknown (`snapshot_conflict = 1`); **a closed opportunity is never reopened by an older file**. Every import order gives the same state (tested over all orders of three files) |
 | Buffer capacity 2,000, warning at 75 % | unchanged; inferred and unresolved records count like the rest |
 | Overflow evidence | unchanged plus **by action**: `<cause>:<ACTION>` (`full:WAIT`); report `overflow_by_action` |
 | Gap detection | unchanged seq gaps, plus **opportunity numbers never seen** (neither a record nor an open entry) |
 | Unknown execution | unchanged for posts; vendor and disenchant follow the same rule (no evidence → unknown) |
-| Journal off / on | off = no new opportunity, no new VENDOR/DE. Existing open opportunities still end with their records, which is evidence about captures made while it was on. Waiting records are still imported |
+| Journal off / on | off = no new opportunity, no new VENDOR/DE, and every open opportunity is marked interrupted: it later ends `UNRESOLVED/interrupted` (with `oc = interrupted`), never WAIT/NONE, because what happened while off was not observed. An older addon loaded in between (its load counter moved without this version) interrupts the same way. Waiting records are still imported |
 | Never blocks | every journal call in the ledger hook, spell events and sweeps runs under `pcall`. A broken record builder still lets the vendor sale and its ledger row through (tested) |
 | Never silent | the open table is capped at 400: the opportunity seen longest ago ends `UNRESOLVED/evicted` **with its record**. Unreadable open entries are counted as overflow `capture:UNRESOLVED`. Closed links (7 days, 400 keys) are links only, never records |
 | No complete loss detection claimed | a session lost whole before the game saved it leaves no gap (06 §6.1); opportunity numbers after the last one seen cannot be told |
@@ -129,9 +139,9 @@ Vendor and disenchant decisions wait in a table of their own (`dj.pending`), not
 
 ## 7. Record format, import and database
 
-- **Record version 2** = the 44 version 1 fields plus `ev`, `em`, `oq0`, `oq`, `qa`, `bl`, `ob`, `ols` (52). Execution records `E2` use the same layout, plus the result `reversed`. Version 1 records still read: they are explicit posts. A newer layout is read for the known fields.
-- **App** (`decisionjournal.py`): `parse` checks the action against its class, method, links and non-negative units; `parse_exec` allows a confirmation without an auction only for `ledger_exact` and `spellcast`; `parse_open` reads both open layouts; the import stores open opportunities (`state='open'`); `exec_status` gives `reversed` for confirmed + reversed; `link_posts` touches posts only (others `not_a_post`); `coverage` adds `opportunity_coverage`. No gold, sale or value is computed.
-- **Migration 24** (additive): 8 nullable columns in `dj_decision` (`evidence`, `method`, `opp_units_open`, `opp_units`, `opp_units_added`, `opp_units_gone`, `prev_opportunity_id`, `opp_last_seen`) and 11 in `dj_opportunity` (`prev_id`, `state`, `close_decision_id`, `close_evidence`, `last_seen`, `rec_kind`, `units_open`, `units`, `units_added`, `units_gone`, `snapshot_at`). Version 1 decisions become `explicit/post`, stored opportunities `closed`/`open`. Row counts are checked. Tested from a v23 database holding journal rows: every old column is unchanged and the step runs once.
+- **Record version 2** = the 44 version 1 fields plus `ev`, `em`, `oq0`, `oq`, `qa`, `bl`, `ob`, `ols`, `qr`, `oc` (54). Execution records `E2` use the same layout, plus the result `reversed`. Version 1 records still read: they are explicit posts. A newer layout is read for the known fields. Open entries are `%`-escaped and hold 31 fields: the identity and units, the previous attempt (`qp`, `pd`, `pc`), the interruption flag (`ic`) and the recommendation as shown (`rd`, `rq`, `rm`, `rh`, `rc`, `x`, `ta`, `ts`, `tc`, `tp`, `tl`, `mv`, `dd`; review P1-40). Closed links are `id|at|rest(? = unknown)|units|decision|state`.
+- **App** (`decisionjournal.py`): `parse` checks the action against its class and method (`METHODS_OF`), links and non-negative units; `parse_exec` allows a confirmation without an auction only for `ledger_exact` and `spellcast`; `parse_open` reads both open layouts; `_store` returns new / duplicate / conflict and only canonical records reach `_opportunity`; `_opportunity` detects contradictory closures; `_open_opportunities` orders snapshots by `last_seen` and leaves equal-time disagreements unknown; `exec_compatible` refuses evidence of another kind of action (a spellcast or ledger method for a post, a buyback or an auction id for a disenchant, a reversal of anything but a vendor sale) and makes the execution `unknown` (`exec_compatible = 0`); `link_posts` touches posts only (others `not_a_post`); `coverage` adds `opportunity_coverage` (§10). No gold, sale or value is computed.
+- **Migration 24** (additive): 11 nullable columns in `dj_decision` (`evidence`, `method`, `opp_units_open`, `opp_units`, `opp_units_added`, `opp_units_gone`, `prev_opportunity_id`, `opp_last_seen`, `opp_units_returned`, `continuity`, `exec_compatible`) and 13 in `dj_opportunity` (`prev_id`, `state`, `close_decision_id`, `close_evidence`, `last_seen`, `rec_kind`, `units_open`, `units`, `units_added`, `units_gone`, `snapshot_at`, `units_returned`, `snapshot_conflict`). Version 1 decisions become `explicit/post`, stored opportunities `closed`/`open`. Row counts are checked. Tested from a v23 database holding journal rows: every old column is unchanged and the step runs once.
 - Methodology section 31 (the app's last page) and the addon README describe it.
 
 ## 8. Migration 24 on a copy of the real data
@@ -140,15 +150,16 @@ Run on a copy of backup `20261213-130333`, the same one used in PR 7A/7B (versio
 
 | | Result |
 |---|---|
-| Backup version | 20 (history `schema_version`); steps 21–23 by the app's open in 0.6 s |
+| Run | re-run after the review fixes (new columns), same backup and script |
+| Backup version | 20 (history `schema_version`); steps 21–23 by the app's open in 1.6 s |
 | Step 24 | ran alone, version 23 → 24, < 0.1 s; a second apply ran nothing |
 | Tables compared (every row hashed, SHA-256) | 70; **0 changed** except `meta.schema_version` and the new columns |
-| New columns | `dj_decision` 8, `dj_opportunity` 11 (all present, nullable) |
+| New columns | `dj_decision` 11, `dj_opportunity` 13 (all present, nullable) |
 | Journal rows | 0 (the backup predates the journal: 2.8.0 was installed at 18:38 that day) |
 | Untouched counts (addon.db) | `my_posts` 430, `my_auction_results` 459, `addon_scans` 117, `my_buys` 2 |
 | `quick_check` | ok on history, addon and stats |
 
-**Not done here.** The real saved file with real PR 6 records and open entries is on the user's computer, which was offline. The check that those records and open entries read under the version 2 app, and their real constant count, is listed as case J-19 (§11).
+**Not done here.** The real saved file with real PR 6 records and open entries is on the user's computer, which was offline. The check that those records and open entries read under the version 2 app, and their real constant count, is listed as case J-19 (§12).
 
 ## 9. Buffer and Lua constant budget
 
@@ -156,87 +167,134 @@ Measured with the app's own Lua counter (`luacheck`) on a full version 2 journal
 
 | | Value |
 |---|---|
-| Ring | 2,500 strings (2,000 waiting + 500 kept), every action, 52 fields |
+| Ring | 2,500 strings (2,000 waiting + 500 kept), every action, 54 fields; all parse |
 | Overflow lines | 500 (`full:<ACTION>`) |
-| Open opportunities | 400 (the cap) |
-| Closed links | 400 (the cap) |
-| Journal constants | **4,606** (PR 6 full journal: 3,611) |
-| Journal bytes | ≈ 1.10 MB (PR 6: ≈ 0.91 MB) |
+| Open opportunities | 400 (the cap), every one with the full recommendation (31 fields, ≤ 350 bytes each); all parse |
+| Closed links | 400 (the cap), each naming its attempt |
+| Journal constants | **4,606** (PR 6 full journal: 3,611): the review's additions are longer strings, not more of them |
+| Journal bytes | ≈ 1.22 MB (first PR 8 version ≈ 1.10 MB; PR 6 ≈ 0.91 MB) |
 | Real file of 13-12 (PR 6 measure) + full v2 journal | 11,472 + 4,606 = **16,078** |
 | Lua limit / headroom | 262,143 / 246,065 |
 
 Each open or closed entry costs two constants (key and value); `pending` and `waiting` are bounded by the 60 s window. The real file's own count with real records is case J-19.
 
-## 10. Hypotheses (not acceptance criteria)
+## 10. Measurement semantics (review §10)
 
-PR 8 only makes these **measurable**. It measures none of them: that is PR 9's work, on real data, with the opposite finding equally valid.
+Five different things, never to be added up as one:
 
-| Hypothesis | What PR 8 records for it | Opposite finding would mean | Alternative explanations to rule out | Definitions to challenge |
+| Concept | Where | Unit of count |
+|---|---|---|
+| Inventory holding | the bags, read at each look and at inference (`oq0`, `qa`, `qr`, `bl`, `oq`) | units of one item and suffix of one character, as **counts** |
+| Market opportunity | `dj_opportunity` (character, market, item, suffix) | one per key while open |
+| Decision attempt | an explicit record (POST, OVERRIDE, VENDOR, DISENCHANT) | one per action sent |
+| Confirmed execution | `exec_status = confirmed` from execution records only | one per attempt confirmed |
+| Economic outcome | **not here** (PR 9: cost basis, outcomes, INGPAH) | — |
+
+**Not independent observations.** The same inventory can appear in several markets (one character at the faction and the neutral auction house) and in sequential attempts (a failed post then another, a partial post then its child, a WAIT then a POST). These are linked (`op` parent, `ob` previous, `pd` the attempt whose units return) and must be analysed as linked: counting each as a separate opportunity inflates every rate built on them.
+
+**Coverage cohorts.** `opportunity_coverage` reports three cohorts with their own denominators:
+
+1. *Opportunities opened* in the window, by how they ended (`opportunities`, by close kind or open), plus `opportunities_in_conflict` and `snapshot_conflicts`.
+2. *Records made* in the window, by action and evidence class (`decisions_by_action`), `records_after_interruption`, `units_not_adding_up`, `action_units_above_held`.
+3. *Attempts' executions*: `attempt_closures_by_execution` (the opportunities of cohort 1 ended by an attempt, by its execution status), `execution_evidence_incompatible`.
+
+What coverage measures: that every opportunity looked at in the tab reaches a record, that the record's class matches what was seen, and how far the attempts are confirmed. What it cannot measure: opportunities never looked at in the tab; sessions lost whole before the game saved; whether an inferred WAIT was a choice; anything about value. The PR 6 post coverage (`linked_share` over posts the post log says were journaled) is a fourth, separate denominator and is unchanged.
+
+**Folded overflow loses detail.** When more than 500 overflow lines accumulate, the oldest two are folded into one `*|0|0|<n>|folded` line: its count survives, its action and session do not (`overflow_by_action` then shows them as `unnamed`). No cost basis, outcome or INGPAH is computed (PR 9).
+
+## 11. Hypotheses (not acceptance criteria)
+
+PR 8 only makes these **measurable**. It measures none of them: that is PR 9's work, on real data, with the opposite finding equally valid. For each, look first for the evidence that contradicts it.
+
+| Hypothesis | What PR 8 records for it | Opposite finding would mean | Contradicting evidence / alternative explanations to rule out | Limitations |
 |---|---|---|---|---|
-| Value is lost by waiting unnecessarily | WAIT records with `rk = POST` (held against a sell recommendation), the held time `t − ols`, the previous/next links (`ob`) to a later POST | holding pays (later prices higher) or is neutral | price moves unrelated to the decision; holding for crafting or another character; the 6 h window is too short or too long for some items | "unnecessary" needs the counterfactual (PR 9); WAIT is held, not chosen |
-| The player evaluates more opportunities than POST shows | opportunities by close kind and the opportunities still open, against posts | most looked-at items are posted | auto-selection (sell queue, first item) opens opportunities the player never considered | a look is an evaluation only if the item was really considered; the sell-queue auto-open may inflate it |
-| VENDOR / DISENCHANT preferable for some classes | VENDOR/DE records with their recommendation and units; class via item id | AH beats them everywhere | the vendor/DE choice may come from bag space or time, not price | only items looked at in the tab are covered; DE value needs PR 9 prices |
-| Repeated evaluations should not count independently | revisions (`orv`) and last look (`ols`) inside one opportunity | one look per opportunity is the norm | one opportunity that spans several real decisions (looked at, left, came back within 6 h) | the 6 h / 24 h windows define "one evaluation" |
-| Recommendation changes ≠ action changes | `orv` and the recommendation at the end vs the action | actions follow every change | the recommendation shown at the end is the only one recorded in the record; earlier ones count only as revisions | earlier recommendations are not stored, only counted |
-| A meaningful share stays unresolved | UNRESOLVED by method, open opportunities, numbers not seen | almost all resolve | bank and mail moves are normal storage, not lost decisions | `left_bags` mixes storage and real disposals |
+| Value lies outside pricing: selection, unnecessary waiting, low rotation, VENDOR/DE, failed or repeated attempts, multiple evaluations | every end with its recommendation (P1-40), WAIT held time `t − ols`, attempts and their execution, revisions `orv`, previous/next links | value is mostly in the price itself | holding for crafting or another character; bag space or time deciding VENDOR/DE; repeated attempts caused by the game (errors), not by the player | value needs PR 9 outcomes; only items looked at in the tab |
+| Value is lost by waiting unnecessarily | WAIT records with `rk = POST`, held time, `ob` link to a later POST | holding pays or is neutral | price moves unrelated to the decision; the 6 h window too short or too long for some items | "unnecessary" needs the counterfactual (PR 9); WAIT is held, not chosen |
+| Apparently distinct opportunities are alternatives for the same asset | the same units in two markets, sequential attempts (`pd`, `op`, `ob`), returned units `qr` | opportunities are mostly one asset, one decision | a character that really sells in both markets; restocking between attempts | counts, not units: a link says "same key", not "same units" |
+| Observation interruptions inflate WAIT/NONE | `UNRESOLVED/interrupted`, `oc`, `records_after_interruption`, `dj.interruptions` | interruptions are rare and do not change the WAIT share | an older addon that never had a journal cannot be detected; offline time is not an interruption (the bags are re-read at inference) | the load-counter check only sees journal-aware versions |
+| The player evaluates more opportunities than POST shows | opportunities by close kind and still open, against posts | most looked-at items are posted | auto-selection (sell queue, first item) opens opportunities the player never considered | a look is an evaluation only if the item was really considered |
+| VENDOR / DISENCHANT preferable for some classes | VENDOR/DE records with their recommendation and units | AH beats them everywhere | vendor/DE chosen for bag space or time | DE value needs PR 9 prices; DE attribution unproven in Forever (J-15) |
+| Recommendation changes ≠ action changes | `orv` and the recommendation at the end vs the action | actions follow every change | only the last recommendation is stored | earlier recommendations are counted, not stored |
+| A meaningful share stays unresolved | UNRESOLVED by method, open opportunities, numbers not seen | almost all resolve | bank and mail moves are storage, not lost decisions | `left_bags` mixes storage and disposals |
 
-## 11. In-game validation plan (none executed)
+## 12. In-game validation plan (none executed)
 
-Extended cases from docs/audit/05 and new ones. Each one passes only on the evidence named; a case that cannot be reached is N/A, never a pass.
+Extended cases from docs/audit/05 and new ones. Each one passes only on the evidence named; a case that cannot be reached is N/A, never a pass. **J-19 stays pending and must not be reported as passed until it runs on the real file. VENDOR and DISENCHANT are not validated until J-12 to J-16 run in Forever.**
 
 | Id | Steps | Pass when (after Import in-game) |
 |---|---|---|
 | S-01 ext | Commodity ×40, look at it, re-select, refresh, Broker Buy tab and back, close and reopen the AH, /reload, then post 40 | One opportunity (same id), revisions only for price changes, one POST, `oq0 = 40`, `oq = 40` |
-| S-01b | As S-01, post 15 of 40, then look again and post the rest | Two records, the second `op` = the first opportunity, `oq0 = 25`, no `qa`/`bl` |
-| S-10 ext | Item whose floor is above the cheapest (WAIT shown), do nothing, come back to the AH after more than 6 h | One `WAIT`, `ev = inferred`, `em = timeout`, `rk = WAIT`, units held; never explicit |
+| S-01b | As S-01, post 15 of 40, then look again and post the rest | Two records, the second `op` = the first opportunity, `oq0 = 25`, `qa = 0` (bags lagging shows as `qr`, never `qa`) |
+| S-10 ext | Item whose floor is above the cheapest (WAIT shown), do nothing, come back to the AH after more than 6 h | One `WAIT`, `ev = inferred`, `em = timeout`, `rk = WAIT`, units held, the recommendation's `rd`/`rh`/`mv` filled; never explicit |
 | S-10b | As S-10, then post the item | `WAIT` then `POST`, the POST's `ob` = the WAIT's opportunity |
 | S-16 ext | Sell queue with ≥2 items, post the first, the next opens | The second item's opportunity opens with the queue's recommendation and is not posted by itself; if left, it ends WAIT/NONE later |
-| J-12 VENDOR | Look at a cheap item, sell the whole stack at a merchant | `VENDOR`, explicit, `aq` = stack, execution `confirmed` `ledger_exact`; ledger row unchanged |
-| J-13 VENDOR partial + buyback | Two stacks: sell one, buy it back | First `VENDOR` then `reversed`; the rest opens as a child |
+| J-12 VENDOR | Look at a cheap item, sell the whole stack at a merchant | `VENDOR`, explicit, `aq` = stack, execution `confirmed` `ledger_exact` only after the stack left the bags; ledger row unchanged. Record also whether `PLAYER_MONEY` or the bag update came first |
+| J-13 VENDOR partial + buyback | Two stacks: sell one, buy it back | First `VENDOR` `confirmed`, then `reversed` only after the gold went and the stack is back; the next look shows those units as `qr`, not `qa`. Also: try a buyback with full bags (it fails): no reversal |
 | J-14 not evaluated | Sell at a merchant an item never looked at in the tab | No journal record; ledger row as before |
-| J-15 DISENCHANT | Look at a green weapon in the tab, disenchant it | `DISENCHANT`, explicit, execution `confirmed` `spellcast`. If nothing is recorded, check `/pbf journal` and report whether Forever fires `UNIT_SPELLCAST_SENT`, and the Disenchant spell id |
-| J-16 interrupted DE | Start Disenchant on the item and move | `DISENCHANT` with `failed` (`spellcast`, `UNIT_SPELLCAST_INTERRUPTED`) |
+| J-15 DISENCHANT sequence | Look at a green weapon in the tab, disenchant it, with `/pbf trace on` | **Establishes the Forever event sequence and target attribution**: whether the clicked item reaches the hooks, whether `UNIT_SPELLCAST_SENT` fires (and its spell id), the order of `SUCCEEDED` and the bag update. Pass: `DISENCHANT`, explicit, `confirmed` `spellcast` after the item left its slot. If `SENT` is missing or the target cannot be tied to the cast, switch off confirmed DISENCHANT (`DE_CONFIRM = false`) and report it; that is not a pass |
+| J-16 interrupted DE | Start Disenchant on the item and move | `DISENCHANT` with `failed` (`spellcast`, `UNIT_SPELLCAST_INTERRUPTED`); the next look shows the item as `qr = 1` |
 | J-17 left bags | Look at an item, mail it to an alt, come back > 6 h later | `UNRESOLVED`, `left_bags`, never VENDOR |
 | J-18 other character | Look at an item on an alt, play another character 7+ days | `UNRESOLVED`, `expired`, character = the alt |
-| J-19 real file | With 2.10.0 installed: import, then `/pbf journal`, `/pbf diag` | Real PR 6 records and open entries import with 0 malformed; constants well under 262,143 |
-| J-20 rollback | `/pbf journal off`, look at items, sell one at a vendor, `/pbf journal on` | No new opportunity or VENDOR while off; open ones still end later |
+| J-19 real file | With 2.10.0 installed: import, then `/pbf journal`, `/pbf diag` | Real PR 6 records and open entries import with 0 malformed; PR 6 open entries end `UNRESOLVED/interrupted`; PR 6 rest links show `?`; constants well under 262,143. **Pending** |
+| J-20 rollback / interruption | `/pbf journal off`, look at items, sell one at a vendor, `/pbf journal on`, come back > 6 h later | No new opportunity or VENDOR while off; the opportunities open when it went off end `UNRESOLVED/interrupted`, never WAIT; `/pbf journal` shows the interruption |
+| J-21 failed post | Post with an auction house error (e.g. not enough gold for the deposit) | POST `failed`; the next look shows the units as `qr`, not new |
 
-## 12. Discoveries and unexpected findings
+## 13. Discoveries and unexpected findings
 
-1. **PR 6 lost opportunities silently.** After 24 h, open opportunities were deleted at load without a record. This is the selection bias PR 8 exists to remove. It is fixed: every opportunity now ends with a record, an overflow count or an eviction record.
-2. **The ledger already saw vendor sales**: rows with the item and count, through the merchant hook. They were never tied to an opportunity. PR 8 reuses that hook. It does not add a second detector, which could disagree with it.
-3. **No disenchant detection existed anywhere** (CraftCost only listens to recipe casts). This is the least certain part of PR 8 and needs J-15 in game.
-4. **One shared waiting table would have been wrong.** Vendor decisions waiting next to posts could have taken an auction house error as theirs. They now wait apart.
-5. **The bags lag behind actions.** Right after a post, the bags still show the posted units. Without the 60 s guard, every partial post would have recorded false "added" units.
-6. **"Several stacks" is one holding.** Bags:Scan already groups by item and suffix, so the opportunity is the holding, not the stack. Selling one stack at a vendor is a partial action with a child.
-7. **The same units can sit in two markets' opportunities.** One character at the faction and the neutral auction house can have both open for the same units. This is kept as two opportunities, because they are two markets, and reported here as a double-count risk for PR 9.
-8. **The PR 6 revision count ignored kind changes.** A change from WAIT to POST at the same price was not a revision. It now is.
+1. **PR 6 lost opportunities silently.** After 24 h, open opportunities were deleted at load without a record. This is the selection bias PR 8 exists to remove. Every opportunity now ends with a record, an overflow count or an eviction record.
+2. **Explicit, inferred and unknown are three classes,** and the review added a fourth distinction inside explicit: an **attempt** is not a **disposition**.
+3. **POST confirmations and VENDOR/DE confirmations are different kinds of evidence.** A post has the game's creation event with an auction id; a vendor sale has only gold and bags; a disenchant has only the cast and the bags. None of them is proof alone.
+4. **The ledger already saw vendor sales** through the merchant hook; PR 8 reuses it. Its first-exact-match choice (FIFO) is fine for an accounting row but is **no proof of attribution**: the journal now refuses it when another operation expected the same gold.
+5. **The merchant grace period is no proof**: gold arriving just after the window closed can be anything.
+6. **No disenchant detection existed anywhere** (CraftCost only listens to recipe casts). A successful cast does not identify its item; the first version's fallback (a recent clicked item with no `SENT`) could misattribute and was removed.
+7. **The bags lag behind actions**, and a time window cannot tell lag from new loot. The attempt's result can: units of an unconfirmed attempt are returned, after a confirmation they are new.
+8. **One shared waiting table would have been wrong**: vendor decisions next to posts could have taken an auction house error as theirs. They wait apart.
+9. **"Several stacks" is one holding**, and **the same units can sit in two markets' opportunities** (double-count risk for PR 9, §10).
+10. **The PR 6 revision count ignored kind changes.** A change from WAIT to POST at the same price is now a revision.
+11. **The first PR 8 version set a PR 6 link's rest to 1**, an invented number; it is now unknown.
 
-## 13. Limitations
+## 14. Limitations
 
-- Inference needs a reading of the bags at the AH or a merchant. An opportunity can stay open longer than 6 h until then. Its record uses the real last-look time (`ols`), so the delay is visible.
-- `left_bags` cannot tell storage (bank, alt mail) from disposal. The bank's last reading is not consulted.
-- VENDOR/DE are covered only for items looked at in the tab within 7 days. Other disposals stay in the gold ledger only.
-- Only the last recommendation is in the record. Earlier ones are counted as revisions, not stored.
-- Disenchant detection depends on client events not yet seen in Forever (J-15).
+- Inference needs a reading of the bags at the AH or a merchant. An opportunity can stay open longer than 6 h until then; its record uses the real last-look time (`ols`).
+- `left_bags` cannot tell storage (bank, alt mail) from disposal.
+- VENDOR/DE are covered only for items looked at in the tab within 7 days.
+- Only the last recommendation is in the record; earlier ones are counted as revisions.
+- **Disenchant attribution is unproven in Forever** (J-15). If it fails there, confirmed DISENCHANT is switched off.
+- Two vendor sales expecting the same gold both stay `unknown`, even when both really sold: ambiguity is preserved, not resolved.
 - A vendor sale of an item with no vendor price is never confirmed (no expected amount).
-- Buyback attribution is per session: a buyback after a /reload is not linked.
-- Quantities rely on the bag reading at each look. A change between two looks is attributed only as "added" or "gone".
+- Buyback attribution is per session: a buyback after a /reload is not linked. Variants that the addon cannot tell apart (no suffix data) keep a buyback ambiguous.
+- Quantities are counts read at each look: equal counts are not the same units; while an attempt is pending, new loot can be counted as returned.
+- Interruption detection sees `/pbf journal off` and journal-aware older versions (2.8.0+); an addon version without any journal leaves no trace.
+- Open entries grew from 13 to 31 fields (≈ 340 bytes at most, measured); the constant count per entry is unchanged.
 
-## 14. Rollback
+## 15. Rollback
 
-`/pbf journal off` (new captures only), or reinstall Price Broker 2.9.0: version 2 records already waiting stay in the file and the 2.9.0 addon keeps them. Migration 24 only adds nullable columns; an older app ignores them.
+`/pbf journal off` (new captures only; open ones end `UNRESOLVED/interrupted`), or reinstall Price Broker 2.9.0: version 2 records already waiting stay in the file and the 2.9.0 addon keeps them; going back to 2.10.0 later interrupts the open opportunities (detected by the load counter). Migration 24 only adds nullable columns; an older app ignores them.
 
-## 15. Acceptance status
+## 16. Acceptance status
 
 | Criterion | Status |
 |---|---|
 | Correct identity in controlled tests | Met in mock tests; in game pending (S-01 ext) |
 | No duplicate opportunities from ordinary UI | Met in mock tests; in game pending |
-| Correct attribution of each supported action, observed vs inferred explicit | Met in mock tests; VENDOR/DE in game pending (J-12..J-16) |
+| Attempts kept apart from confirmed dispositions; attribution of each supported action | Met in mock tests; **VENDOR/DE not validated** until J-12..J-16 run in Forever |
 | No fabricated VENDOR/DE/WAIT; quantity conservation | Met in mock tests and enforced by the app parser |
+| Canonical opportunity state, any import order | Met in tests (all orders of three files; conflicts, closures, snapshots) |
 | No unexplained gaps in controlled scenarios | Met (end-to-end test: 0 gaps, 0 malformed, 0 numbers not seen) |
-| No regression of PR 6 POST/OVERRIDE | Met (all PR 6 tests pass; 4 updated for the intended changes) |
-| No silent loss under overflow | Met in mock tests (overflow by action, eviction with record, unreadable entries counted) |
-| In-game plan S-01, S-10, S-16 extended + every new kind | Written (§11), not executed |
+| No regression of PR 6 POST/OVERRIDE, acks and conflicts | Met (all PR 6 tests pass; expectations changed only where the review asked) |
+| No silent loss under overflow | Met in mock tests (overflow by action, eviction with record, unreadable entries and unattributable captures counted) |
+| In-game plan S-01, S-10, S-16 extended + every new kind | Written (§12), not executed; J-19 pending |
 | PR 6 seven-day operational acceptance | Separate, running until 20-12-2026 18:38 |
+
+## 17. Independent review of 14-12-2026 (PR 107)
+
+Per finding: verdict, minimal correction and regression tests. Code evidence, reproduction and residual limitations for each are in `/mnt/project-files/phase0/PR107_review_response.md` and the PR comment.
+
+| Finding | Verdict | Correction | Regression tests |
+|---|---|---|---|
+| P0-35 vendor and buyback attribution | Confirmed | `Ledger.TakePending` also returns every exact candidate (its own choice unchanged); `Journal.LedgerMoney`: several candidates → each attempt `unknown` (`ledger_ambiguous`), merchant not really open → `merchant_closed`, otherwise the gold is noted and `Journal.Resolve` confirms only when the bags show the units gone (`BAG_UPDATE_DELAYED`, sweep); buyback = attempt token, reversed only after unique exact gold **and** units back; ambiguous fits stay `unknown` | `test_journal_attempts.py::VendorAttributionTest` (13): same expected gold, unrelated gold, another operation expecting it, merchant closed, failed sale, gold first/bags later, bags too late, buyback before evidence, failed buyback, successful buyback, units never back, variants of one item id, buyback of another count |
+| P0-36 disenchant target identity | Confirmed | target kept with bag/slot/link; two different items clicked → ambiguous; no / stale / ambiguous target or success without `SENT` → `unsupported:DISENCHANT` overflow, no record; success confirms only when the slot no longer holds the item; failure after success ignored; `DE_CONFIRM` switch | `DisenchantTargetTest` (9) + updated coverage tests: stale target, two items, another targeting spell, delayed bag update, target still there, repeated events, failure after success, attribution off, interrupted, missing `SENT` |
+| P0-37 attempts, failed execution, quantity continuity | Confirmed | closed links carry the attempt (units, decision, state); `Evidence` updates them (`AttemptResult`); `qp`/`qr` replace the 60 s lag; reversal returns units; PR 6 rest = `?` with the parent kept | `ContinuityTest` (8): failed partial and full post, cancelled then another attempt, failed partial vendor sale, failed disenchant, confirmed sale bought back, new loot right after a confirmed post, confirmation after the child opened; PR 6 migration test updated |
+| P0-38 canonical decision / opportunity integrity | Confirmed | `_store` status; only canonical records reach `_opportunity`; contradictory closures → `dj_conflict` kind `closure`, earliest end shown, state `conflict`; equal-time snapshots that disagree → figures unknown, `snapshot_conflict`; `exec_compatible` | `test_decision_journal_integrity.py` (31): same id other opportunity, same id other terminal action, repeated conflicting imports, two closures, all 6 import orders, cancelled then sent, equal-time snapshots, same snapshot twice, either-order snapshots, 6 incompatible evidence cases, 2 compatible, cohorts, returned units and interruptions, methods vs actions, unsupported overflow; PR 6 ack tests unchanged |
+| P0-39 observation continuity | Confirmed | `Journal.Interrupt` (journal off, older addon via the load counter) sets `ic`; such opportunities end `UNRESOLVED/interrupted` with `oc`; changes while open → `timeout_changed` | `ObservationTest` (5): off → sell → reacquire → on → timeout, partial changes then additions, unchanged count, older addon, plain reload not an interruption; PR 6 journal-off test updated |
+| P1-40 recommendation context for all dispositions | Confirmed | open entries keep the frozen recommendation (`KeepRec`): duration, quantity, mode, settings hash, reasons, arm, data and market provenance, demand; every record that ends the opportunity copies it; unknown stays empty; `ag` from the kept `ts` | `RecommendationContextTest` (4): inferred WAIT and VENDOR keep it after a settings change, PR 6 entry stays empty, entry size; budget test with full entries |

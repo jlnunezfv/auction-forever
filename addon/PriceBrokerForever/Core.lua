@@ -452,6 +452,9 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         end
     elseif text == "journal on" or text == "journal off" then
         ns.settings.journalCapture = text == "journal on"
+        if ns.Journal and ns.Journal.CaptureChanged then
+            ns.Journal.CaptureChanged(ns.settings.journalCapture)
+        end
         ns.Print(ns.settings.journalCapture and "Decision journal: recording your posts again."
             or "Decision journal: new posts are no longer recorded. The records already waiting"
             .. " are kept and still imported by the app (/pbf journal on to record again).")

@@ -69,26 +69,45 @@ class CoverageCase(JournalCase):
     def set_count(self, bag, slot, count):
         self.lua.execute(f"Mock.bags[{bag}][{slot}].stackCount = {count}")
 
-    def vendor(self, bag, slot, sell_price, gold=None):
-        """Sells the stack at (bag, slot) at an open merchant; `gold` arrives (None: none)."""
+    def bags_changed(self):
+        self.lua.execute('Mock.FireEvent("BAG_UPDATE_DELAYED")')
+
+    def gold(self, amount):
+        self.lua.execute(f'Mock.money = Mock.money + ({amount}); Mock.FireEvent("PLAYER_MONEY")')
+
+    def vendor(self, bag, slot, sell_price, gold=None, remove=True):
+        """Sells the stack at (bag, slot) at an open merchant: the game takes it
+        from the bags (`remove`), then `gold` arrives (None: none)."""
         self.lua.execute(f'Mock.FireEvent("MERCHANT_SHOW"); Mock.sellPrice = {sell_price};'
                          f" C_Container.UseContainerItem({bag}, {slot})")
+        if remove:
+            self.take(bag, slot)
+            self.bags_changed()
         if gold is not None:
-            self.lua.execute(f'Mock.money = Mock.money + {gold}; Mock.FireEvent("PLAYER_MONEY")')
+            self.gold(gold)
 
-    def disenchant(self, bag, slot, result="UNIT_SPELLCAST_SUCCEEDED", sent=True, spell=13262,
-                   guid="Cast-1"):
+    def click_target(self, bag, slot):
         self.lua.execute(f"Mock.targeting = true; C_Container.PickupContainerItem({bag}, {slot});"
                          " Mock.targeting = false")
+
+    def disenchant(self, bag, slot, result="UNIT_SPELLCAST_SUCCEEDED", sent=True, spell=13262,
+                   guid="Cast-1", consume=True):
+        """Disenchants the item at (bag, slot); a success takes it from the bags
+        (`consume`) after the success event, as the game does."""
+        self.click_target(bag, slot)
         if sent:
             self.lua.execute(f'Mock.FireEvent("UNIT_SPELLCAST_SENT", "player", "", "{guid}", {spell})')
         if result:
             self.lua.execute(f'Mock.FireEvent("{result}", "player", "{guid}", {spell})')
+        if result == "UNIT_SPELLCAST_SUCCEEDED" and consume:
+            self.take(bag, slot)
+            self.bags_changed()
 
     def check_units(self, r):
-        """Quantity conservation of one record: open + added - gone = at the end."""
+        """Quantity conservation of one record: open + added + returned - gone = at the end."""
         if r["oq0"] and r["oq"]:
-            self.assertEqual(int(r["oq0"]) + int(r["qa"] or 0) - int(r["bl"] or 0), int(r["oq"]), r)
+            self.assertEqual(int(r["oq0"]) + int(r["qa"] or 0) + int(r["qr"] or 0)
+                             - int(r["bl"] or 0), int(r["oq"]), r)
 
     def all_records(self):
         rs = self.records()
@@ -190,7 +209,9 @@ class QuantityTest(CoverageCase):
         self.post("5")
         self.select("Linen Cloth")                                 # the bags still show 20
         child = self.opp(2589)
-        self.assertEqual((child["q0"], child["q"], child["qa"]), ("15", "15", "0"))
+        # review P0-37: the 5 still showing are the attempt's units (qr), not new
+        self.assertEqual((child["q0"], child["q"], child["qa"], child["qr"], child["qp"]),
+                         ("15", "20", "0", "5", "5"))
 
     def test_units_gone_or_added_while_open_are_counted(self):
         self.select("Linen Cloth")
@@ -292,8 +313,13 @@ class InferenceTest(CoverageCase):
         self.later(7 * HOURS)
         self.reopen_ah()
         (r,) = self.records()
-        self.assertEqual((r["o"], r["orv"], r["rp"], r["a"], r["rk"]), ("abc:s1:o7", "2", "1000", "NONE", ""))
-        self.select("Wool Cloth")                                  # the PR 6 parent link is kept
+        # review P0-39: what PR 6 kept never says the units were watched
+        self.assertEqual((r["o"], r["orv"], r["rp"], r["a"], r["rk"], r["em"], r["oc"]),
+                         ("abc:s1:o7", "2", "1000", "UNRESOLVED", "", "interrupted", "interrupted"))
+        # review P0-37: the PR 6 parent link is kept, its rest is unknown (never 1)
+        key2 = key.replace("2589", "2592")
+        self.assertEqual(self.dj().closed[key2].split("|")[2], "?")
+        self.select("Wool Cloth")
         self.assertEqual(self.opp(2592)["parent"], "abc:s1:o3")
 
 
@@ -312,7 +338,7 @@ class VendorTest(CoverageCase):
         self.select("Wool Cloth")
         self.vendor(1, 3, 25, gold=90)                             # not the expected 100
         self.select("Linen Cloth")
-        self.vendor(0, 1, 13)                                      # no gold at all
+        self.vendor(0, 1, 13, remove=False)                        # no gold at all: the sale failed
         self.later(61)
         self.lua.execute('Mock.FireEvent("MERCHANT_SHOW")')
         self.assertEqual(sorted((e["r"], e["mt"]) for e in self.execs()),
@@ -330,11 +356,22 @@ class VendorTest(CoverageCase):
         child = self.opp(2589)
         self.assertEqual((child["parent"], child["q0"]), (parent, "20"))
 
+    WOOL = "|cffffffff|Hitem:2592::::::::60:::::|h[Wool Cloth]|h|r"
+
+    def buyback(self, count=4, price=100, gold=True, back=(1, 3)):
+        """Buys back `count` wool at `price`: the gold goes (`gold`), the units come back to `back`."""
+        self.lua.execute(f'Mock.buyback[1] = {{ link = "{self.WOOL}", price = {price}, count = {count} }};'
+                         " BuybackItem(1)")
+        if back:
+            self.bag(back[0], back[1], 2592, count, name="Wool Cloth")
+            self.bags_changed()
+        if gold:
+            self.gold(-price)
+
     def test_a_buyback_reverses_the_sale(self):
         self.select("Wool Cloth")
         self.vendor(1, 3, 25, gold=100)
-        self.lua.execute('Mock.buyback[1] = { link = "|cffffffff|Hitem:2592::::::::60:::::|h[Wool Cloth]|h|r",'
-                         " price = 100, count = 4 }; BuybackItem(1)")
+        self.buyback()
         self.assertEqual([e["r"] for e in self.execs()], ["confirmed", "reversed"])
 
     def test_two_sales_that_fit_one_buyback_are_both_unknown(self):
@@ -343,8 +380,7 @@ class VendorTest(CoverageCase):
         self.select("Wool Cloth")
         self.vendor(1, 3, 25, gold=100)
         self.vendor(3, 2, 25, gold=100)
-        self.lua.execute('Mock.buyback[1] = { link = "|cffffffff|Hitem:2592::::::::60:::::|h[Wool Cloth]|h|r",'
-                         " price = 100, count = 4 }; BuybackItem(1)")
+        self.buyback()
         results = [(e["r"], e["mt"]) for e in self.execs()]
         self.assertEqual(results.count(("unknown", "buyback_ambiguous")), 2)
         vendors = [r for r in self.records() if r["a"] == "VENDOR"]
@@ -396,11 +432,12 @@ class DisenchantTest(CoverageCase):
         self.close_ah()
         self.assertEqual([(e["r"], e["mt"]) for e in self.execs()], [("unknown", "timeout")])
 
-    def test_a_success_without_the_sent_event_still_records(self):
+    def test_a_success_without_the_sent_event_is_not_attributed(self):
+        # review P0-36: the target cannot be told: counted, never recorded
         self.select("Old Sword")
         self.disenchant(2, 1, sent=False)
-        self.assertEqual([r["a"] for r in self.records()], ["DISENCHANT"])
-        self.assertEqual([e["r"] for e in self.execs()], ["confirmed"])
+        self.assertEqual(self.records(), [])
+        self.assertTrue(any(line.endswith("|unsupported:DISENCHANT") for line in self.overflow()))
 
     def test_other_spells_or_no_target_record_nothing(self):
         self.select("Old Sword")

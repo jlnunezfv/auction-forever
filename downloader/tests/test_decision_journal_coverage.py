@@ -245,6 +245,21 @@ def test_migration_24_is_additive(tmp_path):
 
 
 # -- constant budget -------------------------------------------------------------------------
+FULL_OPEN = ("|".join([f"{INSTALL}:{SESSION}:o{{n}}", str(T0), "3", f"{INSTALL}:{SESSION}:o7",
+                       "1234567", "POST", str(T0), "{seen}", "15", "20", f"{INSTALL}:{SESSION}:o6",
+                       "0", "0", "5", "5", f"{INSTALL}:{SESSION}:812", "", "", "24", "", "smart",
+                       "0badf00d", "APP_PRICE,WALL,USER_MODE", "rules:new", str(T0 - 600),
+                       str(T0 - 3600), str(T0 - 3000), str(T0 - 2900), str(T0 - 900),
+                       "6/2.0.400/1234abcd/89abcdef/run-123", "153.25"]))
+
+
+def test_a_full_open_entry_reads():
+    o = dj.parse_open(KEY, FULL_OPEN.format(n=1, seen=T0))
+    assert (o["qr"], o["pd"], o["rc"], o["dd"], o["mv"]) == (5, f"{INSTALL}:{SESSION}:812",
+                                                             "APP_PRICE,WALL,USER_MODE", 153.25,
+                                                             "6/2.0.400/1234abcd/89abcdef/run-123")
+
+
 def test_a_full_journal_with_open_opportunities_fits_the_lua_budget():
     """2,000 waiting + 500 kept records of version 2, 500 overflow lines, 400
     open opportunities and 400 closed links: about one constant per string
@@ -255,16 +270,19 @@ def test_a_full_journal_with_open_opportunities_fits_the_lua_budget():
                     oq0=rnd.randint(1, 1000), oq=rnd.randint(1, 1000), ols=T0 + n)
                for n in range(1, 2501)]
     over = [f"s{n}|{n}|{n}|1|full:{actions[n % len(actions)]}" for n in range(500)]
-    opened = {f"Tester-Firemaw|pve_horde|{100000 + n}|": open_text(3000 + n, seen=T0 + n, q=n + 1)
+    # review P1-40 / P0-37: every open entry with its full recommendation and
+    # the previous attempt's units, every closed link with its attempt
+    opened = {f"Tester-Firemaw|pve_horde|{100000 + n}|": FULL_OPEN.format(n=3000 + n, seen=T0 + n)
               for n in range(400)}
     text = saved2(records, over, opened=opened).decode()
     closed = ", ".join(f'["Tester-Firemaw|pve_horde|{200000 + n}|"] = "{INSTALL}:{SESSION}:o{5000 + n}'
-                       f'|{T0 + n}|0"' for n in range(400))
+                       f'|{T0 + n}|17|5|{INSTALL}:{SESSION}:{9000 + n}|c"' for n in range(400))
     text = _reopen(text) + f', ["closed"] = {{ {closed} }} }} }}'
     empty = luacheck.check(saved([], []).decode()).constants
     full = luacheck.check(text).constants
     assert full - empty <= 2500 + 500 + 2 * 400 + 2 * 400 + 20
     assert len(text) < 2_000_000
+    print(f"budget: {full - empty} constants, {len(text)} bytes")
 
 
 # -- end to end with the addon (lupa) --------------------------------------------------------

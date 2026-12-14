@@ -28,8 +28,9 @@ def esc(v):
 
 
 def rec(seq, session=SESSION, install=INSTALL, t=T0, item=2589, qty=5, price=1000, ps=None,
-        ex="sent", char="Tester-Firemaw", opp=1, **kw):
-    f = {"v": 1, "d": f"{install}:{session}:{seq}", "o": f"{install}:{session}:o{opp}",
+        ex="sent", char="Tester-Firemaw", opp=None, **kw):
+    # each sent decision ends its own opportunity (as in game: the next post opens a new one)
+    f = {"v": 1, "d": f"{install}:{session}:{seq}", "o": f"{install}:{session}:o{opp or seq}",
          "oat": t - 30 if t else None, "orv": 0, "c": char, "t": t, "m": "pve_horde", "i": item, "s": None,
          "rk": "POST", "rp": price, "rd": 24, "a": "POST", "ap": price, "aq": qty, "ad": 24,
          "ps": ps if ps is not None else seq, "ex": ex, "rc": "APP_PRICE", "av": "2.8.0",

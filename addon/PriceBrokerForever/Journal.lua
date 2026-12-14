@@ -94,7 +94,6 @@ Journal.OTHER_DAYS = 7          -- another character's opportunity unseen this l
 Journal.MAX_OPEN = 400          -- open opportunities kept (beyond: evicted, with a record)
 Journal.LINK_DAYS = 7           -- previous / parent links kept this long
 Journal.MAX_CLOSED = 400        --   and for at most this many keys
-Journal.BAG_LAG = 60            -- seconds after an action in which a higher bag count is stale
 Journal.TARGET_SECONDS = 10     -- an item clicked while a spell was targeting, kept this long
 Journal.MAX_OVERFLOW = 500      -- overflow strings kept (then folded into one)
 -- The Disenchant spell (13262 in the classic client; in-game case J-15
@@ -155,19 +154,29 @@ Journal.FIELDS = {
     "sa",   -- search age at the decision (seconds)
     -- version 2 (PR 8): the evidence class and the opportunity's units
     "ev",   -- explicit (your action) / inferred (WAIT, NONE) / unknown (UNRESOLVED)
-    "em",   -- how: post / merchant / spell / timeout / left_bags / expired / evicted
+    "em",   -- how: post / merchant / spell / timeout / timeout_changed / left_bags /
+            -- expired / evicted / interrupted
     "oq0",  -- units in the bags when the opportunity opened (parent: the rest left)
     "oq",   -- units in the bags at this record (before the action)
     "qa",   -- units that came into the bags while it was open
     "bl",   -- units that left the bags while it was open with no action seen
     "ob",   -- the previous opportunity of the same character, market, item, suffix
     "ols",  -- the last time it was looked at (evaluated)
+    -- (review P0-37 / P0-39)
+    "qr",   -- units of the previous action of the key that showed in the bags again
+            -- (not confirmed consumed, failed, or bought back): never new inventory
+    "oc",   -- observation: empty = continuous as far as known; interrupted = journal
+            -- off or an older addon in between (no holding is inferred across it)
 }
 
--- An open opportunity (dj.open[key]), "|"-separated. PR 6 wrote the first
--- five; the others are then unknown.
+-- An open opportunity (dj.open[key]), "|"-separated, "%"-escaped. PR 6
+-- wrote the first five; the others are then unknown. qp / pd / pc: the units
+-- of the previous action of the key still explainable, its decision, 1 once
+-- it is confirmed; ic: 1 when observation was interrupted; rd..dd: the
+-- recommendation shown (review P1-40), kept for every record that ends it.
 Journal.OPEN_FIELDS = { "id", "at", "rev", "parent", "rp", "rk", "rt", "seen", "q0", "q",
-                        "ob", "qa", "bl" }
+                        "ob", "qa", "bl", "qr", "qp", "pd", "pc", "ic", "rd", "rq", "rm", "rh",
+                        "rc", "x", "ta", "ts", "tc", "tp", "tl", "mv", "dd" }
 
 -- What each action is, as evidence.
 Journal.EVIDENCE = { POST = "explicit", OVERRIDE = "explicit", VENDOR = "explicit",
@@ -183,7 +192,9 @@ Journal.EXEC_FIELDS = {
     "r",    -- confirmed / failed / unknown / reversed
     "id",   -- auction id (confirmed post, or the event that could not be attributed)
     "mt",   -- how it was attributed (single / same / fifo / foreign / error / timeout /
-            -- reload / ledger_exact / ledger_inexact / spellcast / buyback / buyback_ambiguous)
+            -- reload / ledger_exact / ledger_inexact / ledger_ambiguous / merchant_closed /
+            -- bags_unchanged / spellcast / attribution_off / target_still_there / buyback /
+            -- buyback_ambiguous / buyback_unattributed / buyback_unconfirmed)
     "dt",   -- detail
 }
 
@@ -452,6 +463,14 @@ function Journal.Evidence(decision, result, auctionID, method, detail, now)
         now = now or time()
         dj.waiting[decision] = nil
         dj.pending[decision] = nil
+        if Journal.attempts then
+            Journal.attempts[decision] = nil
+        end
+        -- the units of the attempt (review P0-37): consumed only once confirmed
+        local st = ({ confirmed = "c", failed = "f", unknown = "u" })[result]
+        if st and Journal.AttemptResult then
+            Journal.AttemptResult(dj, decision, st)
+        end
         local id, seq = NextId(dj)
         local values = { "E" .. Journal.VERSION, id, decision, now, result, auctionID, method, detail }
         local built, record = pcall(function()
@@ -492,12 +511,29 @@ function Journal.Sweep(now, all)
             due[#due + 1] = { decision, "no attributable creation event within " .. window .. " s" }
         end
     end
-    -- vendor sales and disenchants sent: "<at>|<action>"
+    -- vendor sales, disenchants and buybacks sent: "<at>|<action>". What the
+    -- bags settle now is settled first (Resolve); a buyback with no gold
+    -- did not happen and is dropped (it was never a record)
+    local dueSet, dueAction = {}, {}
     for decision, text in pairs(dj.pending) do
         local at, action = tostring(text):match("^(%d+)|?(%u*)")
         if all or now - (tonumber(at) or 0) > window then
-            due[#due + 1] = { decision, action == "VENDOR" and ("no gold of this sale within "
-                .. window .. " s") or ("no result of the spell within " .. window .. " s") }
+            dueSet[decision], dueAction[decision] = true, action
+        end
+    end
+    if next(dueSet) then
+        Journal.Resolve(now, dueSet)
+    end
+    for decision, action in pairs(dueAction) do
+        if dj.pending[decision] then
+            if action == "BUYBACK" then
+                dj.pending[decision] = nil
+                Journal.attempts[decision] = nil
+            else
+                due[#due + 1] = { decision, action == "VENDOR" and ("no attributable gold of this "
+                    .. "sale within " .. window .. " s") or ("no result of the spell within "
+                    .. window .. " s") }
+            end
         end
     end
     table.sort(due, function(x, y) return x[1] < y[1] end)
@@ -568,7 +604,13 @@ function Journal.Start(now)
         dj.install = NewInstall()
     end
     dj.activatedAt = tonumber(dj.activatedAt) or now   -- first load with the journal
+    -- an older addon (no journal of this version) loaded in between: what
+    -- is open was not observed then (review P0-39)
+    if dj.lastLoads ~= nil and tonumber(dj.lastLoads) ~= tonumber(dj.loads) then
+        Journal.pendingInterrupt = "loaded by an older addon version in between"
+    end
     dj.loads = (tonumber(dj.loads) or 0) + 1
+    dj.lastLoads = dj.loads
     Journal.session = string.format("%x-%x-%02x", now, dj.loads % 4096, math.random(0, 255))
     Journal.seq, Journal.oseq = 0, 0
     Journal.loadedAt = now
@@ -604,15 +646,21 @@ function Journal.Start(now)
     dj.ring = ring
     -- PR 8: the parent links of PR 6 (dj.rest) become closed entries; old
     -- links are dropped (LINK_DAYS, MAX_CLOSED: links only, never a record)
+    -- PR 6 kept only the id: the rest is unknown ("?", review P0-37), the
+    -- parent link is kept
     if type(dj.rest) == "table" then
         for key, id in pairs(dj.rest) do
             if type(id) == "string" and id ~= "" and not dj.closed[key] then
-                dj.closed[key] = string.format("%s|%d|1", id, now)
+                dj.closed[key] = id .. "|" .. now .. "|?||"
             end
         end
         dj.rest = nil
     end
     Journal.PruneClosed(dj, now)
+    if Journal.pendingInterrupt then
+        Journal.Interrupt(Journal.pendingInterrupt)
+        Journal.pendingInterrupt = nil
+    end
     -- opportunities are never forgotten: the ones of other characters
     -- unseen for OTHER_DAYS end UNRESOLVED; this character's wait for a
     -- reading of the bags (the auction house, a merchant)
@@ -667,8 +715,17 @@ local function Split(text)
     return parts
 end
 
+local function Unescape(text)
+    return (text:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end))
+end
+
+local NUMERIC_OPEN = { at = true, rev = true, rp = true, rt = true, seen = true, q0 = true, q = true,
+                       qa = true, bl = true, qr = true, qp = true, pc = true, ic = true, rd = true,
+                       rq = true, ta = true, ts = true, tc = true, tp = true, tl = true, dd = true }
+
 -- An open entry as a table (nil: it does not read). PR 6 entries have the
--- first five fields only.
+-- first five fields only: their units are unknown and their observation is
+-- not known to be continuous (ic).
 function Journal.ParseOpen(text)
     if type(text) ~= "string" then
         return nil
@@ -680,36 +737,46 @@ function Journal.ParseOpen(text)
     local o = {}
     for i, name in ipairs(Journal.OPEN_FIELDS) do
         local v = parts[i]
-        o[name] = (v ~= nil and v ~= "") and v or nil
+        if v ~= nil and v ~= "" then
+            v = Unescape(v)
+            o[name] = NUMERIC_OPEN[name] and tonumber(v) or v
+        end
     end
-    o.at = tonumber(o.at)
-    o.rev = tonumber(o.rev) or 0
-    o.rp = tonumber(o.rp)
-    o.rt = tonumber(o.rt)
-    o.seen = tonumber(o.seen) or o.at
-    o.q0, o.q = tonumber(o.q0), tonumber(o.q)
-    o.qa, o.bl = tonumber(o.qa) or 0, tonumber(o.bl) or 0
-    o.parent = o.parent or nil
+    o.rev = o.rev or 0
+    o.seen = o.seen or o.at
+    o.qa, o.bl, o.qr, o.qp = o.qa or 0, o.bl or 0, o.qr or 0, o.qp or 0
+    if #parts <= 5 then
+        o.ic = 1         -- PR 6: what happened to the units in between was never observed
+    end
     return o
 end
 
 local function OpenText(o)
     local out = {}
     for i, name in ipairs(Journal.OPEN_FIELDS) do
-        local v = o[name]
-        out[i] = v == nil and "" or tostring(v)
+        out[i] = Escape(o[name])
     end
     return table.concat(out, "|")
 end
 
--- The last opportunity of a key that ended: { id, at, rest (units left
--- for a child after a partial action, 0 = none) }.
+-- The last opportunity of a key that ended: { id, at, rest (units the
+-- action left; nil = unknown, a PR 6 link), units (of the action), d (its
+-- decision), st (its execution: p pending / c confirmed / f failed /
+-- u unknown / r reversed; nil: not an action) }.
 local function ParseClosed(text)
-    local id, at, rest = tostring(text or ""):match("^([^|]+)|(%d+)|(%d*)")
-    if not id then
+    local parts = Split(text or "")
+    local id, at = parts[1], tonumber(parts[2])
+    if not id or id == "" or not at then
         return nil
     end
-    return { id = id, at = tonumber(at), rest = tonumber(rest) or 0 }
+    return { id = id, at = at, rest = tonumber(parts[3]), units = tonumber(parts[4]),
+             d = parts[5] ~= "" and parts[5] or nil, st = parts[6] ~= "" and parts[6] or nil,
+             unknownRest = parts[3] == "?" }
+end
+
+local function ClosedText(c)
+    return table.concat({ c.id, tostring(c.at), c.unknownRest and "?" or tostring(c.rest or 0),
+                          tostring(c.units or ""), c.d or "", c.st or "" }, "|")
 end
 
 function Journal.PruneClosed(dj, now)
@@ -730,8 +797,14 @@ function Journal.PruneClosed(dj, now)
     end
 end
 
--- Units that came into or left the bags while the opportunity was open.
-local function Touch(o, count, now, lagUntil)
+-- Units that came into or left the bags while the opportunity was open
+-- (review P0-37). Units of the previous action of the key that was not
+-- confirmed to have consumed them (qp, its decision pd) are explained first:
+-- a higher count is first those units still or again in the bags (qr), never
+-- new inventory; a lower count first takes them out again. Only the rest is
+-- added (qa) or gone with no action seen (bl). Counts, not units: the same
+-- count does not prove the same units.
+local function Touch(o, count)
     count = tonumber(count)
     if not count then
         return
@@ -740,13 +813,18 @@ local function Touch(o, count, now, lagUntil)
         o.q, o.q0 = count, o.q0 or count
         return
     end
-    if count > o.q and lagUntil and now <= lagUntil then
-        return              -- the bags have not caught up with the action yet
-    end
-    if count < o.q then
-        o.bl = o.bl + (o.q - count)
-    elseif count > o.q then
-        o.qa = o.qa + (count - o.q)
+    local d = count - o.q
+    if d > 0 then
+        local r = math.min(d, math.max(0, o.qp - o.qr))
+        o.qr = o.qr + r
+        o.qa = o.qa + (d - r)
+    elseif d < 0 then
+        local r = math.min(-d, o.qr)
+        o.qr = o.qr - r
+        if o.pc == 1 then
+            o.qp = math.max(0, o.qp - r)    -- confirmed: those units have now left for good
+        end
+        o.bl = o.bl + (-d - r)
     end
     o.q = count
 end
@@ -791,22 +869,50 @@ local function CountOf(counts, key)
     return counts[tostring(itemID) .. "|" .. (suffix or "")] or 0
 end
 
+-- The recommendation shown, kept on the opportunity for every record that
+-- ends it (review P1-40): the frozen observation of Journal.Recommend.
+local REC_KEPT = { "rd", "rq", "rm", "rh", "x", "ta", "ts", "tc", "tp", "tl", "mv", "dd" }
+local function KeepRec(o, rec)
+    if type(rec) ~= "table" then
+        return
+    end
+    for _, k in ipairs(REC_KEPT) do
+        o[k] = rec[k]
+    end
+    local codes = {}
+    for _, code in ipairs(rec.codes or {}) do
+        codes[#codes + 1] = code
+    end
+    o.rc = Journal.Codes(rec.reason, codes)
+end
+
 local Dispose   -- defined below
 
--- Opens a new opportunity for `key` (the previous one of the key, if it
--- ended within LINK_DAYS, is its ob; its parent when it left units for it).
-local function OpenNew(dj, key, now, count, price, kind)
+-- Opens a new opportunity for `key`. The previous one of the key (ended
+-- within LINK_DAYS) is its ob; when that one ended with an action that left
+-- units (or a PR 6 link whose rest is unknown), it is also its parent. The
+-- units of that action stay explainable (qp) until it is confirmed and they
+-- have left the bags.
+local function OpenNew(dj, key, now, count, price, kind, rec)
     Journal.oseq = Journal.oseq + 1
     local o = { id = string.format("%s:%s:o%d", dj.install, Journal.session, Journal.oseq),
                 at = now, rev = 0, rp = price, rk = kind, rt = kind and now or nil, seen = now,
-                qa = 0, bl = 0 }
+                qa = 0, bl = 0, qr = 0, qp = 0 }
+    KeepRec(o, rec)
     local prev = ParseClosed(dj.closed[key])
     if prev and now - prev.at <= Journal.LINK_DAYS * 86400 then
         o.ob = prev.id
-        if prev.rest > 0 then
+        if prev.unknownRest or (prev.rest or 0) > 0 then
             o.parent = prev.id
-            o.q0, o.q = prev.rest, prev.rest     -- the rest of a partly acted stack
-            Touch(o, count, now, prev.at + Journal.BAG_LAG)
+        end
+        if prev.d and prev.units then
+            -- the rest the action left, and its units still explainable
+            o.q0, o.q = prev.rest, prev.rest
+            o.qp, o.pd = prev.units, prev.d
+            if prev.st == "c" then
+                o.pc, o.qp = 1, 0         -- confirmed: consumed; more units now are new ones
+            end
+            Touch(o, count)
         end
     end
     if o.q == nil then
@@ -837,20 +943,29 @@ local function OpenNew(dj, key, now, count, price, kind)
     return o
 end
 
--- Ends opportunity `o` of `key` that nobody acted on: the units still in the
--- bags (`count`) were held (WAIT, or NONE when no recommendation could be
--- given for them), inferred; none left: UNRESOLVED (left_bags). count nil:
--- the bags were not read (another character): UNRESOLVED (expired).
+-- Ends opportunity `o` of `key` that nobody acted on (review P0-39):
+--   observation interrupted (journal off, an older addon loaded): UNRESOLVED
+--     (interrupted), never a holding inferred across the gap
+--   units still in the bags: held, WAIT (a recommendation was shown) or NONE
+--     (none could be given), "timeout"; "timeout_changed" when units came or
+--     went in between (a qualified inference: the same count is not the same
+--     units)
+--   none left: UNRESOLVED (left_bags)
+--   count nil, the bags were not read (another character): UNRESOLVED (expired)
 local function Infer(dj, key, o, count, now)
     if count == nil then
         return Dispose(dj, key, o, "UNRESOLVED", "expired", nil, nil, now)
     end
-    Touch(o, count, now)
+    Touch(o, count)
+    if o.ic == 1 then
+        return Dispose(dj, key, o, "UNRESOLVED", "interrupted", nil, nil, now)
+    end
     if (o.q or 0) <= 0 then
         return Dispose(dj, key, o, "UNRESOLVED", "left_bags", nil, nil, now)
     end
     local action = (o.rk == nil or o.rk == "NONE") and "NONE" or "WAIT"
-    return Dispose(dj, key, o, action, "timeout", o.q, nil, now)
+    local changed = o.qa > 0 or o.bl > 0 or o.qr > 0
+    return Dispose(dj, key, o, action, changed and "timeout_changed" or "timeout", o.q, nil, now)
 end
 
 -- Ends the stale open opportunities: this character's when `readBags` (the
@@ -903,13 +1018,39 @@ function Journal.SweepOpen(now, readBags)
     end
 end
 
+-- Observation is no longer continuous for every open opportunity (journal
+-- off, an older addon loaded): none of them can later be inferred held.
+function Journal.Interrupt(why)
+    local dj = DB()
+    if not dj then
+        return
+    end
+    for key, text in pairs(dj.open) do
+        local o = Journal.ParseOpen(text)
+        if o and o.ic ~= 1 then
+            o.ic = 1
+            dj.open[key] = OpenText(o)
+        end
+    end
+    dj.interruptions = (tonumber(dj.interruptions) or 0) + 1
+    dj.lastInterruption = tostring(why)
+end
+
+-- /pbf journal off|on (Core): off interrupts the observation of what is open.
+function Journal.CaptureChanged(on)
+    if not on then
+        pcall(Journal.Interrupt, "journal off")
+    end
+end
+
 -- The recommendation shown for `item` (UI:ApplySuggestion; `kind` POST /
--- WAIT / VENDOR / DE / NONE): opens the opportunity the first time, else
--- counts a revision when the price or the kind changed. A re-selection, a
--- search refresh, a tab switch, the auction house closed and reopened or a
--- /reload is the same opportunity; one not looked at for INFER_HOURS (or
--- open OPEN_HOURS) ends first (Infer) and a new one opens.
-function Journal.Evaluated(item, price, now, kind)
+-- WAIT / VENDOR / DE / NONE; `rec` the frozen observation): opens the
+-- opportunity the first time, else counts a revision when the price or the
+-- kind changed. A re-selection, a search refresh, a tab switch, the auction
+-- house closed and reopened or a /reload is the same opportunity; one not
+-- looked at for INFER_HOURS (or open OPEN_HOURS) ends first (Infer) and a
+-- new one opens.
+function Journal.Evaluated(item, price, now, kind, rec)
     local ok, err = pcall(function()
         local dj = DB()
         if not (dj and item and Journal.session and Journal.CaptureOn()) then
@@ -923,15 +1064,17 @@ function Journal.Evaluated(item, price, now, kind)
             o = nil
         end
         if not o then
-            OpenNew(dj, key, now, tonumber(item.count), price, kind)
+            OpenNew(dj, key, now, tonumber(item.count), price, kind, rec)
             return
         end
         if o.rp ~= price or (kind and o.rk ~= kind) then
             o.rev, o.rp, o.rt = o.rev + 1, price, now
             o.rk = kind or o.rk
         end
-        local prev = o.parent and ParseClosed(dj.closed[key]) or nil
-        Touch(o, item.count, now, prev and prev.id == o.parent and prev.at + Journal.BAG_LAG or nil)
+        if rec then
+            KeepRec(o, rec)
+        end
+        Touch(o, item.count)
         o.seen = now
         dj.open[key] = OpenText(o)
     end)
@@ -941,28 +1084,39 @@ function Journal.Evaluated(item, price, now, kind)
     end
 end
 
+-- The record fields an opportunity gives every record that ends it.
+local function OppFields(c, o)
+    c.o, c.oat, c.orv, c.op = o.id, o.at, o.rev, o.parent
+    c.oq0, c.oq, c.qa, c.bl, c.qr, c.ob, c.ols = o.q0, o.q, o.qa, o.bl, o.qr, o.ob, o.seen
+    c.oc = o.ic == 1 and "interrupted" or nil
+end
+
 -- Writes the record that ends opportunity `o` of `key` with `action` (how:
 -- `method`; `units` acted on or held; `extra` fields) and closes it. An
--- explicit action on part of the units leaves the rest to a child. Returns
--- the decision id.
+-- explicit action is an attempt: its units stay explainable for the next
+-- opportunity of the key until its execution is known. Returns the
+-- decision id.
 Dispose = function(dj, key, o, action, method, units, extra, now)
     local id, seq = NextId(dj)
     local char, market, itemID, suffix = KeyParts(key)
     local ev = Journal.EVIDENCE[action]
-    local c = { v = Journal.VERSION, d = id, o = o.id, op = o.parent, oat = o.at, orv = o.rev,
-                c = char, t = now, m = market, i = itemID, s = suffix ~= "" and suffix or nil,
-                rt = o.rt, rk = o.rk, rp = o.rp, a = action, aq = units, av = ns.VERSION,
-                ev = ev, em = method, oq0 = o.q0, oq = o.q, qa = o.qa, bl = o.bl, ob = o.ob,
-                ols = o.seen }
+    local c = { v = Journal.VERSION, d = id, c = char, t = now, m = market, i = itemID,
+                s = suffix ~= "" and suffix or nil, rt = o.rt, rk = o.rk, rp = o.rp, a = action,
+                aq = units, av = ns.VERSION, ev = ev, em = method, rc = o.rc }
+    for _, k in ipairs(REC_KEPT) do
+        c[k] = o[k]
+    end
+    c.ag = c.ts and c.ts > 0 and (now - c.ts) or nil
+    OppFields(c, o)
     for k, v in pairs(extra or {}) do
         c[k] = v
     end
     dj.open[key] = nil
-    local rest = 0
+    local closed = { id = o.id, at = now, rest = 0 }
     if ev == "explicit" and units and o.q then
-        rest = math.max(0, o.q - units)
+        closed.rest, closed.units, closed.d, closed.st = math.max(0, o.q - units), units, id, "p"
     end
-    dj.closed[key] = string.format("%s|%d|%d", o.id, now, rest)
+    dj.closed[key] = ClosedText(closed)
     local built, record = pcall(Journal.Record, c)
     if not built then
         Overflow(dj, seq, "serialize", action)
@@ -972,6 +1126,33 @@ Dispose = function(dj, key, o, action, method, units, extra, now)
     end
     Append(dj, seq, record, action)
     return id
+end
+
+-- The execution of the explicit action `decision` became known (Evidence):
+-- the closed entry of its key and an open successor learn it (review P0-37).
+-- c confirmed: its units are consumed (once they left the bags); f / u: they
+-- may still be held; r reversed: they came back.
+function Journal.AttemptResult(dj, decision, st, units)
+    for key, text in pairs(dj.closed) do
+        local c = ParseClosed(text)
+        if c and c.d == decision then
+            c.st = st
+            dj.closed[key] = ClosedText(c)
+        end
+    end
+    for key, text in pairs(dj.open) do
+        local o = Journal.ParseOpen(text)
+        if o and o.pd == decision then
+            if st == "c" then
+                o.pc, o.qp = 1, o.qr          -- only units still showing (bags lag) explainable
+            elseif st == "r" then
+                o.pc, o.qp = nil, o.qp + (units or 0)
+            else
+                o.pc = nil
+            end
+            dj.open[key] = OpenText(o)
+        end
+    end
 end
 
 -- The opportunity an explicit action outside the tab (vendor, disenchant)
@@ -989,10 +1170,9 @@ local function ActionOpportunity(dj, key, count, now)
         if not (prev and now - prev.at <= Journal.LINK_DAYS * 86400) then
             return nil
         end
-        o = OpenNew(dj, key, now, count, nil, nil)
+        o = OpenNew(dj, key, now, count, nil, nil, nil)
     else
-        local prev = o.parent and ParseClosed(dj.closed[key]) or nil
-        Touch(o, count, now, prev and prev.id == o.parent and prev.at + Journal.BAG_LAG or nil)
+        Touch(o, count)
     end
     return o
 end
@@ -1003,11 +1183,17 @@ local function ItemKey(info, link)
     return KeyOf(ns.CharKey(), market, info.itemID, suffix or "")
 end
 
+-- Attempts waiting for evidence (this session): decision -> { kind, key,
+-- held (units of the key in the bags at the attempt), units, ... }.
+Journal.attempts = {}
+
+-- Vendor sales -----------------------------------------------------------------------
+
 -- A stack used at an open merchant (the gold ledger's hook of
--- UseContainerItem): VENDOR, explicit, sent; the gold decides the execution
--- (VendorMoney). `each`: the vendor price of one unit. Returns the decision
--- id, nil when the item has no opportunity. Never raises.
-Journal.sold = {}           -- this session's vendor decisions: { d, itemID, count }
+-- UseContainerItem): VENDOR, an explicit attempt. Its execution needs the
+-- gold and the bags (VendorMoney, Resolve). `each`: the vendor price of one
+-- unit. Returns the decision id, nil when the item has no opportunity.
+-- Never raises.
 function Journal.Vendor(info, count, each, now)
     local ok, out = pcall(function()
         local dj = DB()
@@ -1018,13 +1204,15 @@ function Journal.Vendor(info, count, each, now)
         local key = ItemKey(info)
         local held = CountOf(Journal.BagCounts(), key)
         local units = tonumber(count) or 1
-        local o = ActionOpportunity(dj, key, math.max(held or 0, units), now)
+        held = math.max(held or 0, units)
+        local o = ActionOpportunity(dj, key, held, now)
         if not o then
             return nil
         end
         local d = Dispose(dj, key, o, "VENDOR", "merchant", units, { ap = each, ex = "sent" }, now)
         dj.pending[d] = now .. "|VENDOR"
-        Journal.sold[#Journal.sold + 1] = { d = d, itemID = info.itemID, count = units }
+        Journal.attempts[d] = { kind = "VENDOR", key = key, held = held, units = units,
+                                itemID = info.itemID, link = info.hyperlink }
         return d
     end)
     if ok then
@@ -1035,53 +1223,195 @@ function Journal.Vendor(info, count, each, now)
     return nil
 end
 
--- The gold of the vendor sale `decision` came (Ledger.OnMoney): confirmed
--- only when it was the exact expected amount.
-function Journal.VendorMoney(decision, exact, delta, now)
-    local dj = DB()
-    if not (dj and decision and dj.pending[decision]) then
+-- An attempt (vendor sale or buyback token) whose gold cannot be attributed
+-- to it: a vendor sale becomes unknown; a buyback reverses nothing, and
+-- every confirmed sale it could have bought back becomes unknown.
+local function Doubt(dj, token, method, why, now)
+    local a = Journal.attempts[token]
+    if a and a.kind == "BUYBACK" then
+        Journal.attempts[token] = nil
+        dj.pending[token] = nil
+        for _, s in ipairs(a.fits) do
+            if not s.reversed then
+                Journal.Evidence(s.d, "unknown", nil, method, why, now)
+            end
+        end
         return
     end
-    if exact then
-        Journal.Evidence(decision, "confirmed", nil, "ledger_exact", tostring(delta), now)
-    else
-        Journal.Evidence(decision, "unknown", nil, "ledger_inexact",
-            "gold " .. tostring(delta) .. " did not match the expected amount", now)
+    Journal.Evidence(token, "unknown", nil, method, why, now)
+end
+
+-- A change of gold the ledger matched (review P0-35). `picked`: the pending
+-- operation the ledger took (its journal decision or buyback token, if
+-- any); `exacts`: every pending operation (any source) that expected
+-- exactly this amount; `merchantOpen`: the merchant window is open now (not
+-- its grace period). An attempt gets the gold only when it is the one
+-- operation that expected it and the merchant is open; several (vendor
+-- sales, a mail, anything) make each attempt among them unknown: the order
+-- they were sent in is no proof. The gold alone never confirms: the bags
+-- must agree (Resolve). The ledger's own choice is never changed.
+function Journal.LedgerMoney(picked, exacts, delta, merchantOpen, now)
+    local dj = DB()
+    if not dj then
+        return
+    end
+    now = now or time()
+    exacts = exacts or {}
+    if #exacts > 1 then
+        for _, p in ipairs(exacts) do
+            if p.journal and dj.pending[p.journal] then
+                Doubt(dj, p.journal, p.source == "buyback" and "buyback_ambiguous"
+                    or "ledger_ambiguous", #exacts .. " pending operations expected "
+                    .. tostring(delta), now)
+            end
+        end
+        return
+    end
+    if not (picked and picked.journal and dj.pending[picked.journal]) then
+        return
+    end
+    local a = Journal.attempts[picked.journal]
+    if #exacts == 0 or exacts[1] ~= picked then
+        Doubt(dj, picked.journal, picked.source == "buyback" and "buyback_unattributed"
+            or "ledger_inexact", "gold " .. tostring(delta) .. " did not match the expected amount", now)
+    elseif not merchantOpen then
+        Doubt(dj, picked.journal, "merchant_closed",
+            "the gold came after the merchant window closed", now)
+    elseif a then
+        a.money = delta
+        Journal.Resolve(now)
     end
 end
 
--- An item bought back from the merchant: the confirmed vendor sale of the
--- same item and units of this session is reversed; several that fit: each
--- gets unknown evidence (one of them was reversed).
-function Journal.Buyback(itemID, count, now)
-    local ok, err = pcall(function()
-        if not itemID then
-            return
+-- Attempts whose gold came are settled by the bags: a vendor sale once its
+-- units left the bags of that item; a buyback once they came back; a
+-- disenchant (cast succeeded) once its target slot no longer holds that
+-- item. `final` (true, or a set of due decisions: the timeout, Sweep): what
+-- is not settled then becomes unknown; a buyback is dropped (nothing
+-- reversed; its gold alone came: the sales it fits become unknown).
+function Journal.Resolve(now, final)
+    local dj = DB()
+    if not dj then
+        return
+    end
+    now = now or time()
+    local counts
+    for d, a in pairs(Journal.attempts) do
+        local due = final == true or (type(final) == "table" and final[d])
+        if not dj.pending[d] then
+            Journal.attempts[d] = nil
+        elseif a.kind == "VENDOR" and a.money then
+            counts = counts or Journal.BagCounts()
+            local left = CountOf(counts, a.key)
+            if left and left <= a.held - a.units then
+                Journal.Evidence(d, "confirmed", nil, "ledger_exact", "gold " .. a.money
+                    .. ", bags " .. a.held .. " -> " .. left, now)
+                Journal.sold[#Journal.sold + 1] = { d = d, itemID = a.itemID, link = a.link,
+                                                    key = a.key, count = a.units }
+            elseif due then
+                Journal.Evidence(d, "unknown", nil, "bags_unchanged", "gold " .. a.money
+                    .. " came but the units did not leave the bags", now)
+            end
+        elseif a.kind == "BUYBACK" and a.money then
+            counts = counts or Journal.BagCounts()
+            local now_ = CountOf(counts, a.key)
+            if now_ and now_ >= a.held + a.units then
+                Journal.attempts[d] = nil
+                dj.pending[d] = nil
+                Journal.Reverse(a, now)
+            elseif due then
+                Doubt(dj, d, "buyback_unconfirmed", "the buyback's gold came but the units "
+                    .. "did not come back to the bags", now)
+            end
+        elseif a.kind == "BUYBACK" and due then
+            Journal.attempts[d] = nil        -- no gold: the buyback did not happen
+            dj.pending[d] = nil
+        elseif a.kind == "DISENCHANT" and a.cast then
+            local info = C_Container and C_Container.GetContainerItemInfo(a.bag, a.slot)
+            if not (info and info.hyperlink == a.link) then
+                if Journal.DE_CONFIRM then
+                    Journal.Evidence(d, "confirmed", nil, "spellcast",
+                        "cast succeeded; its target slot no longer holds the item", now)
+                else
+                    Journal.Evidence(d, "unknown", nil, "attribution_off",
+                        "cast succeeded; confirmed disenchant attribution is switched off", now)
+                end
+            elseif due then
+                Journal.Evidence(d, "unknown", nil, "target_still_there",
+                    "cast succeeded but its target is still in the bags", now)
+            end
         end
+    end
+end
+
+-- The confirmed vendor sales of this session (for buybacks).
+Journal.sold = {}
+
+-- An item bought back from the merchant (the ledger's BuybackItem hook):
+-- nothing is reversed yet. Returns a token the ledger keeps with its pending
+-- gold; the reversal needs the gold (unique, exact, merchant open) and the
+-- units back in the bags (Resolve).
+function Journal.Buyback(link, count, now)
+    local ok, out = pcall(function()
+        local dj = DB()
+        if not (dj and Journal.session and type(link) == "string") then
+            return nil
+        end
+        now = now or time()
+        local itemID = tonumber(link:match("item:(%d+)"))
+        if not itemID then
+            return nil
+        end
+        local key = ItemKey({ itemID = itemID }, link)
         local fits = {}
         for _, s in ipairs(Journal.sold) do
-            if s.itemID == itemID and (count == nil or s.count == count) and not s.reversed then
+            if s.key == key and (count == nil or s.count == count) and not s.reversed then
                 fits[#fits + 1] = s
             end
         end
-        if #fits == 1 then
-            fits[1].reversed = true
-            Journal.Evidence(fits[1].d, "reversed", nil, "buyback",
-                "bought back from the merchant: " .. tostring(count or "?"), now)
-        else
-            for _, s in ipairs(fits) do
-                Journal.Evidence(s.d, "unknown", nil, "buyback_ambiguous",
-                    #fits .. " vendor sales of this item fit a buyback", now)
-            end
+        if #fits == 0 then
+            return nil
         end
+        local token = "B" .. itemID .. ":" .. now .. ":" .. #Journal.sold
+        dj.pending[token] = now .. "|BUYBACK"
+        Journal.attempts[token] = { kind = "BUYBACK", key = key, units = tonumber(count) or 1,
+                                    held = CountOf(Journal.BagCounts(), key) or 0, fits = fits }
+        return token
     end)
-    if not ok then
-        Journal.errors = (Journal.errors or 0) + 1
-        Journal.lastError = tostring(err)
+    if ok then
+        return out
+    end
+    Journal.errors = (Journal.errors or 0) + 1
+    Journal.lastError = tostring(out)
+    return nil
+end
+
+-- A buyback settled: one fitting sale is reversed; several (variants,
+-- identical stacks) each get unknown evidence.
+function Journal.Reverse(a, now)
+    if #a.fits == 1 then
+        local s = a.fits[1]
+        s.reversed = true
+        Journal.Evidence(s.d, "reversed", nil, "buyback",
+            "bought back from the merchant: " .. tostring(a.units), now)
+        local dj = DB()
+        if dj then
+            Journal.AttemptResult(dj, s.d, "r", s.count)
+        end
+    else
+        for _, s in ipairs(a.fits) do
+            Journal.Evidence(s.d, "unknown", nil, "buyback_ambiguous",
+                #a.fits .. " vendor sales of this item fit a buyback", now)
+        end
     end
 end
 
 -- Disenchant ------------------------------------------------------------------------
+
+-- Confirmed DISENCHANT needs the cast's success AND its target slot no
+-- longer holding the item (review P0-36). In-game case J-15 decides whether
+-- Forever gives both; false: a successful cast stays unknown.
+Journal.DE_CONFIRM = true
 
 function Journal.IsDisenchant(spellID)
     if spellID and Journal.DE_SPELLS[spellID] then
@@ -1101,40 +1431,58 @@ function Journal.IsDisenchant(spellID)
 end
 
 -- An item clicked in the bags while a spell waits for its target
--- (hooks of UseContainerItem / PickupContainerItem).
+-- (hooks of UseContainerItem / PickupContainerItem). A second, different
+-- item clicked while the first is still recent makes the target ambiguous.
 function Journal.Target(bag, slot)
     pcall(function()
         if not (SpellIsTargeting and SpellIsTargeting() and C_Container) then
             return
         end
         local info = C_Container.GetContainerItemInfo(bag, slot)
-        if info and info.itemID then
-            Journal.target = { info = info, at = time() }
+        if not (info and info.itemID) then
+            return
         end
+        local now = time()
+        local t = Journal.target
+        if t and now - t.at <= Journal.TARGET_SECONDS and (t.bag ~= bag or t.slot ~= slot) then
+            t.ambiguous, t.at = true, now
+            return
+        end
+        Journal.target = { info = info, bag = bag, slot = slot, link = info.hyperlink, at = now }
     end)
 end
 
 Journal.casts = {}          -- cast GUID -> decision id (this session)
 
-local function TargetNow(now)
-    local t = Journal.target
-    if t and now - t.at <= Journal.TARGET_SECONDS then
-        return t
-    end
-    return nil
+-- A capture this client does not support well enough to attribute: counted
+-- (an overflow line "unsupported:<ACTION>"), never recorded as an action.
+local function Unsupported(dj, action, why)
+    local _, seq = NextId(dj)
+    Overflow(dj, seq, "unsupported", action)
+    Journal.unsupported = (Journal.unsupported or 0) + 1
+    Journal.lastUnsupported = why
 end
 
--- The Disenchant cast was sent on the item clicked: DISENCHANT, explicit,
--- sent (one unit). Returns the decision id, nil when nothing fits.
+-- The Disenchant cast was sent: DISENCHANT, an explicit attempt on the one
+-- item clicked for it (one unit). No clicked item, a stale one or two
+-- different ones: counted as unsupported, nothing recorded. Returns the
+-- decision id.
 function Journal.DisenchantSent(castGUID, now)
     local ok, out = pcall(function()
         local dj = DB()
         now = now or time()
-        local t = TargetNow(now)
-        if not (dj and Journal.session and Journal.CaptureOn() and t) then
+        if not (dj and Journal.session and Journal.CaptureOn()) then
             return nil
         end
+        local t = Journal.target
         Journal.target = nil
+        if not (t and now - t.at <= Journal.TARGET_SECONDS) then
+            Unsupported(dj, "DISENCHANT", "no item clicked for the cast")
+            return nil
+        elseif t.ambiguous then
+            Unsupported(dj, "DISENCHANT", "several items clicked for the cast")
+            return nil
+        end
         local key = ItemKey(t.info)
         local o = ActionOpportunity(dj, key, CountOf(Journal.BagCounts(), key), now)
         if not o then
@@ -1142,6 +1490,8 @@ function Journal.DisenchantSent(castGUID, now)
         end
         local d = Dispose(dj, key, o, "DISENCHANT", "spell", 1, { ex = "sent" }, now)
         dj.pending[d] = now .. "|DISENCHANT"
+        Journal.attempts[d] = { kind = "DISENCHANT", key = key, bag = t.bag, slot = t.slot,
+                                link = t.link, units = 1 }
         if castGUID then
             Journal.casts[castGUID] = d
         end
@@ -1156,24 +1506,32 @@ function Journal.DisenchantSent(castGUID, now)
 end
 
 -- The result of a Disenchant cast (UNIT_SPELLCAST_SUCCEEDED / FAILED /
--- INTERRUPTED). A success with no sent event seen (a client without
--- UNIT_SPELLCAST_SENT) records the decision first.
+-- INTERRUPTED) of a cast whose sent event was seen. A success with no sent
+-- event is counted as unsupported (the target cannot be told), never
+-- recorded.
 function Journal.DisenchantResult(castGUID, succeeded, event, now)
     now = now or time()
-    local d = castGUID and Journal.casts[castGUID] or nil
-    if not d and succeeded then
-        d = Journal.DisenchantSent(nil, now)
-    end
     local dj = DB()
-    if not (d and dj and dj.pending[d]) then
+    local d = castGUID and Journal.casts[castGUID] or nil
+    if not d then
+        if succeeded and dj and Journal.session and Journal.CaptureOn() then
+            Unsupported(dj, "DISENCHANT", "a cast succeeded with no sent event seen")
+        end
         return
     end
-    if castGUID then
-        Journal.casts[castGUID] = nil
+    if not (dj and dj.pending[d]) then
+        return                          -- already settled: repeated events change nothing
     end
+    local a = Journal.attempts[d]
     if succeeded then
-        Journal.Evidence(d, "confirmed", nil, "spellcast", nil, now)
+        if a then
+            a.cast = true
+            Journal.Resolve(now)
+        end
+    elseif a and a.cast then
+        return                          -- a failure after the success: the success stands
     else
+        Journal.casts[castGUID] = nil
         Journal.Evidence(d, "failed", nil, "spellcast", event, now)
     end
 end
@@ -1318,14 +1676,13 @@ function Journal.Capture(p, rec, now)
         local key = OpenKey(item)
         local o = Journal.ParseOpen(dj.open[key])
         if not o or Stale(o, now) then
-            Journal.Evaluated(item, c.rp, now, c.rk)
+            Journal.Evaluated(item, c.rp, now, c.rk, rec)
             o = Journal.ParseOpen(dj.open[key])
         end
         if o then
-            local prev = o.parent and ParseClosed(dj.closed[key]) or nil
-            Touch(o, item.count, now, prev and prev.id == o.parent and prev.at + Journal.BAG_LAG or nil)
-            c.o, c.oat, c.orv, c.op = o.id, o.at, o.rev, o.parent
-            c.oq0, c.oq, c.qa, c.bl, c.ob, c.ols = o.q0, o.q, o.qa, o.bl, o.ob, o.seen
+            Touch(o, item.count)
+            dj.open[key] = OpenText(o)
+            OppFields(c, o)
         end
         c.ev, c.em = "explicit", "post"
         c.key = key
@@ -1383,13 +1740,16 @@ function Journal.Write(p, exec, now)
             dj.waiting[c.d] = now
             -- the posted quantity closes the opportunity; the rest of the stack
             -- opens a new one (its child) when it is next evaluated
+            -- (an attempt: its units stay explainable until its execution is
+            -- known, review P0-37)
             if c.key and c.o then
                 local held = c.oq or (p.item and p.item.count)
                 local left = held and p.quantity and math.max(0, held - p.quantity) or 0
                 if dj.open[c.key] and (Journal.ParseOpen(dj.open[c.key]) or {}).id == c.o then
                     dj.open[c.key] = nil
                 end
-                dj.closed[c.key] = string.format("%s|%d|%d", c.o, now, left)
+                dj.closed[c.key] = ClosedText({ id = c.o, at = now, rest = left,
+                                                units = tonumber(p.quantity), d = c.d, st = "p" })
             end
         end
     end)
@@ -1418,6 +1778,10 @@ function Journal.StatusLines()
         #(dj.overflow or {}), Count(dj.open), Journal.MAX_OPEN, Count(dj.waiting), Count(dj.pending),
         tostring(Journal.session),
         Journal.errors or 0, Journal.lastError and (" (last: " .. Journal.lastError .. ")") or "")
+    lines[#lines + 1] = string.format("Not attributable this session: %d (last: %s). Observation"
+        .. " interrupted %d time(s) (last: %s).", Journal.unsupported or 0,
+        tostring(Journal.lastUnsupported or "none"), tonumber(dj.interruptions) or 0,
+        tostring(dj.lastInterruption or "none"))
     local part = Journal.LoadPart()
     if part then
         lines[#lines + 1] = part
@@ -1468,6 +1832,12 @@ end)
 ns.RegisterEvent("MERCHANT_SHOW", function()
     pcall(Journal.Sweep)
     Journal.SweepOpen(nil, true)
+end)
+
+-- the bags changed: attempts waiting for them (a vendor sale's units gone,
+-- a buyback's back, a disenchant's target gone) are settled
+ns.RegisterEvent("BAG_UPDATE_DELAYED", function()
+    pcall(Journal.Resolve)
 end)
 
 ns.RegisterEvent("UNIT_SPELLCAST_SENT", function(_, unit, _, castGUID, spellID)

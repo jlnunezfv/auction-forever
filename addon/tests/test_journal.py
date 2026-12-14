@@ -450,9 +450,10 @@ class JournalTest(JournalCase):
         self.ack({self.j.session: "1-2"}, days_later=8)
         self.reload()                                              # and the import still clears it
         self.assertEqual(self.posts() + self.execs(), [])
-        # PR 8: an opportunity opened while it was on still ends (inferred), with its record
-        self.assertEqual([(r["a"], r["ev"], r["i"]) for r in self.records()],
-                         [("WAIT", "inferred", "2592")])
+        # PR 8 (review P0-39): an opportunity open when it went off still ends,
+        # with its record, but never inferred held across the unobserved gap
+        self.assertEqual([(r["a"], r["ev"], r["em"], r["oc"], r["i"]) for r in self.records()],
+                         [("UNRESOLVED", "unknown", "interrupted", "interrupted", "2592")])
         self.lua.globals().SlashCmdList.PRICEBROKERFOREVER("journal on")
         self.select("Linen Cloth")
         self.post("1")

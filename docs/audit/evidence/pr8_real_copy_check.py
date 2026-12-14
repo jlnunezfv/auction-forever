@@ -111,11 +111,12 @@ def record(n, action):
          "rp": rnd.randint(1, 10**7), "rd": 24, "rm": "smart", "rh": "0badf00d",
          "rc": "APP_PRICE,WALL", "a": action, "ev": dj.EVIDENCE[action],
          "em": {"POST": "post", "OVERRIDE": "post", "VENDOR": "merchant", "DISENCHANT": "spell",
-                "WAIT": "timeout", "NONE": "timeout", "UNRESOLVED": "left_bags"}[action],
+                "WAIT": "timeout_changed", "NONE": "timeout", "UNRESOLVED": "interrupted"}[action],
          "av": "2.10.0", "ta": T0 - 600, "ts": T0 - 3600, "tc": T0 - 3500, "tp": T0 - 3400,
          "tl": T0 - 900, "mv": "6/2.0.420/1234abcd/9f8e7d6c/run-123", "dd": round(rnd.random() * 300, 4),
          "oq0": rnd.randint(1, 1000), "oq": rnd.randint(1, 1000), "qa": 0, "bl": 0,
-         "ob": f"{INSTALL}:{SESSION}:o{n - 1}", "ols": T0 + n - 1}
+         "ob": f"{INSTALL}:{SESSION}:o{n - 1}", "ols": T0 + n - 1, "qr": rnd.randint(0, 5),
+         "oc": "interrupted" if n % 50 == 0 else None}
     if action in ("POST", "OVERRIDE"):
         f.update(ap=f["rp"], aq=rnd.randint(1, 200), ad=24, am="smart", ah="0badf00d", ps=n,
                  ex="sent", p=round(rnd.random(), 4), ph=8, b=f["rp"] - 1, ub=rnd.randint(0, 999),
@@ -130,10 +131,20 @@ def record(n, action):
 actions = list(dj.ACTIONS)
 ring = [record(n, actions[n % len(actions)]) for n in range(1, 2501)]
 over = [f"s{n}|{n}|{n}|1|full:{actions[n % len(actions)]}" for n in range(500)]
+# review P1-40 / P0-37: every open entry carries the frozen recommendation and
+# the previous attempt's units; every closed link names its attempt
 opened = {f"Jhul-|pve_horde|{100000 + n}|":
-          f"{INSTALL}:{SESSION}:o{3000 + n}|{T0 + n}|{n % 7}||{rnd.randint(1, 10**7)}|POST|{T0 + n}"
-          f"|{T0 + n}|{n + 1}|{n + 1}|{INSTALL}:{SESSION}:o{2000 + n}|0|0" for n in range(400)}
-closed = {f"Jhul-|pve_horde|{200000 + n}|": f"{INSTALL}:{SESSION}:o{5000 + n}|{T0 + n}|0"
+          "|".join([f"{INSTALL}:{SESSION}:o{3000 + n}", str(T0 + n), str(n % 7),
+                    f"{INSTALL}:{SESSION}:o{1000 + n}", str(rnd.randint(1, 10**7)), "POST",
+                    str(T0 + n), str(T0 + n), str(n + 1), str(n + 6),
+                    f"{INSTALL}:{SESSION}:o{2000 + n}", "0", "0", "5", "5",
+                    f"{INSTALL}:{SESSION}:{8000 + n}", "", "", "24", "", "smart", "0badf00d",
+                    "APP_PRICE,WALL,USER_MODE", "rules:new", str(T0 - 600), str(T0 - 3600),
+                    str(T0 - 3500), str(T0 - 3400), str(T0 - 900),
+                    "6/2.0.420/1234abcd/9f8e7d6c/run-123", str(round(rnd.random() * 300, 4))])
+          for n in range(400)}
+closed = {f"Jhul-|pve_horde|{200000 + n}|":
+          f"{INSTALL}:{SESSION}:o{5000 + n}|{T0 + n}|17|5|{INSTALL}:{SESSION}:{9000 + n}|c"
           for n in range(400)}
 
 
@@ -151,6 +162,9 @@ out["budget"] = {
     "ring_strings": len(ring), "overflow_lines": len(over), "open": len(opened),
     "closed": len(closed), "journal_constants": full.constants - empty,
     "journal_bytes": len(text), "lua_ok": full.ok, "fields_per_record": len(dj.FIELDS),
+    "open_fields": len(dj.OPEN_FIELDS), "open_entry_bytes": max(len(v) for v in opened.values()),
+    "open_entries_parse": all(dj.parse_open(k, v) for k, v in opened.items()),
+    "records_parse": all(dj.parse(r) for r in ring),
     "pr6_real_file_constants_13_12": 11472,
     "pr6_real_plus_full_v2_journal": 11472 + full.constants - empty,
     "lua_limit": luacheck.MAX_CONSTANTS,

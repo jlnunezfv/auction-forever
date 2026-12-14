@@ -341,10 +341,12 @@ def _v23(conn: sqlite3.Connection) -> None:
 
 DJ24_DECISION = ("evidence TEXT", "method TEXT", "opp_units_open INTEGER", "opp_units INTEGER",
                  "opp_units_added INTEGER", "opp_units_gone INTEGER", "prev_opportunity_id TEXT",
-                 "opp_last_seen INTEGER")
+                 "opp_last_seen INTEGER", "opp_units_returned INTEGER", "continuity TEXT",
+                 "exec_compatible INTEGER")
 DJ24_OPPORTUNITY = ("prev_id TEXT", "state TEXT", "close_decision_id TEXT", "close_evidence TEXT",
                     "last_seen INTEGER", "rec_kind TEXT", "units_open INTEGER", "units INTEGER",
-                    "units_added INTEGER", "units_gone INTEGER", "snapshot_at INTEGER")
+                    "units_added INTEGER", "units_gone INTEGER", "snapshot_at INTEGER",
+                    "units_returned INTEGER", "snapshot_conflict INTEGER")
 
 
 @step(24, "record every opportunity you look at to its end (posted, sold to a vendor,"
