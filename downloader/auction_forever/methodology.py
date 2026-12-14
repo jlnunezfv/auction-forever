@@ -1661,6 +1661,35 @@ revised after "now" (an auction seen again or updated) are counted in the report
 a score, never a decision. Your posts, mails and sellers seen in game count as yours only from
 their time; your home house is taken from all in-game scans of the backup (retrospective).</p>
 """),
+        ("correctionimpact", "30. Correction impact on the statistics (Phase 0, PR 7B)", """
+<p><b>What it is.</b> An offline tool (python -m auction_forever.correctionimpact &lt;backups
+folder&gt; &lt;stamp&gt; --work &lt;folder&gt; --scenario &lt;name&gt;, then --out &lt;report&gt;)
+that recomputes the item statistics of a backup with the app's own statistics code, once per
+scenario, each in its own throw-away copy of the backup, and compares them item by item. It
+changes no price, setting, database or Data.lua, and the app never runs it.</p>
+<p><b>Scenarios.</b> S0: the copy as it is. S0c (optional): S0 computed by the code that made
+the stored statistics, when the backup is older than this code. S0r: the summaries of ended
+auctions added up again, with no correction (the baseline of every correction, so that a
+rebuild difference is never blamed on one). S1: auctions seen again after their end are
+re-opened and end at the first picture after their last sighting, labelled by the app's usual
+rule. S2: no auction sold more units than it listed. S3: both. All use the settings of the run
+behind the stored statistics, with the clock frozen at its time.</p>
+<p><b>Baseline.</b> S0 (or S0c) is compared with the statistics stored in the backup. A
+difference is reported, never hidden: rows that differ only by floating-point rounding (another
+platform's maths library, relative difference at most 1e-9) are counted apart, and the
+exported entries are compared as the addon reads them.</p>
+<p><b>Impact.</b> For S1, S2 and S3 against S0r: absolute and relative changes per column
+(median, P90, P95, maximum), rows unchanged, changed only in the statistics, changed in what
+the addon receives, and changed in a way that counts (a recommended price by 1 % or more, a
+shown chance by 5 points or more, or another decision); the 20 most affected items; every
+changed row attributed to the correction that touched its item, or to market-wide figures, and
+in S3 to one correction or to both together.</p>
+<p><b>Validation.</b> Your auctions with a mail matched to an API auction are the truth for
+their label (sold or not); the labelling rule reads no mail, so this is out of sample. Chances
+are not scored: the recomputed statistics hold everything up to the backup, and scoring past
+decisions with them would use later information. A change in the statistics is not an
+economic improvement: that needs the replay and a controlled experiment.</p>
+"""),
     ]
 
 

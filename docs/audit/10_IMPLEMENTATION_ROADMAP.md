@@ -99,12 +99,14 @@ Phase 0 audit, 13-12-2026; **revised after the user's external review**. **Appro
 * **Acceptance:** invariance tests pass (strict, approximate, availability by independent truncation, real subset); report reproducible from (backup stamp, `now`, commit) with a full input fingerprint; S0 reproduces the Selling results (a regression test, not L1 validation).
 * **Tests:** leakage tests (A3-45), golden file on a fixture DB, horizon, attribution, house, exact evidence, validation.
 * **Rollback:** revert; production unaffected.
-* **Status (2026-12-14):** PR #105, branch `claude/pr7-pit-backtest-*`, revised after the user's independent review (P0-23 to P1-28); not merged until the user's explicit approval. Report: `docs/audit/16_PR7_POINT_IN_TIME_BACKTEST.md`. Real backup 20261213-130333 (extract built by the tool): 393 opportunities, S0 = Selling results 393/393; S1 / S2 / S3 change 0 simulated outcomes (which says nothing about their effect on the statistics: PR 7B).
+* **Status (2026-12-14):** PR #105 **merged** after the user's final review (P0-24b evidence vintage, P0-29 extract integrity). Report: `docs/audit/16_PR7_POINT_IN_TIME_BACKTEST.md`. Real backup 20261213-130333 (extract built by the tool): 393 opportunities, S0 = Selling results 393/393; S1 / S2 / S3 change 0 simulated outcomes (which says nothing about their effect on the statistics: PR 7B).
 
 ### PR 7B — Isolated statistics recomputation and A2-01 impact engine
 * **Scope:** recompute the item statistics in a sandbox copy for S0 and for each A2-01 correction (`reappear`, `cap_units`, both), and compare label mix, demand, percentiles, probabilities, recommended prices and the exported decisions (Data.lua fields), item by item, scored on L1 truth where it exists.
-* **Depends on:** PR 7A approved. **Not started until the user approves PR 105.**
-* **Acceptance:** S0 recomputation identical to the stored statistics of the backup; every difference attributed to one correction; no production change.
+* **Depends on:** PR 7A (merged 2026-12-14, PR #105).
+* **User criteria (2026-12-14):** independent copies of the same backup per scenario; code, settings, item universe and horizon constant; the existing statistics engine; S0 checked against the stored statistics with any difference explained, never forced; absolute and relative changes per item with median, P90, P95 and maximum, the 20 most affected items, unchanged vs economically relevant, statistics vs effective recommendations; validation on confirmed own evidence with training / calibration / evaluation separated, no historical probability scored with later information, Brier / ECE declared when not possible; fingerprints of inputs, settings, code and results, resumable runs that never mix scenarios, two equivalent runs identical; no recalibration, no strategy optimisation, no production activation, no corrections 2–6, no economic claim from statistics alone.
+* **Acceptance:** S0 recomputation identical to the stored statistics of the backup (or every difference explained); every difference attributed to one correction; no production change.
+* **Status (2026-12-14):** PR 7B open, unmerged until the user's independent review. Tool `correctionimpact.py`, report `docs/audit/17_PR7B_CORRECTION_IMPACT.md`, methodology section 30.
 
 ### Corrections 2–6 of 04 §8.1
 * After the dependencies of PR 8 (full decision coverage) and PR 9 (unified pairing, outcomes), each evaluated alone in the replay before any production activation (PR 10).
