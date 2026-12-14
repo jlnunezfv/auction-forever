@@ -624,12 +624,15 @@ def _full(p, o) -> str | None:
 
 
 def _api_rows(conn, region: str, ids) -> list[dict]:
-    if not ids:
-        return []
-    return _rows(conn, "SELECT house_id, auction_id, first_seen, last_seen, ended_at, outcome,"
-                 " start_quantity, quantity, sold_quantity, unit_price, cancel_signal, p_sold"
-                 " FROM auctions WHERE region=? AND auction_id IN (%s) ORDER BY auction_id"
-                 % ",".join("?" * len(ids)), (region, *ids))
+    """The API rows of (house id, auction id) identities: never by auction
+    id alone, which several houses can share (review P0-50)."""
+    out = []
+    for house, aid in ids:
+        out += _rows(conn, "SELECT house_id, auction_id, first_seen, last_seen, ended_at,"
+                     " outcome, start_quantity, quantity, sold_quantity, unit_price,"
+                     " cancel_signal, p_sold FROM auctions WHERE region=? AND house_id=? AND"
+                     " auction_id=?", (region, house, aid))
+    return out
 
 
 def api_link(conn, region: str, outcomes: list, book: Book | None = None) -> dict:
@@ -680,8 +683,8 @@ def api_link(conn, region: str, outcomes: list, book: Book | None = None) -> dic
                          "imported_at": p.imported_at},
                 "own_outcome": own, "evidence": o["evidence"], "mails": mails,
                 "api_candidates": _api_rows(conn, region, cands),
-                "api_link": {"grade": "heuristic_unique", "auction_id": aid,
-                             "api_label": label}})
+                "api_link": {"grade": "heuristic_unique", "house_id": aid[0],
+                             "auction_id": aid[1], "api_label": label}})
     negatives = sum(n for k, n in agree.items() if k.startswith("not_sold:"))
     return {"reliable_post_outcomes": len(reliable), "universe_posts": len(universe),
             "by_class": dict(sorted(by_class.items())),

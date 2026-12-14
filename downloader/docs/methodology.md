@@ -2191,3 +2191,56 @@ reference, descriptive only), per-attempt vendor comparisons (never summed into 
 value) and negative evidence. The agreed North Star proxy is net auction house cash per logged-in
 hour, purchases included; income per active hour (INGPAH) is not computable yet. Nothing here
 changes a price, a recommendation or anything in game.
+
+## 33. Validation baseline and experimental readiness (Phase 0, PR 10A)
+
+An offline tool builds, from one backup copied aside, the yardstick on which any later
+statistical correction will be judged. One row per own post made by the outcome cutoff and
+imported by the evidence-availability time, from the one reconciliation of section 32 at the
+final outcome (168 h). Five times are kept apart: when the statistics were computed, when each
+decision was made, the cutoff for outcome events, when the evidence was available, and the
+retrospective vintage of the API's final auction table. The backup must hold nothing later than
+the stored statistics and one statistics vintage only (the check of section 30); otherwise the
+app's behaviour is refused as a baseline, never silently filtered. An API auction that ended
+after the cutoff counts as still open then; an API label is always the final, retrospective
+one.
+
+Each row has separate axes, never merged into one grade: how the post's mails were tied to it
+(exact, unique, ambiguous, unknown, pending), how it was tied to an API auction (heuristic
+unique, ambiguous, none: never confirmed today, and always by region, house and auction id
+together, never by the id alone), whether its outcome is complete, censored or unresolved, and
+whether its journal evidence is clean, conflicted or operationally unvalidated (vendor sales,
+disenchants). The API label is checked against your own outcomes at nested levels; the level
+that needs a confirmed post-to-API identity stays empty.
+
+The baseline is frozen with fingerprints of every input byte, the code, the full effective
+settings (defaults included), the five times and the dataset's own hash: two runs give
+identical files. The app's stored statistics are kept apart from a reconstructed projection of
+what they would export (not the Data.lua the addon loaded), from the limited price replay of the
+point-in-time backtest, and from the full economic Champion, which is not built yet. Earlier
+reports are used as the same baseline only when their content hash, backup bytes, region,
+statistics time, recorded and effective settings, engine and label windows all match, the
+backup passes the time check, and the settings were verified independently of the report
+(settings copied from the report itself agree by construction); otherwise they stay historical
+references.
+
+A selection report compares each validation subset with all your posts (standardized
+differences, nominal Wilson intervals and item-cluster bootstrap intervals), and describes how
+far the gear mix, duration and other traits explain the gap between linked and unlinked posts.
+A feasibility table gives, for each planned correction, its design (paired or independent), the
+sample, the clustering, an exact power check for rare events, whether it needs a confirmed API
+identity, and a verdict computed from the data. A probability recalibration is scored only on
+decisions that showed a chance, followed the recommendation at the same price, quantity and
+listing time as the post, used data computed and published before the decision, and have a
+mature, complete, clean outcome on which the chance's event is decided; it is counted and
+judged per horizon, never pooled, with a precision target kept apart from the size needed to
+detect an improvement. Whether a chance means every unit or at least one unit sold is not
+established, so only observations where both readings agree are used; a listing still open at
+the horizon counts once later evidence decides it. An economic comparison is declared ready
+only when every component exists and is covered over the eligible opportunities: the full
+Champion, recorded Challenger recommendations, linked acquisition costs, established activity
+time and operational acceptance. Proxies (an arms field, one observed auction-house interval,
+first-in-first-out cost estimates) are shown but never count as coverage. Every figure is a planning estimate on an already examined
+backup (exploratory); a confirmatory test needs a later, prospective sample, a frozen item
+split and a reading date fixed in advance. Nothing here changes a price, a statistic or
+anything in game.

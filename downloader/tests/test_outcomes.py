@@ -560,7 +560,7 @@ def test_api_uniqueness_counts_every_post_that_lists_the_auction(db):
     links = oc.api_links(db.conn, "eu", [a, b])
     assert links[a.key][0] == "ambiguous" and links[b.key][0] == "ambiguous"
     # only the sample given: a alone looks unique, which is why the universe is passed
-    assert oc.api_links(db.conn, "eu", [a])[a.key][:2] == ("unique", 100)
+    assert oc.api_links(db.conn, "eu", [a])[a.key][:2] == ("unique", (7, 100))
 
 
 def test_api_houses_follow_the_posts_market_and_realm(db):

@@ -964,8 +964,9 @@ def api_houses(conn: sqlite3.Connection, region: str) -> list[tuple]:
 
 def api_links(conn: sqlite3.Connection, region: str, posts: list[Post],
               houses: list[tuple] | None = None) -> dict:
-    """post key -> (class, API auction id or None, API outcome or None,
-    candidate auction ids). A post is linked to an API auction (auctions,
+    """post key -> (class, API identity or None, API outcome or None,
+    candidate identities). An API identity is (house id, auction id): the
+    same auction id can exist in several houses (review P0-50). A post is linked to an API auction (auctions,
     the downloaded history) on the API's own observation only: same house,
     item, suffix, starting quantity, unit price, first seen within
     API_FIRST_SEEN_S of the post. The house is one where the character's
@@ -990,7 +991,8 @@ def api_links(conn: sqlite3.Connection, region: str, posts: list[Post],
         found = []
         for h in hs:
             found += conn.execute(
-                "SELECT auction_id, outcome FROM auctions WHERE region=? AND house_id=? AND"
+                "SELECT house_id, auction_id, outcome FROM auctions WHERE region=? AND"
+                " house_id=? AND"
                 " item_id=? AND first_seen BETWEEN ? AND ? AND start_quantity=? AND"
                 " unit_price=? AND COALESCE(suffix, '')=?",
                 (region, h, p.item_id, p.posted_at + API_FIRST_SEEN_S[0],
@@ -999,19 +1001,19 @@ def api_links(conn: sqlite3.Connection, region: str, posts: list[Post],
         want[p.key] = tuple(sorted(set(found)))
     listed: dict = defaultdict(int)
     for cands in want.values():
-        for aid, _o in cands or ():
-            listed[aid] += 1
+        for h, aid, _o in cands or ():
+            listed[(h, aid)] += 1
     out: dict = {}
     for k, cands in want.items():
-        ids = tuple(a for a, _o in cands or ())
+        ids = tuple((h, a) for h, a, _o in cands or ())
         if cands is None:
             out[k] = ("no_house", None, None, ())
         elif not cands:
             out[k] = ("none", None, None, ())
-        elif len(cands) > 1 or listed[cands[0][0]] > 1:
+        elif len(cands) > 1 or listed[ids[0]] > 1:
             out[k] = ("ambiguous", None, None, ids)
         else:
-            out[k] = ("unique", cands[0][0], cands[0][1], ids)
+            out[k] = ("unique", ids[0], cands[0][2], ids)
     return out
 
 
