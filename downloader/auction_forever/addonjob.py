@@ -61,6 +61,19 @@ def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
     except Exception as exc:  # never stop the in-game check for it
         log.warning("Price Broker file could not be read: %s", exc)
         result.broker_line = f"Price Broker file could not be read: {exc}"
+    step("reconciling your posts with your mails")
+    try:
+        from . import outcomes
+        from .history import HistoryDB, write_tx
+        hdb = HistoryDB(Path(db_path))
+        try:
+            with write_tx(hdb.conn):
+                counts = outcomes.update(hdb.conn, region)
+            log.info("Outcomes (PR 9): %s", counts)
+        finally:
+            hdb.close()
+    except Exception as exc:  # never stop the in-game check for it
+        log.warning("Posts and mails could not be reconciled: %s", exc)
     step("reading the TradeSkillMaster tables")
     try:
         from . import tsm_data

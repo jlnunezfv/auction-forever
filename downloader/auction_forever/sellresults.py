@@ -71,10 +71,12 @@ def _window_end(post: dict) -> float:
     return post["posted_at"] + (post.get("duration_h") or 48) * 3600 + MATCH_SLACK_H * 3600
 
 
-def pair(posts: list[dict], mails: list[dict]) -> None:
+def pair(posts: list[dict], mails: list[dict], links: list | None = None) -> None:
     """Pairs the posts of ONE character and item with the mailbox results of
     that character and item. Fills on every post: sold, back, expired,
-    cancelled (units), gross, cut (copper, None parts when unknown)."""
+    cancelled (units), gross, cut (copper, None parts when unknown).
+    links: when given, every (post, mail, units) taken is appended to it (PR 9
+    compares this pairing with the unified engine, outcomes.py)."""
     posts.sort(key=lambda p: p["posted_at"])
     mail_ids = {m.get("auction_id") for m in mails if m.get("auction_id")}
     for p in posts:
@@ -103,6 +105,8 @@ def pair(posts: list[dict], mails: list[dict]) -> None:
                     1, p["unit_price"] * PRICE_TOLERANCE):
                 continue
             take = min(left, p["left"])
+            if links is not None:
+                links.append((p, m, take))
             p["left"] -= take
             left -= take
             p["last_result_at"] = at

@@ -2121,3 +2121,35 @@ confirmed; folded overflow lines lose the action of their records).
 action; an open entry that does not read is counted; a capture that cannot be attributed is
 counted; opportunity numbers that never reached the app are reported. No gold, sale or value is
 worked out for any action here: outcomes are PR 9's.
+
+## 32. Outcomes and accounting: one pairing, versioned (Phase 0, PR 9)
+
+**One pairing.** Every mailbox result (sale, expiry, cancellation) is tied to your posts by
+one engine, always on the same character, item and suffix. A mail gets one class:
+**exact** (a sale mail carrying the post's trusted auction id), **unique** (exactly one post
+fits its own evidence and has room for its units), **ambiguous** (several posts fit, or two mails
+contend for one post: no unit is given) or **unknown** (no post fits; the failing rule is kept).
+Evidence: a sale must be within 0.2 % of the post's unit price and arrive between 10 minutes
+before the post and 2 hours after its listing ended; an expiry must arrive within 15 minutes of
+the post time plus its duration (a post of unknown duration never takes one); a cancellation
+must fall inside the listing time. Decided in rounds, independent of input order. The two older
+pairings (calibration and Selling results) are unchanged; their differences with this engine are
+listed with a reason.
+
+**Outcomes in time.** Each post has an outcome at 24, 72 and 168 hours, built only from mails
+that had arrived by then. Units with no mail that can be given are **unresolved**, never "not
+sold"; units still listed are pending; an unknown deposit stays unknown. Outcomes are versions
+added only when their content changes (first, late evidence, a new pairing code), recomputed
+until the horizon plus 7 days and then frozen; nothing is updated or deleted. Journal decisions
+take the outcome of their own post; a vendor sale counts only when its gold was confirmed; a
+disenchant never has a realized value.
+
+**Accounting.** Net realized gold = sale proceeds − auction house cut − deposits lost on
+expired or cancelled posts. A cost you do not know is never counted as zero: proceeds of units
+with no known purchase cost are reported apart. Gold moved between your own characters and gold
+the ledger did not see are not income. The report also shows how concentrated the results are
+(top items, repeated expiries), how far posts of one item are from independent, vendor value
+versus relisting, and how much negative evidence (expiries tied to their post) exists. The
+North Star income per active hour is not computable yet (auction house time is not recorded);
+only labelled proxies are shown. Nothing here changes a price, a recommendation or anything in
+game.

@@ -645,7 +645,66 @@ CREATE TABLE IF NOT EXISTS dj_outcome (
     vendor_gold INTEGER, de_value INTEGER, held_qty INTEGER,
     evidence TEXT NOT NULL, pair_method TEXT, reason TEXT NOT NULL,
     computed_at INTEGER NOT NULL, code_version TEXT,
+    -- PR 9 (version 25): the rest of the post's outcome and the policy
+    expired_qty INTEGER, cancelled_qty INTEGER, pending_qty INTEGER, unresolved_qty INTEGER,
+    deposit_returned INTEGER, links TEXT, policy_version TEXT, inputs_hash TEXT,
     PRIMARY KEY (region, decision_id, horizon_h, version)
+) WITHOUT ROWID;
+-- PR 9 (database version 25, outcomes.py, docs/audit/19): the one post <-> mail
+-- reconciliation. Append-only: a later mail or a change of the pairing code
+-- adds a version (reason first / late_evidence / pairing_fix); none is
+-- updated or deleted. match: exact (auction id) / unique / ambiguous / unknown.
+CREATE TABLE IF NOT EXISTS mail_reconciliation (
+    region       TEXT NOT NULL,
+    character    TEXT NOT NULL,
+    mail_key     TEXT NOT NULL,
+    version      INTEGER NOT NULL,
+    match        TEXT NOT NULL,
+    basis        TEXT,               -- auction_id / expiry_time / price_window / window
+    candidates   TEXT,               -- post keys that fit (comma-separated)
+    units        INTEGER,
+    reason       TEXT,               -- why ambiguous or unknown
+    change       TEXT NOT NULL,      -- first / late_evidence / pairing_fix
+    computed_at  INTEGER NOT NULL,
+    code_version TEXT NOT NULL,
+    PRIMARY KEY (region, character, mail_key, version)
+) WITHOUT ROWID;
+-- The outcome of every post at 24 / 72 / 168 h, from the mails received by
+-- then only (point in time). Append-only like mail_reconciliation.
+CREATE TABLE IF NOT EXISTS post_outcome (
+    region        TEXT NOT NULL,
+    post_key      TEXT NOT NULL,     -- character|posted_at|item|quantity|unit_price|ident
+    horizon_h     INTEGER NOT NULL,
+    version       INTEGER NOT NULL,
+    character     TEXT, posted_at INTEGER, item_id INTEGER, suffix TEXT,
+    quantity      INTEGER, unit_price INTEGER, decision_id TEXT,
+    sold_qty      INTEGER, expired_qty INTEGER, cancelled_qty INTEGER,
+    pending_qty   INTEGER,           -- still listed at the horizon
+    unresolved_qty INTEGER,          -- listing time over, no mail that can be given to it
+    gross         INTEGER, cut INTEGER,   -- cut NULL when a sale mail had none
+    deposit       INTEGER, deposit_lost INTEGER, deposit_returned INTEGER,  -- NULL: unknown
+    evidence      TEXT NOT NULL,     -- exact / unique / ambiguous / unknown / pending
+    pair_method   TEXT,
+    links         TEXT,              -- mail keys = units : match
+    evidence_vintage INTEGER,        -- the latest mail used
+    as_of         INTEGER NOT NULL,
+    reason        TEXT NOT NULL,     -- first / late_evidence / pairing_fix
+    computed_at   INTEGER NOT NULL,
+    code_version  TEXT NOT NULL,
+    policy_version TEXT,
+    inputs_hash   TEXT,
+    PRIMARY KEY (region, post_key, horizon_h, version)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS outcome_runs (
+    region         TEXT NOT NULL,
+    run_at         INTEGER NOT NULL,
+    code_version   TEXT NOT NULL,
+    policy_version TEXT,
+    inputs_hash    TEXT,
+    posts          INTEGER,
+    mails          INTEGER,
+    summary        TEXT,
+    PRIMARY KEY (region, run_at)
 ) WITHOUT ROWID;
 -- What the journal could not record or the app did not receive: overflow
 -- (journal full, a record that could not be built), records that did not

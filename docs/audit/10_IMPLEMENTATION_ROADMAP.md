@@ -128,6 +128,7 @@ Phase 0 audit, 13-12-2026; **revised after the user's external review**. **Appro
 * **Depends on:** PR 5, PR 8.
 * **Acceptance:** the two old pairing outputs reconciled on the backup (differences listed and explained); INGPAH computable for the journal period; outcome versions append-only.
 * **Rollback:** revert; old pages keep their previous computation until switched.
+* **Built (14-12-2026, PR 9 branch, unmerged until review):** DB version 25, docs/audit/19, methodology 32. One engine (`outcomes.py`) ties every mail to posts by character, item and suffix with a class (exact / unique / ambiguous / unknown) and the failing rule; versioned append-only outcomes per post at 24 / 72 / 168 h, point in time, frozen at horizon + 7 days; `dj_outcome` filled from the journal (vendor only when confirmed, disenchant never valued); `accounting.py` report (unknown cost never 0, own transfers out, concentration, independence, vendor vs relisting, negative evidence; INGPAH not computable, proxies labelled). Real copy: expiry mails 97.4 % reliable (184 tied to their post, new negative evidence), sales 82.2 %; old pairings differ on 14 / 4 posts, all explained. Old pages unchanged.
 
 ### PR 10 — Controlled Economic Experiments (each a separate PR and approval)
 * **Order:** the six data-bias steps of 04 §8.1, each switched on alone only if its offline replay improved L1 scores; then Challenger rules via shadow mode (wall rule) and properly sized tests (gear), against the Champion, on economic value per opportunity (04 §4.3, §4.6).
