@@ -581,6 +581,37 @@ class FlowTest(BrokerTestCase):
         self.assertEqual((log.appPrice, log.sellWithin, log.priceMode), (1000, 8, "smart"))
         self.assertTrue(log.commodity)
 
+    def test_post_duration_chosen_in_the_post_box(self):
+        """2.9.0: the post box duration button changes the duration of one post only."""
+        self.ui.tab.Click(self.ui.tab)
+        self.select("Linen Cloth")
+        d = self.ui.d
+        b = d.durationButton
+        self.assertEqual(b.text, "8 h (auto)")
+        self.assertIn("Duration 8 h", d.totals.text)
+        b.scripts.OnClick(b, "LeftButton")                 # 8 h -> 24 h
+        self.assertEqual(b.text, "24 h (yours)")
+        self.assertIn("Duration 24 h (your choice)", d.totals.text)
+        b.scripts.OnClick(b, "LeftButton")                 # 24 h -> 2 h
+        self.assertEqual(b.text, "2 h (yours)")
+        b.scripts.OnClick(b, "LeftButton")                 # 2 h -> 8 h = the Settings one again
+        self.assertEqual(b.text, "8 h (auto)")
+        b.scripts.OnClick(b, "LeftButton")
+        b.scripts.OnClick(b, "LeftButton")                 # -> 2 h
+        self.assertEqual(b.text, "2 h (yours)")
+        b.scripts.OnClick(b, "RightButton")                # right-click: Settings duration
+        self.assertEqual(b.text, "8 h (auto)")
+        b.scripts.OnClick(b, "LeftButton")                 # 24 h for this post
+        d.qty.SetText(d.qty, "10")
+        d.postButton.Click(d.postButton)
+        post = self.mock.posts[1]
+        self.assertEqual((post.quantity, post.duration), (10, 3))
+        self.assertEqual(self.ns.settings.duration, 0)     # Settings untouched
+        # another item starts again from the Settings duration
+        self.select("Wool Cloth")
+        self.assertIsNone(self.ui.durationOverride)
+        self.assertTrue(b.text.endswith("(auto)"))
+
     def test_post_records_the_cheapest_other_auction(self):
         self.ui.tab.Click(self.ui.tab)
         self.select("Linen Cloth")
@@ -795,7 +826,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.8.0")
+        self.assertEqual(meta["Version"], "2.9.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")

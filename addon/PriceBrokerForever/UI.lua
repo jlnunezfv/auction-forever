@@ -1068,6 +1068,19 @@ function UI:CreateDetail(panel)
     Tooltip(flip, "The resale price the app calculated when you bought this item as a flip.")
     self.d.flipButton = flip
 
+    -- 2.9.0: the auction duration of this post. A click goes to the next
+    -- duration (Auto/Settings, 2 h, 8 h, 24 h); right-click goes back to
+    -- the Settings duration. Choosing another item resets it.
+    local durationButton = Button(post, "", 92, function(_, mouse)
+        UI:CycleDuration(mouse == "RightButton")
+    end)
+    durationButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    durationButton:SetPoint("LEFT", flip, "RIGHT", 12, 0)
+    Tooltip(durationButton, "Auction duration of this post. Click: next duration (2 h, 8 h, 24 h)."
+        .. " Right-click: back to the Settings duration (Auto = the app's advice)."
+        .. " Another item starts again from the Settings duration.")
+    self.d.durationButton = durationButton
+
     -- Row 3: what the post costs, one line cut with "..." when long; hover
     -- the box for the whole text.
     local totals = Line(post, "", "GameFontHighlightSmall")
@@ -1347,8 +1360,13 @@ function UI:RefreshDecision()
         return
     end
     local app = ns.Data:App()
+    local settings = ns.settings
+    if self.durationOverride then
+        -- the duration chosen in the post box decides which chances hold
+        settings = setmetatable({ duration = self.durationOverride }, { __index = ns.settings })
+    end
     local _, text = UI.Decision(item.entry, self.d.money:Get(), tonumber(self.d.qty:GetText()) or 0,
-        ns.settings, (ns.Data:CurrentMarket()), self.postTone, app and app.timingHours, nil,
+        settings, (ns.Data:CurrentMarket()), self.postTone, app and app.timingHours, nil,
         self.waitSuggested and self.waitEstimate or nil, UI.LiveAuctions(item))
     self.d.decision:SetText(text or "")
 end
@@ -1379,7 +1397,7 @@ function UI.DepositPerUnit(item)
     if not (ns.Post and item and item.location) then
         return nil
     end
-    local durationIndex = ns.Data.DurationIndex(ns.settings, item.entry)
+    local durationIndex = UI:PostDurationIndex(item)
     local isCommodity = ns.Search.IsCommodity(item.location)
     return ns.Post.Deposit(item, item.location, durationIndex, 1, isCommodity)
 end
@@ -1460,20 +1478,62 @@ function UI:ApplySuggestion()
     self:RefreshPostTone()
 end
 
+-- The auction duration index this post uses: the one chosen in the post
+-- box (2.9.0), else the Settings one (Auto = the app's advice).
+function UI:PostDurationIndex(item)
+    item = item or self.selected
+    return self.durationOverride or ns.Data.DurationIndex(ns.settings, item and item.entry)
+end
+
+-- Where the duration of this post comes from: "post" (chosen in the post
+-- box), "app" (Settings Auto with the app's advice) or "settings".
+function UI:PostDurationSource(item)
+    item = item or self.selected
+    if self.durationOverride then
+        return "post"
+    end
+    local hours = ns.settings.sellWithin or 8
+    if (ns.settings.duration or 0) == 0 and item and item.entry
+        and (item.entry["l" .. hours] or item.entry.gearHours or item.entry.wallHours) then
+        return "app"
+    end
+    return "settings"
+end
+
+-- Post box duration button: the next duration (2 h -> 8 h -> 24 h -> 2 h),
+-- back to the Settings one when the round reaches it; reset = back to the
+-- Settings one at once.
+function UI:CycleDuration(reset)
+    local settingsIndex = ns.Data.DurationIndex(ns.settings, self.selected and self.selected.entry)
+    local nextIndex = (self.durationOverride or settingsIndex) % 3 + 1
+    if reset or nextIndex == settingsIndex then
+        self.durationOverride = nil
+    else
+        self.durationOverride = nextIndex
+    end
+    self:RefreshDetail()
+end
+
 function UI:RefreshTotals()
     local item = self.selected
     if not item then
         self.d.totals:SetText("")
         self.d.postButton:Disable()
+        self.d.durationButton:SetText("Duration")
+        self.d.durationButton:Disable()
         return
     end
+    self.d.durationButton:Enable()
+    self.d.durationButton:SetText(DurationLabel(self:PostDurationIndex(item))
+        .. (self.durationOverride and " (yours)" or " (auto)"))
     local quantity = tonumber(self.d.qty:GetText()) or 0
     local price = self.d.money:Get()
-    local durationIndex = ns.Data.DurationIndex(ns.settings, item.entry)
+    local durationIndex = self:PostDurationIndex(item)
     local isCommodity = ns.Search.IsCommodity(item.location)
     local deposit = ns.Post.Deposit(item, item.location, durationIndex, math.max(1, quantity), isCommodity)
-    local auto = (ns.settings.duration or 0) == 0 and item.entry and item.entry["l" .. (ns.settings.sellWithin or 8)]
-    local parts = { "Duration " .. DurationLabel(durationIndex) .. (auto and " (app advice)" or "") }
+    local source = self:PostDurationSource(item)
+    local parts = { "Duration " .. DurationLabel(durationIndex)
+        .. (source == "app" and " (app advice)" or (source == "post" and " (your choice)" or "")) }
     if price and quantity > 0 then
         parts[#parts + 1] = "total " .. ns.MoneyString(price * quantity)
     end
@@ -1591,6 +1651,7 @@ function UI:SelectItem(item, queueRow)
     self.selected = item
     self.selectedQueue = item and queueRow or nil
     self.priceEdited = false
+    self.durationOverride = nil
     self.qtyFor = nil
     if item then
         ns.Search:Query(item)
@@ -1607,7 +1668,7 @@ function UI:DoPost()
         return
     end
     local ok, message = ns.Post:Post(item, tonumber(self.d.qty:GetText()), self.d.money:Get(),
-        ns.Data.DurationIndex(ns.settings, item.entry), self.suggested, self.journalRec)
+        self:PostDurationIndex(item), self.suggested, self.journalRec)
     ns.Print(message)
     if self.advanced then
         self.advanced = false      -- the next item of the queue is open: AfterPost said so
