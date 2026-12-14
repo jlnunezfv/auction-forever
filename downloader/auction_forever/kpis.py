@@ -1016,6 +1016,29 @@ def _del_meta(conn: sqlite3.Connection, key: str) -> None:
         conn.execute("DELETE FROM meta WHERE key=?", (key,))
 
 
+REOPEN_KEY = "reopen_days_to"   # the newest auction_reopenings id already added up again
+
+
+def redo_reopened_days(conn: sqlite3.Connection) -> int:
+    """A2-01 (lifecycle.py): add up again the rollup days of the ends that
+    re-openings, repairs and restores changed since the last time. Empty
+    (nothing to do) while history.REAPPEAR_FIX is off and no repair ran.
+    Idempotent: a day added up twice gives the same sums."""
+    from . import lifecycle
+    from .history import write_tx
+    since = int(_meta(conn, REOPEN_KEY) or 0)
+    try:
+        days, newest = lifecycle.changed_days(conn, since)
+    except sqlite3.OperationalError:
+        return 0           # a database from before migration 26
+    if newest == since:
+        return 0
+    n = redo_rollup_days(conn, days)
+    with write_tx(conn):
+        conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (REOPEN_KEY, str(newest)))
+    return n
+
+
 def prepare_kpis(conn: sqlite3.Connection, region: str | None = None,
                  progress=None) -> None:
     """The incremental part of the statistics, written in place in short
@@ -1038,6 +1061,7 @@ def prepare_kpis(conn: sqlite3.Connection, region: str | None = None,
         # sale chances changed: add up again only the days of those auctions
         redo_rollup_days(conn, changed_days)
     _del_meta(conn, migrations.REBUILD_ROLLUPS_KEY)
+    redo_reopened_days(conn)
     houses = conn.execute("SELECT DISTINCT region, house_id FROM snapshots"
                           + (" WHERE region = ?" if region else "") + " ORDER BY 1, 2",
                           (region,) if region else ()).fetchall()

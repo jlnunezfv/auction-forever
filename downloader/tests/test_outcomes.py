@@ -507,7 +507,7 @@ def test_migration_25_is_additive(tmp_path):
     db.close()
     db = HistoryDB(path)
     c = db.conn
-    assert migrations.version(c) == 25
+    assert migrations.version(c) == migrations.latest()
     after = c.execute("SELECT * FROM dj_outcome").fetchall()
     assert [r[:len(before[0])] for r in after] == before
     assert migrations.apply(c) == []

@@ -47,6 +47,7 @@ TIME_LEFT_HOURS = {
 }
 
 
+REAPPEAR_FIX = False  # A2-01 (lifecycle.py): re-open auctions listed again after they ended
 EXPIRY_CLOCK = True  # D2: use every scan of an auction to bound when it would expire
 
 
@@ -616,6 +617,25 @@ class HistoryDB:
                 " COALESCE(suffix, ''), expires_lo, first_seen, last_seen, listed_h, posted_after"
                 " FROM auctions INDEXED BY ix_auctions_open_item "
                 "WHERE region=? AND house_id=? AND ended_at IS NULL", (region, house.id))}
+            # A2-01 (lifecycle.py, off by default): an ended auction listed again
+            # with the same identity is re-opened before the comparison, so it
+            # is "still listed" and ends when it really disappears.
+            conflicts: set = set()
+            if REAPPEAR_FIX and prev_ts is not None:
+                from . import lifecycle
+                again = {aid: (v[0], v[1], v[2], details[aid][0] or "")
+                         for aid, v in current.items() if aid not in previous}
+                reopened, conflicts = lifecycle.reopen(c, region, house.id, again, ts)
+                for i in range(0, len(reopened), lifecycle.CHUNK):
+                    part = reopened[i:i + lifecycle.CHUNK]
+                    previous.update({row[0]: row[1:] for row in c.execute(
+                        "SELECT auction_id, item_id, unit_price, quantity, time_left,"
+                        " COALESCE(suffix, ''), expires_lo, first_seen, last_seen, listed_h,"
+                        " posted_after FROM auctions WHERE region=? AND house_id=? AND"
+                        f" auction_id IN ({','.join('?' * len(part))})",
+                        (region, house.id, *part))})
+                if conflicts:
+                    current = {k: v for k, v in current.items() if k not in conflicts}
             # For the cancellation checks (Formulas & methodology (methodology.py) 4.2): per item
             # and suffix, the new auctions by quantity, and the cheapest auction
             # that was listed before and is still listed now.

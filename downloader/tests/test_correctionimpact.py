@@ -111,7 +111,8 @@ def test_the_rollup_rebuild_alone_changes_nothing(rep):
 
 def test_each_correction_is_applied_in_its_own_copy(rep):
     t = rep["results"]["touched"]
-    assert t["S1"] == {"reappear": {"rows": 1, "new_labels": {"expired": 1}, "items": 1}}
+    assert t["S1"] == {"reappear": {"rows": 1, "new_labels": {"expired": 1}, "items": 1,
+                                    "phantom_units_taken_back": 10}}
     assert t["S2"] == {"cap_units": {"rows": 1, "units_removed": 4, "items": 1}}
     # both: re-opened first, then nothing sold more than it listed
     assert t["S3"]["reappear"]["rows"] == 1 and t["S3"]["cap_units"]["rows"] == 0

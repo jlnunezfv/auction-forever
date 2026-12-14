@@ -116,6 +116,28 @@ CREATE TABLE IF NOT EXISTS item_variants (
 );
 
 -- Estimated sales per item per hour.
+-- A2-01 (PR 10B, lifecycle.py): every auction re-opened because it was listed
+-- again after it had been ended, every historical repair, and every identity
+-- conflict (an id listed again with another item, price or more units).
+-- Append-only: the row's values before (before_row) and the hourly sales
+-- taken back or added (sales_delta) are kept, so restore() can roll back.
+CREATE TABLE IF NOT EXISTS auction_reopenings (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    region       TEXT    NOT NULL,
+    house_id     INTEGER NOT NULL,
+    auction_id   INTEGER NOT NULL,
+    kind         TEXT    NOT NULL,   -- prevented / historical / identity_conflict
+    at           INTEGER NOT NULL,   -- the picture (prevented) or run time
+    ended_before INTEGER,
+    ended_after  INTEGER,
+    before_row   TEXT    NOT NULL,   -- JSON
+    after_row    TEXT,               -- JSON
+    sales_delta  TEXT    NOT NULL,   -- JSON list
+    restored_at  INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_auction_reopenings_auction
+    ON auction_reopenings (region, house_id, auction_id);
+
 CREATE TABLE IF NOT EXISTS sales_hourly (
     region    TEXT    NOT NULL,
     house_id  INTEGER NOT NULL,

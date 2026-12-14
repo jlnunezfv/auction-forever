@@ -372,36 +372,14 @@ def environment() -> dict:
 def correct(conn, region: str, flags: tuple) -> dict:
     """Applies the corrections to the copy. Returns, per correction, the rows
     changed and the items they belong to (attribution)."""
-    from .history import guess_outcome
     out: dict = {}
     if "reappear" in flags:
-        rows = conn.execute(
-            "SELECT a.house_id, a.auction_id, a.item_id, a.time_left, a.last_seen, a.expires_lo,"
-            " a.start_quantity, a.quantity, (SELECT MIN(s.taken_at) FROM snapshots s"
-            " WHERE s.region = a.region AND s.house_id = a.house_id AND s.taken_at > a.last_seen)"
-            " FROM auctions a WHERE a.region = ? AND a.ended_at IS NOT NULL"
-            " AND a.last_seen >= a.ended_at ORDER BY a.house_id, a.auction_id",
-            (region,)).fetchall()
-        updates = []
-        labels: dict[str, int] = {}
-        for house, aid, _item, time_left, last, lo, start, qty, nxt in rows:
-            partial = max(0, int(start or 0) - int(qty or 0))
-            if nxt is None:
-                outcome, ended, sold, signal = None, None, partial, None
-                labels["still listed"] = labels.get("still listed", 0) + 1
-            else:
-                outcome = guess_outcome(time_left, (nxt - last) / 3600, nxt, lo)
-                ended = nxt
-                sold = partial + (int(qty or 0) if outcome == "sold" else 0)
-                signal = "" if outcome == "sold" else None
-                labels[outcome] = labels.get(outcome, 0) + 1
-            updates.append((ended, outcome, sold, signal, region, house, aid))
-        conn.executemany(
-            "UPDATE auctions SET ended_at = ?, outcome = ?, sold_quantity = ?, cancel_signal = ?,"
-            " cancel_ref = NULL, p_sold = NULL WHERE region = ? AND house_id = ?"
-            " AND auction_id = ?", updates)
-        out["reappear"] = {"rows": len(rows), "new_labels": dict(sorted(labels.items())),
-                           "items": sorted({r[2] for r in rows})}
+        # PR 10B: the one implementation of the A2-01 repair (lifecycle.py),
+        # which also takes the phantom sales back from sales_hourly
+        from . import lifecycle
+        now = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region = ?",
+                           (region,)).fetchone()[0] or 0
+        out["reappear"] = lifecycle.repair(conn, region, int(now))
     if "cap_units" in flags:
         rows = conn.execute(
             "SELECT item_id, sold_quantity - start_quantity FROM auctions WHERE region = ?"

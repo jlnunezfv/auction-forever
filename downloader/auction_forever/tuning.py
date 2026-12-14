@@ -509,6 +509,13 @@ PARAMS: tuple[Param, ...] = (
           help="The time left bucket of each sighting gives an earliest end; an auction that"
                " vanished before it cannot have expired and is counted as sold (unless a"
                " cancel signal says otherwise).", targets=((H, "EXPIRY_CLOCK", 1),)),
+    Param("reappear_fix", "own", "Re-open auctions listed again after they ended (A2-01)",
+          False, "bool",
+          help="Experimental (PR 10B), off until approved. An auction missing from one"
+               " download is ended and often counted as sold; when a later download lists it"
+               " again, on = its first end and that sale are undone and it ends when it really"
+               " disappears. Every change is recorded and can be undone (Formulas &"
+               " methodology 34).", targets=((H, "REAPPEAR_FIX", 1),)),
     Param("backtest", "own", "Backtest the price settings", True, "bool",
           help="Once a day, replay past moments of the market and price them with the current"
                " settings and a few variants: results in Database management.",
