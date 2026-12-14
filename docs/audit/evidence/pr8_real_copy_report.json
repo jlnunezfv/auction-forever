@@ -1,0 +1,63 @@
+{
+ "stamp": "20261213-130333",
+ "version_before_24": 23,
+ "seconds_to_23": 0.6,
+ "steps_run": [
+  24
+ ],
+ "seconds_step_24": 0.0,
+ "version_after": 24,
+ "tables": 70,
+ "tables_changed_except_meta": {},
+ "meta_change": "24",
+ "new_columns": {
+  "dj_decision": [
+   "evidence",
+   "method",
+   "opp_units_open",
+   "opp_units",
+   "opp_units_added",
+   "opp_units_gone",
+   "prev_opportunity_id",
+   "opp_last_seen"
+  ],
+  "dj_opportunity": [
+   "prev_id",
+   "state",
+   "close_decision_id",
+   "close_evidence",
+   "last_seen",
+   "rec_kind",
+   "units_open",
+   "units",
+   "units_added",
+   "units_gone",
+   "snapshot_at"
+  ]
+ },
+ "dj_rows": {
+  "dj_decision": 0,
+  "dj_opportunity": 0,
+  "dj_execution": 0,
+  "dj_gap": 0
+ },
+ "steps_run_again": [],
+ "integrity_check": {
+  "main": "ok",
+  "stats": "ok",
+  "addon": "ok"
+ },
+ "budget": {
+  "ring_strings": 2500,
+  "overflow_lines": 500,
+  "open": 400,
+  "closed": 400,
+  "journal_constants": 4606,
+  "journal_bytes": 1099374,
+  "lua_ok": true,
+  "fields_per_record": 52,
+  "pr6_real_file_constants_13_12": 11472,
+  "pr6_real_plus_full_v2_journal": 16078,
+  "lua_limit": 262143
+ }
+}

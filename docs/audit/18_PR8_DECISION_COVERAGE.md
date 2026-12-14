@@ -138,13 +138,34 @@ Vendor and disenchant decisions wait in a table of their own (`dj.pending`), not
 
 Run on a copy of backup `20261213-130333`, the same one used in PR 7A/7B (version 20, before the journal). Script: `docs/audit/evidence/pr8_real_copy_check.py`; result: `docs/audit/evidence/pr8_real_copy_report.json`. The copy was first brought to version 23 by the app's own open with the steps before PR 8. Every row of every table was then hashed, step 24 was run alone, and everything except the new journal columns was compared.
 
-RESULTS_PLACEHOLDER
+| | Result |
+|---|---|
+| Backup version | 20 (history `schema_version`); steps 21–23 by the app's open in 0.6 s |
+| Step 24 | ran alone, version 23 → 24, < 0.1 s; a second apply ran nothing |
+| Tables compared (every row hashed, SHA-256) | 70; **0 changed** except `meta.schema_version` and the new columns |
+| New columns | `dj_decision` 8, `dj_opportunity` 11 (all present, nullable) |
+| Journal rows | 0 (the backup predates the journal: 2.8.0 was installed at 18:38 that day) |
+| Untouched counts (addon.db) | `my_posts` 430, `my_auction_results` 459, `addon_scans` 117, `my_buys` 2 |
+| `quick_check` | ok on history, addon and stats |
 
 **Not done here.** The real saved file with real PR 6 records and open entries is on the user's computer, which was offline. The check that those records and open entries read under the version 2 app, and their real constant count, is listed as case J-19 (§11).
 
 ## 9. Buffer and Lua constant budget
 
-BUDGET_PLACEHOLDER
+Measured with the app's own Lua counter (`luacheck`) on a full version 2 journal (`pr8_real_copy_check.py`, and the unit test `test_a_full_journal_with_open_opportunities_fits_the_lua_budget`):
+
+| | Value |
+|---|---|
+| Ring | 2,500 strings (2,000 waiting + 500 kept), every action, 52 fields |
+| Overflow lines | 500 (`full:<ACTION>`) |
+| Open opportunities | 400 (the cap) |
+| Closed links | 400 (the cap) |
+| Journal constants | **4,606** (PR 6 full journal: 3,611) |
+| Journal bytes | ≈ 1.10 MB (PR 6: ≈ 0.91 MB) |
+| Real file of 13-12 (PR 6 measure) + full v2 journal | 11,472 + 4,606 = **16,078** |
+| Lua limit / headroom | 262,143 / 246,065 |
+
+Each open or closed entry costs two constants (key and value); `pending` and `waiting` are bounded by the 60 s window. The real file's own count with real records is case J-19.
 
 ## 10. Hypotheses (not acceptance criteria)
 
