@@ -1,0 +1,460 @@
+{
+ "a2_01_in_window": {
+  "as_sold": 1,
+  "reappeared": 1,
+  "sold_over_listed": 0
+ },
+ "corrections": {
+  "S1 reappear": {
+   "net_delta": {
+    "app_rec": -22450.0,
+    "champion": -19581.0,
+    "observed": 0.0
+   },
+   "outcomes_changed": {
+    "app_rec": 1,
+    "champion": 1,
+    "observed": 0
+   },
+   "simulator_share": [
+    1.0,
+    0.0
+   ]
+  }
+ },
+ "scenarios": {
+  "S0": {
+   "flags": {
+    "reappear": false
+   },
+   "opportunities": {
+    "cancelled": 1,
+    "incomplete": 1,
+    "posts": 4,
+    "used": 2
+   },
+   "rows": [
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "available_at": 1796918400,
+       "price": 1150,
+       "run_id": "<run>",
+       "source": "kpi_snapshot"
+      },
+      "champion": {
+       "price": 999,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 1100,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "inferred_sold": 20,
+     "item_id": 2589,
+     "key": "Tester||1797004800|2589||n.0|20|1100",
+     "market": "pve_horde",
+     "observed_sold": 20,
+     "outcomes": {
+      "app_rec": {
+       "evidence": "simulated",
+       "net": 21850.0,
+       "sold": 20
+      },
+      "champion": {
+       "evidence": "simulated",
+       "net": 18981.0,
+       "sold": 20
+      },
+      "observed": {
+       "evidence": "observed",
+       "net": 20900.0,
+       "sold": 20
+      }
+     },
+     "posted_at": 1797004800,
+     "quantity": 20
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 4799,
+       "snapshots": [
+        1797004800
+       ],
+       "source": "api_book"
+      },
+      "observed": {
+       "price": 5000,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "inferred_sold": null,
+     "item_id": 4306,
+     "key": "Tester||1797004860|4306||n.0|1|5000",
+     "market": "pve_horde",
+     "observed_sold": 0,
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "not_simulated"
+      },
+      "observed": {
+       "evidence": "observed",
+       "net": -200.0,
+       "sold": 0
+      }
+     },
+     "posted_at": 1797004860,
+     "quantity": 1
+    }
+   ],
+   "summary": {
+    "by_policy": {
+     "app_rec": {
+      "no_decision": {
+       "n": 1,
+       "net": 0.0,
+       "sold_units": 0,
+       "units": 0
+      },
+      "simulated": {
+       "n": 1,
+       "net": 21850.0,
+       "sold_units": 20,
+       "units": 20
+      }
+     },
+     "champion": {
+      "not_simulated": {
+       "n": 1,
+       "net": 0.0,
+       "sold_units": 0,
+       "units": 0
+      },
+      "simulated": {
+       "n": 1,
+       "net": 18981.0,
+       "sold_units": 20,
+       "units": 20
+      }
+     },
+     "observed": {
+      "observed": {
+       "n": 2,
+       "net": 20700.0,
+       "sold_units": 20,
+       "units": 21
+      }
+     }
+    },
+    "equivalent": {
+     "app_rec": {
+      "net": 21850.0,
+      "observed": 0,
+      "simulated": 1
+     },
+     "app_rec_minus_champion": {
+      "high": 2869.0,
+      "items": 1,
+      "low": 2869.0,
+      "mean": 2869.0,
+      "n": 1
+     },
+     "champion": {
+      "net": 18981.0,
+      "observed": 0,
+      "simulated": 1
+     },
+     "items": 1,
+     "n": 1,
+     "observed": {
+      "net": 20900.0,
+      "observed": 1,
+      "simulated": 0
+     },
+     "observed_minus_champion": {
+      "high": 1919.0,
+      "items": 1,
+      "low": 1919.0,
+      "mean": 1919.0,
+      "n": 1
+     }
+    },
+    "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+    "pairs": {
+     "app_rec_vs_champion": {
+      "app_rec": 21850.0,
+      "champion": 18981.0,
+      "difference": {
+       "high": 2869.0,
+       "items": 1,
+       "low": 2869.0,
+       "mean": 2869.0,
+       "n": 1
+      },
+      "items": 1,
+      "n": 1,
+      "simulated": {
+       "app_rec": 1,
+       "champion": 1
+      }
+     },
+     "observed_vs_champion": {
+      "champion": 18981.0,
+      "difference": {
+       "high": 1919.0,
+       "items": 1,
+       "low": 1919.0,
+       "mean": 1919.0,
+       "n": 1
+      },
+      "items": 1,
+      "n": 1,
+      "observed": 20900.0,
+      "simulated": {
+       "champion": 1,
+       "observed": 0
+      }
+     }
+    },
+    "simulator_vs_observed": {
+     "agree": 1,
+     "n": 1,
+     "share": 1.0
+    }
+   }
+  },
+  "S1": {
+   "flags": {
+    "reappear": true
+   },
+   "opportunities": {
+    "cancelled": 1,
+    "incomplete": 1,
+    "posts": 4,
+    "used": 2
+   },
+   "rows": [
+    {
+     "commodity": true,
+     "decisions": {
+      "app_rec": {
+       "available_at": 1796918400,
+       "price": 1150,
+       "run_id": "<run>",
+       "source": "kpi_snapshot"
+      },
+      "champion": {
+       "price": 999,
+       "source": "ingame_search"
+      },
+      "observed": {
+       "price": 1100,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "inferred_sold": 0,
+     "item_id": 2589,
+     "key": "Tester||1797004800|2589||n.0|20|1100",
+     "market": "pve_horde",
+     "observed_sold": 20,
+     "outcomes": {
+      "app_rec": {
+       "evidence": "simulated",
+       "net": -600.0,
+       "sold": 0
+      },
+      "champion": {
+       "evidence": "simulated",
+       "net": -600.0,
+       "sold": 0
+      },
+      "observed": {
+       "evidence": "observed",
+       "net": 20900.0,
+       "sold": 20
+      }
+     },
+     "posted_at": 1797004800,
+     "quantity": 20
+    },
+    {
+     "commodity": false,
+     "decisions": {
+      "app_rec": {
+       "price": null,
+       "source": "no_snapshot"
+      },
+      "champion": {
+       "price": 4799,
+       "snapshots": [
+        1797004800
+       ],
+       "source": "api_book"
+      },
+      "observed": {
+       "price": 5000,
+       "source": "post"
+      }
+     },
+     "duration_h": 8,
+     "inferred_sold": null,
+     "item_id": 4306,
+     "key": "Tester||1797004860|4306||n.0|1|5000",
+     "market": "pve_horde",
+     "observed_sold": 0,
+     "outcomes": {
+      "app_rec": {
+       "evidence": "no_decision"
+      },
+      "champion": {
+       "evidence": "not_simulated"
+      },
+      "observed": {
+       "evidence": "observed",
+       "net": -200.0,
+       "sold": 0
+      }
+     },
+     "posted_at": 1797004860,
+     "quantity": 1
+    }
+   ],
+   "summary": {
+    "by_policy": {
+     "app_rec": {
+      "no_decision": {
+       "n": 1,
+       "net": 0.0,
+       "sold_units": 0,
+       "units": 0
+      },
+      "simulated": {
+       "n": 1,
+       "net": -600.0,
+       "sold_units": 0,
+       "units": 20
+      }
+     },
+     "champion": {
+      "not_simulated": {
+       "n": 1,
+       "net": 0.0,
+       "sold_units": 0,
+       "units": 0
+      },
+      "simulated": {
+       "n": 1,
+       "net": -600.0,
+       "sold_units": 0,
+       "units": 20
+      }
+     },
+     "observed": {
+      "observed": {
+       "n": 2,
+       "net": 20700.0,
+       "sold_units": 20,
+       "units": 21
+      }
+     }
+    },
+    "equivalent": {
+     "app_rec": {
+      "net": -600.0,
+      "observed": 0,
+      "simulated": 1
+     },
+     "app_rec_minus_champion": {
+      "high": 0.0,
+      "items": 1,
+      "low": 0.0,
+      "mean": 0.0,
+      "n": 1
+     },
+     "champion": {
+      "net": -600.0,
+      "observed": 0,
+      "simulated": 1
+     },
+     "items": 1,
+     "n": 1,
+     "observed": {
+      "net": 20900.0,
+      "observed": 1,
+      "simulated": 0
+     },
+     "observed_minus_champion": {
+      "high": 21500.0,
+      "items": 1,
+      "low": 21500.0,
+      "mean": 21500.0,
+      "n": 1
+     }
+    },
+    "note": "simulated outcomes are counterfactual estimates, not observed results: no policy is declared better from them (04 \u00a74.6)",
+    "pairs": {
+     "app_rec_vs_champion": {
+      "app_rec": -600.0,
+      "champion": -600.0,
+      "difference": {
+       "high": 0.0,
+       "items": 1,
+       "low": 0.0,
+       "mean": 0.0,
+       "n": 1
+      },
+      "items": 1,
+      "n": 1,
+      "simulated": {
+       "app_rec": 1,
+       "champion": 1
+      }
+     },
+     "observed_vs_champion": {
+      "champion": -600.0,
+      "difference": {
+       "high": 21500.0,
+       "items": 1,
+       "low": 21500.0,
+       "mean": 21500.0,
+       "n": 1
+      },
+      "items": 1,
+      "n": 1,
+      "observed": 20900.0,
+      "simulated": {
+       "champion": 1,
+       "observed": 0
+      }
+     }
+    },
+    "simulator_vs_observed": {
+     "agree": 0,
+     "n": 1,
+     "share": 0.0
+    }
+   }
+  }
+ },
+ "todays_numbers": {
+  "differ": [],
+  "net_app": 20700.0,
+  "net_replay": 20700.0,
+  "posts": 2,
+  "same": 2
+ }
+}
