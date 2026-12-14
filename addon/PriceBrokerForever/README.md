@@ -30,7 +30,7 @@ made.
 |                          |  (as many rows as fit; scroll for the rest)    |
 |                          |------------------------------------------------|
 |                          | Quantity [27][Max]  Unit price [0]g [9]s [49]c  [      ] |
-|                          | Use [Suggested][Last price][Flip price]  [ Post ] |
+|                          | Use [Suggested][Last price][Flip price] [8 h (auto)] [ Post ] |
 |                          | Duration 8 h · total ... · deposit ...         |
 +--------------------------+------------------------------------------------+
 ```
@@ -160,7 +160,7 @@ flip.
 | --- | --- |
 | **Market** | Which prices to use. *Auto* = this realm's server type (learnt by the app from the Auction Forever Scanner's scans; otherwise the server type of the app's "My auction house") and the auctioneer's faction (goblin auctioneers = Neutral). Click to pick another market. |
 | **Sell within** | Use the app's price for selling within 2, 8 or 24 hours (its model aims at an 80 % chance; a chance is shown only where the app estimated it). |
-| **Duration** | Auction duration. *Auto* = the listing time the app recommends for the price used (lowest expected cost of posting again, the app's Formulas & methodology section 13), else the shortest one that covers "Sell within". The totals line shows "(app)" when the app chose it. |
+| **Duration** | Auction duration. *Auto* = the listing time the app recommends for the price used (lowest expected cost of posting again, the app's Formulas & methodology section 13), else the shortest one that covers "Sell within". The totals line shows "(app advice)" when the app chose it. Applies to every post; to change it for one post only, use the duration button in the post box (below). |
 | **Price** | *Smart*: the app's price, but undercut the cheapest other auction when it is cheaper. *App*: always the app's price. *Undercut*: always undercut the cheapest other auction. *Flip*: the resale price the app calculated for the flip (see "Selling a flip" below); items that are not a flip get the Smart price. Your own auctions are never undercut. |
 | **Undercut %** | How much cheaper than the cheapest auction (0 = by the smallest step, 1 copper or 1 silver). |
 | **Never below floor** | The suggested price is never under the app's floor price (the lowest price worth posting at: the reserve price of the app). Since 1.15.0, when that floor is above the cheapest other auction no price is suggested ("Wait"): posting at it would sit behind cheaper units and hardly sell (on real data such posts almost never sold). Type a price to post anyway, or `/pbf floorwait` to go back to posting at the floor. |
@@ -176,6 +176,21 @@ the buy list and the settings. `/pbf` prints the rest: when the app exported
 the prices, how many items have a price per market, this realm's server type
 and how it was found, the app's home market, crafting, TSM and the gold
 ledger. Opening the auction house prints which market's prices are used.
+
+## Choosing the duration of one post (since 2.9.0)
+
+The post box has a duration button next to **Flip price**. It shows the
+duration this post will use: "8 h (auto)" = the Settings duration (with
+*Auto*, the app's advice), "24 h (yours)" = the one you chose.
+
+- **Click**: the next duration (2 h -> 8 h -> 24 h -> 2 h; reaching the Settings one shows "(auto)" again).
+- **Right-click**: back to the Settings duration at once.
+- Choosing another item starts again from the Settings duration.
+
+The deposit and the totals line ("Duration 24 h (your choice)") follow it, and
+so do the chances shown (a chance the app estimated for 24 h does not hold for
+a 2 h auction). The decision journal records a post with another duration than
+the recommended one as USER_DURATION.
 
 ## Selling a flip at its resale price
 

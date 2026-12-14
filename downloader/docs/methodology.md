@@ -684,6 +684,14 @@ deposit back with a sale, so it is lost only when the auction expires. c =
 0.5 %. A longer listing always sells more often at the same price, so a
 shorter one is chosen only when it costs about the same: the price stays fresh.
 
+In Price Broker Forever the duration of a post comes from Settings > Duration (Auto = L*
+above, or a fixed 2, 8 or 24 h for every post). Since 2.9.0 the duration button in the post box
+(next to Flip price) changes it for one post only: a click goes to the next duration, a
+right-click goes back to the Settings one, and choosing another item starts again from the
+Settings one. The deposit, the totals line ("your choice") and which chances hold follow the
+duration chosen; the decision journal records it as USER_DURATION when it differs from the
+recommendation.
+
 **13.2 Sell now or wait.** (on) For the price that sells within
 8 h: the search of section 3 is run again as if the auction were posted
 later today, every 3 h, with past windows that start at that hour of the day
