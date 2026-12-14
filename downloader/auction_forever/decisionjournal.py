@@ -443,11 +443,14 @@ EXEC_COLUMNS = ("region", "record_id", "install", "session", "seq", "decision_id
                 "auction_id", "method", "detail", "imported_at", "raw")
 
 
-def exec_status(conn, region: str, decision_id: str) -> tuple[str, int | None]:
+def exec_status(conn, region: str, decision_id: str,
+                until: int | None = None) -> tuple[str, int | None]:
     """The execution status of a decision from what was seen (review P0-17):
     not_sent / call_failed from the record itself; for a sent post,
     'awaiting' until an execution record arrives, then its result. Two
-    records that disagree make it 'unknown' (never the better of the two)."""
+    records that disagree make it 'unknown' (never the better of the two).
+    until: only the execution records made by then (PR 9 review P0-43: a
+    later buyback never changes an earlier horizon's outcome)."""
     row = conn.execute("SELECT dispatch, action FROM dj_decision WHERE region=? AND"
                        " decision_id=?", (region, decision_id)).fetchone()
     if row is None:
@@ -456,7 +459,8 @@ def exec_status(conn, region: str, decision_id: str) -> tuple[str, int | None]:
     if status != "awaiting":
         return status, None
     seen = conn.execute("SELECT result, auction_id, method FROM dj_execution WHERE region=? AND"
-                        " decision_id=?", (region, decision_id)).fetchall()
+                        " decision_id=? AND (? IS NULL OR at <= ?)",
+                        (region, decision_id, until, until)).fetchall()
     results = {r for r, _, _ in seen}
     if not results:
         return "awaiting", None
@@ -493,6 +497,43 @@ def exec_compatible(action: str | None, seen) -> bool:
         if auction is not None and family != "post":
             return False
     return True
+
+
+def decision_conflicts(conn, region: str) -> dict[str, str]:
+    """decision id -> why its evidence is contradicted, with the rules of the
+    PR 8 coverage (opportunity_coverage, review P0-38b), for every decision
+    and not only closures (PR 9 review P0-46): 'conflicting_closure' (a
+    second record also ended its opportunity), 'conflicting_decision' (an
+    unresolved conflicting copy of the record), 'conflicting_execution' (an
+    unresolved conflicting copy of one of its execution records),
+    'incompatible_execution' (execution evidence of another kind of action).
+    A decision missing here has none of them."""
+    out: dict[str, str] = {}
+    try:
+        rows = conn.execute(
+            "SELECT d.decision_id,"
+            " EXISTS (SELECT 1 FROM dj_opportunity o WHERE o.region = d.region AND"
+            "  o.state = 'conflict' AND (o.close_decision_id = d.decision_id OR"
+            "  o.opportunity_id = d.opportunity_id)),"
+            " EXISTS (SELECT 1 FROM dj_conflict c WHERE c.region = d.region AND"
+            "  c.record_id = d.decision_id AND c.kind = 'decision' AND c.resolved_at IS NULL),"
+            " EXISTS (SELECT 1 FROM dj_conflict c JOIN dj_execution e ON e.region = c.region"
+            "  AND e.record_id = c.record_id WHERE c.region = d.region AND c.kind ="
+            "  'execution' AND c.resolved_at IS NULL AND e.decision_id = d.decision_id),"
+            " COALESCE(d.exec_compatible, 1)"
+            " FROM dj_decision d WHERE d.region=?", (region,)).fetchall()
+    except sqlite3.OperationalError:     # a database before version 24
+        return out
+    for did, closure, dec, ex, compat in rows:
+        if closure:
+            out[did] = "conflicting_closure"
+        elif dec:
+            out[did] = "conflicting_decision"
+        elif ex:
+            out[did] = "conflicting_execution"
+        elif not compat:
+            out[did] = "incompatible_execution"
+    return out
 
 
 def link_posts(conn, region: str) -> dict:

@@ -745,7 +745,6 @@ def cases(conn, region: str, houses, now: int, keys: set | None = None) -> list[
     outcome. keys: only these (item_id, suffix)."""
     houses = tuple(houses)
     since = now - OWN_DAYS * 86400
-    slack = MATCH_SLACK_H * 3600
     marks = ",".join("?" * len(houses))
     out: list[Case] = []
     try:
@@ -761,32 +760,9 @@ def cases(conn, region: str, houses, now: int, keys: set | None = None) -> list[
     except sqlite3.OperationalError:
         return []
     houses_of_char = _houses_of_characters(conn, region)
-    by_key: dict = {}
-    for rowid, char, at, outcome, item, qty, unit, auction_id in mails:
-        by_key.setdefault((char.lower(), item, qty), []).append(
-            [rowid, at, outcome, unit, auction_id, False])
     used_auctions: set = set()
-    for char, at, item, sfx, qty, unit, dur, post_id in posts:
-        if keys is not None and (item, sfx or "") not in keys:
-            continue
-        hs = houses_of_char.get(char.lower())
-        if hs is not None and not hs & set(houses):
-            continue  # posted in another market
-        cands = by_key.get((char.lower(), item, qty), [])
-        limit = at + (dur or 24) * 3600 + slack
-        # T4: the mail of the post's own auction first (same auction id)
-        pick = next((m for m in cands if post_id and m[4] == post_id and not m[5]), None)
-        for m in ([] if pick is not None else cands):
-            rowid, rat, outcome, munit, auction_id, taken = m
-            if taken or rat < at - 600 or rat > limit:
-                continue
-            if outcome == "sold" and munit and abs(munit - unit) > max(1, unit * 0.002):
-                continue
-            pick = m
-            break
-        if pick is None:
-            continue
-        pick[5] = True
+    for post, pick in pair_cases(posts, mails, houses_of_char, houses, keys):
+        char, at, item, sfx, qty, unit, dur, post_id = post
         if pick[4]:
             used_auctions.add(pick[4])
         hours = max(0.0, (pick[1] - at) / 3600)
@@ -811,6 +787,48 @@ def cases(conn, region: str, houses, now: int, keys: set | None = None) -> list[
             continue
         out.append(Case(item, sfx, first, unit, qty, None, max(0.0, (rat - first) / 3600),
                         None, _weight(first, now), "api"))
+    return out
+
+
+def pair_cases(posts, mails, houses_of_char=None, houses=None, keys=None) -> list:
+    """The pairing of `cases` (one mail per post: same character, item and
+    quantity, the post's own auction id first, else the first mail in its
+    window; no suffix), as a pure function so that PR 9 can compare it with
+    the unified engine (outcomes.py) on the same data. posts: (character,
+    posted_at, item_id, suffix, quantity, unit_price, duration_h, trusted
+    auction id) in time order; mails: (rowid, character, received_at,
+    outcome, item_id, quantity, unit_price, auction_id). Returns (post, pick)
+    with pick = [rowid, received_at, outcome, unit_price, auction_id, True]."""
+    slack = MATCH_SLACK_H * 3600
+    by_key: dict = {}
+    for rowid, char, at, outcome, item, qty, unit, auction_id in mails:
+        by_key.setdefault((char.lower(), item, qty), []).append(
+            [rowid, at, outcome, unit, auction_id, False])
+    wanted = set(houses) if houses is not None else None
+    out = []
+    for post in posts:
+        char, at, item, sfx, qty, unit, dur, post_id = post
+        if keys is not None and (item, sfx or "") not in keys:
+            continue
+        hs = (houses_of_char or {}).get(char.lower())
+        if wanted is not None and hs is not None and not hs & wanted:
+            continue  # posted in another market
+        cands = by_key.get((char.lower(), item, qty), [])
+        limit = at + (dur or 24) * 3600 + slack
+        # T4: the mail of the post's own auction first (same auction id)
+        pick = next((m for m in cands if post_id and m[4] == post_id and not m[5]), None)
+        for m in ([] if pick is not None else cands):
+            rowid, rat, outcome, munit, auction_id, taken = m
+            if taken or rat < at - 600 or rat > limit:
+                continue
+            if outcome == "sold" and munit and abs(munit - unit) > max(1, unit * 0.002):
+                continue
+            pick = m
+            break
+        if pick is None:
+            continue
+        pick[5] = True
+        out.append((post, pick))
     return out
 
 

@@ -382,6 +382,33 @@ def _v24(conn: sqlite3.Connection) -> None:
             raise RuntimeError(f"{table} has {after} rows, not {before}: nothing changed")
 
 
+DJ25_OUTCOME = ("expired_qty INTEGER", "cancelled_qty INTEGER", "pending_qty INTEGER",
+                "unresolved_qty INTEGER", "deposit_returned INTEGER", "links TEXT",
+                "policy_version TEXT", "inputs_hash TEXT", "validation TEXT", "state TEXT",
+                "cutoff INTEGER", "exec_status_at TEXT")
+
+
+@step(25, "reconcile your posts with your mails once, and keep every outcome's versions")
+def _v25(conn: sqlite3.Connection) -> None:
+    """PR 9 (outcomes and accounting, docs/audit/19): additive only.
+    mail_reconciliation, post_outcome and outcome_runs (addon.db) come with
+    the schema; dj_outcome (empty until now) gains nullable columns. No
+    existing row is changed or deleted (row counts checked)."""
+    from .dbfiles import schema_of
+
+    have = _columns(conn, "dj_outcome")
+    if not have:
+        return
+    before = conn.execute("SELECT COUNT(*) FROM dj_outcome").fetchone()[0]
+    for name in DJ25_OUTCOME:
+        if name.split()[0] not in have:
+            conn.execute(f"ALTER TABLE {schema_of(conn, 'dj_outcome')}.dj_outcome"
+                         f" ADD COLUMN {name}")
+    after = conn.execute("SELECT COUNT(*) FROM dj_outcome").fetchone()[0]
+    if after != before:
+        raise RuntimeError(f"dj_outcome has {after} rows, not {before}: nothing changed")
+
+
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
                "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
                "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",

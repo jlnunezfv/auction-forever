@@ -226,9 +226,9 @@ def test_migration_24_is_additive(tmp_path):
     before = {t: c.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall()
               for t in ("dj_decision", "dj_opportunity", "my_posts", "dj_execution")}
     db.close()
-    db = HistoryDB(path)                                  # runs step 24
+    db = HistoryDB(path)                                  # runs step 24 (and later ones)
     c = db.conn
-    assert migrations.version(c) == 24
+    assert migrations.version(c) == migrations.latest()
     for t, rows in before.items():
         after = c.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall()
         width = len(rows[0]) if rows else 0

@@ -62,7 +62,8 @@ ADDON_TABLES = (
     "tsm_not_disenchantable", "craft_queue", "my_gold", "my_buy_tries", "rec_journal",
     "gold_ledger", "gold_characters", "craft_buyers", "recipe_trainer", "my_mail_skipped",
     "my_sell_queue", "my_post_collisions", "dj_install", "dj_opportunity", "dj_decision",
-    "dj_execution", "dj_conflict", "dj_outcome", "dj_gap")
+    "dj_execution", "dj_conflict", "dj_outcome", "dj_gap", "mail_reconciliation",
+    "post_outcome", "outcome_runs")
 
 
 @dataclass(frozen=True)

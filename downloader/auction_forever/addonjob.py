@@ -10,6 +10,7 @@ are short transactions that take their turn with the other writers.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,6 +62,28 @@ def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
     except Exception as exc:  # never stop the in-game check for it
         log.warning("Price Broker file could not be read: %s", exc)
         result.broker_line = f"Price Broker file could not be read: {exc}"
+    step("reconciling your posts with your mails")
+    try:
+        from . import outcomes
+        from .history import HistoryDB, write_tx
+        hdb = HistoryDB(Path(db_path))
+        try:
+            started = time.monotonic()
+            # reads only: the write lock is taken just to append the versions (doc 19 §10)
+            pl = outcomes.plan(hdb.conn, region)
+            planned = time.monotonic()
+            with write_tx(hdb.conn):
+                # posts, mails, journal fields and stored versions all as planned
+                if outcomes.guard(hdb.conn, region) != pl.guard:
+                    pl = outcomes.plan(hdb.conn, region)    # changed meanwhile: inside the lock
+                counts = outcomes.write(hdb.conn, pl)
+            done = time.monotonic()
+            log.info("Outcomes (PR 9): %s; %.2f s reading, %.2f s holding the write lock",
+                     counts, planned - started, done - planned)
+        finally:
+            hdb.close()
+    except Exception as exc:  # never stop the in-game check for it
+        log.warning("Posts and mails could not be reconciled: %s", exc)
     step("reading the TradeSkillMaster tables")
     try:
         from . import tsm_data
