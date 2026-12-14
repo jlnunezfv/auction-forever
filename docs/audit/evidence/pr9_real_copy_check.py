@@ -220,7 +220,7 @@ gear = accounting._gear(c)
 book = accounting.Book(c, REGION, now)
 by_item: dict = {}
 for p in book.posts:
-    if p.item_id not in gear:
+    if not p.suffix and p.item_id not in gear:
         continue
     o = book.outcome(p, 168)
     r = by_item.setdefault(f"{p.item_id}|{p.suffix}", {"posts": 0, "failed": 0, "sold": 0,

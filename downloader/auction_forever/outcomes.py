@@ -609,9 +609,15 @@ def _keep(prev: dict | None, new: dict, fields, code_version: str) -> str | None
     if prev is None:
         return None
     same_code = prev.get("code_version") == code_version
-    if same_code and all(prev.get(f) == new.get(f) for f in fields):
+    if not same_code:
+        return None
+    if all(prev.get(f) == new.get(f) for f in fields):
         return "same"
-    if same_code and new.get("state") == "frozen" and prev.get("state") in ("mature", "frozen"):
+    if prev.get("state") == "frozen":
+        return "frozen"
+    if new.get("state") == "frozen" and prev.get("state") == "mature":
+        if all(prev.get(f) == new.get(f) for f in fields if f != "state"):
+            return None             # the same mature figures, written once more as frozen
         return "frozen"
     return None
 

@@ -60,7 +60,7 @@ AH_SOURCES = ("ah_sale", "ah_cut", "ah_deposit", "ah_deposit_back", "ah_buy", "a
 TOP = 5
 PERMUTATIONS = 2000
 SEED = 20261214
-GEAR_CLASSES = (2, 4)          # weapon, armour (game_items.item_class)
+GEAR_CLASSES = (2, 4)          # weapon, armour (game_items.item_class); or a random suffix
 
 
 def _rows(conn, sql, args=()) -> list[dict]:
@@ -340,11 +340,12 @@ def failures_and_concentration(conn, items: dict) -> dict:
         share = (sum(r[key] for r in picked) / total) if total else None
         return {"top": picked, "total": total, "top_share": share}
 
-    gear = _gear(conn)
+    known = _gear(conn)
+    gear = {k for k in items if k[1] or k[0] in known}
     repeated = {k: v for k, v in items.items() if v["failed_posts"] >= 2}
     lost_total = sum(v["deposit_lost"] for v in items.values())
-    gear_lost = sum(v["deposit_lost"] for k, v in items.items() if k[0] in gear)
-    gear_losses = sum(v["net"] for k, v in items.items() if k[0] in gear and v["net"] < 0)
+    gear_lost = sum(v["deposit_lost"] for k, v in items.items() if k in gear)
+    gear_losses = sum(v["net"] for k, v in items.items() if k in gear and v["net"] < 0)
     all_losses = sum(v["net"] for v in items.values() if v["net"] < 0)
     return {
         "net_by_item": top("net"),
@@ -357,7 +358,8 @@ def failures_and_concentration(conn, items: dict) -> dict:
         "items_failed_twice_or_more": len(repeated),
         "deposit_lost_on_those": sum(v["deposit_lost"] for v in repeated.values()),
         "deposit_lost_total_known": lost_total,
-        "gear": {"items": sum(1 for k in items if k[0] in gear), "deposit_lost": gear_lost,
+        "gear": {"definition": "a random suffix, or weapon / armour in game_items",
+                 "items": len(gear), "deposit_lost": gear_lost,
                  "deposit_lost_share": gear_lost / lost_total if lost_total else None,
                  "net_losses": gear_losses,
                  "net_losses_share": gear_losses / all_losses if all_losses else None},
