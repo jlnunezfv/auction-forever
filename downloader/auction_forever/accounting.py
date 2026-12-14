@@ -72,10 +72,6 @@ def _rows(conn, sql, args=()) -> list[dict]:
     return [dict(zip(names, r)) for r in cur]
 
 
-def _name(character: str | None) -> str:
-    return (character or "").split("-")[0].strip().lower()
-
-
 def cash_flow(conn, region: str, since: int, until: int) -> dict:
     people = _rows(conn, "SELECT character, name FROM gold_characters WHERE region=?", (region,))
     own = {(p.get("name") or p["character"].split("-")[0]).lower() for p in people}
@@ -110,11 +106,21 @@ def cash_flow(conn, region: str, since: int, until: int) -> dict:
 class Book:
     """Every post and mail up to the cutoff, reconciled once."""
 
-    def __init__(self, conn, region: str, cutoff: int):
+    def __init__(self, conn, region: str, cutoff: int, available_by: int | None = None):
+        """cutoff: the evidence event cutoff (posted / received by then).
+        available_by: when given, only evidence imported by then (what the app
+        could have known at that time; review §5)."""
         posts, mails = oc.load(conn, region)
+        if available_by is not None:
+            posts = [p for p in posts if p.imported_at is None or p.imported_at <= available_by]
+            mails = [m for m in mails if m.imported_at is None or m.imported_at <= available_by]
         self.posts = [p for p in posts if p.posted_at <= cutoff]
         self.mails = [m for m in mails if m.received_at <= cutoff]
         self.cutoff = cutoff
+        self.available_by = available_by
+        stamps = [p.imported_at for p in self.posts if p.imported_at] + [
+            m.imported_at for m in self.mails if m.imported_at]
+        self.available_until = max(stamps) if stamps else None
         self.rec = oc.reconcile(self.posts, self.mails)
         self.mail_of = {m.key: m for m in self.mails}
         self.links = self.rec.by_post()
@@ -163,20 +169,30 @@ def realized(book: Book, cohort: list, horizon_h: int) -> dict:
                 else:
                     t["cut_known"] += o["cut"]
                     t["proceeds_after_known_cut"] += o["gross"] - o["cut"]
+        contradictory = o["deposit_basis"] == "contradictory"
         if p.deposit is None:
             t["posts_deposit_unknown"] += 1
             t["failed_units_deposit_unknown"] += o["expired_qty"] + o["cancelled_qty"]
+        elif contradictory:
+            # the mails return more than the post paid or its units allow (review P0-45b):
+            # counted apart, never clipped into the totals
+            t["posts_deposit_contradictory"] += 1
+            t["deposits_paid_contradictory"] += p.deposit
+            t["failed_units_deposit_contradictory"] += o["expired_qty"] + o["cancelled_qty"]
         else:
             t["deposits_paid_known"] += p.deposit
             t["deposit_lost_known"] += o["deposit_lost"]
             t["deposit_returned"] += o["deposit_returned"]
             t["deposit_unresolved"] += o["deposit_unresolved"]
+            # returned: 'mail' = observed in the sale mails, 'proportional' = estimated
             t[f"deposit_returned_{o['deposit_basis']}"] += o["deposit_returned"]
         ev = o["evidence"]
         by_ev[ev]["posts"] += 1
         by_ev[ev]["units"] += p.quantity
-        # fully supported: every unit resolved by exact / unique evidence, money all known
-        if ev in ("exact", "unique") and complete_sale and p.deposit is not None:
+        # fully supported: every unit resolved (none pending or unresolved) by exact /
+        # unique evidence, money all known, deposit known and consistent (review P0-45b)
+        if (ev in ("exact", "unique") and complete_sale and p.deposit is not None
+                and not contradictory and o["pending_qty"] == 0 and o["unresolved_qty"] == 0):
             supported["posts"] += 1
             supported["proceeds_after_cut"] += (o["gross"] or 0) - (o["cut"] or 0)
             supported["deposit_lost"] += o["deposit_lost"]
@@ -195,7 +211,10 @@ def realized(book: Book, cohort: list, horizon_h: int) -> dict:
     incomplete = {k: t[k] for k in ("sold_units_gross_unknown", "sold_units_cut_unknown",
                                     "gross_with_cut_unknown", "posts_deposit_unknown",
                                     "failed_units_deposit_unknown", "pending_qty",
-                                    "unresolved_qty", "deposit_unresolved")}
+                                    "unresolved_qty", "deposit_unresolved",
+                                    "posts_deposit_contradictory",
+                                    "deposits_paid_contradictory",
+                                    "failed_units_deposit_contradictory")}
     supported["contribution"] = supported["proceeds_after_cut"] - supported["deposit_lost"]
     failed = t["expired_qty"] + t["cancelled_qty"]
     resolved = t["sold_qty"] + failed
@@ -207,11 +226,21 @@ def realized(book: Book, cohort: list, horizon_h: int) -> dict:
         if allu else None,
         "deposit_lost_range": [t["deposit_lost_known"],
                                t["deposit_lost_known"] + t["deposit_unresolved"]],
+        "deposit_lost_range_label": "conditional on the known original deposits: posts with an"
+                                    " unknown or contradictory deposit are outside it",
     }
+    deposits = {
+        "returned_observed_in_mails": t["deposit_returned_mail"],
+        "returned_proportional_estimate": t["deposit_returned_proportional"],
+        "lost_estimate": t["deposit_lost_known"],
+        "lost_basis": "derived: original deposit x failed units / units (no mail states it)",
+        "posts_contradictory": t["posts_deposit_contradictory"],
+        "posts_unknown": t["posts_deposit_unknown"]}
     return {"totals": dict(t), "incomplete": incomplete, "fully_supported": dict(supported),
             "by_evidence": {k: dict(v) for k, v in sorted(by_ev.items())},
             "expiry_kinds": dict(sorted(expiry_kinds.items())),
             "sensitivity_to_unresolved": sensitivity,
+            "deposits": deposits,
             "layers_note": "gross -> after known cut -> AH contribution after the deposits lost"
                            " on failed listings -> profit only where an acquisition cost is"
                            " attributable (cost_basis); every unknown component is counted"
@@ -220,12 +249,37 @@ def realized(book: Book, cohort: list, horizon_h: int) -> dict:
 
 
 # -- cost basis: one lot ledger over all history -------------------------------------------
-def cost_basis(conn, region: str, book: Book, cohort_keys: set) -> dict:
-    """Lots (my_buys) consumed by every reconciled sale and confirmed vendor
-    sale up to the cutoff, in the time order of each sale's own evidence
-    (the mail, the vendor record). A lot is used once; a lot bought after
-    the post (or the vendor sale) never pays for those units; craft lots are
-    consumed elsewhere. Only the cohort's sales are reported."""
+def _ident(character: str | None, realm: str | None = None) -> tuple[str, str | None] | None:
+    """(name, realm or None) of a character written 'Name' or 'Name-Realm';
+    None when no character is known (review P0-44b)."""
+    if not character or not character.strip():
+        return None
+    name, _, rest = character.strip().partition("-")
+    r = oc._realm(realm) or oc._realm(rest)
+    return name.strip().lower(), r or None
+
+
+def _same(a: tuple | None, b: tuple | None) -> bool:
+    """Same character: same name, and the realms agree when both are known
+    (the same name on two realms is two characters)."""
+    if a is None or b is None:
+        return False
+    return a[0] == b[0] and (a[1] is None or b[1] is None or a[1] == b[1])
+
+
+def cost_basis(conn, region: str, book: Book, cohort_keys: set,
+               horizon_h: int | None = None) -> dict:
+    """Lots (my_buys) consumed by every reconciled sale up to the cutoff, in
+    the time order of each sale's own evidence (the mail). A lot is used
+    once; a lot bought after the post never pays for those units; craft lots
+    are consumed elsewhere; a lot with no character is never used by a clean
+    first in first out (its owner is unknown). A journal VENDOR sale is
+    operationally unvalidated (and may be conflicted): it never consumes a
+    lot cleanly, it holds the lot units it could have used, and an auction
+    sale that needs them has an unknown cost (review P0-44b). Every prior
+    sale still consumes; only the cohort's sales whose mail arrived within
+    the outcome horizon are reported, the same units as realized()."""
+    from . import decisionjournal
     lots: dict = defaultdict(list)
     no_char = 0
     for r in _rows(conn, "SELECT id, character, bought_at, item_id, suffix, quantity, unit_price,"
@@ -233,65 +287,101 @@ def cost_basis(conn, region: str, book: Book, cohort_keys: set) -> dict:
                    (region,)):
         if r["buy_for"] == "craft":
             continue
-        if not r["character"]:
+        who = _ident(r["character"])
+        if who is None:
             no_char += r["quantity"]
         lots[(r["item_id"], r["suffix"] or "")].append(
-            {"char": _name(r["character"]), "at": r["bought_at"], "left": r["quantity"],
+            {"char": who, "at": r["bought_at"], "left": r["quantity"], "held": 0,
              "unit": r["unit_price"], "for": r["buy_for"] or "unknown_list"})
     crafts = {(r["item_id"], r["suffix"] or "") for r in _rows(
         conn, "SELECT DISTINCT item_id, suffix FROM my_buys WHERE region=? AND paper = 0 AND"
         " buy_for = 'craft'", (region,))}
     post_of = {p.key: p for p in book.posts}
-    events = []
-    for pk, mk, units, match, _b in book.rec.links:
+    events: list[tuple] = []
+    for pk, mk, units, _match, _b in book.rec.links:
         m = book.mail_of[mk]
         if m.outcome != "sold":
             continue
         p = post_of[pk]
-        events.append((m.received_at, 0, mk, _name(p.character), p.item_id, p.suffix or "",
-                       units, p.posted_at, m.gross, m.cut, pk in cohort_keys))
+        end = min(book.cutoff, p.posted_at + horizon_h * 3600) if horizon_h else book.cutoff
+        report = pk in cohort_keys and m.received_at <= end
+        events.append((m.received_at, 0, mk, _ident(p.character, p.realm), p.item_id,
+                       p.suffix or "", units, p.posted_at, m.gross, m.cut, report, None))
+    conflicts = decisionjournal.decision_conflicts(conn, region)
     for r in _rows(conn, "SELECT decision_id, character, at, item_id, suffix, action_qty FROM"
                    " dj_decision WHERE region=? AND action = 'VENDOR' AND exec_status ="
                    " 'confirmed' AND at <= ?", (region, book.cutoff)):
-        events.append((r["at"], 1, r["decision_id"], _name(r["character"]), r["item_id"],
-                       r["suffix"] or "", r["action_qty"] or 0, r["at"], None, None, False))
-    known = {"units": 0, "cost": 0, "proceeds_after_cut": 0, "units_cut_unknown": 0}
+        why = "conflicted" if r["decision_id"] in conflicts else "operationally_unvalidated"
+        events.append((r["at"], 1, r["decision_id"], _ident(r["character"]), r["item_id"],
+                       r["suffix"] or "", r["action_qty"] or 0, r["at"], None, None, False,
+                       why))
+    known = {"units": 0, "cost": 0, "proceeds_after_cut": 0,
+             "units_proceeds_unknown": 0, "cost_of_units_proceeds_unknown": 0}
     unknown: dict = defaultdict(int)
     unknown_proceeds = 0
     sources: dict = defaultdict(int)
-    vendor_units_costed = 0
-    for at, kind, _k, char, item, sfx, units, post_at, gross, cut, report in sorted(events):
+    vendor_held: dict = defaultdict(int)
+    reported_units = 0
+
+    def fits(lot, char, post_at) -> bool:
+        return lot["at"] <= post_at and _same(lot["char"], char)
+
+    for at, kind, _k, char, item, sfx, units, post_at, gross, cut, report, vwhy in sorted(
+            events, key=lambda e: e[:3]):
+        pool = lots.get((item, sfx), [])
         left = units
+        if kind == 1:      # VENDOR: holds the units, never a clean consumption
+            for lot in pool:
+                if left <= 0:
+                    break
+                if lot["left"] > 0 and fits(lot, char, post_at):
+                    take = min(left, lot["left"])
+                    lot["left"] -= take
+                    lot["held"] += take
+                    left -= take
+                    vendor_held[vwhy] += take
+            continue
         costs = []
-        for lot in lots.get((item, sfx), []):
+        for lot in pool:
             if left <= 0:
                 break
-            if lot["left"] <= 0 or lot["at"] > post_at or (lot["char"] and lot["char"] != char):
-                continue
-            take = min(left, lot["left"])
-            lot["left"] -= take
-            left -= take
-            costs.append((take, lot["unit"], lot["for"]))
-        if kind == 1:
-            vendor_units_costed += units - left
-            continue
+            if lot["left"] > 0 and fits(lot, char, post_at):
+                take = min(left, lot["left"])
+                lot["left"] -= take
+                left -= take
+                costs.append((take, lot["unit"], lot["for"]))
+        held_used = 0
+        for lot in pool:      # units a vendor sale may already have taken: cost unknown
+            if left <= 0:
+                break
+            if lot["held"] > 0 and fits(lot, char, post_at):
+                take = min(left, lot["held"])
+                lot["held"] -= take
+                left -= take
+                held_used += take
         if not report:
             continue
+        reported_units += units
         per_unit = None if gross is None or cut is None else (gross - cut) / units
         for take, unit, src in costs:
             known["units"] += take
-            known["cost"] += take * unit
             sources[src] += take
-            if per_unit is None:
-                known["units_cut_unknown"] += take
+            if per_unit is None:     # never a profit from a cost whose proceeds are unknown
+                known["units_proceeds_unknown"] += take
+                known["cost_of_units_proceeds_unknown"] += take * unit
             else:
+                known["cost"] += take * unit
                 known["proceeds_after_cut"] += round(per_unit * take)
+        if held_used:
+            unknown["lot_possibly_used_by_vendor_sale"] += held_used
+            if per_unit is not None:
+                unknown_proceeds += round(per_unit * held_used)
         if left:
-            pool = lots.get((item, sfx), [])
-            if any(lot["at"] > post_at and (not lot["char"] or lot["char"] == char)
-                   for lot in pool):
+            if any(lot["at"] > post_at and _same(lot["char"], char) for lot in pool):
                 why = "lot_bought_after_the_post"
-            elif any(lot["char"] and lot["char"] != char for lot in pool):
+            elif any(lot["char"] is None for lot in pool):
+                why = "lot_character_unknown"
+            elif any(not _same(lot["char"], char) for lot in pool):
                 why = "lot_of_another_character"
             elif (item, sfx) in crafts:
                 why = "craft_lots_only"
@@ -306,18 +396,24 @@ def cost_basis(conn, region: str, book: Book, cohort_keys: set) -> dict:
     return {
         "actual_linked": {"units": 0, "note": "no sale is linked to its purchase by evidence"
                                               " (no lot id travels with the items)"},
+        "sold_units_reported": reported_units,
+        "outcome_horizon_h": horizon_h,
         "fifo_estimated": {**known, "estimated_profit": known["proceeds_after_cut"]
                            - known["cost"],
                            "label": "estimated: first in first out over an incomplete"
-                                    " inventory history; excludes deposits lost on earlier"
-                                    " failed listings of the same units (not attributable)"},
+                                    " inventory history; profit only on units whose proceeds"
+                                    " are known (the cost of the others is apart); excludes"
+                                    " deposits lost on earlier failed listings of the same"
+                                    " units (not attributable)"},
         "unknown_cost": {"units": unknown_units, "by_reason": dict(sorted(unknown.items())),
                          "proceeds_after_cut": unknown_proceeds, "profit": None},
         "purchase_sections": dict(sources),
-        "vendor_units_given_a_lot": vendor_units_costed,
+        "vendor_units_holding_lots": dict(sorted(vendor_held.items())),
         "lot_units_without_character": no_char,
         "note": "an unknown cost is not zero: proceeds of units with no purchase behind them"
-                " (looted, gathered, crafted, mailed from another character) are not profit"}
+                " (looted, gathered, crafted, mailed from another character) are not profit;"
+                " lots with no character and lots a journal vendor sale may have used are"
+                " never given to a sale"}
 
 
 # -- concentration, independence, per-attempt vendor comparison ------------------------------
@@ -516,42 +612,101 @@ def negative_evidence(book: Book, outcomes: list) -> dict:
                     " API auction (api_link), which is what validating the API labels needs"}
 
 
-def api_link(conn, region: str, outcomes: list) -> dict:
+def _full(p, o) -> str | None:
+    """'sold' / 'not_sold' when every unit is resolved, else None."""
+    if o["pending_qty"] or o["unresolved_qty"]:
+        return None
+    if o["sold_qty"] == p.quantity:
+        return "sold"
+    if o["sold_qty"] == 0 and o["expired_qty"] + o["cancelled_qty"] == p.quantity:
+        return "not_sold"
+    return None
+
+
+def _api_rows(conn, region: str, ids) -> list[dict]:
+    if not ids:
+        return []
+    return _rows(conn, "SELECT house_id, auction_id, first_seen, last_seen, ended_at, outcome,"
+                 " start_quantity, quantity, sold_quantity, unit_price, cancel_signal, p_sold"
+                 " FROM auctions WHERE region=? AND auction_id IN (%s) ORDER BY auction_id"
+                 % ",".join("?" * len(ids)), (region, *ids))
+
+
+def api_link(conn, region: str, outcomes: list, book: Book | None = None) -> dict:
     """How many reliable post outcomes can be linked to an API auction on the
     API's own observations (outcomes.api_links), and how the API's ending
-    compares with the post's own outcome. Needs the downloaded auctions."""
+    compares with the post's own outcome (review P0-48): uniqueness over the
+    whole eligible post universe (every post up to the cutoff), only fully
+    resolved own outcomes in the binary sample (partial, pending or
+    unresolved ones are not full observations), the link graded
+    'heuristic_unique', an evidence record for every disagreement. Needs the
+    downloaded auctions. The API classifier is not changed."""
     try:
         conn.execute("SELECT 1 FROM auctions LIMIT 1")
     except sqlite3.OperationalError:
         return {"status": "no API auctions in this database"}
     reliable = [(p, o) for p, o in outcomes if o["evidence"] in ("exact", "unique")]
-    links = oc.api_links(conn, region, [p for p, _ in reliable])
+    universe = book.posts if book is not None else [p for p, _ in outcomes]
+    links = oc.api_links(conn, region, universe)
     by_class: dict = defaultdict(int)
     agree: dict = defaultdict(int)
+    not_full: dict = defaultdict(int)
+    disagreements = []
     for p, o in reliable:
-        cls, _aid, api_outcome = links[p.key]
+        cls, aid, api_outcome, cands = links[p.key]
         by_class[cls] += 1
         if cls != "unique":
             continue
-        own = ("sold" if o["sold_qty"] == p.quantity else
-               "not_sold" if o["sold_qty"] == 0 else "partial")
-        agree[f"{own}:{api_outcome or 'open'}"] += 1
+        own = _full(p, o)
+        if own is None:
+            not_full["partial" if o["sold_qty"] else "pending_or_unresolved"] += 1
+            continue
+        label = api_outcome or "open"
+        agree[f"{own}:{label}"] += 1
+        if (own, label) in (("not_sold", "sold"), ("sold", "expired")):
+            mails = []
+            for _pk, mk, units, match, basis in o.get("_links", []):
+                m = book.mail_of[mk] if book is not None else None
+                mails.append({"mail": mk, "units": units, "match": match, "basis": basis,
+                              "outcome": m.outcome if m else None,
+                              "received_at": m.received_at if m else None,
+                              "imported_at": m.imported_at if m else None,
+                              "gross": m.gross if m else None})
+            disagreements.append({
+                "post": {"key": p.key, "character": p.character, "realm": p.realm,
+                         "market": p.market, "posted_at": p.posted_at, "item_id": p.item_id,
+                         "suffix": p.suffix, "quantity": p.quantity,
+                         "unit_price": p.unit_price, "duration_h": p.duration_h,
+                         "imported_at": p.imported_at},
+                "own_outcome": own, "evidence": o["evidence"], "mails": mails,
+                "api_candidates": _api_rows(conn, region, cands),
+                "api_link": {"grade": "heuristic_unique", "auction_id": aid,
+                             "api_label": label}})
     negatives = sum(n for k, n in agree.items() if k.startswith("not_sold:"))
-    return {"reliable_post_outcomes": len(reliable), "by_class": dict(sorted(by_class.items())),
+    return {"reliable_post_outcomes": len(reliable), "universe_posts": len(universe),
+            "by_class": dict(sorted(by_class.items())),
+            "grade": "heuristic_unique",
             "own_outcome_vs_api_outcome": dict(sorted(agree.items())),
+            "unique_links_not_full_observations": dict(sorted(not_full.items())),
             "negative_outcomes_linked_to_an_api_auction": negatives,
-            "note": "a heuristic link (house, item, suffix, quantity, unit price, first seen"
-                    " near the post), never confirmed identity: client and API ids are not"
-                    " known to be one namespace"}
+            "disagreements": disagreements,
+            "note": "a heuristic link (house of the post's market and realm, item, suffix,"
+                    " quantity, unit price, first seen near the post; unique over every post"
+                    " up to the cutoff), never confirmed identity: client and API ids are not"
+                    " known to be one namespace; only fully resolved own outcomes are"
+                    " compared"}
 
 
 def report(conn: sqlite3.Connection, region: str, since: int, until: int,
-           horizon_h: int = 168, cutoff: int | None = None, api: bool = False) -> dict:
+           horizon_h: int = 168, cutoff: int | None = None, api: bool = False,
+           available_by: int | None = None) -> dict:
     """Everything above for one period (the module docstring). cutoff: the
-    common evidence cutoff, the same for every period compared (default:
-    now)."""
-    cutoff = int(time.time()) if cutoff is None else cutoff
-    book = Book(conn, region, cutoff)
+    common evidence event cutoff, the same for every period compared
+    (default: now); available_by: only evidence imported by then (default:
+    everything imported so far)."""
+    computed_at = int(time.time())
+    cutoff = computed_at if cutoff is None else cutoff
+    book = Book(conn, region, cutoff, available_by)
     cohort = [p for p in book.posts if since <= p.posted_at < until]
     real = realized(book, cohort, horizon_h)
     items = real.pop("_items")
@@ -580,13 +735,20 @@ def report(conn: sqlite3.Connection, region: str, since: int, until: int,
     return {
         "scopes": {"cash_flow_period": [since, until], "posting_cohort": [since, until],
                    "outcome_horizon_h": horizon_h, "evidence_cutoff": cutoff,
+                   "evidence_event_cutoff": cutoff,
+                   "evidence_available_by": available_by,
+                   "evidence_available_until": book.available_until,
+                   "computed_at": computed_at,
+                   "times_note": "event cutoff = when the evidence happened (posted, mail"
+                                 " received); available = when the app imported it;"
+                                 " computed = when this report ran",
                    "activity_time_period": [since, until], "inventory_snapshot": None,
                    "reconstruction": oc.RECONSTRUCTION},
         "policy_version": oc.POLICY_VERSION, "engine": oc.ENGINE,
         "conservation": book.conservation,
         "cash_flow": cash,
         "realized": real,
-        "cost_basis": cost_basis(conn, region, book, {p.key for p in cohort}),
+        "cost_basis": cost_basis(conn, region, book, {p.key for p in cohort}, horizon_h),
         "failures_and_concentration": failures_and_concentration(conn, items),
         "independence": independence(outcomes),
         "vendor_per_attempt": vendor_per_attempt(conn, outcomes),
@@ -597,5 +759,5 @@ def report(conn: sqlite3.Connection, region: str, since: int, until: int,
                              " (07 section 1) and adequate cost and time coverage"},
         "proxies": proxies,
         "negative_evidence": negative_evidence(book, outcomes),
-        "api_link": api_link(conn, region, outcomes) if api else {"status": "not run"},
+        "api_link": api_link(conn, region, outcomes, book) if api else {"status": "not run"},
     }

@@ -179,8 +179,33 @@ out["accounting"] = accounting.report(c, REGION, since, now, horizon_h=168, cuto
                                       api=True)
 out["seconds_accounting_with_api_links"] = round(time.time() - t6, 1)
 again = accounting.report(c, REGION, since, now, horizon_h=168, cutoff=now, api=True)
-out["accounting_deterministic"] = json.dumps(again, sort_keys=True, default=str) == \
-    json.dumps(out["accounting"], sort_keys=True, default=str)
+
+
+def stable(r):
+    r = json.loads(json.dumps(r, sort_keys=True, default=str))
+    r["scopes"].pop("computed_at", None)       # the run time, not a result
+    return json.dumps(r, sort_keys=True)
+
+
+out["accounting_deterministic"] = stable(again) == stable(out["accounting"])
+# final review P0-44b: cost units = the sales inside each outcome horizon
+out["cost_units_by_horizon"] = {}
+for h in oc.HORIZONS:
+    r = accounting.report(c, REGION, since, now, horizon_h=h, cutoff=now)
+    cb = r["cost_basis"]
+    out["cost_units_by_horizon"][h] = {
+        "realized_sold_qty": r["realized"]["totals"]["sold_qty"],
+        "cost_sold_units_reported": cb["sold_units_reported"],
+        "fifo_units": cb["fifo_estimated"]["units"], "unknown_units": cb["unknown_cost"]["units"],
+        "aligned": r["realized"]["totals"]["sold_qty"] == cb["sold_units_reported"]
+        == cb["fifo_estimated"]["units"] + cb["unknown_cost"]["units"]}
+# final review §5: clean validation datasets and the write guard
+out["clean_outcomes"] = {h: {k: (len(v) if isinstance(v, list) else v)
+                             for k, v in oc.clean_outcomes(c, REGION, h).items()}
+                         for h in oc.HORIZONS}
+tg = time.time()
+out["guard"] = {"equal_to_last_plan": oc.guard(c, REGION) == oc.plan(c, REGION, now=later).guard,
+                "seconds": round(time.time() - tg, 2)}
 mid = since + (now - since) // 2
 halves = [accounting.report(c, REGION, a, b, horizon_h=168, cutoff=now)
           for a, b in ((since, mid), (mid, now))]

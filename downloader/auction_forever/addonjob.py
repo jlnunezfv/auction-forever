@@ -73,8 +73,8 @@ def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
             pl = outcomes.plan(hdb.conn, region)
             planned = time.monotonic()
             with write_tx(hdb.conn):
-                if outcomes.inputs_hash(*outcomes.load(hdb.conn, region),
-                                        outcomes.journal_hash(hdb.conn, region)) != pl.digest:
+                # posts, mails, journal fields and stored versions all as planned
+                if outcomes.guard(hdb.conn, region) != pl.guard:
                     pl = outcomes.plan(hdb.conn, region)    # changed meanwhile: inside the lock
                 counts = outcomes.write(hdb.conn, pl)
             done = time.monotonic()

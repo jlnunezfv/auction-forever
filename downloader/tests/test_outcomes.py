@@ -244,9 +244,10 @@ def put_post(db, p: Post, ident=None):
     db.conn.execute(
         "INSERT INTO my_posts (region, character, posted_at, item_id, suffix, quantity,"
         " unit_price, duration_h, deposit, imported_at, ident, auction_id, id_match,"
-        " decision_id) VALUES ('eu',?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " decision_id, realm, market) VALUES ('eu',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (p.character, p.posted_at, p.item_id, p.suffix, p.quantity, p.unit_price, p.duration_h,
-         p.deposit, T0, ident, p.client_id, "single" if p.client_id else None, p.decision_id))
+         p.deposit, T0, ident, p.client_id, "single" if p.client_id else None, p.decision_id,
+         p.realm, p.market))
 
 
 def put_mail(db, m: Mail):
@@ -532,3 +533,74 @@ def test_compare_is_deterministic(perm):
     ref = oc.compare_legacy(ps, ms)
     got = oc.compare_legacy([ps[i] for i in perm], ms)
     assert {k: ref[k]["reasons"] for k in "ab"} == {k: got[k]["reasons"] for k in "ab"}
+
+
+# -- final review: P0-48 API links --------------------------------------------------------
+def house_mail(db, n, char="Jhul", realm="Firemaw", house=7, label="Horde"):
+    db.conn.execute(
+        "INSERT INTO my_auction_results (region, character, mail_key, received_at, outcome,"
+        " item_id, suffix, quantity, unit_price, realm, house_id, house_label, imported_at)"
+        " VALUES ('eu',?,?,?,'expired',1,'',1,NULL,?,?,?,?)",
+        (char, f"h{n}", T0 - 100 * H, realm, house, label, T0))
+
+
+def auction(db, aid, house=7, at=T0 + 300, qty=5, unit=100, item=2589, outcome="expired"):
+    db.conn.execute(
+        "INSERT INTO auctions (region, house_id, auction_id, item_id, unit_price,"
+        " start_quantity, quantity, first_seen, last_seen, outcome, suffix) VALUES"
+        " ('eu',?,?,?,?,?,?,?,?,?,'')", (house, aid, item, unit, qty, qty, at, at + H, outcome))
+
+
+def test_api_uniqueness_counts_every_post_that_lists_the_auction(db):
+    house_mail(db, 1)
+    auction(db, 100, at=T0 + 6600)
+    auction(db, 101, at=T0 + 10000)
+    a = post(1, market="pve_horde", realm="Firemaw")                   # sees 100 only
+    b = post(2, at=T0 + 7000, market="pve_horde", realm="Firemaw")     # sees both auctions
+    links = oc.api_links(db.conn, "eu", [a, b])
+    assert links[a.key][0] == "ambiguous" and links[b.key][0] == "ambiguous"
+    # only the sample given: a alone looks unique, which is why the universe is passed
+    assert oc.api_links(db.conn, "eu", [a])[a.key][:2] == ("unique", 100)
+
+
+def test_api_houses_follow_the_posts_market_and_realm(db):
+    house_mail(db, 1, house=7, label="Horde")
+    house_mail(db, 2, house=8, label="Alliance")
+    house_mail(db, 3, house=9, label="Horde", realm="Outland")
+    auction(db, 100, house=8)
+    auction(db, 101, house=9)
+    p = post(1, market="pve_horde", realm="Firemaw")
+    assert oc.api_links(db.conn, "eu", [p])[p.key][0] == "none"       # houses 8, 9 excluded
+    q = post(2, char="Nobody", market="pve_horde")
+    assert oc.api_links(db.conn, "eu", [q])[q.key][0] == "no_house"   # unknown stays unknown
+
+
+# -- final review: §5 clean datasets and the write guard ------------------------------------
+def test_a_conflict_found_later_excludes_frozen_outcomes_from_clean_data(db):
+    put_post(db, post(1, decision="i:s:1"))
+    put_mail(db, mail(1, T0 + 2 * H, "sold"))
+    journal(db, [dec("i:s:1", 1, 2589, "POST", 5, 100, "confirmed", 5, link="explicit")])
+    oc.update(db.conn, "eu", now=T0 + 400 * H)                         # every horizon frozen
+    clean = oc.clean_outcomes(db.conn, "eu", 24)
+    assert len(clean["posts"]) == 1 and len(clean["decisions"]) == 1
+    before = versions(db)
+    db.conn.execute("INSERT INTO dj_conflict (region, record_id, payload_hash, kind, raw,"
+                    " found_at) VALUES ('eu','i:s:1','x','decision','',?)", (T0 + 401 * H,))
+    clean = oc.clean_outcomes(db.conn, "eu", 24)
+    assert clean["posts"] == [] and clean["decisions"] == []
+    assert clean["excluded"] == {"decision_conflicted_later_frozen": 1,
+                                 "post_of_a_conflicted_decision_frozen": 1}
+    oc.update(db.conn, "eu", now=T0 + 402 * H)
+    assert versions(db) == before                                      # frozen rows untouched
+
+
+def test_the_write_guard_sees_journal_fields_and_stored_versions(db):
+    put_post(db, post(1, decision="i:s:1"))
+    journal(db, [dec("i:s:1", 1, 2589, "POST", 5, 100, "confirmed", 5, link="explicit")])
+    pl = oc.plan(db.conn, "eu", now=T0 + 10 * H)
+    assert oc.guard(db.conn, "eu") == pl.guard
+    db.conn.execute("UPDATE dj_decision SET dispatch = 'failed'")      # a journal field used
+    assert oc.guard(db.conn, "eu") != pl.guard
+    pl = oc.plan(db.conn, "eu", now=T0 + 10 * H)
+    oc.write(db.conn, pl)                                              # stored versions change
+    assert oc.guard(db.conn, "eu") != pl.guard

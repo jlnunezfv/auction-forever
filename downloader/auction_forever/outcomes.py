@@ -441,11 +441,17 @@ def post_outcome(p: Post, links: list, mails: dict, ambiguous: int, as_of: int) 
     dep_basis = None
     if dep is not None:
         if sold and mail_dep is not None:
-            returned, dep_basis = min(dep, mail_dep), "mail"
+            returned, dep_basis = mail_dep, "mail"
         else:
             returned, dep_basis = dep * sold // p.quantity, "proportional" if sold else "none"
-        lost = min(dep - returned, dep * (expired + cancelled) // p.quantity)
-        rest = dep - returned - lost
+        lost = dep * (expired + cancelled) // p.quantity        # always a proportional estimate
+        if returned + lost > dep:
+            # the mails give back more than the post paid, or more than its units allow:
+            # contradictory, kept out of the accounting (review P0-45b), never clipped
+            returned = lost = rest = None
+            dep_basis = "contradictory"
+        else:
+            rest = dep - returned - lost
     return {
         "sold_qty": sold, "expired_qty": expired, "cancelled_qty": cancelled,
         "pending_qty": pending, "unresolved_qty": unresolved,
@@ -542,10 +548,11 @@ def journal_hash(conn: sqlite3.Connection, region: str) -> str:
     unresolved conflicts (review P0-43: the run manifest names it)."""
     h = hashlib.sha1()
     for sql in ("SELECT decision_id, action, exec_status, at, imported_at, action_qty,"
-                " action_price, link_method, continuity, exec_compatible, opportunity_id"
-                " FROM dj_decision WHERE region=? ORDER BY 1",
-                "SELECT record_id, decision_id, at, result, method, imported_at FROM"
-                " dj_execution WHERE region=? ORDER BY 1",
+                " action_price, link_method, continuity, exec_compatible, opportunity_id,"
+                " opp_units, dispatch, character, item_id, suffix FROM dj_decision WHERE"
+                " region=? ORDER BY 1",
+                "SELECT record_id, decision_id, at, result, auction_id, method, imported_at"
+                " FROM dj_execution WHERE region=? ORDER BY 1",
                 "SELECT record_id, payload_hash, kind FROM dj_conflict WHERE region=? AND"
                 " resolved_at IS NULL ORDER BY 1, 2",
                 "SELECT opportunity_id, state, close_decision_id FROM dj_opportunity WHERE"
@@ -556,6 +563,29 @@ def journal_hash(conn: sqlite3.Connection, region: str) -> str:
         except sqlite3.OperationalError:
             h.update(b"-")
     return h.hexdigest()[:16]
+
+
+def version_state(conn: sqlite3.Connection, region: str) -> str:
+    """The stored outcome versions an update builds on (their count and
+    latest computation per table): a plan made on one state is never
+    written over another (review §5)."""
+    h = hashlib.sha1()
+    for table in ("mail_reconciliation", "post_outcome", "dj_outcome"):
+        try:
+            h.update(repr(conn.execute(f"SELECT COUNT(*), MAX(computed_at), SUM(version) FROM"
+                                       f" {table} WHERE region=?", (region,)).fetchone())
+                     .encode())
+        except sqlite3.OperationalError:
+            h.update(b"-")
+    return h.hexdigest()[:16]
+
+
+def guard(conn: sqlite3.Connection, region: str) -> str:
+    """Everything a plan reads: posts, mails, the journal fields used and
+    the stored version state. addonjob compares it inside the write lock."""
+    posts, mails = load(conn, region)
+    return inputs_hash(posts, mails, journal_hash(conn, region)) + ":" + version_state(conn,
+                                                                                         region)
 
 
 def inputs_hash(posts: list[Post], mails: list[Mail], journal: str = "") -> str:
@@ -630,6 +660,7 @@ class Plan:
     now: int
     code_version: str
     digest: str
+    guard: str
     mail_rows: list
     post_rows: list
     decision_rows: list
@@ -644,6 +675,7 @@ def plan(conn: sqlite3.Connection, region: str, now: int | None = None,
     posts, mails = load(conn, region)
     jh = journal_hash(conn, region)
     digest = inputs_hash(posts, mails, jh)
+    state = digest + ":" + version_state(conn, region)
     final = reconcile(posts, mails)
     counts = {"mail_versions": 0, "post_versions": 0, "decision_versions": 0, "frozen": 0}
     old = _latest(conn, "SELECT character || '|' || mail_key AS _k, version, match, basis,"
@@ -703,7 +735,7 @@ def plan(conn: sqlite3.Connection, region: str, now: int | None = None,
     summary = {**counts, "matches": totals, "journal_hash": jh, "params": PARAMS,
                "posts": len(posts), "mails": len(mails),
                "conservation": conservation(final, posts, mails)}
-    return Plan(region, now, code_version, digest, mail_rows, post_rows, decision_rows,
+    return Plan(region, now, code_version, digest, state, mail_rows, post_rows, decision_rows,
                 counts, summary)
 
 
@@ -854,6 +886,46 @@ def latest_post_outcomes(conn: sqlite3.Connection, region: str, horizon_h: int) 
     return [dict(zip(names, r)) for r in cur]
 
 
+def clean_outcomes(conn: sqlite3.Connection, region: str, horizon_h: int) -> dict:
+    """The latest outcomes at one horizon that a validation dataset may use
+    (review §5). Frozen rows stay as written (immutable), but a conflict
+    found after they were written excludes them here: a decision that is
+    conflicted now (decisionjournal.decision_conflicts) or whose stored
+    outcome says 'conflict', and a post whose decision is conflicted now."""
+    from . import decisionjournal
+    conflicts = decisionjournal.decision_conflicts(conn, region)
+    posts, _mails = load(conn, region)
+    decision_of = {p.key: p.decision_id for p in posts}
+    excluded: dict = defaultdict(int)
+    clean_posts = []
+    for r in latest_post_outcomes(conn, region, horizon_h):
+        if decision_of.get(r["post_key"]) in conflicts:
+            excluded["post_of_a_conflicted_decision" + (
+                "_frozen" if r.get("state") == "frozen" else "")] += 1
+        else:
+            clean_posts.append(r)
+    clean_decisions = []
+    try:
+        cur = conn.execute(
+            "SELECT * FROM dj_outcome o WHERE region=? AND horizon_h=? AND version = (SELECT"
+            " MAX(version) FROM dj_outcome x WHERE x.region = o.region AND x.decision_id ="
+            " o.decision_id AND x.horizon_h = o.horizon_h)", (region, horizon_h))
+        names = [d[0] for d in cur.description]
+        rows = [dict(zip(names, r)) for r in cur]
+    except sqlite3.OperationalError:
+        rows = []
+    for r in rows:
+        if r.get("evidence") == "conflict":
+            excluded["decision_outcome_conflict"] += 1
+        elif r["decision_id"] in conflicts:
+            excluded["decision_conflicted_later" + (
+                "_frozen" if r.get("state") == "frozen" else "")] += 1
+        else:
+            clean_decisions.append(r)
+    return {"posts": clean_posts, "decisions": clean_decisions,
+            "excluded": dict(sorted(excluded.items()))}
+
+
 def horizon_overlap(conn: sqlite3.Connection, region: str, horizon_h: int) -> dict:
     """Mails that the latest per-post outcomes at one horizon give to more
     than one post (each post at its own cutoff, review P0-42): why those
@@ -872,33 +944,51 @@ def horizon_overlap(conn: sqlite3.Connection, region: str, horizon_h: int) -> di
 API_FIRST_SEEN_S = (-600, 2 * 3600)    # the API sees a new auction within this of the post
 
 
+def _name_realm(character: str | None, realm: str | None) -> tuple[str, str]:
+    name, _, rest = (character or "").strip().partition("-")
+    return name.strip().lower(), _realm(realm) or _realm(rest)
+
+
+def api_houses(conn: sqlite3.Connection, region: str) -> list[tuple]:
+    """(name, realm, house id, house label) seen in the character's mails."""
+    out = []
+    try:
+        for c, realm, h, label in conn.execute(
+                "SELECT DISTINCT character, realm, house_id, house_label FROM my_auction_results"
+                " WHERE region=? AND house_id IS NOT NULL", (region,)):
+            out.append((*_name_realm(c, realm), h, label))
+    except sqlite3.OperationalError:
+        pass
+    return out
+
+
 def api_links(conn: sqlite3.Connection, region: str, posts: list[Post],
-              houses: dict | None = None) -> dict:
-    """post key -> (class, API auction id or None, API outcome or None).
-    A post is linked to an API auction (auctions, the downloaded history) on
-    the API's own observation only: same house, item, suffix, starting
-    quantity, unit price, first seen within API_FIRST_SEEN_S of the post.
-    'unique' = exactly one such auction and no other post wants it; several
-    = 'ambiguous'; none = 'none'; the character's house unknown = 'no_house'.
-    A heuristic link, never confirmed identity (ids are not one namespace).
-    houses: character (lower) -> house ids."""
+              houses: list[tuple] | None = None) -> dict:
+    """post key -> (class, API auction id or None, API outcome or None,
+    candidate auction ids). A post is linked to an API auction (auctions,
+    the downloaded history) on the API's own observation only: same house,
+    item, suffix, starting quantity, unit price, first seen within
+    API_FIRST_SEEN_S of the post. The house is one where the character's
+    mails were seen, on the post's market (faction) and realm (review
+    P0-48); a post of an unknown character or house stays 'no_house'.
+    Uniqueness is judged over every post given (pass the whole eligible
+    universe, not only the sample): 'unique' = one candidate auction that no
+    other post lists among its candidates; several, or one another post also
+    lists = 'ambiguous'; none = 'none'. A heuristic link, never confirmed
+    identity (ids are not one namespace)."""
     if houses is None:
-        houses = defaultdict(set)
-        try:
-            for c, h in conn.execute("SELECT DISTINCT character, house_id FROM"
-                                     " my_auction_results WHERE region=? AND house_id IS NOT"
-                                     " NULL", (region,)):
-                houses[c.lower()].add(h)
-        except sqlite3.OperationalError:
-            pass
+        houses = api_houses(conn, region)
     want: dict = {}
     for p in posts:
-        hs = houses.get(p.character.lower())
+        name, realm = _name_realm(p.character, p.realm)
+        hs = sorted({h for n, r, h, label in houses
+                     if name and n == name and (not realm or not r or r == realm)
+                     and _house_ok(p.market, label)})
         if not hs:
-            want[p.key] = ("no_house", None, None, ())
+            want[p.key] = None
             continue
         found = []
-        for h in sorted(hs):
+        for h in hs:
             found += conn.execute(
                 "SELECT auction_id, outcome FROM auctions WHERE region=? AND house_id=? AND"
                 " item_id=? AND first_seen BETWEEN ? AND ? AND start_quantity=? AND"
@@ -906,21 +996,22 @@ def api_links(conn: sqlite3.Connection, region: str, posts: list[Post],
                 (region, h, p.item_id, p.posted_at + API_FIRST_SEEN_S[0],
                  p.posted_at + API_FIRST_SEEN_S[1], p.quantity, p.unit_price,
                  p.suffix or "")).fetchall()
-        want[p.key] = ("candidates", None, None, tuple(sorted(set(found))))
-    taken: dict = defaultdict(int)
-    for v in want.values():
-        if v[0] == "candidates" and len(v[3]) == 1:
-            taken[v[3][0][0]] += 1
+        want[p.key] = tuple(sorted(set(found)))
+    listed: dict = defaultdict(int)
+    for cands in want.values():
+        for aid, _o in cands or ():
+            listed[aid] += 1
     out: dict = {}
-    for k, v in want.items():
-        if v[0] != "candidates":
-            out[k] = (v[0], None, None)
-        elif not v[3]:
-            out[k] = ("none", None, None)
-        elif len(v[3]) > 1 or taken[v[3][0][0]] > 1:
-            out[k] = ("ambiguous", None, None)
+    for k, cands in want.items():
+        ids = tuple(a for a, _o in cands or ())
+        if cands is None:
+            out[k] = ("no_house", None, None, ())
+        elif not cands:
+            out[k] = ("none", None, None, ())
+        elif len(cands) > 1 or listed[cands[0][0]] > 1:
+            out[k] = ("ambiguous", None, None, ids)
         else:
-            out[k] = ("unique", v[3][0][0], v[3][0][1])
+            out[k] = ("unique", cands[0][0], cands[0][1], ids)
     return out
 
 

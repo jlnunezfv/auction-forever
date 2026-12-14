@@ -7,7 +7,7 @@ from auction_forever import accounting as acc
 from auction_forever import outcomes as oc
 from auction_forever.history import HistoryDB
 
-from test_outcomes import H, T0, mail, post, put_mail, put_post
+from test_outcomes import H, T0, dec, journal, mail, post, put_mail, put_post
 
 
 @pytest.fixture
@@ -29,10 +29,10 @@ def chars(db, *names):
                         " ('eu',?,?)", (f"{n}-", n))
 
 
-def buy(db, at, qty, unit, item=2589, buy_for="flip", paper=0):
-    db.conn.execute("INSERT INTO my_buys (region, bought_at, item_id, quantity, unit_price,"
-                    " source, paper, buy_for) VALUES ('eu',?,?,?,?,'buy tab',?,?)",
-                    (at, item, qty, unit, paper, buy_for))
+def buy(db, at, qty, unit, item=2589, buy_for="flip", paper=0, char="Jhul-"):
+    db.conn.execute("INSERT INTO my_buys (region, character, bought_at, item_id, quantity,"
+                    " unit_price, source, paper, buy_for) VALUES ('eu',?,?,?,?,?,'buy tab',?,?)",
+                    (char, at, item, qty, unit, paper, buy_for))
 
 
 def setup_sales(db):
@@ -240,3 +240,146 @@ def test_an_empty_database_reports_without_failing(db):
     r = rep(db, 0, T0)
     assert r["realized"]["totals"].get("ah_contribution_known") == 0
     assert r["cost_basis"]["unknown_cost"]["units"] == 0 and r["conservation"]["ok"]
+
+
+# -- final review: P0-44b cost --------------------------------------------------------------
+def test_cost_units_follow_the_outcome_horizon(db):
+    buy(db, T0 - H, 10, 10)
+    put_post(db, post(1, qty=10, dur=48))
+    put_mail(db, mail(1, T0 + 2 * H, "sold", qty=4))
+    put_mail(db, mail(2, T0 + 30 * H, "sold", qty=6))            # after the 24 h horizon
+    for h, units in ((24, 4), (72, 10), (168, 10)):
+        r = rep(db, horizon_h=h)
+        cb = r["cost_basis"]
+        assert cb["sold_units_reported"] == units == r["realized"]["totals"]["sold_qty"]
+        assert cb["fifo_estimated"]["units"] + cb["unknown_cost"]["units"] == units
+    # the later sale still consumed its lot: a following period sees none left
+    put_post(db, post(2, at=T0 + 60 * H, qty=1))
+    put_mail(db, mail(3, T0 + 62 * H, "sold", qty=1))
+    later = rep(db, T0 + 59 * H, T0 + 61 * H, horizon_h=24)["cost_basis"]
+    assert later["unknown_cost"]["by_reason"] == {"lots_already_used": 1}
+
+
+def test_a_lot_with_no_character_is_never_another_character(db):
+    buy(db, T0 - H, 5, 10, char=None)
+    put_post(db, post(1))
+    put_mail(db, mail(1, T0 + 2 * H, "sold"))
+    cb = rep(db)["cost_basis"]
+    assert cb["fifo_estimated"]["units"] == 0
+    assert cb["unknown_cost"]["by_reason"] == {"lot_character_unknown": 5}
+    assert cb["lot_units_without_character"] == 5
+
+
+def test_the_same_name_on_another_realm_is_another_character(db):
+    buy(db, T0 - H, 5, 10, char="Jhul-Outland")
+    buy(db, T0 - H, 5, 20, item=5471, char="Jhul-Firemaw")
+    put_post(db, post(1, realm="Firemaw"))
+    put_post(db, post(2, item=5471, realm="Firemaw"))
+    put_mail(db, mail(1, T0 + 2 * H, "sold"))
+    put_mail(db, mail(2, T0 + 2 * H, "sold", item=5471))
+    cb = rep(db)["cost_basis"]
+    assert cb["fifo_estimated"]["units"] == 5 and cb["fifo_estimated"]["cost"] == 100
+    assert cb["unknown_cost"]["by_reason"] == {"lot_of_another_character": 5}
+
+
+def test_a_vendor_sale_never_consumes_a_clean_lot(db):
+    buy(db, T0 - 3 * H, 5, 10)
+    journal(db, [dec("i:s:1", 1, 2589, "VENDOR", 5, 3, "confirmed", 5, at=T0 - 2 * H)])
+    put_post(db, post(1))
+    put_mail(db, mail(1, T0 + 2 * H, "sold"))
+    cb = rep(db)["cost_basis"]
+    assert cb["fifo_estimated"]["units"] == 0
+    assert cb["unknown_cost"]["by_reason"] == {"lot_possibly_used_by_vendor_sale": 5}
+    assert cb["vendor_units_holding_lots"] == {"operationally_unvalidated": 5}
+
+
+def test_a_conflicted_vendor_sale_holds_lots_too(db):
+    buy(db, T0 - 3 * H, 5, 10)
+    journal(db, [dec("i:s:1", 1, 2589, "VENDOR", 3, 3, "confirmed", 3, at=T0 - 2 * H)])
+    db.conn.execute("INSERT INTO dj_conflict (region, record_id, payload_hash, kind, raw,"
+                    " found_at) VALUES ('eu','i:s:1','x','decision','',?)", (T0,))
+    put_post(db, post(1))
+    put_mail(db, mail(1, T0 + 2 * H, "sold"))
+    cb = rep(db)["cost_basis"]
+    assert cb["vendor_units_holding_lots"] == {"conflicted": 3}
+    assert cb["fifo_estimated"]["units"] == 2                     # only the clean units
+    assert cb["unknown_cost"]["by_reason"] == {"lot_possibly_used_by_vendor_sale": 3}
+
+
+def test_no_profit_from_costs_whose_proceeds_are_unknown(db):
+    buy(db, T0 - H, 5, 10)
+    buy(db, T0 - H, 5, 10, item=5471)
+    put_post(db, post(1))
+    put_post(db, post(2, item=5471))
+    put_mail(db, mail(1, T0 + 2 * H, "sold", no_price=True))      # proceeds unknown
+    put_mail(db, mail(2, T0 + 2 * H, "sold", item=5471))
+    f = rep(db)["cost_basis"]["fifo_estimated"]
+    assert f["units"] == 10 and f["units_proceeds_unknown"] == 5
+    assert f["cost"] == 50 and f["cost_of_units_proceeds_unknown"] == 50
+    assert f["estimated_profit"] == 475 - 50
+
+
+# -- final review: P0-45b deposits ----------------------------------------------------------
+def test_fully_supported_needs_every_unit_resolved(db):
+    put_post(db, post(1, qty=10, dep=50, dur=48))
+    put_mail(db, mail(1, T0 + 2 * H, "sold", qty=4))              # 6 units still pending
+    r = rep(db, cutoff=T0 + 10 * H)["realized"]
+    assert r["totals"]["pending_qty"] == 6
+    assert r["fully_supported"].get("posts", 0) == 0
+
+
+def test_a_contradictory_deposit_is_counted_apart_never_clipped(db):
+    put_post(db, post(1, qty=5, dep=40))
+    m = mail(1, T0 + 2 * H, "sold")
+    put_mail(db, m)
+    db.conn.execute("UPDATE my_auction_results SET deposit = 90")  # more than the post paid
+    r = rep(db)["realized"]
+    t = r["totals"]
+    assert t["posts_deposit_contradictory"] == 1 and t["deposits_paid_contradictory"] == 40
+    assert t.get("deposit_returned", 0) == 0 and t.get("deposits_paid_known", 0) == 0
+    assert r["fully_supported"].get("posts", 0) == 0
+    assert r["deposits"]["posts_contradictory"] == 1
+    assert "conditional" in r["sensitivity_to_unresolved"]["deposit_lost_range_label"]
+
+
+def test_observed_and_proportional_deposits_are_apart(db):
+    put_post(db, post(1, qty=5, dep=40))
+    put_post(db, post(2, item=5471, qty=5, dep=40))
+    put_mail(db, mail(1, T0 + 2 * H, "sold"))
+    put_mail(db, mail(2, T0 + 2 * H, "sold", item=5471))
+    db.conn.execute("UPDATE my_auction_results SET deposit = 40 WHERE mail_key = 'm1'")
+    d = rep(db)["realized"]["deposits"]
+    assert d["returned_observed_in_mails"] == 40 and d["returned_proportional_estimate"] == 40
+
+
+# -- final review: §5 times --------------------------------------------------------------
+def test_event_cutoff_availability_and_computation_are_apart(db):
+    put_post(db, post(1))
+    put_mail(db, mail(1, T0 + 2 * H, "sold", imported=T0 + 30 * H))
+    r = rep(db)
+    s = r["scopes"]
+    assert s["evidence_event_cutoff"] == CUT and s["evidence_available_until"] == T0 + 30 * H
+    assert s["computed_at"] >= s["evidence_available_until"]
+    early = rep(db, available_by=T0 + 10 * H)                      # imported later: not known yet
+    assert early["realized"]["totals"]["sold_qty"] == 0
+    assert r["realized"]["totals"]["sold_qty"] == 5
+
+
+# -- final review: P0-48 binary sample and evidence records --------------------------------
+def test_api_sample_has_only_full_observations_and_records_disagreements(db):
+    from test_outcomes import auction, house_mail
+    house_mail(db, 1)
+    put_post(db, post(1, market="pve_horde", realm="Firemaw"))                     # not sold
+    put_post(db, post(2, item=5471, qty=10, dur=48, market="pve_horde", realm="Firemaw"))
+    put_mail(db, mail(1, T0 + 24 * H + 60, "expired"))
+    put_mail(db, mail(2, T0 + 2 * H, "sold", item=5471, qty=4))                    # partial
+    put_mail(db, mail(3, T0 + 48 * H + 60, "expired", item=5471, qty=6))
+    auction(db, 100, outcome="sold")                                               # API: sold
+    auction(db, 101, item=5471, qty=10, outcome="sold")
+    a = rep(db, api=True)["api_link"]
+    assert a["grade"] == "heuristic_unique" and a["universe_posts"] == 2
+    assert a["own_outcome_vs_api_outcome"] == {"not_sold:sold": 1}
+    assert a["unique_links_not_full_observations"] == {"partial": 1}
+    (d,) = a["disagreements"]
+    assert d["own_outcome"] == "not_sold" and d["api_link"]["api_label"] == "sold"
+    assert d["mails"][0]["outcome"] == "expired" and d["api_candidates"][0]["auction_id"] == 100
