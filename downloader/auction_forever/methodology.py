@@ -1965,6 +1965,31 @@ outcome, and the eligible sample is the posts that are complete, mature, yes/no 
 conflict-free all at once, counted post by post (adding up each column alone overstates it).
 This is eligibility of the past outcome, not of a forecast shown at the time.</p>
 """),
+        ("selectionbias", "36. Does the calibration sample represent what it predicts? (Phase 0, PR 10D)", """
+<p>Your own results correct the sale chances: each post paired with its mail becomes a case
+(weight 5, halved every 21 days), and for each horizon (2, 8, 24 h) it says sold within the
+hours (1), not (0), or nothing (it ended before: censored). An offline check
+(python -m auction_forever.selectionbias, on a copy of a backup, nothing in the app changes)
+rebuilds exactly the cases each consumer used in the last statistics run (calibration and the
+promised check: items with a model; the A/B arms; the rules A/B window; the fill table at its
+own run time, with only the posts and mails imported by then) and compares it with what that
+run stored. It then keeps every outcome apart (any unit sold, all sold, share sold, sold before
+the horizon, unsold, partial, cancelled, unknown): a cancellation is never a failure to sell.
+A horizon's outcome counts as mature only once a sale inside it must have mailed (the horizon
+plus 8 hours), whatever the outcome, so fast sales are not picked first.</p>
+<p>The same frozen cases are recounted under every combination of four choices: the pairing
+(the calibration's own or the unified engine, without ambiguous or conflicting posts), the
+sales seen only through the auction data (all, without the two possible overlaps, none),
+maturity (off / on), and listings shorter than the horizon (as today: counted when they sold,
+left out when they expired; or left out whatever the outcome). For each choice it reports the
+change alone, the change when it is the only one undone, and its share averaged over every
+order (no single order is credited), with intervals that resample whole items. It also
+reports how often a post reaches the calibration by outcome and group, how often a post can
+be linked to an auction of the downloaded data by outcome (within groups) and against the
+pictures taken before its sale mail, worst and best cases for unknown outcomes, and how
+repeated listings of one item weigh. The chance shown when you posted was not recorded, so
+the effect on the fitted corrections and on Brier or calibration error is not evaluated.</p>
+"""),
     ]
 
 

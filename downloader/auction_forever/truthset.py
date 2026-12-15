@@ -447,6 +447,7 @@ def production_a(conn, region: str, houses, now: int) -> dict:
     mkey = _mail_keys(conn, region)
     houses_of_char = orr._houses_of_characters(conn, region)
     out_cases: list = []
+    case_keys: list = []       # the post key of each case, or api:<house>:<auction>
     post_cases: dict = {}
     used: set = set()
     for post, pick in orr.pair_cases(tuples, mails, houses_of_char, houses):
@@ -455,6 +456,7 @@ def production_a(conn, region: str, houses, now: int) -> dict:
             used.add(pick[4])
         hours = max(0.0, (pick[1] - at) / 3600)
         post_cases[key_of[id(post)]] = (mkey[pick[0]], pick[2])
+        case_keys.append(key_of[id(post)])
         out_cases.append(orr.Case(item, sfx or "", at, unit, qty, dur,
                                   hours if pick[2] == "sold" else None,
                                   hours if pick[2] != "sold" else None,
@@ -472,6 +474,7 @@ def production_a(conn, region: str, houses, now: int) -> dict:
         api.append({"mail": mkey[rowid], "region": region, "house_id": house,
                     "auction_id": auction_id, "item_id": item, "suffix": sfx,
                     "first_seen": first, "quantity": qty, "unit_price": unit})
+        case_keys.append(f"api:{house}:{auction_id}")
         out_cases.append(orr.Case(item, sfx, first, unit, qty, None,
                                   max(0.0, (rat - first) / 3600), None,
                                   orr._weight(first, now), "api"))
@@ -479,6 +482,7 @@ def production_a(conn, region: str, houses, now: int) -> dict:
         houses_of_char.get(r[0].lower()) is not None
         and not houses_of_char[r[0].lower()] & set(houses))}
     return {"post_cases": post_cases, "api_cases": api, "cases": out_cases,
+            "case_keys": case_keys,
             "posts_in_window": len(rows), "population": population,
             "mails_read": len(mails), "since": since, "now": now}
 
@@ -1171,6 +1175,7 @@ def compute(conn, region: str = REGION, now: int | None = None) -> dict:
     # by run() on copies of their own and covered by report_sha256 (P1-64)
     result["main_analysis_sha256"] = sha(json.dumps(result, sort_keys=True, default=str))
     result["_posts_csv"], result["_mails_csv"] = pcsv, mcsv
+    result["_post_rows"] = prow          # for PR 10D; never hashed or written
     return result
 
 
@@ -1248,6 +1253,7 @@ def run(folder: Path, stamp: str, work: Path, out: Path, a201: bool = False) -> 
                      "started_at": started, "finished_at": int(time.time()),
                      "volatile": "run metadata: not part of any deterministic hash"}
     out.mkdir(parents=True, exist_ok=True)
+    result.pop("_post_rows", None)
     (out / "truth_posts.csv").write_text(result.pop("_posts_csv"), encoding="utf-8")
     (out / "truth_mails.csv").write_text(result.pop("_mails_csv"), encoding="utf-8")
     (out / "truthset.json").write_text(json.dumps(result, indent=1, sort_keys=True,
