@@ -130,3 +130,17 @@ def test_missing_root_is_refused(tmp_path):
     with pytest.raises(cid.CodeIdentityError):
         cid.closure(cid.modules(a), cid.RETENTION_ROOTS)
     shutil.rmtree(a)
+
+
+def test_new_inert_constant_in_a_reached_module_is_listed_not_blocking(tmp_path):
+    a = tree(tmp_path / "a", ENGINE)
+    b = variant(tmp_path, "b", **{"labelintegrity.py": ENGINE["labelintegrity.py"]
+                                  + "NEW_RUNS = (('R0', LABEL_RUNS),)\n"})
+    rep = cid.compare_trees(a, b)
+    assert rep["compatible"] and rep["added_inert_constants"] == ["labelintegrity.NEW_RUNS"]
+    c = variant(tmp_path, "c", **{"labelintegrity.py": ENGINE["labelintegrity.py"]
+                                  + "NEW_RUNS = print('side effect')\n"})
+    assert not cid.compare_trees(a, c)["compatible"]
+    d = variant(tmp_path, "d", **{"kpis.py": ENGINE["kpis.py"] + "compute_extra = 1\n",
+                                  "correctionimpact.py": ENGINE["correctionimpact.py"]})
+    assert cid.compare_trees(a, d)["compatible"]

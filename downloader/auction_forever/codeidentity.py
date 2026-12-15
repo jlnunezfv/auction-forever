@@ -20,7 +20,11 @@ shown to compute the same scenarios. This module shows that, or refuses:
   file of the package (migrations, data) is identical.
 
 Definitions outside the closure may differ (report aggregation, CLI,
-documentation, new definitions). They are listed by name, so a report says
+documentation, new definitions). One addition inside a reached module is
+also allowed, and listed apart: a module-level assignment of a new name that
+no definition of the engine's closure names, whose value makes no call
+(`added_inert_constants`): binding it on import changes nothing the old
+code computes. They are listed by name, so a report says
 exactly which source changes it rests on.
 
 Limits, stated: resolution is static. A call through an object (`x.f()`)
@@ -193,6 +197,15 @@ def closure(mods: dict, roots=EXECUTION_ROOTS) -> set[tuple[str, str]]:
     return seen
 
 
+def _inert(node: ast.stmt) -> bool:
+    """A module-level assignment of a new name whose value makes no call:
+    binding it at import has no other effect."""
+    if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+        return False
+    return not any(isinstance(x, (ast.Call, ast.Await, ast.Yield, ast.YieldFrom, ast.NamedExpr))
+                   for x in ast.walk(node.value))
+
+
 def definitions_hash(mods: dict, keys) -> str:
     return _sha(json.dumps(sorted([m, n, mods[m][n][0]] for m, n in keys
                                   if m in mods and n in mods[m])))
@@ -202,7 +215,12 @@ def compare_trees(engine_root: Path, current_root: Path, roots=EXECUTION_ROOTS) 
     """Execution compatibility of two package trees (see the module doc)."""
     a, b = modules(engine_root), modules(current_root)
     reach = closure(a, roots) | closure(b, roots)
-    changed_in, changed_out, added, removed = [], [], [], []
+    changed_in, changed_out, added, removed, inert = [], [], [], [], []
+    engine_reach = closure(a, roots)
+    engine_names = {x.id for mm, nn in engine_reach for x in ast.walk(a[mm][nn][1])
+                    if isinstance(x, ast.Name)} | {
+        x.attr for mm, nn in engine_reach for x in ast.walk(a[mm][nn][1])
+        if isinstance(x, ast.Attribute)}
     for m in sorted(set(a) | set(b)):
         da, db = a.get(m, {}), b.get(m, {})
         for n in sorted(set(da) | set(db)):
@@ -210,7 +228,9 @@ def compare_trees(engine_root: Path, current_root: Path, roots=EXECUTION_ROOTS) 
             if ha == hb:
                 continue
             ref = f"{m}.{n}"
-            if (m, n) in reach:
+            if ha is None and m in a and n not in engine_names and _inert(db[n][1]):
+                inert.append(ref)      # a new constant the engine never names
+            elif (m, n) in reach:
                 changed_in.append(ref)
             elif ha is None:
                 added.append(ref)
@@ -229,6 +249,7 @@ def compare_trees(engine_root: Path, current_root: Path, roots=EXECUTION_ROOTS) 
             "non_python_files_changed": files_changed,
             "changed_outside_closure": changed_out,
             "added_outside_closure": added,
+            "added_inert_constants": inert,
             "removed_outside_closure": removed,
             "compatible": not changed_in and not files_changed}
 

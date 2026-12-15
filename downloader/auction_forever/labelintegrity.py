@@ -703,94 +703,11 @@ def _zero_moves(base: dict, other: dict, col: str) -> dict:
 
 
 def impact_report(folder: Path, stamp: str, work: Path, region: str = REGION,
-                  settings: dict | None = None) -> dict:
-    """10E.2: every label run of the PR 7B engine against S0r (the rebuilt-
-    rollup baseline), with the same inputs and effective settings (each run
-    file is checked against them), through 7B's own comparison: statistics,
-    exported projection, thresholds, cohorts (gear / liquidity / direct vs
-    market-wide), near-threshold rows, the calibration path (an incidental
-    refit by the unchanged engine), key fields and zero-to-positive moves.
-    No second statistical engine; no predictive or economic claim."""
-    from . import pitbacktest
-    conn = pitbacktest.open_backup(folder, stamp)
-    try:
-        run = ci.stored_run(conn, region, settings)
-        inputs = ci.inputs_of(conn, folder, stamp, region, run, None, None)
-        stored = ci.kpi_rows(conn, region)
-        classes = ci.item_classes(conn)
-        days: dict = {}
-        for (h,) in conn.execute("SELECT DISTINCT house_id FROM snapshots WHERE region = ?",
-                                 (region,)).fetchall():
-            for day in range(run["now"] // 86400 - kpis.ENGINE_DAYS - 1, run["now"] // 86400 + 1):
-                st = kpis.day_status(conn, region, h, day)
-                days[st] = days.get(st, 0) + 1
-    finally:
-        conn.close()
-    names = ["S0", "S0r", "S1"] + [n for n, _f, _r in LABEL_RUNS]
-    heads: dict = {}
-
-    def load(n: str) -> dict:
-        # One run at a time: fourteen 7B result files at once exhaust memory.
-        r = ci.load_scenario(Path(work), n, inputs)
-        if r is None:
-            raise LabelIntegrityError(f"scenario {n} not computed yet (--scenario {n})")
-        heads[n] = {"flags": r["flags"], "seconds": r.get("seconds"),
-                    "content_sha256": r["content_sha256"]}
-        return r
-
-    out: dict = {}
-    with ci.settings_in_effect(run):
-        s0, s0r = load("S0"), load("S0r")
-        acceptance = {"S0_equals_stored": ci.stored_equal(stored, s0),
-                      "rollup_rebuild_S0_vs_S0r": ci._strip(ci.compare(s0, s0r)),
-                      "label_score_S0r": ci.l1_score(s0r)}
-        del s0, stored
-        for n in names[2:]:
-            r = load(n)
-            cmp = ci.compare(s0r, r)
-            touched = {str(i) for t in r["touched"].values() if isinstance(t, dict)
-                       for i in t.get("items", [])}
-            for t in r["touched"].get("labels", {}).values():
-                if isinstance(t, dict):
-                    touched |= {str(i) for i in t.get("items", [])}
-            direct = [k for k in cmp["changed_keys"] if k.split("|")[1] in touched]
-            out[n] = {
-                "flags": r["flags"],
-                "touched": {c: ({k: v for k, v in t.items() if k != "items"}
-                                | {"items": len(t["items"])} if isinstance(t, dict)
-                                and "items" in t else
-                                {f: ({k: v for k, v in x.items() if k != "items"}
-                                     | {"items": len(x["items"])}) if isinstance(x, dict)
-                                 and "items" in x else x for f, x in t.items()})
-                            for c, t in r["touched"].items()},
-                "comparison": ci._strip(cmp),
-                "direct_vs_market_wide": {"rows_changed": len(cmp["changed_keys"]),
-                                          "direct": len(direct),
-                                          "market_wide": len(cmp["changed_keys"]) - len(direct)},
-                "key_fields": {c: cmp["columns"][c] for c in KEY_FIELDS if c in cmp["columns"]},
-                "zero_moves": {c: _zero_moves(s0r, r, c) for c in ("sold_units",
-                                                                   "velocity_per_hour")},
-                "cohorts": ci.cohorts(s0r, cmp, touched, classes),
-                "near_threshold": ci.near_threshold(cmp),
-                "calibration_path": ci.calibration_path(cmp),
-                "label_score_vs_sale_mails": ci.l1_score(r)}
-            del r, cmp
-    results = {"acceptance": acceptance, "runs": out,
-               "day_status_in_engine_window": dict(sorted(days.items())),
-               "thresholds": {"relevant_price_rel": ci.RELEVANT_PRICE,
-                              "relevant_chance_abs": ci.RELEVANT_CHANCE,
-                              "relevant_demand_rel": RELEVANT_CHANGE},
-               "not_evaluated": "predictive accuracy and economic improvement: no recorded"
-                                " forecasts, no replay; a changed exported field is not a"
-                                " changed decision (7B POLICY_NOTE)",
-               "incidental_refit": "the unchanged engine refits market-level figures"
-                                   " (calibration, probabilities) on an isolated copy;"
-                                   " calibration_path counts rows changed only that way"}
-    header = {"inputs": inputs, "settings_effective": ci.effective_settings(run["settings"]),
-              "runs": {n: heads[n] for n in names},
-              "production_unchanged": True}
-    return {"header": header, "results": results,
-            "results_sha256": ts.sha(json.dumps(results, sort_keys=True, default=str))}
+                  settings: dict | None = None, **kw) -> dict:
+    """10E.2's report: labelimpact.impact_report (report aggregation only,
+    kept apart from the scenario code; review P0-71b)."""
+    from . import labelimpact
+    return labelimpact.impact_report(folder, stamp, work, region, settings, **kw)
 
 
 # -- 3c. retention-safe sensitivity (review P0-74) --------------------------------------------
@@ -1460,13 +1377,27 @@ def main(argv: list[str] | None = None) -> int:
         ap.add_argument("stamp")
         ap.add_argument("--work", required=True, help="the PR 7B work folder of the label runs")
         ap.add_argument("--settings", help="the settings JSON given to the 7B runs")
+        ap.add_argument("--engine-code", help="the auction_forever package that made the 7B"
+                                              " label runs (default: this code)")
+        ap.add_argument("--engine-commit")
+        ap.add_argument("--retention-work", help="the work folder of the retention-safe runs")
+        ap.add_argument("--retention-code", help="the package that made them")
+        ap.add_argument("--retention-commit")
         ap.add_argument("--out", required=True)
         a = ap.parse_args(argv[1:])
         settings = (json.loads(Path(a.settings).read_text(encoding="utf-8"))
                     if a.settings else None)
+        from . import codeidentity, labelimpact
         try:
-            rep = impact_report(Path(a.backups), a.stamp, Path(a.work), REGION, settings)
-        except (LabelIntegrityError, ci.ImpactError) as exc:
+            rep = impact_report(
+                Path(a.backups), a.stamp, Path(a.work), REGION, settings,
+                engine_code=Path(a.engine_code) if a.engine_code else None,
+                engine_commit=a.engine_commit,
+                retention_work=Path(a.retention_work) if a.retention_work else None,
+                retention_code=Path(a.retention_code) if a.retention_code else None,
+                retention_commit=a.retention_commit)
+        except (LabelIntegrityError, ci.ImpactError, labelimpact.LabelImpactError,
+                codeidentity.CodeIdentityError) as exc:
             print(json.dumps({"refused": str(exc)}))
             return 2
         Path(a.out).write_text(json.dumps(rep, indent=1, sort_keys=True, default=str),
