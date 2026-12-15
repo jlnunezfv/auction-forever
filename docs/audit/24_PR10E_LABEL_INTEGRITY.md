@@ -1,315 +1,499 @@
 # 24 — PR 10E: Outcome classification and label integrity
 
-Phase 0, PR 10E. Offline only: `python -m auction_forever.labelintegrity <backups> <backup> <workdir> <out>`
-copies a backup, migrates the copy, reads it and deletes it. Nothing in the app, the live
-databases, the statistics, the export or the pricing changes. No rule is activated, no consumer
-is migrated, no model is refit, no global demand factor is touched. A2-01 (`reappear_fix`) stays
-off in production; it appears here only as an offline scenario.
+Phase 0, PR 10E. Everything here runs offline, on copies of a backup:
 
-Status: **unmerged until independent review and explicit approval.**
+- **Diagnosis:** `python -m auction_forever.labelintegrity <backups> <backup> <workdir> <out>` runs the diagnosis on one copy and the actual A2-01 repair on a second copy.
+- **Label scenarios:** the PR 7B engine runs each one on its own copy, with `python -m auction_forever.correctionimpact ... --scenario LS|LU|LZ|LN|C1|C2|…`.
+- **10E.2 report:** `python -m auction_forever.labelintegrity impact ...`.
 
-Inputs: backup 20261213-130333, house 114 (EU, PvE Horde), analysis window the last 7 days
-before the stored statistics cutoff (1796556649 to 1797161449, 9,923,483 auctions ended,
-293,797 still listed at the cutoff). Input fingerprint `14947c4be7dc06c2` (three backup parts,
-sha256 in the output), identical before and after the run. Two runs on fresh copies gave the
-same `main_analysis_sha256` (see §12). PR 10D's main hash inside this run is 271c77df, the
-same as PR 10D v3, so the 10D population and outcomes used here are the merged ones.
+Nothing in the app changes: not the live databases, the statistics, the export, the pricing or any setting. No rule is activated, no consumer is migrated, no model is fitted, and no global demand factor is touched. A2-01 (`reappear_fix`) stays off in production.
 
-Outputs: `/mnt/project-files/phase0/pr10e/real-20261213/labelintegrity.json`.
+Status: version 2, after the independent review of 15-12-2026 (§13). The review split the work in two:
+
+- **10E.1, corrected diagnosis and evidence integrity:** §1–§12.
+- **10E.2, full offline correction impact:** §14.
+
+**Unmerged until independent review and explicit approval.**
+
+**Inputs**
+
+- Backup 20261213-130333, house 114 (EU, PvE Horde).
+- Analysis window: the 7 days before the stored statistics cutoff (1796556649 to 1797161449). 9,923,483 auctions ended in the window; 293,797 were still listed at the cutoff.
+- Input fingerprint `14947c4be7dc06c2`. It is identical on both copies, and before and after the run.
+- PR 10D's main hash inside this run is 271c77df, which is the merged 10D v3.
+
+**Reproducibility**
+
+Two runs on fresh copies, with code 4336db9 frozen, gave identical hashes: `main_analysis_sha256` fce43a91… and `report_sha256` 517b1e84….
+
+Outputs are in `/mnt/project-files/phase0/pr10e/real-20261213-v2/`.
 
 ## 1. Three layers
 
-| Layer | What it is | Where it lives | This PR |
+| Layer | What it is | Where it lives |
+|---|---|---|
+| 1. Market observations | API pictures (identity, first and last sighting, time left, quantity, disappearance, reappearance), in-game sightings, mails | `auctions`, `addon_*`, mails |
+| 2. Event classification | sold / expired / cancelled / unknown per auction; in this PR also **uncertain** (neither a sale nor a cancellation is supported) | `history.record`, `saleclock`, `kpis._UNITS` |
+| 3. Label eligibility | target, horizon, contracted duration, full vs any, maturity, identity and timing confidence, conflicts, forecast agreement | `selectionbias.outcome` (10D), `target_b_level` (§9) |
+
+A layer-2 class never becomes a layer-3 label by itself.
+
+## 2. Classifier inventory and consumers
+
+| Rule | Code | What it does | Issue |
 |---|---|---|---|
-| 1. Market observations | auction present/absent per picture, time-left bucket, quantity, price, gap between pictures, in-game sightings, mails | `auctions`, `addon_*`, mails | read only; evidence reported (§3) |
-| 2. Economic event classification | sold / partial / expired / cancelled / still listed / unknown per auction | `history.record` (+ `saleclock`), `kpis._UNITS` | inventoried (§2), alternative rules as offline scenarios (§5) |
-| 3. Label eligibility | target, horizon, contracted duration, full vs any, maturity, identity and timing confidence, conflicts, forecast/action agreement | `selectionbias.outcome` (10D), production `ownresults.Case.outcome` (target C) | target B candidate v1, offline (§9) |
+| Disappearance | `history.guess_outcome` | Compares the time left with the gap since the last picture to call the auction sold, expired or unknown. With `EXPIRY_CLOCK`, an auction gone before the latest lower bound of its end is sold. | Timing comes from buckets: SHORT 0–0.5 h, MEDIUM 0.5–2 h, LONG 2–12 h, VERY_LONG 12–48 h. |
+| Exact clock | `saleclock.p_sold` | Gives each unknown a sale probability; at 0.999 or more the unknown becomes sold. | Model-based, not observed. |
+| Relist | `history.record` | A sale becomes a cancellation when a new auction in the same picture has the same item, suffix and remaining quantity, at the same or a lower price. | No seller identity. "New" also takes in reappearing auctions (A2-01). |
+| Undercut | `history.record` | A sale becomes a cancellation when an auction listed before and after it is at most 0.95 × its price. | Two constants for the same threshold (A2-06), both 0.95 today. |
+| Units | `kpis._UNITS` | Cancelled sales: their remaining units are cancelled. Unknowns: quantity × `COALESCE(p_sold, _W)` counts as sold, with no cancellation check (A2-02). Gaps over 2 h are left out. | A2-02 inconsistency. |
 
-A layer-2 class never becomes a layer-3 label by itself: a "sold" auction from the market data
-is not a label for your calibration, and an own post's outcome is a label only when the 10D
-eligibility rules and the target B rules below hold.
+**Consumers of these classes** (also in the output, as `consumers`)
 
-## 2. Classifier inventory and root causes
+| Consumer | Covered by the 7B recompute? |
+|---|---|
+| `kpis` rollups and `sales_hourly` | Yes |
+| `analysis.market_v2` (statistics and export; the relist share comes from `addon_sellers`) | Yes |
+| `filltable` | Yes |
+| `ownresults` | Yes |
+| `backtest` | Only when it is on |
+| Survival / sellmodel holdout | No |
+| `cancellations._signals` (writes the signal) | No |
+| `intrahour.refine` (writes `p_sold`) | No |
+| Portfolio, accounting, dashboard, checks, the 7A replay | No: display or replay only |
 
-| Rule | Code | What it does | Defect class |
-|---|---|---|---|
-| Disappearance | `history.guess_outcome` | gone with more time left than the gap since the last picture: sold; less: expired; otherwise unknown. `EXPIRY_CLOCK`: gone before the latest lower bound of its end: sold | timing uncertainty (bucket widths: SHORT 0–0.5 h, MEDIUM 0.5–2 h, LONG 2–12 h, VERY_LONG 12–48 h) |
-| Exact clock | `saleclock.p_sold` | per-auction sale probability from its first sighting; ≥ 0.999 turns an unknown into sold | model-based, not observed |
-| Relist | `history.record` | a sold auction becomes "relist" (cancelled) when, in the same picture, an auction not in the previous picture has the same item, suffix and exactly the remaining quantity at ≤ price | **no seller identity**; "not in the previous picture" also includes reappearing auctions (A2-01) |
-| Undercut | `history.record` | else "undercut" when an auction of the same item listed before and still listed is ≤ 0.95 × its price | two constants (A2-06): online `CANCEL_UNDERCUT` hard-coded, `kpis.UNDERCUT` only for the batch re-check; both 0.95 today |
-| Units | `kpis._UNITS` | sold with relist/undercut → remaining quantity cancelled; unknown → quantity × `COALESCE(p_sold, _W)` as sold, **without the relist/undercut check** (A2-02); gaps > `MAX_GAP_H` (2 h) left out | A2-02 inconsistency |
+**Labels in the window (auctions)**
 
-Labels in the window (auctions):
-
-| | expired | sold (no signal) | sold, relist | sold, undercut | unknown |
+| | expired | sold, no signal | sold, relist | sold, undercut | unknown |
 |---|---:|---:|---:|---:|---:|
 | gear | 843,839 | 604,121 | 285,210 | 3,814 | 929,091 |
 | non-gear | 1,884,808 | 1,670,242 | 1,332,152 | 49,167 | 2,321,039 |
 
-Relist turns 41 % of all "sold" auctions into cancellations (32 % of gear, 44 % of non-gear).
+Relist turns 41 % of the auctions **first inferred as sold** into cancellations: 32 % of gear, 44 % of non-gear. These are inferred sales, not independently confirmed ones.
 
-## 3. Evidence quality: relist and undercut
+**S0 fidelity.** The S0 rebuilt here equals `kpis._units_sql()` run on the same copy, window and `EXACT_CLOCK`: 0 of 54,135 item/suffix rows differ. Totals:
 
-### 3.1 Paired test (how often would the relist signal fire without a relist?)
-
-For every auction that ended in the window, the same relist test (same item, suffix, quantity
-left, price ≤, "new" in that picture) is run at two pictures: the one where it disappeared and
-the last one where it was still present. The last-present picture is a placebo: no relist of
-this auction can have happened yet.
-
-| class (non-gear) | auctions | candidate at disappearance | candidate at last sighting | only at disappearance |
-|---|---:|---:|---:|---:|
-| expired | 1,869,966 | 76.6 % | 78.2 % | 8.6 % |
-| unknown | 1,811,847 | 75.5 % | 78.9 % | 8.0 % |
-| sold, no signal | 751,165 | 0.0 % (by definition) | 62.4 % | 0.0 % |
-| sold, relist | 578,438 | 99.9 % | 83.8 % | 16.2 % |
-| sold, undercut | 46,156 | 0.0 % | 32.2 % | 0.0 % |
-
-| class (gear) | auctions | at disappearance | at last sighting | only at disappearance |
-|---|---:|---:|---:|---:|
-| expired | 839,487 | 51.6 % | 50.6 % | 14.4 % |
-| unknown | 811,345 | 51.3 % | 51.7 % | 13.4 % |
-| sold, no signal | 331,154 | 0.0 % | 29.7 % | 0.0 % |
-| sold, relist | 140,697 | 100 % | 68.4 % | 31.6 % |
-
-Reading: a matching "new" stack is present in about three quarters of all non-gear pictures and
-half of gear pictures whatever happened to the auction, and almost as often before it ended as
-when it ended. For most relist labels the signal is the market's base rate, not a relist. The
-excess "only at disappearance" (16.2 % vs 8.6 % non-gear, 31.6 % vs 14.4 % gear) is where a real
-relist can hide. Caveat kept: a cheaper new stack also lowers the chance that the auction sells,
-so a candidate is not independent of the outcome; this test bounds the signal, it does not
-identify single relists.
-
-Candidates at disappearance for relist labels (multiplicity): non-gear 1: 245,432; 2: 152,375;
-3+: 933,558 (787 with 0, labelled by the online rule from a picture this rebuild does not see);
-gear 1: 55,366; 2: 22,079; 3+: 207,765. 70 % of non-gear relist labels had three or more equally
-good candidates.
-
-### 3.2 Seller identity
-
-`addon_auctions` holds 17,849,281 in-game rows, 994 with a seller; 0 relist pairs have a seller
-on both sides. **The storage cannot identify a relist by its seller.** The mechanism of an
-individual relist label cannot be established from stored data.
-
-### 3.3 Reappearing references (A2-01, Q3)
-
-| | window |
+| Class | Units |
 |---|---:|
-| relist labels | 1,617,362 |
-| reference stored | all (0 missing in this window) |
-| reference reappears at some time | 5,061 |
-| reference **not new in that picture** (reappeared, A2-01) | 2,788 |
-| … with another genuinely new candidate (signal survives the repair) | 2,028 |
-| … with no other new candidate (signal does not survive) | 760 |
+| Genuine sold | 38,806,032 |
+| Cancelled | 11,879,077 |
+| Expired | 26,284,899 |
+| Unknown counted as sold | 19,309,678.8 |
 
-The earlier 8,285 figure (audit 04) counted references to auctions that reappear at any time.
-A reference to an auction that reappears later is not evidence against the relist; only a
-reference that was not new in that picture is. After the isolated A2-01 repair **760 of 1.62 M
-relist labels lose their evidence** (0.05 %). A2-01 does not explain the relist problem.
+## 3. Relist and undercut evidence (P0-69)
 
-### 3.4 Undercut
+The relist test is run at two pictures:
 
-52,981 auctions (4.2 M units, mostly large commodity stacks). None of your linked posts carries
-an undercut label, so its accuracy has no own evidence (§6). Whether Forever buyers buy the
-cheapest stack first, which would make undercut strong evidence for commodities, is not known
-and is not claimed. Undercut's independent predictive value is **not evaluable** here (Q5).
+- **E** is the picture where the auction disappeared. A *candidate* there is a new auction with the same item, suffix and remaining quantity, at the same or a lower price.
+- **L** is the last picture where the auction was still listed, so nothing can have been taken back yet.
+
+An auction seen in only one picture has **no prior-picture evidence**. That is a state of its own; it is never read as "no candidate".
+
+**These counts describe how often the test fires by chance. They do not estimate relist precision.**
+
+### 3.1 Conditioned on the classifier
+
+The relist labels were selected *because* they had a candidate at E, so their E+ share is 1 by construction.
+
+| class (non-gear) | auctions | E+L+ | E+L− | E−L+ | E−L− | E+ no prior | E− no prior |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| sold, relist | 1,332,152 | 36.4 % | 7.0 % | 0.0 % | 0.0 % | **56.6 %** | 0.0 % |
+| sold, no signal | 1,670,242 | 0 | 0 | 28.1 % | 16.9 % | 0 | 55.0 % |
+| expired | 1,884,808 | 67.4 % | 8.6 % | 10.3 % | 13.0 % | 0.5 % | 0.3 % |
+| unknown | 2,321,039 | 52.7 % | 6.2 % | 8.8 % | 10.3 % | 11.0 % | 11.0 % |
+
+Gear relist labels: E+L+ 33.8 %, E+L− 15.6 %, E+ with no prior picture 50.7 %. **More than half of all relist labels have no prior-picture evidence.**
+
+### 3.2 Independent of the signal
+
+Here every disappearance is grouped by the classifier's first inference (sold whatever its signal, expired, unknown). The grouping is never conditioned on the signal under investigation. Among auctions with a prior picture, the table gives the share with a candidate at E and at L, then the discordant pairs (E+L− against E−L+).
+
+| segment, inference | E+ / L+ | E+L− : E−L+ | ratio |
+|---|---|---|---:|
+| non-gear, sold | 42.0 % / 70.4 % | 93,683 : 483,761 | 0.19 |
+| non-gear, expired | 76.6 % / 78.2 % | 161,552 : 193,106 | 0.84 |
+| non-gear, unknown | 75.5 % / 78.8 % | 144,163 : 204,465 | 0.71 |
+| gear base, sold | 48.9 % / 73.8 % | 20,535 : 75,504 | 0.27 |
+| gear suffix, sold | 12.8 % / 13.2 % | 23,871 : 24,758 | 0.96 |
+| gear suffix, expired | 27.3 % / 23.8 % | 74,892 : 59,840 | 1.25 |
+
+By liquidity:
+
+- **Most liquid quartile (q4, 99 % of units):** a new candidate is *less* frequent at the disappearance than one picture earlier, in every class (ratios 0.19–0.86).
+- **Thin markets:** the ratio is above 1 in every class. In q1:
+
+| q1 | sold | expired |
+|---|---:|---:|
+| non-gear | 4.2 | 2.1 |
+| gear suffix | 2.6 | 2.0 |
+| gear base | 25 (n = 223) | 4.7 |
+
+**Reading**
+
+- In dense markets the relist test fires at the coincidence rate or below it. A stack that disappears is no more likely to be followed by a matching new one than the market's background suggests.
+- In thin markets a new matching stack follows an end more often than chance. That holds after expiries too, where sellers often repost, and the excess among sales is larger in some segments.
+- That is compatible with some real relists in thin markets, but it does not identify them. A cheaper new stack also lowers the chance of a purchase, so no comparison here is a clean placebo for sales.
+
+### 3.3 Multiplicity and the strict rule
+
+The strict rule needs all of these:
+
+- exactly one candidate at E;
+- prior-picture evidence;
+- no candidate at L;
+- a gap of 2 h or less.
+
+| Relist labels with exactly one candidate | 300,798 |
+|---|---:|
+| Candidate absent at the last picture | 64,884 |
+| … of which gap over 2 h | 630 |
+| … **strict** | **64,254** |
+| Candidate already present at the last picture | 81,232 |
+| No prior-picture evidence | 154,682 |
+
+Version 1 counted the 154,682 labels with no prior picture as strict. That was a defect; it is now fixed and tested.
+
+Multiplicity (end × last, non-gear): 933,558 relist labels had 3 or more candidates at the end, and 536,517 of those had no prior picture.
+
+### 3.4 Reappearing references (A2-01)
+
+- 2,788 relist references were not new in their picture.
+- Of those, 760 labels have no other new candidate and lose their only evidence; 2,028 keep another candidate.
+- 5,061 references reappear at some time. A later reappearance is not evidence against the relist.
+
+### 3.5 Seller identity
+
+The check uses the full API identity on both sides: region, house and auction. An in-game row counts only when it was matched to that API auction and scanned while the auction was listed. Client ids are never compared with API ids.
+
+| Evidence | Count |
+|---|---:|
+| `addon_sellers` rows | 208 |
+| In-game rows | 17,849,281 |
+| … with a seller | 994 |
+| Relist labels with a seller on their own side | 10 |
+| Relist pairs with a seller on both sides | **0** |
+| Pairs with the same seller | 0 |
+
+Sellers are only kept for the scans the addon retained (between 1796065214 and 1797159059). **The stored data cannot identify a relist by its seller.**
+
+### 3.6 Undercut
+
+52,981 auctions (4.2 M units, mostly large commodity stacks) carry an undercut label. None of your linked posts has one, so its accuracy has no own evidence. Whether Forever buyers take the cheapest stack first is not known, and this report does not claim it.
+
+### 3.7 Limitations
+
+- The quantity compared is the units left at the last sighting; a change between the last picture and the disappearance is not seen.
+- A candidate can belong to anyone.
+- Pictures older than the retention are pruned, so windows longer than 7 days are not comparable.
 
 ## 4. Unknown outcomes and timing
 
-Unknown auctions: 3.25 M (39.5 M units) in 7 days; 99 % have an exact-clock probability. The
-production weighting counts 19.3 M of those units as sold: 33 % of the S0 demand proxy
-(58.1 M). Mean weight by liquidity quartile (gear): q1 0.32, q4 0.40; non-gear q4 0.44.
-Weight bins (auctions): 0.2–0.4 2.11 M, 0.4–0.6 0.35 M, 0.6–0.8 0.10 M, 0.8–1.0 0.68 M.
+**Market unknowns.** 3.25 M auctions (39.5 M units) in 7 days; 99 % have an exact-clock probability.
 
-Own evidence (linked posts, selected): unknown labels on 57 posts that sold nothing had mean
-p_sold 0.27; on 5 posts that sold, 0.81; on 8 unresolved, 0.89. Ordered in the right direction,
-but 57 × 0.27 ≈ 15.6 expected sales where there were none, against 5 × 0.81 ≈ 4.1 for the
-5 real sales. No new global probability is proposed; E6 (left unknown) gives the lower bound.
+- The production weighting counts 19.3 M of those units as sold: 33 % of the S0 demand proxy (58.1 M).
+- Weight bins (auctions): 0.2–0.4: 2.11 M; 0.4–0.6: 0.35 M; 0.6–0.8: 0.10 M; 0.8–1.0: 0.68 M.
 
-Timing (three clocks kept apart: sale, API disappearance, mail): on 58 linked posts the sale
-mail came a median 0.33 h before the next picture showed the auction gone (p90 +4.5 h,
-min −14.3 h, which points to a heuristic link error, not a 14 h mail lead). 24 % arrive more
-than 1 h after the disappearance, 10 % more than 4 h. This is a selected subset, not a universal
-maximum. Sales mailed after the listing ended: 8 of 29 (2 h listings, 0.6–1.2 h after), 11 of
-115 (8 h, 0.4–1.6 h). 2 h with bounds (target B, full stack):
+**Own evidence.** This sample is selected and is not extrapolated to the market.
 
-| sale up to … before mail | established | undetermined | rate | bounds |
-|---|---:|---:|---:|---|
-| 1 h | 358 | 25 | 31.2 % | 29.2–35.6 % |
-| 2 h | 342 | 41 | 32.7 % | 29.2–40.1 % |
-| 4 h | 315 | 68 | 35.5 % | 29.2–47.1 % |
-| 8 h | 291 | 92 | 38.2 % | 29.2–52.9 % |
+| Population | Unknowns on confirmed expiries | Unknowns on all-sold posts |
+|---|---|---|
+| Clean | 57, Σp_sold 15.6 | 4, Σp_sold 3.8 |
+| Retrospective | 57, Σp_sold 15.6 | 5, Σp_sold 4.1 |
 
-At 8 h and 24 h the bounds are within 1 point; 2 h remains not identifiable without the sale time.
+The weights are ordered correctly (mean 0.27 against 0.95), but their absolute calibration looks poor here: about 19 expected sales where 4 happened.
 
-## 5. Offline label scenarios (7 days, all houses' auctions of the window)
+**Three clocks: sale, API disappearance and mail**
 
-Rules: relist existing / new_reference (a genuinely new candidate exists) / strict (exactly one
-candidate, absent at the last present picture) / off; undercut existing / off; unknown weighted /
-relist_checked (weight 0 when a relist candidate exists at disappearance, the A2-02 fix) /
-left_unknown; reappeared kept / left_out (A2-01 approximation). Units only move between classes:
-the tests check that no unit is created (§11).
+- On 58 linked posts, the sale mail arrived a median 0.33 h before the next picture showed the auction gone (p90 +4.5 h).
+- The minimum, −14.3 h, points to a heuristic link error. Such posts are now flagged as temporally uncertain (§6).
+- The mail-lag sample is selected and is no universal maximum.
+- Sales mailed after the listing ended: 8 of 29 two-hour listings and 11 of 115 eight-hour listings. The 2 h horizon is treated separately (§9).
 
-| scenario | cancelled auctions | genuine units | unknown as sold | demand proxy | items ±10 % (down/up) |
-|---|---:|---:|---:|---:|---|
-| S0 existing | 1,659,832 | 38.81 M | 19.31 M | 58.12 M | — |
-| S1 A2-01 isolated | 1,644,109 | 37.59 M | 19.31 M | 56.90 M | 26 / 0 |
-| E1 relist new reference | 1,659,144 | 38.82 M | 19.31 M | 58.13 M | 0 / 0 |
-| E2 relist strict | 270,748 | 43.55 M | 19.31 M | 62.86 M | 0 / 6,546 |
-| E3 relist off | 52,730 | 46.48 M | 19.31 M | 65.79 M | 0 / 15,325 |
-| E4 undercut off | 1,607,102 | 43.01 M | 19.31 M | 62.32 M | 0 / 833 |
-| E5 unknowns relist-checked | 1,659,832 | 38.81 M | 15.28 M | 54.09 M | 12,070 / 0 |
-| E6 unknowns left unknown | 1,659,832 | 38.81 M | 0 | 38.81 M | 47,686 / 0 |
-| C cumulative (S1 + E2 + E5) | 265,056 | 42.28 M | 15.28 M | 57.56 M | 7,369 / 2,462 |
-| C without reappeared | 270,748 | 43.55 M | 15.28 M | 58.83 M | 7,257 / 2,482 |
-| C without strict relist | 1,644,765 | 37.58 M | 15.28 M | 52.86 M | 12,244 / 0 |
-| C without unknown check | 265,056 | 42.28 M | 19.31 M | 61.59 M | 17 / 6,491 |
+## 5. Label scenarios (P0-70)
 
-(53,633 items compared.) The S1 drop in genuine units (−1.2 M) is the reappeared auctions' own
-false sales (PR 10B), not relist. The cumulative candidate leaves the total demand proxy almost
-unchanged (−1 %) because two corrections of opposite sign cancel in total, while moving single
-items both ways: totals hide the item-level effect. By segment: gear relist cancellations
-286,972 → 48,862 (C), gear genuine units +40 %, gear demand +7 %; non-gear demand −1 %.
+The event class and the weight used for sold units are now separate.
 
-**Statistics and export projections were not recomputed** for these scenarios: the 7B engine
-(`correctionimpact`) has no label-rule flags yet, and adding them is a change to that engine.
-The demand proxy above is the `kpis._UNITS` quantity the statistics are built from; the effect on
-exported prices is unknown. This is a stated limitation and a precondition for any activation
-proposal (§10).
+- **Partial purchases** (units bought while the auction was listed, 3.93 M) are evidence and never move. Only the terminal units change class.
+- **Conservation:** every scenario conserves units and has no negative class (0 of 54,135 items fail). This is also tested.
 
-## 6. Own validation (confusion tables)
+**Relist rules**
 
-Universe: your posts with a unique heuristic API link (`outcomes.api_links`), outcome from the
-unified engine. Evidence grade: heuristic_unique link + unified mail pairing. **Not a confirmed
-identity, and not representative**: linkability depends on the outcome (10A/10D: sold posts are
-linked far less often). 204 posts: 57 sold everything, 125 sold nothing, 1 partial, 1 ambiguous,
-20 unresolved. Rows are the truth, columns the class each rule set gives.
+| Rule | A relist label without enough evidence becomes |
+|---|---|
+| existing | — (the current rule) |
+| new_reference | sold, unless a genuinely new candidate exists |
+| strict, else sold | sold: the disappearance inference |
+| strict, else **uncertain** | uncertain, neither a sale nor a cancellation. Its point estimate uses the engine's unknown weight; its bounds are 0 and 1. |
+| off | sold, always |
 
-S0 (existing):
+**Unknown weights** (this changes the weight, not the class)
 
-| truth (n) | sold | cancelled | expired | unknown (weighted) | still listed |
-|---|---:|---:|---:|---:|---:|
-| all sold (57) | 42 | **9** | 1 | 5 | 0 |
-| none sold (125) | **1** | 1 | 66 | 57 | 0 |
-| partial (1) | 1 | 0 | 0 | 0 | 0 |
-| ambiguous (1) | 1 | 0 | 0 | 0 | 0 |
-| unresolved (20) | 3 | 1 | 5 | 8 | 3 |
+| Rule | Weight |
+|---|---|
+| weighted | production |
+| relist_zero | 0 when a relist candidate exists. **A heuristic policy choice, not a proven correction.** |
+| no_terminal | 0: the lower bound |
 
-By segment (S0, all sold): commodity 19 (5 cancelled), gear 23 (1 cancelled, 1 expired), other
-15 (3 cancelled).
+| scenario | cancelled | uncertain | genuine | unknown as sold | demand point | demand bounds | items ±10 % (↓/↑) | zero→pos / pos→zero |
+|---|---:|---:|---:|---:|---:|---|---|---|
+| S0 existing | 11.88 M | 0 | 38.81 M | 19.31 M | 58.12 M | 38.8–78.3 M | — | — |
+| S1x A2-01 exclusion approximation | 11.49 M | 0 | 37.59 M | 19.31 M | 56.90 M | 37.6–77.1 M | 26 / 0 | 0 / 0 |
+| A2-01 actual repair (§7) | 11.50 M | 0 | 38.02 M | 19.64 M | 57.66 M | 38.0–78.0 M | 6 / 2 | 0 / 0 |
+| E1 new reference | 11.87 M | 0 | 38.82 M | 19.31 M | 58.13 M | — | 0 / 0 | 0 / 0 |
+| E2 strict, else sold | 5.53 M | 0 | 45.15 M | 19.31 M | 64.46 M | 45.2–84.7 M | 0 / 9,933 | 0 / 0 |
+| **E2u strict, else uncertain** | 5.53 M | 6.35 M | 38.81 M | 19.31 M | 64.30 M | 38.8–84.7 M | 0 / 9,797 | 0 / 0 |
+| E3 relist off | 4.20 M | 0 | 46.48 M | 19.31 M | 65.79 M | — | 0 / 15,325 | 4 / 0 |
+| E4 undercut off | 7.68 M | 0 | 43.01 M | 19.31 M | 62.32 M | — | 0 / 833 | 0 / 0 |
+| E5 unknown relist_zero | 11.88 M | 0 | 38.81 M | 15.28 M | 54.09 M | — | 12,070 / 0 | 0 / 11 |
+| E6 unknown no_terminal | 11.88 M | 0 | 38.81 M | 0 | 38.81 M | — | 47,686 / 0 | 0 / 3,465 |
+| C1 (A2-01 approximation + E2 + E5) | 5.19 M | 0 | 43.88 M | 15.28 M | 59.17 M | 43.9–83.4 M | 6,271 / 4,581 | 0 / 11 |
+| C2 (A2-01 approximation + E2u + E5) | 5.19 M | 6.30 M | 37.58 M | 15.28 M | 59.00 M | 37.6–83.4 M | 6,345 / 4,465 | 0 / 11 |
+| C2 without reappeared | 5.53 M | 6.35 M | 38.81 M | 15.28 M | 60.27 M | — | 6,262 / 4,501 | 0 / 11 |
+| C2 without relist rule | 11.50 M | 0 | 37.58 M | 15.28 M | 52.86 M | — | 12,244 / 0 | 0 / 11 |
+| C2 without unknown rule | 5.19 M | 6.30 M | 37.58 M | 19.31 M | 63.03 M | — | 11 / 9,741 | 0 / 0 |
 
-| rule set | all sold → cancelled | none sold → sold | none sold → cancelled |
-|---|---:|---:|---:|
-| S0 | 9 | 1 | 1 |
-| S1 (A2-01) | 8 (+1 left out as reappeared) | 1 | 1 |
-| E1 new reference | 9 | 1 | 1 |
-| E2 strict / E3 off | 0 | 2 | 0 |
-| E4 undercut off | 9 | 1 | 1 |
-| C cumulative | 0 | 2 | 0 |
+53,633 items with demand were compared.
 
-The 10 relist labels on own posts (9 sales + 1 post that sold nothing) reproduce audit 04's
-"9 of 10". Their candidate multiplicities at disappearance were 1–26, at the last present
-picture 0–54: in 7 of the 10 a matching new stack was already there before the auction ended.
-Strict relist corrects the 9 and turns the 10th (a post that sold nothing, 26 candidates) into
-a false sale: **errors move, 9 removed against 1 added** on a sample that over-represents
-unsold posts. The second false-sale candidate is gear (price 20,000, MEDIUM time left, no
-signal): a disappearance classified as sold by the time-left rule; the storage cannot say
-whether it was cancelled, expired early in the bucket, or the link is wrong.
+**The uncertain class's point weight is close to 1.** These rows disappeared with time left, so the engine's uniform weight `_W` is about 0.97 (for gear, 256,448 of 261,155 units). With the engine's existing weighting, preserving uncertainty gives almost the same point estimate as restoring the sale. What changes is the class and the bounds, which widen from 0 to all units. A different weight for uncertain units would be a new statistical treatment, and is not proposed here.
 
-Sale mails by auction id (`correctionimpact.l1_labels`, 54 clean): sold 37, cancelled 9,
-expired 2, unknown 6. Expiry mails carry no auction id, so false sales cannot be seen here.
+**The cumulative candidates move total demand by +1.5 % (C2) or +1.8 % (C1), but about 10,800 items move by 10 % or more, in both directions.** Removing weak relist cancellations raises demand, and zeroing the unknowns that have a relist candidate lowers it.
 
-Unknowns under E5: 37 of the 57 unsold-post unknowns get weight 0 (correct), 2 of the 5 sold-post
-unknowns too (wrong).
+## 6. Own validation (P0-72)
 
-## 7. Hypotheses: support and refutation
+**Universe.** Your posts with a unique heuristic API link. Uniqueness is judged over every post of the backup: 204 unique, 96 ambiguous, 130 with no link.
 
-| Hypothesis | Support | Refutation / limits | Verdict |
+**Evidence grade.** A heuristic post-to-API link plus the unified engine's mail-to-post pairing. It is never a confirmed identity. The sample is not representative: sold posts are linked far less often (10A, 10D).
+
+Each linked post is tagged with its state in the PR 10D population (evidence available at the run time, no import collision or decision conflict):
+
+| State | Posts |
+|---|---:|
+| Clean | 177 |
+| Incomplete | 20 |
+| Not mature | 4 |
+| Temporally uncertain (sale mail before the API's last sighting) | 2 |
+| Ambiguous identity | 1 |
+| Excluded by 10D | 0 |
+
+**Truth classes**
+
+- all sold;
+- partial;
+- confirmed expiry: a complete non-sale whose returns are all expiries;
+- confirmed cancellation (none in this backup);
+- cancellation with sale;
+- unresolved;
+- ambiguous.
+
+**Clean population** (truth at the 10D vintage). Rows are rule sets; the columns give the classes each truth group received.
+
+| rule set | all sold (n = 54) | confirmed expiry (n = 123) |
+|---|---|---|
+| S0 | sold 40, **cancelled 9**, expired 1, unknown 4 | expired 64, unknown 57, **sold 1**, cancelled 1 |
+| S1x | sold 40, cancelled 8, left out 1, expired 1, unknown 4 | unchanged |
+| E2 | sold 49, expired 1, unknown 4 | expired 64, unknown 57, **sold 2** |
+| E2u | sold 40, **uncertain 9**, expired 1, unknown 4 | expired 64, unknown 57, sold 1, uncertain 1 |
+| E5 | as S0; 1 unknown at weight 0 | 37 of the 57 unknowns at weight 0 |
+| C2 | sold 40, uncertain 8, left out 1, expired 1, unknown 4 (1 at weight 0) | expired 64, sold 1, uncertain 1, unknown 57 (37 at weight 0) |
+
+**Retrospective population** (204 posts, truth from the whole backup): all sold 57, confirmed expiry 125, unresolved 20, partial 1, ambiguous 1. It gives the same picture: 9 of 57 sales labelled cancelled.
+
+**E2 against E2u**
+
+- E2 corrects the 9 apparent false cancellations but adds 1 apparent false sale. The errors move.
+- E2u removes the 9 apparent false cancellations without adding a sale: the 10 cases (9 sales and 1 expiry) become uncertain.
+
+Every case a candidate rule changes has an evidence record in the output (`changed_by_rule`): E2/E2u/E3 11, E5 43, E6 70, C1/C2 54.
+
+**Sale mails by auction id** (54 clean): sold 37, cancelled 9, expired 2, unknown 6. Expiry mails carry no auction id.
+
+## 7. Actual A2-01 repair against the exclusion approximation (P0-71)
+
+`lifecycle.repair` (PR 10B) ran on its own copy.
+
+- **Rows repaired:** 29,751 reappeared rows. Evidence grades: exact 28,818, estimated 933, unrecoverable 0.
+- **New labels:** expired 11,421, unknown 11,504, sold 4,817, still listed 2,009.
+- **Phantom units taken back:** 1,782,013 over the whole history.
+
+Effect in the 7-day window, against S0:
+
+| | S0 | Actual repair |
+|---|---:|---:|
+| Genuine | 38.81 M | 38.02 M |
+| Unknown counted as sold | 19.31 M | 19.64 M |
+| Demand point | 58.12 M | 57.66 M |
+
+8 items move by 10 % or more (at most 12.8 %).
+
+The exclusion approximation (S1x) leaves the reappeared auctions out instead of re-ending them, and re-checks the other auctions' references. On its own it moves 26 items down by 10 % or more. It differs from the actual repair by 10 % or more on 8 items (at most 21 %).
+
+**The actual repair does not re-check the relist signals of other auctions.** After it, 2,781 references are still not new, and 755 labels rest only on them. So the two scenarios are not interchangeable. The A2-01 interaction with relist is a separate and small issue (760 labels).
+
+## 8. Ten questions (version 2)
+
+1. **Does relist carry information beyond coincidence?**
+   - In dense markets (q4, about 99 % of units), no: candidates are less frequent at the disappearance than one picture earlier, in every class.
+   - In thin markets a new matching stack follows an end more often than chance. That holds after expiries too, and more strongly after sales in some segments. It is compatible with some real relists there, but they are not identified.
+2. **What can be identified without a seller?** That a candidate exists, how many, and whether one existed before; whether the reference was new; and the coincidence rate by class, segment and liquidity. Which candidate, if any, belongs to the same seller cannot be identified.
+3. **How many strict relist cases rely on missing prior evidence?** 154,682 of the 219,566 labels that version 1 counted as strict (one candidate, none known before). With the fix, 64,254 are strict.
+4. **What changes if weak cancellation evidence becomes unknown rather than sold?**
+   - The classes: 6.35 M units become uncertain instead of 6.35 M more genuine sales.
+   - The bounds widen.
+   - The point estimate barely moves with the engine's existing weight (about 0.97 on these rows).
+   - In your own sample, no false sale is added (E2u against E2).
+5. **How much does the actual A2-01 repair differ from the exclusion approximation?** By 10 % or more on 8 items (at most 21 %). Totals: genuine 38.02 M against 37.59 M; unknown counted as sold 19.64 M against 19.31 M.
+6. **Do unknown weights still look overestimated under the clean requirements?** Yes, in the clean own sample: Σp 19.4 against 4 sales. The sample is small and selected, and this is not extrapolated.
+7. **How do the candidate rules affect statistics and export projections?** See §14.
+8. **Which decisions are robust?** See §14.
+9. **Which findings support deterministic corrections?**
+   - the A2-02 inconsistency (the same evidence treated differently for sold and unknown auctions);
+   - the reference that was not new (760 labels);
+   - A2-06 (two constants);
+   - the strict-rule bookkeeping (no prior picture is not an absence).
+
+   These are implementation findings. Choosing the correct statistical treatment (for example a weight of 0) is not deterministic.
+10. **Which rules need new prospective evidence?** Every relist alternative (E2, E2u), any unknown weight change (E5, E6), and undercut. They need confirmed own auction ids at posting time and journal-recorded forecasts.
+
+## 9. Target B (P0-73), version 2
+
+Each observation is placed at one level per horizon:
+
+1. **Structurally ineligible:** outside the common population, ambiguous identity, or a contracted duration that is unknown or shorter than h.
+2. **Identified from the evidence alone:**
+   - a sale mailed by h (it happened before its mail, and never after the contracted end);
+   - a complete non-sale with no cancellation.
+3. **Identified only under an assumption:**
+   - the mail-time convention, or a sale at most L h before its mail;
+   - a cancellation read as happening when it was mailed.
+4. **Unknown or censored:** not mature (h + 8 h, itself an assumption), cancelled before h, unresolved, or indeterminate.
+5. **Forecast eligibility:** 0 in this backup, because no recorded forecast exists.
+
+| h | production C | level 1 | level 2 | level 3 | level 4 | unconditional bounds | conditional (lag ≤ 1 h / 2 h / 8 h) |
+|---|---:|---:|---:|---:|---:|---|---|
+| 2 | 391 | 12 | 281 | 94 | 45 | 29.1–54.1 % | 31.1 / 32.3 / 38.1 % (bounds 29.1–35.7 / 29.1–39.2 / 29.1–52.8 %) |
+| 8 | 360 | 94 | 308 | 6 | 24 | 51.6–53.5 % | 51.8 / 51.8 / 52.1 % |
+| 24 | 237 | 348 | 66 | 0 | 18 | 69.7 % | 69.7 % |
+
+- Level 1 is 4 with ambiguous identity and 8 with unknown duration, plus the listings shorter than h: 82 at 8 h and 336 at 24 h.
+- The rates are unweighted shares of the eligible set; the weighted 10D rates are in report 23.
+- **Lag None is a convention, not the sale time.** At 2 h the unconditional evidence leaves 94 observations open.
+- Gear plan chances remain separate. This report makes no Brier or ECE claim on this backup.
+
+## 10. Hypotheses (review §9): support and refutation
+
+| Hypothesis | Support | Against / limits | Verdict |
 |---|---|---|---|
-| H1 Relist mislabels genuine sales as cancellations | 9 of 9 relist-labelled own sales sold; signal fires on 77 % of non-gear expirations and 78 % of placebo pictures | own sample is selected and small; a real relist is indistinguishable without seller | supported for commodities in dense markets, mechanism not identifiable per auction |
-| H2 Relist is globally useless | — | excess at disappearance (16.2 vs 8.6 %, gear 31.6 vs 14.4 %) shows some signal | refuted as stated; weak signal |
-| H3 A2-01 explains the cancellation errors | 760 relist labels lose their only evidence | 0.05 % of relist labels; S1 changes 26 items by > 10 % | refuted |
-| H4 Undercut mislabels sales | — | no own evidence; 1.3 % of sold auctions | not evaluable |
-| H5 Expirations are labelled as sales | 1 own unsold post labelled sold (gear, time-left rule); 2 own sales labelled expired (the reverse) | 1 of 125 | weakly supported, rare in this sample |
-| H6 Unknown weighting overstates sales | 57 × 0.27 vs 5 × 0.81 on own posts; 33 % of demand proxy from weights | own unknowns are selected; probabilities are ordered correctly | supported for own posts, size not established |
-| H7 Alternative rules improve integrity without moving errors | strict relist 9 fixed / 1 added | the 1 added is a false sale; sample selected; no statistics/export run | not established |
+| Coincidences explain much of the relist signal | Dense markets: E+ at or below L+ in every class; over half of relist labels have no prior picture | Thin markets show an excess | Supported for dense markets |
+| Relist useful in low-density or rare-variant markets | q1–q3 ratios above 1; sold above expired in some segments | Also above 1 for expiries; small n; no seller | Weakly supported, not identified |
+| Removing cancellations can overstate sales | E2 adds 1 own false sale; the uncertain rows' weight is about 0.97 | — | Supported |
+| Preserving uncertainty may be safer | E2u adds no own false sale; the bounds are explicit | The point barely differs with the engine's weight | Supported as a representation, not as a better point estimate |
+| The unknown correction offsets relist removal | C1/C2 total +1.5 to +1.8 %, while E2/E2u alone give +11 % | — | Supported in aggregate |
+| Large item changes under a small market change | about 10,800 items ±10 % in C2 | — | Supported |
+| Gear and commodities need different treatment | Gear suffix coincidence ≈13 % (sold) against ≈70 % for non-gear; own false cancellations 1/23 gear against 5/19 commodity (S0) | Small own n | Supported |
+| Actual A2-01 differs from exclusion | 8 items ±10 %; the totals differ | Both effects are small | Supported |
+| The engine amplifies local changes through market-level calibration | §14 | — | See §14 |
 
-## 8. Ten questions
+## 11. Activation
 
-1. **Deterministic defects:** (a) A2-02, unknowns get no relist/undercut check that sold auctions
-   get (same evidence, different class); (b) A2-01, a reappeared auction counts as "new" for the
-   relist test (2,788 references, 760 decisive); (c) A2-06, two undercut constants (no effect
-   today: both 0.95); (d) the relist test has no identity to test (storage, not code). These need
-   no statistical test.
-2. **Errors from uncertain API observations:** sale vs expiry from time-left buckets (2 own sales
-   called expired, 1 unsold post called sold), the exact-clock weight on 3.25 M unknowns, and
-   relist coincidence in dense markets (paired test).
-3. **Cancellation references after the isolated A2-01 repair:** 2,788 references were not new;
-   760 labels lose their evidence, 2,028 keep another candidate; 15,723 fewer cancelled auctions
-   in S1 because reappeared auctions are left out entirely.
-4. **Relist with stronger evidence:** the strict rule (one candidate, absent before) keeps 16 %
-   of relist cancellations, removes all 9 own false cancellations and adds 1 false sale. Stronger
-   *identity* evidence does not exist in storage (0 seller pairs).
-5. **Undercut:** not evaluable (no own undercut labels).
-6. **Error profile:** own false cancellations commodity 5/19, other 3/15, gear 1/23; market-wide
-   relist share 44 % non-gear vs 32 % gear, base rate 77 % vs 52 %; low-liquidity quartiles
-   barely affected (q1 cancellations 1,291 → 1,071), almost everything is in q4.
-7. **Uncertain labels left unknown:** E6 removes 19.3 M units (−33 % demand proxy, 47,686 of
-   53,633 items down > 10 %): the lower bound, not a candidate.
-8. **Target B sample per horizon** (mail time): 2 h 375 of 391 production observations, 8 h
-   314 of 360, 24 h 66 of 237 (336 listings shorter than 24 h out). With sale timing up to 2 h
-   before the mail: 337 / 313 / 66.
-9. **Prospective evaluation:** only with confirmed post-to-API identity (own auction ids recorded
-   at posting) and journal-recorded forecasts; expiry and cancellation mails must be linked by
-   auction id or by the journal's post record. A backup after 20-12 is needed and may not be
-   enough (~230 full observations a week, 10A).
-10. **Limits for 10F/10G:** no seller identity; no confirmed identity; outcome-dependent
-    linkability; no recorded forecasts before 2.10.0; sale time unobserved (2 h); statistics and
-    export impact of label rules needs label flags in the 7B engine.
+**No activation is authorized or proposed.** E5 is not proposed first: it corrects an inconsistency, but with a policy weight of 0, which is a statistical choice.
 
-## 9. Target B candidate (offline, version 1)
+A production proposal needs all of these:
 
-Rules: known contracted listing ≥ h; full stack; mature (h + 8 h); no ambiguous identity,
-import/journal conflict or unknown availability; a cancellation before h is censored, not a
-failure; sale timing established (else undetermined, with bounds); API-only sales with unknown
-duration out; no selective admission of short listings. A stays for policy evaluation; gear plan
-chances stay on their own semantics (10D).
+- a compatible baseline;
+- the reproducible impact (§14);
+- appropriate prospective evidence;
+- separate flags per rule;
+- safe persisted rollups: switching a flag back must never leave mixed-version rollups, so a rule change must redo every rollup day it touched, versioned;
+- a verified backup and rollback procedure;
+- guardrails and monitoring.
 
-| h | production C | B eligible | shorter than h | duration unknown | not mature | unresolved | ambiguous | timing undetermined (≤ 2 h lag) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2 | 391 | 375 | 0 | 8 | 15 | 30 | 4 | 38 |
-| 8 | 360 | 314 | 82 | 8 | 7 | 17 | 4 | 1 |
-| 24 | 237 | 66 | 336 | 8 | 15 | 3 | 4 | 0 |
+## 12. Tests
 
-The reasons are counted over every observation of the 10D common population (API cases
-included), the production column is the number of target C observations for comparison; the
-two do not add up to each other.
+`tests/test_labelintegrity.py` has 17 tests:
 
-For 10G: each label must be paired with the journal's recorded probability, the event it
-predicted, price, quantity, duration, model version and horizon; a forecast whose recorded
-sellWithin disagrees with the listing actually chosen (95 such cases in 10D) is not
-automatically eligible.
+- a missing prior picture is never an absence and never strict;
+- candidate multiplicity;
+- quantity changes (partials never move);
+- identical auction ids across houses, for references and for sellers;
+- seller identity on both sides;
+- conservation and no negatives in every scenario, with lower ≤ point ≤ upper;
+- the uncertain class;
+- S0 against `kpis._UNITS`;
+- the `label_of` rules;
+- truth classes (expiry, cancellation, cancellation with sale);
+- the 10D population: future imports, import collisions, ambiguous identity, immature and temporally uncertain posts;
+- target B levels and bounds;
+- `apply_rules` on a copy: targets chosen on the stored labels, two relist rules refused;
+- the 7B runs are unchanged by the label runs.
 
-## 10. Activation and rollback
+Full suite: 971 tests. Ruff and mypy are clean.
 
-**No activation is proposed.** The evidence is not enough: one deterministic change (E5,
-A2-02) and one heuristic (strict relist) move items in opposite directions, the own sample is
-selected and small (9 vs 1), and the statistics/export impact is not computed. Proposed gate
-before any proposal: (1) label flags in the 7B engine and a full statistics/export run of S1,
-E5 and C; (2) prospective own evidence with confirmed auction ids; (3) one rule per change
-(E5 first, as the deterministic inconsistency), each behind its own setting with the current
-rule as default; rollback = the setting back to the current rule, no stored label rewritten.
+## 13. Response to the review of 15-12-2026
 
-## 11. Tests and invariants
+**P0-69 — Relist evidence and placebo interpretation: Confirmed.**
 
-`tests/test_labelintegrity.py`: features, candidates and references on a synthetic market
-(relist candidate, reappeared reference, placebo picture); every scenario moves units between
-classes without creating them; `label_of` rule by rule; own truth classes; demand change;
-target B reasons; inventory constants match the code. Full suite, ruff and mypy run before the
-PR.
+- **Code evidence:**
+  - v1 `relist_evidence` reported only stored-label groups, in three states.
+  - `m_last` was 0, not NULL, when there was no prior picture, so the strict rule counted 154,682 labels without prior evidence as "absent before".
+  - The seller check joined in-game rows by auction id only, without house or match status.
+- **Reproduction:** §3.3.
+- **Correction:**
+  - `m_last` is NULL when there is no prior picture; `STATES` has six states; the strict rule needs `has_last` and `gap_ok`.
+  - The conditioned and independent populations are reported separately, with multiplicity (end × last).
+  - `seller_identity` uses region, house and auction on both sides, with match status and scan timing.
+  - A compound-select precedence bug found in the new seller query is fixed and tested.
+  - The limitations are stated, and no precision is claimed.
+- **Tests:** missing prior picture, multiplicity, quantity changes, ids across houses, seller identity.
+- **Residual:** there is no seller identity, so individual relists cannot be identified.
 
-## 12. Reproducibility
+**P0-70 — Removing cancellation evidence is not proof of a sale: Confirmed.**
 
-Two runs on fresh copies, identical: `main_analysis_sha256` 628ae5b4…, `report_sha256`
-4f00df0f…; source fingerprint identical before and after; run time about 11
-minutes. Run metadata (`run`) is volatile and excluded from both hashes.
+- **Code evidence:** E2 returned sold whenever the strict rule failed.
+- **Correction:**
+  - E2 is kept, as "restore the disappearance inference".
+  - E2u (uncertain) is added, and the current rule stays as the comparator.
+  - The class and the weight are separate; uncertain units carry a point estimate and bounds.
+  - relist_zero is labelled a heuristic, and no_terminal is the lower bound.
+  - Partials are fixed; every scenario conserves units with no negatives.
+- **Tests:** conservation, bounds, the uncertain class, quantity changes.
+- **Residual:** uncertain units use the engine's existing weight (about 0.97 here). A better treatment needs evidence.
+
+**P0-71 — Production fidelity and the actual A2-01 repair: Confirmed.**
+
+- **Correction:**
+  - S1x is renamed the exclusion approximation.
+  - `a201_actual` runs `lifecycle.repair` on its own copy (exact 28,818, estimated 933, unrecoverable 0) and is compared with S1x (§7).
+  - S0 equals `kpis._UNITS` (0 of 54,135 rows differ).
+  - The consumer inventory is in §2.
+  - §14 keeps three things apart: the historical stored results (S0 against stored), the rebuilt-rollup baseline (S0 against S0r), and the runs (each against S0r).
+- **Tests:** S0 fidelity, `apply_rules`.
+- **Residual:** the actual repair does not re-check other auctions' relist signals.
+
+**P0-72 — Preserve the validation guarantees: Confirmed.**
+
+- **Code evidence:** v1 rebuilt the truth from the whole backup and ignored the 10D population.
+- **Correction:**
+  - Every linked post carries its 10D state.
+  - The clean population (177) uses the truth at the 10D vintage; the retrospective population (204) is reported separately.
+  - Expiries, cancellations, unresolved and ambiguous posts are kept apart.
+  - Link uniqueness is judged over every post.
+  - Every denominator is explicit, and changed cases have evidence records.
+- **Tests:** future import, collision, ambiguous identity, immature, temporally uncertain, known cancellation.
+- **Residual:** a small selected sample, with heuristic links.
+
+**P0-73 — Target B eligibility and timing: Confirmed.**
+
+- **Correction:**
+  - `target_b_level` places each observation at levels 1–5.
+  - Unconditional evidence bounds are kept apart from conditional lag sensitivity.
+  - A cancellation mailed after h is not read as having happened after h.
+  - The maturity margin is stated as an assumption.
+  - Forecast eligibility is 0, and the requirements for 10G are written down.
+- **Tests:** levels and bounds.
+- **Residual:** the sale time is not observed, so the 2 h rate stays wide (29–54 %).
+
+**§8 — Full correction impact.** Done as 10E.2 inside this PR (§14), through the PR 7B engine with label flags. No second engine was built.
+
+## 14. 10E.2 — Correction impact through the statistics engine
+
+(Filled from `impact-10e.json`; see below.)
