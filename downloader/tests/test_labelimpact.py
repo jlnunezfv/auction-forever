@@ -63,7 +63,7 @@ def test_robustness_categories_and_offsets():
     assert got[keys[2]] == ("unknown_only", False)
     assert got[keys[3]] == ("both", True)
     assert got[keys[4]] == ("both", False)
-    assert got[keys[5]][0] == "missing_or_undefined"
+    assert got[keys[5]][0] == "missing_entry"
     rep = rb.report()
     allp = rep["all_runs"]["price"]["all"]
     assert allp["n"] == 6 and allp["stable"] == 1 and allp["offsetting"] == 1
@@ -113,3 +113,13 @@ def test_run_set_identity_refuses_a_tree_that_did_not_make_the_runs(tmp_path):
     assert ident["engine_package_sha256"] == ident["recorded_code_sha256"]
     inputs = lm.expected_inputs({"code_sha256": "x", "stamp": "s"}, ident)
     assert inputs == {"code_sha256": ci.package_hash(pkg), "stamp": "s"}
+
+
+def test_a_value_that_appears_in_one_run_is_its_own_category():
+    keys = ["pve_horde|1|"]
+    base = base_run(keys)
+    rb = lm.Robustness(base, {})
+    for run in ("LS", "LZ"):
+        rb.add(run, {"export": {keys[0]: entry(rec=None) if run == "LZ" else entry()}})
+    assert rb.classify(keys[0], "price")[0] == "value_appears_or_disappears"
+    assert rb.classify(keys[0], "chance")[0] == "stable"

@@ -38,6 +38,10 @@ from . import labelintegrity as li
 from . import markets
 
 LABELIMPACT_VERSION = 3
+# A row is missing_entry when its exported entry is absent in the baseline or
+# in a run; value_appears_or_disappears when the dimension's representative
+# field (rec, c8) is empty on one side only: a recommendation or a chance
+# that one assumption produces and another does not.
 RELIST_RUNS = ("LS", "LU")
 UNKNOWN_RUNS = ("LZ", "LN")
 A201_RUNS = ("S1",)
@@ -160,8 +164,10 @@ class Robustness:
         st = self.state[key]
         names = [r for r in self.runs if runs is None or r in runs]
         vals = {r: st[r][dim] for r in names if r in st}
-        if self.base.get(key) is None or any(not isinstance(v, tuple) for v in vals.values()):
-            return "missing_or_undefined", False
+        if self.base.get(key) is None or any(v == "missing" for v in vals.values()):
+            return "missing_entry", False
+        if any(v == "undefined" for v in vals.values()):
+            return "value_appears_or_disappears", False
         changed = {r for r, v in vals.items() if v[0]}
         if not changed:
             cat = "stable"
@@ -185,7 +191,8 @@ class Robustness:
     def report(self) -> dict:
         without_ln = tuple(r for r in self.runs if r != "LN")
         out: dict = {"runs": list(self.runs), "market_rows": len(self.keys),
-                     "categories": ["stable", *SENSITIVE, "missing_or_undefined"],
+                     "categories": ["stable", *SENSITIVE, "value_appears_or_disappears",
+                                    "missing_entry"],
                      "note": "descriptive robustness across the tested assumptions; not a"
                              " proof that any value is right or optimal"}
         for label, runs in (("all_runs", None), ("without_LN", without_ln)):
