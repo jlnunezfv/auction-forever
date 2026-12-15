@@ -1249,6 +1249,20 @@ def test_sell_queue_from_the_app(window):
     rows = page.table.rows()
     assert [(r["item_id"], r["price"]) for r in rows] == [(2589, 949)]
     assert window.subnav.count() == 3
+    # A second item added after the page was shown appears on it (Linen Cloth,
+    # then Sungrass: the page used to keep the list of its first visit).
+    window.go("home")
+    settle(window)
+    window.shared.queue_to_sell(8838)
+    end = time.time() + 5
+    while len(window.shared.data.sell_queue()) < 2 and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    window.go("sell/queue")
+    settle(window)
+    rows = page.table.rows()
+    assert [r["item_id"] for r in rows] == [2589, 8838]
+    page._remove(rows[1])
     page._remove(rows[0])
     end = time.time() + 5
     while window.shared.data.sell_queue() and time.time() < end:
