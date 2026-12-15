@@ -85,6 +85,7 @@ def fifo_costs(buys: list[tuple[int, int, int]], sales: list[tuple[int, int]]
 @dataclass
 class Portfolio:
     holdings: list = field(default_factory=list)
+    characters: list = field(default_factory=list)   # who holds something, A-Z
     days: list = field(default_factory=list)
     items: list = field(default_factory=list)
     paper: list = field(default_factory=list)
@@ -92,7 +93,9 @@ class Portfolio:
 
 
 def load(conn, region: str, home_market: str, now: float | None = None,
-         days: int = 30) -> Portfolio:
+         days: int = 30, character: str | None = None) -> Portfolio:
+    """character: only that character's holdings (None = every character).
+    Profit, cash flow and paper trades stay account-wide."""
     now = int(now or time.time())
     out = Portfolio()
     since = now - days * 86400
@@ -126,16 +129,30 @@ def load(conn, region: str, home_market: str, now: float | None = None,
                 r[1] += costs.get(i, 0)
                 r[2] += s["quantity"] or 0
     # holdings
+    out.characters = sorted({r["character"] for r in _rows(
+        conn, "SELECT DISTINCT character FROM my_inventory WHERE region = ?", (region,))
+        if r["character"]}, key=str.lower)
     inv: dict = {}
-    for r in _rows(conn, "SELECT item_id, suffix, market, location, SUM(count) AS n, MAX(name)"
-                   " AS name, MAX(updated_at) AS at FROM my_inventory WHERE region = ?"
-                   " GROUP BY 1, 2, 3, 4", (region,)):
+    who: dict = {}
+    sql = ("SELECT item_id, suffix, character, market, location, SUM(count) AS n, MAX(name)"
+           " AS name, MAX(updated_at) AS at FROM my_inventory WHERE region = ?")
+    args: tuple = (region,)
+    if character:
+        sql += " AND character = ?"
+        args += (character,)
+    for r in _rows(conn, sql + " GROUP BY 1, 2, 3, 4, 5", args):
         key = (r["item_id"], r["suffix"])
         h = inv.setdefault(key, {"item_id": r["item_id"], "suffix": r["suffix"],
                                  "name": names.get(r["item_id"]) or r["name"] or
                                  f"Item {r['item_id']}", "bags": 0, "bank": 0, "mail": 0,
                                  "market": r["market"] or home_market, "updated_at": r["at"]})
         h[r["location"] if r["location"] in ("bags", "bank", "mail") else "bags"] += r["n"]
+        h["updated_at"] = max(h["updated_at"] or 0, r["at"] or 0)
+        per = who.setdefault(key, {})
+        per[r["character"]] = per.get(r["character"], 0) + (r["n"] or 0)
+    for key, h in inv.items():
+        h["characters"] = ", ".join(f"{c} {n:,}" for c, n in sorted(
+            who.get(key, {}).items(), key=lambda cn: (-cn[1], str(cn[0]).lower())))
     total_value = total_cost = 0
     for key, h in inv.items():
         units = h["bags"] + h["bank"] + h["mail"]
