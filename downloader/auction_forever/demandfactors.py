@@ -54,12 +54,18 @@ from . import correctionimpact as ci
 from . import kpis
 from . import labelintegrity as li
 
-DEMANDFACTORS_VERSION = 1
+DEMANDFACTORS_VERSION = 2
 LABEL_BASELINE = {"labelintegrity": li.LABELINTEGRITY_VERSION, "labelimpact": 3,
                   "results_sha256": "0b0f2b7187fc8bab6ae6fe14b5df3e44978a9adc5d4e0eef5d63b6ba82b95281"}
 REGION = "eu"
 SCOPE = "pve_horde"
 IDENTITY_MODES = ("trusted", "historical")   # PR 4 rule / every recorded id (before PR 4)
+API_MODES = ("api_compatible", "sure_api_compatible")   # review P0-77, identity_audit
+# A post's API auction is first seen in the first hourly picture after the post:
+# from 10 minutes before (clocks) to 3 hours after (one or two missed pictures).
+TIMING_BEFORE_S, TIMING_AFTER_S = 600, 3 * 3600
+MIN_VALID_SHARE, MIN_CLUSTERS = 0.95, 20    # an interval is reported only above both
+SEGMENT_MIN_N, SEGMENT_MIN_CLUSTERS = 30, 10
 LABEL_RULES = {"S0": {}, "LS": {"relist": "strict"}, "LU": {"relist": "strict_else_unknown"},
                "LZ": {"unknown": "relist_zero"}, "LN": {"unknown": "no_terminal"},
                "C1x": li.CUMULATIVE["C1"], "C2x": li.CUMULATIVE["C2"]}
@@ -128,49 +134,114 @@ def stored(conn, region: str = REGION) -> dict:
 
 # -- 2. the checked sample -------------------------------------------------------------------
 @contextmanager
-def identity(mode: str):
-    """'trusted': the current rule (a sure id only, PR 4). 'historical': every
-    recorded id, as before PR 4 (what the stored run used)."""
-    if mode not in IDENTITY_MODES:
+def identity(mode: str, allowed: set | None = None):
+    """Which recorded auction ids the app's readers see (ownresults.trusted_id,
+    which both the sale check and the mail pairing use):
+    'trusted' the current rule (a sure client id, PR 4); 'historical' every
+    recorded id (before PR 4, what the stored run used); 'api_compatible' /
+    'sure_api_compatible' every recorded / sure id whose post is in `allowed`
+    (identity_audit: one API auction, compatible on item, suffix, quantity,
+    price and timing, no other post recording the same id)."""
+    if mode not in IDENTITY_MODES + API_MODES:
         raise DemandFactorError(f"unknown identity mode {mode}")
+    if mode in API_MODES and allowed is None:
+        raise DemandFactorError(f"identity mode {mode} needs the compatible posts")
     from . import ownresults
     real = ownresults.trusted_id
+    keep: set = allowed or set()
     if mode == "historical":
         ownresults.trusted_id = lambda p: p.get("auction_id")   # type: ignore[assignment]
+    elif mode == "api_compatible":
+        ownresults.trusted_id = (
+            lambda p: p.get("auction_id") if post_key(p) in keep else None)  # type: ignore[assignment]
+    elif mode == "sure_api_compatible":
+        ownresults.trusted_id = (
+            lambda p: real(p) if post_key(p) in keep else None)  # type: ignore[assignment]
     try:
         yield
     finally:
         ownresults.trusted_id = real   # type: ignore[assignment]
 
 
-def sample(conn, region: str, houses: tuple, now: int, mode: str) -> list[dict]:
-    """The posts checks.sale_check reads under an identity mode, with the
-    features of their API auction (labelintegrity._own_features), its unknown
-    weight, the post's own quantity and whether the API item agrees."""
+def post_key(p: dict) -> tuple:
+    """The my_posts primary key of a post (character, time, item, quantity,
+    price, ident): two posts never share it."""
+    return (str(p.get("character") or "").lower(), int(p["posted_at"]), int(p["item_id"]),
+            int(p.get("quantity") or 0), int(p.get("unit_price") or 0), p.get("ident") or "")
+
+
+def _weight_sql() -> str:
+    """The unknown weight exactly as the engine reads it (kpis._units_sql):
+    p_sold only with EXACT_CLOCK on."""
+    from . import saleclock
+    return f"COALESCE(p_sold, {_W_SQL})" if saleclock.EXACT_CLOCK else _W_SQL
+
+
+def engine_row(conn, region: str, house: int, aid: int) -> dict:
+    """The engine's own unit contributions of one auction: kpis._units_sql
+    (9.1 cleaning: valid price, gap at most MAX_GAP_H, the effective unknown
+    weight) restricted to that auction, unclamped, plus its weight. An auction
+    the engine leaves out says why."""
+    sql = kpis._units_sql()
+    sql = sql.replace("SELECT item_id,", f"SELECT {_weight_sql()} AS w, quantity, item_id,", 1)
+    sql = sql.replace("INDEXED BY ix_auctions_ended", "")
+    sql = sql.replace("AND ended_at > ? AND ended_at <= ?", "AND auction_id = ?")
+    cur = conn.execute(sql, (region, house, aid))
+    r = cur.fetchone()
+    if r is None:
+        why = conn.execute(
+            "SELECT ended_at IS NULL, unit_price IS NULL, ended_at - last_seen FROM auctions"
+            " WHERE region = ? AND house_id = ? AND auction_id = ?", (region, house, aid)).fetchone()
+        if why is None:
+            return {"excluded": "no_row"}
+        return {"excluded": "not_ended" if why[0] else "no_price" if why[1] else
+                "gap_over_max" if (why[2] or 0) > kpis.MAX_GAP_H * 3600 else "other"}
+    d = dict(zip([c[0] for c in cur.description], r))
+    return {"w": float(d["w"] or 0.0), "quantity": d["quantity"], "outcome": d["outcome"],
+            "cancel_signal": d["cancel_signal"], "genuine": float(d["genuine"] or 0),
+            "cancelled": float(d["cancelled"] or 0), "expired": float(d["expired"] or 0),
+            "unk_sold": float(d["unk_sold"] or 0), "unk_expired": float(d["unk_expired"] or 0),
+            "stored_sold": float(d["stored_sold"] or 0)}
+
+
+def sample(conn, region: str, houses: tuple, now: int, mode: str,
+           allowed: set | None = None) -> list[dict]:
+    """The posts checks.sale_check reads under an identity mode (the same
+    filters, the same house query), with the features of their API auction
+    (labelintegrity._own_features), its unknown weight as the engine reads
+    it, the engine's own unit contributions (engine_row), the post's key,
+    quantity and the units its mails sold."""
     from . import sellresults
     since = now - checks.CHECK_DAYS * 86400
-    with identity(mode):
+    with identity(mode, allowed):
         posts = [p for p in sellresults.load(conn, region, now, days=checks.CHECK_DAYS).posts
                  if p.get("auction_id") and p["posted_at"] >= since
                  and p.get("status") in ("sold", "expired", "cancelled")]
+    hq = ",".join("?" * len(houses))
     out = []
     for p in posts:
-        for house in houses:
-            f = li._own_features(conn, region, house, int(p["auction_id"]))
-            if f is None or f["ended_at"] is None:
-                continue
-            w = conn.execute(f"SELECT COALESCE(p_sold, {_W_SQL}) FROM auctions WHERE region = ?"
-                             " AND house_id = ? AND auction_id = ?",
-                             (region, house, int(p["auction_id"]))).fetchone()[0]
-            out.append({"post": p.get("seq") or p.get("id") or p["auction_id"],
-                        "auction": int(p["auction_id"]), "house": house,
-                        "truth": p["status"], "post_quantity": int(p.get("quantity") or 0),
-                        "post_item": p["item_id"], "post_suffix": p.get("suffix") or "",
-                        "unit_price": p.get("unit_price"), "id_match": p.get("id_match"),
-                        "item_agrees": f["item"] == p["item_id"], "weight": float(w or 0.0),
-                        "features": f})
-            break
-    out.sort(key=lambda r: (r["house"], r["auction"]))
+        hit = conn.execute(
+            f"SELECT house_id FROM auctions WHERE region = ? AND auction_id = ? AND house_id IN"
+            f" ({hq}) AND ended_at IS NOT NULL", (region, int(p["auction_id"]), *houses)).fetchone()
+        if hit is None:
+            continue
+        house = hit[0]
+        f = li._own_features(conn, region, house, int(p["auction_id"]))
+        if f is None:
+            continue
+        w = conn.execute(f"SELECT {_weight_sql()} FROM auctions WHERE region = ?"
+                         " AND house_id = ? AND auction_id = ?",
+                         (region, house, int(p["auction_id"]))).fetchone()[0]
+        out.append({"post": post_key(p), "auction": int(p["auction_id"]), "house": house,
+                    "truth": p["status"], "post_quantity": int(p.get("quantity") or 0),
+                    "post_sold": int(p.get("sold") or 0), "post_posted_at": int(p["posted_at"]),
+                    "post_item": p["item_id"], "post_suffix": p.get("suffix") or "",
+                    "unit_price": p.get("unit_price"), "id_match": p.get("id_match"),
+                    "collided": int(p.get("collided") or 0),
+                    "item_agrees": f["item"] == p["item_id"], "weight": float(w or 0.0),
+                    "engine": engine_row(conn, region, house, int(p["auction_id"])),
+                    "features": f})
+    out.sort(key=lambda r: (r["house"], r["auction"], r["post"]))
     return out
 
 
@@ -185,6 +256,262 @@ def production_cells(rows: list[dict]) -> dict:
         k = f"{guess} -> {r['truth']}"
         cells[k] = cells.get(k, 0) + 1
     return dict(sorted(cells.items()))
+
+
+# -- 2b. identity standards (review P0-77) --------------------------------------------------
+def api_identity(post: dict, candidates: list[dict], posts_with_id: int) -> dict:
+    """How far a recorded auction id is an identity, from the API evidence
+    alone (never proof: the API has no seller). candidates: the API auctions
+    of the region with that id, in any house; posts_with_id: posts recording
+    the same id. Status: no_api_row, ambiguous_houses (several houses hold
+    the id), duplicate_id (several posts record it), conflict (item, suffix,
+    quantity, price or timing disagree; all listed) or compatible."""
+    if not candidates:
+        return {"status": "no_api_row", "conflicts": []}
+    if len(candidates) > 1:
+        return {"status": "ambiguous_houses", "conflicts": [],
+                "houses": sorted(c["house"] for c in candidates)}
+    c = candidates[0]
+    conflicts = []
+    if c["item"] != post["item_id"]:
+        conflicts.append("item")
+    if (c.get("suffix") or "") != (post.get("suffix") or ""):
+        conflicts.append("suffix")
+    if c.get("start_quantity") is not None and c["start_quantity"] != post.get("quantity"):
+        conflicts.append("quantity")
+    if c.get("unit_price") is not None and c["unit_price"] != post.get("unit_price"):
+        conflicts.append("price")
+    t = c.get("first_seen")
+    if t is None or not (post["posted_at"] - TIMING_BEFORE_S <= t
+                         <= post["posted_at"] + TIMING_AFTER_S):
+        conflicts.append("timing")
+    if posts_with_id > 1:
+        return {"status": "duplicate_id", "conflicts": conflicts}
+    return {"status": "conflict" if conflicts else "compatible", "conflicts": conflicts}
+
+
+def identity_audit(conn, region: str, houses: tuple, now: int) -> dict:
+    """Every post of the check window with a recorded id, by client id class
+    (ownresults.SURE_ID, collided) and API identity (api_identity, searched
+    in every house of the region, not only yours), and the posts left at
+    each step of the check under four identity standards. Returns also the
+    keys of the compatible posts (for identity())."""
+    from . import ownresults
+    since = now - checks.CHECK_DAYS * 86400
+    from .sellresults import _rows
+    posts = _rows(conn, "SELECT * FROM my_posts WHERE region = ? AND posted_at >= ? AND"
+                  " auction_id IS NOT NULL", (region, since))
+    per_id: dict = {}
+    for p in posts:
+        per_id[p["auction_id"]] = per_id.get(p["auction_id"], 0) + 1
+    table: dict = {}
+    reasons: dict = {}
+    compatible: set = set()
+    sure_compatible: set = set()
+    # every house of the region the auctions table holds (one scan), then one
+    # primary-key lookup per house and post
+    all_houses = [h for (h,) in conn.execute("SELECT DISTINCT house_id FROM auctions"
+                                             " WHERE region = ? ORDER BY 1", (region,))]
+    for p in posts:
+        cands = []
+        for h in all_houses:
+            r = conn.execute(
+                "SELECT item_id, COALESCE(suffix, ''), start_quantity, unit_price, first_seen"
+                " FROM auctions WHERE region = ? AND house_id = ? AND auction_id = ?",
+                (region, h, int(p["auction_id"]))).fetchone()
+            if r is not None:
+                cands.append({"house": h, "item": r[0], "suffix": r[1], "start_quantity": r[2],
+                              "unit_price": r[3], "first_seen": r[4]})
+        a = api_identity(p, cands, per_id[p["auction_id"]])
+        sure = ownresults.trusted_id(p) is not None
+        cls = f"{p.get('id_match') or 'none'}{'/collided' if p.get('collided') else ''}"
+        k = f"{cls} | {'sure' if sure else 'not_sure'} | {a['status']}"
+        table[k] = table.get(k, 0) + 1
+        for c in a["conflicts"]:
+            reasons[c] = reasons.get(c, 0) + 1
+        if a["status"] == "compatible":
+            compatible.add(post_key(p))
+            if sure:
+                sure_compatible.add(post_key(p))
+    steps: dict = {}
+    for mode, allowed in (("historical", None), ("trusted", None),
+                          ("api_compatible", compatible),
+                          ("sure_api_compatible", sure_compatible)):
+        rows = sample(conn, region, houses, now, mode, allowed)
+        dup: dict = {}
+        for r in rows:
+            dup[r["auction"]] = dup.get(r["auction"], 0) + 1
+        steps[mode] = {"check_rows": len(rows),
+                       "duplicate_auctions_in_check": sum(1 for v in dup.values() if v > 1),
+                       "reactivates": len(rows) >= checks.SALE_CHECK_MIN
+                       and checks.SALE_CHECK_CORRECT
+                       and any(checks._guess(None if r["features"]["outcome"] == "listed"
+                                             else r["features"]["outcome"],
+                                             r["features"]["signal"] or None) == "sold"
+                               for r in rows)}
+    return {"posts_with_recorded_id": len(posts), "houses_searched": all_houses,
+            "ids_recorded_by_several_posts": sum(1 for v in per_id.values() if v > 1),
+            "by_class_sureness_api": dict(sorted(table.items())),
+            "conflict_reasons": dict(sorted(reasons.items())),
+            "compatible_posts": len(compatible), "sure_compatible_posts": len(sure_compatible),
+            "check_rows_by_standard": steps,
+            "reactivation_condition": REACTIVATION,
+            "_compatible": compatible, "_sure_compatible": sure_compatible}
+
+
+REACTIVATION = (
+    "checks.sale_check returns a factor (analysis.market_v2 applies it) when SALE_CHECK_CORRECT"
+    " is on (default) AND n >= SALE_CHECK_MIN (30) AND counted_sold > 0, where n counts the"
+    " my_posts rows posted in the last CHECK_DAYS (30) days whose status after the mail pairing"
+    " (sellresults.load) is sold, expired or cancelled (not partly sold, listed or waiting)"
+    " and whose ownresults.trusted_id (id_match single / same / legacy and not collided) is the"
+    " auction id of an ended API auction of one of your houses (the first such row, any"
+    " house). n counts accepted joins, not confirmed identities: nothing compares item, suffix,"
+    " quantity, price or timing, and two posts recording one id both count.")
+
+
+def pairing_effect(conn, region: str, now: int) -> dict:
+    """Does the identity rule change the mail pairing itself (the truth of
+    the check), apart from which posts reach the API join? The pairing of
+    every post of the window under the current and the historical rule."""
+    from . import sellresults
+    res = {}
+    for mode in IDENTITY_MODES:
+        with identity(mode):
+            res[mode] = {post_key(p): (p["status"], int(p.get("sold") or 0), int(p.get("back") or 0))
+                         for p in sellresults.load(conn, region, now,
+                                                   days=checks.CHECK_DAYS).posts}
+    a, b = res["trusted"], res["historical"]
+    changed = {k for k in a if a[k] != b.get(k)}
+    trans: dict = {}
+    for k in changed:
+        t = f"{a[k][0]} -> {b[k][0]}"
+        trans[t] = trans.get(t, 0) + 1
+    return {"posts": len(a), "pairing_changed": len(changed),
+            "status_changed": sum(1 for k in changed if a[k][0] != b[k][0]),
+            "sold_units_changed": sum(1 for k in changed if a[k][1] != b[k][1]),
+            "transitions": dict(sorted(trans.items())), "_changed": changed}
+
+
+def engine_variants(rows: list[dict]) -> dict:
+    """The ratios against the engine's own contributions (engine_row), not a
+    reconstruction: auction counts (true sales / auctions the engine counts
+    sold, then plus the unknown weights) apart from unit volumes (your mailed
+    sold units / the units the engine counts: terminal sales, partial
+    purchases and weighted unknowns kept apart). Auctions the engine leaves
+    out are counted, never clamped or guessed."""
+    out: dict = {"n": len(rows), "excluded": {}, "negative_partial": 0}
+    true = counted = expected = 0.0
+    tu = terminal = partial = unk = 0.0
+    used = 0
+    for r in rows:
+        e = r["engine"]
+        if "excluded" in e:
+            out["excluded"][e["excluded"]] = out["excluded"].get(e["excluded"], 0) + 1
+            continue
+        used += 1
+        sold = r["truth"] == "sold"
+        true += sold
+        tu += r["post_sold"]
+        is_sold = e["outcome"] == "sold" and e["cancelled"] == 0 and \
+            (e["cancel_signal"] or "") not in ("relist", "undercut")
+        if is_sold:
+            counted += 1
+            expected += 1
+            terminal += e["genuine"]
+        else:
+            if e["genuine"] < 0:
+                out["negative_partial"] += 1
+            partial += e["genuine"]
+            if e["outcome"] == "unknown":
+                expected += e["w"]
+                unk += e["unk_sold"]
+    app_units = terminal + partial + unk
+
+    def ratio(a, b):
+        return round(a / b, 4) if b else None
+    out.update({"used": used, "true_sold": int(true), "counted_sold": int(counted),
+                "expected_sold": round(expected, 3), "true_units": int(tu),
+                "engine_units": {"terminal_sold": round(terminal, 3), "partial": round(partial, 3),
+                                 "unknown_weighted": round(unk, 3), "total": round(app_units, 3)},
+                "count_production": ratio(true, counted), "count_weighted": ratio(true, expected),
+                "units": ratio(tu, app_units),
+                "units_without_partial": ratio(tu, terminal + unk)})
+    return out
+
+
+def reconcile(rows: list[dict]) -> dict:
+    """The label reconstruction (_contrib under S0) against the engine's own
+    contributions, auction by auction: how many agree, and why the others
+    differ."""
+    agree = 0
+    why: dict = {}
+    for r in rows:
+        e = r["engine"]
+        if "excluded" in e:
+            why[f"engine_excludes:{e['excluded']}"] = why.get(f"engine_excludes:{e['excluded']}", 0) + 1
+            continue
+        label = li.label_of(r["features"], {})
+        c, w, u = _contrib(label, r["features"], r["weight"])
+        eu = e["genuine"] + e["unk_sold"]
+        ew = 1.0 if label == "sold" else (e["w"] if e["outcome"] == "unknown" else 0.0)
+        if abs(u - eu) < 1e-6 and abs(w - ew) < 1e-9:
+            agree += 1
+            continue
+        k = ("negative_partial_clamped" if e["genuine"] < 0 else
+             "weight" if abs(w - ew) >= 1e-9 else "units")
+        why[k] = why.get(k, 0) + 1
+    return {"rows": len(rows), "agree": agree, "differ": dict(sorted(why.items()))}
+
+
+def partial_sales(conn, region: str, houses: tuple, now: int, mode: str) -> dict:
+    """Posts the check never reads because they were partly sold (status
+    'partly'), with a recorded id and an ended API auction: their units and
+    what the engine counts for them."""
+    from . import sellresults
+    since = now - checks.CHECK_DAYS * 86400
+    with identity(mode):
+        posts = [p for p in sellresults.load(conn, region, now, days=checks.CHECK_DAYS).posts
+                 if p["posted_at"] >= since and p.get("status") == "partly"]
+    hq = ",".join("?" * len(houses))
+    linked = sold = back = 0
+    eng = 0.0
+    for p in posts:
+        if not p.get("auction_id"):
+            continue
+        hit = conn.execute(f"SELECT house_id FROM auctions WHERE region = ? AND auction_id = ?"
+                           f" AND house_id IN ({hq}) AND ended_at IS NOT NULL",
+                           (region, int(p["auction_id"]), *houses)).fetchone()
+        if hit is None:
+            continue
+        linked += 1
+        sold += int(p.get("sold") or 0)
+        back += int(p.get("back") or 0)
+        e = engine_row(conn, region, hit[0], int(p["auction_id"]))
+        if "excluded" not in e:
+            eng += e["genuine"] + e["unk_sold"]
+    return {"identity": mode, "partly_sold_posts": len(posts), "linked_to_ended_api": linked,
+            "units_sold": sold, "units_back": back, "engine_units": round(eng, 3),
+            "units_ratio": round(sold / eng, 4) if eng else None}
+
+
+def populations(rows: list[dict], compatible: set, now: int) -> dict:
+    """The engine ratios on the historical check population and on narrower,
+    volume-compatible ones (each step keeps the previous)."""
+    window = now - kpis.WINDOW_DAYS * 86400
+    steps = [("historical_check", rows)]
+    a = [r for r in rows if "excluded" not in r["engine"]]
+    steps.append(("engine_included", a))
+    b = [r for r in a if r["post"] in compatible]
+    steps.append(("api_compatible_identity", b))
+    c = [r for r in b if r["features"]["start_quantity"] == r["post_quantity"]]
+    steps.append(("quantity_matches", c))
+    d = [r for r in c if (r["features"]["ended_at"] or 0) > window]
+    steps.append(("in_velocity_window", d))
+    return {name: engine_variants(rs) for name, rs in steps} | {
+        "velocity_window_days": kpis.WINDOW_DAYS,
+        "check_rows_in_velocity_window": sum(1 for r in rows
+                                             if (r["features"]["ended_at"] or 0) > window)}
 
 
 # -- 3. factor variants ----------------------------------------------------------------------
@@ -271,9 +598,12 @@ def bootstrap(rows: list[dict], rules: dict, keys=("production", "weighted", "un
     out = {}
     for k in keys:
         d = sorted(draws[k])
+        why = ("too_few_valid_draws" if len(d) < MIN_VALID_SHARE * b else
+               "too_few_clusters" if len(items) < MIN_CLUSTERS else None)
         out[k] = {"valid_draws": len(d), "undefined_draws": undefined[k],
-                  "p2_5": d[int(0.025 * (len(d) - 1))] if d else None,
-                  "p97_5": d[int(0.975 * (len(d) - 1))] if d else None}
+                  "reported": why is None, "not_reported_because": why,
+                  "p2_5": d[int(0.025 * (len(d) - 1))] if d and why is None else None,
+                  "p97_5": d[int(0.975 * (len(d) - 1))] if d and why is None else None}
     return {"draws": b, "clusters": len(items), "intervals": out}
 
 
@@ -359,9 +689,13 @@ def segments(conn, region: str, houses: tuple, now: int, rows: list[dict]) -> di
         groups: dict = {}
         for r, s in seg_of:
             groups.setdefault(s[dim], []).append(r)
-        out[dim] = {g: {**{k: v for k, v in variants(rs, {}).items() if k != "cells"},
-                        "interval": bootstrap(rs, {}, b=500)["intervals"] if rs else {}}
-                    for g, rs in sorted(groups.items())}
+        out[dim] = {}
+        for g, rs in sorted(groups.items()):
+            clusters = len({r["post_item"] for r in rs})
+            supported = len(rs) >= SEGMENT_MIN_N and clusters >= SEGMENT_MIN_CLUSTERS
+            out[dim][g] = {**{k: v for k, v in variants(rs, {}).items() if k != "cells"},
+                           "clusters": clusters, "supported": supported,
+                           "interval": bootstrap(rs, {}, b=500)["intervals"] if rs else {}}
     return out
 
 
@@ -421,6 +755,115 @@ def hidden(conn, region: str, houses: tuple, now: int, sold_per_hour: float | No
                                    "on": checks.HIDDEN_FLOW}}
 
 
+def _exact_clock() -> bool:
+    from . import saleclock
+    return bool(saleclock.EXACT_CLOCK)
+
+
+def _dist(vals: list) -> dict:
+    v = sorted(vals)
+    if not v:
+        return {"n": 0}
+    return {"n": len(v), "p10": round(v[int(0.1 * (len(v) - 1))], 3),
+            "median": round(v[len(v) // 2], 3), "p90": round(v[int(0.9 * (len(v) - 1))], 3),
+            "max": round(v[-1], 3)}
+
+
+def hidden_semantics(conn, region: str, houses: tuple, now: int) -> dict:
+    """What D4's counts are (review P0-79): inventory observed in scans, not
+    sales. Per scan of the check window: whether its follow-up window of API
+    pictures is complete; listings by match status; the hidden units under
+    the production rule (a listing is hidden when no API auction of its
+    (suffix, stack, unit price) was first seen in the window: a set) and
+    under a multiset rule (as many hidden as listings beyond the API
+    auctions that fit); how many hidden listings were already in the
+    previous scan (the same inventory seen again) and how many identical
+    listings share one key (indistinguishable stacks); unique hidden keys
+    over the window; and the intervals between scans. No hidden-sale rate is
+    estimated: what happened to an unseen listing is not observed."""
+    from collections import Counter
+    since = now - checks.CHECK_DAYS * 86400
+    hq = ",".join("?" * len(houses))
+    scans = conn.execute(
+        "SELECT scan_id, api_house_id, started_at FROM addon_scans WHERE region = ?"
+        f" AND api_house_id IN ({hq}) AND api_final = 1 AND started_at >= ?"
+        " AND import_state = 'complete' ORDER BY api_house_id, started_at",
+        (region, *houses, since)).fetchall()
+    newest = {h: conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region = ? AND"
+                              " house_id = ?", (region, h)).fetchone()[0] or 0 for h in houses}
+    win = checks.HIDDEN_WINDOW
+    tot: dict = Counter()
+    status: dict = Counter()
+    unique_hidden: set = set()
+    unique_hidden_units = 0
+    gaps: list = []
+    prev_keys: dict = {}
+    prev_at: dict = {}
+    incomplete = 0
+    for scan_id, house, at in scans:
+        complete = newest.get(house, 0) >= at + win
+        incomplete += not complete
+        rows = conn.execute("SELECT item_id, suffix, quantity, unit_price, match FROM"
+                            " addon_auctions WHERE scan_id = ?", (scan_id,)).fetchall()
+        keys: Counter = Counter()
+        for item, sfx, qty, unit, match in rows:
+            status[match] += qty or 0
+            if match in ("matched", "ambiguous", "not_found"):
+                tot["seen_units"] += qty or 0
+                keys[(item, sfx or "", qty, unit)] += 1
+        hidden_c: Counter = Counter()
+        for item, sfx, qty, unit, match in rows:
+            if match == "not_found" and unit:
+                hidden_c[(item, sfx or "", qty, unit)] += 1
+        later: dict = {}
+        for item in {k[0] for k in hidden_c}:
+            later[item] = Counter(
+                (sfx, q, u) for sfx, q, u in conn.execute(
+                    "SELECT COALESCE(suffix, ''), start_quantity, unit_price FROM auctions"
+                    " INDEXED BY ix_auctions_item WHERE region = ? AND house_id = ? AND"
+                    " item_id = ? AND first_seen > ? AND first_seen <= ?",
+                    (region, house, item, at, at + win)))
+        pk = prev_keys.get(house, Counter())
+        for key, n in hidden_c.items():
+            item, sfx, qty, unit = key
+            m = later[item].get((sfx, qty, unit), 0)
+            q = qty or 0
+            set_hidden = n if m == 0 else 0
+            ms_hidden = max(0, n - m)
+            tot["hidden_set_units"] += set_hidden * q
+            tot["hidden_multiset_units"] += ms_hidden * q
+            if n > 1:
+                tot["hidden_listings_sharing_a_key"] += n
+                if m:
+                    tot["ambiguous_keys_with_some_api_match"] += 1
+            if set_hidden:
+                rep = min(n, pk.get(key, 0))
+                tot["hidden_set_units_seen_in_previous_scan"] += rep * q
+                tot["hidden_set_units_new"] += (n - rep) * q
+                if complete:
+                    tot["hidden_set_units_complete_followup"] += set_hidden * q
+                if key not in unique_hidden:
+                    unique_hidden.add(key)
+                    unique_hidden_units += q
+        if house in prev_at:
+            gaps.append((at - prev_at[house]) / 3600)
+        prev_keys[house] = keys
+        prev_at[house] = at
+    n = len(scans)
+    return {"scans": n, "scans_without_complete_followup": incomplete,
+            "units_by_match_status": dict(sorted(status.items())),
+            "units": dict(sorted(tot.items())),
+            "unique_hidden_keys": len(unique_hidden), "unique_hidden_key_units": unique_hidden_units,
+            "hours_between_scans": _dist(gaps),
+            "per_scan_normalisation": "production divides the hidden units of all scans by the"
+                                      " number of scans and compares that with units sold per"
+                                      " hour: one scan is read as one hour of new hidden flow,"
+                                      " whatever the time between scans",
+            "sensitivity_note": "1.00-1.22 is the factor the current formula gives for sold"
+                                " shares 0-1: a conditional sensitivity of that formula, not"
+                                " a bound on hidden sales"}
+
+
 # -- 5. the analysis on copies ---------------------------------------------------------------
 def _houses(conn, region: str) -> tuple:
     return tuple(h for (h,) in conn.execute(
@@ -451,6 +894,19 @@ def analyse_copy(conn, region: str, run: dict, stored_hidden: dict | None) -> di
             repro[m] = {"returned": f, "rows": checks.rows(conn, region, SCOPE, "sale_check")}
         out["reproduction"] = repro
         hist = samples["historical"]
+        audit = identity_audit(conn, region, houses, now)
+        compatible = audit.pop("_compatible")
+        audit.pop("_sure_compatible")
+        out["identity"] = audit
+        pe = pairing_effect(conn, region, now)
+        changed = pe.pop("_changed")
+        pe["check_rows_whose_pairing_changed"] = sum(1 for r in hist if r["post"] in changed)
+        out["pairing"] = pe
+        out["engine"] = {"reconcile_s0": reconcile(hist),
+                         "populations": populations(hist, compatible, now),
+                         "partial_sales": {m: partial_sales(conn, region, houses, now, m)
+                                           for m in IDENTITY_MODES},
+                         "exact_clock": _exact_clock()}
         out["variants"] = {m: {name: variants(samples[m], rules)
                                for name, rules in LABEL_RULES.items()} for m in IDENTITY_MODES}
         out["intervals"] = {name: bootstrap(hist, rules) for name, rules in LABEL_RULES.items()}
@@ -459,6 +915,7 @@ def analyse_copy(conn, region: str, run: dict, stored_hidden: dict | None) -> di
         sold_ph = (stored_hidden or {}).get("detail", {}).get("sold_per_hour") \
             if stored_hidden else None
         out["hidden"] = hidden(conn, region, houses, now, sold_ph)
+        out["hidden_semantics"] = hidden_semantics(conn, region, houses, now)
         out["hidden_reproduction"] = hidden_reproduction(conn, region, houses, now, sold_ph)
         out["unknown_share"] = unknown_share(conn, region, houses, now)
     return out
@@ -538,6 +995,34 @@ def analyse_repaired(conn, region: str, run: dict) -> dict:
                     "intervals": {n: bootstrap(rows, r) for n, r in REPAIRED_RULES.items()}}
 
 
+def analyse_engine_labels(conn, region: str, run: dict, flags: tuple) -> dict:
+    """The label rules as the engine actually applies them (review P0-78:
+    correctionimpact.correct writes them into the copy's auctions, A2-01
+    repair included), then the check sample and the engine's own
+    contributions on that copy, and the production check under the
+    historical identity."""
+    now = run["now"]
+    houses = _houses(conn, region)
+    with ci.settings_in_effect(run):
+        touched = ci.correct(conn, region, flags)
+        with ci.frozen_clock(now):
+            rows = sample(conn, region, houses, now, "historical")
+            with identity("historical"):
+                f = checks.sale_check(conn, region, SCOPE, houses, now)
+            cells: dict = {}
+            for r in rows:
+                e = r["engine"]
+                k = ("excluded" if "excluded" in e else
+                     f"{e['outcome']}{'/' + e['cancel_signal'] if e['cancel_signal'] else ''}")
+                cells[f"{k} -> {r['truth']}"] = cells.get(f"{k} -> {r['truth']}", 0) + 1
+            return {"flags": list(flags),
+                    "labels_touched": {k: {x: y for x, y in v.items() if x != "items"}
+                                       if isinstance(v, dict) else v
+                                       for k, v in (touched.get("labels") or {}).items()},
+                    "production_historical": f, "engine": engine_variants(rows),
+                    "engine_cells": dict(sorted(cells.items()))}
+
+
 def _on_copy(folder: Path, stamp: str, work: Path, name: str, files: dict, job):
     d = ci.new_copy_dir(work, name)
     try:
@@ -552,19 +1037,38 @@ def _on_copy(folder: Path, stamp: str, work: Path, name: str, files: dict, job):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def run(folder: Path, stamp: str, work: Path, out: Path, settings: dict | None) -> dict:
-    """The whole 10F analysis on two throwaway copies; writes out/demandfactors.json."""
+def verify_baseline(path: Path | None) -> dict:
+    """The 10E report this analysis builds on (review P1-81): its results
+    hash recomputed from its content, against the recorded constant."""
+    if path is None:
+        return {"verified": False, "why": "no 10E report given (--baseline)"}
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    recomputed = li.ts.sha(json.dumps(d["results"], sort_keys=True, default=str))
+    ok = recomputed == d.get("results_sha256") == LABEL_BASELINE["results_sha256"]
+    if not ok:
+        raise DemandFactorError("the 10E baseline report does not match its recorded hash")
+    return {"verified": True, "file": Path(path).name, "results_sha256": recomputed}
+
+
+def run(folder: Path, stamp: str, work: Path, out: Path, settings: dict | None,
+        baseline: Path | None = None) -> dict:
+    """The whole 10F analysis on throwaway copies; writes out/demandfactors.json
+    (refused when it exists: a report is never overwritten)."""
     from . import pitbacktest
     folder, work, out = Path(folder), Path(work), Path(out)
     for x in (work, out):
         if ci._overlap(folder, x):
             raise DemandFactorError(f"{x} may not overlap the backup folder")
+    if (out / "demandfactors.json").exists():
+        raise DemandFactorError(f"{out / 'demandfactors.json'} exists: not overwritten")
+    base = verify_baseline(baseline)
     work.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
     files = ci.source_files(folder, stamp)
     conn = pitbacktest.open_backup(folder, stamp)
     try:
         run_ = ci.stored_run(conn, REGION, settings)
+        pre = ci.preflight(conn, REGION, run_["now"])
         st = stored(conn, REGION)
     finally:
         conn.close()
@@ -573,11 +1077,16 @@ def run(folder: Path, stamp: str, work: Path, out: Path, settings: dict | None) 
                     lambda c: analyse_copy(c, REGION, run_, hidden_row))
     repaired = _on_copy(folder, stamp, work, "f10-a201", files,
                         lambda c: analyse_repaired(c, REGION, run_))
+    c2 = _on_copy(folder, stamp, work, "f10-c2", files,
+                  lambda c: analyse_engine_labels(c, REGION, run_, li.C2))
     if ci.source_files(folder, stamp) != files:
         raise DemandFactorError("the backup changed while it was read")
     results = {"version": DEMANDFACTORS_VERSION, "label_baseline": LABEL_BASELINE,
-               "inventory": inventory(), "stored": st, "main": main, "a201_actual": repaired}
+               "inventory": inventory(), "stored": st, "main": main, "a201_actual": repaired,
+               "c2_engine": c2}
     rep = {"header": {"stamp": stamp, "now": run_["now"], "settings_basis": run_["basis"],
+                      "settings_effective": ci.effective_settings(run_["settings"]),
+                      "preflight": pre, "label_baseline_check": base,
                       "source_files": files, "code_sha256": ci.code_hash()},
            "results": results,
            "results_sha256": li.ts.sha(json.dumps(results, sort_keys=True, default=str))}
@@ -587,24 +1096,37 @@ def run(folder: Path, stamp: str, work: Path, out: Path, settings: dict | None) 
 
 
 # -- 6. engine runs: the total effect through the unchanged statistics -------------------------
-FACTOR_RUNS = (("F1", (), "off"), ("FH", (), "historical"), ("FW", (), "weighted"),
-               ("FD4", (), "hidden"), ("FC2H", li.C2, "historical"),
-               ("FC2W", li.C2, "weighted"))
+# Every run states both global factors (review P0-80): D1 off / historical (the
+# production formula on every recorded id) / weighted (the engine's own unknown
+# weights in its denominator); D4 off / stale (production's kept per-scan
+# counts) / recount (the same formula, every scan counted again).
+FACTOR_RUNS = (("F1", (), "off", "off"), ("FH", (), "historical", "off"),
+               ("FW", (), "weighted", "off"), ("FD4", (), "off", "stale"),
+               ("FD4R", (), "off", "recount"), ("FC2N", li.C2, "off", "off"),
+               ("FC2H", li.C2, "historical", "off"), ("FC2W", li.C2, "weighted", "off"))
+# The main alternatives again with retention-safe rollups (labelintegrity
+# retention_safe_rebuild: complete days only, stored sums of the others kept).
+RETENTION_FACTOR_RUNS = (("RF1", (), "off", "off"), ("RFH", (), "historical", "off"),
+                         ("RFW", (), "weighted", "off"), ("RFC2N", li.C2, "off", "off"))
+D1_MODES = ("off", "historical", "weighted")
+D4_MODES = ("off", "stale", "recount")
 
 
 def weighted_sale_check(conn, region: str, scope: str, houses, now: int) -> float | None:
-    """The sale check with the unknown weights in its denominator (A2-03) on
-    the historical sample, clamped and gated like production. Offline only."""
+    """The sale check with the unknown weights in its denominator (A2-03),
+    taken from the engine's own contributions (engine_row) on the historical
+    sample, clamped and gated like production. Offline only; an exploratory
+    variant, not an identified correction."""
     rows = sample(conn, region, tuple(houses), now, "historical")
-    v = variants(rows, {})
+    v = engine_variants(rows)
     lo, hi = checks.FACTOR_LIMITS
-    factor = (None if v["weighted"] is None or v["n"] < checks.SALE_CHECK_MIN
-              else min(max(v["weighted"], lo), hi))
+    w = v["count_weighted"]
+    factor = (None if w is None or v["used"] < checks.SALE_CHECK_MIN else min(max(w, lo), hi))
     checks._write(conn, region, scope, "sale_check", [
-        ("total", v["n"], None, factor,
+        ("total", v["used"], None, factor,
          json.dumps({"factor_mode": "weighted", "true_sold": v["true_sold"],
-                     "weighted_sold": v["weighted_sold"], "counted_sold": v["counted_sold"]}))]
-        + [(k, n, None, None, None) for k, n in v["cells"].items()], now)
+                     "expected_sold": v["expected_sold"], "counted_sold": v["counted_sold"],
+                     "excluded": v["excluded"]}))], now)
     return factor
 
 
@@ -617,38 +1139,40 @@ def _no_sale_check(conn, region: str, scope: str, houses, now: int) -> None:
 
 
 @contextmanager
-def factor_mode(mode: str):
-    """The factor the recompute uses on a copy: off (none), historical (the
-    production formula on every recorded id), weighted (A2-03 variant on the
-    same sample) or hidden (D4 on, sale factor off)."""
-    real_sc, real_hf = checks.sale_check, checks.HIDDEN_FLOW
+def factor_mode(d1: str, d4: str):
+    """Both global factors of one recompute on a copy, set explicitly; yields
+    the effective settings as they stand inside the context. d4 'recount'
+    needs the kept per-scan counts deleted on the copy (run_factor_scenario)."""
+    if d1 not in D1_MODES or d4 not in D4_MODES:
+        raise DemandFactorError(f"unknown factor mode {d1}/{d4}")
+    from . import ownresults
+    real_sc, real_hf, real_id = checks.sale_check, checks.HIDDEN_FLOW, ownresults.trusted_id
     try:
-        if mode in ("off", "hidden"):
+        checks.HIDDEN_FLOW = d4 != "off"
+        if d1 == "off":
             checks.sale_check = _no_sale_check   # type: ignore[assignment]
-            checks.HIDDEN_FLOW = mode == "hidden"
-            yield
-        elif mode == "historical":
-            with identity("historical"):
-                yield
-        elif mode == "weighted":
+        elif d1 == "weighted":
             checks.sale_check = weighted_sale_check   # type: ignore[assignment]
-            yield
-        else:
-            raise DemandFactorError(f"unknown factor mode {mode}")
+        if d1 == "historical":
+            ownresults.trusted_id = lambda p: p.get("auction_id")   # type: ignore[assignment]
+        yield {"d1": d1, "d4": d4, "sale_check": getattr(checks.sale_check, "__name__", "?"),
+               "trusted_id": "every recorded id" if d1 == "historical" else "sure ids (PR 4)",
+               "SALE_CHECK_CORRECT": checks.SALE_CHECK_CORRECT,
+               "SALE_CHECK_MIN": checks.SALE_CHECK_MIN, "FACTOR_LIMITS": list(checks.FACTOR_LIMITS),
+               "HIDDEN_FLOW": checks.HIDDEN_FLOW, "HIDDEN_SOLD_SHARE": checks.HIDDEN_SOLD_SHARE,
+               "HIDDEN_WINDOW": checks.HIDDEN_WINDOW, "exact_clock": _exact_clock()}
     finally:
         checks.sale_check, checks.HIDDEN_FLOW = real_sc, real_hf   # type: ignore[assignment]
+        ownresults.trusted_id = real_id   # type: ignore[assignment]
 
 
-def run_factor_scenario(folder: Path, stamp: str, work: Path, region: str, name: str,
-                        run_: dict, inputs: dict) -> dict:
-    """One factor run in its own copy: the label corrections (if any), all
-    rollups rebuilt (as the 7B label runs), the recompute under the factor
-    mode. Written to its own work folder."""
+def _factor_run(folder: Path, stamp: str, work: Path, region: str, name: str, run_: dict,
+                inputs: dict, spec: tuple, retention: bool) -> dict:
     ci.bind_work(work, inputs)
     done = ci.load_scenario(work, name, inputs)
     if done is not None:
         return done
-    flags, mode = next((f, m) for n, f, m in FACTOR_RUNS if n == name)
+    flags, d1, d4 = spec
     copy_dir = ci.new_copy_dir(work, name)
     started = time.monotonic()
     try:
@@ -659,14 +1183,24 @@ def run_factor_scenario(folder: Path, stamp: str, work: Path, region: str, name:
         try:
             with ci.settings_in_effect(run_):
                 touched = ci.correct(conn, region, flags)
-                ci.rebuild_rollups(conn, region)
-                with factor_mode(mode):
+                rebuilt = None
+                if retention:
+                    rebuilt = li.retention_safe_rebuild(conn, region)
+                else:
+                    ci.rebuild_rollups(conn, region)
+                if d4 == "recount":
+                    conn.execute("DELETE FROM kpi_checks WHERE region = ? AND kind ="
+                                 " 'hidden_scan'", (region,))
+                    conn.commit()
+                with factor_mode(d1, d4) as effective:
                     ci.recompute(conn, region, run_)
                 rows = ci.kpi_rows(conn, region)
                 factors = {"sale_check": checks.rows(conn, region, SCOPE, "sale_check"),
                            "hidden_flow": checks.rows(conn, region, SCOPE, "hidden_flow")}
                 result = {"name": name, "inputs": inputs, "flags": list(flags),
-                          "factor_mode": mode, "rollups_rebuilt": True, "factors": factors,
+                          "factor_mode": {"d1": d1, "d4": d4}, "factor_settings": effective,
+                          "rollups_rebuilt": "complete_days_only" if retention else True,
+                          "retention": rebuilt if retention else None, "factors": factors,
                           "touched": touched, "kpis": rows, "export": ci.exported(rows),
                           "labels": ci.label_mix(conn, region, run_["now"],
                                                  inputs["label_window_days"]),
@@ -680,35 +1214,137 @@ def run_factor_scenario(folder: Path, stamp: str, work: Path, region: str, name:
     return ci._save(work, name, result)
 
 
-FACTOR_PAIRS = (("F1", "FH", "historical factor against none"),
-                ("F1", "FW", "weighted factor against none"),
-                ("FW", "FH", "historical against weighted"),
-                ("F1", "FD4", "hidden flow against none"),
-                ("FH", "FC2H", "C2 labels under the historical factor"),
-                ("FW", "FC2W", "C2 labels under the weighted factor"),
-                ("F1", "FC2W", "C2 and weighted factor against none"))
+def run_factor_scenario(folder: Path, stamp: str, work: Path, region: str, name: str,
+                        run_: dict, inputs: dict) -> dict:
+    """One factor run in its own copy: the label corrections (if any), all
+    rollups rebuilt (as the 7B label runs), the recompute under both factors
+    set explicitly. Written to its own work folder."""
+    spec = next((f, d1, d4) for n, f, d1, d4 in FACTOR_RUNS if n == name)
+    return _factor_run(folder, stamp, work, region, name, run_, inputs, spec, False)
+
+
+def run_retention_factor(folder: Path, stamp: str, work: Path, region: str, name: str,
+                         run_: dict, inputs: dict) -> dict:
+    """The same with retention-safe rollups (complete days only), in its own
+    work folder."""
+    spec = next((f, d1, d4) for n, f, d1, d4 in RETENTION_FACTOR_RUNS if n == name)
+    return _factor_run(folder, stamp, work, region, name, run_, inputs, spec, True)
+
+
+FACTOR_PAIRS = (("F1", "FH", "historical D1 against none"),
+                ("F1", "FW", "weighted D1 against none"),
+                ("FW", "FH", "historical against weighted D1"),
+                ("F1", "FD4", "D4 (stale counts) against none"),
+                ("F1", "FD4R", "D4 (recounted) against none"),
+                ("FD4R", "FD4", "stale against recounted D4"),
+                ("F1", "FC2N", "C2 labels, both factors neutral"),
+                ("FC2N", "FC2H", "historical D1 under C2"),
+                ("FC2N", "FC2W", "weighted D1 under C2"),
+                ("FH", "FC2H", "C2 labels under the historical D1"),
+                ("FW", "FC2W", "C2 labels under the weighted D1"),
+                ("F1", "FC2W", "C2 and weighted D1 against none"))
+RETENTION_FACTOR_PAIRS = (("RF1", "RFH", "F1", "FH"), ("RF1", "RFW", "F1", "FW"),
+                          ("RF1", "RFC2N", "F1", "FC2N"))
+# Field groups for the decomposition (review P0-80): the direct multiplier, then
+# what the engine's refits move (prices, chances, durations, decision fields).
+FIELD_GROUPS = {
+    "direct": ("velocity_per_hour", "days_of_supply", "miss_rate", "demand_2h_p10",
+               "demand_2h_p50", "demand_2h_p90", "demand_8h_p10", "demand_8h_p50",
+               "demand_8h_p90", "demand_24h_p10", "demand_24h_p50", "demand_24h_p90"),
+    "price": ("rec_price", "max_price", "sell_floor", "reserve_price", "price_2h_80",
+              "price_8h_80", "price_24h_80", "gear_price", "evh_price", "flip_max_buy",
+              "flip_resell"),
+    "probability": ("rec_prob_2h", "rec_prob_8h", "rec_prob_24h", "prob_2h", "prob_8h",
+                    "prob_24h", "model_prob_2h", "model_prob_8h", "model_prob_24h",
+                    "sell_prob_24h", "gear_chance_2h", "gear_chance_8h", "gear_chance_24h",
+                    "evh_prob", "flip_prob", "meas_prob_2h", "meas_prob_8h", "meas_prob_24h"),
+    "duration": ("eta_2h", "eta_8h", "eta_24h", "rec_listing", "listing_2h", "listing_8h",
+                 "listing_24h", "median_hours_to_sell", "half_life_h", "flip_exit_h",
+                 "dp_wait_h"),
+    "decision": ("flip_ok", "queue_top_2h", "queue_top_8h", "queue_top_24h", "low_chance_2h",
+                 "low_chance_8h", "low_chance_24h", "followed_up", "flip_units", "flip_kelly")}
 
 
 def _velocity_ratio(a: dict, b: dict) -> dict:
-    """The direct effect: velocity_per_hour of b over a, per market row."""
+    """The direct effect: velocity_per_hour of b over a, per market row, with
+    the rows where it is not a ratio counted apart (missing on one side,
+    zero, undefined)."""
     from . import labelimpact as lm
     vals = []
-    for k, ra in a["kpis"].items():
+    cats = {"missing": 0, "zero_before": 0, "zero_after": 0, "undefined": 0}
+    for k in set(a["kpis"]) | set(b["kpis"]):
         if not lm._is_market(k):
             continue
-        va, vb_ = (ra or {}).get("velocity_per_hour"), (b["kpis"].get(k) or {}).get("velocity_per_hour")
-        if va and vb_:
+        ra, rb = a["kpis"].get(k), b["kpis"].get(k)
+        if ra is None or rb is None:
+            cats["missing"] += 1
+            continue
+        va, vb_ = ra.get("velocity_per_hour"), rb.get("velocity_per_hour")
+        if va is None or vb_ is None:
+            cats["undefined"] += 1
+        elif va == 0:
+            cats["zero_before"] += 1
+        elif vb_ == 0:
+            cats["zero_after"] += 1
+            vals.append(0.0)
+        else:
             vals.append(vb_ / va)
-    return ci._dist(vals)
+    return {"ratio": ci._dist(vals), "not_a_ratio": cats}
+
+
+def _groups(a: dict, b: dict) -> dict:
+    """Market rows with a changed statistic, per field group (any field of
+    the group changed), and the rows whose only changed statistics are
+    direct fields (the multiplier and nothing the refits move)."""
+    from . import labelimpact as lm
+    out: dict = {g: 0 for g in FIELD_GROUPS}
+    other = only_direct = changed = 0
+    known = {c for cols in FIELD_GROUPS.values() for c in cols}
+    for k in set(a["kpis"]) | set(b["kpis"]):
+        if not lm._is_market(k):
+            continue
+        ra, rb = a["kpis"].get(k), b["kpis"].get(k)
+        if ra == rb:
+            continue
+        changed += 1
+        if ra is None or rb is None:
+            other += 1
+            continue
+        fields = {c for c in set(ra) | set(rb) if ra.get(c) != rb.get(c)}
+        for g, cols in FIELD_GROUPS.items():
+            if fields & set(cols):
+                out[g] += 1
+        if fields - known:
+            other += 1
+        if fields <= set(FIELD_GROUPS["direct"]):
+            only_direct += 1
+    return {"market_rows_changed": changed, "rows_changed_by_group": out,
+            "rows_with_other_fields_changed": other,
+            "rows_changed_only_in_direct_fields": only_direct}
+
+
+def _baseline_run(a: dict, path: Path | None) -> dict:
+    """F1 against the 10E S0r run (review P1-81: the baseline checked, not
+    assumed)."""
+    if path is None:
+        return {"compared": False}
+    b = json.loads(Path(path).read_text(encoding="utf-8"))
+    same_rows = sum(1 for k, r in a["kpis"].items() if b["kpis"].get(k) == r)
+    return {"compared": True, "rows": len(a["kpis"]), "identical_rows": same_rows,
+            "export_identical": a["export"] == b["export"],
+            "s0r_content_sha256": b.get("content_sha256")}
 
 
 def impact_report(folder: Path, stamp: str, work: Path, region: str = REGION,
                   settings: dict | None = None, engine_code: Path | None = None,
-                  engine_commit: str | None = None) -> dict:
+                  engine_commit: str | None = None, retention_work: Path | None = None,
+                  baseline_run: Path | None = None) -> dict:
     """The factor runs compared pairwise (FACTOR_PAIRS) through the PR 7B
-    comparison, each run read under its verified execution identity; the
-    direct effect (velocity ratio) apart from the total effect (every other
-    field the unchanged engine derives). One run pair in memory at a time."""
+    comparison, each run read under its verified execution identity; per
+    pair the direct effect (velocity ratio, with the rows that are not a
+    ratio counted) apart from the field groups the engine's refits move and
+    the total; the retention-safe runs against their full-rebuild twins.
+    One run pair in memory at a time."""
     from . import codeidentity as cid
     from . import labelimpact as lm
     from . import pitbacktest
@@ -724,7 +1360,13 @@ def impact_report(folder: Path, stamp: str, work: Path, region: str = REGION,
     inputs = lm.expected_inputs(base_inputs, ident)
     heads: dict = {}
     out: dict = {}
+    above: dict = {}
     with ci.settings_in_effect(run_):
+        f1 = ci.load_scenario(Path(work), "F1", inputs)
+        if f1 is None:
+            raise DemandFactorError("run F1 not computed")
+        baseline = _baseline_run(f1, baseline_run)
+        del f1
         for a_name, b_name, what in FACTOR_PAIRS:
             a = ci.load_scenario(Path(work), a_name, inputs)
             b = ci.load_scenario(Path(work), b_name, inputs)
@@ -732,15 +1374,42 @@ def impact_report(folder: Path, stamp: str, work: Path, region: str = REGION,
                 raise DemandFactorError(f"run {a_name} or {b_name} not computed")
             for n, r in ((a_name, a), (b_name, b)):
                 heads[n] = {"flags": r["flags"], "factor_mode": r["factor_mode"],
+                            "factor_settings": r.get("factor_settings"),
                             "factors": r["factors"], "content_sha256": r["content_sha256"]}
             cmp = ci.compare(a, b)
             summ = lm._run_summary(a, b, cmp, lm._touched(b), classes)
             summ["what"] = what
             summ["direct_velocity_ratio"] = _velocity_ratio(a, b)
+            summ["field_groups"] = _groups(a, b)
+            if a_name == "F1":
+                above[b_name] = lm._above(cmp)
             out[f"{a_name}->{b_name}"] = summ
             del a, b, cmp
-    results = {"pairs": out, "not_evaluated": "predictive accuracy and economic value: no"
-                                              " recorded forecast; no factor is proposed"}
+        retention: dict = {}
+        if retention_work is not None:
+            rroots = cid.EXECUTION_ROOTS + (("demandfactors", "run_retention_factor"),)
+            rident = lm.run_set_identity(retention_work, engine_code, rroots, engine_commit)
+            rinputs = lm.expected_inputs(base_inputs, rident)
+            for a_name, b_name, fa, fb in RETENTION_FACTOR_PAIRS:
+                a = ci.load_scenario(Path(retention_work), a_name, rinputs)
+                b = ci.load_scenario(Path(retention_work), b_name, rinputs)
+                if a is None or b is None:
+                    raise DemandFactorError(f"run {a_name} or {b_name} not computed")
+                heads[a_name] = {"retention": a.get("retention"),
+                                 "content_sha256": a["content_sha256"]}
+                heads[b_name] = {"retention": b.get("retention"),
+                                 "content_sha256": b["content_sha256"]}
+                cmp = ci.compare(a, b)
+                retention[f"{a_name}->{b_name}"] = {
+                    "classes": ci._strip(cmp)["classes"],
+                    "direct_velocity_ratio": _velocity_ratio(a, b),
+                    "field_groups": _groups(a, b),
+                    "against_full_rebuild": lm._overlap(above.get(fb, set()), lm._above(cmp))}
+                del a, b, cmp
+            ident = {"main": ident, "retention": rident}
+    results = {"pairs": out, "retention_safe": retention, "baseline_f1_vs_10e_s0r": baseline,
+               "not_evaluated": "predictive accuracy and economic value: no recorded forecast;"
+                                " no factor is proposed"}
     return {"header": {"inputs": base_inputs, "identity": ident, "runs": heads,
                        "production_unchanged": True},
             "results": results,
@@ -761,11 +1430,15 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--settings", help="the settings JSON (when not recorded)")
     a1.add_argument("work")
     a1.add_argument("out")
+    a1.add_argument("--baseline", help="the 10E impact report (verified against its hash)")
     a2.add_argument("--work", required=True)
-    a2.add_argument("--scenario", required=True, choices=[n for n, _f, _m in FACTOR_RUNS])
+    a2.add_argument("--scenario", required=True,
+                    choices=[n for n, *_x in FACTOR_RUNS + RETENTION_FACTOR_RUNS])
     a3.add_argument("--work", required=True)
+    a3.add_argument("--retention-work")
     a3.add_argument("--engine-code")
     a3.add_argument("--engine-commit")
+    a3.add_argument("--baseline-run", help="the 10E S0r run file, compared with F1")
     a3.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     settings = json.loads(Path(a.settings).read_text(encoding="utf-8")) if a.settings else None
@@ -773,7 +1446,8 @@ def main(argv: list[str] | None = None) -> int:
     from . import codeidentity, labelimpact, pitbacktest
     try:
         if a.cmd == "analyse":
-            rep = run(folder, a.stamp, Path(a.work), Path(a.out), settings)
+            rep = run(folder, a.stamp, Path(a.work), Path(a.out), settings,
+                      Path(a.baseline) if a.baseline else None)
             print(rep["results_sha256"])
             return 0
         if a.cmd == "run":
@@ -787,13 +1461,19 @@ def main(argv: list[str] | None = None) -> int:
                     inputs = ci.inputs_of(conn, folder, a.stamp, REGION, run_, None, None)
                 finally:
                     conn.close()
-                r = run_factor_scenario(folder, a.stamp, work, REGION, a.scenario, run_, inputs)
+                job = (run_retention_factor if a.scenario.startswith("R")
+                       else run_factor_scenario)
+                r = job(folder, a.stamp, work, REGION, a.scenario, run_, inputs)
             print(json.dumps({"scenario": a.scenario, "rows": len(r["kpis"]),
                               "seconds": r["seconds"], "factors": r["factors"],
                               "content_sha256": r["content_sha256"]}, default=str))
             return 0
+        if Path(a.out).exists():
+            raise DemandFactorError(f"{a.out} exists: not overwritten")
         rep = impact_report(folder, a.stamp, Path(a.work), REGION, settings,
-                            Path(a.engine_code) if a.engine_code else None, a.engine_commit)
+                            Path(a.engine_code) if a.engine_code else None, a.engine_commit,
+                            Path(a.retention_work) if a.retention_work else None,
+                            Path(a.baseline_run) if a.baseline_run else None)
         Path(a.out).write_text(json.dumps(rep, indent=1, sort_keys=True, default=str),
                                encoding="utf-8")
         print(rep["results_sha256"])

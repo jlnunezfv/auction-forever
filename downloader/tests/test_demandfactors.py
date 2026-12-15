@@ -88,20 +88,34 @@ def test_identity_patch_is_restored():
     assert ownresults.trusted_id is real
 
 
-def test_factor_mode_restores_production():
+def test_factor_mode_sets_both_factors_and_restores_production():
     sc, hf, tid = checks.sale_check, checks.HIDDEN_FLOW, ownresults.trusted_id
-    for mode in ("off", "hidden", "historical", "weighted"):
-        with df.factor_mode(mode):
-            if mode in ("off", "hidden"):
-                assert checks.sale_check is df._no_sale_check
-                assert checks.HIDDEN_FLOW is (mode == "hidden")
-            if mode == "weighted":
-                assert checks.sale_check is df.weighted_sale_check
-        assert (checks.sale_check, checks.HIDDEN_FLOW, ownresults.trusted_id) == (sc, hf, tid)
+    for d1 in df.D1_MODES:
+        for d4 in df.D4_MODES:
+            with df.factor_mode(d1, d4) as eff:
+                assert eff["d1"] == d1 and eff["d4"] == d4
+                assert checks.HIDDEN_FLOW is (d4 != "off") and eff["HIDDEN_FLOW"] is checks.HIDDEN_FLOW
+                if d1 == "off":
+                    assert checks.sale_check is df._no_sale_check
+                if d1 == "weighted":
+                    assert checks.sale_check is df.weighted_sale_check
+                if d1 == "historical":
+                    assert checks.sale_check is sc
+                    assert ownresults.trusted_id({"auction_id": 9, "id_match": "lifo"}) == 9
+            assert (checks.sale_check, checks.HIDDEN_FLOW, ownresults.trusted_id) == (sc, hf, tid)
     with pytest.raises(df.DemandFactorError):
-        with df.factor_mode("calibrated"):
+        with df.factor_mode("calibrated", "off"):
             pass
     assert (checks.sale_check, checks.HIDDEN_FLOW) == (sc, hf)
+
+
+def test_every_run_states_both_factors():
+    for _n, flags, d1, d4 in df.FACTOR_RUNS + df.RETENTION_FACTOR_RUNS:
+        assert d1 in df.D1_MODES and d4 in df.D4_MODES
+    names = {n for n, *_x in df.FACTOR_RUNS}
+    assert {"FC2N", "FD4R"} <= names
+    for ra, rb, fa, fb in df.RETENTION_FACTOR_PAIRS:
+        assert fa in names and fb in names
 
 
 def test_bootstrap_is_deterministic_and_counts_undefined_draws():
@@ -112,6 +126,19 @@ def test_bootstrap_is_deterministic_and_counts_undefined_draws():
     p = a["intervals"]["production"]
     assert p["valid_draws"] + p["undefined_draws"] == 200
     assert p["undefined_draws"] > 0          # draws without any counted sale
+    # six clusters and undefined draws: no interval is reported
+    assert p["reported"] is False and p["p2_5"] is None and p["p97_5"] is None
+    assert p["not_reported_because"] in ("too_few_valid_draws", "too_few_clusters")
+
+
+def test_bootstrap_reports_an_interval_only_when_adequate():
+    rows = [row("sold" if i % 3 else "expired", feat("sold" if i % 2 else "expired",
+                                                     sold_quantity=1 if i % 2 else 0,
+                                                     quantity_left=0 if i % 2 else 1),
+                item=i, auction=i) for i in range(40)]
+    b = df.bootstrap(rows, {}, b=300)
+    p = b["intervals"]["production"]
+    assert b["clusters"] == 40 and p["reported"] is True
     assert p["p2_5"] <= p["p97_5"]
 
 
@@ -131,20 +158,137 @@ def test_inventory_names_every_factor():
 
 
 def test_factor_runs_and_pairs_are_consistent():
-    names = {n for n, _c, _m in df.FACTOR_RUNS}
+    names = {n for n, *_x in df.FACTOR_RUNS}
     assert {a for a, _b, _t in df.FACTOR_PAIRS} <= names
     assert {b for _a, b, _t in df.FACTOR_PAIRS} <= names
-    assert all(m in ("off", "historical", "weighted", "hidden") for _n, _c, m in df.FACTOR_RUNS)
 
 
-def test_no_sale_check_records_the_off_mode():
+# -- review P0-77: identity standards ---------------------------------------------------------
+def post(**k):
+    p = {"item_id": 10, "suffix": "", "quantity": 5, "unit_price": 100, "posted_at": 1000,
+         "character": "Me", "ident": "n.0", "auction_id": 7}
+    p.update(k)
+    return p
+
+
+def cand(**k):
+    c = {"house": 114, "item": 10, "suffix": "", "start_quantity": 5, "unit_price": 100,
+         "first_seen": 1000 + 1800}
+    c.update(k)
+    return c
+
+
+def test_api_identity_compatible():
+    assert df.api_identity(post(), [cand()], 1) == {"status": "compatible", "conflicts": []}
+
+
+def test_api_identity_repeated_id_across_houses_is_ambiguous():
+    a = df.api_identity(post(), [cand(), cand(house=115)], 1)
+    assert a["status"] == "ambiguous_houses" and a["houses"] == [114, 115]
+
+
+def test_api_identity_incompatible_variants_are_conflicts():
+    a = df.api_identity(post(suffix="2"), [cand(suffix="5")], 1)
+    assert a["status"] == "conflict" and a["conflicts"] == ["suffix"]
+    a = df.api_identity(post(), [cand(item=11, start_quantity=4, unit_price=99,
+                                      first_seen=1000 + 4 * 3600)], 1)
+    assert a["conflicts"] == ["item", "quantity", "price", "timing"]
+    assert df.api_identity(post(), [cand(first_seen=1000 - 3600)], 1)["conflicts"] == ["timing"]
+    assert df.api_identity(post(), [], 1)["status"] == "no_api_row"
+
+
+def test_api_identity_duplicate_observations():
+    a = df.api_identity(post(), [cand()], 2)
+    assert a["status"] == "duplicate_id"
+
+
+def test_identity_api_modes_need_the_compatible_posts_and_restore():
+    real = ownresults.trusted_id
+    with pytest.raises(df.DemandFactorError):
+        with df.identity("api_compatible"):
+            pass
+    p = post(id_match="lifo")
+    with df.identity("api_compatible", {df.post_key(p)}):
+        assert ownresults.trusted_id(p) == 7
+        assert ownresults.trusted_id(post(posted_at=5)) is None
+    with df.identity("sure_api_compatible", {df.post_key(p)}):
+        assert ownresults.trusted_id(p) is None          # compatible but not a sure client id
+        assert ownresults.trusted_id(post(id_match="single")) == 7
+    assert ownresults.trusted_id is real
+
+
+def test_post_key_tells_posts_apart():
+    assert df.post_key(post()) != df.post_key(post(ident="n.1"))
+    assert df.post_key(post(character="ME")) == df.post_key(post())
+
+
+# -- review P0-78: the engine's own contributions ---------------------------------------------
+def eng(outcome="sold", genuine=1.0, w=0.0, unk_sold=0.0, cancel_signal=None, cancelled=0.0):
+    return {"outcome": outcome, "genuine": genuine, "w": w, "unk_sold": unk_sold,
+            "cancel_signal": cancel_signal, "cancelled": cancelled, "quantity": 1,
+            "expired": 0.0, "unk_expired": 0.0, "stored_sold": 0.0}
+
+
+def erow(truth, e, sold_units, f=None):
+    r = row(truth, f or feat("sold"))
+    r["engine"] = e
+    r["post_sold"] = sold_units
+    return r
+
+
+def test_engine_variants_count_and_units_apart():
+    rows = [erow("sold", eng(), 1),
+            erow("sold", eng("sold", genuine=0.0, cancel_signal="relist", cancelled=1.0), 1),
+            erow("sold", eng("unknown", genuine=0.0, w=0.5, unk_sold=0.5), 1),
+            erow("expired", eng("expired", genuine=1.0), 0),        # a partial purchase
+            erow("expired", {"excluded": "gap_over_max"}, 0)]
+    v = df.engine_variants(rows)
+    assert v["used"] == 4 and v["excluded"] == {"gap_over_max": 1}
+    assert v["true_sold"] == 3 and v["counted_sold"] == 1 and v["expected_sold"] == 1.5
+    assert v["count_production"] == 3.0 and v["count_weighted"] == 2.0
+    assert v["engine_units"] == {"terminal_sold": 1.0, "partial": 1.0,
+                                 "unknown_weighted": 0.5, "total": 2.5}
+    assert v["units"] == round(3 / 2.5, 4) and v["units_without_partial"] == 2.0
+
+
+def test_engine_variants_keep_negative_partials_unclamped():
+    rows = [erow("sold", eng("sold", genuine=-2.0, cancel_signal="relist", cancelled=3.0), 1)]
+    v = df.engine_variants(rows)
+    assert v["negative_partial"] == 1 and v["engine_units"]["partial"] == -2.0
+
+
+def test_reconcile_names_the_differences():
+    agree = erow("sold", eng("sold", genuine=1.0), 1, feat("sold", sold_quantity=1))
+    agree["weight"] = 0.0
+    neg = erow("sold", eng("sold", genuine=-1.0, cancel_signal="relist", cancelled=2.0), 0,
+               feat("sold", "relist", sold_quantity=1, quantity_left=2))
+    out = erow("sold", {"excluded": "no_price"}, 1)
+    r = df.reconcile([agree, neg, out])
+    assert r["agree"] == 1
+    assert r["differ"] == {"engine_excludes:no_price": 1, "negative_partial_clamped": 1}
+
+
+def test_engine_row_is_the_engine_sql_restricted_to_one_auction():
     import sqlite3
+
+    from auction_forever import kpis
     conn = sqlite3.connect(":memory:")
-    conn.execute("CREATE TABLE kpi_checks (region, scope, kind, part, cases, value, value2,"
-                 " detail, computed_at)")
-    conn.execute("INSERT INTO kpi_checks VALUES ('eu', 'pve_horde', 'sale_check', 'total',"
-                 " 189, 0.6, 1.3333, NULL, 1)")
-    assert df._no_sale_check(conn, "eu", "pve_horde", (114,), 5) is None
-    rows = checks.rows(conn, "eu", "pve_horde", "sale_check")
-    assert len(rows) == 1 and rows[0]["value2"] is None
-    assert rows[0]["detail"] == {"factor_mode": "off"}
+    conn.execute("CREATE TABLE auctions (region, house_id, auction_id, item_id, suffix,"
+                 " unit_price, first_seen, ended_at, last_seen, outcome, cancel_signal,"
+                 " sold_quantity, quantity, start_quantity, time_left, p_sold)")
+    conn.execute("CREATE INDEX ix_auctions_ended ON auctions (region, house_id, ended_at)")
+    rows = [(1, "sold", None, 5, 0, "LONG", None, 3600),
+            (2, "sold", "relist", 3, 2, "LONG", None, 3600),      # partial 1, relist
+            (3, "unknown", None, 1, 4, "MEDIUM", 0.25, 1800),
+            (4, "expired", None, 2, 3, "SHORT", None, 3600),
+            (5, "sold", None, 4, 0, "LONG", None, 3 * 3600)]      # gap over MAX_GAP_H
+    for aid, out, sig, sq, q, tl, ps, gap in rows:
+        conn.execute("INSERT INTO auctions VALUES ('eu', 114, ?, 10, '', 100, 0, ?, ?, ?, ?,"
+                     " ?, ?, 5, ?, ?)", (aid, 100_000, 100_000 - gap, out, sig, sq, q, tl, ps))
+    total = conn.execute(f"SELECT SUM(genuine + unk_sold) FROM ({kpis._units_sql()})",
+                         ("eu", 114, 0, 200_000)).fetchone()[0]
+    per = [df.engine_row(conn, "eu", 114, a) for a in range(1, 6)]
+    assert per[4] == {"excluded": "gap_over_max"}
+    assert sum(e["genuine"] + e["unk_sold"] for e in per[:4]) == pytest.approx(total)
+    assert per[1]["genuine"] == 1 and per[1]["cancelled"] == 2
+    assert df.engine_row(conn, "eu", 114, 99) == {"excluded": "no_row"}
