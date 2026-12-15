@@ -343,8 +343,8 @@ The exclusion approximation (S1x) leaves the reappeared auctions out instead of 
    - In your own sample, no false sale is added (E2u against E2).
 5. **How much does the actual A2-01 repair differ from the exclusion approximation?** By 10 % or more on 8 items (at most 21 %). Totals: genuine 38.02 M against 37.59 M; unknown counted as sold 19.64 M against 19.31 M.
 6. **Do unknown weights still look overestimated under the clean requirements?** Yes, in the clean own sample: Σp 19.4 against 4 sales. The sample is small and selected, and this is not extrapolated.
-7. **How do the candidate rules affect statistics and export projections?** See §14.
-8. **Which decisions are robust?** See §14.
+7. **How do the candidate rules affect statistics and export projections?** Strongly, for every label rule; little for the actual A2-01 repair (§14.6).
+8. **Which decisions are robust?** The A2-01 repair, zero-to-positive demand (never), and largely the recommended prices. Chances, durations and decision fields are not (§14.6).
 9. **Which findings support deterministic corrections?**
    - the A2-02 inconsistency (the same evidence treated differently for sold and unknown auctions);
    - the reference that was not new (760 labels);
@@ -391,7 +391,7 @@ Each observation is placed at one level per horizon:
 | Large item changes under a small market change | about 10,800 items ±10 % in C2 | — | Supported |
 | Gear and commodities need different treatment | Gear suffix coincidence ≈13 % (sold) against ≈70 % for non-gear; own false cancellations 1/23 gear against 5/19 commodity (S0) | Small own n | Supported |
 | Actual A2-01 differs from exclusion | 8 items ±10 %; the totals differ | Both effects are small | Supported |
-| The engine amplifies local changes through market-level calibration | §14 | — | See §14 |
+| The engine amplifies local changes through market-level calibration | about 7,100 items relabelled change 75,000–108,000 rows; 16,000–31,500 rows change without input change (§14.5) | Market-level refit only; the actual A2-01 repair stays small (343 rows above threshold) | Supported |
 
 ## 11. Activation
 
@@ -496,4 +496,95 @@ Full suite: 971 tests. Ruff and mypy are clean.
 
 ## 14. 10E.2 — Correction impact through the statistics engine
 
-(Filled from `impact-10e.json`; see below.)
+**How it was run.** The PR 7B engine (`correctionimpact`) gained versioned label flags (`labelintegrity.LABEL_FLAGS`); no second engine was written. Each run is one isolated copy of backup 20261213-130333:
+
+- the same inputs, effective settings and code hash for every run (the engine refuses a run file bound to anything else);
+- the label rule is applied to the stored labels of the engine window plus 2 days (30 days), then the rollups are rebuilt and the unchanged engine recomputes the statistics and the export projection;
+- runs: S0 (stored rollups), S0r (rebuilt rollups: the baseline of every comparison), S1 (actual A2-01 repair), LS (strict relist, else sold), LU (strict relist, else uncertain), LZ (unknown weight 0 with a relist candidate), LN (unknowns add no terminal sale), C1 / C2 cumulative and their leave-one-out runs;
+- about 11 minutes per run; outputs `impact-10e.json` (results hash `82973fde…`).
+
+The figures are counts of rows of the 7B comparison: 109,334 rows (54,667 market rows, which make the export projection, plus their region rows); 97,486 gear and 11,848 non-gear.
+
+### 14.1 Acceptance: three baselines kept apart
+
+| Comparison | Result | Meaning |
+|---|---|---|
+| S0 (current code, stored rollups) against the stored statistics | not identical: 108,942 rows beyond rounding; demand percentiles differ by a constant 25 % or 33 % | the stored results were made by older code; they are a historical reference only (as in 10A v3) |
+| S0 against S0r (rollups rebuilt) | 2,556 rows change, 17 export rows above threshold | rebuilding the rollups alone moves little |
+| Day status in the engine window | 14 complete, 16 unknown | see the residual limit below |
+
+Every run is compared with S0r, so the rule is the only difference. **Residual limit:** 7B rebuilds all rollups from the surviving auctions, including the 16 days whose completeness is unknown. That is acceptable for a like-for-like comparison on a throwaway copy, but a production rule must redo only complete days and keep the stored sums of the others (`kpis.redo_reopened_days` already does this for A2-01).
+
+### 14.2 What each run changes (against S0r)
+
+| Run | Items touched (rows relabelled) | Statistics rows changed | Export rows changed | Export above threshold | Decision-field flips | Rows changed only by the refit | Sold units positive → 0 | Own sale mails: accuracy (missed sales) |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| S0r | — | — | — | — | — | — | — | 77.1 % (11) |
+| S1 actual A2-01 | 1,124 (29,751) | 46,914 | 3,342 | 343 | 59 | 43,068 | 0 | 77.1 % (11) |
+| LS strict relist, else sold | 7,103 (3.01 M) | 75,583 | 54,154 | 34,380 | 22,800 | 31,505 | 0 | 93.8 % (3) |
+| LU strict relist, else uncertain | 7,103 (3.01 M) | 75,583 | 54,153 | 34,303 | 22,785 | 31,530 | 0 | 92.5 % (3) |
+| LZ unknown weight 0 with a candidate | 7,461 (4.12 M) | 91,244 | 54,249 | 50,375 | 9,003 | 16,975 | 6 | 77.1 % (11) |
+| LN unknowns add no terminal sale | 7,726 (6.43 M) | 107,856 | 54,404 | 52,704 | 16,476 | 1,371 | 3,796 | 77.1 % (11) |
+| C1 = A2-01 + LS + LZ | — | 92,611 | 54,256 | 45,493 | 8,256 | 15,758 | 6 | 93.8 % (3) |
+| C1 without A2-01 | — | 92,611 | 54,250 | 45,233 | 7,178 | 15,759 | 6 | 93.8 % (3) |
+| C1 without relist | — | 91,244 | 54,249 | 50,431 | 8,998 | 16,977 | 6 | 77.1 % (11) |
+| C1 without unknown | — | 75,597 | 54,162 | 34,278 | 22,521 | 31,508 | 0 | 93.8 % (3) |
+| C2 = A2-01 + LU + LZ | — | 92,611 | 54,253 | 45,395 | 7,615 | 15,758 | 6 | 92.5 % (3) |
+| C2 without A2-01 | — | 92,611 | 54,247 | 44,984 | 5,514 | 15,762 | 6 | 92.5 % (3) |
+| C2 without unknown | — | 75,597 | 54,161 | 34,219 | 22,524 | 31,533 | 0 | 92.5 % (3) |
+
+- No run moves any item from zero to positive demand.
+- The S1 run reproduces report 21 exactly: 343 export rows above threshold (326 direct, 17 indirect; 327 non-gear, 16 gear).
+- "Own sale mails" is the 7B label score against your 54 sale mails. It only says that the strict rule stops labelling 8 of your sales as cancellations; it is not a precision measure for the market.
+
+### 14.3 Key fields (median relative change among rows that change)
+
+| Run | sold units / daily demand (rows) | P25 / P50 / P75 / P90 | prob 2 h / 8 h / 24 h | recommended price (rows) | cancel share (rows) |
+|---|---|---|---|---|---|
+| S1 | 0.4 % (2,198) | 1.0 / 0.9 / 1.2 / 1.3 % | ≈0.01 % | 3.6 % (98) | 1.3 % (2,238) |
+| LS | 8.4 % (42,186) | 1.8 / 2.4 / 3.3 / 5.1 % | 14.1 / 11.7 / 10.7 % | 0.9 % (17,280) | 76 % (42,186) |
+| LU | 8.3 % (42,186) | 1.8 / 2.4 / 3.3 / 5.0 % | 14.1 / 11.7 / 10.7 % | 0.9 % (17,248) | 72 % (42,116) |
+| LZ | 6.7 % (73,456) | 2.5 / 3.9 / 6.2 / 10.0 % | 21.1 / 15.9 / 14.2 % | 2.8 % (24,083) | — |
+| LN | 34.3 % (106,458) | 3.2 / 7.0 / 14.3 / 24.9 % | 27.8 / 20.5 / 18.1 % | 9.9 % (27,935) | — |
+| C1 | 5.2 % (76,078) | 1.8 / 3.2 / 5.3 / 8.7 % | 5.5 / 4.7 / 4.3 % | 1.4 % (20,577) | 76 % (42,210) |
+| C2 | 5.2 % (76,080) | 1.9 / 3.2 / 5.3 / 8.7 % | 5.2 / 4.5 / 4.1 % | 1.4 % (20,580) | 72 % (42,140) |
+
+Daily demand is `velocity_per_hour` × 24, so it moves exactly like sold units. The recommended duration (`rec_listing`) changes on 1,300–2,600 rows per run.
+
+### 14.4 Gear, commodities and liquidity
+
+- Gear rows are most of the rows above threshold in every label run (for example LS 30,741 gear against 3,639 non-gear). The shares above threshold are similar (LS 31.5 % of gear rows, 30.7 % of non-gear rows), because gear has many variant rows per item.
+- Liquidity (market rows above threshold): LS 56–66 % in every quartile; C1 94 % in low-frequency and q1 markets against 73 % in q4; LN 95–98 % everywhere. The thin markets move most under the cumulative candidates.
+- Direct against indirect market rows: almost every market row belongs to an item the rules touch (LS 53,144 direct, 1,523 indirect). The indirect rows that still cross the threshold (LS 607, C1 161) do so only through market-level figures.
+
+### 14.5 The engine's incidental refit (hypothesis "the engine amplifies local changes")
+
+- The unchanged engine refits market-level figures (the own-results offset and the calibration) on every copy. `own_offset` moves on about 45,400 rows in every label run (median 34 % in LS, 46 % in LZ, 71 % in LN).
+- Rows whose inputs did not change but whose statistics did: 31,505 in LS, 16,975 in LZ, 15,758 in C1. Of these, only 3 in C1 change through calibration or probability alone; the rest move through other market-level inputs.
+- **Verdict: supported.** Relabelling about 7,100 items changes about 75,000–108,000 statistics rows. A rule cannot be judged by the rows it relabels; its impact must be read through the engine.
+
+### 14.6 Answers to questions 7 and 8
+
+**7. Effect on statistics and export.**
+
+- The actual A2-01 repair is small: 343 export rows above threshold and 59 decision-field flips.
+- Every label rule is large, because it acts on millions of relabelled rows in 30 days. Between 31 % and 48 % of all rows cross an export threshold, and decision fields flip on 5,500–22,800 rows.
+- LN is the largest: it removes 34 % of sold units at the median, and 3,796 rows lose all sales.
+- The cumulative candidates offset each other in aggregate (C1 +1.8 % total demand, §6), but not per item: 45,000 rows still cross a threshold.
+
+**8. Which decisions are robust?**
+
+- Robust: the A2-01 repair (only 343 rows), and zero-to-positive demand (never in any run).
+- Recommended prices are fairly robust: median change 0.9–2.8 % for the relist and unknown-candidate rules, 9.9 % under LN.
+- Displayed chances are not robust: they move 10–28 % at the median under every single rule, and about 4–6 % under C1 or C2, where the rules offset each other.
+- Durations and decision fields are not robust under any label rule.
+- Leave-one-out: removing the unknown part of C1 or C2 increases the decision flips from about 8,000 to about 22,500. The two corrections offset each other, so neither should be judged alone.
+- Not computed: the per-item intersection of rows unchanged across all runs. It would need every run in memory at once, which the 16 GB machine cannot hold.
+
+**Not evaluated** (7B policy): predictive accuracy and economic improvement. No recorded forecast exists, and a changed exported field is not a changed decision.
+
+### 14.7 Reproducibility
+
+- The 14 engine runs were made from code frozen at commit 4336db9 (a `diff -r` check found it identical), and then stayed unchanged.
+- The first `impact` command ran out of memory because it loaded all 14 result files (428 MB each) at once. The report was then made by the same computations loading one run at a time. That streaming version is now the code of `impact_report`, so the package hash of the runs is unchanged.
+- The report was run twice, with the same results hash.

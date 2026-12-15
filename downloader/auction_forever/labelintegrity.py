@@ -727,17 +727,26 @@ def impact_report(folder: Path, stamp: str, work: Path, region: str = REGION,
     finally:
         conn.close()
     names = ["S0", "S0r", "S1"] + [n for n, _f, _r in LABEL_RUNS]
-    runs = {}
-    for n in names:
+    heads: dict = {}
+
+    def load(n: str) -> dict:
+        # One run at a time: fourteen 7B result files at once exhaust memory.
         r = ci.load_scenario(Path(work), n, inputs)
         if r is None:
             raise LabelIntegrityError(f"scenario {n} not computed yet (--scenario {n})")
-        runs[n] = r
-    s0r = runs["S0r"]
+        heads[n] = {"flags": r["flags"], "seconds": r.get("seconds"),
+                    "content_sha256": r["content_sha256"]}
+        return r
+
     out: dict = {}
     with ci.settings_in_effect(run):
+        s0, s0r = load("S0"), load("S0r")
+        acceptance = {"S0_equals_stored": ci.stored_equal(stored, s0),
+                      "rollup_rebuild_S0_vs_S0r": ci._strip(ci.compare(s0, s0r)),
+                      "label_score_S0r": ci.l1_score(s0r)}
+        del s0, stored
         for n in names[2:]:
-            r = runs[n]
+            r = load(n)
             cmp = ci.compare(s0r, r)
             touched = {str(i) for t in r["touched"].values() if isinstance(t, dict)
                        for i in t.get("items", [])}
@@ -765,9 +774,7 @@ def impact_report(folder: Path, stamp: str, work: Path, region: str = REGION,
                 "near_threshold": ci.near_threshold(cmp),
                 "calibration_path": ci.calibration_path(cmp),
                 "label_score_vs_sale_mails": ci.l1_score(r)}
-        acceptance = {"S0_equals_stored": ci.stored_equal(stored, runs["S0"]),
-                      "rollup_rebuild_S0_vs_S0r": ci._strip(ci.compare(runs["S0"], s0r)),
-                      "label_score_S0r": ci.l1_score(s0r)}
+            del r, cmp
     results = {"acceptance": acceptance, "runs": out,
                "day_status_in_engine_window": dict(sorted(days.items())),
                "thresholds": {"relevant_price_rel": ci.RELEVANT_PRICE,
@@ -780,8 +787,7 @@ def impact_report(folder: Path, stamp: str, work: Path, region: str = REGION,
                                    " (calibration, probabilities) on an isolated copy;"
                                    " calibration_path counts rows changed only that way"}
     header = {"inputs": inputs, "settings_effective": ci.effective_settings(run["settings"]),
-              "runs": {n: {"flags": runs[n]["flags"], "seconds": runs[n].get("seconds"),
-                           "content_sha256": runs[n]["content_sha256"]} for n in names},
+              "runs": {n: heads[n] for n in names},
               "production_unchanged": True}
     return {"header": header, "results": results,
             "results_sha256": ts.sha(json.dumps(results, sort_keys=True, default=str))}
