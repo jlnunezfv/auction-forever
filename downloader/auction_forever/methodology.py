@@ -1965,6 +1965,48 @@ outcome, and the eligible sample is the posts that are complete, mature, yes/no 
 conflict-free all at once, counted post by post (adding up each column alone overstates it).
 This is eligibility of the past outcome, not of a forecast shown at the time.</p>
 """),
+        ("selectionbias", "36. Does the calibration sample represent what it predicts? (Phase 0, PR 10D)", """
+<p>Your own results correct the sale chances: each post paired with its mail becomes a case
+(weight 5, halved every 21 days), and for each horizon (2, 8, 24 h) it says sold within the
+hours (1), not (0), or nothing (censored). An offline check
+(python -m auction_forever.selectionbias, on a copy of a backup, nothing in the app changes)
+rebuilds the cases each consumer used in the last statistics run exactly as it runs: items
+without a model are skipped before the pairing (so their mails stay free for other posts),
+only the posts and mails imported by the run time count, and every case has its own id (a sale
+seen only through the auction data is its house, auction and mail). Matching the totals the run
+stored is reported apart from matching today's code: equal totals do not prove the same cases.
+The model list of that run is not stored and is rebuilt from the stored statistics.</p>
+<p>The chance is a forecast of one event: the whole stack sells within the hours while it is
+listed for at least that long (the app's advice lists for at least that long). Three outcomes
+are kept apart: A, sold within the hours with the listing you actually chose (an earlier
+expiry is a failure); B, the model's own event (listings shorter than the horizon left out,
+whatever happened); C, the rule in use today (a shorter listing counts only when it sold).
+B is the outcome the calibration should measure; A judges the listing choice; C is kept only
+for comparison. A sale is read as happening during its listing, even when its mail came later
+(about an hour later is common); when the evidence cannot place a sale before or after the
+horizon, it stays undetermined and is shown as a range, never given a made-up time. Any unit,
+the whole stack and the share sold are separate; a post whose mails could belong to another
+post is never counted, whatever it shows; a cancellation before the horizon is never a failure
+to sell under A and B. The gear plan's chance is a different number (how often this item and
+suffix sold within the hours in its history, whatever the price) and is judged on its own. A horizon is mature once a sale inside it must have
+mailed (the horizon plus 8 hours), whatever the outcome; other margins and sales earlier than
+their mails are shown as sensitivities. Both pairings (the calibration's own and the unified
+engine) use one common population: your market, the window, evidence available at the run
+time (mails without an import time included), no unresolved import collision or decision
+conflict; every post left out has its reason.</p>
+<p>The same frozen cases are recounted under every combination of the pairing, the sales seen
+only through the auction data (all, without the possible overlaps, none), maturity and the
+outcome rule. For each choice it reports the change alone (intervals that resample whole items,
+and whole item variants), the change when it is the only one undone, and its share averaged
+over every order, only when every order can be computed; an interval with too few clusters or
+too many failed resamples says "not evaluable". It also reports how often a post reaches the
+calibration by outcome and group, how often a post can be linked to an auction of the
+downloaded data, how late the sale mail is, worst and best cases with unknown or conflicting
+outcomes, and how repeated listings weigh. All of it is descriptive: the chance shown when you
+posted was not recorded, so Brier, calibration error and the effect on the fitted corrections
+are not evaluated, and a promised value close to an achieved one is not evidence of
+calibration (the populations differ).</p>
+"""),
     ]
 
 

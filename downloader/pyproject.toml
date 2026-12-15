@@ -26,6 +26,7 @@ files = [
     "auction_forever/outcomes.py", "auction_forever/accounting.py",
     "auction_forever/validationbaseline.py", "auction_forever/lifecycle.py",
     "auction_forever/truthset.py",
+    "auction_forever/selectionbias.py",
     "auction_forever/freshness.py", "auction_forever/addonupdate.py",
     "auction_forever/goldledger.py",
     "auction_forever/ingame.py", "auction_forever/markets.py",
