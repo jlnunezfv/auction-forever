@@ -100,9 +100,12 @@ def inventory() -> dict:
         "repost_miss": {"code": "analysis.miss_rates / item_miss_rate",
                         "formula": "(k + MISS_K x market rate) / (n + MISS_K), sellers known"},
         "consumers": ["velocity_per_hour (export field vel)", "days_of_supply",
-                      "miss_rate", "everything the engine derives from velocity"],
-        "not_scaled": "the demand percentiles (demand_*_p*) come from the hourly series"
-                      " (load_series) and are not multiplied by the factor"}
+                      "miss_rate",
+                      "the hourly demand series of the sell-time model (analysis._scaled,"
+                      " through miss_rate): demand percentiles, sale chances, recommended"
+                      " prices and everything derived from them"],
+        "not_scaled": "nothing the engine derives from demand escapes it: the factor reaches"
+                      " the sell-time model through miss_rate (analysis._scaled)"}
 
 
 def stored(conn, region: str = REGION) -> dict:
