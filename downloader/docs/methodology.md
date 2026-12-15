@@ -2384,17 +2384,30 @@ when, in the same picture, a new auction of the same item and suffix holds exact
 left at the same or a lower price (relist), or when an auction listed before is cheaper (at most
 0.95 of its price, undercut). The data has no seller, so a relist is a guess.
 
-An offline check (python -m auction_forever.labelintegrity, on a copy of a backup, nothing
+An offline check (python -m auction_forever.labelintegrity, on copies of a backup, nothing
 in the app changes) keeps three layers apart: what the pictures show, the class of each auction,
-and whether a class may become a label for the sale chances (that is decided by the target B
-rules: a known listing of at least the horizon, the whole stack, mature, no ambiguous identity
-or conflict, sale timing established). It runs the relist test also at the last picture where
-the auction was still listed (when no relist can have happened yet) to see how often the test
-fires by chance; counts relist references that were not new at all (auctions that came back,
-A2-01); counts how many relists can be checked by seller; recounts the units of the last 7
-days under alternative rules (relist only with one candidate, unknowns checked for relist,
-auctions that came back left out, each alone, together and each left out once); compares the
-classes of your own linked posts with what your mails say (a selected sample: sold posts are
-linked less often); and reports the unknowns and the three clocks (sale, disappearance, mail)
-with bounds. Units are only moved between classes, never created. None of these rules is used
-by the app; statistics and the export are not recomputed under them.
+and whether a class may become a label for the sale chances. It runs the relist test also at
+the last picture where the auction was still listed (when no relist can have happened yet), for
+every disappearance whatever its label, and reports four states (a candidate at the end or not,
+before or not); an auction seen in only one picture has no 'before' and is never read as having
+no candidate. These counts describe how often the test fires by chance; they are not the share
+of real relists. It recounts the units under alternative rules, each alone, together and each
+left out once: a relist with weaker evidence either goes back to the first inference (sold) or
+stays uncertain (neither sale nor cancellation, counted between 0 and all its units); units
+bought while the auction was listed never move; an unknown's class and the weight used for its
+units are kept apart (weight 0 when a relist candidate exists is a policy choice, not a
+correction; no sale at all is the lower bound). It runs the approved repair of auctions that
+came back (A2-01) on its own copy and compares it with simply leaving them out. Your own linked
+posts are compared with what your mails say, in the population of the calibration check (PR
+10D), with expiries, cancellations, unresolved and ambiguous posts apart and every denominator
+shown (a selected sample: sold posts are linked less often). For the calibration label (target
+B) it separates a listing too short for the horizon, an outcome the evidence settles, one
+settled only by assuming when the sale happened, and one that stays unknown; no recorded
+forecast exists yet, so none is eligible as a forecast.
+
+The same rules can be run through the statistics engine of the correction-impact check
+(python -m auction_forever.correctionimpact ... --scenario LS / LU / LZ / LN / C1 / C2 and their
+leave-one-out runs, then python -m auction_forever.labelintegrity impact): each on its own copy,
+with the same inputs and settings, against the rebuilt baseline, showing what changes in the
+statistics and in the exported fields, by gear, liquidity and directly touched items. None of
+these rules is used by the app.
