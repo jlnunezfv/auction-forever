@@ -2007,6 +2007,28 @@ posted was not recorded, so Brier, calibration error and the effect on the fitte
 are not evaluated, and a promised value close to an achieved one is not evidence of
 calibration (the populations differ).</p>
 """),
+        ("labelintegrity", "37. How reliable are the sold, expired and cancelled labels? (Phase 0, PR 10E)", """
+<p>Every auction that leaves the downloaded data gets a class: sold, expired, cancelled or
+unknown. Sold or expired comes from its time left against the gap since the last picture; an
+unknown counts as sold by its sale chance from the exact clock. A sale becomes a cancellation
+when, in the same picture, a new auction of the same item and suffix holds exactly the quantity
+left at the same or a lower price (relist), or when an auction listed before is cheaper (at most
+0.95 of its price, undercut). The data has no seller, so a relist is a guess.</p>
+<p>An offline check (python -m auction_forever.labelintegrity, on a copy of a backup, nothing
+in the app changes) keeps three layers apart: what the pictures show, the class of each auction,
+and whether a class may become a label for the sale chances (that is decided by the target B
+rules: a known listing of at least the horizon, the whole stack, mature, no ambiguous identity
+or conflict, sale timing established). It runs the relist test also at the last picture where
+the auction was still listed (when no relist can have happened yet) to see how often the test
+fires by chance; counts relist references that were not new at all (auctions that came back,
+A2-01); counts how many relists can be checked by seller; recounts the units of the last 7
+days under alternative rules (relist only with one candidate, unknowns checked for relist,
+auctions that came back left out, each alone, together and each left out once); compares the
+classes of your own linked posts with what your mails say (a selected sample: sold posts are
+linked less often); and reports the unknowns and the three clocks (sale, disappearance, mail)
+with bounds. Units are only moved between classes, never created. None of these rules is used
+by the app; statistics and the export are not recomputed under them.</p>
+"""),
     ]
 
 

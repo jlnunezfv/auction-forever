@@ -1363,7 +1363,7 @@ def _with_uids(pa: dict) -> dict:
     return pa
 
 
-def compute(conn, region: str = REGION) -> dict:
+def compute(conn, region: str = REGION, keep_obs: bool = False) -> dict:
     """The whole diagnosis on an open copy (nothing written; the vintage
     savepoints are rolled back and the source evidence is checked before
     and after)."""
@@ -1508,6 +1508,8 @@ def compute(conn, region: str = REGION) -> dict:
         raise SelectionBiasError("the source evidence changed during the analysis")
     result["source_check"] = {"before": source_before, "after": source_after}
     result["main_analysis_sha256"] = ts.sha(json.dumps(result, sort_keys=True, default=str))
+    if keep_obs:          # for PR 10E, in memory only (never hashed or written)
+        result["_obs"], result["_attr"] = obs, attr
     return result
 
 
