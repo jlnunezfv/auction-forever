@@ -1018,28 +1018,25 @@ def api_links(conn: sqlite3.Connection, region: str, posts: list[Post],
 
 
 # -- the old pairings, compared ----------------------------------------------------------
-def compare_legacy(posts: list[Post], mails: list[Mail]) -> dict:
-    """Runs the two old pairings (ownresults.pair_cases, sellresults.pair) and
-    this engine on the same posts and mails and explains every difference of
-    a post's outcome (units sold / come back) by the rule behind it."""
+def legacy_links(posts: list[Post], mails: list[Mail]) -> tuple[dict, dict]:
+    """The two old pairings (ownresults.pair_cases = A, sellresults.pair = B)
+    run on these posts and mails, as {post key: [(mail key, units)]} each
+    (PR 10C reuses them on frozen inputs)."""
     from . import ownresults, sellresults
 
-    new = reconcile(posts, mails)
-    new_by_post = new.by_post()
-    mail_of = {m.key: m for m in mails}
-    post_of = {p.key: p for p in posts}
     # old A: one mail per post, same quantity, no suffix
     idx = {i: m for i, m in enumerate(sorted(mails, key=lambda m: m.key))}
     a_mails = [(i, m.character, m.received_at, m.outcome, m.item_id, m.quantity,
                 m.unit_price, m.api_id) for i, m in idx.items() if m.item_id is not None]
     a_posts = sorted(posts, key=lambda p: (p.posted_at, p.key))
     a_links: dict = {}
-    for post, pick in ownresults.pair_cases(
-            [(p.character, p.posted_at, p.item_id, p.suffix, p.quantity, p.unit_price,
-              p.duration_h, p.client_id) for p in a_posts], a_mails):
-        p = next(q for q in a_posts if (q.character, q.posted_at, q.item_id, q.suffix,
-                                        q.quantity, q.unit_price, q.duration_h,
-                                        q.client_id) == post)
+    # one tuple object per post: identical posts stay distinct (review P0-60:
+    # matching the tuple back by its values put both mails on the first one)
+    tuples = [(p.character, p.posted_at, p.item_id, p.suffix, p.quantity, p.unit_price,
+               p.duration_h, p.client_id) for p in a_posts]
+    post_of_tuple = {id(t): p for t, p in zip(tuples, a_posts)}
+    for post, pick in ownresults.pair_cases(tuples, a_mails):
+        p = post_of_tuple[id(post)]
         m = idx[pick[0]]
         a_links.setdefault(p.key, []).append((m.key, p.quantity))
     # old B: units first in first out, per character and item
@@ -1062,6 +1059,18 @@ def compare_legacy(posts: list[Post], mails: list[Mail]) -> dict:
         sellresults.pair(ps, ms, links)
         for pd, md, take in links:
             b_links[pd["key"]].append((md["key"], take))
+    return a_links, dict(b_links)
+
+
+def compare_legacy(posts: list[Post], mails: list[Mail]) -> dict:
+    """Runs the two old pairings (ownresults.pair_cases, sellresults.pair) and
+    this engine on the same posts and mails and explains every difference of
+    a post's outcome (units sold / come back) by the rule behind it."""
+    new = reconcile(posts, mails)
+    new_by_post = new.by_post()
+    mail_of = {m.key: m for m in mails}
+    post_of = {p.key: p for p in posts}
+    a_links, b_links = legacy_links(posts, mails)
 
     def units(links, which):
         return sum(u for mk, u in links if (mail_of[mk].outcome == "sold") == (which == "sold"))

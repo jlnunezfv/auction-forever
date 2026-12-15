@@ -1933,6 +1933,38 @@ sales); afterwards new and worsened violations are told apart from the old ones,
 baseline the check is "not measurable", never a pass.</p>
 <p>Off by default; turning it on, and running the repair, are separate decisions after review.</p>
 """),
+        ("truthset", "35. Duplicates and the truth set of your results (Phase 0, PR 10C)", """
+<p>Several parts of the app pair your posts with your mails, each in its own way: the
+calibration of the sale chances (one mail per post, same quantity), Selling results (units
+first in, first out) and the outcomes of PR 9 (one engine that never forces a pairing and
+tells exact, unique, ambiguous and unknown apart). Other pages count the mails directly.</p>
+<p>An offline check (python -m auction_forever.truthset, on a copy of a backup, nothing in the
+app changes) runs the three pairings on exactly the same posts and mails and reports: mails
+read twice or identical mails close together (kept, never deleted: each cluster is judged by
+whether your posts can hold all its units), posts sharing a key or an auction id, how each
+pairing conserves mail and post units and attributes the sale money, every post on which the
+pairings disagree and why, the sale-through rate each pairing gives, and a truth set with one
+row per post and per mail and an explicit evidence grade (confirmed, heuristic complete or
+partial, ambiguous, unresolved). It also stores every post and mail again through the app's own
+import to show that importing twice adds nothing. No page is moved to the new pairing by it.</p>
+<p>The check also reproduces the real calibration cases and the real Selling results page with
+their own windows, markets and order, and shows they are identical to what the app computes.
+Each cluster of identical mails is judged mail by mail: every mail must fit, whole, a post
+that still has room; "feasible" means the mails can be distinct sales, not that they are. The
+sales the calibration adds from the auction data are classed as API only, of a post the
+calibration never paired, a possible overlap with a paired post, or a supported duplicate
+(only when the same listing is linked both ways). Each post of the truth set keeps separate
+columns for matched units, complete, mature, full sale, partial sale, complete non-sale,
+conflict-free yes/no outcome and forecast eligibility, and the post each pairing gave every
+mail to. A mail split over several posts is not counted twice as long as its units and money
+add up. The main reading, the re-import check and the A2-01 scenario each run on a fresh copy,
+and the result carries a hash of the main analysis and one of the whole report (scenarios
+included), apart from the time it was computed; the three copies must hold the same inputs.
+A post with an unresolved import collision or a decision conflict is never a clean yes/no
+outcome, and the eligible sample is the posts that are complete, mature, yes/no and
+conflict-free all at once, counted post by post (adding up each column alone overstates it).
+This is eligibility of the past outcome, not of a forecast shown at the time.</p>
+"""),
     ]
 
 
