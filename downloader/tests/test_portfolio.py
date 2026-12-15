@@ -64,3 +64,22 @@ def test_paper_trade_closes_after_its_horizon(tmp_path):
     assert md.buys()[0]["paper"] == 1
     store.add_shopping("eu", "pve_horde", 10, "", 450, 5, 1000)
     assert md.shopping()[0]["max_price"] == 450
+
+
+def test_holdings_filtered_by_character(tmp_path):
+    db = make_db(tmp_path)
+    db.conn.execute("INSERT INTO my_inventory (region, character, market, item_id, suffix, name,"
+                    " location, count, updated_at) VALUES ('eu', 'Alt', 'pve_horde', 10, '',"
+                    " 'Copper Ore', 'bank', 6, ?)", (NOW,))
+    db.conn.commit()
+    pf = portfolio.load(db.conn, "eu", "pve_horde", now=NOW)
+    assert pf.characters == ["Alt", "Me"]
+    h = pf.holdings[0]
+    assert h["units"] == 10 and h["bags"] == 4 and h["bank"] == 6
+    assert h["characters"] == "Alt 6, Me 4"
+    pf = portfolio.load(db.conn, "eu", "pve_horde", now=NOW, character="Me")
+    h = pf.holdings[0]
+    assert h["units"] == 4 and h["bank"] == 0 and h["characters"] == "Me 4"
+    assert pf.summary["value"] == int(4 * 1000 * 0.95)
+    assert pf.characters == ["Alt", "Me"]
+    assert portfolio.load(db.conn, "eu", "pve_horde", now=NOW, character="Nobody").holdings == []

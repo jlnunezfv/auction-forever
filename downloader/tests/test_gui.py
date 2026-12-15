@@ -580,6 +580,10 @@ def test_today_portfolio_and_opportunities_fill(window):
     settle(window)
     page = window.pages["portfolio"]
     assert page.tabs.count() == 6 and page.count.text()
+    # In your bags: the Character filter and the holdings as the main table
+    assert page.character.itemText(0) == "All characters"
+    page.tabs.setCurrentIndex(0)
+    assert page.main_table() is page.holdings
     window.go("opportunities")
     settle(window)
     opp = window.pages["opportunities"]

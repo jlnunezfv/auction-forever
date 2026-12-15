@@ -33,6 +33,7 @@ DEFAULTS = {
     "shuffle_only_profit": False,  # Crafting Shuffle: "Only profitable" ticked
     "gold_characters": None,    # Gold page: characters chosen (None = all)
     "gold_period": 0,           # Gold page: days shown (0 = the Settings default, -3 today)
+    "bags_character": "",       # Sell > In your bags: character shown ("" = all)
     "gold_bucket": "",          # Gold page: chart bars ("" automatic, hour, day, week)
     "settings_tab": 0,
     "settings_view": "simple",  # Settings: simple / advanced

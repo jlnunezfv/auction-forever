@@ -119,6 +119,7 @@ class PortfolioPage(Page):
         self.holdings = DataTable("pf_holdings", [
             Col("item_id", "Item ID", "id", hidden=True),
             Col("name", "Item", width=210), Col("units", "Units", "num"),
+            Col("characters", "Characters", tip="Who holds it and how many units", width=170),
             Col("bags", "Bags", "num"), Col("bank", "Bank", "num"), Col("mail", "Mail", "num"),
             Col("market_name", "Auction house"),
             Col("price", "24 h price", "money", width=120),
@@ -221,6 +222,25 @@ class PortfolioPage(Page):
         bar.addWidget(self.shop_info)
         lay.addLayout(bar)
         lay.addWidget(self.shopping, 1)
+        held = QWidget()
+        lay = QVBoxLayout(held)
+        lay.setContentsMargins(0, 6, 0, 0)
+        bar = QHBoxLayout()
+        bar.addWidget(label("Character:"))
+        self.character = QComboBox()
+        self.character.setToolTip("Show only what this character holds (bags, bank and"
+                                  " mail). The worth cards follow the choice.")
+        self.character.setMinimumContentsLength(14)
+        self.character.addItem("All characters", "")
+        saved = self.prefs["bags_character"] or ""
+        if saved:
+            self.character.addItem(saved, saved)
+            self.character.setCurrentIndex(1)
+        self.character.activated.connect(self._character_chosen)
+        bar.addWidget(self.character)
+        bar.addStretch(1)
+        lay.addLayout(bar)
+        lay.addWidget(self.holdings, 1)
         buys = QWidget()
         lay = QVBoxLayout(buys)
         lay.setContentsMargins(0, 6, 0, 0)
@@ -231,7 +251,7 @@ class PortfolioPage(Page):
         row.addStretch(1)
         lay.addLayout(row)
         lay.addWidget(self.buys, 1)
-        for widget, title in ((self.holdings, "Holdings"), (self.items, "Profit by item"),
+        for widget, title in ((held, "Holdings"), (self.items, "Profit by item"),
                               (self.days, "Profit by day"), (self.paper, "Paper trades"),
                               (shop, "Buy list"), (buys, "Purchases")):
             self.tabs.addTab(widget, title)
@@ -239,15 +259,36 @@ class PortfolioPage(Page):
 
     def refresh(self) -> None:
         days = self.period.currentData() or 30
-        self.load_async((self.shared.ctx.market, days), self._load, self._show)
+        character = self.character.currentData() or None
+        self.load_async((self.shared.ctx.market, days, character), self._load, self._show)
 
     def _load(self, params):
-        market, days = params
-        return (self.data.portfolio(market, days), named(self.data.shopping()),
+        market, days, character = params
+        return (self.data.portfolio(market, days, character), named(self.data.shopping()),
                 named(self.data.buys()), self.data.broker_status())
+
+    def _character_chosen(self) -> None:
+        self.prefs["bags_character"] = self.character.currentData() or ""
+        self.refresh()
+
+    def _fill_characters(self, characters: list) -> None:
+        """The character list: every character with saved holdings, plus the
+        one chosen (kept also when it holds nothing now)."""
+        chosen = self.character.currentData() or ""
+        names = list(characters)
+        if chosen and chosen not in names:
+            names.append(chosen)
+        self.character.blockSignals(True)
+        self.character.clear()
+        self.character.addItem("All characters", "")
+        for name in names:
+            self.character.addItem(name, name)
+        self.character.setCurrentIndex(max(self.character.findData(chosen), 0))
+        self.character.blockSignals(False)
 
     def _show(self, result) -> None:
         pf, shopping, buys, broker = result
+        self._fill_characters(pf.characters)
         self.broker.setText(broker)
         s = pf.summary
         money = fmt.format_money
@@ -280,8 +321,9 @@ class PortfolioPage(Page):
         self.shopping.set_rows(shopping)
         self._shopping_buttons()
         self.buys.set_rows([b for b in buys if not b["paper"]])
-        self.count.setText(f"{len(pf.holdings):,} items held  ·  {len(shopping)} on the buy"
-                           " list")
+        who = self.character.currentData()
+        self.count.setText(f"{len(pf.holdings):,} items held" + (f" by {who}" if who else "")
+                           + f"  ·  {len(shopping)} on the buy list")
 
     def _delete_buy(self, row) -> None:
         self.shared.store.remove_buy(row["id"])
@@ -357,5 +399,7 @@ class PortfolioPage(Page):
             self.refresh()
 
     def main_table(self):
-        return self.tabs.currentWidget() if isinstance(self.tabs.currentWidget(), DataTable) \
-            else self.shopping
+        current = self.tabs.currentWidget()
+        if isinstance(current, DataTable):
+            return current
+        return self.holdings if self.holdings.parentWidget() is current else self.shopping

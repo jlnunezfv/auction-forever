@@ -382,14 +382,16 @@ class MarketData(DashboardData):
             names=True)
 
     # -- portfolio -----------------------------------------------------------------
-    def portfolio(self, home_market: str, days: int = 30):
-        """Holdings, profit and loss and paper trades (portfolio.py)."""
+    def portfolio(self, home_market: str, days: int = 30, character: str | None = None):
+        """Holdings, profit and loss and paper trades (portfolio.py);
+        character: only that character's holdings (None = all)."""
         from . import portfolio
         conn = self._connect()
         if conn is None:
             return portfolio.Portfolio()
         try:
-            return portfolio.load(conn, self.region, home_market, days=days)
+            return portfolio.load(conn, self.region, home_market, days=days,
+                                  character=character)
         finally:
             conn.close()
 

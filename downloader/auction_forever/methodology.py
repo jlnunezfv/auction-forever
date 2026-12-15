@@ -442,7 +442,11 @@ Forever), valued at their <b>liquidation value</b>: the units a usual day of sal
 LIQ_DAYS days (Price algorithm tab) at the 24 h price, the units beyond at a share of the
 floor price, all after the cut. Many units of a slow item are not worth units x price.
 The same value plus your gold (saved by Price Broker Forever) is the flip capital when the
-capital setting is 0 and "Capital 0 = my gold and holdings" is on.</li>
+capital setting is 0 and "Capital 0 = my gold and holdings" is on.
+In Sell, In your bags, the Character list shows one character's holdings only (the
+Characters column says who holds each item); the worth cards then count that character.
+Its cost uses the purchases of all characters (newest first), as purchases are not split
+by character. The flip capital always counts every character.</li>
 <li><b>Cost</b>: your purchases (the Buy tab of Price Broker Forever, typed by hand, or
 recorded from Buy, Flips) matched first in, first out with the units sold. Units with no
 purchase (farmed, crafted) have no cost, so their profit is not shown.</li>
