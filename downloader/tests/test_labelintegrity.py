@@ -319,3 +319,36 @@ def test_seller_identity_needs_both_sides_with_full_identity(conn):
     li.build_features(conn, "eu", (HOUSE,), T + 10 * H, days=1)
     s = li.seller_identity(conn, "eu")
     assert (s["relist_pairs_with_both_sellers"], s["relist_pairs_same_seller"]) == (1, 1)
+
+
+def test_retention_safe_rebuild_keeps_days_of_unproven_completeness(conn):
+    """Review P0-74: a day whose completeness is not established keeps its
+    stored sums; a complete day is added up again from the corrected rows."""
+    from auction_forever import kpis
+    from auction_forever.history import PRUNED_BEFORE_KEY
+    for t in range(T - 60 * H, T + 12 * H, H):
+        conn.execute("INSERT INTO snapshots (region, house_id, taken_at, auctions)"
+                     " VALUES ('eu', ?, ?, 0)", (HOUSE, t))
+    market(conn)
+    old_day, new_day = (T - 40 * H) // 86400, (T + 4 * H) // 86400
+    conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                 (f"{PRUNED_BEFORE_KEY}eu:{HOUSE}", str((old_day + 1) * 86400)))
+    conn.commit()
+    kpis.update_rollups(conn, "eu", HOUSE)
+    q = "SELECT day, SUM(with_sale) FROM kpi_daily GROUP BY day"
+    assert dict(conn.execute(q).fetchall()) == {old_day: 1, new_day: 1}
+    conn.execute("UPDATE auctions SET outcome = 'expired', sold_quantity = 0 WHERE auction_id = 5")
+    conn.execute("UPDATE auctions SET outcome = 'sold', sold_quantity = 1 WHERE auction_id = 6")
+    conn.commit()
+    out = li.retention_safe_rebuild(conn, "eu")
+    assert out["days_by_status"]["incomplete"] == 1 and out["stored_sums_kept"] == 1
+    assert dict(conn.execute(q).fetchall()) == {old_day: 1, new_day: 2}
+
+
+def test_retention_runs_are_their_own_and_pair_with_full_rebuild_runs():
+    names = {n for n, _f in li.RETENTION_RUNS}
+    assert not names & {n for n, _f, _r in li.LABEL_RUNS}
+    full = {n: f for n, f, _r in li.LABEL_RUNS}
+    ret = dict(li.RETENTION_RUNS)
+    for r, f in li.RETENTION_PAIRS:
+        assert tuple(ret[r]) == tuple(full[f])

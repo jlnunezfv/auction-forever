@@ -793,6 +793,84 @@ def impact_report(folder: Path, stamp: str, work: Path, region: str = REGION,
             "results_sha256": ts.sha(json.dumps(results, sort_keys=True, default=str))}
 
 
+# -- 3c. retention-safe sensitivity (review P0-74) --------------------------------------------
+# The 7B runs add up every rollup day again from the surviving auctions,
+# also the days whose completeness cannot be established (kpis.day_status
+# 'unknown' or 'incomplete'). These runs keep the stored sums of such days
+# and add up again only the complete days (kpis.redo_rollup_days, the
+# retention-aware path of A2-01). Unknown completeness is not evidence that
+# rows were deleted: it means the stored sums cannot be checked.
+RETENTION_RUNS = (("R0", ()), ("RLS", ("relist_strict",)), ("RLZ", ("unknown_relist_zero",)),
+                  ("RC2", C2))
+RETENTION_PAIRS = (("RLS", "LS"), ("RLZ", "LZ"), ("RC2", "C2"))   # against the full rebuild
+
+
+def retention_safe_rebuild(conn, region: str) -> dict:
+    """Adds up again, from the (corrected) auctions, only the rollup days of
+    known completeness; the stored sums of every other day are kept as they
+    are. Returns the days per status."""
+    days: dict = {}
+    counts: dict = {}
+    for (house,) in conn.execute("SELECT DISTINCT house_id FROM snapshots WHERE region = ?"
+                                 " ORDER BY 1", (region,)).fetchall():
+        row = conn.execute("SELECT ended_to FROM kpi_rollup_state WHERE region = ? AND"
+                           " house_id = ?", (region, house)).fetchone()
+        first = conn.execute("SELECT MIN(day) FROM (SELECT MIN(day) AS day FROM kpi_daily"
+                             " WHERE region = ? AND house_id = ? UNION ALL SELECT MIN(day)"
+                             " FROM kpi_hours WHERE region = ? AND house_id = ?)",
+                             (region, house, region, house)).fetchone()[0]
+        if not row or not row[0] or first is None:
+            continue
+        for day in range(int(first), int(row[0]) // 86400 + 1):
+            status = kpis.day_status(conn, region, house, day)
+            counts[status] = counts.get(status, 0) + 1
+            if status == "complete":
+                days.setdefault((region, house), set()).add(day)
+    redone = kpis.redo_rollup_days(conn, days)
+    return {"days_by_status": dict(sorted(counts.items())), "days_added_up_again": redone,
+            "stored_sums_kept": sum(v for k, v in counts.items() if k != "complete")}
+
+
+def run_retention_scenario(folder: Path, stamp: str, work: Path, region: str, name: str,
+                           run: dict, inputs: dict) -> dict:
+    """One retention-safe run in its own copy of the backup: the same
+    corrections (correctionimpact.correct), then retention_safe_rebuild
+    instead of the full rebuild, then the unchanged recompute. Written to
+    its own work folder (its own inputs and code identity)."""
+    import shutil
+    ci.bind_work(work, inputs)
+    done = ci.load_scenario(work, name, inputs)
+    if done is not None:
+        return done
+    flags = next(f for n, f in RETENTION_RUNS if n == name)
+    copy_dir = ci.new_copy_dir(work, name)
+    started = time.monotonic()
+    try:
+        hist = ci.make_copy(folder, stamp, copy_dir, inputs["source_files"])
+        if inputs.get("migrated_from") is not None:
+            ci.migrate_copy(hist)
+        conn = ci.connect_copy(hist)
+        try:
+            with ci.settings_in_effect(run):
+                touched = ci.correct(conn, region, flags)
+                rebuilt = retention_safe_rebuild(conn, region)
+                ci.recompute(conn, region, run)
+                rows = ci.kpi_rows(conn, region)
+                result = {"name": name, "inputs": inputs, "flags": list(flags),
+                          "rollups_rebuilt": "complete_days_only", "retention": rebuilt,
+                          "touched": touched, "kpis": rows, "export": ci.exported(rows),
+                          "labels": ci.label_mix(conn, region, run["now"],
+                                                 inputs["label_window_days"]),
+                          "l1": ci.l1_labels(conn, region, run["now"]),
+                          "settings_effective": ci.effective_settings(run["settings"]),
+                          "seconds": round(time.monotonic() - started, 1)}
+        finally:
+            conn.close()
+    finally:
+        shutil.rmtree(copy_dir, ignore_errors=True)
+    return ci._save(work, name, result)
+
+
 # -- 4. own results: the classifier against your mails (validation) -------------------------
 OWN_TRUTH = ("all_sold", "partial_sale", "confirmed_expiry", "confirmed_cancellation",
              "cancellation_and_sale", "unresolved", "ambiguous")
@@ -1345,6 +1423,37 @@ def _on_copy_checked(folder, stamp, work, files, fn):
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "retention":
+        ap = argparse.ArgumentParser(prog="python -m auction_forever.labelintegrity retention")
+        ap.add_argument("backups")
+        ap.add_argument("stamp")
+        ap.add_argument("--work", required=True, help="a new work folder for these runs only")
+        ap.add_argument("--settings", help="the settings JSON given to the 7B runs")
+        ap.add_argument("--scenario", required=True, choices=[n for n, _f in RETENTION_RUNS])
+        a = ap.parse_args(argv[1:])
+        from . import pitbacktest
+        folder, work = Path(a.backups), Path(a.work)
+        settings = (json.loads(Path(a.settings).read_text(encoding="utf-8"))
+                    if a.settings else None)
+        try:
+            ci.claim_work(work, folder)
+            with ci.work_lock(work):
+                conn = pitbacktest.open_backup(folder, a.stamp)
+                try:
+                    run_ = ci.stored_run(conn, REGION, settings)
+                    ci.preflight(conn, REGION, run_["now"])
+                    inputs = ci.inputs_of(conn, folder, a.stamp, REGION, run_, None, None)
+                finally:
+                    conn.close()
+                r = run_retention_scenario(folder, a.stamp, work, REGION, a.scenario, run_,
+                                           inputs)
+        except (LabelIntegrityError, ci.ImpactError) as exc:
+            print(json.dumps({"refused": str(exc)}))
+            return 2
+        print(json.dumps({"scenario": a.scenario, "rows": len(r["kpis"]),
+                          "seconds": r["seconds"], "retention": r["retention"],
+                          "content_sha256": r["content_sha256"]}))
+        return 0
     if argv and argv[0] == "impact":
         ap = argparse.ArgumentParser(prog="python -m auction_forever.labelintegrity impact")
         ap.add_argument("backups")
