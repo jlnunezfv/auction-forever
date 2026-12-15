@@ -2409,5 +2409,15 @@ The same rules can be run through the statistics engine of the correction-impact
 (python -m auction_forever.correctionimpact ... --scenario LS / LU / LZ / LN / C1 / C2 and their
 leave-one-out runs, then python -m auction_forever.labelintegrity impact): each on its own copy,
 with the same inputs and settings, against the rebuilt baseline, showing what changes in the
-statistics and in the exported fields, by gear, liquidity and directly touched items. None of
-these rules is used by the app.
+statistics and in the exported fields, by gear, liquidity and directly touched items. A second,
+conservative set (python -m auction_forever.labelintegrity retention --scenario R0 / RLS / RLZ /
+RC2) adds up again only the summary days whose completeness is established and keeps the stored
+sums of the others. The report reads each set of runs only after checking that the code that
+made them is the one they record, and that every part of the code reachable from the scenario
+computation is unchanged in the code making the report (codeidentity): a later change to the
+report alone is listed, a change to the computation is refused. Counts name their population
+(statistics rows, market rows, exported entries), probability changes are given in points, the
+score against your sale mails counts recognised sales (it is not an accuracy), and a row is
+called robust only across the assumptions tested. An exported chance is not a forecast you were
+shown, and a changed decision field is not a decision you made. None of these rules is used by
+the app.
