@@ -1018,16 +1018,12 @@ def api_links(conn: sqlite3.Connection, region: str, posts: list[Post],
 
 
 # -- the old pairings, compared ----------------------------------------------------------
-def compare_legacy(posts: list[Post], mails: list[Mail]) -> dict:
-    """Runs the two old pairings (ownresults.pair_cases, sellresults.pair) and
-    this engine on the same posts and mails and explains every difference of
-    a post's outcome (units sold / come back) by the rule behind it."""
+def legacy_links(posts: list[Post], mails: list[Mail]) -> tuple[dict, dict]:
+    """The two old pairings (ownresults.pair_cases = A, sellresults.pair = B)
+    run on these posts and mails, as {post key: [(mail key, units)]} each
+    (PR 10C reuses them on frozen inputs)."""
     from . import ownresults, sellresults
 
-    new = reconcile(posts, mails)
-    new_by_post = new.by_post()
-    mail_of = {m.key: m for m in mails}
-    post_of = {p.key: p for p in posts}
     # old A: one mail per post, same quantity, no suffix
     idx = {i: m for i, m in enumerate(sorted(mails, key=lambda m: m.key))}
     a_mails = [(i, m.character, m.received_at, m.outcome, m.item_id, m.quantity,
@@ -1062,6 +1058,18 @@ def compare_legacy(posts: list[Post], mails: list[Mail]) -> dict:
         sellresults.pair(ps, ms, links)
         for pd, md, take in links:
             b_links[pd["key"]].append((md["key"], take))
+    return a_links, dict(b_links)
+
+
+def compare_legacy(posts: list[Post], mails: list[Mail]) -> dict:
+    """Runs the two old pairings (ownresults.pair_cases, sellresults.pair) and
+    this engine on the same posts and mails and explains every difference of
+    a post's outcome (units sold / come back) by the rule behind it."""
+    new = reconcile(posts, mails)
+    new_by_post = new.by_post()
+    mail_of = {m.key: m for m in mails}
+    post_of = {p.key: p for p in posts}
+    a_links, b_links = legacy_links(posts, mails)
 
     def units(links, which):
         return sum(u for mk, u in links if (mail_of[mk].outcome == "sold") == (which == "sold"))

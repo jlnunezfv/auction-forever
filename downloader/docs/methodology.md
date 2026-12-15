@@ -2294,3 +2294,20 @@ sales); afterwards new and worsened violations are told apart from the old ones,
 baseline the check is "not measurable", never a pass.
 
 Off by default; turning it on, and running the repair, are separate decisions after review.
+
+## 35. Duplicates and the truth set of your results (Phase 0, PR 10C)
+
+Several parts of the app pair your posts with your mails, each in its own way: the
+calibration of the sale chances (one mail per post, same quantity), Selling results (units
+first in, first out) and the outcomes of PR 9 (one engine that never forces a pairing and
+tells exact, unique, ambiguous and unknown apart). Other pages count the mails directly.
+
+An offline check (python -m auction_forever.truthset, on a copy of a backup, nothing in the
+app changes) runs the three pairings on exactly the same posts and mails and reports: mails
+read twice or identical mails close together (kept, never deleted: each cluster is judged by
+whether your posts can hold all its units), posts sharing a key or an auction id, how each
+pairing conserves mail and post units and attributes the sale money, every post on which the
+pairings disagree and why, the sale-through rate each pairing gives, and a truth set with one
+row per post and per mail and an explicit evidence grade (confirmed, heuristic complete or
+partial, ambiguous, unresolved). It also stores every post and mail again through the app's own
+import to show that importing twice adds nothing. No page is moved to the new pairing by it.
