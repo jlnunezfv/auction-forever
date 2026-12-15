@@ -620,7 +620,7 @@ when. When the floor (or your crafting cost + AH costs) is above the cheapest au
 Broker counts the other sellers' units listed under it in the live search and divides them
 by the sales per hour (the same rate as above): "Wait about 3 h, until 14:00: 9,000 units
 are listed under 47c, buyers take about 3,000 an hour". Without live auctions it uses the
-app's time; when neither is known, it waits {v("queue_recheck_h")}. A wait is shown at most
+app's time; when neither is known, it waits {v("queue_recheck_h")}. When the live search is done and nobody else lists the item, or nothing is listed under the min price any more, the app's "too many units under the min price" wait turns into Sell now (2.10.1). A wait is shown at most
 {v("queue_max_h")} long ("more than ..."). The bag list shows the same price the Price Broker
 tab fills in first: the app's price for "Sell within" (or the recommended price), orange when
 the app advises to wait, grey when the app has only the usual sale price (no price sells in
