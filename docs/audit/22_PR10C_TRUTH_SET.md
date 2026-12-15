@@ -4,18 +4,22 @@ Phase 0, 15-12-2026. Roadmap step 2 of 04 §8.1 (A5-04, A2-23, A2-24, A2-28, A3-
 
 The PR stays **unmerged** until an independent review and explicit approval. **Nothing in the app changes:** no consumer is moved to the unified engine, no setting is added and no stored row is written. The module reads a copy of a backup, which it deletes afterwards. A2-01 is not activated; its interaction is measured only in an isolated scenario on that throwaway copy (§7).
 
-Every figure below comes from **one backup (20261213-130333, house 114, 430 posts, 459 mails)** and is not generalized. Outputs are in `/mnt/project-files/phase0/pr10c/real-20261213/`: `truthset.json`, `truth_posts.csv`, `truth_mails.csv`. The run was repeated twice with identical results:
-* posts SHA-256 `43993da7…`;
-* mails SHA-256 `ee3539bf…`;
-* inputs hash `14947c4be7dc06c2`;
-* code (whole package) `9fc408ad…`.
+Every figure below comes from **one backup (20261213-130333, house 114, 430 posts, 459 mails)** and is not generalized. The figures were rerun after the PR #114 review (§11). Outputs are in `/mnt/project-files/phase0/pr10c/real-20261213-v2/`: `truthset.json`, `truth_posts.csv`, `truth_mails.csv`. The first version is kept in `real-20261213/`. The rerun was repeated twice with identical results:
+* content SHA-256 `1e506295…` (the whole result except the volatile `run` block);
+* posts SHA-256 `3c9edef1…`;
+* mails SHA-256 `c6981703…`;
+* inputs hash `14947c4be7dc06c2`, plus the SHA-256 and size of each backup file in `run.files`;
+* code (whole package) `414f6984…`.
+
+The main reading, the re-import and the A2-01 scenario each run on a fresh copy of the backup, so none can contaminate another (§11.5).
 
 ## 1. Answer in short
 
 * **Duplicate representations exist, but they are few and mostly legitimate.**
-  * **Mails.** The import already kept 62 second reads of a mail apart (`my_mail_skipped`). No taken read is stored. There are 12 clusters of identical mails within 10 minutes (29 mails), and every one is *absorbable*: the posts that fit can hold all their units, which is consistent with repeated sales. None is a possible duplicate. 48 identities repeat further apart (repeated sales).
+  * **Mails.** The import already kept 62 second reads of a mail apart (`my_mail_skipped`). No taken read is stored. There are 12 clusters of identical mails within 10 minutes (29 mails), and every one is *feasible*: each mail can go whole to a post that fits it without any post going over its units (checked mail by mail, §11.3). That is consistent with repeated sales, but it **does not prove** the mails are distinct. 48 identities repeat further apart.
   * **Posts.** No two posts share a key or an id, and there is no collision evidence.
-  * **Calibration.** Pairing A adds 8 API-seen sales as "posted without Price Broker" cases. Two of them belong, ambiguously, to a Price Broker post: the same sale may be counted twice.
+  * **Calibration.** Pairing A adds 8 API-seen sales as "posted without Price Broker" cases. 6 have no post at all. The other 2 are *possible overlaps*: in both, one sale mail is stored twice (once without the buyer's name, once with it), A pairs one copy with a post and turns the other into an API case. For one of them the post's own API listing is the same auction. Neither is a *demonstrated* duplicate, because the unified engine keeps both mails ambiguous (§11.2).
+  * **No duplicate shown is not the same as no duplicate.** Mails whose second read cannot be told from a repeated sale stay possible.
 * **The differences concentrate in split sales and gear, not in suffixes or repeated listings.**
   * A vs unified: 14 posts differ. 12 are posts sold in several mails, which A cannot pair because it needs the same quantity; 10 of the 14 are gear.
   * B vs unified: 4 posts differ, all mails that the engine keeps ambiguous and B gives by first in, first out.
@@ -69,7 +73,9 @@ Mails of one character with the same identity (outcome, subject, bid, buyout, ot
 * *possible_duplicate*: more units than the posts that fit;
 * *no_post_to_judge*.
 
-Result: **12 absorbable clusters** of 29 mails. A second read cannot be ruled out for them, but nothing indicates one.
+Result: **12 feasible clusters** of 29 mails (classes after the review: feasible, feasible with reallocation, infeasible, unknown, no post to judge; §11.3). A second read cannot be ruled out for them, but nothing indicates one.
+
+A cluster only groups mails with the same identity, other player included. The two mail pairs of §11.2 differ only in the other player (empty in one read, filled in the other), so no cluster sees them.
 
 **Posts** (`duplicates.posts`):
 * posts sharing a stored key: 0;
@@ -79,7 +85,7 @@ Result: **12 absorbable clusters** of 29 mails. A second read cannot be ruled ou
 
 The 318 `lifo` ids are the A5-04 history: ids attached newest first, before Price Broker 2.6.0. They are not trusted (`ownresults.TRUSTED_ID`) and no pairing uses them. The 5 `legacy` ids are trusted by A's "own auction id first" rule. Post ids and mail ids are not one namespace, so that rule never fires here.
 
-**Calibration API cases (A3-28, A3-06):** `ownresults.cases` adds every sale mail with an API auction that pairing A did not use. There are 8 such cases: 6 have no post, and 2 are ambiguous candidates of a Price Broker post. All 8 are sales (sold-only), so they push the calibration yardstick up; that is 10D's subject.
+**Calibration API cases (A3-28, A3-06):** `ownresults.cases` adds every sale mail with an API auction that pairing A did not use. There are 8 such cases: 6 API only (no post fits their mail), 0 of a post A never paired, 2 possible overlaps with a post A paired, 0 demonstrated duplicates (§11.2). All 8 are sales (sold-only), so they push the calibration yardstick up; that is 10D's subject.
 
 ## 4. The three pairings on identical inputs
 
@@ -132,7 +138,7 @@ The 37 unknown sales include mails that arrived more than 2 h after the listing 
 
 **Impact on the validation sample (PR 10A):** none. The 10A dataset already uses the unified engine: 389 full observations, the same posts as here.
 
-The calibration consumers (A) see 379 post cases plus 8 API cases. Moving them to the engine would resolve 12 more posts and unresolve 2 (net +10 resolved, +7 with a sale), and would remove the 2 API cases that may duplicate a post. That move is not made here (§8).
+The calibration consumers (A) see 379 post cases plus 8 API cases. Moving them to the engine would resolve 12 more posts and unresolve 2 (net +10 resolved, +7 with a sale), and would remove the 2 API cases that possibly overlap a post. More resolved posts is more **coverage**, not more **precision**: the 12 recovered posts are split sales the engine pairs by a heuristic (§11.4). That move is not made here (§8).
 
 **Residual selection bias:** 41 posts stay out of every clean sample: 37 unresolved and 4 ambiguous. They are spread evenly: commodity 17 of 184, gear 10 of 119, other 14 of 127. Unresolved posts are mostly those whose sale mail came after the 2 h slack, or that had no mail yet, so leaving them out may favour expiries over late-mailed sales. The size of that effect cannot be measured without an independent outcome.
 
@@ -140,12 +146,12 @@ The calibration consumers (A) see 379 post cases plus 8 API cases. Moving them t
 
 | Hypothesis | Verdict on this backup | Evidence |
 |---|---|---|
-| duplicate representations exist | **partly supported**: few, mostly handled already | 62 second reads kept apart at import; 12 absorbable clusters; 2 API cases that may duplicate a post; 0 post duplicates |
+| duplicate representations exist | **partly supported**: few, mostly handled already; none demonstrated | 62 second reads kept apart at import; 12 feasible clusters; 2 sale mails stored twice (with and without the buyer), each a possible overlap of an A API case; 0 post duplicates |
 | differences concentrate in partials, suffixes, repeated listings | **partly supported**: in split sales (12/14) and gear (10/14); **not** in suffixes (1 of 107) or repeated listings (0) | §4 |
 | the unified engine shrinks the sample but improves integrity | **refuted vs A** (+10 resolved), **supported vs B** (−4); integrity gain **not measured**: no pairing violates conservation here | §4, §5 |
 | calibration may shift | **small**: at most 2.7 points for gear between pairings, 0.4 points overall between A and U | §5 |
 | effects differ for commodities vs gear | **supported**: gear moves 2–3 points, commodity under 0.5 | §5 |
-| some apparent duplicates are legitimate | **supported**: every same-identity cluster is absorbable; 48 identities repeat further apart | §3 |
+| some apparent duplicates are legitimate | **consistent, not proven**: every same-identity cluster is feasible mail by mail; 48 identities repeat further apart | §3, §11.3 |
 
 ## 7. A2-01 interaction (isolated offline scenario)
 
@@ -170,7 +176,7 @@ Each step is its own PR and approval.
 ## 9. Consequences for 10D and 10E, and limits
 
 * **10D (own-calibration selection bias):**
-  * the sold-only API cases (8 here, 2 possibly double) bias A's yardstick upward;
+  * the sold-only API cases (8 here, 2 possible overlaps) bias A's yardstick upward;
   * A also misses 12 split sales: two errors in the same direction for sales, opposite for pairing coverage;
   * 10D should be measured on the unified outcomes, with the API cases kept apart.
 * **10E (labels):** unchanged by 10C. The API link of own posts is unaffected by the choice of pairing.
@@ -186,12 +192,209 @@ Each step is its own PR and approval.
 | idempotent imports | `reimport` on the real copy: 0 new posts, 0 new mails, 0 tables changed; test | holds |
 | mail and post quantity conservation | `conservation` A / B / U: 0 violations; `unified_conservation` ok | holds |
 | no silent overwrite or forced pairing | the module writes nothing; the engine keeps 11 ambiguous mails ungiven | holds |
-| no duplicated economic outcomes | no mail attributed above its gross under any pairing; 2 A API cases flagged | holds for the pairings; flagged for A's API cases |
+| no duplicated economic outcomes | no mail attributed above its gross under any pairing; a split allocation is counted apart and is not double counting; 2 A API cases are possible overlaps, 0 demonstrated | holds for the pairings; flagged for A's API cases |
 | every material old/new difference explained | 14 + 4, 0 unexplained | holds |
 | suffix variants and repeated identical listings | tests (suffix, identical listings ambiguous); real: 1 suffix difference, 0 repeated | holds |
 | explicit evidence grades | 5 grades per post, class and reason per mail | holds |
-| reproducible truth set | two runs and four input orders (test): identical SHA-256 | holds |
+| reproducible truth set | two runs and four input orders (test): identical SHA-256; content hash apart from volatile metadata; inputs fingerprinted | holds |
+| consumers reproduced exactly | `fidelity`: 387 A cases and 430 Selling results posts identical to the production functions | holds on this backup |
 | flag-off equivalence | no consumer, setting or stored row changes; `compare_legacy` refactor covered by its tests | holds by construction |
 | no unsupported claim of API identity | `ID_NAMESPACES_EQUIVALENT = False`; 0 confirmed | holds |
 
 **Not in scope:** migrating consumers, activation, pricing, recalibration, trading, corrections 10D–10H.
+
+## 11. Review of PR #114 (15-12-2026) and answers
+
+The review found the work scientifically favourable and did not authorize the merge. Each finding below gives a verdict, the code evidence, the reproduction, the minimal correction, the regression tests and what remains open. The PR stays **unmerged**. No consumer is migrated and nothing is activated, recalibrated or priced. 10D–10H are not started.
+
+**Findings preserved from the first version**, unchanged by the rerun:
+* U resolves 10 more posts than A (net) and 4 fewer than B, because it keeps ambiguous mails ungiven.
+* Most differences are split sales and gear.
+* Sale money attributed rises from 70.5 % (A) to 88.8 % (U).
+* The descriptive effect on sell-through is small.
+* This backup does not support a widespread duplicate problem.
+* A2-01 does not change own pairing in the scenario studied.
+
+Two cautions apply to every figure. Coverage is not precision: more posts paired does not mean better paired. And finding no demonstrated duplicate is not proof that there are none.
+
+### 11.1 P0-60 — consumer fidelity and stable post identity: **Confirmed**
+
+* **Code evidence.** `outcomes.legacy_links` mapped each tuple returned by `ownresults.pair_cases` back to a post with `next()` over its values. Two identical posts (same character, second, item, suffix, quantity, price, duration, no id) were therefore the same post, so both mails landed on the first one. Separately, the comparison ran A and B on the normalized universe (all posts and mails of the backup). It did not use the production functions' own windows, market filters, API additions or ordering.
+* **Correction.**
+  * `legacy_links` keeps one tuple object per post and maps it back by object identity, so one-to-one identity holds.
+  * `truthset.production_a` reproduces `ownresults.cases` exactly:
+    * the 60-day window from the statistics time;
+    * the market's houses (`markets.MARKET_SQL`, `houses_of_char` from addon_scans);
+    * mails of those houses or with no house;
+    * posts ordered by time;
+    * the API cases not used by a post.
+  * `truthset.production_b` reproduces `sellresults.load` the same way: 30 days, mails from 10 minutes before the window, pairing per character and item.
+  * `fidelity` compares each reproduction with the real production function, case by case (`ownresults.cases`) and post by post (`sellresults.load`), per market.
+  * `normalized_vs_production` lists posts and population differences between the normalized comparison and production. Production consumers are unchanged.
+* **Reproduction (real, v2).**
+  * Market pve_horde, house 114. A: 387 cases (379 posts + 8 API) identical to `ownresults.cases`. Selling results: 430 posts identical to `sellresults.load`.
+  * Normalized vs production: identical on this backup. A has 430 posts in its window (379 with a case); B has 393 posts with units on a page of 430.
+  * They coincide because every post is in one market and inside both windows. With older posts or several markets they would differ, and the report would list each difference.
+  * The identity bug did not move any figure here: no two posts on this backup are identical.
+* **Tests.**
+  * `test_two_identical_posts_keep_their_own_mail`.
+  * `test_the_reproductions_equal_the_consumers`, parametrized over 3 input orders. It covers a character in another house (mixed markets), a post older than the windows, equal timestamps and differing input order.
+  * `test_the_old_pairings_are_unchanged_by_the_refactor`.
+* **Residual.**
+  * Fidelity is shown on one backup and one market.
+  * The B reproduction uses the statistics time as "now". The page uses the clock, so its window moves by the time between statistics and viewing.
+
+### 11.2 P0-61 — API overlap is not necessarily duplicate calibration: **Confirmed**
+
+* **Code evidence.** The first version counted an API case as "may duplicate a post" whenever its mail was an engine candidate of any post. The old test asserted double counting with 0 post cases and 1 API case, which is impossible by construction.
+* **Correction.** `classify_api_cases` uses A's real cases (`production_a`). It checks the full identity region + house + auction and keeps one evidence record per case: mail, candidates, A's post case and mail, the engine's class and reason. The classes are:
+  * `api_only`: no post fits the mail;
+  * `api_of_post_absent_from_a`: posts fit, but A has no case for any of them;
+  * `possible_overlap`: a fitting post has an A case;
+  * `duplicate_supported`: the engine links the mail uniquely to a post that has an A case, **and** that post's own API listing is the same (house, auction).
+
+  An ambiguous attribution is never forced.
+* **Reproduction (real, v2).** 6 api_only, 0 absent from A, 2 possible overlaps, 0 supported. Answer to question 1: **0 of the 2 are demonstrated; both are probable overlaps.** Record by record:
+  * **Lunar Handwraps of the Sorcerer** (auction 586040066).
+    * The sale mail is stored twice at the same second with the same money: once without the buyer, once with "Drogath Urzula".
+    * A pairs the read without the buyer with the post. The read with the buyer becomes the API case.
+    * The post's own API listing is this same auction.
+    * The engine keeps both reads ambiguous (contended): one post of 1 unit cannot hold two sales.
+    * Strong evidence of one sale counted twice by A, but not demonstrated under the rule.
+  * **Raptor Flesh ×6** (auction 590308961).
+    * Same pattern: two reads, the second with "Old Skipper".
+    * The post has no API listing of its own, a commodity, so the listing evidence is missing.
+    * Weaker evidence of the same thing.
+  * **New observation.** These are the only two sale mails stored twice with and without the buyer. The import's second-read filter keys on the identity including the other player, so it did not catch them, and the clusters of §3 do not see them either. This is noted, not fixed: the engine already refuses to give either read.
+* **Tests.**
+  * `test_an_api_case_of_a_post_a_never_paired_is_not_a_duplicate`.
+  * `test_an_api_case_contending_with_a_post_case_is_only_a_possible_overlap`.
+  * `test_a_duplicate_needs_two_independent_links_to_one_listing`.
+* **Residual.**
+  * Commodity posts rarely have their own API listing, so `duplicate_supported` is out of reach for them.
+  * Mail and post ids are not one namespace, so no case can be *confirmed*.
+
+### 11.3 P0-62 — duplicate-cluster feasibility: **Confirmed**
+
+* **Code evidence.** The first version judged a cluster *absorbable* when the posts' total room covered the cluster's total units. Total room is not an allocation: two mails can compete for one post that only holds one of them.
+* **Correction.**
+  * Each mail's candidates come from `outcomes.why_not` (same character, realm, market, item, suffix, window and price). Each post's room is its quantity minus the units the engine already gave to mails outside the cluster.
+  * Clusters that share a post are joined (union-find) and judged together.
+  * A backtracking search places each mail whole on one candidate. If that fails, a second search also lets the other mails already given to those posts move.
+  * The result is one of five classes:
+    * feasible;
+    * feasible with reallocation;
+    * infeasible;
+    * unknown (search limit of 200,000 steps, or a mail without a candidate);
+    * no post to judge.
+  * Nothing is deleted or merged. A feasible cluster is described as *consistent with distinct sales*, never as proven distinct.
+* **Reproduction (real, v2).** Question 3: **12 of 12 clusters (29 mails) are feasible** with fixed room. None needs reallocation, none is infeasible, none is unknown. Two clusters (Red Linen Bag, 6 mails, two posts of 4 and 3) share posts and were judged jointly.
+* **Tests.**
+  * `test_identical_mails_close_together_are_classified_never_deleted`: feasible, infeasible and no post to judge.
+  * `test_enough_total_room_is_not_enough`: total room suffices, but two mails compete for one post that is too small.
+  * `test_a_feasible_cluster_may_need_another_mail_to_move`.
+* **Residual.**
+  * Feasible is not distinct.
+  * Reads that differ only in the other player are outside the clusters (§11.2).
+
+### 11.4 P0-63 — truth-set eligibility guarantees: **Partially confirmed**
+
+* **Code evidence.** The first version had one grade per post. It did not reuse the 10A temporal and conflict guarantees, and it exported only the unified links.
+* **Correction.**
+  * The truth set reads the 10A row of each post (`validationbaseline.build_dataset`, horizon 168 h, event cutoff = statistics time, only evidence imported by then). From it, the truth set keeps these columns apart:
+    * any matched units;
+    * complete outcome;
+    * mature;
+    * full sale;
+    * partial sale;
+    * complete non-sale;
+    * conflict-free binary;
+    * forecast eligibility (0, with the reason).
+  * It also carries:
+    * decision conflicts;
+    * import collisions;
+    * mail and API identity levels;
+    * evidence available at;
+    * each mail's candidates;
+    * the A, B and U allocations, with A's and B's production results next to the normalized ones.
+  * The 10A dataset is not replaced; it stays the stricter sample. The vintage is labelled *retrospective*: historical availability before `imported_at` cannot be recovered.
+* **Why only partially.** The guarantees did not exist in the first version, so that part of the finding is confirmed. But there was no leakage to correct: on this backup the outcomes are the same as 10A's.
+* **Reproduction (real, v2).**
+  * Counts per column:
+
+    | Column | Posts |
+    |---|---|
+    | any matched units | 389 |
+    | complete | 389 |
+    | mature | 107 |
+    | full sale | 208 |
+    | partial sale | 1 |
+    | complete non-sale | 180 |
+    | conflict-free binary | 388 |
+    | forecast eligible | 0 (the backup predates the decision journal) |
+    | import collisions | 0 |
+
+  * **389 complete vs 388 binary in 10A** is one post, `Jhul|1796581919|2728|3|761`. It is a partial sale: complete, but neither all sold nor none sold, so not binary. Every other post agrees with 10A.
+  * **Split allocations.** A mail given to several posts is counted apart (`split_allocations`, 0 here). It is not double counting as long as units and money are conserved.
+* **Answer to question 4.** The 12 posts U resolves and A's production does not:
+  * all 12 complete;
+  * 11 conflict-free binary (8 full sales, 3 complete non-sales);
+  * 1 partial sale;
+  * **0 mature**, and 0 forecast eligible.
+
+  They are recent split sales. They are not usable for calibration yet. They become usable only when they mature, and only if no conflict appears.
+* **Tests.** `test_grades_are_explicit` (now with the eligibility columns), `test_the_truth_set_is_reproducible_whatever_the_order` and the suffix test, which also asserts the A allocation.
+* **Residual.**
+  * Maturity is measured at the statistics time of an old backup.
+  * Forecast eligibility needs the decision journal, which this backup does not have.
+
+### 11.5 §9 — reproducibility and process
+
+* The main reading, the re-import and the A2-01 scenario each run on a fresh copy (`_on_copy`). Each records the inputs hash before it runs (all `14947c4be7dc06c2`).
+* The full input fingerprints are kept: SHA-256 and size of each backup file, the code hash and every effective parameter (`parameters`). The vintage records the last post, mail, picture and import times.
+* `content_sha256` covers the whole deterministic result. The volatile run metadata (start, end, files) sits in `run`, outside it. Two runs gave identical content, posts and mails hashes.
+
+### 11.6 Question 2 — normalized vs production
+
+They are identical on this backup (§11.1). The difference that matters is between consumers, not between normalized and production:
+* A's calibration sees 379 post cases + 8 API cases;
+* Selling results sees 393 posts with units;
+* U resolves 389.
+
+### 11.7 Question 5 — sample composition (descriptive)
+
+| Population | Posts | Gear | Commodity | Other | 2 h | 8 h | 24 h |
+|---|---|---|---|---|---|---|---|
+| all posts | 430 | 119 | 184 | 127 | 82 | 260 | 88 |
+| A production post cases | 379 | 101 | 166 | 112 | 57 | 241 | 81 |
+| B production with units | 393 | 110 | 168 | 115 | 66 | 244 | 83 |
+| U any units | 389 | 109 | 167 | 113 | 66 | 242 | 81 |
+| U conflict-free binary | 388 | 109 | 166 | 113 | 66 | 241 | 81 |
+| recovered by U vs A | 12 | 9 | 2 | 1 | 9 | 1 | 2 |
+
+* All 12 recovered posts are in liquidity quartile q4 and recommendation mode *smart*.
+* A under-represents gear (85 % of gear posts vs 90 % of commodities) and 2-hour listings (70 % vs 93 % of 8-hour ones). U and B narrow both gaps.
+
+This supports the hypothesis that pairing changes **composition** more than aggregate sell-through. It is descriptive only: no causal claim, and no test of the effect on the calibration.
+
+### 11.8 Question 6 — biases 10D can study without API identity
+
+* **Split sales under-represented in A** (12 posts, mostly gear, mostly 2 h): measurable from own posts and mails alone.
+* **Late sale mails beyond the 2 h slack** (30 unknown by window): bias toward expiries; measurable from mail times against listing ends.
+* **Maturity and censoring**: only 107 of 389 complete posts are mature at the cutoff. The recent ones lean toward fast outcomes.
+* **Ambiguous contention** (4 posts, 11 mails): small, and kept apart.
+
+These need API identity and stay out of reach:
+* the sold-only API cases (upward bias);
+* the outcome-dependent linkability found in 10A (sold 27.4 % vs unsold 69.4 % linkable).
+
+### 11.9 Hypotheses of the review: verdict on this backup
+
+| Hypothesis | Verdict | Evidence |
+|---|---|---|
+| pairing affects coverage and composition more than aggregate sell-through | **supported** (descriptive) | sell-through 53.3 / 54.2 / 53.7 %; gear and 2 h shares move (§11.7) |
+| some apparent duplicates are legitimate repeated transactions | **consistent, not proven** | 12 clusters feasible mail by mail; 48 identities repeat further apart |
+| split sales are under-represented in the current calibration | **supported** | 12 of the 14 A vs U differences are split sales A cannot pair |
+| sold-only API cases may bias upward | **plausible, not measured** | 8 sold-only cases; 2 probable overlaps would count a sale twice |
+| other selection mechanisms may bias downward | **plausible, not measured** | late mails (30) are lost as unknown, which leans toward expiries |
+| migration changes consumers' samples differently | **supported** | A +10 net, B −4, different composition (§11.7) |

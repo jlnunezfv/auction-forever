@@ -112,9 +112,9 @@ def post_units(links: dict, mail_of: dict) -> dict:
 
 
 def conservation_of(links: dict, posts: list, mails: list) -> dict:
-    """Mail and post units under one pairing: a mail on several posts, a
-    mail giving more units than it has, a post given more than it listed.
-    Any of these duplicates evidence."""
+    """Mail and post units under one pairing: a mail on several posts (a
+    split allocation), a mail giving more units than it has, a post given
+    more than it listed (these two duplicate evidence)."""
     qty = {p.key: p.quantity for p in posts}
     mq = {m.key: m.quantity or 0 for m in mails}
     per_mail: dict = defaultdict(int)
@@ -129,10 +129,12 @@ def conservation_of(links: dict, posts: list, mails: list) -> dict:
          "mail_gives_more_than_it_has": sum(1 for k, u in per_mail.items() if u > mq[k]),
          "mail_gives_other_than_its_units": sum(1 for k, u in per_mail.items() if u != mq[k]),
          "post_above_its_quantity": sum(1 for k, u in per_post.items() if u > qty.get(k, 0))}
+    # a mail split across posts is a genuine allocation when its units (and
+    # so its money) are conserved (review P0-63): reported, not a duplicate
     return {"mails_used": len(per_mail), "mail_units_used": sum(per_mail.values()),
             "mail_units": sum(mq.values()), "violations": v,
-            "duplicating": v["mail_on_several_posts"] + v["mail_gives_more_than_it_has"]
-            + v["post_above_its_quantity"]}
+            "split_allocations": v["mail_on_several_posts"],
+            "duplicating": v["mail_gives_more_than_it_has"] + v["post_above_its_quantity"]}
 
 
 def proceeds(links: dict, mails: list) -> dict:
@@ -186,17 +188,130 @@ def segment_of(s: dict) -> str:
 
 
 # -- duplicates ------------------------------------------------------------------------------
+CLUSTER_CLASSES = ("feasible", "feasible_with_reallocation", "infeasible", "unknown",
+                   "no_post_to_judge")
+SEARCH_LIMIT = 200_000         # allocation steps before a cluster is left 'unknown'
+
+
+class _TooBig(Exception):
+    pass
+
+
+def _allocate(todo: list, capacity: dict) -> bool:
+    """True when every (mail, units, candidate posts) can go WHOLE to one
+    candidate with room (capacity is restored); raises _TooBig."""
+    order = sorted(todo, key=lambda m: (len(m[2]), -m[1], m[0]))
+    steps = [0]
+
+    def go(i: int) -> bool:
+        steps[0] += 1
+        if steps[0] > SEARCH_LIMIT:
+            raise _TooBig
+        if i == len(order):
+            return True
+        _k, q, cands = order[i]
+        for pk in cands:
+            if capacity[pk] >= q:
+                capacity[pk] -= q
+                ok = go(i + 1)
+                capacity[pk] += q
+                if ok:
+                    return True
+        return False
+    return go(0)
+
+
+def _judge(clusters: list, posts: list, mails: list, rec: oc.Reconciliation) -> tuple:
+    """Feasibility of each identical-mail cluster on individual capacities
+    (review P0-62). A mail's candidates are the posts that fit its own
+    evidence (outcomes.why_not, which keeps character, realm, house /
+    market, item, suffix, price and window; room ignored). Clusters sharing
+    a candidate post are judged together. 'feasible': every mail of the
+    group goes whole to one candidate with the room left by the mails the
+    unified engine gave elsewhere; 'feasible_with_reallocation': only when
+    the other mails that fit those posts may move too; 'infeasible': not
+    even then (more units than the posts can hold: a possible duplicate);
+    'unknown': a mail fits no post while another does, or the search is too
+    large; 'no_post_to_judge': no mail fits a post."""
+    by_group: dict = defaultdict(list)
+    for p in posts:
+        by_group[p.group].append(p)
+    mail_of = {m.key: m for m in mails}
+    qty = {p.key: p.quantity for p in posts}
+
+    def cands(k: str) -> tuple:
+        m = mail_of[k]
+        return tuple(sorted(p.key for p in by_group.get(m.group, [])
+                            if oc.why_not(m, p) is None))
+    given_to: dict = defaultdict(int)
+    for pk, mk, u, _m, _b in rec.links:
+        given_to[(pk, mk)] += u
+    # clusters joined when they share a candidate post
+    cc = [{k for _t, k in c} for c in clusters]
+    cand_of = {k: cands(k) for ks in cc for k in ks}
+    parent = list(range(len(cc)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    owner: dict = {}
+    for i, ks in enumerate(cc):
+        for k in ks:
+            for pk in cand_of[k]:
+                if pk in owner:
+                    parent[find(i)] = find(owner[pk])
+                else:
+                    owner[pk] = i
+    comps: dict = defaultdict(list)
+    for i in range(len(cc)):
+        comps[find(i)].append(i)
+    verdict_of: dict = {}
+    for members in comps.values():
+        group = sorted(k for i in members for k in cc[i])
+        v: dict
+        cposts = sorted({pk for k in group for pk in cand_of[k]})
+        with_post = [k for k in group if cand_of[k]]
+        if not with_post:
+            v = {"class": "no_post_to_judge"}
+        elif len(with_post) < len(group):
+            v = {"class": "unknown", "why": "a mail of the cluster fits no post"}
+        else:
+            # the room left by mails outside the group (fixed), then with every
+            # other mail that fits these posts allowed to move as well
+            others = sorted({mk for (pk, mk) in given_to if pk in cposts and mk not in group})
+            fixed = {pk: qty[pk] - sum(u for (q, mk), u in given_to.items()
+                                       if q == pk and mk not in group) for pk in cposts}
+            todo = [(k, mail_of[k].quantity or 0, cand_of[k]) for k in group]
+            try:
+                if _allocate(todo, dict(fixed)):
+                    v = {"class": "feasible"}
+                else:
+                    more = {mk: tuple(c for c in cands(mk)) for mk in others}
+                    allp = sorted(set(cposts) | {pk for c in more.values() for pk in c})
+                    free = {pk: qty[pk] - sum(u for (q, mk), u in given_to.items()
+                                              if q == pk and mk not in group and mk not in more)
+                            for pk in allp}
+                    todo += [(mk, mail_of[mk].quantity or 0, c) for mk, c in more.items()]
+                    v = {"class": "feasible_with_reallocation" if _allocate(todo, free)
+                         else "infeasible"}
+            except _TooBig:
+                v = {"class": "unknown", "why": "search too large"}
+        v.update(candidates={k: list(cand_of[k]) for k in group}, joined_clusters=len(members))
+        for i in members:
+            verdict_of[i] = v
+    return clusters, [verdict_of[i] for i in range(len(cc))]
+
+
 def mail_duplicates(conn, region: str, posts: list, mails: list,
                     rec: oc.Reconciliation) -> dict:
     """A2-28: reads of one mail stored twice vs repeated identical results.
     Mails of one character with the same identity (ingame.mail_identity:
     outcome, subject, bid, buyout, other player) within SAME_MAIL_SECONDS
-    are one cluster. A cluster whose mails were each given to a post of
-    their own (unified engine) is legitimate repetition;
-    one whose mails all fit posts that can hold their units is absorbable
-    (consistent with repeated sales, which post is not known); one with more
-    units than the posts that fit is a possible duplicate; none fitting any
-    post cannot be judged. Never decided by deletion."""
+    are one cluster, judged by _judge (review P0-62). Never decided by
+    deletion or merging: a feasible allocation does not prove the mails are
+    distinct transactions, an infeasible one does not prove a duplicate."""
     from .ingame import SAME_MAIL_SECONDS, mail_identity, mail_key_fields, mail_taken
     skipped = conn.execute("SELECT COUNT(*) FROM my_mail_skipped WHERE region=?",
                            (region,)).fetchone()[0]
@@ -227,29 +342,14 @@ def mail_duplicates(conn, region: str, posts: list, mails: list,
                 clusters.append(cur)
                 cur = [(t, k)]
         clusters.append(cur)
-    qty = {p.key: p.quantity for p in posts}
-    mq = {m.key: m.quantity or 0 for m in mails}
     status: dict = defaultdict(int)
     flagged: dict = {}
-    for c in clusters:
-        if len(c) < 2:
-            continue
-        ms = [rec.matches.get(k) for _t, k in c]
-        given = [m for m in ms if m and m.match in ("exact", "unique")]
-        related = [m for m in ms if m and m.match != "unknown"]
-        cands = {pk for m in related for pk in m.candidates}
-        units = sum(mq[k] for _t, k in c)
-        if len(given) == len(ms) and len({m.candidates[0] for m in given}) == len(given):
-            s = "legitimate_repeat"          # each one given to a post of its own
-        elif len(related) == len(ms) and sum(qty.get(k, 0) for k in cands) >= units:
-            s = "absorbable_repeat"          # the posts that fit can hold them all
-        elif related:
-            s = "possible_duplicate"         # more units than the posts that fit
-        else:
-            s = "no_post_to_judge"           # no post fits any of them
-        status[s] += 1
+    records = []
+    for c, verdict in zip(*_judge([c for c in clusters if len(c) > 1], posts, mails, rec)):
+        status[verdict["class"]] += 1
+        records.append({"mails": [k for _t, k in c], **verdict})
         for _t, k in c:
-            flagged[k] = s
+            flagged[k] = verdict["class"]
     repeated_identity = sum(1 for ms in groups.values() if len(ms) > 1)
     api_shared = conn.execute(
         "SELECT COUNT(*) FROM (SELECT house_id, auction_id FROM my_auction_results WHERE"
@@ -261,7 +361,7 @@ def mail_duplicates(conn, region: str, posts: list, mails: list,
             "identities_seen_more_than_once": repeated_identity,
             "clusters_within_same_mail_seconds": dict(sorted(status.items())),
             "mails_in_clusters": len(flagged), "api_id_on_several_mails": api_shared,
-            "_flags": flagged}
+            "cluster_records": records, "_flags": flagged}
 
 
 def post_duplicates(conn, region: str, posts: list) -> dict:
@@ -295,30 +395,218 @@ def post_duplicates(conn, region: str, posts: list) -> dict:
             "collision_evidence_made_posts": coll.get(1, 0)}
 
 
-def api_cases(conn, region: str, mails: list, a_links: dict, rec: oc.Reconciliation) -> dict:
-    """ownresults.cases adds, for calibration, every sale mail with an API
-    auction that pairing A did not give to a post (source 'api': "posted
-    without Price Broker"). Here: how many of them the unified engine gives
-    to a Price Broker post (or keeps as a candidate), i.e. the same sale
-    counted twice, once as a post case and once as an API case (A3-28)."""
-    used = {mk for ls in a_links.values() for mk, _u in ls}
-    joined = {f"{c}|{k}" for c, k in conn.execute(
-        "SELECT r.character, r.mail_key FROM my_auction_results r JOIN auctions a ON"
-        " a.region = r.region AND a.house_id = r.house_id AND a.auction_id = r.auction_id"
-        " WHERE r.region=? AND r.outcome='sold'", (region,))}
-    out: dict = defaultdict(int)
-    for m in mails:
-        if m.key not in joined or m.key in used:
+# -- the production consumers, reproduced with post identity (review P0-60) ---------------
+def scopes(conn, region: str) -> list[tuple]:
+    """(market, houses, t_end) of every market with pictures, as the
+    statistics run them (analysis.market_houses, the newest picture)."""
+    from . import markets
+    out = []
+    for (m,) in conn.execute(f"SELECT DISTINCT {markets.MARKET_SQL} FROM houses h WHERE"
+                             " h.region = ? ORDER BY 1", (region,)):
+        hs = tuple(h for (h,) in conn.execute(
+            f"SELECT h.house_id FROM houses h WHERE h.region = ? AND {markets.MARKET_SQL} = ?"
+            " ORDER BY h.house_id", (region, m)))
+        if not hs:
             continue
-        mt = rec.matches.get(m.key)
-        out["api_cases"] += 1
-        if mt and mt.match in ("exact", "unique"):
-            out["of_a_post_given_by_unified"] += 1
-        elif mt and mt.match == "ambiguous":
-            out["of_a_post_ambiguous"] += 1
+        t_end = conn.execute(f"SELECT MAX(taken_at) FROM snapshots WHERE region=? AND house_id"
+                             f" IN ({','.join('?' * len(hs))})", (region, *hs)).fetchone()[0]
+        if t_end:
+            out.append((m, hs, int(t_end)))
+    return out
+
+
+def _mail_keys(conn, region: str) -> dict:
+    return {rowid: f"{c}|{k}" for rowid, c, k in conn.execute(
+        "SELECT rowid, character, mail_key FROM my_auction_results WHERE region=?", (region,))}
+
+
+def production_a(conn, region: str, houses, now: int) -> dict:
+    """ownresults.cases as the statistics run it for one market (houses,
+    run time `now`, no item filter: fill table and A/B rules; the
+    calibration further keeps only items with a model), step by step with
+    the same queries and order, keeping each post's identity: post cases
+    {post key: (mail key, outcome)} and the API cases with their full
+    (region, house, auction) identity. `cases` is the Case list itself, to
+    check fidelity against ownresults.cases."""
+    from . import ownresults as orr
+    houses = tuple(houses)
+    since = now - orr.OWN_DAYS * 86400
+    marks = ",".join("?" * len(houses))
+    mails = conn.execute(
+        "SELECT rowid, character, received_at, outcome, item_id, quantity, unit_price,"
+        " auction_id FROM my_auction_results WHERE region=? AND received_at >= ?"
+        f" AND (house_id IN ({marks}) OR house_id IS NULL) AND item_id IS NOT NULL",
+        (region, since, *houses)).fetchall()
+    rows = conn.execute(
+        "SELECT character, posted_at, item_id, suffix, quantity, unit_price, duration_h,"
+        f" {orr.TRUSTED_ID}, ident FROM my_posts WHERE region=? AND posted_at >= ?"
+        " ORDER BY posted_at", (region, since)).fetchall()
+    tuples = [tuple(r[:8]) for r in rows]
+    key_of = {id(t): oc.post_key(r[0], r[1], r[2], r[4], r[5], r[8])
+              for t, r in zip(tuples, rows)}
+    mkey = _mail_keys(conn, region)
+    houses_of_char = orr._houses_of_characters(conn, region)
+    out_cases: list = []
+    post_cases: dict = {}
+    used: set = set()
+    for post, pick in orr.pair_cases(tuples, mails, houses_of_char, houses):
+        char, at, item, sfx, qty, unit, dur, _pid = post
+        if pick[4]:
+            used.add(pick[4])
+        hours = max(0.0, (pick[1] - at) / 3600)
+        post_cases[key_of[id(post)]] = (mkey[pick[0]], pick[2])
+        out_cases.append(orr.Case(item, sfx or "", at, unit, qty, dur,
+                                  hours if pick[2] == "sold" else None,
+                                  hours if pick[2] != "sold" else None,
+                                  orr._weight(at, now), "post"))
+    api = []
+    for rowid, house, auction_id, item, sfx, first, unit, qty, rat in conn.execute(
+            "SELECT r.rowid, r.house_id, r.auction_id, a.item_id, COALESCE(a.suffix, ''),"
+            " a.first_seen, a.unit_price, a.start_quantity, r.received_at FROM"
+            " my_auction_results r JOIN auctions a ON a.region = r.region AND a.house_id ="
+            " r.house_id AND a.auction_id = r.auction_id WHERE r.region=? AND"
+            f" r.outcome='sold' AND r.house_id IN ({marks}) AND r.received_at >= ?",
+            (region, *houses, since)):
+        if auction_id in used or not unit or not qty or not first:
+            continue
+        api.append({"mail": mkey[rowid], "region": region, "house_id": house,
+                    "auction_id": auction_id, "item_id": item, "suffix": sfx,
+                    "first_seen": first, "quantity": qty, "unit_price": unit})
+        out_cases.append(orr.Case(item, sfx, first, unit, qty, None,
+                                  max(0.0, (rat - first) / 3600), None,
+                                  orr._weight(first, now), "api"))
+    population = {key_of[id(t)] for t, r in zip(tuples, rows) if not (
+        houses_of_char.get(r[0].lower()) is not None
+        and not houses_of_char[r[0].lower()] & set(houses))}
+    return {"post_cases": post_cases, "api_cases": api, "cases": out_cases,
+            "posts_in_window": len(rows), "population": population,
+            "mails_read": len(mails), "since": since, "now": now}
+
+
+def production_b(conn, region: str, now: int, days: int | None = None) -> dict:
+    """sellresults.load (the Selling results page) for the run time `now`:
+    the same population and pairing, with the links kept: {post key:
+    [(mail key, units)]} and the page's own sold / back per post."""
+    from . import sellresults as sr
+    from .ownresults import trusted_id
+    days = sr.HISTORY_DAYS if days is None else days
+    since = now - days * 86400 if days else 0
+    posts = sr._rows(conn, "SELECT * FROM my_posts WHERE region = ? AND posted_at >= ?",
+                     (region, since))
+    for p in posts:
+        p["auction_id"] = trusted_id(p)
+        p["_key"] = oc.post_key(p["character"], p["posted_at"], p["item_id"], p["quantity"],
+                                p["unit_price"], p["ident"])
+    mails = sr._rows(conn, "SELECT character, received_at, outcome, item_id, quantity,"
+                     " unit_price, gross, cut, auction_id, mail_key FROM my_auction_results"
+                     " WHERE region = ? AND item_id IS NOT NULL AND received_at >= ?",
+                     (region, since - 600))
+    by_key: dict = {}
+    for p in posts:
+        by_key.setdefault((p["character"].lower(), p["item_id"]), ([], []))[0].append(p)
+    for m in mails:
+        k = ((m["character"] or "").lower(), m["item_id"])
+        if k in by_key:
+            by_key[k][1].append(m)
+    links: dict = defaultdict(list)
+    for ps, ms in by_key.values():
+        got: list = []
+        sr.pair(ps, ms, got)
+        for pd, md, take in got:
+            links[pd["_key"]].append((f"{md['character']}|{md['mail_key']}", take))
+    return {"links": dict(links), "units": {p["_key"]: (p["sold"], p["back"]) for p in posts},
+            "posts": len(posts), "mails_read": len(mails), "since": since, "now": now}
+
+
+def fidelity(conn, region: str, houses, now: int, pa: dict, pb: dict) -> dict:
+    """The reproductions against the consumers themselves (unchanged code):
+    the same Case list (values and order) and the same sold / back on every
+    post of the Selling results page."""
+    from dataclasses import astuple
+
+    from . import ownresults, sellresults
+    real = [astuple(c) for c in ownresults.cases(conn, region, houses, now)]
+    mine = [astuple(c) for c in pa["cases"]]
+    page = sellresults.load(conn, region, now)
+    shown = {oc.post_key(p["character"], p["posted_at"], p["item_id"], p["quantity"],
+                         p["unit_price"], p["ident"]): (p["sold"], p["back"])
+             for p in page.posts}
+    return {"a_cases_identical": real == mine, "a_cases": len(real),
+            "b_posts_identical": shown == pb["units"], "b_posts": len(shown)}
+
+
+def normalized_vs_production(posts: list, units: dict, pa: dict, pb: dict) -> dict:
+    """The normalized comparison (every post and mail, no window, market or
+    item filter) against the populations the consumers really use: per post
+    the same units, different units, or outside the consumer's population."""
+    qty = {p.key: p.quantity for p in posts}
+    pa_units = {k: ((qty[k], 0) if o == "sold" else (0, qty[k]))
+                for k, (_mk, o) in pa["post_cases"].items()}
+    out: dict = {}
+    for name, prod, pop in (("a", pa_units, pa["population"]), ("b", pb["units"],
+                                                                 set(pb["units"]))):
+        reasons: dict = defaultdict(int)
+        for p in posts:
+            n = units[name].get(p.key, (0, 0))
+            if p.key not in pop:
+                reasons["outside_population" + (":normalized_has_units" if sum(n) else "")] += 1
+            elif prod.get(p.key, (0, 0)) == n:
+                reasons["same"] += 1
+            else:
+                reasons["different_units"] += 1
+        out[name] = dict(sorted(reasons.items()))
+    out["a_population"] = {"posts_in_window": pa["posts_in_window"],
+                           "posts_in_market": len(pa["population"]),
+                           "post_cases": len(pa["post_cases"]), "api_cases": len(pa["api_cases"]),
+                           "normalized_post_cases": sum(1 for p in posts if units["a"].get(p.key)
+                                                        and sum(units["a"][p.key]))}
+    out["b_population"] = {"posts_on_page": pb["posts"],
+                           "with_units": sum(1 for v in pb["units"].values() if sum(v)),
+                           "normalized_with_units": sum(1 for p in posts if units["b"].get(p.key)
+                                                        and sum(units["b"][p.key]))}
+    return out
+
+
+API_CLASSES = ("api_only", "api_of_post_absent_from_a", "possible_overlap",
+               "duplicate_supported")
+
+
+def classify_api_cases(pa: dict, rec: oc.Reconciliation, api_link: dict) -> dict:
+    """The API cases of the real calibration construction (production_a),
+    each with its evidence (review P0-61):
+    api_only - no post of yours fits the sale mail (unified engine);
+    api_of_post_absent_from_a - the mail fits a post (given or candidate)
+      that has no post case in A: no overlap, A just did not pair it;
+    possible_overlap - a candidate or the given post already has a post case
+      in A (ambiguous mails are never attributed);
+    duplicate_supported - the mail is given to one post that has a post case
+      in A AND that post's own API listing (outcomes.api_links, the same
+      region + house + auction) is this auction: two independent heuristic
+      links agree. Still not confirmed identity (no shared id namespace)."""
+    records = []
+    counts: dict = {k: 0 for k in API_CLASSES}
+    for c in pa["api_cases"]:
+        mt = rec.matches.get(c["mail"])
+        cands = tuple(mt.candidates) if mt and mt.match != "unknown" else ()
+        in_a = sorted(k for k in cands if k in pa["post_cases"])
+        ident = (c["house_id"], c["auction_id"])
+        same_listing = sorted(k for k in cands if (api_link.get(k) or (None, None))[0] == "unique"
+                              and api_link[k][1] == ident)
+        if not cands:
+            cls = "api_only"
+        elif not in_a:
+            cls = "api_of_post_absent_from_a"
+        elif mt and mt.match in ("exact", "unique") and same_listing == list(cands):
+            cls = "duplicate_supported"
         else:
-            out["no_post_found"] += 1
-    return dict(sorted(out.items()))
+            cls = "possible_overlap"
+        counts[cls] += 1
+        records.append({**c, "class": cls, "unified": mt.match if mt else None,
+                        "unified_reason": mt.reason if mt else None,
+                        "candidates": list(cands), "candidates_with_a_post_case": in_a,
+                        "a_post_case_mail": {k: pa["post_cases"][k][0] for k in in_a},
+                        "candidates_whose_api_listing_is_this_auction": same_listing})
+    return {"counts": counts, "records": records}
 
 
 # -- comparison and effects -------------------------------------------------------------------
@@ -411,30 +699,74 @@ def evidence_left_out(links: dict, rec: oc.Reconciliation, mails: list) -> dict:
 
 
 # -- the truth set ---------------------------------------------------------------------------
-POST_COLUMNS = ("post_key", "character", "item_id", "suffix", "quantity", "unit_price",
-                "duration_h", "segment", "suffix_variant", "repeated_listing", "grade",
-                "u_sold", "u_back", "u_open", "u_ambiguous_mails", "a_sold", "a_back", "b_sold",
-                "b_back", "a_agrees", "b_agrees", "id_match", "duplicate_mail_flag")
+POST_COLUMNS = (
+    "post_key", "character", "realm", "market", "item_id", "suffix", "quantity", "unit_price",
+    "duration_h", "segment", "suffix_variant", "repeated_listing", "split_sale", "liquidity",
+    "price_mode", "grade", "u_sold", "u_back", "u_open", "u_ambiguous_mails", "u_alloc",
+    "a_alloc", "b_alloc", "a_production_case", "b_production_sold", "b_production_back",
+    "a_agrees", "b_agrees", "id_match", "duplicate_mail_flag",
+    # eligibility (10A guarantees, at the event cutoff; review P0-63)
+    "any_matched_units", "complete_outcome", "mature", "full_sale", "partial_sale",
+    "complete_non_sale", "conflict_free_binary", "forecast_eligible", "forecast_why_not",
+    "kind_at_cutoff", "mail_identity", "api_identity", "journal_conflict", "import_collision",
+    "evidence_available_at")
 MAIL_COLUMNS = ("mail_key", "character", "received_at", "outcome", "item_id", "suffix",
-                "quantity", "match", "basis", "reason", "candidates", "post_key",
-                "a_post", "b_units", "duplicate_cluster")
+                "quantity", "match", "basis", "reason", "candidates", "u_post", "a_post",
+                "b_alloc", "duplicate_cluster")
 
 
 def grade_of(p, links: list, ambiguous: int) -> str:
-    """Evidence grade of a post in the unified engine (docs/audit/22 §4)."""
+    """Evidence grade of a post in the unified engine, all mails stored
+    (docs/audit/22 §4); eligibility is in separate columns."""
     if ambiguous:
         return "ambiguous"
     if not links:
         return "unresolved"
-    if all(m == "exact" for _mk, _u, m, _b in links):
-        given = sum(u for _mk, u, _m, _b in links)
-        return "confirmed" if given == p.quantity else "heuristic_partial"
     given = sum(u for _mk, u, _m, _b in links)
+    if all(m == "exact" for _mk, _u, m, _b in links):
+        return "confirmed" if given == p.quantity else "heuristic_partial"
     return "heuristic_complete" if given == p.quantity else "heuristic_partial"
 
 
+def _alloc(ls) -> str:
+    return ";".join(f"{k}:{u}" for k, u in sorted(ls))
+
+
+def eligibility(r: dict | None, stats_now: int, horizon_h: int, collisions: set) -> dict:
+    """The separate eligibility columns of one post from its PR 10A row
+    (one accounting.Book reconciliation at the event cutoff, horizon
+    horizon_h): never merged into one flag."""
+    if r is None:
+        return {"forecast_why_not": "not_in_10a_universe"}
+    o_end = min(stats_now, r["posted_at"] + horizon_h * 3600)
+    complete = r["completeness"] == "complete"
+    sold, q = r["sold_qty"], r["quantity"]
+    if not r.get("decision_id"):
+        why = "no_decision_record"
+    elif r.get("journal_conflict"):
+        why = "decision_conflict"
+    elif r["sold_all"] is None:
+        why = "no_binary_outcome"
+    else:
+        why = "shown_chance_not_recorded"
+    return {
+        "any_matched_units": int(sold + r["expired_qty"] + r["cancelled_qty"] > 0),
+        "complete_outcome": int(complete),
+        "mature": int(oc.state_of(o_end, stats_now) != "provisional"),
+        "full_sale": int(r["kind"] == "full_sale"),
+        "partial_sale": int(complete and 0 < sold < q),
+        "complete_non_sale": int(complete and sold == 0),
+        "conflict_free_binary": int(r["sold_all"] is not None and bool(r["clean"])),
+        "forecast_eligible": 0, "forecast_why_not": why,
+        "kind_at_cutoff": r["kind"], "mail_identity": r["mail_identity"],
+        "api_identity": r["api_identity"], "journal_conflict": r["journal_conflict"] or "",
+        "import_collision": int(r["post_key"].rsplit("|", 1)[0] in collisions),
+        "evidence_available_at": r["evidence_available_at"]}
+
+
 def truth_rows(posts: list, mails: list, rec: oc.Reconciliation, units: dict, links: dict,
-               seg: dict, id_match: dict, dup_flags: dict) -> tuple[list, list]:
+               seg: dict, id_match: dict, dup_flags: dict, ten_a: dict, pa: dict, pb: dict,
+               stats_now: int, horizon_h: int, collisions: set) -> tuple[list, list]:
     amb = rec.ambiguous_posts()
     by_post: dict = defaultdict(list)
     for pk, mk, u, m, b in rec.links:
@@ -447,24 +779,37 @@ def truth_rows(posts: list, mails: list, rec: oc.Reconciliation, units: dict, li
     prow = []
     for p in sorted(posts, key=lambda p: p.key):
         s = seg[p.key]
+        r = ten_a.get(p.key)
         u = units["u"].get(p.key, (0, 0))
         a = units["a"].get(p.key, (0, 0))
         b = units["b"].get(p.key, (0, 0))
-        prow.append({"post_key": p.key, "character": p.character, "item_id": p.item_id,
-                     "suffix": p.suffix, "quantity": p.quantity, "unit_price": p.unit_price,
-                     "duration_h": p.duration_h, "segment": segment_of(s),
-                     "suffix_variant": s["suffix"], "repeated_listing": s["repeated"],
-                     "grade": grade_of(p, by_post.get(p.key, []), amb.get(p.key, 0)),
-                     "u_sold": u[0], "u_back": u[1], "u_open": p.quantity - sum(u),
-                     "u_ambiguous_mails": amb.get(p.key, 0), "a_sold": a[0], "a_back": a[1],
-                     "b_sold": b[0], "b_back": b[1], "a_agrees": int(a == u),
-                     "b_agrees": int(b == u), "id_match": id_match.get(p.key) or "",
-                     "duplicate_mail_flag": dup_posts.get(p.key, "")})
+        case = pa["post_cases"].get(p.key)
+        bp = pb["units"].get(p.key)
+        row = {"post_key": p.key, "character": p.character, "realm": p.realm or "",
+               "market": p.market or "", "item_id": p.item_id, "suffix": p.suffix,
+               "quantity": p.quantity, "unit_price": p.unit_price, "duration_h": p.duration_h,
+               "segment": segment_of(s), "suffix_variant": s["suffix"],
+               "repeated_listing": s["repeated"], "split_sale": s["split"],
+               "liquidity": r["liquidity"] if r else "", "price_mode": r["price_mode"] if r
+               else "", "grade": grade_of(p, by_post.get(p.key, []), amb.get(p.key, 0)),
+               "u_sold": u[0], "u_back": u[1], "u_open": p.quantity - sum(u),
+               "u_ambiguous_mails": amb.get(p.key, 0),
+               "u_alloc": _alloc(links["u"].get(p.key, [])),
+               "a_alloc": _alloc(links["a"].get(p.key, [])),
+               "b_alloc": _alloc(links["b"].get(p.key, [])),
+               "a_production_case": f"{case[0]}:{case[1]}" if case else "",
+               "b_production_sold": bp[0] if bp else "", "b_production_back": bp[1] if bp
+               else "", "a_agrees": int(a == u), "b_agrees": int(b == u),
+               "id_match": id_match.get(p.key) or "",
+               "duplicate_mail_flag": dup_posts.get(p.key, "")}
+        row.update({k: "" for k in POST_COLUMNS if k not in row})
+        row.update(eligibility(r, stats_now, horizon_h, collisions))
+        prow.append(row)
     a_of = {mk: pk for pk, ls in links["a"].items() for mk, _u in ls}
-    b_of: dict = defaultdict(int)
-    for ls in links["b"].values():
+    b_of: dict = defaultdict(list)
+    for pk, ls in links["b"].items():
         for mk, uu in ls:
-            b_of[mk] += uu
+            b_of[mk].append((pk, uu))
     mrow = []
     for m in sorted(mails, key=lambda m: m.key):
         mt = rec.matches.get(m.key)
@@ -473,11 +818,73 @@ def truth_rows(posts: list, mails: list, rec: oc.Reconciliation, units: dict, li
                      "quantity": m.quantity, "match": mt.match if mt else "",
                      "basis": (mt.basis or "") if mt else "",
                      "reason": (mt.reason or "") if mt else "",
-                     "candidates": len(mt.candidates) if mt else 0,
-                     "post_key": mt.candidates[0] if mt and mt.match in ("exact", "unique")
-                     else "", "a_post": a_of.get(m.key, ""), "b_units": b_of.get(m.key, 0),
+                     "candidates": ";".join(mt.candidates) if mt else "",
+                     "u_post": mt.candidates[0] if mt and mt.match in ("exact", "unique")
+                     else "", "a_post": a_of.get(m.key, ""), "b_alloc": _alloc(b_of[m.key]),
                      "duplicate_cluster": dup_flags.get(m.key, "")})
     return prow, mrow
+
+
+def reconcile_with_10a(prow: list) -> dict:
+    """The truth set's complete grade (all mails stored, no cutoff) against
+    PR 10A's binary observations (event cutoff, horizon, clean): every post
+    in one and not the other, with why."""
+    truth = {r["post_key"] for r in prow if r["grade"] == "heuristic_complete"}
+    binary = {r["post_key"] for r in prow if r["conflict_free_binary"] == 1}
+    why: dict = defaultdict(list)
+    for r in prow:
+        k = r["post_key"]
+        if k in truth and k not in binary:
+            why["complete_but_not_binary:" + (
+                "partial_sale" if r["partial_sale"] == 1 else
+                "not_complete_at_cutoff:" + str(r["kind_at_cutoff"]) if r["complete_outcome"] != 1
+                else "conflict" if r["journal_conflict"] else "other")].append(k)
+        elif k in binary and k not in truth:
+            why["binary_but_not_complete:" + r["grade"]].append(k)
+    return {"truth_complete": len(truth), "ten_a_binary": len(binary),
+            "both": len(truth & binary),
+            "differences": {k: {"posts": len(v), "keys": sorted(v)} for k, v in
+                            sorted(why.items())}}
+
+
+COMPOSITION_FIELDS = ("segment", "duration_h", "liquidity", "price_mode")
+
+
+def composition(prow: list, pa: dict) -> dict:
+    """Who is in each population (review §8 Q5), descriptive only."""
+    pops = {
+        "a_normalized": lambda r: r["a_alloc"] != "",
+        "a_production_post_cases": lambda r: r["a_production_case"] != "",
+        "b_normalized": lambda r: r["b_alloc"] != "",
+        "b_production_with_units": lambda r: r["b_production_sold"] not in ("", 0)
+        or r["b_production_back"] not in ("", 0),
+        "u_any_units": lambda r: r["u_alloc"] != "",
+        "u_complete_at_cutoff": lambda r: r["complete_outcome"] == 1,
+        "u_conflict_free_binary": lambda r: r["conflict_free_binary"] == 1,
+        "u_recovered_vs_a_production": lambda r: r["u_alloc"] != ""
+        and r["a_production_case"] == "",
+        "all_posts": lambda r: True}
+    out: dict = {}
+    for name, f in pops.items():
+        rows = [r for r in prow if f(r)]
+        out[name] = {"posts": len(rows),
+                     **{fld: dict(sorted(((str(k), n) for k, n in _count(rows, fld).items())))
+                        for fld in COMPOSITION_FIELDS}}
+    rec = [r for r in prow if pops["u_recovered_vs_a_production"](r)]
+    out["recovered_vs_a_production_eligibility"] = {
+        k: sum(1 for r in rec if r[k] == 1) for k in
+        ("any_matched_units", "complete_outcome", "mature", "full_sale", "partial_sale",
+         "complete_non_sale", "conflict_free_binary", "forecast_eligible")}
+    out["recovered_vs_a_production_eligibility"]["posts"] = len(rec)
+    out["a_production_api_cases"] = len(pa["api_cases"])
+    return out
+
+
+def _count(rows: list, field: str) -> dict:
+    c: dict = defaultdict(int)
+    for r in rows:
+        c[r[field]] += 1
+    return c
 
 
 def to_csv(rows: list, columns: tuple) -> str:
@@ -595,9 +1002,46 @@ def a201_scenario(conn, region: str, posts: list, mails: list, at: int) -> dict:
 
 
 # -- everything ----------------------------------------------------------------------------
+def parameters() -> dict:
+    """The effective parameters of every rule this report reads."""
+    from . import ingame, ownresults, sellresults, validationbaseline
+    return {"outcomes": dict(oc.PARAMS), "ownresults": {
+                "OWN_DAYS": ownresults.OWN_DAYS, "MATCH_SLACK_H": ownresults.MATCH_SLACK_H},
+            "sellresults": {"HISTORY_DAYS": sellresults.HISTORY_DAYS,
+                            "MATCH_SLACK_H": sellresults.MATCH_SLACK_H,
+                            "PRICE_TOLERANCE": sellresults.PRICE_TOLERANCE},
+            "ingame": {"SAME_MAIL_SECONDS": ingame.SAME_MAIL_SECONDS,
+                       "MAIL_MATCH_BEFORE": ingame.MAIL_MATCH_BEFORE,
+                       "MAIL_MATCH_AFTER": ingame.MAIL_MATCH_AFTER},
+            "truthset": {"REPEAT_S": REPEAT_S, "SEARCH_LIMIT": SEARCH_LIMIT,
+                         "version": TRUTHSET_VERSION},
+            "validationbaseline": {"HORIZON_H": validationbaseline.HORIZON_H}}
+
+
+def vintage(conn, region: str, stats_now: int) -> dict:
+    q = lambda sql: conn.execute(sql, (region,)).fetchone()[0]  # noqa: E731
+    return {"statistics_computed_at": stats_now,
+            "last_post": q("SELECT MAX(posted_at) FROM my_posts WHERE region=?"),
+            "last_post_import": q("SELECT MAX(imported_at) FROM my_posts WHERE region=?"),
+            "last_mail": q("SELECT MAX(received_at) FROM my_auction_results WHERE region=?"),
+            "last_mail_import": q("SELECT MAX(imported_at) FROM my_auction_results WHERE"
+                                  " region=?"),
+            "last_picture": q("SELECT MAX(taken_at) FROM snapshots WHERE region=?"),
+            "label": "retrospective: posts and mails as stored in the backup; the 10A"
+                     " eligibility columns use the event cutoff = statistics time and only"
+                     " evidence imported by then; historical availability of earlier"
+                     " imports is not recoverable beyond imported_at"}
+
+
 def compute(conn, region: str = REGION, now: int | None = None) -> dict:
-    """Everything but the A2-01 scenario and the re-import, on an open copy."""
-    from .validationbaseline import _gear_items
+    """Everything but the A2-01 scenario and the re-import (each on a copy of
+    its own: run), on an open copy. now: the statistics time (default: the
+    stored statistics' computed_at, else the newest picture)."""
+    from . import validationbaseline as vb
+    stats_now = now or conn.execute("SELECT MAX(computed_at) FROM item_kpis WHERE region=?",
+                                    (region,)).fetchone()[0] or conn.execute(
+        "SELECT MAX(taken_at) FROM snapshots WHERE region=?", (region,)).fetchone()[0] or 0
+    stats_now = int(stats_now)
     posts, mails = oc.load(conn, region)
     rec = oc.reconcile(posts, mails)
     a_links, b_links = oc.legacy_links(posts, mails)
@@ -612,11 +1056,30 @@ def compute(conn, region: str = REGION, now: int | None = None) -> dict:
         k = oc.post_key(c, at_, item, q, unit, idn)
         commodity[k] = com
         id_match[k] = how
-    seg = segments(posts, _gear_items(conn), commodity, units["u"], links["u"])
+    seg = segments(posts, vb._gear_items(conn), commodity, units["u"], links["u"])
     legacy = oc.compare_legacy(posts, mails)
     md = mail_duplicates(conn, region, posts, mails, rec)
     flags = md.pop("_flags")
-    prow, mrow = truth_rows(posts, mails, rec, units, links, seg, id_match, flags)
+    # the production consumers, per market, at the statistics time
+    prod: dict = {}
+    for market, houses, t_end in scopes(conn, region):
+        pa = production_a(conn, region, houses, stats_now)
+        if not pa["post_cases"] and not pa["api_cases"]:
+            continue
+        prod[market] = (houses, t_end, pa)
+    primary = max(prod, key=lambda m: (len(prod[m][2]["post_cases"]), m)) if prod else None
+    pb = production_b(conn, region, stats_now)
+    empty = {"post_cases": {}, "api_cases": [], "cases": [], "posts_in_window": 0,
+             "population": set(), "mails_read": 0}
+    pa = prod[primary][2] if primary else empty
+    api_link = oc.api_links(conn, region, posts)
+    ten_a_rows = vb.build_dataset(conn, region, vb.times_of(stats_now), vb.HORIZON_H)
+    ten_a = {r["post_key"]: r for r in ten_a_rows}
+    collisions = {f"{c}|{at_}|{item}|{q}|{unit}" for c, at_, item, q, unit in conn.execute(
+        "SELECT character, posted_at, item_id, quantity, unit_price FROM my_post_collisions"
+        " WHERE region=? AND COALESCE(reconciled, 0) = 0", (region,))}
+    prow, mrow = truth_rows(posts, mails, rec, units, links, seg, id_match, flags, ten_a, pa,
+                            pb, stats_now, vb.HORIZON_H, collisions)
     pcsv, mcsv = to_csv(prow, POST_COLUMNS), to_csv(mrow, MAIL_COLUMNS)
     grades: dict = defaultdict(int)
     for r in prow:
@@ -624,49 +1087,56 @@ def compute(conn, region: str = REGION, now: int | None = None) -> dict:
     matches: dict = defaultdict(int)
     for m in rec.matches.values():
         matches[f"{m.match}:{m.reason or m.basis}"] += 1
-    sizes = {"posts": len(posts),
-             "a_post_cases": len(a_links),
-             "a_api_cases": api_cases(conn, region, mails, a_links, rec),
-             "b_posts_with_units": sum(1 for v in b_links.values() if v),
-             "u_posts_with_units": sum(1 for v in links["u"].values() if v),
-             "u_mails_given": sum(1 for m in rec.matches.values()
-                                  if m.match in ("exact", "unique"))}
-    return {
+    result = {
         "version": TRUTHSET_VERSION, "region": region,
         "engine": oc.ENGINE, "id_namespaces_equivalent": oc.ID_NAMESPACES_EQUIVALENT,
         "inputs_hash": oc.inputs_hash(posts, mails),
+        "statistics_time": stats_now,
         "consumers": list(CONSUMERS),
         "duplicates": {"mails": md, "posts": post_duplicates(conn, region, posts)},
         "conservation": {k: conservation_of(v, posts, mails) for k, v in links.items()},
         "unified_conservation": oc.conservation(rec, posts, mails),
         "mail_classes": dict(sorted(matches.items())),
         "grades": {g: grades.get(g, 0) for g in GRADES},
-        "sample_sizes": sizes,
-        "legacy_vs_unified": {k: {kk: vv for kk, vv in legacy[k].items() if kk != "material_list"}
-                              for k in ("a", "b")},
+        "production": {
+            "primary_market": primary,
+            "markets": {m: {"houses": list(h), "t_end": t, "post_cases": len(x["post_cases"]),
+                            "api_cases": len(x["api_cases"]),
+                            "posts_in_market": len(x["population"]),
+                            "fidelity": fidelity(conn, region, h, stats_now, x, pb)}
+                        for m, (h, t, x) in sorted(prod.items())},
+            "selling_results": {"posts": pb["posts"], "mails_read": pb["mails_read"],
+                                "since": pb["since"]},
+            "normalized_vs_production": normalized_vs_production(posts, units, pa, pb)},
+        "api_cases": classify_api_cases(pa, rec, api_link),
+        "legacy_vs_unified": {k: {kk: vv for kk, vv in legacy[k].items()
+                                  if kk != "material_list"} for k in ("a", "b")},
         "differences": differences(posts, units, seg, legacy),
         "effects": effects(posts, units, seg, mails, links),
         "evidence_left_out_by_unified": evidence_left_out(links, rec, mails),
+        "eligibility": {k: sum(1 for r in prow if r[k] == 1) for k in
+                        ("any_matched_units", "complete_outcome", "mature", "full_sale",
+                         "partial_sale", "complete_non_sale", "conflict_free_binary",
+                         "forecast_eligible", "import_collision")},
+        "reconciliation_with_10a": reconcile_with_10a(prow),
+        "composition": composition(prow, pa),
         "truth_set": {"posts_sha256": sha(pcsv), "mails_sha256": sha(mcsv),
                       "post_rows": len(prow), "mail_rows": len(mrow)},
-        "_posts_csv": pcsv, "_mails_csv": mcsv}
+        "parameters": parameters(), "vintage": vintage(conn, region, stats_now)}
+    result["content_sha256"] = sha(json.dumps(result, sort_keys=True, default=str))
+    result["_posts_csv"], result["_mails_csv"] = pcsv, mcsv
+    return result
 
 
 class TruthSetError(Exception):
     pass
 
 
-def run(folder: Path, stamp: str, work: Path, out: Path, a201: bool = False,
-        keep_copy: bool = False) -> dict:
-    folder, work, out = Path(folder), Path(work), Path(out)
-    for x in (work, out):
-        if ci._overlap(folder, x):
-            raise TruthSetError(f"{x} may not overlap the backup folder")
-    if out.exists() and any(out.iterdir()):
-        raise TruthSetError(f"{out} is not empty: never written over")
-    files = ci.source_files(folder, stamp)
-    work.mkdir(parents=True, exist_ok=True)
-    copy = work / f"truthset-{stamp}"
+def _on_copy(folder: Path, stamp: str, work: Path, name: str, files: dict, job):
+    """job(conn) on a fresh copy of the backup of its own (checked against
+    the manifest), deleted afterwards: the main report, the re-import and
+    the A2-01 scenario never see each other's writes (review §9)."""
+    copy = work / f"truthset-{stamp}-{name}"
     if copy.exists():
         raise TruthSetError(f"{copy} exists: remove it first")
     copy.mkdir()
@@ -676,19 +1146,40 @@ def run(folder: Path, stamp: str, work: Path, out: Path, a201: bool = False,
         ci.migrate_copy(history)
         conn = ci.connect_copy(history)
         try:
-            now = int(conn.execute("SELECT MAX(taken_at) FROM snapshots").fetchone()[0] or 0)
-            result = compute(conn, REGION, now)
-            if a201:
-                posts, mails = oc.load(conn, REGION)
-                result["a201_isolated"] = a201_scenario(conn, REGION, posts, mails, now)
-            result["reimport"] = reimport(conn, REGION, now)
+            before = oc.inputs_hash(*oc.load(conn, REGION))
+            return before, job(conn)
         finally:
             conn.close()
     finally:
-        if not keep_copy:
-            shutil.rmtree(copy, ignore_errors=True)
-    result["manifest"] = {"backup": stamp, "files": files, "computed_at": int(time.time()),
-                          "code": ci.code_hash()}
+        shutil.rmtree(copy, ignore_errors=True)
+
+
+def run(folder: Path, stamp: str, work: Path, out: Path, a201: bool = False) -> dict:
+    folder, work, out = Path(folder), Path(work), Path(out)
+    for x in (work, out):
+        if ci._overlap(folder, x):
+            raise TruthSetError(f"{x} may not overlap the backup folder")
+    if out.exists() and any(out.iterdir()):
+        raise TruthSetError(f"{out} is not empty: never written over")
+    files = ci.source_files(folder, stamp)
+    work.mkdir(parents=True, exist_ok=True)
+    started = int(time.time())
+    main_in, result = _on_copy(folder, stamp, work, "main", files, lambda c: compute(c, REGION))
+    now = result["statistics_time"]
+    re_in, result["reimport"] = _on_copy(folder, stamp, work, "reimport", files,
+                                         lambda c: reimport(c, REGION, now))
+    result["reimport"]["inputs_hash_before"] = re_in
+    if a201:
+        def scenario(c):
+            posts, mails = oc.load(c, REGION)
+            return a201_scenario(c, REGION, posts, mails, now)
+        a_in, result["a201_isolated"] = _on_copy(folder, stamp, work, "a201", files, scenario)
+        result["a201_isolated"]["inputs_hash_before"] = a_in
+    if main_in != result["inputs_hash"]:
+        raise TruthSetError("the main copy changed while it was read")
+    result["run"] = {"backup": stamp, "files": files, "code": ci.code_hash(),
+                     "started_at": started, "finished_at": int(time.time()),
+                     "volatile": "run metadata: not part of content_sha256"}
     out.mkdir(parents=True, exist_ok=True)
     (out / "truth_posts.csv").write_text(result.pop("_posts_csv"), encoding="utf-8")
     (out / "truth_mails.csv").write_text(result.pop("_mails_csv"), encoding="utf-8")
@@ -712,6 +1203,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"refused": str(exc)}))
         return 2
     print(json.dumps({"truth_set": res["truth_set"], "grades": res["grades"],
+                      "content_sha256": res["content_sha256"],
                       "reimport_ok": res["reimport"]["ok"]}, indent=1))
     return 0
 

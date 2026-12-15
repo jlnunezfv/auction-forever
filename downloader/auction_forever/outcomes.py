@@ -1030,12 +1030,13 @@ def legacy_links(posts: list[Post], mails: list[Mail]) -> tuple[dict, dict]:
                 m.unit_price, m.api_id) for i, m in idx.items() if m.item_id is not None]
     a_posts = sorted(posts, key=lambda p: (p.posted_at, p.key))
     a_links: dict = {}
-    for post, pick in ownresults.pair_cases(
-            [(p.character, p.posted_at, p.item_id, p.suffix, p.quantity, p.unit_price,
-              p.duration_h, p.client_id) for p in a_posts], a_mails):
-        p = next(q for q in a_posts if (q.character, q.posted_at, q.item_id, q.suffix,
-                                        q.quantity, q.unit_price, q.duration_h,
-                                        q.client_id) == post)
+    # one tuple object per post: identical posts stay distinct (review P0-60:
+    # matching the tuple back by its values put both mails on the first one)
+    tuples = [(p.character, p.posted_at, p.item_id, p.suffix, p.quantity, p.unit_price,
+               p.duration_h, p.client_id) for p in a_posts]
+    post_of_tuple = {id(t): p for t, p in zip(tuples, a_posts)}
+    for post, pick in ownresults.pair_cases(tuples, a_mails):
+        p = post_of_tuple[id(post)]
         m = idx[pick[0]]
         a_links.setdefault(p.key, []).append((m.key, p.quantity))
     # old B: units first in first out, per character and item

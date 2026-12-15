@@ -1947,6 +1947,18 @@ pairings disagree and why, the sale-through rate each pairing gives, and a truth
 row per post and per mail and an explicit evidence grade (confirmed, heuristic complete or
 partial, ambiguous, unresolved). It also stores every post and mail again through the app's own
 import to show that importing twice adds nothing. No page is moved to the new pairing by it.</p>
+<p>The check also reproduces the real calibration cases and the real Selling results page with
+their own windows, markets and order, and shows they are identical to what the app computes.
+Each cluster of identical mails is judged mail by mail: every mail must fit, whole, a post
+that still has room; "feasible" means the mails can be distinct sales, not that they are. The
+sales the calibration adds from the auction data are classed as API only, of a post the
+calibration never paired, a possible overlap with a paired post, or a supported duplicate
+(only when the same listing is linked both ways). Each post of the truth set keeps separate
+columns for matched units, complete, mature, full sale, partial sale, complete non-sale,
+conflict-free yes/no outcome and forecast eligibility, and the post each pairing gave every
+mail to. A mail split over several posts is not counted twice as long as its units and money
+add up. The main reading, the re-import check and the A2-01 scenario each run on a fresh copy,
+and the result carries a hash of its content, apart from the time it was computed.</p>
 """),
     ]
 
