@@ -2446,3 +2446,19 @@ counts kept from older data; recounted it is 1.11, and since the sold share cann
 it is a range from 1.00 to 1.22. The check also recomputes the statistics with each factor mode
 through the unchanged engine and reports the direct change in sales per hour apart from
 everything derived from it. None of this changes a factor or a setting of the app.
+
+Version 2 (after review). The check counts accepted joins between a recorded id and an API
+auction, not confirmed identities: nothing compares item, suffix, quantity, price or timing, so
+reaching 30 sure ids would switch the factor back on without 30 confirmed observations. The
+analysis now grades every recorded id against the API (searched in every house of the region),
+shows that the identity rule does not change the mail pairing on this backup, and recomputes
+each auction's contribution with the statistics' own rule (kpis unit query: the exact clock
+weight, the 2-hour gap rule, unclamped), keeping auction counts apart from unit volumes: the
+weighted ratio is 0.93 in counts and 1.06 in units on the same auctions, and 7 of the 189
+checked auctions are never counted by the statistics. The hidden-flow counts are listings seen
+in scans, not sales: 11 % were already in the previous scan, the scans are 0.3 to 8 hours apart
+although the formula reads each as one hour, and 1.00 to 1.22 is only what the formula gives
+for sold shares 0 to 1. Every engine run sets both factors explicitly, adds the C2 labels with
+both factors neutral and the hidden flow with recounted scans, and the main runs are repeated
+adding up only summary days of known completeness. A separate, minimal change that keeps the
+applied sale factor at 1 while still computing it is proposed, not made.
