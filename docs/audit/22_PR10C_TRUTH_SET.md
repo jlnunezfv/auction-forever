@@ -352,7 +352,7 @@ Two cautions apply to every figure. Coverage is not precision: more posts paired
 
 * The main reading, the re-import and the A2-01 scenario each run on a fresh copy (`_on_copy`). Each records the inputs hash before it runs (all `14947c4be7dc06c2`).
 * The full input fingerprints are kept: SHA-256 and size of each backup file, the code hash and every effective parameter (`parameters`). The vintage records the last post, mail, picture and import times.
-* `content_sha256` covers the whole deterministic result. The volatile run metadata (start, end, files) sits in `run`, outside it. Two runs gave identical content, posts and mails hashes.
+* `content_sha256` covered the main analysis only; see §12.2 for the final hashes. The volatile run metadata sits in `run`, outside every hash.
 
 ### 11.6 Question 2 — normalized vs production
 
@@ -398,3 +398,64 @@ These need API identity and stay out of reach:
 | sold-only API cases may bias upward | **plausible, not measured** | 8 sold-only cases; 2 probable overlaps would count a sale twice |
 | other selection mechanisms may bias downward | **plausible, not measured** | late mails (30) are lost as unknown, which leans toward expiries |
 | migration changes consumers' samples differently | **supported** | A +10 net, B −4, different composition (§11.7) |
+
+## 12. Final review (15-12-2026): P0-63b and P1-64
+
+The final review approved the architecture, the consumer reproductions, the identity preservation and the feasibility analysis. It authorized the merge after two localized corrections. Nothing else changes: no consumer migration, no activation, no model change.
+
+**Findings preserved:**
+* 387 calibration cases and 430 Selling results posts reproduced exactly.
+* 12 feasible clusters, not shown to be distinct transactions.
+* 6 API only, 2 possible overlaps, 0 demonstrated duplicates.
+* The new mechanism: one sale mail stored with and without the buyer.
+* 389 complete outcomes vs 388 binary.
+* The 12 posts U recovers are not mature under the horizon studied.
+* The coverage bias by duration, category, liquidity and recommendation mode.
+
+Additional coverage is not additional evidence eligible for calibration.
+
+**Backlog (not fixed in production):** make mail identity independent of the buyer field, so a read without the buyer and a read with it are recognised as the same mail. This is evidence for 10D's sensitivity analysis (D2), not a correction.
+
+### 12.1 P0-63b — clean eligibility: **Confirmed**
+
+* **Code evidence.** `eligibility` took `conflict_free_binary` from 10A's `clean` flag alone. That flag does not look at `my_post_collisions`, so a fully reconciled binary post with unresolved import collision evidence counted as clean.
+* **Correction (`truthset.eligibility`, `eligibility_summary`).** These columns are kept apart:
+  * `binary`;
+  * `ten_a_binary`: PR 10A's own test, kept for the comparison;
+  * `conflict_free_binary`: binary, 10A-clean, no decision conflict and no unresolved import collision;
+  * `clean_cohort`: the per-post intersection complete AND mature AND binary AND conflict-free.
+
+  The summary reports marginal counts and, separately, the intersection counted post by post. It states that this is historical outcome eligibility, not forecast eligibility. `reconcile_with_10a` compares against `ten_a_binary` and lists the 10A-binary posts that are not conflict-free.
+* **Real (v3).**
+
+  | Count | Posts |
+  |---|---|
+  | complete (marginal) | 389 |
+  | mature (marginal) | 107 |
+  | binary (marginal) | 388 |
+  | conflict-free (marginal) | 388 |
+  | complete + mature (post by post) | **95** |
+  | + binary + conflict-free | **95** |
+
+  * The marginal counts would wrongly suggest about 107 eligible posts. 12 of the mature posts are not complete, so the real intersection is 95.
+  * 0 binary posts are excluded by a journal conflict or an import collision. The 10A comparison is unchanged: 388 both, 1 partial sale.
+  * Of the 12 posts recovered by U: 11 binary, **0 in the clean cohort**.
+* **Tests.**
+  * `test_an_unresolved_import_collision_is_never_a_clean_binary_observation`: a fully reconciled binary post with collision evidence; the same post with a decision conflict; the same post while still young.
+  * `test_the_eligible_intersection_is_counted_post_by_post`: every column is reached by two posts, but no post reaches all of them.
+* **Residual.** Maturity is the 168 h accounting horizon. 10D must use the maturity of each predicted event instead.
+
+### 12.2 P1-64 — deterministic report identity: **Confirmed**
+
+* **Code evidence.** `content_sha256` was computed inside `compute`, before the re-import and A2-01 results were attached in `run`.
+* **Correction.**
+  * The analysis hash is renamed `main_analysis_sha256`.
+  * `report_sha256` is computed in `run` after every scenario is attached. It covers the main analysis, the re-import, the A2-01 scenario and the input identity, and leaves out the volatile `run` block.
+  * `run` refuses to finish unless the three copies have the same inputs hash. It records them under `input_identity`, together with the SHA-256, name and size of each backup file (deterministic), so the full source fingerprint is still in the manifest.
+* **Real (v3, twice identical).**
+  * main analysis `af4a1b2a…`;
+  * report `4650a703…`;
+  * the three copies all `14947c4be7dc06c2`.
+
+  Outputs: `/mnt/project-files/phase0/pr10c/real-20261213-v3/`.
+* **Test.** `test_the_report_hash_covers_every_scenario_but_not_the_run_metadata`: a material change to the A2-01 scenario or to the re-import changes the report hash; a change in `run` does not.

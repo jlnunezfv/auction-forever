@@ -707,7 +707,8 @@ POST_COLUMNS = (
     "a_agrees", "b_agrees", "id_match", "duplicate_mail_flag",
     # eligibility (10A guarantees, at the event cutoff; review P0-63)
     "any_matched_units", "complete_outcome", "mature", "full_sale", "partial_sale",
-    "complete_non_sale", "conflict_free_binary", "forecast_eligible", "forecast_why_not",
+    "complete_non_sale", "binary", "ten_a_binary", "conflict_free_binary", "clean_cohort",
+    "forecast_eligible", "forecast_why_not",
     "kind_at_cutoff", "mail_identity", "api_identity", "journal_conflict", "import_collision",
     "evidence_available_at")
 MAIL_COLUMNS = ("mail_key", "character", "received_at", "outcome", "item_id", "suffix",
@@ -735,12 +736,23 @@ def _alloc(ls) -> str:
 def eligibility(r: dict | None, stats_now: int, horizon_h: int, collisions: set) -> dict:
     """The separate eligibility columns of one post from its PR 10A row
     (one accounting.Book reconciliation at the event cutoff, horizon
-    horizon_h): never merged into one flag."""
+    horizon_h): never merged into one flag. These are historical outcome
+    eligibility; forecast eligibility (a shown chance recorded before the
+    outcome) is its own column. clean_cohort is the per-post intersection
+    complete AND mature AND binary AND conflict-free; ten_a_binary keeps
+    PR 10A's own binary test for the comparison."""
     if r is None:
         return {"forecast_why_not": "not_in_10a_universe"}
     o_end = min(stats_now, r["posted_at"] + horizon_h * 3600)
     complete = r["completeness"] == "complete"
     sold, q = r["sold_qty"], r["quantity"]
+    mature = oc.state_of(o_end, stats_now) != "provisional"
+    binary = r["sold_all"] is not None
+    collision = r["post_key"].rsplit("|", 1)[0] in collisions
+    # review P0-63b: an unresolved import collision or a decision conflict is
+    # never clean, whatever 10A's own 'clean' says (kept apart as ten_a_binary)
+    clean_binary = (binary and bool(r["clean"]) and not r.get("journal_conflict")
+                    and not collision)
     if not r.get("decision_id"):
         why = "no_decision_record"
     elif r.get("journal_conflict"):
@@ -752,15 +764,18 @@ def eligibility(r: dict | None, stats_now: int, horizon_h: int, collisions: set)
     return {
         "any_matched_units": int(sold + r["expired_qty"] + r["cancelled_qty"] > 0),
         "complete_outcome": int(complete),
-        "mature": int(oc.state_of(o_end, stats_now) != "provisional"),
+        "mature": int(mature),
         "full_sale": int(r["kind"] == "full_sale"),
         "partial_sale": int(complete and 0 < sold < q),
         "complete_non_sale": int(complete and sold == 0),
-        "conflict_free_binary": int(r["sold_all"] is not None and bool(r["clean"])),
+        "binary": int(binary),
+        "ten_a_binary": int(binary and bool(r["clean"])),
+        "conflict_free_binary": int(clean_binary),
+        "clean_cohort": int(complete and mature and clean_binary),
         "forecast_eligible": 0, "forecast_why_not": why,
         "kind_at_cutoff": r["kind"], "mail_identity": r["mail_identity"],
         "api_identity": r["api_identity"], "journal_conflict": r["journal_conflict"] or "",
-        "import_collision": int(r["post_key"].rsplit("|", 1)[0] in collisions),
+        "import_collision": int(collision),
         "evidence_available_at": r["evidence_available_at"]}
 
 
@@ -825,12 +840,40 @@ def truth_rows(posts: list, mails: list, rec: oc.Reconciliation, units: dict, li
     return prow, mrow
 
 
+ELIGIBILITY_COLUMNS = ("any_matched_units", "complete_outcome", "mature", "full_sale",
+                       "partial_sale", "complete_non_sale", "binary", "ten_a_binary",
+                       "conflict_free_binary", "clean_cohort", "forecast_eligible",
+                       "import_collision")
+
+
+def eligibility_summary(prow: list) -> dict:
+    """Marginal counts per column, and the intersections counted post by post
+    (review P0-63b: marginal counts are never read as an eligible intersection)."""
+    marg = {k: sum(1 for r in prow if r[k] == 1) for k in ELIGIBILITY_COLUMNS}
+    steps = (("complete", "complete_outcome"), ("mature", "mature"), ("binary", "binary"),
+             ("conflict_free", "conflict_free_binary"))
+    inter: dict = {}
+    keep = list(prow)
+    name = ""
+    for label, col in steps:
+        keep = [r for r in keep if r[col] == 1]
+        name = f"{name}+{label}" if name else label
+        inter[name] = len(keep)
+    excluded = {"journal_conflict": sum(1 for r in prow if r["binary"] == 1
+                                        and r["journal_conflict"]),
+                "import_collision": sum(1 for r in prow if r["binary"] == 1
+                                        and r["import_collision"] == 1)}
+    return {"marginal": marg, "intersection_post_by_post": inter,
+            "clean_cohort": marg["clean_cohort"], "binary_excluded_by": excluded,
+            "historical_outcome_eligibility_not_forecast_eligibility": True}
+
+
 def reconcile_with_10a(prow: list) -> dict:
     """The truth set's complete grade (all mails stored, no cutoff) against
     PR 10A's binary observations (event cutoff, horizon, clean): every post
     in one and not the other, with why."""
     truth = {r["post_key"] for r in prow if r["grade"] == "heuristic_complete"}
-    binary = {r["post_key"] for r in prow if r["conflict_free_binary"] == 1}
+    binary = {r["post_key"] for r in prow if r["ten_a_binary"] == 1}
     why: dict = defaultdict(list)
     for r in prow:
         k = r["post_key"]
@@ -841,8 +884,10 @@ def reconcile_with_10a(prow: list) -> dict:
                 else "conflict" if r["journal_conflict"] else "other")].append(k)
         elif k in binary and k not in truth:
             why["binary_but_not_complete:" + r["grade"]].append(k)
+    clean = {r["post_key"] for r in prow if r["conflict_free_binary"] == 1}
     return {"truth_complete": len(truth), "ten_a_binary": len(binary),
             "both": len(truth & binary),
+            "ten_a_binary_not_conflict_free": sorted(binary - clean),
             "differences": {k: {"posts": len(v), "keys": sorted(v)} for k, v in
                             sorted(why.items())}}
 
@@ -861,6 +906,7 @@ def composition(prow: list, pa: dict) -> dict:
         "u_any_units": lambda r: r["u_alloc"] != "",
         "u_complete_at_cutoff": lambda r: r["complete_outcome"] == 1,
         "u_conflict_free_binary": lambda r: r["conflict_free_binary"] == 1,
+        "u_clean_cohort": lambda r: r["clean_cohort"] == 1,
         "u_recovered_vs_a_production": lambda r: r["u_alloc"] != ""
         and r["a_production_case"] == "",
         "all_posts": lambda r: True}
@@ -874,7 +920,8 @@ def composition(prow: list, pa: dict) -> dict:
     out["recovered_vs_a_production_eligibility"] = {
         k: sum(1 for r in rec if r[k] == 1) for k in
         ("any_matched_units", "complete_outcome", "mature", "full_sale", "partial_sale",
-         "complete_non_sale", "conflict_free_binary", "forecast_eligible")}
+         "complete_non_sale", "binary", "ten_a_binary", "conflict_free_binary",
+         "clean_cohort", "forecast_eligible")}
     out["recovered_vs_a_production_eligibility"]["posts"] = len(rec)
     out["a_production_api_cases"] = len(pa["api_cases"])
     return out
@@ -1114,18 +1161,28 @@ def compute(conn, region: str = REGION, now: int | None = None) -> dict:
         "differences": differences(posts, units, seg, legacy),
         "effects": effects(posts, units, seg, mails, links),
         "evidence_left_out_by_unified": evidence_left_out(links, rec, mails),
-        "eligibility": {k: sum(1 for r in prow if r[k] == 1) for k in
-                        ("any_matched_units", "complete_outcome", "mature", "full_sale",
-                         "partial_sale", "complete_non_sale", "conflict_free_binary",
-                         "forecast_eligible", "import_collision")},
+        "eligibility": eligibility_summary(prow),
         "reconciliation_with_10a": reconcile_with_10a(prow),
         "composition": composition(prow, pa),
         "truth_set": {"posts_sha256": sha(pcsv), "mails_sha256": sha(mcsv),
                       "post_rows": len(prow), "mail_rows": len(mrow)},
         "parameters": parameters(), "vintage": vintage(conn, region, stats_now)}
-    result["content_sha256"] = sha(json.dumps(result, sort_keys=True, default=str))
+    # the main analysis only: the re-import and the A2-01 scenario are added
+    # by run() on copies of their own and covered by report_sha256 (P1-64)
+    result["main_analysis_sha256"] = sha(json.dumps(result, sort_keys=True, default=str))
     result["_posts_csv"], result["_mails_csv"] = pcsv, mcsv
     return result
+
+
+VOLATILE = ("run",)        # execution metadata: never part of a deterministic hash
+
+
+def report_sha256(result: dict) -> str:
+    """The whole deterministic report: main analysis, re-import and isolated
+    scenarios, without volatile execution metadata (review P1-64)."""
+    body = {k: v for k, v in result.items()
+            if k not in VOLATILE and k != "report_sha256" and not k.startswith("_")}
+    return sha(json.dumps(body, sort_keys=True, default=str))
 
 
 class TruthSetError(Exception):
@@ -1177,9 +1234,19 @@ def run(folder: Path, stamp: str, work: Path, out: Path, a201: bool = False) -> 
         result["a201_isolated"]["inputs_hash_before"] = a_in
     if main_in != result["inputs_hash"]:
         raise TruthSetError("the main copy changed while it was read")
-    result["run"] = {"backup": stamp, "files": files, "code": ci.code_hash(),
+    identities = {"main": main_in, "reimport": re_in}
+    if a201:
+        identities["a201"] = a_in
+    if len(set(identities.values())) != 1:
+        raise TruthSetError(f"the copies do not hold the same inputs: {identities}")
+    result["input_identity"] = {"copies": identities, "identical": True,
+                                "files": {k: {"name": v["name"], "sha256": v["sha256"],
+                                              "bytes": v["bytes"]}
+                                          for k, v in sorted(files.items())}}
+    result["report_sha256"] = report_sha256(result)
+    result["run"] = {"backup": stamp, "code": ci.code_hash(),
                      "started_at": started, "finished_at": int(time.time()),
-                     "volatile": "run metadata: not part of content_sha256"}
+                     "volatile": "run metadata: not part of any deterministic hash"}
     out.mkdir(parents=True, exist_ok=True)
     (out / "truth_posts.csv").write_text(result.pop("_posts_csv"), encoding="utf-8")
     (out / "truth_mails.csv").write_text(result.pop("_mails_csv"), encoding="utf-8")
@@ -1203,7 +1270,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"refused": str(exc)}))
         return 2
     print(json.dumps({"truth_set": res["truth_set"], "grades": res["grades"],
-                      "content_sha256": res["content_sha256"],
+                      "main_analysis_sha256": res["main_analysis_sha256"],
+                      "report_sha256": res["report_sha256"],
                       "reimport_ok": res["reimport"]["ok"]}, indent=1))
     return 0
 

@@ -1,6 +1,7 @@
 """PR 10C: duplicates and truth-set reconciliation (truthset.py, docs/audit/22).
 Offline only: nothing in the app changes, the consumers keep their pairing."""
 
+import json
 import random
 
 import pytest
@@ -260,7 +261,7 @@ def test_the_truth_set_is_reproducible_whatever_the_order(tmp_path):
         out = ts.compute(d.conn, "eu")
         d.close()
         shas.add((out["truth_set"]["posts_sha256"], out["truth_set"]["mails_sha256"],
-                  out["content_sha256"]))
+                  out["main_analysis_sha256"]))
         assert out["unified_conservation"]["ok"]
         assert sum(out["grades"].values()) == 3
     assert len(shas) == 1
@@ -325,3 +326,58 @@ def _csv(text):
     import csv
     import io
     return list(csv.DictReader(io.StringIO(text)))
+
+
+def ten_a_row(**kw):
+    r = {"post_key": "Jhul|1000|2589|5|100|n.0", "posted_at": 1000, "completeness": "complete",
+         "sold_qty": 5, "expired_qty": 0, "cancelled_qty": 0, "quantity": 5,
+         "decision_id": None, "journal_conflict": None, "sold_all": 1, "clean": 1,
+         "kind": "full_sale", "mail_identity": "heuristic_unique", "api_identity": "",
+         "evidence_available_at": 2000}
+    r.update(kw)
+    return r
+
+
+def test_an_unresolved_import_collision_is_never_a_clean_binary_observation():
+    now = 1000 + 30 * 86400                       # long after the horizon: mature
+    clean = ts.eligibility(ten_a_row(), now, 168, set())
+    assert clean["conflict_free_binary"] == clean["clean_cohort"] == 1
+    coll = ts.eligibility(ten_a_row(), now, 168, {"Jhul|1000|2589|5|100"})
+    assert coll["import_collision"] == 1
+    assert coll["ten_a_binary"] == 1              # PR 10A's own test, kept apart
+    assert coll["conflict_free_binary"] == coll["clean_cohort"] == 0
+    conf = ts.eligibility(ten_a_row(journal_conflict="closure"), now, 168, set())
+    assert conf["conflict_free_binary"] == conf["clean_cohort"] == 0
+    young = ts.eligibility(ten_a_row(), 1000 + 3600, 168, set())
+    assert young["conflict_free_binary"] == 1 and young["clean_cohort"] == 0
+    assert all(e["forecast_eligible"] == 0 for e in (clean, coll, conf, young))
+
+
+def test_the_eligible_intersection_is_counted_post_by_post():
+    def row(**kw):
+        r = {k: 0 for k in ts.ELIGIBILITY_COLUMNS}
+        r.update(journal_conflict="", **kw)
+        return r
+    # every column is reached by two posts, but no post reaches all of them
+    prow = [row(complete_outcome=1, mature=1, binary=1),
+            row(complete_outcome=1, binary=1, conflict_free_binary=1),
+            row(mature=1, conflict_free_binary=1)]
+    out = ts.eligibility_summary(prow)
+    assert min(out["marginal"][k] for k in ("complete_outcome", "mature", "binary",
+                                            "conflict_free_binary")) == 2
+    assert out["intersection_post_by_post"]["complete+mature+binary+conflict_free"] == 0
+
+
+def test_the_report_hash_covers_every_scenario_but_not_the_run_metadata():
+    base = {"main_analysis_sha256": "x", "reimport": {"new_posts": 0},
+            "a201_isolated": {"post_api_outcome_changes_unique": {"sold->unknown": 1}},
+            "_posts_csv": "csv", "run": {"started_at": 1}}
+    h = ts.report_sha256(base)
+    changed = json.loads(json.dumps(base))
+    changed["a201_isolated"]["post_api_outcome_changes_unique"] = {"sold->unknown": 2}
+    assert ts.report_sha256(changed) != h
+    changed = json.loads(json.dumps(base))
+    changed["reimport"]["new_posts"] = 1
+    assert ts.report_sha256(changed) != h
+    assert ts.report_sha256({**base, "run": {"started_at": 2}}) == h
+    assert ts.report_sha256({**base, "report_sha256": "old"}) == h

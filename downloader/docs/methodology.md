@@ -2323,4 +2323,9 @@ columns for matched units, complete, mature, full sale, partial sale, complete n
 conflict-free yes/no outcome and forecast eligibility, and the post each pairing gave every
 mail to. A mail split over several posts is not counted twice as long as its units and money
 add up. The main reading, the re-import check and the A2-01 scenario each run on a fresh copy,
-and the result carries a hash of its content, apart from the time it was computed.
+and the result carries a hash of the main analysis and one of the whole report (scenarios
+included), apart from the time it was computed; the three copies must hold the same inputs.
+A post with an unresolved import collision or a decision conflict is never a clean yes/no
+outcome, and the eligible sample is the posts that are complete, mature, yes/no and
+conflict-free all at once, counted post by post (adding up each column alone overstates it).
+This is eligibility of the past outcome, not of a forecast shown at the time.
