@@ -2374,3 +2374,50 @@ outcomes, and how repeated listings weigh. All of it is descriptive: the chance 
 posted was not recorded, so Brier, calibration error and the effect on the fitted corrections
 are not evaluated, and a promised value close to an achieved one is not evidence of
 calibration (the populations differ).
+
+## 37. How reliable are the sold, expired and cancelled labels? (Phase 0, PR 10E)
+
+Every auction that leaves the downloaded data gets a class: sold, expired, cancelled or
+unknown. Sold or expired comes from its time left against the gap since the last picture; an
+unknown counts as sold by its sale chance from the exact clock. A sale becomes a cancellation
+when, in the same picture, a new auction of the same item and suffix holds exactly the quantity
+left at the same or a lower price (relist), or when an auction listed before is cheaper (at most
+0.95 of its price, undercut). The data has no seller, so a relist is a guess.
+
+An offline check (python -m auction_forever.labelintegrity, on copies of a backup, nothing
+in the app changes) keeps three layers apart: what the pictures show, the class of each auction,
+and whether a class may become a label for the sale chances. It runs the relist test also at
+the last picture where the auction was still listed (when no relist can have happened yet), for
+every disappearance whatever its label, and reports four states (a candidate at the end or not,
+before or not); an auction seen in only one picture has no 'before' and is never read as having
+no candidate. These counts describe how often the test fires by chance; they are not the share
+of real relists. It recounts the units under alternative rules, each alone, together and each
+left out once: a relist with weaker evidence either goes back to the first inference (sold) or
+stays uncertain (neither sale nor cancellation, counted between 0 and all its units); units
+bought while the auction was listed never move; an unknown's class and the weight used for its
+units are kept apart (weight 0 when a relist candidate exists is a policy choice, not a
+correction; no sale at all is the lower bound). It runs the approved repair of auctions that
+came back (A2-01) on its own copy and compares it with simply leaving them out. Your own linked
+posts are compared with what your mails say, in the population of the calibration check (PR
+10D), with expiries, cancellations, unresolved and ambiguous posts apart and every denominator
+shown (a selected sample: sold posts are linked less often). For the calibration label (target
+B) it separates a listing too short for the horizon, an outcome the evidence settles, one
+settled only by assuming when the sale happened, and one that stays unknown; no recorded
+forecast exists yet, so none is eligible as a forecast.
+
+The same rules can be run through the statistics engine of the correction-impact check
+(python -m auction_forever.correctionimpact ... --scenario LS / LU / LZ / LN / C1 / C2 and their
+leave-one-out runs, then python -m auction_forever.labelintegrity impact): each on its own copy,
+with the same inputs and settings, against the rebuilt baseline, showing what changes in the
+statistics and in the exported fields, by gear, liquidity and directly touched items. A second,
+conservative set (python -m auction_forever.labelintegrity retention --scenario R0 / RLS / RLZ /
+RC2) adds up again only the summary days whose completeness is established and keeps the stored
+sums of the others. The report reads each set of runs only after checking that the code that
+made them is the one they record, and that every part of the code reachable from the scenario
+computation is unchanged in the code making the report (codeidentity): a later change to the
+report alone is listed, a change to the computation is refused. Counts name their population
+(statistics rows, market rows, exported entries), probability changes are given in points, the
+score against your sale mails counts recognised sales (it is not an accuracy), and a row is
+called robust only across the assumptions tested. An exported chance is not a forecast you were
+shown, and a changed decision field is not a decision you made. None of these rules is used by
+the app.

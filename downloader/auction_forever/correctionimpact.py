@@ -82,6 +82,13 @@ RUNS = (("S0", (), False), ("S0r", (), True)) + tuple(
 # Optional: in the report when computed.
 SENSITIVITY_RUNS = (("S1u", ("reappear_untimed",), True),)
 SKIP_COLUMNS = ("computed_at",)
+
+
+def _label_runs() -> tuple:
+    """PR 10E.2's label runs (labelintegrity.LABEL_RUNS): optional, never in
+    the 7B report; the 7B scenarios and their results are unchanged."""
+    from . import labelintegrity
+    return labelintegrity.LABEL_RUNS
 GROUPS = ("labels", "demand", "percentiles", "probabilities", "calibration",
           "expected_value", "recommendation", "other")
 
@@ -385,6 +392,13 @@ def correct(conn, region: str, flags: tuple) -> dict:
                            (region,)).fetchone()[0] or 0
         out["reappear"] = lifecycle.repair(
             conn, region, int(now), "none" if "reappear_untimed" in flags else "new_end")
+    label = tuple(f for f in flags if not f.startswith(("reappear", "cap_units")))
+    if label:
+        # PR 10E.2: offline label rules (labelintegrity.apply_rules), copy only
+        from . import labelintegrity
+        now = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region = ?",
+                           (region,)).fetchone()[0] or 0
+        out["labels"] = labelintegrity.apply_rules(conn, region, int(now), label)
     if "cap_units" in flags:
         rows = conn.execute(
             "SELECT item_id, sold_quantity - start_quantity FROM auctions WHERE region = ?"
@@ -828,7 +842,8 @@ def run_scenario(folder: Path, stamp: str, work: Path, region: str, name: str,
         return done
     if name == "S0c":
         return _run_stored_code(folder, stamp, work, region, run, inputs)
-    flags, rebuild = next((f, r) for n, f, r in RUNS + SENSITIVITY_RUNS if n == name)
+    flags, rebuild = next((f, r) for n, f, r in RUNS + SENSITIVITY_RUNS + _label_runs()
+                          if n == name)
     copy_dir = new_copy_dir(work, name)
     started = time.monotonic()
     try:
@@ -1473,8 +1488,8 @@ def main(argv=None) -> int:
     ap.add_argument("--work", required=True,
                     help="a new folder for the copies and the results (made by this tool)")
     ap.add_argument("--region", default="eu")
-    ap.add_argument("--scenario", choices=[n for n, _f, _r in RUNS + SENSITIVITY_RUNS]
-                    + ["S0c"])
+    ap.add_argument("--scenario", choices=[n for n, _f, _r in RUNS + SENSITIVITY_RUNS
+                                           + _label_runs()] + ["S0c"])
     ap.add_argument("--stored-code", help="the downloader folder of the code (commit) that made"
                                           " the stored statistics, for S0c")
     ap.add_argument("--settings", help="a JSON file of the settings (when not recorded)")
