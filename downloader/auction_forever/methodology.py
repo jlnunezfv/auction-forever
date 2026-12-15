@@ -1892,6 +1892,47 @@ backup (exploratory); a confirmatory test needs a later, prospective sample, a f
 split and a reading date fixed in advance. Nothing here changes a price, a statistic or
 anything in game.</p>
 """),
+        ("reappear", "34. Auctions listed again after they ended (A2-01, Phase 0, PR 10B)", f"""
+<p>When an auction is missing from one download, the app ends it at that download and guesses
+its outcome from the time it had left: with hourly downloads an auction with 2 hours or more
+left counts as sold, and its units are added to the hour's sales. Some auctions are missing
+from one or a few downloads and then listed again (on your house, 29,751 auctions over two
+weeks, about 2 % of the endings of 80 downloads). Until now the app kept the first end and its
+sale, never saw the real end, and added every later purchase on top (an auction could look as
+if it sold more units than it listed).</p>
+<p>With {v("reappear_fix")} on, an ended auction listed again in the next downloads with the
+same item, suffix, variant, unit price and no more units than when last seen is re-opened
+before the download is compared: its first end and the units counted then are undone, it ends
+when it really disappears, and purchases made meanwhile are counted in the hour of the download
+that saw them. An id listed again with another item, price, variant or more units is never
+merged: it is recorded as a conflict (one record per run of downloads), and that id is never
+re-opened automatically afterwards. An auction whose first end cannot be undone exactly is left
+as the old code kept it. These re-openings cannot be undone from their record (they change how
+the whole download was compared): to go back, the setting is turned off and, for the old
+database, the backup made before turning it on is restored.</p>
+<p>The auctions already stored are repaired by a separate, explicit command (never
+automatically), only with a verified backup made just before. It ends each one at the first
+download after it was last seen (a reconstructed outcome, never confirmed by the game; its
+cancellation is left unchecked) and only where the units counted at the first end are known:
+exactly for a "sold" end (sold = bought before + counted at the end + bought after), for
+another end only when nothing was ever bought. Units bought after the first end are known but
+not their hour: they are put in the hour of the new end (an estimate). Rows without that
+evidence, and known conflicts, are recorded and left alone. The repair is refused unless the
+backup has every part of the database, each passes an integrity check, and it holds the same
+downloads and the same rows to repair. A repair can be undone exactly only before the next
+download, or the undo is refused before anything changes (when any download came in after the
+repair, one of its auctions changed, a row was deleted by the retention, or an hourly total
+would go below zero); adding up the daily sums again does not prevent it. Every change and
+every undo is recorded, and the daily sums of the days it touched are added up again, but only
+for days whose ended auctions are known to be all still stored: the app now records where the
+retention deleted, and on an older database the earliest days are of unknown completeness. The
+other days keep their sums and are listed as not redone.</p>
+<p>Before turning it on, a baseline records every violation already present (auctions ended
+and seen again, more units sold than listed, open auctions with an outcome, negative hourly
+sales); afterwards new and worsened violations are told apart from the old ones, and without a
+baseline the check is "not measurable", never a pass.</p>
+<p>Off by default; turning it on, and running the repair, are separate decisions after review.</p>
+"""),
     ]
 
 

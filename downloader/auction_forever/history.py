@@ -47,6 +47,14 @@ TIME_LEFT_HOURS = {
 }
 
 
+REAPPEAR_FIX = False  # A2-01 (lifecycle.py): re-open auctions listed again after they ended
+# Retention provenance (A2-01 review P0-55b): prune_auctions records, per
+# house, the boundary before which ended auctions were deleted. Tracking is
+# "1" when every prune since the history was empty recorded it (a new
+# database); "0" on a database that had auctions before migration 26, whose
+# pruning before that is unknown.
+PRUNED_BEFORE_KEY = "auctions_pruned_before:"
+PRUNE_TRACKED_KEY = "auctions_prune_tracked"
 EXPIRY_CLOCK = True  # D2: use every scan of an auction to bound when it would expire
 
 
@@ -384,6 +392,9 @@ class HistoryDB:
             fixed = self.repair_scan_references()
             if fixed:
                 log.info("Repaired %d auction(s) that pointed at deleted scans", fixed)
+        if row is None:   # a new database: every prune is recorded (P0-55b)
+            self.conn.execute("INSERT OR IGNORE INTO meta VALUES (?, '1')",
+                              (PRUNE_TRACKED_KEY,))
         # New database: made current, no step to run (migrations.py).
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)",
                           (str(migrations.latest() if row is None
@@ -616,6 +627,26 @@ class HistoryDB:
                 " COALESCE(suffix, ''), expires_lo, first_seen, last_seen, listed_h, posted_after"
                 " FROM auctions INDEXED BY ix_auctions_open_item "
                 "WHERE region=? AND house_id=? AND ended_at IS NULL", (region, house.id))}
+            variants = compact.VariantIds(c)  # read in this transaction
+            # A2-01 (lifecycle.py, off by default): an ended auction listed again
+            # with the same identity is re-opened before the comparison, so it
+            # is "still listed" and ends when it really disappears.
+            if REAPPEAR_FIX and prev_ts is not None:
+                from . import lifecycle
+                again = {aid: (v[0], v[1], v[2], details[aid][0] or "",
+                               variants.get(details[aid][1], details[aid][2]))
+                         for aid, v in current.items() if aid not in previous}
+                reopened, conflicts = lifecycle.reopen(c, region, house.id, again, ts, prev_ts)
+                for i in range(0, len(reopened), lifecycle.CHUNK):
+                    part = reopened[i:i + lifecycle.CHUNK]
+                    previous.update({row[0]: row[1:] for row in c.execute(
+                        "SELECT auction_id, item_id, unit_price, quantity, time_left,"
+                        " COALESCE(suffix, ''), expires_lo, first_seen, last_seen, listed_h,"
+                        " posted_after FROM auctions WHERE region=? AND house_id=? AND"
+                        f" auction_id IN ({','.join('?' * len(part))})",
+                        (region, house.id, *part))})
+                if conflicts:  # recorded in auction_reopenings, never merged into the row
+                    current = {k: v for k, v in current.items() if k not in conflicts}
             # For the cancellation checks (Formulas & methodology (methodology.py) 4.2): per item
             # and suffix, the new auctions by quantity, and the cheapest auction
             # that was listed before and is still listed now.
@@ -683,7 +714,6 @@ class HistoryDB:
             # Auctions still listed: only what changes (quantity, time left,
             # last seen); new ones: the whole row. The item details of an
             # auction never change, so they are written once.
-            variants = compact.VariantIds(c)  # read in this transaction
             updates, inserts = [], []
             for auction_id, (item_id, price, qty, time_left) in current.items():
                 old = previous.get(auction_id)
@@ -1098,10 +1128,19 @@ class HistoryDB:
         # minutes on 2026-12-07 while the daily sums were added up).
         with self._tx():
             for region, house_id in houses:
-                self.conn.execute(
+                gone = self.conn.execute(
                     "DELETE FROM auctions INDEXED BY ix_auctions_ended WHERE region=?"
                     " AND house_id=? AND ended_at IS NOT NULL AND ended_at < ?",
-                    (region, house_id, cutoff))
+                    (region, house_id, cutoff)).rowcount
+                if gone > 0:
+                    # The deletion boundary (A2-01 review P0-55b): the ends
+                    # before it may be gone, so kpis never adds those
+                    # rollup days up again from the surviving rows.
+                    key = f"{PRUNED_BEFORE_KEY}{region}:{house_id}"
+                    old = self.conn.execute("SELECT value FROM meta WHERE key=?",
+                                            (key,)).fetchone()
+                    self.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                                      (key, str(max(cutoff, int(old[0]) if old else 0))))
             self.conn.execute("DELETE FROM api_requests WHERE minute < ?",
                               (int(now.timestamp()) - 90 * 86400,))
 

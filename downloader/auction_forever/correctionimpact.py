@@ -77,6 +77,10 @@ CORRECTIONS = pitbacktest.CORRECTIONS
 # name -> (flags, rollups added up again)
 RUNS = (("S0", (), False), ("S0r", (), True)) + tuple(
     (name, flags, True) for name, flags in pitbacktest.SCENARIOS[1:])
+# PR 10B review §9 Q2: S1 with the units bought after a first end left out of
+# sales_hourly (as the old code did) instead of put in the hour of the new end.
+# Optional: in the report when computed.
+SENSITIVITY_RUNS = (("S1u", ("reappear_untimed",), True),)
 SKIP_COLUMNS = ("computed_at",)
 GROUPS = ("labels", "demand", "percentiles", "probabilities", "calibration",
           "expected_value", "recommendation", "other")
@@ -255,7 +259,7 @@ def _tool_copy(path: Path) -> bool:
 
 def _tool_part(path: Path) -> bool:
     """A half-written scenario file of this tool (<scenario>.json.part)."""
-    names = {n for n, _f, _r in RUNS} | {"S0c"}
+    names = {n for n, _f, _r in RUNS + SENSITIVITY_RUNS} | {"S0c"}
     return path.is_file() and path.name.endswith(".json.part") \
         and path.name[:-len(".json.part")] in names
 
@@ -372,36 +376,15 @@ def environment() -> dict:
 def correct(conn, region: str, flags: tuple) -> dict:
     """Applies the corrections to the copy. Returns, per correction, the rows
     changed and the items they belong to (attribution)."""
-    from .history import guess_outcome
     out: dict = {}
-    if "reappear" in flags:
-        rows = conn.execute(
-            "SELECT a.house_id, a.auction_id, a.item_id, a.time_left, a.last_seen, a.expires_lo,"
-            " a.start_quantity, a.quantity, (SELECT MIN(s.taken_at) FROM snapshots s"
-            " WHERE s.region = a.region AND s.house_id = a.house_id AND s.taken_at > a.last_seen)"
-            " FROM auctions a WHERE a.region = ? AND a.ended_at IS NOT NULL"
-            " AND a.last_seen >= a.ended_at ORDER BY a.house_id, a.auction_id",
-            (region,)).fetchall()
-        updates = []
-        labels: dict[str, int] = {}
-        for house, aid, _item, time_left, last, lo, start, qty, nxt in rows:
-            partial = max(0, int(start or 0) - int(qty or 0))
-            if nxt is None:
-                outcome, ended, sold, signal = None, None, partial, None
-                labels["still listed"] = labels.get("still listed", 0) + 1
-            else:
-                outcome = guess_outcome(time_left, (nxt - last) / 3600, nxt, lo)
-                ended = nxt
-                sold = partial + (int(qty or 0) if outcome == "sold" else 0)
-                signal = "" if outcome == "sold" else None
-                labels[outcome] = labels.get(outcome, 0) + 1
-            updates.append((ended, outcome, sold, signal, region, house, aid))
-        conn.executemany(
-            "UPDATE auctions SET ended_at = ?, outcome = ?, sold_quantity = ?, cancel_signal = ?,"
-            " cancel_ref = NULL, p_sold = NULL WHERE region = ? AND house_id = ?"
-            " AND auction_id = ?", updates)
-        out["reappear"] = {"rows": len(rows), "new_labels": dict(sorted(labels.items())),
-                           "items": sorted({r[2] for r in rows})}
+    if "reappear" in flags or "reappear_untimed" in flags:
+        # PR 10B: the one implementation of the A2-01 repair (lifecycle.py),
+        # which also takes the phantom sales back from sales_hourly
+        from . import lifecycle
+        now = conn.execute("SELECT MAX(taken_at) FROM snapshots WHERE region = ?",
+                           (region,)).fetchone()[0] or 0
+        out["reappear"] = lifecycle.repair(
+            conn, region, int(now), "none" if "reappear_untimed" in flags else "new_end")
     if "cap_units" in flags:
         rows = conn.execute(
             "SELECT item_id, sold_quantity - start_quantity FROM auctions WHERE region = ?"
@@ -845,7 +828,7 @@ def run_scenario(folder: Path, stamp: str, work: Path, region: str, name: str,
         return done
     if name == "S0c":
         return _run_stored_code(folder, stamp, work, region, run, inputs)
-    flags, rebuild = next((f, r) for n, f, r in RUNS if n == name)
+    flags, rebuild = next((f, r) for n, f, r in RUNS + SENSITIVITY_RUNS if n == name)
     copy_dir = new_copy_dir(work, name)
     started = time.monotonic()
     try:
@@ -1363,6 +1346,27 @@ def stored_equal(stored: dict, s0: dict) -> dict:
             "columns": diff["columns"], "first_keys": diff["changed_keys"][:20]}
 
 
+def sensitivity(work: Path, inputs: dict, s0r: dict, s1: dict, cmp_s1: dict) -> dict | None:
+    """Review §9 Q2: how much of S1 depends on where the units bought after a
+    first end are put in sales_hourly (the hour of the new end, an
+    imputation) versus left out (S1u, as the old code did). None while S1u
+    is not computed."""
+    s1u = load_scenario(work, "S1u", inputs)
+    if s1u is None:
+        return None
+    cmp_u = compare(s0r, s1u)
+
+    def above(c: dict) -> set:
+        return {k for k, d in c["_rows"].items()
+                if d["class"] == "export_changed_above_threshold"}
+    a, b = above(cmp_s1), above(cmp_u)
+    return {"S1u vs S0r": _strip(cmp_u), "S1u vs S1": _strip(compare(s1, s1u)),
+            "above_threshold": {"S1": len(a), "S1u": len(b), "both": len(a & b),
+                                "only_S1": len(a - b), "only_S1u": len(b - a)},
+            "touched": {k: v for k, v in s1u["touched"].get("reappear", {}).items()
+                        if k != "items"}}
+
+
 def _strip(c: dict) -> dict:
     c = dict(c)
     c.pop("changed_keys", None)
@@ -1433,6 +1437,8 @@ def report(folder: Path, stamp: str, work: Path, inputs: dict, run: dict,
                            "decisions": list(EFFECTIVE_DECISIONS), "top": TOP,
                            "meaning": "analytical thresholds on exported fields, not decisions",
                            "projection": PROJECTION_NOTE},
+            "sensitivity_hourly_attribution": sensitivity(work, inputs, s0r, runs["S1"],
+                                                          cmps["S1"]),
             "economic_claim": "none: statistics and exported fields that change are not an"
                               " economic improvement; that needs the replay and a controlled"
                               " experiment (PR 10)"}
@@ -1467,7 +1473,8 @@ def main(argv=None) -> int:
     ap.add_argument("--work", required=True,
                     help="a new folder for the copies and the results (made by this tool)")
     ap.add_argument("--region", default="eu")
-    ap.add_argument("--scenario", choices=[n for n, _f, _r in RUNS] + ["S0c"])
+    ap.add_argument("--scenario", choices=[n for n, _f, _r in RUNS + SENSITIVITY_RUNS]
+                    + ["S0c"])
     ap.add_argument("--stored-code", help="the downloader folder of the code (commit) that made"
                                           " the stored statistics, for S0c")
     ap.add_argument("--settings", help="a JSON file of the settings (when not recorded)")

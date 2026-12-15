@@ -111,7 +111,12 @@ def test_the_rollup_rebuild_alone_changes_nothing(rep):
 
 def test_each_correction_is_applied_in_its_own_copy(rep):
     t = rep["results"]["touched"]
-    assert t["S1"] == {"reappear": {"rows": 1, "new_labels": {"expired": 1}, "items": 1}}
+    s1 = t["S1"]["reappear"]
+    assert {k: s1[k] for k in ("rows", "new_labels", "items", "phantom_units_taken_back",
+                               "evidence")} == \
+        {"rows": 1, "new_labels": {"expired": 1}, "items": 1, "phantom_units_taken_back": 10,
+         "evidence": {"estimated": 1}}
+    assert rep["results"]["sensitivity_hourly_attribution"] is None    # S1u not computed
     assert t["S2"] == {"cap_units": {"rows": 1, "units_removed": 4, "items": 1}}
     # both: re-opened first, then nothing sold more than it listed
     assert t["S3"]["reappear"]["rows"] == 1 and t["S3"]["cap_units"]["rows"] == 0
@@ -552,3 +557,16 @@ def test_liquidity_cohorts():
     assert [got[f"m|{i}|"] for i in range(7)] == ["zero_sale", "zero_sale", "low_frequency",
                                                  "q1", "q2", "q3", "q4"]
     assert bounds["q1"] == [10.0, 10.0]
+
+
+def test_the_hourly_attribution_sensitivity_is_reported_when_computed(backup, tmp_path):
+    """PR 110 review §9 Q2: S1u leaves the units bought after a first end out
+    of sales_hourly; the report compares it with S1 when it is computed."""
+    work = tmp_path / "work"
+    assert ci.main([str(backup), "x", "--work", str(work), "--scenario", "S1u"]) == 0
+    r = run_all(backup, work)
+    sens = r["results"]["sensitivity_hourly_attribution"]
+    assert sens["touched"]["during_hour"] == "none"
+    assert sens["touched"]["units_added"]["sold_after_first_end"] == 0
+    assert set(sens["above_threshold"]) == {"S1", "S1u", "both", "only_S1", "only_S1u"}
+    assert "rows_changed" in sens["S1u vs S1"]

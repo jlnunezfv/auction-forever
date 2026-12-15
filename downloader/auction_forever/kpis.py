@@ -21,6 +21,7 @@ The work is split so that it stays fast with weeks of real data:
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import sqlite3
@@ -1016,6 +1017,75 @@ def _del_meta(conn: sqlite3.Connection, key: str) -> None:
         conn.execute("DELETE FROM meta WHERE key=?", (key,))
 
 
+REOPEN_KEY = "reopen_days_to"   # the newest auction_reopenings id already added up again
+REOPEN_KEPT_KEY = "reopen_days_kept"   # JSON: days left as stored (retention), see below
+
+
+def day_status(conn: sqlite3.Connection, region: str, house_id: int, day: int) -> str:
+    """Whether every auction that ended on a day is still stored (review
+    P0-55b): 'complete', 'incomplete' (known: the day starts before the
+    deletion boundary prune_auctions recorded) or 'unknown' (a database
+    pruned before the boundary was recorded, migration 26: only the days
+    after its oldest surviving end are known complete, because pruning
+    deletes every end before a cutoff and keeps every end after it; an
+    empty surviving history says nothing). Only a complete day may be added
+    up again from the stored rows."""
+    from .history import PRUNE_TRACKED_KEY, PRUNED_BEFORE_KEY
+    start = day * 86400
+    if _meta(conn, PRUNE_TRACKED_KEY) == "1":
+        boundary = int(_meta(conn, f"{PRUNED_BEFORE_KEY}{region}:{house_id}") or 0)
+        return "complete" if start >= boundary else "incomplete"
+    oldest = conn.execute("SELECT MIN(ended_at) FROM auctions INDEXED BY ix_auctions_ended"
+                          " WHERE region=? AND house_id=? AND ended_at IS NOT NULL",
+                          (region, house_id)).fetchone()[0]
+    boundary = _meta(conn, f"{PRUNED_BEFORE_KEY}{region}:{house_id}")
+    if boundary is not None and start < int(boundary):
+        return "incomplete"
+    if oldest is not None and start > oldest:
+        return "complete"
+    return "unknown"
+
+
+def redo_reopened_days(conn: sqlite3.Connection) -> int:
+    """A2-01 (lifecycle.py): add up again the rollup days of the ends that
+    re-openings, repairs and restores changed since the last time. Empty
+    (nothing to do) while history.REAPPEAR_FIX is off and no repair ran.
+
+    Idempotent: a day added up twice gives the same sums, so a crash between
+    the days and the watermark (REOPEN_KEY) only adds them up again next
+    time. A day that is not known complete (day_status: lost auctions to
+    retention, or unknown on an old database) is never added up again from
+    the surviving rows: its stored sums are kept and the day is listed with
+    its status in REOPEN_KEPT_KEY, where lifecycle.invariants reports it
+    (docs/audit/21 §4). Returns the days added up again."""
+    from . import lifecycle
+    from .history import write_tx
+    since = int(_meta(conn, REOPEN_KEY) or 0)
+    try:
+        days, newest = lifecycle.changed_days(conn, since)
+    except sqlite3.OperationalError:
+        return 0           # a database from before migration 26
+    if newest == since:
+        return 0
+    safe: dict = {}
+    kept = []
+    for (region, house_id), wanted in sorted(days.items()):
+        for day in sorted(wanted):
+            status = day_status(conn, region, house_id, day)
+            if status == "complete":
+                safe.setdefault((region, house_id), set()).add(day)
+            else:
+                kept.append([region, house_id, day, status])
+    n = redo_rollup_days(conn, safe)
+    with write_tx(conn):
+        if kept:
+            old = json.loads(_meta(conn, REOPEN_KEPT_KEY) or "[]")
+            conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                         (REOPEN_KEPT_KEY, json.dumps(sorted({tuple(k) for k in old + kept}))))
+        conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (REOPEN_KEY, str(newest)))
+    return n
+
+
 def prepare_kpis(conn: sqlite3.Connection, region: str | None = None,
                  progress=None) -> None:
     """The incremental part of the statistics, written in place in short
@@ -1038,6 +1108,7 @@ def prepare_kpis(conn: sqlite3.Connection, region: str | None = None,
         # sale chances changed: add up again only the days of those auctions
         redo_rollup_days(conn, changed_days)
     _del_meta(conn, migrations.REBUILD_ROLLUPS_KEY)
+    redo_reopened_days(conn)
     houses = conn.execute("SELECT DISTINCT region, house_id FROM snapshots"
                           + (" WHERE region = ?" if region else "") + " ORDER BY 1, 2",
                           (region,) if region else ()).fetchall()
