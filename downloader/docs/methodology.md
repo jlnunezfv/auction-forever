@@ -2255,11 +2255,28 @@ weeks, about 2 % of the endings of 80 downloads). Until now the app kept the fir
 sale, never saw the real end, and added every later purchase on top (an auction could look as
 if it sold more units than it listed).
 
-With off on, an ended auction listed again with the same item, suffix, unit
-price and no more units than when last seen is re-opened before the download is compared: its
-first end and the sale counted then are undone, and it ends when it really disappears. An id
-listed again with another item, price or more units is never merged; it is recorded as a
-conflict. Every change is kept with the values before it, so it can be undone exactly, and
-the daily sums of the days it touched are added up again. A repair of the auctions already
-stored applies the same rule (ending them at the first download after they were last seen).
-Off by default; turning it on is a separate decision after review.
+With off on, an ended auction listed again in the next downloads with the
+same item, suffix, variant, unit price and no more units than when last seen is re-opened
+before the download is compared: its first end and the units counted then are undone, it ends
+when it really disappears, and purchases made meanwhile are counted in the hour of the download
+that saw them. An id listed again with another item, price, variant or more units is never
+merged: it is recorded as a conflict (one record per run of downloads), and that id is never
+re-opened automatically afterwards. An auction whose first end cannot be undone exactly is left
+as the old code kept it. These re-openings cannot be undone from their record (they change how
+the whole download was compared): to go back, the setting is turned off and, for the old
+database, the backup made before turning it on is restored.
+
+The auctions already stored are repaired by a separate, explicit command (never
+automatically), only with a verified backup made just before. It ends each one at the first
+download after it was last seen (a reconstructed outcome, never confirmed by the game; its
+cancellation is left unchecked) and only where the units counted at the first end are known:
+exactly for a "sold" end (sold = bought before + counted at the end + bought after), for
+another end only when nothing was ever bought. Units bought after the first end are known but
+not their hour: they are put in the hour of the new end (an estimate). Rows without that
+evidence, and known conflicts, are recorded and left alone. A repair can be undone exactly, or
+the undo is refused before anything changes (when a later download changed one of its auctions,
+a row was deleted by the retention, or an hourly total would go below zero). Every change and
+every undo is recorded, and the daily sums of the days it touched are added up again, except
+days that may have lost auctions to the retention, which keep their sums.
+
+Off by default; turning it on, and running the repair, are separate decisions after review.
