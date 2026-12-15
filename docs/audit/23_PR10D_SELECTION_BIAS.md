@@ -24,7 +24,7 @@ The module reads a throwaway copy of a backup. It writes to that copy only insid
 * report `30b08e0e…`;
 * inputs hash `14947c4be7dc06c2`, plus the SHA-256 of each backup file in `input_identity`.
 
-**Revision after the review of 15-12-2026 (§13).** §1–§12 are the first version (v1). §13 answers the review finding by finding and gives the v2 figures (`/mnt/project-files/phase0/pr10d/real-20261213-v2/selectionbias.json`, main analysis `80e7ebb0…`, report `4de3c4d2…`, twice identical). Where §13 differs, §13 wins. In particular:
+**Revision after the review of 15-12-2026 (§13).** §1–§12 are the first version (v1). §13 answers the review finding by finding and gives the v2 figures (`/mnt/project-files/phase0/pr10d/real-20261213-v2/selectionbias.json`, main analysis `80e7ebb0…`, report `4de3c4d2…`, twice identical). Where §13 differs, §13 wins; §14 (final corrections, v3: `real-20261213-v3/`, main `271c77df…`, report `21971680…`) supersedes the target A and B figures of §13 at 2 h and 8 h. In particular:
 * the "exact reproduction" of §1–§2 is a match of **aggregate totals** only, which does not prove the same observations;
 * the "short listings" mechanism of v1 is restated as a choice of **target** (§13.3);
 * the closeness of 74.3 % promised and 72.9 % achieved at 24 h is **not** evidence of calibration: the populations differ.
@@ -616,3 +616,93 @@ None of them compares a model's predictions; they compare samples and labels.
 * Whether the gear plan's chance is judged on its own listing hours.
 
 Nothing here is implemented: no consumer was moved, nothing was recalibrated, and 10E–10H are not started.
+
+## 14. Final review of 15-12-2026: P0-66b and P0-67b (v3)
+
+The final review approved the design (target B is the primary calibration estimand for the general horizon model, defined by the **contracted** listing duration at posting; A stays the economic-policy outcome; C stays the historical comparator and is never activated; competing-risk models are deferred; gear plan chances are evaluated on their own semantics). It authorized the merge after two localized corrections.
+
+**Reproduction (v3).** Twice identical: main analysis `271c77df60094aec9f311a53f11d08e606120e5ae4a7ca17f9361ca6aef15c46`, report `21971680e7edd8c283301eebec9ffcd4a046480e2cd69acaff5aaf732d27b61c`, inputs hash `14947c4be7dc06c2`. Output `/mnt/project-files/phase0/pr10d/real-20261213-v3/selectionbias.json`. Tests: 30 in `test_selectionbias.py`; suite 954 passed; ruff and mypy clean.
+
+### 14.1 P0-66b — Clean evidence eligibility
+
+**Verdict: Confirmed.** v2 folded an ambiguous identity into "incomplete" (`complete = complete and not ambiguous`), so an ambiguous post with a sale could still establish "any unit sold" under A and B. A mail without an import time was treated as available.
+
+**Correction.**
+* `Obs.ambiguous` is separate from `Obs.complete`. `outcome()` returns None for an ambiguous identity under every target and unit, whatever positive evidence it has.
+* An incomplete but unambiguous post can still establish a sale: "any" once one unit sold, "full" once every unit sold. It is never a failure.
+* A post whose unified evidence includes a mail without an import time is out of the clean population as `mail_import_time_unknown`. The same holds for an A post case whose own mail has no import time, and for an API case whose mail has none. The legacy reproduction (`common=False`) keeps them, so it stays exact.
+* Conflicts (journal, import collision) stay separate exclusion reasons and are unknown in the bounds.
+* `outcome_classes` has an `ambiguous_identity` class.
+
+**Measured.** 4 ambiguous posts (U, 8 h); 0 mails without an import time; the common population is still all 430 posts. Bounds unchanged: 48.4–57.9 % (37 unresolved, 4 ambiguous).
+
+**Tests.**
+* `test_ambiguous_positive_evidence_is_never_an_outcome`
+* `test_a_legitimate_observed_partial_sale_establishes_any_but_not_full`
+* `test_unknown_mail_import_time_is_never_clean`
+
+### 14.2 P0-67b — Actual-listing outcome semantics
+
+**Verdict: Confirmed, and it changes a v2 conclusion.** v2 read every sale at its mail time under A and B. A sale cannot happen after its listing ended, but its mail can arrive later. Measured: 8 of 29 sales of 2 h listings and 11 of 115 of 8 h listings were mailed after the listing ended, by 0.4–1.6 h (median 0.9 h and 1.2 h). These gaps are consistent with a delivery delay of about an hour; that is inferred, not proven. v2 counted those sales as "after h" at h = the listing, so it understated A and B at 2 h and 8 h.
+
+**Correction.**
+* For each sale, the evidence gives an interval, not a timestamp: at the latest its mail time, and never after the end of the contracted listing. With `lag = L` (a sensitivity), the sale may also have happened up to L hours before its mail.
+* Target A uses the effective horizon min(h, listing). Target B uses h with a contracted listing ≥ h.
+* A sale is within the horizon when the interval's end is inside it. It is "undetermined" (None) when the interval straddles the horizon. No exact time is made up.
+* C (production) keeps reading the mail time: it is the comparator.
+* Full, any and fraction were checked: fraction is None when any sale is undetermined.
+* `timing_uncertainty` gives, per target, unit, L ∈ {1, 2, 4, 8} h and horizon: the established outcomes, the undetermined ones, the rate among the established ones, and bounds counting the undetermined as non-sales and then as sales.
+* L is a sensitivity, not a measured maximum delay.
+
+**Measured** (weighted rate, items with a model, common population, API all, mail-time convention capped at the listing end):
+
+| Pairing, target | 2 h | 8 h | 24 h |
+|---|---|---|---|
+| A, C (production) | 26.1 % | 55.2 % | 89.5 % |
+| A, B | 28.3 % | 53.2 % | 71.3 % |
+| A, A | 28.3 % | 53.2 % | 54.8 % |
+| U, C | 27.0 % | 55.4 % | 89.8 % |
+| U, B (full / fraction / any) | 29.2 / 29.5 / 29.7 % | 52.7 / 53.1 / 53.4 % | 71.3 % |
+| U, A (full) | 29.1 % | 53.1 % | 55.0 % |
+
+**Effects** (A pairing; one-factor from D0, item clusters; all 1,000 draws valid; all Shapley paths complete):
+
+| | 2 h | 8 h | 24 h |
+|---|---|---|---|
+| target C→B | +2.2 (+0.4 to +4.5) | −1.9 (−4.9 to +0.9) | −18.2 (−26.0 to −10.8) |
+| leave-one-out target | +2.2 (+0.8 to +4.2) | −2.3 (−5.1 to +0.5) | −20.3 (−29.0 to −11.6) |
+| total D0→full | +3.8 | −3.0 | −19.6 (−28.6 to −10.1) |
+| Shapley target | +2.2 | −2.1 | −19.4 |
+| direction of target | up | not established | down |
+
+**What changes from §13 (contrary evidence kept).**
+* At **24 h** the short-listing mechanism still dominates (−19.4 of −19.6 points; gear −22.5, commodity −4.3).
+* At **8 h** the target effect is about −2 points and its direction is **not established**. v2's −5.0 was mostly the mail-after-end artefact.
+* At **2 h** production's rule *understates* sales: C reads a sale mailed after a 2 h listing ended as "sold later".
+* So "the short-listing mechanism dominates the observed rate changes" holds at 24 h, and among the mechanisms studied at 8 h. At 8 h, however, it is no longer distinguishable from zero.
+* **Timing at 2 h** (U, target B, full), with the sale up to L hours before its mail:
+
+  | L | Undetermined (of 383) | Rate among established | Bounds |
+  |---|---|---|---|
+  | 1 h | 25 | 31.2 % | 29.2–35.6 % |
+  | 2 h | 41 | 32.7 % | 29.2–40.1 % |
+  | 4 h | 68 | 35.5 % | 29.2–47.1 % |
+  | 8 h | 92 | 38.2 % | 29.2–52.9 % |
+
+  At 8 h and 24 h at most 3 outcomes are undetermined (bounds within 1 point). **The 2 h estimand cannot be identified without the sale time.**
+* **Recorded mismatches:** 95 posts have a recorded sellWithin longer than their listing (38: 8 h on 2 h; 40: 24 h on 2 h; 17: 24 h on 8 h). They are labelled `recorded_sellwithin_longer_than_listing`, a possible forecast/action consistency issue. They are **not** confirmed wrong shown chances: the shown chance is not in this backup, and gear plans show their own hours.
+* **Gear plan semantics (code):** `Data.GearPlan` shows, for the listing hours of the best expected value, the share of the item + suffix that sold within those hours in its history (`gearprice`, `Data.VariantText`). It is not conditioned on the price, and it is not `raw_prob`. It must be evaluated on its own semantics, variant, model version and listing. A historical variant sale rate is not a price-conditioned forecast.
+
+**Tests.**
+* `test_target_a_uses_the_effective_horizon_and_the_listing_end`
+* `test_sale_timing_uncertainty_is_kept_not_made_up`
+* `test_mails_after_the_listing_end_are_counted`
+* the earlier target, unit and cancellation tests, unchanged
+
+**Backlog.** Forecast/action consistency: the shown chance's horizon (sellWithin) and the listing filled in can differ (95 recorded mismatches here). Record both with the shown chance in the journal, and decide in 10G which forecast an action is evaluated against. No production change.
+
+**Residual.**
+* The sale time itself is never observed.
+* The capping at the listing end assumes the recorded duration is the contracted one.
+* Nothing is activated, migrated or recalibrated.
+

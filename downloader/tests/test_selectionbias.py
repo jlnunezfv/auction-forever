@@ -292,3 +292,63 @@ def test_complete_versus_binary():
 
 def test_post_imported_at_is_loaded():
     assert "imported_at" in oc.Post.__dataclass_fields__
+
+
+# -- final review (P0-66b, P0-67b) -----------------------------------------------------------
+def test_ambiguous_positive_evidence_is_never_an_outcome():
+    o = o_(sales=[(1.0, 1)], listing=24)
+    o.ambiguous = True
+    assert all(sb.outcome(o, t, h) is None for t in sb.TARGETS for h in sb.HORIZONS)
+    assert sb.outcome_classes([o], 8) == {"post:ambiguous_identity": 1}
+
+
+def test_a_legitimate_observed_partial_sale_establishes_any_but_not_full():
+    o = o_(sales=[(1.0, 1)], q=3, listing=24, complete=False)     # 2 units unresolved
+    assert sb.outcome(o, "B", 8, "any") == 1.0
+    assert sb.outcome(o, "B", 8, "full") is None
+    assert sb.outcome(o, "B", 8, "fraction") is None
+    done = o_(sales=[(1.0, 1)], q=3, listing=24, end=24.0)        # the rest expired
+    assert sb.outcome(done, "A", 24, "fraction") == pytest.approx(1 / 3, abs=1e-6)
+
+
+def test_unknown_mail_import_time_is_never_clean():
+    p = post(1)
+    p.imported_at = T0
+    pa_all = {"since": T0 - 86400, "population": {p.key}}
+    rows = {p.key: {"journal_conflict": "", "import_collision": 0}}
+    assert sb.population([p], pa_all, T0 + H, rows) == {p.key: None}
+    assert sb.population([p], pa_all, T0 + H, rows, {p.key}) == {
+        p.key: "mail_import_time_unknown"}
+    assert sb._a_reason(None, None) == "mail_import_time_unknown"
+    assert sb._a_reason(None, T0) is None
+    assert sb._a_reason("journal_conflict", None) == "journal_conflict"
+
+
+def test_target_a_uses_the_effective_horizon_and_the_listing_end():
+    # 2 h listing, sale mailed 3 h after posting: the sale happened during
+    # the listing, so it is a sale within min(h, 2 h) for every horizon
+    o = o_(sales=[(3.0, 1)], listing=2)
+    assert [sb.outcome(o, "A", h) for h in sb.HORIZONS] == [1.0, 1.0, 1.0]
+    assert sb.outcome(o, "C", 2) == 0.0              # production reads the mail time
+    # an 8 h listing: a sale mailed at 9 h was inside the listing, so within 8 h
+    assert sb.outcome(o_(sales=[(9.0, 1)], listing=8), "B", 8) == 1.0
+    # an early expiry is a failure of the policy at a longer horizon
+    assert sb.outcome(o_(listing=2, end=2.0), "A", 24) == 0.0
+
+
+def test_sale_timing_uncertainty_is_kept_not_made_up():
+    o = o_(sales=[(9.5, 1)], listing=24)             # mailed 9.5 h after posting
+    assert sb.outcome(o, "B", 8) == 0.0              # mail-time convention
+    assert sb.outcome(o, "B", 8, lag=1.0) == 0.0     # 8.5 h at the earliest: after 8 h
+    assert sb.outcome(o, "B", 8, lag=2.0) is None    # 7.5 h to 9.5 h: undetermined
+    assert sb.outcome(o, "B", 24, lag=8.0) == 1.0
+    t = sb.timing_uncertainty([o, o_("x", end=24.0, listing=24)])
+    row = t["B|full|lag<=2h"][8]
+    assert (row["established"], row["undetermined"]) == (1, 1)
+    assert (row["lower"], row["upper"]) == (0.0, 0.5)
+
+
+def test_mails_after_the_listing_end_are_counted():
+    xs = [o_("a", [(3.0, 1)], listing=2), o_("b", [(1.0, 1)], listing=2), o_("c", end=8.0)]
+    got = sb.mail_after_listing_end(xs)
+    assert got["2"]["sales"] == 2 and got["2"]["mailed_after_listing_end"] == 1

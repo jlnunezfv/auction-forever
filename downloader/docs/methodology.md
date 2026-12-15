@@ -2348,13 +2348,19 @@ listed for at least that long (the app's advice lists for at least that long). T
 are kept apart: A, sold within the hours with the listing you actually chose (an earlier
 expiry is a failure); B, the model's own event (listings shorter than the horizon left out,
 whatever happened); C, the rule in use today (a shorter listing counts only when it sold).
-Any unit, the whole stack and the share sold are separate; a cancellation before the horizon
-is never a failure to sell under A and B. A horizon is mature once a sale inside it must have
+B is the outcome the calibration should measure; A judges the listing choice; C is kept only
+for comparison. A sale is read as happening during its listing, even when its mail came later
+(about an hour later is common); when the evidence cannot place a sale before or after the
+horizon, it stays undetermined and is shown as a range, never given a made-up time. Any unit,
+the whole stack and the share sold are separate; a post whose mails could belong to another
+post is never counted, whatever it shows; a cancellation before the horizon is never a failure
+to sell under A and B. The gear plan's chance is a different number (how often this item and
+suffix sold within the hours in its history, whatever the price) and is judged on its own. A horizon is mature once a sale inside it must have
 mailed (the horizon plus 8 hours), whatever the outcome; other margins and sales earlier than
 their mails are shown as sensitivities. Both pairings (the calibration's own and the unified
 engine) use one common population: your market, the window, evidence available at the run
-time, no unresolved import collision or decision conflict; every post left out has its
-reason.
+time (mails without an import time included), no unresolved import collision or decision
+conflict; every post left out has its reason.
 
 The same frozen cases are recounted under every combination of the pairing, the sales seen
 only through the auction data (all, without the possible overlaps, none), maturity and the

@@ -90,7 +90,8 @@ STEP = {"api": ("all", "none"), "pairing": ("A", "U"), "maturity": ("off", "on")
 API_LEVELS = ("all", "without_possible_overlaps", "none")
 EXCLUSIONS = ("other_market", "outside_window", "posted_after_cutoff",
               "evidence_after_cutoff", "import_time_unknown", "no_evidence_row",
-              "journal_conflict", "import_collision")
+              "journal_conflict", "import_collision", "mail_import_time_unknown")
+TIMING_LAGS = (1.0, 2.0, 4.0, 8.0)   # a sale may precede its mail by up to this (sensitivity)
 CONFLICTS = ("journal_conflict", "import_collision")
 
 
@@ -120,6 +121,7 @@ class Obs:
     mail: str = ""              # API cases: their sale mail
     available_at: int = 0       # when its evidence was imported (0: not known)
     excluded: str | None = None  # common population: None, else the reason
+    ambiguous: bool = False     # identity of the evidence ambiguous (never an outcome)
 
 
 def case_outcome(sold_after: float | None, ended_after: float | None, h: int) -> float | None:
@@ -134,45 +136,85 @@ def case_outcome(sold_after: float | None, ended_after: float | None, h: int) ->
     return None
 
 
-def _met_at(o: Obs, unit: str, shift: float) -> float | None:
-    """When the unit rule was met: the first sale (any) or the sale of the
-    last unit (full); sale times are mail times moved `shift` hours earlier."""
-    ts_ = sorted(max(0.0, t - shift) for t, _u in o.sales)
-    if not ts_:
+def _window(t: float, shift: float, lag: float | None, cap: int | None) -> tuple:
+    """What the evidence says about when one sale took place, as an interval
+    (earliest, latest) in hours after posting (review P0-67b). Its mail came
+    at t: the sale took place at or before t (moved `shift` hours earlier
+    for the sensitivity) and, when the listing is known (cap), no later than
+    the end of that listing: a sale mailed after the listing ended still
+    happened during it. lag None: the mail-time convention (the latest
+    possible time, labelled as such); lag L: the sale may have taken place
+    up to L hours before its mail, and the interval says so. No exact
+    timestamp is made up."""
+    hi = max(0.0, t - shift)
+    if cap is not None:
+        hi = min(hi, float(cap))
+    lo = hi if lag is None else max(0.0, min(hi, t - shift - lag))
+    return lo, hi
+
+
+def _met_at(o: Obs, unit: str, shift: float = 0.0, lag: float | None = None,
+            cap: int | None = None) -> tuple | None:
+    """When the unit rule was met, as (earliest, latest): the first sale
+    (any) or the sale of the last unit (full); None when it was not met."""
+    ws = [_window(t, shift, lag, cap) for t, _u in o.sales]
+    if not ws:
         return None
     if unit == "any":
-        return ts_[0]
-    return ts_[-1] if sum(u for _t, u in o.sales) >= o.quantity else None
+        return min(w[0] for w in ws), min(w[1] for w in ws)
+    if sum(u for _t, u in o.sales) < o.quantity:
+        return None
+    return max(w[0] for w in ws), max(w[1] for w in ws)
 
 
-def outcome(o: Obs, target: str, h: int, unit: str = "full",
-            shift: float = 0.0) -> float | None:
-    """The outcome of one observation for an estimand (review P0-67):
-    target C / B / A (TARGET_TEXT), unit full / any / fraction, sale times
-    moved `shift` hours before their mails. None = not defined (censored,
-    left out by the target, unresolved). A cancellation before the event is
-    decided is never a failure to sell under A and B; under C it is what
-    production does (an end like an expiry)."""
+def outcome(o: Obs, target: str, h: int, unit: str = "full", shift: float = 0.0,
+            lag: float | None = None) -> float | None:
+    """The outcome of one observation for an estimand (reviews P0-67 and
+    P0-67b): target C / B / A (TARGET_TEXT), unit full / any / fraction.
+    None = not defined: censored, left out by the target, unresolved,
+    ambiguous identity, or (lag given) a sale whose time relative to the
+    horizon the evidence cannot establish.
+
+    * C is production's rule on the mail time, unchanged (the comparator).
+    * B and A read a sale as happening during its listing (never after the
+      contracted duration, whenever the mail came). B needs a contracted
+      listing of at least h; A uses the effective horizon min(h, listing):
+      an expiry before h is a failure of the policy.
+    * A cancellation before the effective horizon is censored under A and
+      B; under C it is what production does (an end like an expiry).
+    * An ambiguous identity is never an outcome, whatever positive evidence
+      it has; an incomplete but unambiguous post can still establish a sale
+      ('any', or 'full' once every unit sold)."""
     if unit == "fraction" and target == "C":
         raise ValueError("the production rule has no fraction")
-    met = _met_at(o, "any" if unit == "fraction" else unit, shift)
+    if o.ambiguous:
+        return None
     if target == "C":
+        met = _met_at(o, unit, shift)
         if met is None and not o.complete:
             return None
-        return case_outcome(met, o.end_h, h)
+        return case_outcome(met[1] if met else None, o.end_h, h)
     exposure = o.listing
     if target == "B" and (exposure is None or exposure < h - EDGE_H):
         return None
-    full = _met_at(o, "full", shift) if unit == "fraction" else met
-    if full is not None and full <= h + EDGE_H:
+    eff = float(h) if target == "B" or exposure is None else float(min(h, exposure))
+    full = _met_at(o, "full" if unit == "fraction" else unit, shift, lag, exposure)
+    if full is not None and full[1] <= eff + EDGE_H:
         return 1.0
-    horizon = min(h, exposure) if exposure is not None else h
-    if o.cancel_h is not None and o.cancel_h < horizon - EDGE_H:
+    if full is not None and full[0] <= eff + EDGE_H:
+        return None          # the sale may or may not fall inside the horizon
+    if o.cancel_h is not None and o.cancel_h < eff - EDGE_H:
         return None
     if not o.complete:
         return None
     if unit == "fraction":
-        sold = sum(u for t, u in o.sales if max(0.0, t - shift) <= h + EDGE_H)
+        sold = 0
+        for t, u in o.sales:
+            lo, hi = _window(t, shift, lag, exposure)
+            if hi <= eff + EDGE_H:
+                sold += u
+            elif lo <= eff + EDGE_H:
+                return None
         return round(sold / o.quantity, 6) if o.quantity else None
     return 0.0
 
@@ -444,10 +486,13 @@ def fill_population(conn, region: str, scope: str, houses, now: int) -> dict:
 
 
 # -- the common eligible population (review P0-66) -------------------------------------------
-def population(posts: list, pa_all: dict, cutoff: int, row_of: dict) -> dict:
+def population(posts: list, pa_all: dict, cutoff: int, row_of: dict,
+               mail_unknown: set | frozenset = frozenset()) -> dict:
     """post key -> None (in the common eligible population) or the first
     reason it is out (EXCLUSIONS order). The same population for both
-    pairings; missing inputs are never clean."""
+    pairings; missing inputs are never clean. mail_unknown: posts whose
+    unified evidence includes a mail without an import time (review
+    P0-66b: availability unknown, never clean)."""
     out = {}
     for p in posts:
         r = row_of.get(p.key)
@@ -467,6 +512,8 @@ def population(posts: list, pa_all: dict, cutoff: int, row_of: dict) -> dict:
             why = "journal_conflict"
         elif r.get("import_collision") == 1:
             why = "import_collision"
+        elif p.key in mail_unknown:
+            why = "mail_import_time_unknown"
         else:
             why = None
         out[p.key] = why
@@ -516,9 +563,18 @@ def obs_a(pa: dict, models: set, attr: dict, item_attr, pop: dict, imported: dic
                        [(c.sold_after, c.quantity)] if c.sold_after is not None else [],
                        c.ended_after, c.ended_after if cancelled else None, True, seg, dur,
                        liq, mode, int((c.item_id, c.suffix) in models), mail,
-                       mail_avail.get(mail, 0) if api else imported.get(k, 0),
-                       None if api else pop.get(k, "no_evidence_row")))
+                       (mail_avail.get(mail) or 0) if api else imported.get(k, 0),
+                       (None if mail_avail.get(mail) else "mail_import_time_unknown") if api
+                       else _a_reason(pop.get(k, "no_evidence_row"),
+                                      mail_avail.get(pa["post_cases"][k][0]))))
     return out
+
+
+def _a_reason(why: str | None, mail_imported: int | None) -> str | None:
+    """A post case of pairing A whose own mail has no import time: its
+    evidence availability is unknown, so it is out of the clean scenarios
+    (the legacy reproduction keeps it: common=False)."""
+    return why if why is not None or mail_imported else "mail_import_time_unknown"
 
 
 def obs_u(posts: list, sem: dict, amb: dict, pa: dict, models: set, attr: dict, item_attr,
@@ -536,10 +592,9 @@ def obs_u(posts: list, sem: dict, amb: dict, pa: dict, models: set, attr: dict, 
         seg, dur, liq, mode = attr[p.key]
         out.append(Obs(p.key, "post", p.item_id, (p.item_id, p.suffix or ""), p.posted_at,
                        orr._weight(p.posted_at, now), p.quantity, p.duration_h,
-                       list(s["sales"]), s["end_h"], s["cancel_h"],
-                       bool(s["complete"]) and not amb.get(p.key), seg, dur, liq, mode,
-                       int((p.item_id, p.suffix or "") in models), "", p.imported_at or 0,
-                       pop[p.key]))
+                       list(s["sales"]), s["end_h"], s["cancel_h"], bool(s["complete"]),
+                       seg, dur, liq, mode, int((p.item_id, p.suffix or "") in models), "",
+                       p.imported_at or 0, pop[p.key], bool(amb.get(p.key))))
     api_uids = [u for u in pa["uids"] if u.startswith("api:")]
     api_cases = [c for c in pa["cases"] if c.source == "api"]
     for uid, a, c in zip(api_uids, pa["api_cases"], api_cases):
@@ -549,7 +604,8 @@ def obs_u(posts: list, sem: dict, amb: dict, pa: dict, models: set, attr: dict, 
         out.append(Obs(uid, "api", c.item_id, (c.item_id, c.suffix), c.posted_at, c.weight,
                        c.quantity, None, [(c.sold_after, c.quantity)], None, None, True, seg,
                        dur, liq, mode, int((c.item_id, c.suffix) in models), a["mail"],
-                       mail_avail.get(a["mail"], 0), None))
+                       mail_avail.get(a["mail"]) or 0,
+                       None if mail_avail.get(a["mail"]) else "mail_import_time_unknown"))
     return out
 
 
@@ -573,7 +629,7 @@ PRINCIPAL = tuple(LABELS)
 def select(obs: list[Obs], h: int, target: str = "C", api: str = "all",
            maturity: str = "off", overlaps: frozenset | set = frozenset(), cutoff: int = 0,
            margin: float = MAIL_LAG_H, unit: str = "full", shift: float = 0.0,
-           common: bool = True) -> list[tuple]:
+           common: bool = True, lag: float | None = None) -> list[tuple]:
     """The (observation, outcome) pairs of one scenario at horizon h, for
     the calibration consumer (items with a model). common: only the common
     eligible population (False: production as it ran)."""
@@ -586,9 +642,38 @@ def select(obs: list[Obs], h: int, target: str = "C", api: str = "all",
             continue
         if maturity == "on" and not mature_for(o.posted_at, h, cutoff, margin):
             continue
-        y = outcome(o, target, h, unit, shift)
+        y = outcome(o, target, h, unit, shift, lag)
         if y is not None:
             out.append((o, y))
+    return out
+
+
+def timing_uncertainty(obs: list[Obs]) -> dict:
+    """Review P0-67b: a sale may have taken place up to L hours before its
+    mail (and never after its listing ended). Per target A / B, unit and
+    horizon: how many outcomes the evidence establishes, how many it cannot
+    place relative to the horizon, the rate among the established ones and
+    bounds with the undetermined ones counted as non-sales then as sales.
+    L is a sensitivity, not a measured maximum delay."""
+    out: dict = {}
+    for target in ("B", "A"):
+        for unit in ("full", "any"):
+            for lag in TIMING_LAGS:
+                per = {}
+                for h in HORIZONS:
+                    known = select(obs, h, target, unit=unit, lag=lag)
+                    conv = {o.uid for o, _y in select(obs, h, target, unit=unit)}
+                    undecided = len(conv) - len(known)
+                    kn = {x.uid for x, _y in known}
+                    w_und = sum(o.weight for o in obs if o.uid in conv and o.uid not in kn)
+                    wk = sum(o.weight for o, _y in known)
+                    ws = sum(o.weight * y for o, y in known)
+                    tot = wk + w_und
+                    per[h] = {"established": len(known), "undetermined": undecided,
+                              "rate_established": _r4(ws / wk) if wk else None,
+                              "lower": _r4(ws / tot) if tot else None,
+                              "upper": _r4((ws + w_und) / tot) if tot else None}
+                out[f"{target}|{unit}|lag<={lag:g}h"] = per
     return out
 
 
@@ -842,7 +927,9 @@ def outcome_classes(obs: list[Obs], h: int) -> dict:
         if not o.model or o.excluded is not None:
             continue
         by_h = sum(u for t, u in o.sales if t <= h + EDGE_H)
-        if by_h >= o.quantity:
+        if o.ambiguous:
+            c = "ambiguous_identity"
+        elif by_h >= o.quantity:
             c = "full_sale_by_h"
         elif by_h > 0:
             c = "partial_sale_by_h"
@@ -881,9 +968,30 @@ def semantics_table(obs: dict, cutoff: int) -> dict:
             "weighted_rate": _r4(_rate(s))} for h in HORIZONS}
             for target in ("C", "B") for m in MATURITY_MARGINS}
         out[pairing] = {"targets_x_units": t, "sale_timing_shift": shifts,
+                        "sale_timing_uncertainty": timing_uncertainty(o),
                         "maturity_margin": margins,
                         "outcome_classes": {h: outcome_classes(o, h) for h in HORIZONS}}
     return out
+
+
+def mail_after_listing_end(obs: list[Obs]) -> dict:
+    """Sales whose mail came after the listing had ended (review P0-67b):
+    the sale happened during the listing, the mail later. Production's rule
+    reads the mail time, so at h = the listing such a sale counts as 'sold
+    later'; targets A and B read it as a sale within the listing."""
+    out: dict = defaultdict(lambda: {"sales": 0, "after_end": 0, "hours_after_end": []})
+    for o in obs:
+        if o.excluded is not None or o.listing is None:
+            continue
+        for t, _u in o.sales:
+            r = out[str(o.listing)]
+            r["sales"] += 1
+            if t > o.listing + EDGE_H:
+                r["after_end"] += 1
+                r["hours_after_end"].append(t - o.listing)
+    return {k: {"sales": v["sales"], "mailed_after_listing_end": v["after_end"],
+                "hours_after_end": _quantiles(v["hours_after_end"])}
+            for k, v in sorted(out.items())}
 
 
 def populations_by_target(obs: list[Obs]) -> dict:
@@ -944,9 +1052,19 @@ def model_semantics(conn, region: str, posts: list, pop: dict) -> dict:
                             " the app price; the listing it fills in can differ"
                             " (Data.DurationIndex: user duration, gear plan hours, wall"
                             " hours, else the app's l<H>)",
+        "gear_plan_chance": "a different quantity (Data.GearPlan, gearprice): the share of"
+                            " this item + suffix that sold within 2 / 8 / 24 h in its"
+                            " history, not conditioned on the price; the plan lists for the"
+                            " hours of the best expected value and shows that share for"
+                            " those hours. It is not raw_prob and is evaluated on its own"
+                            " semantics, variant, model version and listing",
         "posts_in_population": len(keys),
         "sell_within_x_listing": dict(sorted(rows.items())),
-        "chance_horizon_longer_than_listing": dict(sorted(shorter.items())),
+        "recorded_sellwithin_longer_than_listing": dict(sorted(shorter.items())),
+        "mismatch_meaning": "recorded sellWithin / listing mismatches: a possible"
+                            " forecast/action consistency issue, NOT confirmed wrong shown"
+                            " chances (the shown chance is not in this backup; gear plans"
+                            " show their own hours)",
         "note": "sell_within is not known for posts imported before it was recorded"}
 
 
@@ -1271,13 +1389,14 @@ def compute(conn, region: str = REGION) -> dict:
         posts, mails = oc.load(conn, region)
         rec = oc.reconcile(posts, mails)
         links = oc.api_links(conn, region, posts)
-        mail_avail = {m.key: m.imported_at or 0 for m in mails}
+        mail_avail = {m.key: m.imported_at for m in mails}
     retro_posts, retro_mails = oc.load(conn, region)
     u = ts.u_links(rec)
     mail_of = {m.key: m for m in mails}
     sem = {p.key: semantics(p, u.get(p.key, []), mail_of) for p in posts}
     amb = rec.ambiguous_posts()
-    pop = population(posts, pa_all, cutoff, row_of)
+    mail_unknown = {k for k, ls in u.items() if any(not mail_avail.get(mk) for mk, _n in ls)}
+    pop = population(posts, pa_all, cutoff, row_of, mail_unknown)
     imported = {p.key: p.imported_at or 0 for p in posts}
     attr, item_attr = _attrs(conn, region, market, posts, prow)
     inv = consumers(pa, pa_all, began)
@@ -1365,6 +1484,8 @@ def compute(conn, region: str = REGION) -> dict:
         "populations_by_target": {"A": populations_by_target(obs["A"]),
                                   "U": populations_by_target(obs["U"])},
         "short_listings": {"A": short_listings(obs["A"]), "U": short_listings(obs["U"])},
+        "mail_after_listing_end": {"A": mail_after_listing_end(obs["A"]),
+                                   "U": mail_after_listing_end(obs["U"])},
         "complete_vs_binary": complete_vs_binary(obs["U"]),
         "mail_lag": mail_lag(conn, region, posts, sem, links, pop),
         "api_item_effects": api_item_effects(obs["A"]),
