@@ -21,7 +21,8 @@ HOUSE = House(110, "Alliance Auction House", "alliance", 2)
 OTHER = House(111, "Horde Auction House", "horde", 2)
 ZERO = {"ended_then_seen_again": 0, "kept_not_repairable": 0, "kept_identity_conflict": 0,
         "sold_more_than_listed": 0, "open_with_outcome": 0, "identity_conflicts": 0,
-        "identity_conflict_episodes": 0, "negative_hourly_sales": 0}
+        "identity_conflict_episodes": 0, "negative_hourly_sales": 0,
+        "rollup_days_not_redone": {"incomplete": 0, "unknown": 0}}
 
 
 @pytest.fixture
@@ -532,26 +533,41 @@ def test_restore_after_a_later_ending_is_refused(tmp_path, flag):
     out = restore(db, batch)
     assert full(db.conn) == before
     db.close()
-    assert out["reasons"] == [f"{HOUSE.id}/1: changed since the repair"]
+    assert out["refused"] and out["reasons"][0].startswith("maintenance boundary")
 
 
-def test_restore_after_unrelated_ingestion_is_exact(tmp_path, flag):
-    """The repaired rows are unchanged: the result is the database without
-    the repair plus the same later pictures."""
+def test_restore_after_unrelated_ingestion_is_refused(tmp_path, flag):
+    """P0-54b: a later download that changes only other auctions leaves the
+    repaired rows as the repair left them, yet the restore is refused (the
+    maintenance boundary): exact recovery is not established after any new
+    picture. Nothing is changed by the refusal."""
     flag(False)
     later = [[a(2, 2589, 1, "VERY_LONG", unit_price=150), FILL[6]], [FILL[7]]]
-    plain = HistoryDB(tmp_path / "plain.db")
-    gap_story(plain)
-    gap_story(plain, picture=later, start=5)
     db = HistoryDB(tmp_path / "h.db")
     gap_story(db)
     batch = repair(db)["batch"]
+    repaired_row = db.conn.execute("SELECT * FROM auctions WHERE auction_id=1").fetchone()
     gap_story(db, picture=later, start=5)
+    assert db.conn.execute("SELECT * FROM auctions WHERE auction_id=1").fetchone() == \
+        repaired_row                                                   # untouched
+    before = full(db.conn)
     out = restore(db, batch)
-    assert out["restored"] == 1
-    assert full(db.conn) == full(plain.conn)
+    assert out["restored"] == 0 and out["reasons"][0].startswith("maintenance boundary")
+    assert full(db.conn) == before
     db.close()
-    plain.close()
+
+
+def test_an_immediate_restore_after_a_rollup_rebuild_is_allowed(tmp_path, flag):
+    """P0-54b: rebuilding the rollups (stats.db) is safe maintenance."""
+    flag(False)
+    db = HistoryDB(tmp_path / "h.db")
+    gap_story(db)
+    old = full(db.conn)
+    batch = repair(db)["batch"]
+    statistics_run(db.conn)
+    rebuilt(db.conn)                                                   # full rollup rebuild
+    assert restore(db, batch)["restored"] == 1 and full(db.conn) == old
+    db.close()
 
 
 def test_restore_after_several_repairs_goes_newest_first(tmp_path, flag):
@@ -698,35 +714,241 @@ def test_a_crash_before_the_watermark_only_adds_the_days_up_again(tmp_path, flag
     db.close()
 
 
-def test_a_day_that_lost_auctions_to_retention_keeps_its_stored_sums(tmp_path, flag):
+def retention_story(db):
+    """FILL[0] ends at +1 h; auction 1 first ends at +3 h, the same day."""
+    for h, pic in enumerate([[FILL[0]], [FILL[1]]]):
+        assert db.record("eu", HOUSE, pic, t(h), f"r{h}")
+    gap_story(db, start=2)
+
+
+def test_a_partly_pruned_day_keeps_its_stored_sums(tmp_path, flag):
+    """P0-55b: prune_auctions records where it deleted; the day of the
+    boundary lost some ends, so it is never added up from the survivors."""
     flag(False)
     db = HistoryDB(tmp_path / "h.db")
-    gap_story(db, picture=[[FILL[0]], [FILL[1]]])                       # the first pictures
-    gap_story(db, start=72)                                             # 3 days later
+    retention_story(db)
     statistics_run(db.conn)
-    with write_tx(db.conn):                       # retention: the ends of +72 h deleted
-        db.conn.execute("DELETE FROM auctions WHERE ended_at < ? AND auction_id != 1",
-                        (ts(76),))
-    assert kpis._complete_from(db.conn, "eu", HOUSE.id) == ts(73) // 86400 + 1
+    assert ts(1) // 86400 == ts(3) // 86400
+    db.prune_auctions(1, t(2) + timedelta(days=1))                    # cutoff +2 h
+    assert kpis._meta(db.conn, f"{history.PRUNED_BEFORE_KEY}eu:{HOUSE.id}") == str(ts(2))
+    day = ts(3) // 86400
+    assert kpis.day_status(db.conn, "eu", HOUSE.id, day) == "incomplete"
+    assert kpis.day_status(db.conn, "eu", HOUSE.id, day + 1) == "complete"
     stored = dump_rollups(db.conn)
     repair(db, 80)
     kpis.redo_reopened_days(db.conn)
     kept = json.loads(kpis._meta(db.conn, kpis.REOPEN_KEPT_KEY))
-    assert kept == [["eu", HOUSE.id, ts(73) // 86400]]
+    assert kept == [["eu", HOUSE.id, day, "incomplete"]]
     assert dump_rollups(db.conn) == stored        # never rebuilt from the surviving rows
+    inv = lifecycle.invariants(db.conn, "eu")
+    assert inv["rollup_days_not_redone"] == {"incomplete": 1, "unknown": 0}
+    db.close()
+
+
+def test_a_prune_that_deletes_nothing_moves_no_boundary(tmp_path, flag):
+    flag(False)
+    db = HistoryDB(tmp_path / "h.db")
+    retention_story(db)
+    db.prune_auctions(30, t(5))
+    assert kpis._meta(db.conn, f"{history.PRUNED_BEFORE_KEY}eu:{HOUSE.id}") is None
+    assert kpis.day_status(db.conn, "eu", HOUSE.id, ts(3) // 86400) == "complete"
+    db.close()
+
+
+def test_an_old_database_without_a_watermark_is_unknown_not_complete(tmp_path, flag):
+    """P0-55b: a database that had auctions before migration 26 may have been
+    pruned without a record: the day of its oldest surviving end (and any
+    earlier) is unknown; an empty surviving history says nothing."""
+    flag(False)
+    db = HistoryDB(tmp_path / "h.db")
+    retention_story(db)
+    statistics_run(db.conn)
+    with write_tx(db.conn):                       # as before migration 26
+        db.conn.execute("DELETE FROM meta WHERE key=?", (history.PRUNE_TRACKED_KEY,))
+        db.conn.execute("UPDATE meta SET value='25' WHERE key='schema_version'")
+    db.close()
+    db = HistoryDB(tmp_path / "h.db")             # migration 26 runs
+    assert kpis._meta(db.conn, history.PRUNE_TRACKED_KEY) == "0"
+    oldest = ts(1) // 86400
+    assert kpis.day_status(db.conn, "eu", HOUSE.id, oldest) == "unknown"
+    assert kpis.day_status(db.conn, "eu", HOUSE.id, oldest - 3) == "unknown"
+    assert kpis.day_status(db.conn, "eu", HOUSE.id, oldest + 1) == "complete"
+    assert kpis.day_status(db.conn, "eu", OTHER.id, oldest + 1) == "unknown"   # no rows
+    stored = dump_rollups(db.conn)
+    repair(db, 80)
+    kpis.redo_reopened_days(db.conn)
+    assert json.loads(kpis._meta(db.conn, kpis.REOPEN_KEPT_KEY)) == \
+        [["eu", HOUSE.id, oldest, "unknown"]]
+    assert dump_rollups(db.conn) == stored
+    assert lifecycle.invariants(db.conn, "eu")["rollup_days_not_redone"] == \
+        {"incomplete": 0, "unknown": 1}
+    db.prune_auctions(1, t(2) + timedelta(days=1))   # a later prune is recorded
+    assert kpis.day_status(db.conn, "eu", HOUSE.id, oldest) == "incomplete"
+    db.close()
+
+
+def test_a_new_database_tracks_retention_from_the_start(tmp_path):
+    db = HistoryDB(tmp_path / "h.db")
+    assert kpis._meta(db.conn, history.PRUNE_TRACKED_KEY) == "1"
+    assert kpis.day_status(db.conn, "eu", HOUSE.id, 0) == "complete"   # nothing deleted
     db.close()
 
 
 # -- invariants and the command --------------------------------------------------------------
-def test_invariants_split_new_violations_from_old_ones(tmp_path, flag):
+def baseline(db, h=9):
+    with write_tx(db.conn):
+        return lifecycle.record_baseline(db.conn, "eu", ts(h))
+
+
+def test_no_baseline_is_not_measurable(tmp_path):
+    db = HistoryDB(tmp_path / "h.db")
+    out = lifecycle.compare_baseline(db.conn, "eu", 7)
+    db.close()
+    assert out["measurable"] is False
+
+
+def test_the_baseline_splits_pre_existing_worsened_new_and_resolved(tmp_path, flag):
+    """P0-59: an existing violation whose excess sold units grow is
+    worsened, a negative hourly row is new, a repaired one is resolved."""
     flag(False)
     db = HistoryDB(tmp_path / "h.db")
     gap_story(db)
-    inv = lifecycle.invariants(db.conn, "eu", since=ts(3))
+    bid = baseline(db)
+    same = lifecycle.compare_baseline(db.conn, "eu", bid)
+    assert same["sold_more_than_listed"]["pre_existing"] == 1
+    assert same["ended_then_seen_again"]["pre_existing"] == 1
+    assert all(same[k]["new_count"] == 0 and same[k]["worsened_count"] == 0
+               for k in lifecycle.VIOLATIONS)
+    with write_tx(db.conn):                       # the excess grows (simulated)
+        db.conn.execute("UPDATE auctions SET sold_quantity = sold_quantity + 2 WHERE"
+                        " auction_id=1")
+        db.conn.execute("UPDATE sales_hourly SET expired = -1 WHERE item_id = 2589 AND hour ="
+                        f" {hour(1)}")
+    out = lifecycle.compare_baseline(db.conn, "eu", bid)
+    assert out["sold_more_than_listed"]["worsened"] == [f"{HOUSE.id}:1"]
+    assert out["negative_hourly_sales"]["new_count"] == 1
+    with write_tx(db.conn):
+        db.conn.execute("UPDATE sales_hourly SET expired = 0 WHERE item_id = 2589 AND hour ="
+                        f" {hour(1)}")
+        db.conn.execute("UPDATE auctions SET sold_quantity = sold_quantity - 2 WHERE"
+                        " auction_id=1")
+    repair(db)
+    out = lifecycle.compare_baseline(db.conn, "eu", bid)
+    assert out["ended_then_seen_again"]["resolved"] == 1
+    assert out["sold_more_than_listed"]["resolved"] == 1
     db.close()
-    assert inv["ended_then_seen_again"] == 1 and inv["sold_more_than_listed"] == 1
-    assert inv["new_since"] == {"since": ts(3), "ended_then_seen_again": 0,
-                                "sold_more_than_listed": 0, "open_with_outcome": 0}
+
+
+def test_an_auction_ended_before_activation_and_seen_again_after_is_new(tmp_path, flag):
+    """P0-59: first seen and ended before the baseline, listed again after:
+    with the old code a new violation (whenever it was first seen); with
+    the setting on a prevention, counted since the baseline."""
+    for on in (False, True):
+        flag(False)
+        db = HistoryDB(tmp_path / f"h{on}.db")
+        gap_story(db, picture=[[a(1, 2589, 5, "LONG", unit_price=100), FILL[0]], [FILL[1]]])
+        bid = baseline(db, 1)
+        flag(on)
+        assert db.record("eu", HOUSE, [a(1, 2589, 4, "LONG", unit_price=100), FILL[2]], t(2),
+                         "again")
+        out = lifecycle.compare_baseline(db.conn, "eu", bid)
+        db.close()
+        assert out["ended_then_seen_again"]["new"] == ([] if on else [f"{HOUSE.id}:1"])
+        assert out["since_baseline"]["prevented"] == (1 if on else 0)
+
+
+def test_a_skipped_case_after_the_baseline_is_reported(tmp_path, flag):
+    flag(False)
+    db = HistoryDB(tmp_path / "h.db")
+    gap_story(db, picture=[[a(1, 2589, 5, "LONG", unit_price=100), FILL[0]], [FILL[1]],
+                           [a(1, 2589, 5, "LONG", unit_price=100), FILL[2]]])
+    bid = baseline(db, 3)
+    flag(True)                                    # already seen again: not prevented
+    assert db.record("eu", HOUSE, [a(1, 2589, 5, "LONG", unit_price=100), FILL[3]], t(3), "x")
+    out = lifecycle.compare_baseline(db.conn, "eu", bid)
+    db.close()
+    assert out["since_baseline"]["skipped_or_unrecoverable"] == \
+        {"unrecoverable:seen_again_before_prevention": 1}
+    assert out["ended_then_seen_again"]["worsened"] == [f"{HOUSE.id}:1"]   # never a pass
+
+
+# -- backup identity (P0-54b) ---------------------------------------------------------------
+def make_backup(data, folder, stamp, parts=("main", "stats", "addon")):
+    """A verified backup of every part of data/history.db (sqlite backup)."""
+    folder.mkdir(exist_ok=True)
+    files = backup._files_of(folder, stamp)
+    names = {"main": "history.db", "stats": "stats.db", "addon": "addon.db"}
+    for part in parts:
+        src = sqlite3.connect(data / names[part])
+        dst = sqlite3.connect(files[part])
+        src.backup(dst)
+        dst.close()
+        src.close()
+    backup.record_check(folder, stamp, "ok", list(parts))
+    return files
+
+
+def edit(path, sql):
+    c = sqlite3.connect(path)
+    c.execute(sql)
+    c.commit()
+    c.close()
+
+
+def matches(data, folder, stamp):
+    db = HistoryDB(data / "history.db")
+    try:
+        return lifecycle.backup_matches(db.conn, str(folder), stamp, "eu")
+    finally:
+        db.close()
+
+
+def test_backup_identity_is_the_evidence_not_the_newest_picture(tmp_path, flag):
+    flag(False)
+    data = tmp_path / "data"
+    data.mkdir()
+    db = HistoryDB(data / "history.db")
+    gap_story(db)
+    db.close()
+    folder = tmp_path / "backups"
+    make_backup(data, folder, "ok")
+    assert matches(data, folder, "ok") == ""
+    # the same newest picture (MAX(taken_at)) but another picture universe
+    files = make_backup(data, folder, "universe")
+    newest = sqlite3.connect(files["main"]).execute("SELECT MAX(taken_at) FROM snapshots"
+                                                    ).fetchone()[0]
+    edit(files["main"], f"DELETE FROM snapshots WHERE taken_at = {ts(1)}")
+    assert sqlite3.connect(files["main"]).execute("SELECT MAX(taken_at) FROM snapshots"
+                                                  ).fetchone()[0] == newest
+    assert "snapshots" in matches(data, folder, "universe")
+    # the same pictures but other evidence for a row to repair
+    files = make_backup(data, folder, "rows")
+    edit(files["main"], "UPDATE auctions SET sold_quantity = 4 WHERE auction_id = 1")
+    assert "candidates" in matches(data, folder, "rows")
+    # the hourly row of a first end differs
+    files = make_backup(data, folder, "hourly")
+    edit(files["main"], "UPDATE sales_hourly SET sold = sold + 1")
+    assert "first_end_hours" in matches(data, folder, "hourly")
+
+
+def test_a_backup_with_a_missing_or_broken_part_is_refused(tmp_path, flag):
+    flag(False)
+    data = tmp_path / "data"
+    data.mkdir()
+    db = HistoryDB(data / "history.db")
+    gap_story(db)
+    db.close()
+    folder = tmp_path / "backups"
+    make_backup(data, folder, "main-only", parts=("main",))
+    assert "no stats part" in matches(data, folder, "main-only")
+    files = make_backup(data, folder, "gone")
+    files["stats"].unlink()                                           # deleted afterwards
+    assert "not VERIFIED" in matches(data, folder, "gone")
+    files = make_backup(data, folder, "broken")
+    with open(files["addon"], "r+b") as f:                             # corrupted afterwards
+        f.seek(0)
+        f.write(b"not a database at all" * 10)
+    assert "integrity" in matches(data, folder, "broken")
 
 
 def test_the_command_needs_a_verified_current_backup(tmp_path, flag, capsys):
@@ -742,7 +964,7 @@ def test_the_command_needs_a_verified_current_backup(tmp_path, flag, capsys):
     folder.mkdir()
     shutil.copyfile(data / "history.db", folder / "history-s1.db")
     assert lifecycle.main(["repair", path, "--backup", str(folder), "s1"]) == 2   # unchecked
-    backup.record_check(folder, "s1", "ok", ["main"])
+    make_backup(data, folder, "s1")
     capsys.readouterr()
     assert lifecycle.main(["repair", path, "--dry-run"]) == 0
     assert json.loads(capsys.readouterr().out)["rows"] == 1
@@ -753,3 +975,8 @@ def test_the_command_needs_a_verified_current_backup(tmp_path, flag, capsys):
     assert lifecycle.main(["restore", path, "--batch", batch, "--dry-run"]) == 0
     assert lifecycle.main(["restore", path, "--batch", batch]) == 0
     assert lifecycle.main(["restore", path, "--batch", batch]) == 2   # already restored
+    capsys.readouterr()
+    assert lifecycle.main(["baseline", path]) == 0
+    bid = json.loads(capsys.readouterr().out)["baseline_id"]
+    assert lifecycle.main(["check", path, "--baseline", str(bid)]) == 0
+    assert json.loads(capsys.readouterr().out)["against_baseline"]["measurable"] is True

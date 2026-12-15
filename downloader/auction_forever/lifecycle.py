@@ -333,6 +333,8 @@ def repair(c: sqlite3.Connection, region: str, at: int, during_hour: str = "new_
         labels[label] = labels.get(label, 0) + 1
         evidence[ev] = evidence.get(ev, 0) + 1
         items.add(b["item_id"])
+    c.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+              (BOUNDARY_KEY + batch, json.dumps(boundary(c), sort_keys=True)))
     return {"batch": batch, "candidates": len(rows), "rows": repaired,
             "skipped_already_recorded": still_skipped,
             "evidence": dict(sorted(evidence.items())), "new_labels": dict(sorted(labels.items())),
@@ -377,6 +379,13 @@ def restore(c: sqlite3.Connection, region: str, batch: str, at: int,
         refused.append(PREVENTION_NOT_RESTORABLE)
     elif any(r[7] is not None for r in recs):
         refused.append(f"{batch} was restored already")
+    else:
+        kept = c.execute("SELECT value FROM meta WHERE key=?", (BOUNDARY_KEY + batch,)
+                         ).fetchone()
+        if kept is None or json.loads(kept[0]) != boundary(c):
+            refused.append("maintenance boundary: a picture was downloaded or the hourly sales"
+                           " changed after the repair; exact recovery is not established"
+                           " (restore the verified backup made before the repair)")
     todo = [r for r in recs if r[3] == "historical"] if not refused else []
     totals: dict = {}
     for rid, house, aid, _kind, _before, after, sales, _done in todo:
@@ -438,17 +447,18 @@ def changed_days(c: sqlite3.Connection, since_id: int = 0) -> tuple[dict, int]:
     return out, newest
 
 
-def invariants(c: sqlite3.Connection, region: str, since: int | None = None) -> dict:
+def invariants(c: sqlite3.Connection, region: str) -> dict:
     """The deterministic checks of docs/audit/21 §4 on one database (counts;
     zero = holds). Known identity conflicts and rows recorded as not
-    repairable are counted apart, never forced. With since (the activation
-    time), each violation is split into pre-existing and new: new = an end
-    recorded, or an auction first seen, at or after since."""
+    repairable are counted apart, never forced. New, worsened and resolved
+    violations after an activation: record_baseline / compare_baseline."""
     q = lambda sql, a=(region,): c.execute(sql, a).fetchone()[0] or 0  # noqa: E731
     marked = ("SELECT 1 FROM auction_reopenings r WHERE r.region=a.region AND"
               " r.house_id=a.house_id AND r.auction_id=a.auction_id AND r.kind IN ({}))")
     again = "a.region=? AND a.ended_at IS NOT NULL AND a.last_seen >= a.ended_at"
-    out = {
+    from . import kpis
+    kept = json.loads(kpis._meta(c, kpis.REOPEN_KEPT_KEY) or "[]")
+    return {
         "ended_then_seen_again": q(f"SELECT COUNT(*) FROM auctions a WHERE {again} AND NOT"
                                    f" EXISTS ({marked.format(repr('identity_conflict'))}"
                                    f" AND NOT EXISTS ({marked.format(repr('skipped'))}"),
@@ -468,57 +478,198 @@ def invariants(c: sqlite3.Connection, region: str, since: int | None = None) -> 
                                         " region=? AND kind='identity_conflict'"),
         "negative_hourly_sales": q("SELECT COUNT(*) FROM sales_hourly WHERE region=? AND"
                                    " (sold < 0 OR unknown < 0 OR expired < 0 OR"
-                                   " sold_value < 0)")}
-    if since is not None:
-        new = "(a.ended_at >= ? OR a.first_seen >= ?)"
-        out["new_since"] = {
-            "since": since,
-            "ended_then_seen_again": q(f"SELECT COUNT(*) FROM auctions a WHERE {again} AND"
-                                       f" {new}", (region, since, since)),
-            "sold_more_than_listed": q("SELECT COUNT(*) FROM auctions a WHERE a.region=? AND"
-                                       f" a.sold_quantity > a.start_quantity AND {new}",
-                                       (region, since, since)),
-            "open_with_outcome": q("SELECT COUNT(*) FROM auctions a WHERE a.region=? AND"
-                                   " a.ended_at IS NULL AND a.outcome IS NOT NULL AND"
-                                   " a.first_seen >= ?", (region, since))}
+                                   " sold_value < 0)"),
+        # Rollup days a change touched but that were kept as stored because
+        # retention may have deleted some of their ends (kpis.day_status):
+        # unresolved, never a pass.
+        "rollup_days_not_redone": {
+            status: sum(1 for k in kept if k[0] == region and k[-1] == status)
+            for status in ("incomplete", "unknown")}}
+
+
+# -- activation baseline (review P0-59) --------------------------------------------------
+VIOLATIONS = ("ended_then_seen_again", "sold_more_than_listed", "open_with_outcome",
+              "negative_hourly_sales")
+
+
+def violations(c: sqlite3.Connection, region: str) -> dict[str, dict]:
+    """Every violation by kind, keyed per auction (house:auction) or hourly
+    row (house:item:hour), with the value that says whether it worsened:
+    the last sighting of an ended-then-seen auction, the units sold beyond
+    the listed ones, the most negative column of an hourly row."""
+    out: dict[str, dict] = {k: {} for k in VIOLATIONS}
+    for house, aid, last in c.execute(
+            "SELECT house_id, auction_id, last_seen FROM auctions WHERE region=? AND ended_at"
+            " IS NOT NULL AND last_seen >= ended_at", (region,)):
+        out["ended_then_seen_again"][f"{house}:{aid}"] = last
+    for house, aid, extra in c.execute(
+            "SELECT house_id, auction_id, sold_quantity - start_quantity FROM auctions WHERE"
+            " region=? AND sold_quantity > start_quantity", (region,)):
+        out["sold_more_than_listed"][f"{house}:{aid}"] = extra
+    for house, aid in c.execute("SELECT house_id, auction_id FROM auctions WHERE region=? AND"
+                                " ended_at IS NULL AND outcome IS NOT NULL", (region,)):
+        out["open_with_outcome"][f"{house}:{aid}"] = 1
+    for house, item, hour, low in c.execute(
+            "SELECT house_id, item_id, hour, MIN(sold, unknown, expired, sold_value) FROM"
+            " sales_hourly WHERE region=? AND MIN(sold, unknown, expired, sold_value) < 0",
+            (region,)):
+        out["negative_hourly_sales"][f"{house}:{item}:{hour}"] = -low
     return out
 
 
-# -- the offline command (docs/audit/21 §8) ------------------------------------------------
-def _backup_is_current(conn: sqlite3.Connection, folder: str, stamp: str) -> str:
-    """'' when the backup <folder>/<stamp> is VERIFIED and holds every
-    picture of the database (no download since), else why not."""
+def record_baseline(c: sqlite3.Connection, region: str, at: int) -> int:
+    """Stores every current violation (and the newest audit record) as the
+    activation baseline. Returns its id. The caller commits."""
+    bid = c.execute("SELECT COALESCE(MAX(baseline_id), 0) + 1 FROM lifecycle_baseline"
+                    ).fetchone()[0]
+    rows = [(bid, region, kind, key, value, at)
+            for kind, found in violations(c, region).items() for key, value in found.items()]
+    rows.append((bid, region, "audit_max_id", "-", c.execute(
+        "SELECT COALESCE(MAX(id), 0) FROM auction_reopenings").fetchone()[0], at))
+    c.executemany("INSERT INTO lifecycle_baseline (baseline_id, region, kind, key, value, at)"
+                  " VALUES (?,?,?,?,?,?)", rows)
+    return bid
+
+
+def compare_baseline(c: sqlite3.Connection, region: str, baseline_id: int) -> dict:
+    """Against an activation baseline: per kind the violations unchanged
+    (pre-existing), worsened (value grew), resolved and new (not in the
+    baseline, whenever the auction was first seen or ended), and the skips,
+    unrecoverable cases and identity-conflict episodes recorded since. A
+    baseline that is not there is 'not measurable', never a pass."""
+    base: dict[str, dict] = {k: {} for k in VIOLATIONS}
+    audit = None
+    for kind, key, value in c.execute("SELECT kind, key, value FROM lifecycle_baseline WHERE"
+                                      " baseline_id=? AND region=?", (baseline_id, region)):
+        if kind == "audit_max_id":
+            audit = value
+        else:
+            base.setdefault(kind, {})[key] = value
+    if audit is None:
+        return {"baseline_id": baseline_id, "measurable": False,
+                "why": "no such baseline: not measurable (never a pass)"}
+    now = violations(c, region)
+    out: dict = {"baseline_id": baseline_id, "measurable": True}
+    for kind in VIOLATIONS:
+        b, n = base.get(kind, {}), now[kind]
+        out[kind] = {"pre_existing": sum(1 for k in n if k in b and n[k] <= b[k]),
+                     "worsened": sorted(k for k in n if k in b and n[k] > b[k])[:50],
+                     "worsened_count": sum(1 for k in n if k in b and n[k] > b[k]),
+                     "new": sorted(k for k in n if k not in b)[:50],
+                     "new_count": sum(1 for k in n if k not in b),
+                     "resolved": sum(1 for k in b if k not in n)}
+    since = dict(((kind, ev), n) for kind, ev, n in c.execute(
+        "SELECT kind, evidence, COUNT(*) FROM auction_reopenings WHERE id > ? AND region=? AND"
+        " kind IN ('skipped', 'identity_conflict') GROUP BY 1, 2", (audit, region)))
+    out["since_baseline"] = {
+        "skipped_or_unrecoverable": {ev: n for (k, ev), n in since.items() if k == "skipped"},
+        "identity_conflict_episodes": {ev: n for (k, ev), n in since.items()
+                                       if k == "identity_conflict"},
+        "prevented": c.execute("SELECT COUNT(*) FROM auction_reopenings WHERE id > ? AND"
+                               " region=? AND kind='prevented'", (audit, region)).fetchone()[0]}
+    return out
+
+
+# -- maintenance boundary and backup identity (review P0-54b) ------------------------------
+BOUNDARY_KEY = "lifecycle_boundary:"
+
+
+def _sha(rows) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    for r in rows:
+        h.update(repr(tuple(r)).encode())
+    return h.hexdigest()
+
+
+def boundary(c: sqlite3.Connection) -> dict:
+    """What a later download or any other change of the evidence would
+    change: every picture (id, house, time, content) and the hourly sales
+    totals. Rollups (stats.db) are not part of it: rebuilding them is safe."""
+    return {"snapshots": _sha(c.execute("SELECT id, region, house_id, taken_at, content_hash"
+                                        " FROM snapshots ORDER BY id")),
+            "sales_hourly": list(c.execute("SELECT COUNT(*), SUM(sold), SUM(sold_value),"
+                                           " SUM(unknown), SUM(expired) FROM sales_hourly"
+                                           ).fetchone())}
+
+
+def evidence(c: sqlite3.Connection, region: str) -> dict:
+    """The evidence a repair reads: the picture universe, the rows it would
+    repair (whole rows), the hourly rows of their first ends and the audit
+    records (missing table = empty)."""
+    rows = c.execute(f"SELECT {_ROW}, house_id FROM auctions WHERE region=? AND ended_at IS"
+                     " NOT NULL AND last_seen >= ended_at ORDER BY house_id, auction_id",
+                     (region,)).fetchall()
+    n = len(_COLS)
+    hourly = [_hourly(c, region, r[n], r[1], _hour(r[8])) for r in rows]
+    try:
+        audit = _sha(c.execute("SELECT id, region, house_id, auction_id, kind, evidence,"
+                               " before_row, after_row, sales_delta, restored_at FROM"
+                               " auction_reopenings ORDER BY id"))
+    except sqlite3.OperationalError:
+        audit = _sha([])
+    return {"snapshots": _sha(c.execute("SELECT id, region, house_id, taken_at, content_hash"
+                                        " FROM snapshots ORDER BY id")),
+            "candidates": _sha(rows),
+            "first_end_hours": _sha(sorted(json.dumps(h, sort_keys=True) for h in hourly)),
+            "audit": audit}
+
+
+def backup_matches(conn: sqlite3.Connection, folder: str, stamp: str, region: str) -> str:
+    """'' when the backup <folder>/<stamp> represents the database to be
+    repaired, else why not: VERIFIED by its record, every part the database
+    has present and passing a quick integrity check now, and the same
+    pictures, candidate rows, first-end hourly rows and audit records."""
     from pathlib import Path
 
-    from . import backup
-    if backup.state(Path(folder), stamp) != backup.VERIFIED:
-        return f"backup {stamp} is not VERIFIED (backup.state)"
-    path = Path(folder) / f"{backup.PREFIX}{stamp}.db"
-    b = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    from . import backup, dbfiles
+    folder_p = Path(folder)
+    if backup.state(folder_p, stamp) != backup.VERIFIED:
+        return f"backup {stamp} is not VERIFIED (missing check record, failed or a part missing)"
+    record = json.loads((folder_p / f"{backup.CHECK_PREFIX}{stamp}.json").read_text("utf-8"))
+    files = backup._files_of(folder_p, stamp)
+    attached = {r[1] for r in conn.execute("PRAGMA database_list")}
+    need = ["main"] + [p for p in dbfiles.PARTS if p in attached]
+    for part in need:
+        if part not in record["parts"] or not files[part].exists():
+            return f"backup {stamp} has no {part} part"
+        b = sqlite3.connect(f"file:{files[part]}?mode=ro", uri=True)
+        try:
+            ok = b.execute("PRAGMA quick_check").fetchone()[0]
+        except sqlite3.DatabaseError as exc:
+            ok = str(exc)
+        finally:
+            b.close()
+        if ok != "ok":
+            return f"backup {stamp} {part} part fails its integrity check now: {ok}"
+    b = sqlite3.connect(f"file:{files['main']}?mode=ro", uri=True)
     try:
-        theirs = b.execute("SELECT MAX(taken_at) FROM snapshots").fetchone()[0]
+        theirs = evidence(b, region)
     finally:
         b.close()
-    ours = conn.execute("SELECT MAX(taken_at) FROM snapshots").fetchone()[0]
-    if theirs != ours:
-        return (f"backup {stamp} is older than the database (last picture {theirs} vs {ours}):"
-                " make a new backup first")
+    ours = evidence(conn, region)
+    differ = [k for k in ours if ours[k] != theirs[k]]
+    if differ:
+        return (f"backup {stamp} is not this database: {', '.join(differ)} differ"
+                " (make a new backup with the app closed, then repair)")
     return ""
 
 
+# -- the offline command (docs/audit/21 §8) ------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
-    """python -m auction_forever.lifecycle check|batches|repair|restore <history.db> ...
-    Run with the app closed. repair needs a VERIFIED backup holding every
-    picture of the database; restore and repair --dry-run change nothing
-    when refused or dry."""
+    """python -m auction_forever.lifecycle check|batches|baseline|repair|restore <history.db>
+    Run with the app closed. repair needs a backup that represents this
+    database (backup_matches) and runs in one write transaction with that
+    check (no download can come in between); restore is refused once any
+    picture or hourly total changed since the repair (maintenance boundary)."""
     import time
 
     from .history import HistoryDB, write_tx
     p = argparse.ArgumentParser(prog="python -m auction_forever.lifecycle")
-    p.add_argument("command", choices=("check", "batches", "repair", "restore"))
+    p.add_argument("command", choices=("check", "batches", "baseline", "repair", "restore"))
     p.add_argument("db", help="history.db (stats.db and addon.db next to it)")
     p.add_argument("--region", default="eu")
-    p.add_argument("--since", type=int, help="check: activation time (unix)")
+    p.add_argument("--baseline", type=int, help="check: compare with this activation baseline")
     p.add_argument("--backup", nargs=2, metavar=("FOLDER", "STAMP"),
                    help="repair: the verified backup made just before")
     p.add_argument("--during-hour", choices=DURING_HOUR, default="new_end")
@@ -530,17 +681,26 @@ def main(argv: list[str] | None = None) -> int:
     c = db.conn
     try:
         if a.command == "check":
-            out: object = invariants(c, a.region, a.since)
+            out: object = invariants(c, a.region)
+            if a.baseline is not None:
+                out = {"invariants": out,
+                       "against_baseline": compare_baseline(c, a.region, a.baseline)}
         elif a.command == "batches":
             out = batches(c, a.region)
+        elif a.command == "baseline":
+            with write_tx(c):
+                bid = record_baseline(c, a.region, int(time.time()))
+            out = {"baseline_id": bid, "invariants": invariants(c, a.region)}
         elif a.command == "repair":
-            why = "" if a.dry_run else ("--backup is required" if not a.backup
-                                        else _backup_is_current(c, *a.backup))
-            if why:
-                print(json.dumps({"refused": why}))
+            if not a.dry_run and not a.backup:
+                print(json.dumps({"refused": "--backup is required"}))
                 return 2
             started = time.monotonic()
             with write_tx(c):
+                why = "" if a.dry_run else backup_matches(c, a.backup[0], a.backup[1],
+                                                          a.region)
+                if why:
+                    raise _Refused(why)
                 out = repair(c, a.region, int(time.time()), a.during_hour)
                 out.pop("items")
                 if a.dry_run:
@@ -557,6 +717,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
     except _DryRun as dry:
         out = {"dry_run": True, **dry.args[0]}
+    except _Refused as no:
+        print(json.dumps({"refused": no.args[0]}))
+        return 2
     finally:
         db.close()
     print(json.dumps(out, indent=1))
@@ -565,6 +728,10 @@ def main(argv: list[str] | None = None) -> int:
 
 class _DryRun(Exception):
     """Rolls a dry repair back (write_tx rolls back on any exception)."""
+
+
+class _Refused(Exception):
+    """Refused inside the transaction: nothing was written."""
 
 
 if __name__ == "__main__":

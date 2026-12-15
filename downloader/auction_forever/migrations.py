@@ -413,8 +413,15 @@ def _v25(conn: sqlite3.Connection) -> None:
 def _v26(conn: sqlite3.Connection) -> None:
     """PR 10B (A2-01, docs/audit/21): additive only. auction_reopenings
     comes with the schema (history.db) and stays empty while
-    history.REAPPEAR_FIX is off; no existing row is changed."""
+    history.REAPPEAR_FIX is off; no existing row is changed. One meta key
+    says whether the retention boundary is known from now on (review
+    P0-55b): a database with no auction yet records every prune, an older
+    one may have been pruned before without a record (unknown)."""
+    from .history import PRUNE_TRACKED_KEY
     conn.execute("SELECT COUNT(*) FROM auction_reopenings").fetchone()
+    empty = conn.execute("SELECT 1 FROM auctions LIMIT 1").fetchone() is None
+    conn.execute("INSERT OR IGNORE INTO meta VALUES (?, ?)",
+                 (PRUNE_TRACKED_KEY, "1" if empty else "0"))
 
 
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",

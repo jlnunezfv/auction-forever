@@ -20,7 +20,8 @@ from datetime import datetime, timedelta, timezone
 
 T0 = datetime(2026, 11, 29, 10, 5, tzinfo=timezone.utc)
 TIMES = ("SHORT", "MEDIUM", "LONG", "VERY_LONG")
-SKIP_TABLES = ("meta", "kpi_rollup_state", "auction_reopenings", "sqlite_sequence")
+SKIP_TABLES = ("meta", "kpi_rollup_state", "auction_reopenings", "lifecycle_baseline",
+               "sqlite_sequence")
 SKIP_COLUMNS = ("computed_at", "download_seconds", "changed_at", "started_at", "published_at",
                 "available_at")
 

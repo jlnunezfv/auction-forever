@@ -48,6 +48,13 @@ TIME_LEFT_HOURS = {
 
 
 REAPPEAR_FIX = False  # A2-01 (lifecycle.py): re-open auctions listed again after they ended
+# Retention provenance (A2-01 review P0-55b): prune_auctions records, per
+# house, the boundary before which ended auctions were deleted. Tracking is
+# "1" when every prune since the history was empty recorded it (a new
+# database); "0" on a database that had auctions before migration 26, whose
+# pruning before that is unknown.
+PRUNED_BEFORE_KEY = "auctions_pruned_before:"
+PRUNE_TRACKED_KEY = "auctions_prune_tracked"
 EXPIRY_CLOCK = True  # D2: use every scan of an auction to bound when it would expire
 
 
@@ -385,6 +392,9 @@ class HistoryDB:
             fixed = self.repair_scan_references()
             if fixed:
                 log.info("Repaired %d auction(s) that pointed at deleted scans", fixed)
+        if row is None:   # a new database: every prune is recorded (P0-55b)
+            self.conn.execute("INSERT OR IGNORE INTO meta VALUES (?, '1')",
+                              (PRUNE_TRACKED_KEY,))
         # New database: made current, no step to run (migrations.py).
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)",
                           (str(migrations.latest() if row is None
@@ -1118,10 +1128,19 @@ class HistoryDB:
         # minutes on 2026-12-07 while the daily sums were added up).
         with self._tx():
             for region, house_id in houses:
-                self.conn.execute(
+                gone = self.conn.execute(
                     "DELETE FROM auctions INDEXED BY ix_auctions_ended WHERE region=?"
                     " AND house_id=? AND ended_at IS NOT NULL AND ended_at < ?",
-                    (region, house_id, cutoff))
+                    (region, house_id, cutoff)).rowcount
+                if gone > 0:
+                    # The deletion boundary (A2-01 review P0-55b): the ends
+                    # before it may be gone, so kpis never adds those
+                    # rollup days up again from the surviving rows.
+                    key = f"{PRUNED_BEFORE_KEY}{region}:{house_id}"
+                    old = self.conn.execute("SELECT value FROM meta WHERE key=?",
+                                            (key,)).fetchone()
+                    self.conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                                      (key, str(max(cutoff, int(old[0]) if old else 0))))
             self.conn.execute("DELETE FROM api_requests WHERE minute < ?",
                               (int(now.timestamp()) - 90 * 86400,))
 

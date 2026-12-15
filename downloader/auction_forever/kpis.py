@@ -1021,20 +1021,29 @@ REOPEN_KEY = "reopen_days_to"   # the newest auction_reopenings id already added
 REOPEN_KEPT_KEY = "reopen_days_kept"   # JSON: days left as stored (retention), see below
 
 
-def _complete_from(conn: sqlite3.Connection, region: str, house_id: int) -> int:
-    """The first day whose ended auctions are all still stored. Pruning
-    (keep_auction_days) deletes the ends before a cutoff, so the oldest end
-    left is after it and its day may be partial. Without pruning the first
-    auctions end within 48 hours (the longest duration) of the first picture
-    of the house, which is never deleted (thinning keeps the first scan of a
-    day): an oldest end later than that means the history was pruned."""
+def day_status(conn: sqlite3.Connection, region: str, house_id: int, day: int) -> str:
+    """Whether every auction that ended on a day is still stored (review
+    P0-55b): 'complete', 'incomplete' (known: the day starts before the
+    deletion boundary prune_auctions recorded) or 'unknown' (a database
+    pruned before the boundary was recorded, migration 26: only the days
+    after its oldest surviving end are known complete, because pruning
+    deletes every end before a cutoff and keeps every end after it; an
+    empty surviving history says nothing). Only a complete day may be added
+    up again from the stored rows."""
+    from .history import PRUNE_TRACKED_KEY, PRUNED_BEFORE_KEY
+    start = day * 86400
+    if _meta(conn, PRUNE_TRACKED_KEY) == "1":
+        boundary = int(_meta(conn, f"{PRUNED_BEFORE_KEY}{region}:{house_id}") or 0)
+        return "complete" if start >= boundary else "incomplete"
     oldest = conn.execute("SELECT MIN(ended_at) FROM auctions INDEXED BY ix_auctions_ended"
                           " WHERE region=? AND house_id=? AND ended_at IS NOT NULL",
                           (region, house_id)).fetchone()[0]
-    first = _first_scan(conn, region, house_id)
-    if oldest is None or oldest <= first + 48 * 3600:
-        return 0
-    return oldest // 86400 + 1
+    boundary = _meta(conn, f"{PRUNED_BEFORE_KEY}{region}:{house_id}")
+    if boundary is not None and start < int(boundary):
+        return "incomplete"
+    if oldest is not None and start > oldest:
+        return "complete"
+    return "unknown"
 
 
 def redo_reopened_days(conn: sqlite3.Connection) -> int:
@@ -1044,10 +1053,11 @@ def redo_reopened_days(conn: sqlite3.Connection) -> int:
 
     Idempotent: a day added up twice gives the same sums, so a crash between
     the days and the watermark (REOPEN_KEY) only adds them up again next
-    time. A day that may have lost auctions to retention (prune_auctions,
-    _complete_from) is never added up again from
-    the surviving rows: its stored sums are kept and the day is listed in
-    REOPEN_KEPT_KEY (docs/audit/21 §4). Returns the days added up again."""
+    time. A day that is not known complete (day_status: lost auctions to
+    retention, or unknown on an old database) is never added up again from
+    the surviving rows: its stored sums are kept and the day is listed with
+    its status in REOPEN_KEPT_KEY, where lifecycle.invariants reports it
+    (docs/audit/21 §4). Returns the days added up again."""
     from . import lifecycle
     from .history import write_tx
     since = int(_meta(conn, REOPEN_KEY) or 0)
@@ -1060,12 +1070,12 @@ def redo_reopened_days(conn: sqlite3.Connection) -> int:
     safe: dict = {}
     kept = []
     for (region, house_id), wanted in sorted(days.items()):
-        complete = _complete_from(conn, region, house_id)
         for day in sorted(wanted):
-            if day >= complete:
+            status = day_status(conn, region, house_id, day)
+            if status == "complete":
                 safe.setdefault((region, house_id), set()).add(day)
             else:
-                kept.append([region, house_id, day])
+                kept.append([region, house_id, day, status])
     n = redo_rollup_days(conn, safe)
     with write_tx(conn):
         if kept:

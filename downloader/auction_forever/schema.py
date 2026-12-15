@@ -147,6 +147,21 @@ CREATE INDEX IF NOT EXISTS ix_auction_reopenings_auction
 CREATE INDEX IF NOT EXISTS ix_auction_reopenings_batch
     ON auction_reopenings (region, batch);
 
+-- A2-01 activation baselines (lifecycle.record_baseline, review P0-59): every
+-- violation present when a baseline was taken (kind, key = house:auction or
+-- house:item:hour, value = how bad), plus one 'audit_max_id' row, so that new,
+-- worsened and resolved violations can be told apart from pre-existing ones.
+CREATE TABLE IF NOT EXISTS lifecycle_baseline (
+    baseline_id INTEGER NOT NULL,
+    region      TEXT    NOT NULL,
+    kind        TEXT    NOT NULL,
+    key         TEXT    NOT NULL,
+    value       INTEGER,
+    at          INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_lifecycle_baseline
+    ON lifecycle_baseline (baseline_id, region);
+
 -- Estimated sales per item per hour.
 CREATE TABLE IF NOT EXISTS sales_hourly (
     region    TEXT    NOT NULL,
