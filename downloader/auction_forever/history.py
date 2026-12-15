@@ -617,15 +617,16 @@ class HistoryDB:
                 " COALESCE(suffix, ''), expires_lo, first_seen, last_seen, listed_h, posted_after"
                 " FROM auctions INDEXED BY ix_auctions_open_item "
                 "WHERE region=? AND house_id=? AND ended_at IS NULL", (region, house.id))}
+            variants = compact.VariantIds(c)  # read in this transaction
             # A2-01 (lifecycle.py, off by default): an ended auction listed again
             # with the same identity is re-opened before the comparison, so it
             # is "still listed" and ends when it really disappears.
-            conflicts: set = set()
             if REAPPEAR_FIX and prev_ts is not None:
                 from . import lifecycle
-                again = {aid: (v[0], v[1], v[2], details[aid][0] or "")
+                again = {aid: (v[0], v[1], v[2], details[aid][0] or "",
+                               variants.get(details[aid][1], details[aid][2]))
                          for aid, v in current.items() if aid not in previous}
-                reopened, conflicts = lifecycle.reopen(c, region, house.id, again, ts)
+                reopened, conflicts = lifecycle.reopen(c, region, house.id, again, ts, prev_ts)
                 for i in range(0, len(reopened), lifecycle.CHUNK):
                     part = reopened[i:i + lifecycle.CHUNK]
                     previous.update({row[0]: row[1:] for row in c.execute(
@@ -634,7 +635,7 @@ class HistoryDB:
                         " posted_after FROM auctions WHERE region=? AND house_id=? AND"
                         f" auction_id IN ({','.join('?' * len(part))})",
                         (region, house.id, *part))})
-                if conflicts:
+                if conflicts:  # recorded in auction_reopenings, never merged into the row
                     current = {k: v for k, v in current.items() if k not in conflicts}
             # For the cancellation checks (Formulas & methodology (methodology.py) 4.2): per item
             # and suffix, the new auctions by quantity, and the cheapest auction
@@ -703,7 +704,6 @@ class HistoryDB:
             # Auctions still listed: only what changes (quantity, time left,
             # last seen); new ones: the whole row. The item details of an
             # auction never change, so they are written once.
-            variants = compact.VariantIds(c)  # read in this transaction
             updates, inserts = [], []
             for auction_id, (item_id, price, qty, time_left) in current.items():
                 old = previous.get(auction_id)

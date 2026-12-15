@@ -21,6 +21,7 @@ The work is split so that it stays fast with weeks of real data:
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import sqlite3
@@ -1017,13 +1018,36 @@ def _del_meta(conn: sqlite3.Connection, key: str) -> None:
 
 
 REOPEN_KEY = "reopen_days_to"   # the newest auction_reopenings id already added up again
+REOPEN_KEPT_KEY = "reopen_days_kept"   # JSON: days left as stored (retention), see below
+
+
+def _complete_from(conn: sqlite3.Connection, region: str, house_id: int) -> int:
+    """The first day whose ended auctions are all still stored. Pruning
+    (keep_auction_days) deletes the ends before a cutoff, so the oldest end
+    left is after it and its day may be partial. Without pruning the first
+    auctions end within 48 hours (the longest duration) of the first picture
+    of the house, which is never deleted (thinning keeps the first scan of a
+    day): an oldest end later than that means the history was pruned."""
+    oldest = conn.execute("SELECT MIN(ended_at) FROM auctions INDEXED BY ix_auctions_ended"
+                          " WHERE region=? AND house_id=? AND ended_at IS NOT NULL",
+                          (region, house_id)).fetchone()[0]
+    first = _first_scan(conn, region, house_id)
+    if oldest is None or oldest <= first + 48 * 3600:
+        return 0
+    return oldest // 86400 + 1
 
 
 def redo_reopened_days(conn: sqlite3.Connection) -> int:
     """A2-01 (lifecycle.py): add up again the rollup days of the ends that
     re-openings, repairs and restores changed since the last time. Empty
     (nothing to do) while history.REAPPEAR_FIX is off and no repair ran.
-    Idempotent: a day added up twice gives the same sums."""
+
+    Idempotent: a day added up twice gives the same sums, so a crash between
+    the days and the watermark (REOPEN_KEY) only adds them up again next
+    time. A day that may have lost auctions to retention (prune_auctions,
+    _complete_from) is never added up again from
+    the surviving rows: its stored sums are kept and the day is listed in
+    REOPEN_KEPT_KEY (docs/audit/21 §4). Returns the days added up again."""
     from . import lifecycle
     from .history import write_tx
     since = int(_meta(conn, REOPEN_KEY) or 0)
@@ -1033,8 +1057,21 @@ def redo_reopened_days(conn: sqlite3.Connection) -> int:
         return 0           # a database from before migration 26
     if newest == since:
         return 0
-    n = redo_rollup_days(conn, days)
+    safe: dict = {}
+    kept = []
+    for (region, house_id), wanted in sorted(days.items()):
+        complete = _complete_from(conn, region, house_id)
+        for day in sorted(wanted):
+            if day >= complete:
+                safe.setdefault((region, house_id), set()).add(day)
+            else:
+                kept.append([region, house_id, day])
+    n = redo_rollup_days(conn, safe)
     with write_tx(conn):
+        if kept:
+            old = json.loads(_meta(conn, REOPEN_KEPT_KEY) or "[]")
+            conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                         (REOPEN_KEPT_KEY, json.dumps(sorted({tuple(k) for k in old + kept}))))
         conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (REOPEN_KEY, str(newest)))
     return n
 
