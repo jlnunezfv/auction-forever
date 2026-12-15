@@ -244,7 +244,12 @@ class Shared(QObject):
                                      suffix or "", units, price)
         self.status.emit("Added to the sell queue. In the game type /reload: Price Broker"
                          " shows the queue first.")
-        self.mark_dirty("home", "portfolio")
+        # The Sell queue page must read the queue again: shown once, it kept the
+        # list of its first visit and did not show the items added later.
+        self.mark_dirty("home", "portfolio", "sellqueue")
+        if self.window is not None and self.window.current_page() is \
+                self.window.pages.get("sellqueue"):
+            self.window.refresh_current()
         settings = self.window.pages.get("settings") if self.window is not None else None
         if settings is not None and hasattr(settings, "send_broker_prices"):
             settings.send_broker_prices(
