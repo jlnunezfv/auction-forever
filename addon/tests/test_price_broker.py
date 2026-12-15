@@ -337,6 +337,12 @@ class DataTest(BrokerTestCase):
         live = self.lua.eval("{ { unitPrice = 900, quantity = 40 } }")
         advice = t(self.lua.eval("{ when = 'queue', floor = 800, vel = 20 }"), 8, 1000, live)[0]
         self.assertEqual(advice.tone, "now")
+        # 2.10.1: a done live search with nothing on sale (or only your own) = sell now
+        for live in ("{}", "{ { unitPrice = 500, quantity = 1, mine = true } }"):
+            advice = t(self.lua.eval("{ when = 'queue', floor = 800, vel = 20 }"), 8, 1000,
+                       self.lua.eval(live))[0]
+            self.assertEqual(advice.tone, "now")
+            self.assertNotIn("too many units", advice.text)
         # a later advice without `at` still has a time
         advice = t(self.lua.eval("{ when = 'later', waitH = 3 }"), 8, 1000)[0]
         self.assertIn("Wait 3 h", advice.text)
@@ -828,7 +834,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.10.0")
+        self.assertEqual(meta["Version"], "2.10.1")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "Broker Buy")

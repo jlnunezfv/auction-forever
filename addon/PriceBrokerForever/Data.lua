@@ -972,10 +972,13 @@ function Data.Timing(entry, timingHours, now, live)
     elseif when == "queue" then
         -- too many units under the min price: the wait is counted again from
         -- the live auctions when the tab has them (UI), else the app's time,
-        -- else look again in waitRecheckH. Never "Sell now": the cheaper
-        -- units may still be there.
-        if live and #live > 0 and entry.floor and Data.UnitsUnder(live, entry.floor) == 0
-            and Data.LowestCompetitor(live) then
+        -- else look again in waitRecheckH. Never "Sell now" without a live
+        -- search: the cheaper units may still be there. A done live search
+        -- with nothing under the min price (or nothing on sale at all) is
+        -- "Sell now" (2.10.1: an empty search used to keep the Wait).
+        if live and not Data.LowestCompetitor(live) then
+            advice = { tone = "now", text = "Sell now", forPrice = "nobody else is selling it now" }
+        elseif live and entry.floor and Data.UnitsUnder(live, entry.floor) == 0 then
             advice = { tone = "now", text = "Sell now", forPrice = "the cheaper units the app saw are gone" }
         else
             local est = Data.WaitEstimate(entry, live, entry.floor, now)
