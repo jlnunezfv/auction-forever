@@ -24,6 +24,11 @@ The module reads a throwaway copy of a backup. It writes to that copy only insid
 * report `30b08e0e…`;
 * inputs hash `14947c4be7dc06c2`, plus the SHA-256 of each backup file in `input_identity`.
 
+**Revision after the review of 15-12-2026 (§13).** §1–§12 are the first version (v1). §13 answers the review finding by finding and gives the v2 figures (`/mnt/project-files/phase0/pr10d/real-20261213-v2/selectionbias.json`, main analysis `80e7ebb0…`, report `4de3c4d2…`, twice identical). Where §13 differs, §13 wins. In particular:
+* the "exact reproduction" of §1–§2 is a match of **aggregate totals** only, which does not prove the same observations;
+* the "short listings" mechanism of v1 is restated as a choice of **target** (§13.3);
+* the closeness of 74.3 % promised and 72.9 % achieved at 24 h is **not** evidence of calibration: the populations differ.
+
 Every number below says whether it is **measured** (counted on the data), **inferred** (a reading of measured numbers) or **unknown**.
 
 ## 1. Answer in short
@@ -374,3 +379,240 @@ Worst and best cases for "all units sold" over the 430 posts, with unknown outco
   The post-20-12 backup does not by itself make recalibration viable. Confirmatory evaluation needs prospective data that was not looked at here.
 EOF
 echo done
+## 13. Review of 15-12-2026: findings, corrections and v2 figures
+
+The review did not authorize the merge. Each finding gets a verdict (Confirmed / Partially / Refuted), the code evidence, the reproduction, the minimal correction, the regression tests and what is left. Code: `selectionbias.py` v2 (`SELECTIONBIAS_VERSION = 2`), `truthset.production_a(..., keys)`. Tests: `tests/test_selectionbias.py` (24 tests; suite 948 passed, ruff and mypy clean).
+
+**Reproduction (v2).** `python -m auction_forever.selectionbias <backups> 20261213-130333 <work> <out>` (about 60 s). Two runs gave identical results:
+* main analysis `80e7ebb018dc129b28532d3ac60d63e551008113c2bc1bacf1bf58ad170a6179`;
+* report `4de3c4d2528d133f0570c0eaf611fc260d97c77d7fc2005f71d794d6eba42f17`;
+* inputs hash `14947c4be7dc06c2`, the same before and after the analysis (`source_check`), at the cutoff and retrospectively;
+* parameters in `parameters` (horizons, margins, shifts, bootstrap 1,000 draws, seed 20261215, minimum coverage 95 %, minimum 20 clusters).
+
+Output: `/mnt/project-files/phase0/pr10d/real-20261213-v2/selectionbias.json`. All figures are measured on one backup, are exploratory, and use nominal intervals.
+
+### 13.1 P0-65 — Production fidelity and the historical baseline
+
+**Verdict: Confirmed.** v1 reproduced `ownresults.cases` without keys and filtered the items with a model *after* pairing. Production calls `cases(conn, region, houses, now, set(models))`: `pair_cases` skips a post of an item without a model before pairing, so its mail stays free for a competing post, and the API cases are filtered too. v1 also presented a match of stored totals as an exact reproduction.
+
+**Correction.**
+* `truthset.production_a(conn, region, houses, now, keys)` applies the keys as production does (in `pair_cases` and in the API loop). The calibration, promised and A/B populations use the keyed reproduction. The rules A/B and the fill table use the unkeyed one, as their code does.
+* Fidelity is split:
+  * `current_consumer`: the reproduction equals today's `ownresults.cases(keys=set(models))` case by case (`astuple`) on the same evidence. Measured: **identical, 381 cases**.
+  * `historical_aggregates`, labelled "aggregate totals only: equal totals do not prove the same observations". Reproduced 381 / 353 / 231 observations, weighted 3,943.1962 / 2,050.2057, A/B 380. Stored 380 / 352 / 230, 3,928.7004 / 2,040.5418, 379. Removing exactly one case, `api:114:586040066|<its mail>` (Lunar Handwraps), matches every stored total. The cause is **unknown**: the mails were imported before the run.
+  * `model_set`: "reconstructed" (stored `item_kpis`, p50 > 0 and sold units ≥ 5); the run's own set is not stored.
+  * `pre_vs_post_pairing_filter`: before 381, after 381, no post gets another mail. **On this backup the filter order changes nothing.** The defect is real in the reproduction code and would matter when a post without a model competes for a mail.
+  * `fill_table`: "population-count fidelity": 245 cases, 151 sold, both reproduced and stored. These are counts, not the offset.
+  * Unique ids: an API case is `api:<house>:<auction>|<mail>`; `unique_ids` true.
+* Production defects are preserved: the reproduction *is* production's pairing and rule (target C, §13.3).
+* **D0 without the one discrepancy** (`historical_sensitivity`), weighted rate and target effect at 8 h: 55.0 % (vs 55.2 %), target C→B −4.9 points (vs −5.0), Shapley target −5.2 (vs −5.2). At 24 h: target −18.1 (vs −18.2). The conclusions do not depend on that case.
+
+**Tests.**
+* `test_the_item_filter_before_pairing_changes_who_gets_the_mail`: two posts, one mail. Unkeyed, the post without a model takes the mail. Keyed, the other post gets it, which matches `orr.cases(keys)`, and `pre_vs_post_filter` reports the difference.
+* `test_api_case_ids_carry_their_mail`.
+* `test_one_missing_case_is_found_exactly`.
+
+**Residual.** The model set is reconstructed, not historical. Why the stored run lacked one API case stays unknown.
+
+### 13.2 P0-66 — Temporal and population integrity
+
+**Verdict: Partially confirmed.** v1 applied the evidence vintage only to the fill table. It built the unified pairing (U) from the backup's final state, and A and U had different populations: A had no conflict filter, while U excluded conflicts silently.
+
+**Correction.**
+* `at_vintage(conn, region, cutoff)`: inside a savepoint that is always rolled back, posts imported or posted after the cutoff and mails imported or received after it are removed. Rows without an import time are kept and counted. The production reproduction, the unified engine and the API links all run on that evidence.
+* `population()`: one common eligible population for both pairings, with a reason for each excluded post, in this order:
+  * `outside_window`
+  * `other_market`
+  * `posted_after_cutoff`
+  * `import_time_unknown`
+  * `evidence_after_cutoff`
+  * `no_evidence_row`
+  * `journal_conflict`
+  * `import_collision`
+* A missing row is never clean.
+* The bounds count conflicted and unidentifiable outcomes as unknown, with reasons.
+* The source evidence hash is checked before and after; a change raises.
+* Labels: "retrospective"; other tables (auction history, collision and journal flags) are in their final state, which is not exact historical knowledge.
+
+**Measured.**
+* Nothing was imported or happened after the cutoff: 0 posts, 0 mails, 0 rows without an import time. The evidence at the cutoff equals the retrospective one (same inputs hash).
+* All 430 posts of the market are in the common population: this backup has no unresolved collision, and it predates the journal. No A case falls outside it.
+* Bounds: 389 known, 41 unknown (37 unresolved, 4 ambiguous, 0 conflicts), 48.4–57.9 %.
+
+**Tests.**
+* `test_the_vintage_removes_later_evidence_and_never_changes_the_copy`: a future import and a later mail.
+* `test_the_common_population_gives_every_reason`: old posts, other market, future import, missing import time, conflict, collision, missing row, post after the cutoff.
+* `test_conflicts_are_unknown_in_the_bounds`.
+
+**Residual.** No full database versioning. On a backup with the journal or with collisions, the population will differ; the code handles that, but it is not exercised by real data here.
+
+### 13.3 P0-67 — The predicted event, censoring and timing
+
+**Verdict: Confirmed.** v1 treated "listings shorter than h" as one more selection factor. It is a choice of estimand.
+
+**What the model forecasts (code).**
+* `sellmodel.raw_prob(price, qty, H)` is the weighted share of past H-hour windows in which demand minus cheaper new posts covered the units ahead plus **the whole stack**: a full-stack sale within H, **while listed for H**.
+* The app's advice keeps exposure ≥ H: `listing_hours(H)`, exported as `l2 / l8 / l24`.
+* Price Broker shows the chance for its `sellWithin` setting at the app price. It fills in a listing from `Data.DurationIndex`: the user's duration, the gear plan's hours, the wall hours, else the app's `l<H>`. That listing can be shorter than H.
+* Measured: 95 of 430 posts were listed shorter than the horizon of their own shown chance:
+  * 8 h chance on a 2 h listing: 38;
+  * 24 h chance on a 2 h listing: 40;
+  * 24 h chance on an 8 h listing: 17.
+
+  For 95 more posts the horizon of the shown chance is not recorded.
+
+**Correction: three targets** (`outcome(o, target, h, unit, shift)`), kept apart:
+* **A**: sale within h under the listing actually chosen; an expiry before h is a failure, and a relist is a new post, not the same exposure.
+* **B**: sale within h for listings exposed ≥ h; shorter listings are left out whatever happened. This is the model's event.
+* **C**: production's `Case.outcome`.
+
+Unit rules are separate: `full` (production and the model), `any`, `fraction`. A cancellation before the event is decided is censored under A and B; under C it is what production does.
+
+The maturity margin (h + 8 h) is labelled a planning assumption, with sensitivities 0 / 2 / 4 / 8 / 12 h. Sale timing has sensitivities 0 / 1 / 2 / 4 h: the mail is an upper bound of the sale.
+
+**Measured** (weighted rate, items with a model, common population, API cases all, maturity off):
+
+| Pairing, target | 2 h | 8 h | 24 h | n at 8 h / 24 h |
+|---|---|---|---|---|
+| A (production pairing), C | 26.1 % | 55.2 % | 89.5 % | 353 / 231 |
+| A, B | 26.1 % | 50.1 % | 71.3 % | 316 / 79 |
+| A, A | 26.1 % | 50.7 % | 54.8 % | 381 / 381 |
+| U (unified), C | 27.0 % | 55.4 % | 89.8 % | 360 / 237 |
+| U, B | 27.0 % | 49.6 % | 71.3 % | 317 / 79 |
+| U, A | 27.0 % | 50.6 % | 55.0 % | 391 / 391 |
+
+* **Units** (U, target B, 8 h): full 49.6 %, fraction 50.0 %, any 50.3 %. There is 1 partial sale in the whole population (2 partial by 8 h), so the unit rule hardly matters here.
+* **Cancellations:** 0 cancellation mails, so no effect on this backup. A3-37 stays a code defect (A/B and rules A/B count a cancellation as a failure).
+* **Sale timing** (A pairing; target C, then target B, then target A at 8 h), moving each sale 0 / 1 / 2 / 4 h before its mail:
+
+  | Target, horizon | 0 h | 1 h | 2 h | 4 h |
+  |---|---|---|---|---|
+  | C, 2 h | 26.1 % | 35.3 % | 40.4 % | 47.7 % |
+  | C, 8 h | 55.2 % | 57.0 % | 58.4 % | 58.7 % |
+  | C, 24 h | 89.5 % | 89.5 % | 89.5 % | 89.9 % |
+  | B, 8 h | 50.1 % | 52.2 % | 53.5 % | 53.9 % |
+  | A, 8 h | 50.7 % | 52.4 % | 53.7 % | 54.0 % |
+
+  **The 2 h estimand is dominated by when the sale happened relative to its mail**; 8 h moves 2 to 4 points; 24 h does not move.
+* **Mail lag** (58 sold posts uniquely linked to an API auction, a selected subset), mail time minus disappearance from the pictures: median −0.3 h, p90 4.5 h, maximum 6.5 h; 24 % over 1 h, 10 % over 4 h. The minimum, −14.3 h, is an auction still seen after its sale mail, consistent with A2-01 reappearance; it was not investigated. The 8 h margin covers every positive lag seen.
+* **Maturity margin** (A pairing): C at 8 h 54.7 % (margin 0, n 350) to 55.1 % (12 h, n 348); C at 24 h 89.1 % (n 223) to 89.7 % (n 206); B at 24 h 69.6–70.0 %. The margin barely matters.
+* **Horizon-aligned vs listing-policy population** (U, 24 h): B keeps 79 posts (the 24 h listings: 31 commodity, 22 gear, 26 other); A keeps all 391; C keeps 237 (124 commodity, 49 gear, 64 other). B is also a selected population: the posts listed for 24 h.
+* **Short listings under C:** at 8 h, 29 of 57 enter, all as sales, and 28 are censored; at 24 h, 144 of 294 enter as sales and 150 are censored (pairing A). Under U: 35 of 82, and 150 of 338.
+
+**Tests.**
+* `test_target_c_is_production_s_own_rule`
+* `test_the_three_targets_on_a_short_listing`
+* `test_any_full_and_fraction_stay_apart`
+* `test_a_cancellation_follows_the_estimand`
+* `test_an_unresolved_post_is_never_a_failure`
+* `test_sale_timing_shift_moves_only_sales`
+* `test_maturity_does_not_depend_on_the_outcome_and_has_a_margin`
+* `test_separate_denominators`
+
+**Residual.**
+* An API case's listing is unknown, so target B leaves the 8 API cases out. Moving to B therefore also removes them: at 2 h the target effect equals the API effect (−0.05 points). The factors are not independent.
+* No survival model and no recalibration were attempted (out of scope).
+
+### 13.4 P1-68 — Statistical robustness
+
+**Verdict: Confirmed.** v1 computed intervals on whatever draws were valid without recording how many. It averaged Shapley steps over defined steps only. It clustered by item only and pooled the outcome classes.
+
+**Correction.**
+* `boot_diff` records the draws, the valid draws and the coverage. It is `not_evaluable` when there are fewer than 20 clusters, fewer than 95 % valid draws, or an undefined rate; otherwise it is `nominal_exploratory`. Clusters are base items and variants.
+* `shapley` returns `not_evaluable: incomplete paths` with the list, unless all 24 orders are complete.
+* `outcome_classes` puts every observation in exactly one class per horizon: full sale, partial sale, cancelled before h, unresolved, short listing without sale, no sale.
+* `complete_vs_binary` gives the 389 vs 388 reconciliation.
+* `dependence` reports ICC and design effect by item and by variant, and states that time dependence is not modelled.
+
+**Measured.**
+* Every reported interval: 1,000 of 1,000 draws valid, coverage 1.0. All Shapley paths are complete at every horizon.
+* Variants (163) vs items (159): ICC 0.258 vs 0.251, design effect 1.30 vs 1.31. Item and variant intervals agree to within 0.4 points.
+* 389 complete posts = 388 binary (all or none sold) + 1 partial sale; 0 with a cancellation.
+* Outcome classes at 8 h, U: full sale 189, partial 2, no sale 161, short listing without sale 31, unresolved 41; API: 6 sold within 8 h, 2 later.
+
+**Effects** (A pairing, common population; one-factor from D0 with the item interval; Shapley over api, pairing, maturity, target C→B):
+
+| | 8 h | 24 h |
+|---|---|---|
+| target C→B | −5.0 (−7.1 to −3.2) | −18.2 (−26.0 to −10.8) |
+| target C→A | −4.5 (−6.9 to −2.6) | −34.7 (−40.2 to −28.5) |
+| API none | −0.5 (−1.3 to +0.2) | 0.0 (−0.5 to +0.8) |
+| possible overlaps only | −0.3 (−0.7 to 0.0) | −0.1 (−0.3 to 0.0) |
+| pairing U | +0.3 (−0.7 to +1.5) | +0.3 (−0.1 to +0.8) |
+| maturity | −0.5 (−1.0 to 0.0) | +0.2 (−1.4 to +2.5) |
+| total D0→full | −6.2 (−8.3 to −4.2) | −19.6 (−28.6 to −10.1) |
+| Shapley target / maturity / API / pairing | −5.2 / −0.5 / −0.3 / −0.1 | −19.4 / −0.7 / 0.0 / +0.5 |
+
+At 2 h, only maturity has an established direction (+0.7, +0.3 to +1.3, up in both one-factor and leave-one-out); the total is +1.6 (−0.1 to +3.4).
+
+**By segment** (Shapley, point):
+* Commodity: target −3.7 at 8 h and −4.3 at 24 h; the pairing gives −1.3 at 8 h.
+* Gear: target −5.0 at 8 h and −22.5 at 24 h; **the pairing gives +4.4 at 2 h and +1.7 at 8 h** (split gear sales A cannot pair).
+
+The 24 h effect comes mostly from gear and other items.
+
+**Residual.** Uncertainty is nominal; days are not clusters, and time dependence is not modelled.
+
+**Why each comparison is meaningful.**
+* C vs B: same cases, different label for listings shorter than h. This isolates the outcome-dependent admission.
+* C vs A: the policy outcome against the production label.
+* A vs U: same common population and evidence, different pairing.
+* API: same population with and without sold-only cases.
+* Maturity: the same cases restricted by an outcome-independent rule.
+
+None of them compares a model's predictions; they compare samples and labels.
+
+### 13.5 The eight questions of the review
+
+1. **What event does the model forecast?** A sale of the whole stack within H while listed for H (target B, unit full): `raw_prob` counts windows where demand covers the units ahead plus the stack. This is measured from the code.
+2. **What does the displayed chance represent?** The same event for Price Broker's `sellWithin` H at the app price, after calibration and the own-results offset. It assumes exposure ≥ H; the listing filled in may be shorter (95 of 430 posts here).
+3. **Is the short-listing rule inconsistent with it?** **Yes.** C admits a listing shorter than h only when it sold, which no target defines. Against the model's event B, C adds only successes: 29 at 8 h, 144 at 24 h.
+4. **How large is the difference under each target?** At 8 h: C 55.2 %, B 50.1 %, A 50.7 %. At 24 h: 89.5 %, 71.3 %, 54.8 % (pairing A). B and A answer different questions; neither was chosen because it is close to an old promised value. The stored promised 74.3 % at 24 h was computed on C's population with replayed chances, so its closeness to B's 71.3 % (or to v1's 72.9 %) is **not** calibration evidence.
+5. **How sensitive is it to mail lag and maturity?** Maturity margins move rates by under 1 point. A sale earlier than its mail by 1–4 h moves 2 h by +9 to +22 points, 8 h by +2 to +4, and 24 h by under 0.5. The C→B gap at 8 h stays at 4.8–5.0 points under every shift (C 57.0 vs B 52.2 at 1 h; 58.7 vs 53.9 at 4 h).
+6. **Does it survive the missing-case sensitivity?** Yes: −4.9 vs −5.0 at 8 h and −18.1 vs −18.2 at 24 h without the one discrepancy.
+7. **Is the dominant mechanism dominant by class and horizon?**
+   * At 8 h and 24 h, the target is dominant in both commodity and gear.
+   * At 24 h it is mainly gear and other items (commodity −4.3 vs gear −22.5).
+   * At 2 h no mechanism is large. Maturity is +0.7; for gear, the pairing is +4.4.
+8. **Which defects are deterministic, and which need prospective evaluation?**
+   * **Deterministic (code):**
+     * C's asymmetric censoring;
+     * sold-only API cases;
+     * cancellations counted as failures in A/B and rules A/B;
+     * the model set of a run not being stored;
+     * different populations per consumer (keyed calibration vs unkeyed rules A/B and fill table).
+   * **Need prospective evaluation:**
+     * any effect on predictions (Brier, ECE, offsets): the shown chance, its horizon and the listing must be recorded per post (journal);
+     * the sale time against the mail time;
+     * the mechanism of the API-link selection;
+     * whether a label change improves decisions.
+
+**Contradictory evidence and alternatives checked.**
+* *Target population change:* yes. B is the 24 h listings only (79 posts at 24 h), a population of its own, so C vs B mixes outcome-dependent admission with a different case mix. A has no admission issue but measures the listing policy.
+* *Different forecast semantics:* the gear plan shows a chance for its own plan hours, so for gear the shown horizon may equal the listing. This is not recorded per post: unknown.
+* *Mail delay:* large for 2 h only (above).
+* *Duration as an action vs a filter:* under A the short listing is a deliberate action (gear plan, wall, setting), and its expiry is a real failure of the policy, not of the forecast.
+* *Larger item-level API effects:* the 8 API cases sit on 8 items. Item rates change by up to +13.7 points (item 2740: 20.5 → 34.2 %) and −31.9 points (item 4232: 100 → 68.1 %); 4 of the items have no post at all. The aggregate stays −0.5 points.
+* *Pre-pairing filter:* no effect on this backup (§13.1).
+
+### 13.6 Design decision for 10E and 10G (prepared, not implemented)
+
+**Options for the calibration label (10E):**
+1. **Target B** (the model's event): consistent with `raw_prob` and the advice; no new model. It loses short listings: n at 24 h goes from about 230 to about 80, and B is itself a selected population. API cases need a known listing, or they are left out.
+2. **Target A with duration-specific forecasts:** forecast p(sale within min(h, listing)) for the listing actually chosen. This needs the shown chance, H and the listing recorded at posting (journal), and the model evaluated per listing.
+3. **Competing risks** (sale vs expiry vs cancellation, censored at the listing end): the most faithful option, but a new model. Out of Phase 0.
+
+**Recommendation:** option 1 for the calibration label, with:
+* cancellations censored;
+* API cases only with a known listing;
+* the change measured, never activated, with one economic rule changed at a time.
+
+10G then evaluates the shown chances recorded by the journal (forecast-eligible posts only) per horizon and per listing, which also gives the A view, and decides on option 2 only with that evidence.
+
+**Interaction of label and demand corrections:** both refit the same offset. Changed together, their effects cannot be attributed, so the label correction is evaluated first on recorded forecasts, then the demand corrections (7B), each against the same frozen baseline.
+
+**Decisions for you:**
+* Which target the calibration should use (recommendation B).
+* Whether the gear plan's chance is judged on its own listing hours.
+
+Nothing here is implemented: no consumer was moved, nothing was recalibrated, and 10E–10H are not started.

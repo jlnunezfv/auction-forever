@@ -420,14 +420,17 @@ def _mail_keys(conn, region: str) -> dict:
         "SELECT rowid, character, mail_key FROM my_auction_results WHERE region=?", (region,))}
 
 
-def production_a(conn, region: str, houses, now: int) -> dict:
+def production_a(conn, region: str, houses, now: int, keys: set | None = None) -> dict:
     """ownresults.cases as the statistics run it for one market (houses,
     run time `now`, no item filter: fill table and A/B rules; the
     calibration further keeps only items with a model), step by step with
     the same queries and order, keeping each post's identity: post cases
     {post key: (mail key, outcome)} and the API cases with their full
     (region, house, auction) identity. `cases` is the Case list itself, to
-    check fidelity against ownresults.cases."""
+    check fidelity against ownresults.cases. keys: the calibration's item
+    filter, applied as production applies it, BEFORE pairing (pair_cases
+    skips the post, its mails stay free) and to the API cases (PR 10D
+    review P0-65)."""
     from . import ownresults as orr
     houses = tuple(houses)
     since = now - orr.OWN_DAYS * 86400
@@ -450,7 +453,7 @@ def production_a(conn, region: str, houses, now: int) -> dict:
     case_keys: list = []       # the post key of each case, or api:<house>:<auction>
     post_cases: dict = {}
     used: set = set()
-    for post, pick in orr.pair_cases(tuples, mails, houses_of_char, houses):
+    for post, pick in orr.pair_cases(tuples, mails, houses_of_char, houses, keys):
         char, at, item, sfx, qty, unit, dur, _pid = post
         if pick[4]:
             used.add(pick[4])
@@ -470,6 +473,8 @@ def production_a(conn, region: str, houses, now: int) -> dict:
             f" r.outcome='sold' AND r.house_id IN ({marks}) AND r.received_at >= ?",
             (region, *houses, since)):
         if auction_id in used or not unit or not qty or not first:
+            continue
+        if keys is not None and (item, sfx) not in keys:
             continue
         api.append({"mail": mkey[rowid], "region": region, "house_id": house,
                     "auction_id": auction_id, "item_id": item, "suffix": sfx,
