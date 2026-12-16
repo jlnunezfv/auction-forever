@@ -338,5 +338,99 @@ settings changed from default: craftFloor=false
 <p class="legend">Scanner diagnostics are read from the Scanner's saved data (the same lines as /afs diag). If the Scanner is not installed or not loaded, the section says so in grey. The report keeps data minimal: versions, checks and changed settings only.</p>
 </div>
 
+<!-- ============================================================ E6 DIAGNOSTIC DETAILS -->
+<div class="shot" id="e6">
+<p class="note">E6 · <b>Diagnostic details</b>: clicking an issue or a status card opens its details in the same page (no new window). Facts read now, where they come from, what the addon will and will not do, and the exact slash command that does the same.</p>
+<div class="frame">
+  <div class="titlebar">Auction Forever - Diagnostics <span class="x">✕</span></div>
+  <div class="win" style="min-height:500px">
+    <div class="nav"><div>Overview</div><div>Tests</div><div class="on">Diagnostics</div><div>Settings</div></div>
+    <div class="page">
+      <div class="toprow"><span class="btn">‹ All issues</span><b style="color:#fff">Decision journal</b><span class="chip">warning</span><span class="chip ev">evidence</span><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">checked 21:46:10</span></div>
+      <div class="issue"><div class="t"><span class="dot o"></span><b>5 journal records are waiting for the app since 20:12.</b></div>
+        <div class="why">The game writes saved data only at a reload or logout. Until then these 5 records exist only in memory: a crash or Alt+F4 would lose them, and the app cannot check the advice of those posts.</div>
+        <div class="do">What to do: <span class="btn act">Save and send to the app (reload)</span> <span class="muted small">Then the app imports within about 5 min; its answer (receipt) arrives at the following reload.</span></div></div>
+      <div class="cols">
+        <div class="col card"><h4>Facts read now</h4>
+          <table style="width:100%; border-collapse:collapse">
+            <tr><td class="muted">Recording</td><td>on (since load 20:10)</td></tr>
+            <tr><td class="muted">Waiting for the app</td><td>5 of 2,000 (oldest 20:12)</td></tr>
+            <tr><td class="muted">Kept after import</td><td>36</td></tr>
+            <tr><td class="muted">Open opportunities</td><td>27 of 400</td></tr>
+            <tr><td class="muted">Overflow lines</td><td>0</td></tr>
+            <tr><td class="muted">Errors this session</td><td>0</td></tr>
+            <tr><td class="muted">Not attributable</td><td>1 (last: vendor sale during a purchase)</td></tr>
+            <tr><td class="muted">Session</td><td class="mono">7f3a…:20:10:4</td></tr>
+          </table></div>
+        <div class="col">
+          <div class="card"><h4>Where this comes from</h4><span class="small">PriceBrokerForeverDB.dj (this addon's saved file) and the app's last receipt in Data.lua (written 19:58, loaded 20:10). "Waiting" = not yet acknowledged by that receipt.</span></div>
+          <div class="card"><h4>What the addon will not do</h4><span class="small">It never deletes a waiting record to make room. If the 2,000 fill up, new records go to an overflow line that says how many were lost and why.</span></div>
+          <div class="card"><h4>Same as</h4><span class="mono">/pbf journal</span> <span class="muted small">(status)</span> · <span class="mono">/pbf journal off</span> <span class="muted small">(control, asks first here)</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="legend">Every issue has this detail view with the same four blocks: what happened and why it matters (top), facts read now with their time, where the facts come from, what the addon will not do. Technical ids appear only here, never in the issue list.</p>
+</div>
+
+<!-- ============================================================ E7 CRITICAL WARNINGS -->
+<div class="shot" id="e7">
+<p class="note">E7 · <b>Critical warnings</b>: when trading is blocked or evidence is at risk, the issue is red, first, and also shown where the player is (a one-line bar at the top of the Sell/Buy tabs is F1/F2's; the AF button on the AH window gets a red count). Two critical cases shown.</p>
+<div class="frame">
+  <div class="titlebar">Auction Forever - Diagnostics <span class="x">✕</span></div>
+  <div class="win" style="min-height:430px">
+    <div class="nav"><div>Overview</div><div>Tests</div><div class="on">Diagnostics <span class="chip" style="border-color:var(--red);color:var(--red)">2</span></div><div>Settings</div></div>
+    <div class="page">
+      <div class="toprow"><b style="color:#fff">2 problems block trading or put evidence at risk</b><span class="grow"></span><span class="muted small">checked 09:12:03</span></div>
+      <div class="issue red">
+        <div class="t"><span class="dot r"></span><b>CRITICAL · No app prices: the data file is missing or could not be read.</b><span class="chip tr">trading</span><span class="grow"></span><span class="muted small">at load 09:05</span></div>
+        <div class="why">Why it matters: the Sell tab cannot suggest any price and Buy has no list. Nothing is posted or bought by itself, so nothing is lost, but there is nothing to act on.</div>
+        <div class="do">What to do: open the Auction Forever app on Windows, let it finish (green dot), then <span class="btn act">Reload to read the new file</span> <span class="muted small">· file expected: AddOns\PriceBrokerForever_Data\Data.lua</span></div>
+      </div>
+      <div class="issue red">
+        <div class="t"><span class="dot r"></span><b>CRITICAL · Test evidence buffer is full: capture of new detail stopped.</b><span class="chip ev">evidence</span><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">since 09:10</span></div>
+        <div class="why">Why it matters: 2,000 of 2,000 records are waiting for the app. Nothing is deleted, but run r14 is now marked incomplete until they are saved and acknowledged.</div>
+        <div class="do">What to do: <span class="btn act">Save and send to the app (reload)</span>, wait for the app's import, reload once more. <span class="muted small">Then resume the run from the Tests page.</span></div>
+      </div>
+      <div class="card" style="margin-top:10px"><h4>Elsewhere (not this page's files)</h4>
+        <span class="small">AH window: <span class="btn">AF <span style="color:var(--red)">● 2</span></span> · Sell / Buy tabs: one red line "No app prices — open Diagnostics" (F1/F2 decide its look) · chat at load: one line, once per session.</span></div>
+    </div>
+  </div>
+</div>
+<p class="legend">Critical = red dot + the word CRITICAL (not colour alone). Shown only for: no or unreadable app data, UNKNOWN purchase (Buy blocked), evidence buffer full or journal overflow, saved file close to the constant limit, addon load error. Everything else is a warning or info. No sound, no pop-up that steals focus.</p>
+</div>
+
+<!-- ============================================================ E8 CONSEQUENTIAL CHANGE -->
+<div class="shot" id="e8">
+<p class="note">E8 · <b>Confirmation of consequential configuration changes</b>: changes that alter what the Sell tab suggests, what is recorded, or that need a reload, show their consequence before they apply. Ordinary settings (tab names, auto next) apply at once without a dialog.</p>
+<div class="frame">
+  <div class="titlebar">Auction Forever - Settings <span class="x">✕</span></div>
+  <div class="win" style="min-height:520px">
+    <div class="nav"><div>Overview</div><div>Tests</div><div>Diagnostics</div><div class="on">Settings</div></div>
+    <div class="page">
+      <div class="toprow"><span class="seg"><span>Basic</span><span class="on">Advanced</span></span></div>
+      <div class="grp"><div class="h">SAFETY LIMITS OF THE SUGGESTED PRICE</div>
+        <div class="set"><span class="lbl">Floor above the cheapest auction</span><span class="ctl"><span class="seg"><span>Wait</span><span class="on">Post at floor</span></span></span><span class="help">pending confirmation…</span></div></div>
+    </div>
+  </div>
+  <div class="shade"></div>
+  <div class="dialog" style="left:200px; top:90px; width:600px">
+    <h3>Change "Floor above the cheapest auction" to Post at floor?</h3>
+    <div class="card"><b>What changes:</b> when the app's floor price is above the cheapest other auction, the Sell tab will suggest the floor price instead of Wait. You would post behind cheaper units, which usually sell first.</div>
+    <div class="card"><b>What does not change:</b> the app's prices, the floor itself, and anything already posted. You still press Post yourself.</div>
+    <div class="card"><b>Recorded:</b> new journal records carry the new settings fingerprint, so the app can tell these posts apart.</div>
+    <div class="muted small">Default: Wait. Same as /pbf floorwait.</div>
+    <div style="margin-top:8px"><span class="btn act">Change to Post at floor</span> <span class="btn">Keep Wait</span></div>
+  </div>
+  <div class="dialog" style="left:520px; top:420px; width:460px">
+    <h3>Reset all settings to their defaults?</h3>
+    <div class="small">Resets the 21 shared settings <b>and</b> Jhul's own 4 (sell within, price mode, undercut, market). Other characters keep theirs. Scanner settings, test runs, journal and logs are not touched.</div>
+    <div style="margin-top:6px"><span class="btn act">Reset</span> <span class="btn">Cancel</span></div>
+  </div>
+</div>
+<p class="legend">Confirmed changes: safety limits (never below cheapest, max raise, respect floor, floor wait, craft floor), journal off, trace on outside a test, TSM (needs /reload, offered as a button), Reset. The Reset text shows the open question F-E1 (today /pbf reset keeps the character's own settings): the dialog will say exactly what happens, whichever way the PO decides.</p>
+</div>
+
 </body>
 </html>
