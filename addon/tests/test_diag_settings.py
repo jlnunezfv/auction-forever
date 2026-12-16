@@ -10,6 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import test_price_broker  # noqa: E402
 from test_price_broker import BrokerTestCase  # noqa: E402
 
 MUTATING = ("PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity",
@@ -314,6 +315,30 @@ class StorageTest(ECase):
     def test_memory_unavailable_is_nil(self):
         self.lua.execute("UpdateAddOnMemoryUsage = nil; GetAddOnMemoryUsage = nil")
         self.assertIsNone(self.diag.MemoryKB())
+
+
+class PostDryRunDurationTest(BrokerTestCase):
+    """Found by 10G.2-F1: the Post dry run ignored the duration chosen for
+    this post in the Sell tab; it now uses the same duration as Post."""
+
+    select = test_price_broker.FlowTest.select
+
+    def setUp(self):
+        super().setUp()
+        self.bag(0, 1, 2589, 20, name="Linen Cloth")
+        self.lua.execute("Mock.commodity[2589] = true")
+        self.open_ah()
+        self.ui = self.ns.UI
+
+    def test_dry_run_uses_the_per_post_duration(self):
+        self.ui.tab.Click(self.ui.tab)
+        self.select("Linen Cloth")
+        self.ui.d.qty.SetText(self.ui.d.qty, "10")
+        self.ui.durationOverride = 3
+        plan = self.ns.Diag.PostPlan()
+        self.assertEqual(plan.duration, 3)
+        self.ui.d.postButton.Click(self.ui.d.postButton)
+        self.assertEqual(self.mock.posts[1].duration, plan.duration)
 
 
 if __name__ == "__main__":
