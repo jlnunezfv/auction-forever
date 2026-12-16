@@ -199,7 +199,7 @@ class HealthTest(SyncCase):
         self.with_sync(addon_min="9.0.0")
         self.ns.VERSION = "2.11.0"
         self.assertEqual(self.issues()["version_old"].severity, "error")
-        self.assertEqual(self.sync.Summary().state, "attention")
+        self.assertEqual(self.sync.Summary().state, "blocked")
 
     def test_layout_mismatch(self):
         self.with_sync(tc_layout=3)

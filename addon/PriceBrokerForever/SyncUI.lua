@@ -20,7 +20,7 @@
 --   ns.Sync.Issues()  -> { { id, severity = "error"|"warning"|"info", what, why,
 --                           affects = { "trading"|"testing"|"evidence", ... },
 --                           action, checkedAt }, ... }
---   ns.Sync.Summary() -> { state = "ok"|"waiting"|"attention"|"unknown", line,
+--   ns.Sync.Summary() -> { state = "ok"|"waiting"|"attention"|"blocked"|"unknown", line,
 --                           appDataAt, receiptAt }
 --   ns.Sync.Show()    opens this section of the Auction Forever window
 local _, ns = ...
@@ -29,7 +29,29 @@ local Sync = { LAYOUT = 1, data = { state = "absent", installs = {}, scanner = {
 ns.Sync = Sync
 
 Sync.SLACK = 60          -- seconds: a file written within a minute of a save may predate it
-Sync.SEVERITY_MARK = { error = "|cffff6060[!]|r", warning = "|cffffa040[~]|r", info = "|cff9cc7ff[i]|r" }
+-- Status marks of the design system (Style.lua): a word and an ASCII mark
+-- with the colour, never colour alone.
+Sync.STATE_STYLE = { ok = { "ok", "Up to date" }, waiting = { "pending", "Waiting" },
+                     attention = { "warning", "Attention" }, blocked = { "error", "Blocked" },
+                     unknown = { "unknown", "Unknown" } }
+Sync.SEVERITY_STYLE = { error = { "error", "Error" }, warning = { "warning", "Attention" }, info = { "info", "Info" } }
+
+local function StatusText(kind, word)
+    if ns.Style and ns.Style.StatusText then
+        return ns.Style.StatusText(kind, word)
+    end
+    return "[" .. tostring(word) .. "]"
+end
+
+function Sync.Mark(state)
+    local st = Sync.STATE_STYLE[state] or Sync.STATE_STYLE.unknown
+    return StatusText(st[1], st[2])
+end
+
+function Sync.SeverityMark(severity)
+    local st = Sync.SEVERITY_STYLE[severity] or Sync.SEVERITY_STYLE.info
+    return StatusText(st[1], st[2])
+end
 
 local function Now()
     return time()
@@ -357,14 +379,14 @@ function Sync.Summary()
     local e = TC and TC.receipt and TC.receipt.state == "ok" and TC.receipt.installs[TC.install]
     local out = { state = "ok", appDataAt = app and app.generatedAt or nil, receiptAt = e and e.importedAt or nil }
     local worst
-    for _, i in ipairs(Sync.Issues()) do
+    for _, i in ipairs(Sync.Issues()) do   -- sorted: errors first
         if i.severity ~= "info" then
             worst = worst or i
         end
     end
     local r = Sync.Records()
     if worst then
-        out.state, out.line = "attention", worst.what .. "."
+        out.state, out.line = worst.severity == "error" and "blocked" or "attention", worst.what .. "."
     elseif Sync.data.state ~= "ok" then
         out.state = "unknown"
         out.line = "Sync details from the app are not available (" .. Sync.data.state .. ")."
@@ -386,9 +408,7 @@ function Sync.Lines()
     local s = Sync.data
     local TC = ns.TestCenter
     local sum = Sync.Summary()
-    local mark = { ok = "|cff4fd16a[ok]|r", waiting = "|cffffa040[..]|r", attention = "|cffff6060[!]|r",
-                   unknown = "|cff9a917e[?]|r" }
-    lines[#lines + 1] = (mark[sum.state] or "") .. " " .. sum.line
+    lines[#lines + 1] = Sync.Mark(sum.state) .. " " .. sum.line
     lines[#lines + 1] = "|cff9a917eNothing is real time: the game saves at a reload or logout, the app imports within"
         .. " about 5 minutes and answers with its next price update, seen after the next /reload.|r"
     lines[#lines + 1] = " "
@@ -451,7 +471,7 @@ function Sync.Lines()
     end
     for _, i in ipairs(issues) do
         lines[#lines + 1] = string.format("%s %s. |cff9a917eWhy: %s. Affects: %s.|r Do: %s",
-            Sync.SEVERITY_MARK[i.severity] or i.severity, i.what, i.why, table.concat(i.affects, ", "), i.action)
+            Sync.SeverityMark(i.severity), i.what, i.why, table.concat(i.affects, ", "), i.action)
     end
     return lines
 end
@@ -482,24 +502,15 @@ if ns.AF then
     end, function(page)
         page.text:SetLines(Sync.Lines())
     end)
-    -- one line in the Overview (AFWindow.lua is not edited)
-    local overviewLines = AF.OverviewLines
-    AF.OverviewLines = function()
-        local lines = overviewLines()
-        local ok, sum = pcall(Sync.Summary)
-        if ok and sum then
-            lines[#lines + 1] = " "
-            lines[#lines + 1] = "|cffffd200Sync & health|r " .. sum.line .. " (details: /af sync)"
-        end
-        return lines
+    -- the coordinated shell extension points (report 31 §2): one Overview
+    -- line and the /af sync word; AFWindow.lua is not edited
+    if AF.AddOverviewLines then
+        AF.AddOverviewLines("sync", function()
+            local sum = Sync.Summary()
+            return { " ", Sync.Mark(sum.state) .. " |cffffd200Sync & health|r " .. sum.line .. " (details: /af sync)" }
+        end)
     end
-    local slash = AF.Slash
-    AF.Slash = function(text)
-        if (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "") == "sync" then
-            AF.Show("sync")
-        else
-            slash(text)
-        end
+    if AF.RegisterCommand then
+        AF.RegisterCommand("sync", function() AF.Show("sync") end, "/af sync (synchronization and system health)")
     end
-    SlashCmdList.AUCTIONFOREVERWINDOW = AF.Slash
 end

@@ -2673,3 +2673,54 @@ capture windows and values it needs itself.
 **Doing the steps never passes a test.** The technical checks, the player's
 observation, the independent review and the Product Owner's acceptance are separate
 dimensions (delivery 10G.2-C).
+
+## 42. Synchronization and system health (10G.2-D)
+
+Evidence and prices travel between the game and the app in steps, and each step is seen in
+one place only. Data & health > Sync & health (and, in the game, the Sync &
+health section of the Auction Forever window, /af sync) shows each step with the
+time it was observed, or says that it was not observed. Nothing is real time.
+
+#StateSeen byHow
+1Recorded, not saved yetgamerecords of the current
+session
+2Saved to diskgame (inferred)records of an earlier session:
+the game writes its saved file only at a reload or logout, and cannot know whether the write
+succeeded
+3Waiting for the app importappthe saved file's modification
+time differs from the one last imported
+4Importedappthe import history: each attempt, new,
+duplicate, conflicting and unreadable records
+5Evidence checkedappthe run's detected evidence problems
+(section 41); "no problem detected" is not completeness
+6Receipt publishedappa Data.lua whose receipt listed the
+run's current revision (publication history). Data.lua is written after a download's
+statistics (or Send to addon), so imported evidence waits for the next price update
+7Receipt loaded by the gameapp, latethe game's own record of
+its next load names the data generation it loaded; the app sees it only after the next save
+and import
+
+In the game the states 2 and 3 cannot be told apart; the section shows "Saved - waiting for
+the app". With the app's sync field (next to the receipt in Data.lua, bound to the
+same data generation) it also tells apart records the app stored at that position but did not
+acknowledge (a conflict: kept, never removed) and records missing from a newer import (the app
+read a file written after they were saved that did not hold them). The sync field
+acknowledges nothing: only the receipt lets a record leave the game, and its contract is
+unchanged.
+
+**Warnings and what to do.** Each problem says what happened, why it matters, whether
+it affects trading, testing or evidence, what to do, and when it was checked. A saved file
+waiting for import longer than 15 minutes; imported records with no
+receipt published yet (information, a warning after 3 h hours); a
+failed Data.lua write; read errors and failed imports (retried up to 3 times per file version);
+conflicts and unreadable records; the game's evidence buffer at 75 %
+of its 2,000 records or more at a load; versions that do not match (the installed Price Broker,
+the version the newest evidence was written by, the formats each side reads); an incomplete
+newest Scanner scan; Decision Journal conflicts. The game warns when the app data it loaded is
+older than 24 h hours (sent in the sync field) and when the
+app has no prices for the character's market.
+
+**History.** One row per Test Center import attempt of a saved file (a repeated read
+failure is one row) and one per Data.lua written or failed, kept 90 days; the newest row of
+each file and the newest publication always stay. No row is evidence and nothing here is a
+verdict.
