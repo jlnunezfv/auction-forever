@@ -172,10 +172,25 @@ def summary(conn: sqlite3.Connection, region: str, addons_path: str = "",
                         " conflict(s)")
     if journal.get("error"):
         problems.append(f"Decision Journal coverage unavailable: {journal['error']}")
+    try:
+        from . import testcenter
+        guided = testcenter.summary(conn)
+    except Exception as exc:  # shown as unavailable, never as zero
+        guided = {"available": False, "error": str(exc)}
+    if guided.get("available"):
+        if guided["gaps"]:
+            problems.append(f"Test Center: {len(guided['gaps'])} session(s) with missing"
+                            " evidence records")
+        if guided["conflicts"]:
+            problems.append(f"Test Center: {guided['conflicts']} conflicting record(s), kept"
+                            " apart and not acknowledged")
+        if guided["rejected"]:
+            problems.append(f"Test Center: {guided['rejected']} unreadable record(s)")
     pending = sorted(t for t, r in tests["by_test"].items() if r["needs_verification"])
     return {"generated_at": now, "region": region, "data_stamp": data_stamp(conn, region),
             "evidence_state": state, "problems": problems,
             "tests_needing_verification": pending, "tests": tests, "evidence": ev,
+            "test_center": guided,
             "journal": journal, "versions": versions,
             "readiness": {"computed": False,
                           "note": "computed on demand (about 15 s on a copy of the real data)"}}
@@ -270,6 +285,7 @@ def render_html(s: dict) -> str:
         out.append("</ul>")
     else:
         out.append("<p>No data (database from an older version).</p>")
+    out.extend(_test_center_html(s.get("test_center") or {}))
     ev = s.get("evidence") or {}
     out.append("<h3>Evidence imported from the addon's traces</h3>")
     if not ev.get("available"):
@@ -370,3 +386,81 @@ def render_html(s: dict) -> str:
     out.append("<h3>Versions</h3><p>" + "; ".join(
         f"{e(k)} {e(str(x) if x else 'unknown')}" for k, x in v.items()) + "</p>")
     return "\n".join(out)
+
+
+def _test_center_html(tc: dict) -> list[str]:
+    """The guided Test Center (10G.2-B): the prepared session, the runs and
+    their evidence. Execution and evidence only, never a verdict."""
+    from html import escape as e
+    out = ["<h3>Guided Test Center (runs in the game)</h3>"]
+    if not tc.get("available"):
+        out.append("<p>Not available" + (f": {e(tc['error'])}" if tc.get("error") else
+                                         " (database from an older version)") + ".</p>")
+        return out
+    out.append(f"<p><i>{e(tc['note'])}</i></p>")
+    cat = tc.get("catalog") or {}
+    if cat.get("error"):
+        out.append(f"<p><b>The test catalog is not valid: {e(cat['error'])}</b></p>")
+    else:
+        out.append(f"<p>Catalog {e(cat['version'])} ({e(cat['sha256'][:12])}):"
+                   f" {len(cat['tests'])} test(s),"
+                   f" {sum(1 for t in cat['tests'] if t['in_game'])} with steps in the game.</p>")
+    plan = tc.get("plan")
+    if plan:
+        same = plan["catalog_sha"] == cat.get("sha256")
+        out.append(f"<p>Prepared session ({e(_t(plan['prepared_at']))}):"
+                   f" {e(', '.join(plan['test_ids']) or 'none')}"
+                   + ("" if same else " <b>(prepared with another catalog version: not sent;"
+                      " prepare it again)</b>") + ". It reaches the game with the next price"
+                   " file (Send to addon, then /reload).</p>")
+    else:
+        out.append("<p>No session prepared: press <b>Prepare test session</b>. Without one the"
+                   " game offers only ad-hoc runs.</p>")
+    files = tc.get("files") or []
+    for f in files:
+        line = f"Saved file {f['path']}: Test Center import {f['status']}"
+        if f.get("section") and f["section"] != "ok":
+            line += f" (Test Center part {f['section']})"
+        if f["status"] != "ok":
+            line += f", attempt {f['attempts']}: {f['error']}"
+        if f.get("read_error"):
+            line += f"; NOT READABLE at the latest check: {f['read_error']}"
+        if f.get("last_ok_at"):
+            line += f"; last successful import {_t(f['last_ok_at'])}"
+        out.append(f"<p>{e(line)}</p>")
+    if not files:
+        out.append("<p>No saved file processed yet by the Test Center import.</p>")
+    out.append(f"<p>Evidence records stored: {tc['records']}; conflicts {tc['conflicts']};"
+               f" unreadable {tc['rejected']}; sessions with missing records"
+               f" {len(tc['gaps'])}.</p>")
+    for g in tc["gaps"]:
+        out.append(f"<p>Session {e(g['session'])}: records {g['first']} to {g['last']},"
+                   f" {g['missing']} missing (stored {g['stored']}).</p>")
+    rc = tc.get("receipt") or {}
+    parts = [f"install {e(inst)}: {r['sessions']} session(s), {r['runs']} run(s), from the"
+             f" import of {e(_t(r['importedAt']))}" for inst, r in sorted(rc.items())]
+    out.append("<p>Receipt for the game: " + ("; ".join(parts) if parts else
+               "nothing to acknowledge yet") + ". The game removes only the records listed in"
+               " it with the same content, at its next reload.</p>")
+    runs = tc.get("runs") or []
+    if runs:
+        out.append("<table border='0' cellspacing='0' cellpadding='3'><tr><th>Test</th>"
+                   "<th>Run</th><th>Execution</th><th>Step</th><th>Started</th><th>Character</th>"
+                   "<th>Records</th><th>Checkpoints</th><th>Evidence</th></tr>")
+        for r in runs:
+            name = r["test_id"] + (f" ({r['title']})" if r["adhoc"] and r["title"] else "")
+            problems = "; ".join(r["evidence_problems"]) or ("no capture problem detected (not"
+                                                             " coverage, not a verdict)")
+            problems += "; assertion coverage: not evaluated (10G.2-C)"
+            if r.get("deviations"):
+                problems += "; deviations: " + ", ".join(r["deviations"])
+            if r.get("answers_missing"):
+                problems += f"; {r['answers_missing']} answer(s) missing"
+            out.append("<tr>" + "".join(f"<td>{e(str(x))}</td>" for x in (
+                name, r["run_id"], r["state"] + (f": {r['why']}" if r["why"] else ""), r["step"],
+                _t(r["started_at"]), r["character"], r["events"], r["checkpoints"], problems))
+                + "</tr>")
+        out.append("</table>")
+    else:
+        out.append("<p>No run imported yet.</p>")
+    return out

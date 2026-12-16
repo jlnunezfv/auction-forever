@@ -10,9 +10,11 @@ on:
   push:
     branches: [main]
     paths: ["addon/**", "downloader/auction_forever/scan_reader.py",
+            "downloader/auction_forever/testcatalog*.py", "docs/audit/tests/**",
             ".github/workflows/build-addon.yml"]
   pull_request:
     paths: ["addon/**", "downloader/auction_forever/scan_reader.py",
+            "downloader/auction_forever/testcatalog*.py", "docs/audit/tests/**",
             ".github/workflows/build-addon.yml"]
   workflow_dispatch:
 

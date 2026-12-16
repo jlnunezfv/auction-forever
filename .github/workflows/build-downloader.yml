@@ -10,9 +10,9 @@ name: Build downloader
 on:
   push:
     branches: [main]
-    paths: ["downloader/**", ".github/workflows/build-downloader.yml"]
+    paths: ["downloader/**", "docs/audit/tests/**", ".github/workflows/build-downloader.yml"]
   pull_request:
-    paths: ["downloader/**", ".github/workflows/build-downloader.yml"]
+    paths: ["downloader/**", "docs/audit/tests/**", ".github/workflows/build-downloader.yml"]
   workflow_dispatch:
 
 concurrency:

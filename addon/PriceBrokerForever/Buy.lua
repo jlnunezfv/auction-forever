@@ -57,6 +57,7 @@ function Buy.Trace(ev, fields)
         row[k] = v
     end
     log[#log + 1] = row
+    ns.Fire("BUY_TRACE", ev, row)   -- 10G.2-B: the Test Center's capture (its own buffer)
     while #log > Buy.MAX_TRACE do
         table.remove(log, 1)
     end
@@ -1426,7 +1427,7 @@ function BuyUI:Build()
 
     local holder = CreateFrame("Frame", nil, ah)
     local tab = CreateFrame("Button", "PriceBrokerForeverBuyTab", holder, "AuctionHouseFrameTabTemplate")
-    tab:SetText("Broker Buy")
+    tab:SetText(ns.TabLabel("buy"))
     tab:SetScript("OnClick", function()
         if PlaySound and SOUNDKIT then
             PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)

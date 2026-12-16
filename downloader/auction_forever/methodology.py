@@ -2205,6 +2205,80 @@ on the current data (display only; a result computed for another region or befor
 changed is marked as such). It reads only. Readiness, operational acceptance and experiment
 progress are always shown apart, never as one percentage.</p>
 """),
+        ("testcenter", "41. The guided Test Center (10G.2-B)", """
+<p><b>The test catalog</b> (docs/audit/tests/catalog.json, embedded in the app) describes each
+in-game test: its execution type (immediate, multi-step, across an expected reload, across a
+logout or characters, waiting for an event or for time, desktop only, with another player,
+visual), its prerequisites with their origin, its steps with the reload rule of each
+(expected, allowed, not allowed) and the events it needs to capture, the questions for the
+player and the names of the technical checks. The app refuses a catalog with an unknown type,
+check, capture family or field.</p>
+<p><b>Preparing a session</b> (Validation Center, Prepare test session) picks the tests the
+game offers next. Tests that conflict (for example one that switches the decision journal
+off) never share a session. The app's planning checks (for example: the item was in the bags
+at the last import) are frozen with the time of preparation and shown in the game as
+"at planning"; they never block a start. The session reaches the game with the next price file
+(<code>tests</code> in Data.lua), one packed text per test.</p>
+<p><b>In the game</b> (Auction Forever window, /af), every required prerequisite is checked
+again when Start is pressed ("checked now"); a player confirmation is recorded as a statement
+("you said"); what cannot be checked is shown as "not verifiable", never as satisfied. A check
+that can only search a bounded history (the decision journal keeps at most 400 closed items
+for 7 days and does not know when it was off) answers "not found in the kept history", never
+"absent": it is satisfied only together with the player's statement named by the catalog, and
+labelled so. A run has an identity install:session:r&lt;n&gt; that survives reloads and follows
+the exact definition it started with (kept by its content hash), even when the app prepares a
+changed one. At each finished step and each reload it writes a checkpoint (the run keeps the
+newest 8, without loss). A step that ends with a reload is finished only by the reload; a wait
+for time only after its hours by the game's clock; a wait for an event by the player saying it
+happened (recorded as a statement). A reload during a step that does not allow it makes the
+run interrupted; a new login where a reload was expected, a resume after an interruption and a
+resume on another character or market are recorded as deviations and shown. Resume rechecks the
+standing prerequisites and the conflicts with other open runs. After a load, a running run
+continues only once the world is entered and the same checks pass: the game must say it was a
+reload (a new login completes the step with a deviation; an unknown load kind never completes
+it and pauses the run), the character and market must be the run's own (except in tests across
+characters; otherwise the run is interrupted), and the standing prerequisites must hold (one
+that fails interrupts the run; one the game cannot answer yet holds the continuation, and Done
+waits, until it can be checked). Answers survive reloads; an unanswered
+question is recorded as missing. Runs expire at their deadline at any time. Pause and
+waiting stop the capture. The event trace is switched on only for steps that ask for it and is
+put back afterwards (or recorded as a conflict if the player changed it meanwhile).</p>
+<p><b>Evidence</b> is a buffer of its own (<code>PriceBrokerForeverDB.tc.tev</code>), apart from
+the diagnostic rings: one text per record, <code>install|session|seq|run|kind|at|t|payload</code>,
+with seq growing by one per record within a session, so a missing record is a visible gap.
+Structural values are encoded without loss; a captured value longer than 120 bytes is cut at a
+whole character and marked, and missing, unsupported or dropped values are marked as such. Any
+change of a run gives it a new revision. A capture callback that fails, and an event or
+function the game does not offer, are recorded on the run. At
+most 2,000 records wait for the app; when that many wait, the capture of event details stops
+(the run's evidence becomes incomplete and says how many were not captured) and no record the
+app has not stored is ever removed. The app imports the records with their exact identity:
+the same identity with other contents is a conflict, kept apart and never acknowledged, and
+shown on every run it concerns (the stored record's run and the other content's run, in either
+import order; a definition conflict on every run that names the definition). A record listed
+twice is acknowledged once; one listed with two contents is not acknowledged.</p>
+<p><b>The receipt</b> (<code>receipt</code> in Data.lua) lists, per installation and from the
+newest file that held it, each record the app stored with exactly the same content (its seq
+and a content hash, computed the same way in the game and the app; a content check, not a
+cryptographic hash) and each run revision likewise. The addon removes a record only when its
+identity and its hash match; the same identity with another content is kept and shown. A
+malformed receipt removes nothing. The game shows
+each record as recorded (not saved yet), saved (waiting for the app) or received by the
+app.</p>
+<p><b>Capture problems are not coverage.</b> The Validation Center lists, for each run, every
+known reason its evidence may be incomplete or contradictory, by class: missing capture windows
+(a step that should have captured and has no capture window, records not captured, capture
+errors, events the game could not capture), missing control records (start, step, step done,
+end or deviation records, control records lost), records missing inside the run, values cut,
+of unsupported type or dropped (counted per kind), contradictions (conflicts, records after the
+end) and runs that ended abandoned or expired. "No capture problem detected" only means none of
+these was found: it is not coverage and not sufficient evidence. Assertion coverage is not
+evaluated in 10G.2-B; each negative technical check of 10G.2-C must establish the records,
+capture windows and values it needs itself.</p>
+<p><b>Doing the steps never passes a test.</b> The technical checks, the player's
+observation, the independent review and the Product Owner's acceptance are separate
+dimensions (delivery 10G.2-C).</p>
+"""),
     ]
 
 

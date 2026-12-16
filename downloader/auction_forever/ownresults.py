@@ -591,6 +591,7 @@ def _import_evidence(db, f, mtime, raw, data, read_error=None) -> dict:
     from . import evidence
     result = evidence.import_saved_file(db.conn, f, mtime, data, raw, read_error)
     db.conn.commit()
+    _import_test_center(db, f, mtime, raw, data, read_error)
     if result["status"] != "ok":
         log.warning("%s: trace evidence not imported (%s, attempt %s): %s", f.name,
                     result["status"], result["attempts"], result["error"])
@@ -599,6 +600,29 @@ def _import_evidence(db, f, mtime, raw, data, read_error=None) -> dict:
             if r.get("possible_loss"):
                 log.warning("%s: %s: possible loss of trace rows (%s)", f.name, ring,
                             r["continuity"])
+    return result
+
+
+def _import_test_center(db, f, mtime, raw, data, read_error=None) -> dict | None:
+    """10G.2-B: the guided Test Center's evidence (testcenter.py), with its
+    own processing state and transaction; a failure is recorded, retried and
+    never stops the other imports."""
+    from . import testcenter
+    try:
+        if not testcenter.due(db.conn, str(f), mtime):
+            return None
+        result = testcenter.import_saved_file(db.conn, f, mtime, data, raw, read_error)
+        db.conn.commit()
+    except Exception as exc:  # an older database or a locked one: tried at the next check
+        log.warning("%s: Test Center evidence not imported: %s", f.name, exc)
+        db.conn.rollback()
+        return None
+    if result["status"] != "ok":
+        log.warning("%s: Test Center evidence not imported (%s, attempt %s): %s", f.name,
+                    result["status"], result["attempts"], result["error"])
+    elif result.get("conflicts") or result.get("run_conflicts"):
+        log.warning("%s: Test Center evidence: %s conflicting record(s), kept apart", f.name,
+                    result["conflicts"] + result["run_conflicts"])
     return result
 
 
@@ -617,6 +641,17 @@ def _note_missing_files(db, files) -> None:
         if path not in present:
             evidence.record_read_failure(db.conn, Path(path), "the file was not found at the"
                                          " last check")
+    # the same for the Test Center import (review P1-101, as P0-91b)
+    from . import testcenter
+    try:
+        tc_known = [p for (p,) in db.conn.execute(
+            "SELECT path FROM tc_file_state WHERE read_error IS NULL")]
+    except Exception:  # an older database
+        tc_known = []
+    for path in tc_known:
+        if path not in present:
+            testcenter.record_read_failure(db.conn, Path(path), "the file was not found at the"
+                                           " last check")
     db.conn.commit()
 
 
@@ -645,7 +680,9 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                 # a file the other imports already processed
                 from . import evidence
                 ev_due = evidence.due(db.conn, str(f), mtime)
-                if unchanged and not retry and not ev_due:
+                from . import testcenter
+                tc_due = testcenter.due(db.conn, str(f), mtime)
+                if unchanged and not retry and not ev_due and not tc_due:
                     continue
                 data = f.read_bytes()
             except OSError as exc:
@@ -655,6 +692,8 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                 try:
                     from . import evidence
                     evidence.record_read_failure(db.conn, f, str(exc))
+                    from . import testcenter
+                    testcenter.record_read_failure(db.conn, f, str(exc))
                     db.conn.commit()
                 except Exception as err:  # evidence state must never stop the check
                     log.warning("Could not record the read failure of %s: %s", f, err)
@@ -674,6 +713,8 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                     db.conn.commit()
                 if ev_due:
                     _import_evidence(db, f, mtime, raw, data, read_error)
+                elif tc_due:
+                    _import_test_center(db, f, mtime, raw, data, read_error)
                 continue
             raw, read_error, ok = None, None, False
             try:
@@ -724,6 +765,8 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
             # transaction, also when they failed (P0-91)
             if ev_due:
                 _import_evidence(db, f, mtime, raw, data, read_error)
+            elif tc_due:
+                _import_test_center(db, f, mtime, raw, data, read_error)
         _note_missing_files(db, files)
         db.set_meta(STATUS_KEY, json.dumps(status))
         if posts:

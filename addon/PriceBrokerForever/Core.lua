@@ -82,6 +82,13 @@ ns.DEFAULTS = {
     showDetails = false,
     -- Sell tab: after a Post, open the next item of the sell queue.
     autoNext = true,
+    -- 10G.2-B: the names of the auction house tabs: "short" (Sell, Buy) or
+    -- "af" (AF Sell, AF Buy) when the short names are mistaken for other
+    -- tabs in play (docs/audit/27 §17.1).
+    tabLabels = "short",
+    -- 10G.2-B: the test panel: docked beside the auction house or detached
+    -- (x, y: its top-left corner), collapsed to its title strip or not.
+    testPanel = { detached = false, collapsed = false },
     -- PR 6: write a decision journal record for every post (/pbf journal
     -- off|on). Off only stops new records: the waiting ones stay, are still
     -- imported by the app and removed only once it has stored them.
@@ -202,6 +209,13 @@ function ns.LoadLine(title, version, parts)
     return text .. "."
 end
 
+-- A marker in both diagnostic rings (/pbf mark, and the start and stop of a
+-- Test Center run). The app counts it once, from the buy trace (10G.2-A).
+function ns.Mark(note)
+    ns.Buy.Trace("mark", { note = note })
+    ns.Diag.Record("mark", note)
+end
+
 -- Money -----------------------------------------------------------------------
 
 -- "12g 34s 56c" (no colours, used in tests and chat).
@@ -295,14 +309,19 @@ ns.ahOpen = false
 local handlers = {}
 
 -- Several files can listen to the same game event.
+local registered = {}
+
+-- Returns whether the game accepted the event (the Test Center records
+-- what it cannot capture, 10G.2-B review P0-100).
 function ns.RegisterEvent(event, handler)
     if not handlers[event] then
         handlers[event] = {}
         -- pcall: an event this version of the game does not have (the
         -- diagnostics trace lists many) must not stop the addon loading
-        pcall(eventFrame.RegisterEvent, eventFrame, event)
+        registered[event] = pcall(eventFrame.RegisterEvent, eventFrame, event) and true or false
     end
     table.insert(handlers[event], handler)
+    return registered[event]
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
@@ -386,7 +405,8 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
         if ns.Ledger and ns.Ledger.db then
             ns.Print(ns.Ledger.LoadReport())
         end
-        ns.Print("Open the auction house and click the \"Price Broker\" tab. /pbf reset puts the settings back to their defaults.")
+        ns.Print("Open the auction house and click the \"" .. ns.TabLabel("sell") .. "\" tab, or type /af for the"
+            .. " Auction Forever window (tests, diagnostics, settings). /pbf reset puts the settings back to their defaults.")
     elseif text == "gold" or text == "ledger" then
         for _, line in ipairs(ns.Ledger.SessionReport()) do
             ns.Print(line)
@@ -435,8 +455,7 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
     elseif text == "mark" or text:match("^mark ") then
         -- a marker in the buy trace, to line a manual test up with the logs
         local note = text:match("^mark%s+(.+)$") or ""
-        ns.Buy.Trace("mark", { note = note })
-        ns.Diag.Record("mark", note)
+        ns.Mark(note)
         ns.Print("Marked: " .. (note ~= "" and note or "(no name)") .. ". /pbf trace shows the last steps.")
     elseif text == "buy" or text:match("^buy ") then
         -- what happened to a Broker Buy purchase with no known outcome

@@ -33,7 +33,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import decisionjournal, luacheck, markets, selltiming
+from . import decisionjournal, luacheck, markets, selltiming, testcenter
 from . import sellmodel as sm
 from .suffixes import BONUS_SUFFIXES
 
@@ -351,7 +351,20 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "prov": _journal_part(decisionjournal.provenance, conn, region, {}),
         "journalAck": _journal_part(lambda c, r: decisionjournal.ack_ranges(c, r, now), conn,
                                     region, {}),
+        # 10G.2-B (testcenter.py): the prepared test session and the receipt
+        # of the Test Center evidence this database has stored
+        "tests": _test_part(lambda c: testcenter.plan_for_game(c), conn),
+        "receipt": _test_part(lambda c: testcenter.receipt(c, now), conn),
     }
+
+
+def _test_part(fn, conn):
+    """The Test Center's parts never stop the prices from being sent."""
+    try:
+        return fn(conn)
+    except (sqlite3.Error, ValueError) as exc:
+        log.warning("Test Center data not sent to the addon: %s", exc)
+        return {}
 
 
 # per market (review P1-22): the statistics run that published its figures
@@ -545,6 +558,8 @@ def to_lua(data: dict) -> str:
                               for s, r in sorted(sessions.items()))
             lines.append(f"    [{_lua_string(install)}] = {{ {inner} }},")
         lines.append("  },")
+    lines.extend(testcenter.plan_lua(data.get("tests") or {}))
+    lines.extend(testcenter.receipt_lua(data.get("receipt") or {}))
     ledger = data.get("ledger") or {}
     if ledger:
         lines.append("  ledger = { " + ", ".join(f"{k} = {int(v)}" for k, v in sorted(
