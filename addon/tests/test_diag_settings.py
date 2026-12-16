@@ -491,3 +491,65 @@ class DiagnosticsPageTest(ECase):
         if realm and realm != "NO_REALM_FN":
             self.assertNotIn(realm, report)
         self.assertNotIn("|c", report)
+
+
+class NoChangeGoldenTest(ECase):
+    """Opening both pages, switching levels, filtering, the read-only tools
+    and Copy report leave the saved data byte-identical and call nothing that
+    posts, buys, bids or cancels (report 34 §6)."""
+
+    DUMP = """local function dump(v, seen)
+        if type(v) ~= "table" then return type(v) .. ":" .. tostring(v) end
+        local keys = {}
+        for k in pairs(v) do keys[#keys + 1] = k end
+        table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        local out = {}
+        for _, k in ipairs(keys) do out[#out + 1] = tostring(k) .. "=" .. dump(v[k]) end
+        return "{" .. table.concat(out, ",") .. "}"
+    end
+    return dump(PriceBrokerForeverDB)"""
+
+    def test_pages_change_no_saved_state(self):
+        before = self.lua.execute(self.DUMP)
+        calls = self.count_mutating_calls()
+        self.ns.AF.Show("settings")
+        s = self.lua.globals().AuctionForeverFrame.pages["settings"]
+        for b in (s.advancedButton, s.changedButton, s.changedButton, s.basicButton):
+            b.Click(b)
+        self.ns.AF.Show("diagnostics")
+        d = self.lua.globals().AuctionForeverFrame.pages["diagnostics"]
+        for b in (d.check, d.postButton, d.eventsButton, d.buyButton, d.copy):
+            b.Click(b)
+        self.lua.globals().AuctionForeverFrame.Hide(self.lua.globals().AuctionForeverFrame)
+        self.assertIsNone(self.ns.AF.errors, self.ns.AF.lastError)
+        self.assertEqual(self.lua.execute(self.DUMP), before)
+        self.assertEqual(calls(), 0)
+
+
+class TestDependencyTest(ECase):
+    """PO E4/Reset: respect active test dependencies."""
+
+    def fake_run(self, trace):
+        self.lua.eval("function(tc, t) tc.Active = function() return { id = 'i:s:r1', test = 'TC-01', trace = t } end end")(
+            self.ns.TestCenter, trace)
+
+    def test_trace_off_asks_only_when_the_running_test_turned_it_on(self):
+        by = self.reg.byKey
+        self.fake_run("")
+        self.assertIsNone(self.sui.Confirmation(by.eventTrace, False))
+        self.fake_run("set")
+        spec = self.sui.Confirmation(by.eventTrace, False)
+        self.assertIn("i:s:r1", spec.what)
+        self.assertIn("managed by a test", list(self.sui.Tags(by.eventTrace).values()))
+
+    def test_reset_is_refused_during_a_test_run(self):
+        changed = not self.s.autoNext
+        self.set("autoNext", changed)
+        self.fake_run("")
+        self.assertIsNotNone(self.sui.ResetBlocked())
+        self.ns.AF.Show("settings")
+        page = self.lua.globals().AuctionForeverFrame.pages["settings"]
+        page.reset.Click(page.reset)
+        self.assertIn("is running", page.status.text)
+        self.assertFalse(self.ns.SettingsUI.Dialog.IsShown())
+        self.assertEqual(self.s.autoNext, changed)          # nothing reset under the test

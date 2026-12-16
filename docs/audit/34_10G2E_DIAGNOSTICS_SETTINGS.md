@@ -1,7 +1,7 @@
-# 34 — 10G.2-E Diagnostics and Settings: audit and design (draft)
+# 34 — 10G.2-E Diagnostics and Settings: audit, design and implementation
 
-**Status:** audit and design, 16-12-2026. Awaiting Product Owner design feedback on the mockups (`ux/e/`). No Lua written yet.
-**Branch:** `claude/10g2e-settings`, baseline `44b8eb9` (PR 126 merged).
+**Status:** implemented 16-12-2026 after the Product Owner approved mockups E1–E8 with rules (§11). UNMERGED: awaits independent review and explicit PO merge approval. Nothing has been run in Forever: mock-client tests only (§13).
+**Branch:** `claude/10g2e-settings`, baseline `44b8eb9` (PR 126 merged), main merged in after PR 129 (`c518144`).
 **Report number:** 34, assigned by the programme coordinator (doc 29). Design system: report 31.
 **Brief:** programme brief Part IV (§24–§30), doc 27 §17.9 (Diagnostics approved with changes; Settings mockups required), doc 29 §2 (E owns `DiagUI.lua`, `SettingsUI.lua`).
 
@@ -75,7 +75,7 @@ Every slash command stays as an alias.
 
 ### 1.3 Findings in the code (to be confirmed by tests before relying on them)
 
-* **F-E1 `/pbf reset` does not reset per-character settings.** It clears `db.settings`, but `InitDB` re-applies `db.charSettings[<char>]`, so `sellWithin`, `priceMode`, `undercutPercent` and `market` survive a reset for the current character. The UI must say what Reset covers, or Reset must also clear the character's entries (a behaviour change: proposal only, PO decision).
+* **F-E1 `/pbf reset` does not reset per-character settings.** It clears `db.settings`, but `InitDB` re-applies `db.charSettings[<char>]`, so `sellWithin`, `priceMode`, `undercutPercent` and `market` survive a reset for the current character. **PO decision 16-12 18:40:** Reset (page and `/pbf reset`) also resets the current character's four settings; other characters keep theirs. Implemented (§12).
 * **F-E2 `/pbf tsm` changes settings without `SETTINGS_CHANGED`.** The Sell tab and any open page do not refresh; harmless today because TSM reads at load, but the Settings page must not rely on the event for these keys.
 * **F-E3 `/pbf floorwait` fires `SETTINGS_CHANGED` without a key**, so key-specific listeners (tab labels) cannot tell what changed. SettingsUI writes through `ns.SetSetting(key, …)`.
 * **F-E4 `eventTrace` is not in `ns.DEFAULTS`** (nil = off). Correct, but the registry must treat nil as Off, and "changed from default" must not flag it.
@@ -113,7 +113,7 @@ Alternative explanations to keep open: slash commands may be preferred by an exp
 * **`SettingsUI.lua`**: replaces the built-in Settings page. Basic / Advanced switch; groups as in mockups E1/E2; badges for scope (per character), needs /reload, changed from default, changed by a test; numbers typed and range-checked (refused with a reason, never clamped silently); read-only rows for values owned by the app or the Scanner; Reset with an explicit list of what is reset.
 * **`DiagUI.lua`**: replaces the built-in Diagnostics page. An issue list built from **providers** `{ id, severity, what, why, affects = {…}, action, checkedAt }` (same shape as D's `ns.Sync.Issues()`), sorted by severity; read-only status cards; a separate **Controls that change something** box; read-only Tools; Copy report (selected text box). Severity has a word and a dot, never colour alone.
 * **Providers** (E): app data missing/stale/problem; versions; journal off / waiting / errors / overflow; UNKNOWN purchase; post waiting; event trace left on; setting changed by a test and not restored; rings full; storage estimate; AF window / DataExt errors; TSM bridge missing while on. From D (`ns.Sync`) when present: sync issues. From the Scanner API when present: scan incomplete, cooldown, not yet on disk.
-* **Confirmations** for: turning the journal off; resolving an UNKNOWN purchase (two steps, F2's words); Reset; turning on the event trace outside a test (says it fills in minutes).
+* **Confirmations** as decided by the PO (§11.2); the earlier draft also confirmed safety-limit changes, which the PO did not ask for: those rows show their consequence inline instead.
 
 ## 6. Acceptance criteria
 
@@ -144,3 +144,46 @@ Mockups are prototypes, not game screenshots. Memory and constant figures are es
 ## 10. Mockups
 
 `ux/e/` (prototypes, not game screenshots): E1 Settings Basic · E2 Settings Advanced · E3 Diagnostics overview · E4 UNKNOWN purchase resolution and journal-off confirmation · E5 Scanner incomplete scan and Copy report · E6 Diagnostic details · E7 Critical warnings · E8 Confirmation of consequential changes and Reset.
+
+## 11. Product Owner decisions (16-12-2026)
+
+Relayed by the coordinator from the PR 129 consolidated review (19:04) and the Reset decision card (18:40). Mockups E1/E2, E3, E4 approved; design system 31 approved; "proceed with implementation".
+
+### 11.1 Settings
+Basic = everyday preferences; Advanced = pricing constraints, crafting, integrations, diagnostics, technical. Journal status visible in Basic. Effective values shown. Scope shown (this character / all characters / Scanner / set in the app). Settings that differ from their default are identified; "Show only changed" kept. Settings that need /reload say so. All defaults and economic semantics preserved. No internal experimental parameter exposed without approval (DE confirmation is read-only).
+
+### 11.2 Confirmations
+Required for: disabling the Decision Journal; resolving an UNKNOWN purchase; Reset Basic settings; Reset all settings; manually enabling the event trace. Not required for: ordinary visual preferences, re-enabling the journal, disabling the event trace (unless a running test turned it on). Each dialog says what changes, for how long and how to undo; the confirm button names the action (never "OK").
+
+### 11.3 UNKNOWN purchases
+Existing protections kept; explicit two-step resolution; identity, quantity, cost and uncertainty shown; consequences of both answers explained; "Not now" at each step; identity and state revalidated at the final confirmation; no inference from bag counts; nothing resolved, retried or bought automatically.
+
+### 11.4 Reset
+Shows the affected settings and scope; never deletes evidence, journal records, purchase history, purchase counters, the open purchase or operational records; keeps safety constraints; refused while a test run is active (so no setting silently changes under a test).
+
+### 11.5 Event trace
+The confirmation explains the bounded ring (300 rows), that the oldest rows are dropped and why it is meant for a test step or a bug hunt; manual vs test-managed activation is distinguished (a row tag "managed by a test", and the off confirmation only when the running test turned it on); the Test Center's own save/restore of the previous state is unchanged and never asks.
+
+## 12. Implementation
+
+| File | What |
+|---|---|
+| `SettingsUI.lua` (new) | Definitions of every setting through `ns.SettingsRegistry` (kinds toggle/choice/number/readonly, level, scope, `reload`, `consequence`); groups per level; `Confirmation(def, value)` = §11.2; `Reset(level)` = §11.4 (`RESET_KEEP` journal switch, event trace, test panel place; character entries of the current character only); `/pbf reset` goes through `Reset("all")`; the page (Basic/Advanced, Show only changed, count of changed settings, tags as words, numbers typed and refused with the registry's reason, refusals shown on a status line, Reload now when needed); the shared confirmation `Dialog` (optional second choice). Replaces the built-in page with `AF.ReplaceSection("settings", …)`. |
+| `DiagUI.lua` (new) | Issue providers (§5) sorted by severity, a failing provider shown as "Not available"; each issue block: severity word and mark, what, why it matters, affects, what to do, when and from what it was checked; Details (technical lines); Status (read only) incl. saved-file constant estimate and addon memory ("Not available" when the client does not answer); Controls that change something (trace, journal, resolve, save and send), tagged "changes behaviour", using the Settings confirmations; Tools (read only): Post dry run, last 15 events, last purchase steps; Copy report (no character, realm or item names, no gold); refresh every 5 s while shown. Two-step UNKNOWN resolution (§11.3): `Snapshot`, `Identity`, `ResolveStep1/2`, `Resolve(outcome, snapshot)` refuses without a snapshot, when the open purchase is not the one shown, or while the game may answer. Replaces the built-in page. |
+| `Diag.lua` | Post dry run uses the Sell tab's per-post duration (`UI:PostDurationIndex`), found by F1. |
+| `.toc` | `SettingsUI.lua`, `DiagUI.lua` appended. |
+
+Slash commands keep working unchanged (`/pbf trace on` stays a deliberate typed command without a dialog; the confirmation applies to the window's control). No addon version bump; no change to `Core.lua`, `UI.lua`, `Buy.lua`, `Card.lua` or Scanner files.
+
+## 13. Tests (mock client, lupa)
+
+`addon/tests/test_diag_settings.py`: registry kinds and refusals (strict P1-102 contract); slash-only settings reachable; confirmations exactly §11.2; every default unchanged; Scanner settings with and without API v2; Reset (character settings, other characters, trace and records kept, refused during a test); issue providers positive/negative incl. external Sync/Scanner mapping and a failing check; storage estimate; Post dry run duration; two-step resolution (texts, "Not now" at each step, revalidation on changed identity, refusal while the game answers); Diagnostics page (quiet install says what was checked and shows memory as not available, issue block fields, Details, trace control confirmation, read-only tools, Copy report without names/gold/colour codes); golden test: opening both pages, switching levels, filters, tools and Copy report leave `PriceBrokerForeverDB` identical and call nothing that posts, buys, bids or cancels. Full addon suite: 498 tests OK.
+
+## 14. In-game acceptance (to be done by the PO in Forever; not claimed here)
+
+1. Open `/af settings`: find and change each former slash-only setting (floor wait, craft floor, TSM prices, journal, trace) without help; check the scope and "changed" tags; Show only changed; Reset Basic with the list shown; confirm another character keeps its settings.
+2. Turn the journal off (dialog), on again (no dialog); turn the trace on (dialog) and off.
+3. `/af diag` with no problem: summary says what was checked; memory value or "Not available".
+4. With an UNKNOWN purchase (e.g. reload during a purchase): two steps, "Not now", then resolve; Buy works again.
+5. Copy report: select, Ctrl+C, paste: no character/realm names, no gold.
+6. Window placement does not cover protected buttons; frame rate with Diagnostics open vs closed.
