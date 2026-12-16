@@ -962,7 +962,17 @@ function TC.UpdateCapture()
         table.sort(list)
         local cov = TC.CoverageOf(list)
         TC.capture = { run = run.id, step = run.step, families = want, key = key }
-        TC.Record(run.id, "capture_on", Payload(run.step, table.concat(list, " "), cov))
+        -- the names the game does not offer, per family (review C: a
+        -- negative assertion needs to know which functions were hooked)
+        local missing = {}
+        for _, f in ipairs(list) do
+            local c = TC.capability[f]
+            for _, name in ipairs(c and c.missing or {}) do
+                missing[#missing + 1] = f .. ":" .. name
+            end
+        end
+        TC.Record(run.id, "capture_on", Payload(run.step, table.concat(list, " "), cov) .. ","
+            .. Enc(table.concat(missing, " ")))
         if cov ~= "" then
             local have = {}
             for part in tostring(run.cov or ""):gmatch("%S+") do
