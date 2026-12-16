@@ -26,7 +26,7 @@ Style.hex = {
     muted = "9a917e",    -- labels, secondary values, help text
     disabled = "6b6457", -- disabled controls (never the only cue)
     ok = "4fd16a",       -- done, received, SELL, within limits
-    warning = "f0a030",  -- needs attention; the player can go on
+    warning = "f0a030",  -- needs attention (always with [!]); also the WAIT advice word
     error = "ff6464",    -- blocked, failed, refused, UNKNOWN purchase
     info = "6aa8ff",     -- information, links to details, pending work
 }
@@ -91,9 +91,26 @@ Style.size = {
     iconLarge = 30,    -- the selected item's icon
 }
 
--- Button roles (report 31 §4.4): one primary per view.
+-- Advice words (report 31 §4.2, Product Owner decision 16-12-2026): SELL in
+-- `ok`, WAIT in `warning` orange. WAIT is always the word WAIT, never the
+-- [!] mark, so it is not read as a warning. The Post button takes the
+-- advice colour; the colour never changes the button's label or whether
+-- it can be pressed.
+Style.advice = {
+    SELL = { color = "ok", word = "SELL" },
+    WAIT = { color = "warning", word = "WAIT" },
+}
+
+-- The advice word in its colour; nil for an unknown advice.
+function Style.AdviceText(advice)
+    local a = Style.advice[advice]
+    return a and Style.Wrap(a.color, a.word) or nil
+end
+
+-- Button roles (report 31 §4.4): one primary per view. The Post button is
+-- the one exception to `primary`: it is drawn in Style.advice[advice].color.
 Style.button = {
-    primary = "gold",    -- the one next action (Post, Get quote, Start scan)
+    primary = "gold",    -- the one next action (Ask price, Confirm purchase, Start scan)
     secondary = "text",  -- other actions
     danger = "error",    -- actions that cannot be undone; always confirmed
 }
