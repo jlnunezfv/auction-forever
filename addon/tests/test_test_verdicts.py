@@ -5,6 +5,7 @@ The verdicts field is written by the app's own code
 (downloader/auction_forever/verdicts.py verdicts_lua), so both sides are
 tested against the same format."""
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -44,7 +45,7 @@ class VerdictsTest(BrokerTestCase):
         self.assertEqual((v.execution, v.technical, v.review, v.acceptance),
                          ("done", "pass", "none", "none"))
         self.assertEqual(len(v.list), 2)
-        text = "\n".join(tv.PageLines().values())
+        text = re.sub(r"\|c[0-9a-f]{8}|\|r", "", "\n".join(tv.PageLines().values()))
         for word in ("Execution: done", "Evidence: complete", "Technical: pass",
                      "Your observation: as expected", "Independent review: none",
                      "Acceptance: none", "[X] fail tc.capture_restored",
@@ -56,7 +57,11 @@ class VerdictsTest(BrokerTestCase):
     def test_status_is_never_shown_by_colour_alone(self):
         tv = self.load(verdicts_lua())
         text = "\n".join(tv.PageLines().values())
-        self.assertNotIn("|c", text)   # marks and words, no colour codes
+        # the shared Style colours the status; the mark and the word stay
+        spans = re.findall(r"\|c[0-9a-f]{8}(.*?)\|r", text)
+        self.assertEqual(len(spans), 4)
+        for span in spans:
+            self.assertRegex(span, r"^\[(OK|X|\?|-)\] (pass|fail|inconclusive|not applicable)$")
 
     def test_design_system_status_keeps_mark_and_word_with_the_colour(self):
         # with the shared shell's ns.Style (docs/audit/31) the colour is added,
