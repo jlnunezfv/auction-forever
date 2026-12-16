@@ -286,6 +286,8 @@ def import_file(conn: sqlite3.Connection, raw: dict, file_sha: str, now: int,
     tev = _list(tc.get("tev")) if isinstance(tc, dict) else None
     runs_raw = _list(tc.get("runs")) if isinstance(tc, dict) else None
     defs = tc.get("defs", {}) if isinstance(tc, dict) else None
+    if defs == []:      # the reader gives an empty Lua table as a list: no definitions kept
+        defs = {}
     if tev is None or runs_raw is None or not isinstance(defs, dict):
         out["section"] = "malformed"
         out["rejected"] += 1
