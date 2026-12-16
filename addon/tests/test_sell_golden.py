@@ -39,7 +39,16 @@ def plain(v):
 
 
 class SellGoldenTest(tpb.BrokerTestCase):
-    setUp = tpb.FlowTest.setUp
+    def setUp(self):
+        tpb.BrokerTestCase.setUp(self)
+        self.bag(0, 1, 2589, 20, name="Linen Cloth")
+        self.bag(0, 2, 2589, 7, name="Linen Cloth")
+        self.bag(1, 3, 2592, 4, name="Wool Cloth")
+        self.bag(1, 4, 6948, 1, bound=True, name="Hearthstone")
+        self.bag(2, 1, 1234, 1, name="Old Sword")
+        self.lua.execute("Mock.classes[1234] = 2; Mock.commodity[2589] = true; Mock.commodity[2592] = true")
+        self.open_ah()
+        self.ui = self.ns.UI
     select = tpb.FlowTest.select
 
     def state(self):
