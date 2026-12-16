@@ -207,7 +207,7 @@ def _step_window(ctx: Ctx, n: int) -> tuple[Rec | None, Rec | None]:
     return start, (later[0] if later else None)
 
 
-def window_coverage(ctx: Ctx, family: str) -> dict:
+def window_coverage(ctx: Ctx, family: str, needs: tuple[str, ...] = ()) -> dict:
     """Coverage of a negative assertion over ``family``: every step of the
     definition that captures it was entered, has a capture window in each
     session it spans, an end record, every seq inside stored, and nothing of
@@ -227,14 +227,26 @@ def window_coverage(ctx: Ctx, family: str) -> dict:
         missing.append(f"{run['lost']} control record(s) lost (buffer full)")
     if run.get("capture_errors"):
         missing.append(f"{run['capture_errors']} capture callback error(s)")
-    for part in str(run.get("coverage") or "").split():
-        if part.split(":")[0] == family:
-            missing.append(f"the game could not fully capture {part}")
-    for r in ctx.of("capture_on"):
-        for part in str(r.v(2) or "").split():
-            if part.split(":")[0] == family and f"the game could not fully capture {part}" \
-                    not in missing:
-                missing.append(f"the game could not fully capture {part}")
+    # capability: since the 10G.2-B correction the capture_on record names the
+    # events and functions the game does not offer (4th value); an assertion
+    # that needs only some of them (``needs``) is decidable when none of those
+    # is missing; without the names a partial family is never enough
+    ons = ctx.of("capture_on")
+    named = ons and all(len(r.values) > 3 and r.values[3] is not None for r in ons
+                        if family in str(r.v(1) or "").split())
+    absent = {p.split(":", 1)[1] for r in ons for p in str(r.v(3) or "").split()
+              if p.split(":", 1)[0] == family and ":" in p}
+    partial = {p for p in str(run.get("coverage") or "").split() if p.split(":")[0] == family}
+    for r in ons:
+        partial |= {p for p in str(r.v(2) or "").split() if p.split(":")[0] == family}
+    if partial:
+        if named and needs and not absent & set(needs):
+            pass        # the functions or events this assertion needs were all captured
+        elif named and absent:
+            hit = sorted(absent & set(needs)) if needs else sorted(absent)
+            missing.append(f"the game does not offer {', '.join(hit)} ({family})")
+        else:
+            missing += [f"the game could not fully capture {p}" for p in sorted(partial)]
     missing += [f"contradiction: {c}" for c in _contradicted(ctx)]
     for n in steps:
         start, end = _step_window(ctx, n)
@@ -373,7 +385,7 @@ def a_no_post_sent(ctx: Ctx) -> dict:
     """Negative: no posting call in the steps that capture calls; the post
     log of the character over the run is a second, independent check that
     can only fail the assertion."""
-    cov = window_coverage(ctx, "calls")
+    cov = window_coverage(ctx, "calls", POST_CALLS)
     calls = ctx.of("call")
     posts = [r for r in calls if r.v(0) in POST_CALLS]
     unnamed = [r for r in calls if r.cut(0) or r.v(0) is None]

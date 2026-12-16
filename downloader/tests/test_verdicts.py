@@ -103,17 +103,30 @@ def test_a_real_tc02_run_passes_its_assertions_with_established_coverage(tmp_pat
     case.no_game_action()
 
 
-def test_partial_call_capability_is_inconclusive(tmp_path):
-    # contrary evidence for the assertion: when the game could not hook every
-    # posting and buying function, the evidence does not say which ones are
-    # missing, so "no post" cannot be established (report 32 finding C-3)
+def test_partial_call_capability_is_decided_by_the_names_missing(tmp_path):
+    # the game without CancelAuction still hooks the four posting functions:
+    # since the B correction (capture_on names what is missing) "no post" is
+    # decidable; without the names it would never be (report 32 finding C-3)
     case, at = _game(("TC-02",), full=False)
     rid = _tc02(case)
     db = _db(tmp_path)
     _import(case, at, db)
     r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["tc.no_post_sent"]
+    assert r["status"] == "pass", r
+    # an older record without the names: a partial family is never enough
+    for (s, q, v) in db.conn.execute("SELECT session, seq, values_json FROM tc_event WHERE"
+                                     " run_id=? AND kind='capture_on'", (rid,)).fetchall():
+        db.conn.execute("UPDATE tc_event SET values_json=? WHERE session=? AND seq=?",
+                        (json.dumps(json.loads(v)[:3]), s, q))
+    r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["tc.no_post_sent"]
     assert r["status"] == "inconclusive"
     assert r["coverage"]["missing"] == ["the game could not fully capture calls:partial"]
+    # a posting function the game does not offer: inconclusive, named
+    db.conn.execute("UPDATE tc_event SET values_json=? WHERE run_id=? AND kind='capture_on'"
+                    " AND values_json LIKE '[\"1\"%'",
+                    (json.dumps(["1", "ah calls", "calls:partial", "calls:PostItem"]), rid))
+    r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["tc.no_post_sent"]
+    assert r["coverage"]["missing"] == ["the game does not offer PostItem (calls)"]
 
 
 def test_review_and_acceptance_of_the_exact_package_reach_passed(tmp_path):
