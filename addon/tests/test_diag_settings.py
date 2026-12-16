@@ -254,6 +254,8 @@ class IssuesTest(ECase):
         self.lua.eval("function(d) d.Register('boom', function() error('bad') end) end")(self.diag)
         issue = [i for i in self.issues() if i.id == "check.boom"][0]
         self.assertEqual(issue.severity, "unknown")
+        self.assertIn("[?] Not available", self.diag.SeverityText("unknown"))
+        self.assertIn("[X] Critical", self.diag.SeverityText("critical"))
 
     def test_issues_and_measurements_call_nothing_at_the_auction_house(self):
         self.open_ah()

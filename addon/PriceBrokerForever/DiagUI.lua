@@ -12,14 +12,25 @@ local _, ns = ...
 local DiagUI = { providers = {} }
 ns.DiagUI = DiagUI
 
--- Severity, worst first. Every severity has a word and a glyph, so it is
--- never told by colour alone (design system, report 31).
+-- Severity, worst first, drawn with the design system's status marks
+-- (ns.Style, report 31 §3.4): a colour, a word and an ASCII mark, never
+-- colour alone.
 DiagUI.SEVERITY = {
-    critical = { rank = 1, word = "CRITICAL", glyph = "x" },
-    warning = { rank = 2, word = "Warning", glyph = "!" },
-    unknown = { rank = 3, word = "Not available", glyph = "?" },
-    info = { rank = 4, word = "Info", glyph = "i" },
+    critical = { rank = 1, style = "error", word = "Critical" },
+    warning = { rank = 2, style = "warning", word = "Attention" },
+    pending = { rank = 3, style = "pending", word = "Pending" },
+    unknown = { rank = 4, style = "unknown", word = "Not available" },
+    info = { rank = 5, style = "info", word = "Info" },
 }
+
+-- "[X] Critical" etc. in the status colour.
+function DiagUI.SeverityText(severity)
+    local sev = DiagUI.SEVERITY[severity] or DiagUI.SEVERITY.info
+    if ns.Style and ns.Style.StatusText then
+        return ns.Style.StatusText(sev.style, sev.word)
+    end
+    return sev.word
+end
 
 -- Thresholds of the checks (diagnostic only: they change no behaviour).
 DiagUI.STALE_SECONDS = 86400          -- the Sell tab's own "stale" (UI.lua)
@@ -71,7 +82,7 @@ DiagUI.Register("purchase", function(now)
     end
     local inflight = ns.Buy.inflight
     if inflight and inflight.state == "buying" then
-        return { Issue({ id = "purchase.inflight", severity = "info", affects = { "trading" },
+        return { Issue({ id = "purchase.inflight", severity = "pending", affects = { "trading" },
             what = string.format("A purchase is waiting for the game's answer: %d x %s.", open.quantity or 0,
                 tostring(open.name)),
             why = "Buy is off until the game answers (usually seconds).", at = open.at }, now) }
