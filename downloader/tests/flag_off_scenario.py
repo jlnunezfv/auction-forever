@@ -94,7 +94,21 @@ def run(db_path) -> dict:
 
 
 def _hash(value) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True, default=repr).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(_rounded(value), sort_keys=True,
+                                     default=repr).encode()).hexdigest()
+
+
+def _rounded(value):
+    """Floats kept to 12 significant digits, at any depth: the last bits of math.log,
+    exp and pow differ between Linux and Windows (the Windows exe build runs
+    these tests too), and a digest must not depend on them."""
+    if isinstance(value, float):
+        return float(f"{value:.12g}")
+    if isinstance(value, dict):
+        return {k: _rounded(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_rounded(v) for v in value]
+    return value
 
 
 def digest(conn) -> dict:
