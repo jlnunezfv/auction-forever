@@ -344,9 +344,7 @@ def test_every_catalog_assertion_is_registered_with_a_contract():
                                          "dj.no_record_for_key", "dj.no_new_record_while_off"}
 
 
-def test_j14_negative_journal_assertion_needs_a_recorded_capture_check(tmp_path):
-    # the catalog's J-14 has no journal_capture_on prerequisite: the absence of
-    # a record can never be told from a journal that was off
+def _j14(tmp_path):
     case, at = _game(("J-14",))
     case.bag(0, 1, 2459, 2)
     case.tc.confirmed["J-14"] = case.lua.table_from({"ahclosed": True, "unseen_said": True})
@@ -357,7 +355,34 @@ def test_j14_negative_journal_assertion_needs_a_recorded_capture_check(tmp_path)
     case.tc.FinishRun(run)
     db = _db(tmp_path)
     _import(case, at, db)
-    r = _by(assertions.evaluate_run(db.conn, "eu", run.id)["results"])["dj.no_record_for_key"]
+    return db, run.id
+
+
+def test_j14_negative_journal_assertion_needs_the_journal_evidence(tmp_path):
+    # J-14 v4 records that the journal was recording (catalog 2026.12.16-3);
+    # without the journal imported over the run, "no record" stays inconclusive
+    db, rid = _j14(tmp_path)
+    r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["dj.no_record_for_key"]
+    assert r["status"] == "inconclusive"
+    assert r["coverage"]["missing"] == ["no journal of this install is imported"]
+    inst = rid.split(":")[0]
+    db.conn.execute("INSERT INTO dj_install VALUES ('eu', ?, 1, 1, ?)", (inst, NOW * 2))
+    r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["dj.no_record_for_key"]
+    assert r["status"] == "pass", r
+    char = db.conn.execute("SELECT character FROM tc_run WHERE run_id=?", (rid,)).fetchone()[0]
+    at = db.conn.execute("SELECT started_at FROM tc_run WHERE run_id=?", (rid,)).fetchone()[0]
+    _decision(db, "d-j14", inst, "x", at, item=2459, char=char)
+    r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["dj.no_record_for_key"]
+    assert r["status"] == "fail"
+
+
+def test_a_journal_test_without_the_recording_check_is_inconclusive(tmp_path):
+    db, rid = _j14(tmp_path)
+    inst = rid.split(":")[0]
+    db.conn.execute("INSERT INTO dj_install VALUES ('eu', ?, 1, 1, ?)", (inst, NOW * 2))
+    db.conn.execute("DELETE FROM tc_event WHERE run_id=? AND kind IN ('prereq', 'prereq_check')"
+                    " AND values_json LIKE '[\"journal\"%'", (rid,))
+    r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["dj.no_record_for_key"]
     assert r["status"] == "inconclusive"
     assert any("journal_capture_on" in m for m in r["coverage"]["missing"])
 

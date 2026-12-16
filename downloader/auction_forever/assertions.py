@@ -612,9 +612,9 @@ def _journal_coverage(ctx: Ctx, lo: int, hi: int, need_on: bool) -> dict:
     if gaps:
         missing.append(f"{gaps} unexplained journal gap(s) in the run's sessions")
     if need_on:
-        on = [r for r in ctx.records if r.kind in ("prereq", "prereq_check")
-              and r.v(1) == "journal_capture_on"]
-        if not on or any(r.v(2) not in ("ok", "true", "1") for r in on):
+        ids = {p["id"] for p in ctx.prereqs if p["check"] == "journal_capture_on"}
+        on = [r for r in ctx.records if r.kind in ("prereq", "prereq_check") and r.v(0) in ids]
+        if not on or any(r.v(2) != "ok" for r in on):
             missing.append("no recorded check that the journal was recording during the run"
                            " (the test has no journal_capture_on prerequisite)")
     return {"required": True, "established": not missing, "missing": missing}
