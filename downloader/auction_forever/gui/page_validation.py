@@ -8,10 +8,11 @@ never changes a price, a setting or a result."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLabel, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel,
+                               QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
                                QPushButton, QTextBrowser, QVBoxLayout)
 
-from .. import testcatalog, testcenter, validationcenter
+from .. import __version__, evidencepkg, testcatalog, testcenter, validationcenter, verdicts
 from .page import Page
 
 
@@ -20,8 +21,9 @@ class ValidationPage(Page):
     title = "Validation Center"
     subtitle = ("What is known about the in-game tests, the guided Test Center's runs, the"
                 " evidence the app has imported, the Decision Journal and the readiness gate."
-                " Nothing here changes a price, a setting or a result. Verdicts, reviews and"
-                " acceptance come in the next step of 10G.2 (delivery C).")
+                " Nothing here changes a price or a setting. Verdicts are computed from the"
+                " evidence; reviews and acceptance are recorded only by you, per evidence"
+                " package.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
@@ -41,6 +43,21 @@ class ValidationPage(Page):
         self.head_right.addWidget(refresh)
         self.head_right.addWidget(prepare)
         self.head_right.addWidget(self.ready_button)
+        # 10G.2-C (docs/audit/32): evidence packages, review and acceptance
+        package = QPushButton("Build evidence package")
+        package.setToolTip("Freezes the evidence of a run in an immutable folder (raw records,"
+                           " definition, assertion results). Needed before review and"
+                           " acceptance.")
+        package.clicked.connect(self.build_package)
+        review = QPushButton("Record independent review")
+        review.setToolTip("Records a review made by the independent reviewer, with its source,"
+                          " for one evidence package. The app never records one by itself.")
+        review.clicked.connect(lambda: self.record_decision("review"))
+        accept = QPushButton("Record acceptance")
+        accept.setToolTip("Your decision as Product Owner on one evidence package.")
+        accept.clicked.connect(lambda: self.record_decision("acceptance"))
+        for b in (package, review, accept):
+            self.head_right.addWidget(b)
         self.result: dict = {}
         self.ready: dict | None = None
 
@@ -154,5 +171,139 @@ class ValidationPage(Page):
 
         buttons.accepted.connect(accept)
         dlg.resize(720, 480)
+        if dlg.exec():
+            self.refresh()
+
+    # -- 10G.2-C: verdict interface (mockups docs/audit/ux/c) ---------------
+    def _runs(self) -> list[dict]:
+        return [r for r in (self.result.get("verdicts") or {}).get("runs") or []
+                if r.get("available")]
+
+    def _pick(self, title: str, intro: str, items: list[tuple[str, str]]):
+        """A small dialog: choose one entry; returns its key or None."""
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title)
+        lay = QVBoxLayout(dlg)
+        label = QLabel(intro)
+        label.setWordWrap(True)
+        lay.addWidget(label)
+        box = QComboBox()
+        for key, text in items:
+            box.addItem(text, key)
+        lay.addWidget(box)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                                   | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+        return box.currentData() if dlg.exec() and items else None
+
+    def build_package(self) -> None:
+        runs = self._runs()
+        if not runs:
+            self.body.setHtml("<p>No Test Center run to package yet. Press Refresh after the"
+                              " game's file was imported.</p>")
+            return
+        run_id = self._pick("Build evidence package",
+                            "The package freezes this run's evidence as it is now. A later"
+                            " change of the evidence needs a new package (and a new review).",
+                            [(r["run_id"], f"{r['test_id']}  {r['run_id']}  — {r['label']}")
+                             for r in runs])
+        if not run_id:
+            return
+        region = self.data.region
+        root = self.shared.store.db_path.parent / "evidence"
+
+        def load(params):
+            conn = self.data._connect()
+            if conn is None:
+                raise RuntimeError("no database yet")
+            return evidencepkg.build(conn, region, params, root, __version__)
+
+        def done(out):
+            if out.get("row"):
+                self.shared.store.save_evidence_package(out["row"])
+            self.refresh()
+
+        def failed(message):
+            self.body.setHtml(f"<p>The evidence package was not built: {message}</p>")
+
+        self.load_async(run_id, load, done, "evidence package", channel="evidence-package",
+                        on_error=failed)
+
+    def record_decision(self, kind: str) -> None:
+        """The Product Owner records an independent review (with its source) or
+        an acceptance, for the current package of one run. Validated by
+        verdicts.review_args / acceptance_args before it is written."""
+        runs = [r for r in self._runs() if r["package"]["current"]
+                and r["package"]["matches_evidence"]]
+        if not runs:
+            self.body.setHtml("<p>No run has a current evidence package: build one"
+                              " first.</p>")
+            return
+        dlg = QDialog(self)
+        review = kind == "review"
+        dlg.setWindowTitle("Record independent review" if review else "Record acceptance")
+        lay = QVBoxLayout(dlg)
+        intro = QLabel(
+            "Record the review made by the independent reviewer, as written in its source."
+            " Claude never records a review of its own work." if review else
+            "Your decision as Product Owner, bound to this evidence package. A technical fail"
+            " cannot be accepted as passed: use 'accepted with known failure' and say why.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        form = QFormLayout()
+        run_box = QComboBox()
+        for r in runs:
+            run_box.addItem(f"{r['test_id']}  {r['run_id']}  package"
+                            f" {r['package']['current'][:12]}  — {r['label']}",
+                            r["package"]["current"])
+        form.addRow("Run / package", run_box)
+        choice = QComboBox()
+        for v in (verdicts.REVIEW_FINDINGS if review else verdicts.ACCEPTANCE):
+            choice.addItem(v.replace("_", " "), v)
+        form.addRow("Finding" if review else "Decision", choice)
+        reviewer = QLineEdit()
+        reviewer.setPlaceholderText("who reviewed (for example ChatGPT)")
+        source = QLineEdit()
+        source.setPlaceholderText("where the review is written (link, file or message)")
+        if review:
+            form.addRow("Reviewer", reviewer)
+            form.addRow("Source", source)
+        text = QPlainTextEdit()
+        text.setPlaceholderText("note" if review else "reason (required for N/A and for a"
+                                " known failure)")
+        text.setFixedHeight(80)
+        form.addRow("Note" if review else "Reason", text)
+        lay.addLayout(form)
+        note = QLabel("")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                                   | QDialogButtonBox.StandardButton.Cancel)
+        buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+
+        def ok():
+            conn = self.data._connect()
+            if conn is None:
+                note.setText("No database yet.")
+                return
+            try:
+                if review:
+                    args = verdicts.review_args(conn, run_box.currentData(), reviewer.text(),
+                                                source.text(), choice.currentData(),
+                                                text.toPlainText())
+                else:
+                    args = verdicts.acceptance_args(conn, run_box.currentData(),
+                                                    choice.currentData(), text.toPlainText())
+            except ValueError as exc:
+                note.setText(f"Not recorded: {exc}")
+                return
+            (self.shared.store.save_review if review else self.shared.store.save_acceptance)(args)
+            dlg.accept()
+
+        buttons.accepted.connect(ok)
+        dlg.resize(640, 360)
         if dlg.exec():
             self.refresh()

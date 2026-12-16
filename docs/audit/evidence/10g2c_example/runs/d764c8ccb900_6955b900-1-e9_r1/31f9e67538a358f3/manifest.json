@@ -1,0 +1,113 @@
+{
+ "conflicts": 0,
+ "evidence_fingerprint": "fffe103de4e8f29720ba915ad918549a946b48002e6268762be1921b0280aa60",
+ "files": {
+  "derived/assertions.json": "16a8d2251890106d8a7cc3bca9370a763c30771c2810846b6ed59a17ced544b5",
+  "derived/evidence.json": "a171c8f763b626d0db20328da5e5d92b62dbd28eae01be37d0206702ea656c22",
+  "derived/verdict.json": "330fdf73724411a1886a9ecbb45a6a64626b1287e8f97359600aa90e183445f3",
+  "raw/conflicts.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+  "raw/definition.txt": "497f008fdfab4b6178d779ce5df53335550551c970ae2a5b156e55aa53a4f081",
+  "raw/receipts.json": "0700b113689c6df442c2dfd1a43acc0691bb16eb3ecfbd4cc05f2f0763a394c3",
+  "raw/records.json": "0d567c888d0ce932208ccae7d887ad4af87092c6790b952d5ea2cda66a954337",
+  "raw/run_revisions.json": "b0e15c2a91a780cce829a272b9e3764b3411b1cd9792b7bd5eb93e5825ab10b3",
+  "raw/sources.json": "2931e0f1fc3582d66304222bee31c6b404887637d335966cfc1c110ebbdc38d5",
+  "summary.md": "d93d6267502e27b47918e2b5c3ee8d64d5cc80e72776fe4b319d54265e492343"
+ },
+ "known_gaps": [],
+ "layout": 1,
+ "observations": {
+  "answers": {
+   "1": "a"
+  },
+  "questions": [
+   "After the reload, did the panel show the run at its third step without asking you to start again?"
+  ],
+  "value": "as_expected"
+ },
+ "provenance": {
+  "data_lua_generated_at": 1767218400,
+  "data_lua_note": "the Data.lua generation the addon had loaded when the run started (recorded by the addon at start)",
+  "event_identities": [
+   "d764c8ccb900|6955b900-1-e9|2",
+   "d764c8ccb900|6955b900-1-e9|3",
+   "d764c8ccb900|6955b900-1-e9|4",
+   "d764c8ccb900|6955b900-1-e9|5",
+   "d764c8ccb900|6955b900-1-e9|6",
+   "d764c8ccb900|6955b900-1-e9|7",
+   "d764c8ccb900|6955b900-1-e9|8",
+   "d764c8ccb900|6955b900-1-e9|9",
+   "d764c8ccb900|6955b900-1-e9|10",
+   "d764c8ccb900|6955b900-1-e9|11",
+   "d764c8ccb900|6955b900-1-e9|12",
+   "d764c8ccb900|6955b900-1-e9|13",
+   "d764c8ccb900|6955b900-1-e9|14",
+   "d764c8ccb900|6955b93c-2-32|2",
+   "d764c8ccb900|6955b93c-2-32|3",
+   "d764c8ccb900|6955b93c-2-32|4",
+   "d764c8ccb900|6955b93c-2-32|5",
+   "d764c8ccb900|6955b93c-2-32|6",
+   "d764c8ccb900|6955b93c-2-32|7",
+   "d764c8ccb900|6955b93c-2-32|8",
+   "d764c8ccb900|6955b93c-2-32|9",
+   "d764c8ccb900|6955b93c-2-32|10",
+   "d764c8ccb900|6955b93c-2-32|11",
+   "d764c8ccb900|6955b93c-2-32|12",
+   "d764c8ccb900|6955b93c-2-32|13",
+   "d764c8ccb900|6955b93c-2-32|14",
+   "d764c8ccb900|6955b93c-2-32|15",
+   "d764c8ccb900|6955b93c-2-32|16",
+   "d764c8ccb900|6955b93c-2-32|17",
+   "d764c8ccb900|6955b93c-2-32|18",
+   "d764c8ccb900|6955b93c-2-32|19"
+  ],
+  "records": 31,
+  "settings_at_start": "smart;8h;auto",
+  "sources": [
+   {
+    "file": "PriceBrokerForever.lua",
+    "sha256": "07a938a4f5d11242008d7b4e9d3e72e3d926c9ed4026fd170f00e2bae3148c60"
+   }
+  ],
+  "trace_at_start": "trace off"
+ },
+ "results": {
+  "assertions": {
+   "tc.checkpoint_at_expected_reload": "pass",
+   "tc.no_post_sent": "pass",
+   "tc.no_seq_gap": "pass",
+   "tc.run_record_complete": "pass"
+  },
+  "technical": "pass"
+ },
+ "review_and_acceptance": "recorded apart against this package's identity (tc_review, tc_acceptance); none is part of the package",
+ "run": {
+  "character": "Tester-Testrealm",
+  "id": "d764c8ccb900:6955b900-1-e9:r1",
+  "install": "d764c8ccb900",
+  "market": "pve_horde",
+  "revision": 8,
+  "started_at": 1767225600,
+  "state": "done",
+  "updated_at": 1767225660
+ },
+ "supersedes": null,
+ "test": {
+  "catalog_sha": "91372968b0fcd673da49edb6d6843632cea7ce8a777824e98807edfbe997f93c",
+  "definition_sha": "862da4d4",
+  "definition_stored": true,
+  "id": "TC-02",
+  "version": 1
+ },
+ "versions": {
+  "addon": "test",
+  "app": "2.0.example",
+  "assertions": {
+   "tc.checkpoint_at_expected_reload": 1,
+   "tc.no_post_sent": 1,
+   "tc.no_seq_gap": 1,
+   "tc.run_record_complete": 1
+  },
+  "engine": "10g2c-1",
+  "verdict": "10g2c-1"
+ }
+}

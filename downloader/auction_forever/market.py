@@ -753,6 +753,22 @@ class WatchlistStore:
         from . import testcenter
         self._write(testcenter.PLAN_SQL, row)
 
+    # -- 10G.2-C: evidence packages, independent reviews, PO acceptance ----
+    def save_evidence_package(self, row: tuple) -> None:
+        """An evidence package built by evidencepkg.build (once per evidence)."""
+        from . import evidencepkg
+        self._write(evidencepkg.PACKAGE_SQL, row)
+
+    def save_review(self, args: tuple) -> None:
+        """An independent review the Product Owner records (verdicts.review_args)."""
+        from . import verdicts
+        self._write(verdicts.REVIEW_SQL, args)
+
+    def save_acceptance(self, args: tuple) -> None:
+        """The Product Owner's decision on a package (verdicts.acceptance_args)."""
+        from . import verdicts
+        self._write(verdicts.ACCEPTANCE_SQL, args)
+
     def clear_sell_queue(self, region: str, market: str | None = None) -> None:
         """Empty the sell queue (of one market, or of every market)."""
         from . import sellqueue

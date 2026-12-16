@@ -88,6 +88,17 @@ function TV.For(runId)
     return TV.runs[runId]
 end
 
+-- Design-system status (ns.Style, docs/audit/31) when the shared shell is
+-- loaded: colour, mark and word together; plain mark and word otherwise.
+TV.STYLE = { pass = "ok", fail = "error", inconclusive = "unknown", ["not applicable"] = "disabled" }
+function TV.Status(status)
+    local Style = ns.Style
+    if Style and Style.StatusText then
+        return Style.StatusText(TV.STYLE[status] or "unknown", status)
+    end
+    return (TV.MARK[status] or "[?]") .. " " .. tostring(status)
+end
+
 local function Word(x)
     return (tostring(x or "none"):gsub("_", " "))
 end
@@ -101,7 +112,7 @@ function TV.Lines(id, v)
             .. "   Acceptance: " .. Word(v.acceptance)
             .. (v.package ~= "" and ("   Package " .. v.package) or "") }
     for _, a in ipairs(v.list) do
-        out[#out + 1] = "      " .. (TV.MARK[a.status] or "") .. " " .. a.id .. ": " .. a.status
+        out[#out + 1] = "      " .. TV.Status(a.status) .. " " .. a.id
     end
     return out
 end

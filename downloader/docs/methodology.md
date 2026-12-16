@@ -2673,3 +2673,71 @@ capture windows and values it needs itself.
 **Doing the steps never passes a test.** The technical checks, the player's
 observation, the independent review and the Product Owner's acceptance are separate
 dimensions (delivery 10G.2-C).
+
+## 42. Test verdicts, evidence packages and test contamination (10G.2-C)
+
+**Assertions.** Each technical check named by the catalog is an assertion of the app's
+assertion engine (version 10g2c-1), with its own version, the evidence it needs
+(record kinds, capture families, the functions it relies on, the run's own identity) and its
+answer: pass, fail, inconclusive or not applicable, always with the reasons and the records
+used. A missing record, an unreadable record, a contradiction or an engine error makes it
+inconclusive, never pass. A check the engine does not implement yet is reported as "not
+implemented" (inconclusive), never as passed or skipped.
+
+**Negative assertions** (for example "no auction was posted", "no record was written",
+"no record is missing") never pass because an event is absent. They pass only when the coverage
+of their capture windows is established: every step that should capture was entered and ended,
+a capture window was opened in each session it spans, every record of the run is stored with
+no gap, nothing overflowed or was lost, no capture error occurred, and the game hooked every
+function the assertion relies on (a family the game captures only in part is enough only when
+the missing functions are named and none is needed). Otherwise the answer is inconclusive and
+lists what is missing. A positive observation (a post captured, a post of the run's character
+found in the app's own records during the run) makes it fail even when the coverage is
+incomplete. The Decision Journal checks also require that the journal was recording: its
+installation imported, no unresolved gap, and the catalog's "journal is recording" prerequisite
+recorded as checked in the game.
+
+**Six dimensions, never one score.** Execution (the steps; done is not a verdict),
+evidence (complete, incomplete or lost), technical (from the assertions; a deviation the test
+does not expect, or an execution that did not finish, turns a pass into inconclusive), the
+player's observation (as expected, not as expected, not answered), the independent review and
+the Product Owner's acceptance. The label shown is derived for display and never stored.
+**Passed** needs all of: execution done, complete evidence, a technical pass (or, for a
+visual test, the player's observation as expected), an approved independent review and the
+Product Owner's acceptance, both of the current evidence package. When the player's observation
+and the technical result disagree, a review is required. A technical fail can only be accepted
+as "accepted with known failure", with its reason; not applicable also needs a reason.
+Abandoned, expired and interrupted runs are never passed by themselves.
+
+**Evidence packages.** Pressing Build evidence package freezes one run in a folder
+evidence/runs/<run>/<id> next to the database: the raw records, run
+revisions, receipts, conflicts and source file names with their sha256 (raw), the exact test
+definition, the assertion results, the verdict and the evidence state (derived), a readable
+summary and a manifest that lists every file with its sha256. The package's identity is the
+sha256 of its manifest; a folder is never overwritten. When the evidence of a run changes
+(a late record, a conflict, a new revision), the next package is a new one that names the one it
+supersedes: earlier reviews and acceptances are kept, shown, and not carried over. Reviews and
+acceptances are recorded by the Product Owner in the Validation Center, bound to one package,
+with the reviewer and the source of the review; the app never records one by itself. The
+package keeps no account name, folder path or credential (only the saved file's name and
+hash).
+
+**Test contamination of the Decision Journal.** Each journal decision is classified
+(version 10g2c-contamination-1): test when it was made while a Test
+Center step was active for the same installation (from the step's start, a resume or a
+continuation until it is done, paused, interrupted, stopped, expired or abandoned);
+possibly contaminated when an item of a test opportunity was opened in an active step,
+when the item was named by an open run of the same character, or when the item was bought
+during a run within 7 days before; unknown when the app cannot know (no Test Center
+data, an addon older than 2.11.0, the installation's test evidence not imported after the
+decision, or a gap in the test evidence of that session); otherwise ordinary. Unrelated
+play is not excluded because a long test waits (waiting and paused steps are not active), and no
+test identity is ever invented for old decisions. Preregistration v4 (readiness version 4) adds
+"test contamination" to the confirmatory checks: only ordinary decisions can be confirmatory.
+Decision Journal v3 should record the test run explicitly; until then the classification is
+inferred from the test evidence.
+
+**In the game**, the Auction Forever window has a read-only Results page with the
+app's verdicts of the newest 30 runs (verdicts in Data.lua): status as a symbol
+and a word, never colour alone. Nothing there can accept or review a test, and a missing or
+malformed verdict part never stops the prices.

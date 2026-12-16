@@ -522,3 +522,43 @@ def test_contamination_is_a_confirmatory_check_of_preregistration_v4():
     assert "test_contamination" in readiness10g.PREREGISTRATION["populations"]
     for r in ("test_activity", "possible_test_contamination", "test_attribution_unknown"):
         assert readiness10g._check_of(r) == "test_contamination"
+
+
+def test_validation_center_shows_six_dimensions_and_the_store_writes_po_records(tmp_path):
+    from auction_forever import validationcenter
+    from auction_forever.market import WatchlistStore
+    case, at = _game(("TC-02",))
+    rid = _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    s = validationcenter.summary(db.conn, "eu")
+    assert s["verdicts"]["available"]
+    html = validationcenter.render_html(s)
+    assert "Test verdicts" in html and "not evaluated" not in html
+    for _k, title in validationcenter.DIMENSIONS:
+        assert f"<th>{title}</th>" in html
+    assert "[ok] pass" in html and "Coverage established." in html
+    assert "evidence package to build" in html
+    # the GUI's store records what the Product Owner enters (validated first)
+    root = tmp_path / "evidence"
+    pkg = evidencepkg.build(db.conn, "eu", rid, root, "", NOW)
+    db.conn.commit()
+    store = WatchlistStore(tmp_path / "history.db")
+    store.save_evidence_package(pkg["row"])
+    store.save_review(verdicts.review_args(db.conn, pkg["package_sha"], "ChatGPT", "link",
+                                           "approved", now=NOW + 1))
+    store.save_acceptance(verdicts.acceptance_args(db.conn, pkg["package_sha"], "accepted",
+                                                   now=NOW + 2))
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert v["passed"], v["label"]
+    html = validationcenter.render_html(validationcenter.summary(db.conn, "eu"))
+    assert "[ok] approved" in html and "[ok] accepted" in html and "<b>Passed</b>" in html
+
+
+def test_validation_center_verdicts_never_break_the_page(tmp_path, monkeypatch):
+    from auction_forever import validationcenter
+    db = _db(tmp_path)
+    monkeypatch.setattr(verdicts, "summary", lambda *a, **k: 1 / 0)
+    s = validationcenter.summary(db.conn, "eu")
+    assert s["verdicts"]["available"] is False and "division" in s["verdicts"]["error"]
+    assert "Test verdicts" in validationcenter.render_html(s)

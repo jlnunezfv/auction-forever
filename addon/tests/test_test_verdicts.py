@@ -47,8 +47,8 @@ class VerdictsTest(BrokerTestCase):
         text = "\n".join(tv.PageLines().values())
         for word in ("Execution: done", "Evidence: complete", "Technical: pass",
                      "Your observation: as expected", "Independent review: none",
-                     "Acceptance: none", "[X] tc.capture_restored: fail",
-                     "[?] tc.no_post_sent: inconclusive"):
+                     "Acceptance: none", "[X] fail tc.capture_restored",
+                     "[?] inconclusive tc.no_post_sent"):
             self.assertIn(word, text)
         self.assertIn("Passed only after its independent review and your acceptance", text)
         self.assertNotIn("Passed\n", text)
@@ -57,6 +57,18 @@ class VerdictsTest(BrokerTestCase):
         tv = self.load(verdicts_lua())
         text = "\n".join(tv.PageLines().values())
         self.assertNotIn("|c", text)   # marks and words, no colour codes
+
+    def test_design_system_status_keeps_mark_and_word_with_the_colour(self):
+        # with the shared shell's ns.Style (docs/audit/31) the colour is added,
+        # the mark and the word stay
+        tv = self.load(verdicts_lua())
+        self.ns.Style = self.lua.eval("""{ StatusText = function(kind, word)
+            local m = ({ ok = "OK", error = "X", unknown = "?", disabled = "-" })[kind]
+            return "|cff" .. kind .. "[" .. m .. "] " .. word .. "|r" end }""")
+        text = "\n".join(tv.PageLines().values())
+        self.assertIn("|cfferror[X] fail|r tc.capture_restored", text)
+        self.assertIn("|cffunknown[?] inconclusive|r tc.no_post_sent", text)
+        self.assertIn("|cffok[OK] pass|r", text)
 
     def test_older_app_and_malformed_field(self):
         tv = self.load(None)

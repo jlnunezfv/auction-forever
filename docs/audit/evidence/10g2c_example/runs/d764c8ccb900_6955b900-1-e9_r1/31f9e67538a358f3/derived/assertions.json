@@ -1,0 +1,78 @@
+[
+ {
+  "coverage": {
+   "required": false
+  },
+  "engine": "10g2c-1",
+  "evidence": [
+   "6955b900-1-e9:2",
+   "6955b900-1-e9:5",
+   "6955b900-1-e9:8",
+   "6955b900-1-e9:10",
+   "6955b93c-2-32:8",
+   "6955b93c-2-32:9",
+   "6955b93c-2-32:14",
+   "6955b93c-2-32:19"
+  ],
+  "id": "tc.run_record_complete",
+  "kind": "structural",
+  "reasons": [
+   "start, every step, every step completion and the end are stored, with no seq missing"
+  ],
+  "status": "pass",
+  "version": 1
+ },
+ {
+  "coverage": {
+   "required": false
+  },
+  "engine": "10g2c-1",
+  "evidence": [
+   "6955b93c-2-32:8",
+   "6955b93c-2-32:7",
+   "6955b93c-2-32:4"
+  ],
+  "id": "tc.checkpoint_at_expected_reload",
+  "kind": "positive",
+  "reasons": [
+   "step 2: reload observed, load kind reload, checkpoint 6955b93c-2-32:7"
+  ],
+  "status": "pass",
+  "version": 1
+ },
+ {
+  "coverage": {
+   "established": true,
+   "missing": [],
+   "required": true
+  },
+  "engine": "10g2c-1",
+  "evidence": [],
+  "id": "tc.no_seq_gap",
+  "kind": "negative",
+  "reasons": [
+   "2 session(s) contiguous from the start to the end"
+  ],
+  "status": "pass",
+  "version": 1
+ },
+ {
+  "coverage": {
+   "established": true,
+   "missing": [],
+   "required": true,
+   "windows": [
+    "step 1 6955b900-1-e9:6-8"
+   ]
+  },
+  "engine": "10g2c-1",
+  "evidence": [],
+  "id": "tc.no_post_sent",
+  "kind": "negative",
+  "reasons": [
+   "no posting call in the capture windows step 1 6955b900-1-e9:6-8; scope: the steps that capture calls only"
+  ],
+  "status": "pass",
+  "version": 1
+ }
+]
