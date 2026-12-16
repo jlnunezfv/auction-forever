@@ -1023,9 +1023,19 @@ class CaptureCompletenessTest(TestCenterCase):
             local ns = select(2, ...) or nil
         """) if False else None
         cap = self.tc.capability
-        cap.merchant = self.lua.table_from({"total": 3, "ok": 0, "missing": self.lua.table_from([])})
+        cap.merchant = self.lua.table_from({"total": 3, "ok": 1, "missing": self.lua.table_from(
+            ["MERCHANT_CLOSED", "MERCHANT_UPDATE"])})
         run = self.start_j14()
         on = [r["payload"].split(",") for r in self.records() if r["kind"] == "capture_on"][0]
+        self.assertEqual(on[2], "merchant:partial")
+        # which names are missing is recorded (found by 10G.2-C)
+        self.assertEqual(testcenter.decode_values(",".join(on))[0][3],
+                         "merchant:MERCHANT_CLOSED merchant:MERCHANT_UPDATE")
+        cap.merchant.ok = 0
+        run.cov = ""
+        self.tc.Pause(run)
+        self.tc.Resume(run)
+        on = [r["payload"].split(",") for r in self.records() if r["kind"] == "capture_on"][-1]
         self.assertEqual(on[2], "merchant:none")
         self.assertEqual(run.cov, "merchant:none")
         self.assertIn("cannot capture merchant:none", self.ui.PanelText(run)[3])
@@ -1158,3 +1168,184 @@ class PanelTest(TestCenterCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShellExtensionTest(TestCenterCase):
+    """Coordinated shell extensions (report 29 §2, report 31 §2): later
+    deliveries plug in without editing AFWindow.lua."""
+
+    def test_replace_section_takes_over_a_built_page(self):
+        af = self.ns.AF
+        af.Show("diagnostics")
+        f = self.lua.globals().AuctionForeverFrame
+        old = f.pages["diagnostics"]
+        built = self.lua.eval("function(af) return af.ReplaceSection('diagnostics', 'Diagnostics', 30,"
+                              " function(page) page.mine = true end, function(page) Mock.refreshed ="
+                              " (Mock.refreshed or 0) + 1 end) end")(af)
+        self.assertTrue(built)
+        page = f.pages["diagnostics"]
+        self.assertTrue(page.mine)                   # rebuilt at once: it was being shown
+        self.assertNotEqual(page, old)
+        self.assertFalse(old.shown)
+        self.assertGreaterEqual(self.lua.globals().Mock.refreshed, 1)
+        self.assertFalse(af.RegisterSection("diagnostics", "x", 1, None, None))   # duplicates still refused
+
+    def test_overview_lines_from_other_deliveries(self):
+        af = self.ns.AF
+        add = self.lua.eval("function(af, id, line) return af.AddOverviewLines(id, function() return { line } end) end")
+        self.assertTrue(add(af, "demo", "Demo line: OK"))
+        self.assertFalse(add(af, "demo", "twice"))
+        self.lua.eval("function(af) af.AddOverviewLines('broken', function() error('boom') end) end")(af)
+        lines = list(af.OverviewLines().values())
+        self.assertIn("Demo line: OK", lines)
+        self.assertNotIn("twice", lines)
+        self.assertIn("boom", af.lastError)
+
+    def test_af_words_from_other_deliveries(self):
+        af = self.ns.AF
+        reg = self.lua.eval("function(af, w) return af.RegisterCommand(w, function() Mock.afword = w end,"
+                            " '/af ' .. w .. ' (test)') end")
+        self.assertTrue(reg(af, "demo"))
+        self.assertFalse(reg(af, "settings"))        # built-in words stay
+        self.assertFalse(reg(af, "demo"))
+        self.lua.execute('SlashCmdList.AUCTIONFOREVERWINDOW("Demo")')
+        self.assertEqual(self.lua.globals().Mock.afword, "demo")
+        self.lua.execute('SlashCmdList.AUCTIONFOREVERWINDOW("what")')
+        self.assertIn("/af demo (test)", "\n".join(self.mock.printed.values()))
+
+    def test_registry_number_readonly_level_scope(self):
+        reg = self.ns.SettingsRegistry
+        r = self.lua.eval("function(reg, d) return reg.Register(d) end")
+        t = self.lua.table_from
+        self.assertTrue(r(reg, t({"key": "tcNum", "label": "n", "kind": "number", "min": 1, "max": 10,
+                                  "step": 0.5, "level": "advanced", "scope": "account"})))
+        self.assertFalse(r(reg, t({"key": "bad1", "label": "n", "kind": "number"})))          # no range
+        self.assertFalse(r(reg, t({"key": "bad2", "label": "n", "kind": "slider"})))
+        self.assertFalse(r(reg, t({"key": "bad3", "label": "n", "kind": "toggle", "level": "expert"})))
+        self.assertEqual(self.two(reg.Set("tcNum", 3.3)), (False, "Must be in steps of 0.5."))   # never rounded
+        self.assertIsNone(self.ns.settings["tcNum"])
+        self.assertTrue(self.two(reg.Set("tcNum", 3.5))[0])
+        self.assertEqual(self.ns.settings["tcNum"], 3.5)
+        self.assertFalse(self.two(reg.Set("tcNum", 11))[0])
+        self.assertTrue(r(reg, self.lua.eval("{ key = 'tcRead', label = 'r', kind = 'readonly',"
+                                             " get = function() return 'v1' end }")))
+        self.assertEqual(self.two(reg.Set("tcRead", "x")), (False, "This value is shown here only."))
+        self.assertEqual(reg.Text(reg.byKey["tcRead"]), "v1")
+        old = reg.byKey["tabLabels"]
+        self.assertEqual((old.kind, old.level, old.scope), ("choice", "basic", "account"))   # defaults
+        self.ns.PER_CHARACTER["tcChar"] = True                          # not a real key: no clash with E
+        self.assertTrue(r(reg, t({"key": "tcChar", "label": "c", "kind": "toggle"})))
+        self.assertEqual(reg.byKey["tcChar"].scope, "character")       # an ns.PER_CHARACTER key
+
+    def test_registry_owner_get_set_dynamic_choices_and_reasons(self):
+        reg = self.ns.SettingsRegistry
+        ok = self.lua.eval("""function(reg)
+            Mock.store = "a"
+            return reg.Register({ key = "tcOwned", label = "o", kind = "choice",
+                choices = function() return { { value = "a", text = "A" }, { value = "b", text = "B" } } end,
+                get = function() return Mock.store end,
+                set = function(def, v) if v == "b" and Mock.refuse then return false, "Busy." end
+                    Mock.store = v; return true end })
+        end""")(reg)
+        self.assertTrue(ok)
+        self.assertEqual(tuple(reg.Get("tcOwned")), ("a", "ok"))
+        self.assertEqual(reg.Text(reg.byKey["tcOwned"]), "A")
+        self.assertEqual(self.two(reg.Set("tcOwned", "c")), (False, "Not one of the choices."))
+        self.lua.execute("Mock.refuse = true")
+        self.assertEqual(self.two(reg.Set("tcOwned", "b")), (False, "Busy."))
+        self.lua.execute("Mock.refuse = false")
+        self.assertTrue(self.two(reg.Set("tcOwned", "b"))[0])
+        self.assertEqual(self.lua.globals().Mock.store, "b")
+        self.assertIsNone(self.ns.settings["tcOwned"])                 # the owner keeps the value
+        self.assertEqual(self.two(reg.Set("nope", 1)), (False, "Unknown setting."))
+        r = self.lua.eval("function(reg, d) return reg.Register(d) end")
+        r(reg, self.lua.table_from({"key": "tcN", "label": "n", "kind": "number", "min": 1, "max": 50}))
+        self.assertEqual(self.two(reg.Set("tcN", 51)), (False, "At most 50."))
+        self.assertEqual(self.two(reg.Set("tcN", "x")), (False, "Not a number."))
+
+    # P1-102: false is a value; missing and failed reads are kept apart; strict inputs.
+    def test_registry_false_missing_and_failed_reads(self):
+        reg = self.ns.SettingsRegistry
+        setup = self.lua.eval("""function(reg)
+            Mock.tv = false
+            reg.Register({ key = "tcFalse", label = "f", kind = "toggle",
+                get = function() return Mock.tv end,
+                set = function(def, v) Mock.tv = v; return true end })
+            reg.Register({ key = "tcBroken", label = "b", kind = "toggle",
+                get = function() error("owner gone") end,
+                set = function(def, v) Mock.brokenSet = v; return true end })
+            reg.Register({ key = "tcNil", label = "n", kind = "toggle", get = function() return nil end })
+        end""")
+        setup(reg)
+        self.assertEqual(tuple(reg.Get("tcFalse")), (False, "ok"))            # false survives
+        self.assertEqual(reg.Text(reg.byKey["tcFalse"]), "Off")
+        v, state, why = reg.Get("tcBroken")
+        self.assertIsNone(v)
+        self.assertEqual(state, "error")
+        self.assertIn("owner gone", why)
+        self.assertEqual(reg.Text(reg.byKey["tcBroken"]), "Unavailable")     # never shown as Off
+        self.assertEqual(tuple(reg.Get("tcNil"))[:2], (None, "missing"))
+        self.assertEqual(reg.Text(reg.byKey["tcNil"]), "Not set")
+        self.assertEqual(tuple(reg.Get("nope"))[:2], (None, "missing"))
+        # toggles take only booleans: no truthy coercion
+        for bad in (1, "yes", "false", 0):
+            self.assertEqual(self.two(reg.Set("tcFalse", bad)), (False, "Must be On or Off."))
+        self.assertFalse(self.lua.globals().Mock.tv)                          # unchanged
+        self.assertTrue(self.two(reg.Set("tcFalse", True))[0])
+        self.assertTrue(self.lua.globals().Mock.tv)
+
+    def test_registry_strict_numbers_and_definitions(self):
+        reg = self.ns.SettingsRegistry
+        r = self.lua.eval("function(reg, d) return reg.Register(d) end")
+        t = self.lua.table_from
+        nan, inf = self.lua.eval("0/0"), self.lua.eval("math.huge")
+        self.assertFalse(r(reg, t({"key": "tcBadMin", "label": "n", "kind": "number", "min": nan, "max": 5})))
+        self.assertFalse(r(reg, t({"key": "tcBadMax", "label": "n", "kind": "number", "min": 0, "max": inf})))
+        self.assertFalse(r(reg, t({"key": "tcBadStep", "label": "n", "kind": "number", "min": 0, "max": 5,
+                                   "step": 0})))
+        self.assertFalse(r(reg, t({"key": "tcBadGet", "label": "n", "kind": "toggle", "get": 3})))
+        self.assertTrue(r(reg, t({"key": "tcPct", "label": "p", "kind": "number", "min": 0, "max": 10,
+                                  "step": 0.1})))
+        self.assertTrue(self.two(reg.Set("tcPct", 0.3))[0])                    # float steps are tolerated
+        self.assertEqual(self.ns.settings["tcPct"], 0.3)
+        for bad, why in ((nan, "Not a usable number."), (inf, "Not a usable number."),
+                         (self.lua.eval("-math.huge"), "Not a usable number."),
+                         (True, "Not a number."), ("nan", "Not a usable number."), ("inf", "Not a usable number.")):
+            self.assertEqual(self.two(reg.Set("tcPct", bad)), (False, why))
+        self.assertEqual(self.ns.settings["tcPct"], 0.3)                       # previous value kept
+        self.assertTrue(self.two(reg.Set("tcPct", "2.5"))[0])                  # typed text is a number
+        self.assertEqual(self.ns.settings["tcPct"], 2.5)
+
+    def test_registry_choices_failure_and_owner_refusal_keep_value(self):
+        reg = self.ns.SettingsRegistry
+        self.lua.eval("""function(reg)
+            Mock.cv = "a"
+            reg.Register({ key = "tcCh", label = "c", kind = "choice",
+                choices = function() if Mock.chBroken then error("list gone") end
+                    return { { value = "a", text = "A" }, { value = "b", text = "B" } } end,
+                get = function() return Mock.cv end,
+                set = function(def, v) if Mock.half then return "yes" end Mock.cv = v; return true end })
+        end""")(reg)
+        self.lua.execute("Mock.chBroken = true")
+        ok, why = self.two(reg.Set("tcCh", "b"))
+        self.assertFalse(ok)
+        self.assertIn("list gone", why)
+        self.assertEqual(self.lua.globals().Mock.cv, "a")
+        self.assertEqual(reg.Text(reg.byKey["tcCh"]), "a")                    # no choice text invented
+        self.lua.execute("Mock.chBroken = false")
+        self.assertEqual(self.two(reg.Set("tcCh", None)), (False, "Not one of the choices."))
+        self.lua.execute("Mock.half = true")                                   # owner answers not-true
+        self.assertEqual(self.two(reg.Set("tcCh", "b")), (False, "Could not change it."))
+        self.assertEqual(self.lua.globals().Mock.cv, "a")
+
+    def test_strip_line_for_host_layouts(self):
+        self.assertIsNone(self.ui.StripLine())
+        self.open_ah()
+        run = self.start("TC-02")
+        text, kind = self.ui.StripLine()
+        self.assertIn("TC-02", text)
+        self.assertIn("step 1/3", text)
+        self.assertNotIn("|c", text)
+        self.assertEqual(kind, "info")
+        self.tc.Pause(run)
+        self.assertEqual(self.ui.StripLine()[1], "pending")
