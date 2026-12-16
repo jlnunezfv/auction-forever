@@ -1730,7 +1730,7 @@ function UI:Build()
     -- (AuctionHouseFrame.Tabs) is left untouched.
     local holder = CreateFrame("Frame", nil, ah)
     local tab = CreateFrame("Button", "PriceBrokerForeverTab", holder, "AuctionHouseFrameTabTemplate")
-    tab:SetText("Price Broker")
+    tab:SetText(ns.TabLabel("sell"))
     self.tab = tab
     UI:PlaceTabs()
     tab:SetScript("OnClick", function()

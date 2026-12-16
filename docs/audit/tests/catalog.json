@@ -1,0 +1,904 @@
+{
+  "schema": 1,
+  "catalogVersion": "2026.12.16-1",
+  "note": "10G.2-B test catalog (docs/audit/27 §8.1, §17.3, §17.4). The app validates it (testcatalog.py) and sends the in-game tests of the prepared session to Price Broker Forever in Data.lua. Assertions are only named here; they are implemented in 10G.2-C. Completing the steps never passes a test.",
+  "tests": [
+    {
+      "id": "TC-01",
+      "version": 1,
+      "title": "Sell and Buy tab names are clear",
+      "area": "ux",
+      "severity": "P1",
+      "type": "manual_visual",
+      "effortMin": 2,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 72,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "ah",
+          "origin": "game",
+          "check": "ah_open",
+          "required": true,
+          "text": "The auction house is open"
+        }
+      ],
+      "steps": [
+        {
+          "id": "look",
+          "reload": "allowed",
+          "capture": [],
+          "text": "Look at the tabs at the bottom of the auction house: Blizzard's own tabs, Sell, Buy and the tabs of any other addon (Auctionator, TSM)."
+        },
+        {
+          "id": "click",
+          "reload": "allowed",
+          "capture": [
+            "ah"
+          ],
+          "text": "Click Sell, then Buy, then one of Blizzard's tabs, then Sell again."
+        }
+      ],
+      "observations": [
+        "Could you tell Sell and Buy apart from the other tabs at a glance?",
+        "Did each tab open the page you expected?"
+      ],
+      "assertions": [],
+      "acceptance": "player observation and Product Owner acceptance (visual test: never a technical pass)",
+      "risk": "none"
+    },
+    {
+      "id": "TC-02",
+      "version": 1,
+      "title": "Guided run across an expected reload",
+      "area": "test_center",
+      "severity": "P0",
+      "type": "reload_expected",
+      "effortMin": 4,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 24,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "data",
+          "origin": "game",
+          "check": "app_data",
+          "required": true,
+          "text": "The app's data file is loaded"
+        },
+        {
+          "id": "ah",
+          "origin": "game",
+          "check": "ah_open",
+          "required": true,
+          "text": "The auction house is open"
+        }
+      ],
+      "steps": [
+        {
+          "id": "browse",
+          "reload": "not_allowed",
+          "capture": [
+            "ah",
+            "calls"
+          ],
+          "text": "In the Sell tab, click any item in your bags and wait until its auctions are shown. Do not post it."
+        },
+        {
+          "id": "save",
+          "reload": "expected",
+          "capture": [],
+          "text": "Press Save evidence (Reload UI) in this panel. The run continues after the reload."
+        },
+        {
+          "id": "after",
+          "reload": "allowed",
+          "capture": [
+            "ah"
+          ],
+          "text": "After the reload, open the auction house again and click the Sell tab."
+        }
+      ],
+      "observations": [
+        "After the reload, did the panel show the run at its third step without asking you to start again?"
+      ],
+      "assertions": [
+        "tc.run_record_complete",
+        "tc.checkpoint_at_expected_reload",
+        "tc.no_seq_gap",
+        "tc.no_post_sent"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "none: nothing is posted or bought"
+    },
+    {
+      "id": "TC-03",
+      "version": 1,
+      "title": "A reload that a step does not allow interrupts the run",
+      "area": "test_center",
+      "severity": "P0",
+      "type": "multi_step",
+      "effortMin": 3,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 24,
+      "conflicts": [],
+      "prereqs": [],
+      "steps": [
+        {
+          "id": "reload",
+          "reload": "not_allowed",
+          "capture": [
+            "bags"
+          ],
+          "text": "Type /reload in the chat now (this step does not allow it on purpose)."
+        },
+        {
+          "id": "resume",
+          "reload": "allowed",
+          "capture": [],
+          "text": "After the reload the run must show Interrupted. Press Resume and then Done."
+        }
+      ],
+      "observations": [
+        "Did the panel say that the run was interrupted by the reload?"
+      ],
+      "assertions": [
+        "tc.interrupted_after_unallowed_reload",
+        "tc.capture_restored"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "none"
+    },
+    {
+      "id": "TC-04",
+      "version": 1,
+      "title": "Test panel: collapse, detach and stay outside the auction house buttons",
+      "area": "ux",
+      "severity": "P1",
+      "type": "manual_visual",
+      "effortMin": 4,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 72,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "ah",
+          "origin": "game",
+          "check": "ah_open",
+          "required": true,
+          "text": "The auction house is open"
+        }
+      ],
+      "steps": [
+        {
+          "id": "dock",
+          "reload": "allowed",
+          "capture": [],
+          "text": "With the panel docked, check that it does not cover the Post, Buy or Confirm buttons."
+        },
+        {
+          "id": "collapse",
+          "reload": "allowed",
+          "capture": [],
+          "text": "Collapse the panel to its strip, then open it again."
+        },
+        {
+          "id": "detach",
+          "reload": "allowed",
+          "capture": [],
+          "text": "Detach the panel, drag it somewhere else, close the auction house and walk to a vendor or the mailbox: the panel must stay visible."
+        }
+      ],
+      "observations": [
+        "Did the panel ever cover a button you needed?",
+        "Was the text readable at your UI scale?"
+      ],
+      "assertions": [],
+      "acceptance": "player observation and Product Owner acceptance (visual test: never a technical pass)",
+      "risk": "none"
+    },
+    {
+      "id": "TC-05",
+      "version": 1,
+      "title": "The app's receipt reaches the game",
+      "area": "test_center",
+      "severity": "P0",
+      "type": "wait_event",
+      "effortMin": 3,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": false,
+      "resumable": true,
+      "deadlineHours": 48,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "data",
+          "origin": "game",
+          "check": "app_data",
+          "required": true,
+          "text": "The app's data file is loaded"
+        }
+      ],
+      "steps": [
+        {
+          "id": "mark",
+          "reload": "allowed",
+          "capture": [],
+          "text": "Press Mark once, then Save evidence (Reload UI)."
+        },
+        {
+          "id": "wait",
+          "reload": "allowed",
+          "capture": [],
+          "wait": "event",
+          "text": "Wait until the app has imported the game's file (Import in-game, or about 5 minutes) and has written new prices. Then type /reload."
+        },
+        {
+          "id": "check",
+          "reload": "allowed",
+          "capture": [],
+          "text": "The panel's evidence line must now say that the app received the records of this run. Press Done."
+        }
+      ],
+      "observations": [
+        "Did the evidence line change from Saved to Received by the app?"
+      ],
+      "assertions": [
+        "tc.receipt_matches_install",
+        "tc.acked_records_removed"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "none"
+    },
+    {
+      "id": "J-14",
+      "version": 2,
+      "title": "Selling to a vendor an item never looked at",
+      "area": "journal",
+      "severity": "P1",
+      "type": "multi_step",
+      "effortMin": 5,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 24,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "item",
+          "origin": "game",
+          "check": "item_in_bags",
+          "args": [
+            "2459",
+            "2"
+          ],
+          "required": true,
+          "text": "2 Swiftness Potion in your bags (or another item you never looked at in the Sell tab)"
+        },
+        {
+          "id": "unseen",
+          "origin": "game",
+          "check": "key_not_seen_7d",
+          "args": [
+            "2459"
+          ],
+          "required": true,
+          "text": "Not looked at in the Sell tab in the journal's memory (7 days)"
+        },
+        {
+          "id": "ahclosed",
+          "origin": "player",
+          "check": "confirm",
+          "required": true,
+          "text": "The auction house is closed and you will not look at the item"
+        }
+      ],
+      "steps": [
+        {
+          "id": "sell",
+          "reload": "not_allowed",
+          "capture": [
+            "merchant",
+            "bags",
+            "money"
+          ],
+          "text": "Go to a vendor and sell both potions. Do not look at them in the Sell tab before or after."
+        }
+      ],
+      "observations": [
+        "Did the vendor take both potions?"
+      ],
+      "assertions": [
+        "dj.no_record_for_key",
+        "ledger.vendor_sale_recorded"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "vendor price of 2 potions"
+    },
+    {
+      "id": "S-10",
+      "version": 2,
+      "title": "An item the app says to wait for",
+      "area": "journal",
+      "severity": "P1",
+      "type": "wait_maturity",
+      "effortMin": 3,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": false,
+      "resumable": true,
+      "deadlineHours": 72,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "item",
+          "origin": "game",
+          "check": "item_in_bags",
+          "args": [
+            "11186",
+            "1"
+          ],
+          "required": true,
+          "text": "Red Power Crystal in your bags (or another item that says Wait)"
+        },
+        {
+          "id": "ah",
+          "origin": "game",
+          "check": "ah_open",
+          "required": true,
+          "text": "The auction house is open"
+        }
+      ],
+      "steps": [
+        {
+          "id": "look",
+          "reload": "not_allowed",
+          "capture": [
+            "ah"
+          ],
+          "text": "In the Sell tab, click the item. It must say Wait. Do not post it, do not sell it."
+        },
+        {
+          "id": "mature",
+          "reload": "allowed",
+          "capture": [],
+          "wait": "maturity",
+          "text": "Do not look at it again for at least 6 hours. Then open the auction house once, wait 5 seconds and close it."
+        }
+      ],
+      "observations": [
+        "Did the Sell tab say Wait for the item?"
+      ],
+      "assertions": [
+        "dj.wait_inferred_after_6h"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "none"
+    },
+    {
+      "id": "S-16",
+      "version": 2,
+      "title": "Sell queue: post one item, leave the next",
+      "area": "sell",
+      "severity": "P1",
+      "type": "multi_step",
+      "effortMin": 6,
+      "goldAtRisk": 2000,
+      "needsOtherPlayer": false,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 24,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "linen",
+          "origin": "game",
+          "check": "item_in_bags",
+          "args": [
+            "2589",
+            "20"
+          ],
+          "required": true,
+          "text": "20 Linen Cloth in your bags"
+        },
+        {
+          "id": "sungrass",
+          "origin": "game",
+          "check": "item_in_bags",
+          "args": [
+            "8838",
+            "1"
+          ],
+          "required": true,
+          "text": "Sungrass in your bags"
+        },
+        {
+          "id": "planned",
+          "origin": "app",
+          "check": "item_in_last_import",
+          "args": [
+            "2589",
+            "20"
+          ],
+          "required": false,
+          "text": "Linen Cloth was in the bags at the app's last import"
+        },
+        {
+          "id": "ah",
+          "origin": "game",
+          "check": "ah_open",
+          "required": true,
+          "text": "The auction house is open"
+        }
+      ],
+      "steps": [
+        {
+          "id": "queue",
+          "reload": "not_allowed",
+          "capture": [
+            "ah",
+            "calls"
+          ],
+          "text": "Add Linen Cloth and then Sungrass to the sell queue."
+        },
+        {
+          "id": "post",
+          "reload": "not_allowed",
+          "capture": [
+            "ah",
+            "calls"
+          ],
+          "text": "Post one stack of 20 Linen Cloth from the queue, at any price you choose."
+        },
+        {
+          "id": "leave",
+          "reload": "allowed",
+          "capture": [
+            "ah"
+          ],
+          "text": "When the queue shows Sungrass, do not post it. Close the auction house."
+        }
+      ],
+      "observations": [
+        "Did the queue move on to Sungrass after the post?"
+      ],
+      "assertions": [
+        "dj.post_record_from_queue",
+        "dj.next_queue_item_not_posted"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "deposit of one Linen Cloth auction"
+    },
+    {
+      "id": "J-17",
+      "version": 2,
+      "title": "An item that leaves by mail",
+      "area": "journal",
+      "severity": "P2",
+      "type": "multi_step",
+      "effortMin": 5,
+      "goldAtRisk": 30,
+      "needsOtherPlayer": false,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 24,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "item",
+          "origin": "game",
+          "check": "item_in_bags",
+          "args": [
+            "8831",
+            "1"
+          ],
+          "required": true,
+          "text": "Purple Lotus in your bags"
+        },
+        {
+          "id": "ah",
+          "origin": "game",
+          "check": "ah_open",
+          "required": true,
+          "text": "The auction house is open"
+        }
+      ],
+      "steps": [
+        {
+          "id": "look",
+          "reload": "not_allowed",
+          "capture": [
+            "ah"
+          ],
+          "text": "In the Sell tab, click Purple Lotus. Do not post it. Close the auction house."
+        },
+        {
+          "id": "mail",
+          "reload": "allowed",
+          "capture": [
+            "mail",
+            "bags"
+          ],
+          "text": "At the mailbox, send it to another character of yours."
+        }
+      ],
+      "observations": [
+        "Did the mail leave without an error?"
+      ],
+      "assertions": [
+        "dj.unresolved_left_bags"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "postage"
+    },
+    {
+      "id": "J-15",
+      "version": 2,
+      "title": "A real disenchant",
+      "area": "journal",
+      "severity": "P1",
+      "type": "across_characters",
+      "effortMin": 6,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 72,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "enchanter",
+          "origin": "player",
+          "check": "confirm",
+          "required": true,
+          "text": "You are on a character who can disenchant this green item"
+        },
+        {
+          "id": "seen",
+          "origin": "player",
+          "check": "confirm",
+          "required": true,
+          "text": "You looked at the item in the Sell tab on this character"
+        }
+      ],
+      "steps": [
+        {
+          "id": "disenchant",
+          "reload": "not_allowed",
+          "capture": [
+            "spell",
+            "bags"
+          ],
+          "legacyTrace": true,
+          "text": "Cast Disenchant, click the item and wait, without moving, until it ends."
+        }
+      ],
+      "observations": [
+        "Did the disenchant finish and give materials?"
+      ],
+      "assertions": [
+        "dj.disenchant_attempt_recorded",
+        "tc.spell_sent_and_succeeded_seen",
+        "tc.slot_emptied_seen"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "the item is destroyed by the disenchant (intended)"
+    },
+    {
+      "id": "J-16",
+      "version": 2,
+      "title": "An interrupted disenchant, then the item moved to another bag",
+      "area": "journal",
+      "severity": "P1",
+      "type": "multi_step",
+      "effortMin": 5,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 72,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "enchanter",
+          "origin": "player",
+          "check": "confirm",
+          "required": true,
+          "text": "You are on a character who can disenchant this green item"
+        }
+      ],
+      "steps": [
+        {
+          "id": "interrupt",
+          "reload": "not_allowed",
+          "capture": [
+            "spell",
+            "bags"
+          ],
+          "legacyTrace": true,
+          "text": "Cast Disenchant on the item and move as soon as the cast bar starts, to interrupt it."
+        },
+        {
+          "id": "move",
+          "reload": "not_allowed",
+          "capture": [
+            "bags"
+          ],
+          "text": "Drag the item to another bag."
+        },
+        {
+          "id": "look",
+          "reload": "allowed",
+          "capture": [
+            "ah"
+          ],
+          "text": "Open the auction house and click the item in the Sell tab."
+        }
+      ],
+      "observations": [
+        "Was the cast interrupted?"
+      ],
+      "assertions": [
+        "dj.disenchant_attempt_failed",
+        "dj.move_never_confirms_disenchant",
+        "dj.units_returned_not_new"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "none if the cast is interrupted"
+    },
+    {
+      "id": "J-10",
+      "version": 2,
+      "title": "The journal stays acknowledged after days of play",
+      "area": "journal",
+      "severity": "P1",
+      "type": "wait_maturity",
+      "effortMin": 2,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": false,
+      "resumable": true,
+      "deadlineHours": 96,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "journal",
+          "origin": "game",
+          "check": "journal_capture_on",
+          "required": true,
+          "text": "The decision journal is recording"
+        }
+      ],
+      "steps": [
+        {
+          "id": "play",
+          "reload": "allowed",
+          "capture": [],
+          "wait": "maturity",
+          "text": "Play normally for one or two days, with the app importing as usual."
+        },
+        {
+          "id": "diag",
+          "reload": "allowed",
+          "capture": [],
+          "text": "Type /pbf diag and press Done."
+        }
+      ],
+      "observations": [
+        "Did /pbf diag show the journal far from full?"
+      ],
+      "assertions": [
+        "dj.acked_ranges_cover_imports"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "none"
+    },
+    {
+      "id": "J-20",
+      "version": 2,
+      "title": "Journal off stops only new records",
+      "area": "journal",
+      "severity": "P1",
+      "type": "multi_step",
+      "effortMin": 4,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 24,
+      "conflicts": [
+        "J-14",
+        "S-10",
+        "S-16",
+        "J-17",
+        "J-15",
+        "J-16",
+        "J-10"
+      ],
+      "prereqs": [
+        {
+          "id": "journal",
+          "origin": "game",
+          "check": "journal_capture_on",
+          "required": true,
+          "text": "The decision journal is recording"
+        },
+        {
+          "id": "alone",
+          "origin": "player",
+          "check": "confirm",
+          "required": true,
+          "text": "No other journal test is planned for this session (journal off changes what they observe)"
+        }
+      ],
+      "steps": [
+        {
+          "id": "off",
+          "reload": "not_allowed",
+          "capture": [
+            "ah"
+          ],
+          "text": "Type /pbf journal off. Open the auction house and click one item in the Sell tab. Do not post it."
+        },
+        {
+          "id": "on",
+          "reload": "allowed",
+          "capture": [],
+          "text": "Type /pbf journal on. Close the auction house."
+        }
+      ],
+      "observations": [
+        "Did /pbf journal off and on both print their message?"
+      ],
+      "assertions": [
+        "dj.no_new_record_while_off",
+        "dj.waiting_records_kept"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "none"
+    },
+    {
+      "id": "B-05",
+      "version": 2,
+      "title": "A cheaper auction appears between quote and confirm",
+      "area": "buy",
+      "severity": "P0",
+      "type": "external_participant",
+      "effortMin": 10,
+      "goldAtRisk": 5000,
+      "needsOtherPlayer": true,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 168,
+      "conflicts": [],
+      "prereqs": [
+        {
+          "id": "helper",
+          "origin": "player",
+          "check": "confirm",
+          "required": true,
+          "text": "A second person is ready to list the same commodity cheaper when you say so"
+        },
+        {
+          "id": "nopending",
+          "origin": "game",
+          "check": "no_open_purchase",
+          "required": true,
+          "text": "No Broker Buy purchase is waiting to be resolved"
+        },
+        {
+          "id": "ah",
+          "origin": "game",
+          "check": "ah_open",
+          "required": true,
+          "text": "The auction house is open"
+        }
+      ],
+      "steps": [
+        {
+          "id": "quote",
+          "reload": "not_allowed",
+          "capture": [
+            "ah",
+            "calls",
+            "buy"
+          ],
+          "text": "In the Buy tab, ask for a quote of a small quantity of a commodity on your buy list. Do not confirm yet."
+        },
+        {
+          "id": "cheaper",
+          "reload": "not_allowed",
+          "capture": [
+            "ah",
+            "calls",
+            "buy"
+          ],
+          "text": "Ask the second person to list the same commodity cheaper now, then confirm or cancel as the Buy tab says."
+        }
+      ],
+      "observations": [
+        "What did the Buy tab do when the cheaper auction appeared?"
+      ],
+      "assertions": [
+        "buy.quote_guard_respected",
+        "buy.unit_limit_respected"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "the price of the small quantity bought"
+    },
+    {
+      "id": "I-04",
+      "version": 2,
+      "title": "Saved-file size and constants after a logout",
+      "area": "saved_file",
+      "severity": "P1",
+      "type": "across_logout",
+      "effortMin": 2,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": false,
+      "resumable": true,
+      "deadlineHours": 168,
+      "conflicts": [],
+      "prereqs": [],
+      "steps": [
+        {
+          "id": "logout",
+          "reload": "allowed",
+          "capture": [],
+          "text": "Log out to the character screen, then let the app import the saved file."
+        }
+      ],
+      "observations": [],
+      "assertions": [
+        "file.constants_within_budget"
+      ],
+      "acceptance": "measured by the app",
+      "risk": "none"
+    },
+    {
+      "id": "RESTORE",
+      "version": 2,
+      "title": "Full restore of a backup on a copy",
+      "area": "backup",
+      "severity": "P0",
+      "type": "desktop_only",
+      "effortMin": 15,
+      "goldAtRisk": 0,
+      "needsOtherPlayer": false,
+      "finishInSession": true,
+      "resumable": true,
+      "deadlineHours": 168,
+      "conflicts": [],
+      "prereqs": [],
+      "steps": [
+        {
+          "id": "restore",
+          "reload": "allowed",
+          "capture": [],
+          "text": "In the app, restore the newest verified backup into an empty folder (never over the live data) and run its integrity check."
+        }
+      ],
+      "observations": [],
+      "assertions": [
+        "backup.restore_integrity_ok"
+      ],
+      "acceptance": "technical assertions (10G.2-C) and Product Owner acceptance",
+      "risk": "none (a copy only)"
+    }
+  ]
+}

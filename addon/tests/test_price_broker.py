@@ -483,7 +483,7 @@ class FlowTest(BrokerTestCase):
     def test_tab_is_added_without_touching_blizzard_tabs(self):
         ah = self.lua.globals().AuctionHouseFrame
         self.assertEqual(len(ah.Tabs), 3)
-        self.assertEqual(self.ui.tab.text, "Price Broker")
+        self.assertEqual(self.ui.tab.text, "Sell")   # 10G.2-B: was "Price Broker"
         self.assertFalse(self.ui.panel.shown)
         self.ui.tab.Click(self.ui.tab)
         self.assertTrue(self.ui.panel.shown)
@@ -834,10 +834,10 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.10.1")
+        self.assertEqual(meta["Version"], "2.11.0")
 
     def test_buy_tab_list_and_flow(self):
-        self.assertEqual(self.ui.tab.text, "Broker Buy")
+        self.assertEqual(self.ui.tab.text, "Buy")   # 10G.2-B: was "Broker Buy"
         self.ui.tab.Click(self.ui.tab)
         self.assertTrue(self.ui.panel.shown)
         self.assertFalse(self.ns.UI.panel.shown)
