@@ -579,3 +579,18 @@ def test_catalog_requires_clock_maturity_and_assisted_bounded_checks():
     assert any("player prerequisite" in p for p in broken(
         "J-14", lambda t: next(p for p in t["prereqs"] if p["id"] == "unseen").update(
             assist="item")))
+
+
+def test_empty_definitions_table_is_not_malformed(tmp_path):
+    # found by 10G.2-D: the saved-file reader returns an empty Lua table as
+    # []; a file whose runs are all ad hoc (or that has only per-load
+    # records) keeps defs = {} and was rejected whole as malformed
+    db = _db(tmp_path)
+    raw = {"tc": {"v": 2, "tev": [rec(1, "receipt", run=""), rec(2, "receipt", run="")],
+                  "runs": [], "defs": []}}
+    r = _import(db, raw)
+    assert r["status"] == "ok" and r["section"] == "ok" and r["new"] == 2
+    assert testcenter.receipt(db.conn, NOW)["installs"]["i1"]["tev"]
+    # a non-empty list is still not a definitions table
+    r = _import(db, {"tc": {"v": 2, "tev": [], "runs": [], "defs": ["x"]}}, data=b"2", mtime="2")
+    assert r["section"] == "malformed"

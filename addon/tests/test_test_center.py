@@ -1194,11 +1194,11 @@ class ShellExtensionTest(TestCenterCase):
     def test_overview_lines_from_other_deliveries(self):
         af = self.ns.AF
         add = self.lua.eval("function(af, id, line) return af.AddOverviewLines(id, function() return { line } end) end")
-        self.assertTrue(add(af, "sync", "Sync & health: OK"))
-        self.assertFalse(add(af, "sync", "twice"))
+        self.assertTrue(add(af, "demo", "Demo line: OK"))
+        self.assertFalse(add(af, "demo", "twice"))
         self.lua.eval("function(af) af.AddOverviewLines('broken', function() error('boom') end) end")(af)
         lines = list(af.OverviewLines().values())
-        self.assertIn("Sync & health: OK", lines)
+        self.assertIn("Demo line: OK", lines)
         self.assertNotIn("twice", lines)
         self.assertIn("boom", af.lastError)
 
@@ -1206,13 +1206,13 @@ class ShellExtensionTest(TestCenterCase):
         af = self.ns.AF
         reg = self.lua.eval("function(af, w) return af.RegisterCommand(w, function() Mock.afword = w end,"
                             " '/af ' .. w .. ' (test)') end")
-        self.assertTrue(reg(af, "sync"))
+        self.assertTrue(reg(af, "demo"))
         self.assertFalse(reg(af, "settings"))        # built-in words stay
-        self.assertFalse(reg(af, "sync"))
-        self.lua.execute('SlashCmdList.AUCTIONFOREVERWINDOW("Sync")')
-        self.assertEqual(self.lua.globals().Mock.afword, "sync")
+        self.assertFalse(reg(af, "demo"))
+        self.lua.execute('SlashCmdList.AUCTIONFOREVERWINDOW("Demo")')
+        self.assertEqual(self.lua.globals().Mock.afword, "demo")
         self.lua.execute('SlashCmdList.AUCTIONFOREVERWINDOW("what")')
-        self.assertIn("/af sync (test)", "\n".join(self.mock.printed.values()))
+        self.assertIn("/af demo (test)", "\n".join(self.mock.printed.values()))
 
     def test_registry_number_readonly_level_scope(self):
         reg = self.ns.SettingsRegistry
