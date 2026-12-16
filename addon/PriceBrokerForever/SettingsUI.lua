@@ -442,7 +442,18 @@ function Dialog.Build()
             spec.onCancel()
         end
     end)
-    f.cancel:SetPoint("LEFT", f.confirm, "RIGHT", 8, 0)
+    f.cancel:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 12)
+    -- A second choice (e.g. "It did not arrive"), shown only when a spec
+    -- has one; never the primary place.
+    f.other = ns.AF.Button(f, "", 170, function()
+        local spec = Dialog.spec
+        Dialog.Hide()
+        if spec and spec.onOther then
+            spec.onOther()
+        end
+    end)
+    f.other:SetPoint("LEFT", f.confirm, "RIGHT", 8, 0)
+    f.other:Hide()
     f:Hide()
     Dialog.frame = f
     return f
@@ -472,6 +483,9 @@ function Dialog.Show(spec)
     f.body:SetText(table.concat(Dialog.Lines(spec), "\n\n"))
     f.confirm:SetText(spec.confirmText or "Confirm")
     f.cancel:SetText(spec.cancelText or "Cancel")
+    f.other:SetText(spec.otherText or "")
+    f.other:SetShown(spec.otherText ~= nil)
+    f:SetHeight(spec.height or 220)
     f:Show()
     return f
 end

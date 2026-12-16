@@ -260,7 +260,10 @@ class IssuesTest(ECase):
         self.assertIn("before a reload", issue.why)
         self.assertTrue(self.diag.CanResolve())
         calls = self.count_mutating_calls()
-        ok, _ = self.lua.eval("function(d) return d.Resolve('failed') end")(self.diag)
+        ok, why = self.lua.eval("function(d) return d.Resolve('failed') end")(self.diag)
+        self.assertFalse(ok)                      # no snapshot: never resolved blind
+        snap = self.diag.Snapshot()
+        ok, _ = self.lua.eval("function(d, s) return d.Resolve('failed', s) end")(self.diag, snap)
         self.assertTrue(ok)
         self.assertIsNone(self.lua.globals().PriceBrokerForeverDB.buyOpen)
         self.assertEqual(calls(), 0)
@@ -270,7 +273,8 @@ class IssuesTest(ECase):
         self.lua.eval("function(b) b.inflight = { state = 'buying' } end")(self.ns.Buy)
         self.assertEqual(self.issues()[0].id, "purchase.inflight")
         self.assertFalse(self.diag.CanResolve())
-        self.assertFalse(self.lua.eval("function(d) return d.Resolve('bought') end")(self.diag)[0])
+        snap = self.diag.Snapshot()
+        self.assertFalse(self.lua.eval("function(d, s) return d.Resolve('bought', s) end")(self.diag, snap)[0])
 
     def test_external_issues_are_mapped_and_degrade(self):
         self.assertNotIn("scanner", "".join(self.ids()))   # no Scanner API: nothing, no error
@@ -352,3 +356,138 @@ class PostDryRunDurationTest(BrokerTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResolveFlowTest(ECase):
+    """PO E4: two steps, identity/quantity/cost/uncertainty shown, both
+    consequences explained, "Not now" everywhere, revalidated at the final
+    click, never inferred from bags, never automatic."""
+
+    OPEN = """PriceBrokerForeverDB.buyOpen = { at = Mock.now - 600, itemID = 2589, name = "Linen Cloth",
+        quantity = 10, unitPrice = 800, total = 8000, key = "k", since = 1, auctionID = 7 }"""
+
+    def dialog(self):
+        return self.ns.SettingsUI.Dialog
+
+    def text(self):
+        f = self.dialog().frame
+        return f.title.text + "\n" + f.body.text
+
+    def test_two_steps_then_resolved(self):
+        self.lua.execute(self.OPEN)
+        calls = self.count_mutating_calls()
+        self.diag.ShowResolve()
+        f = self.dialog().frame
+        body = self.text()
+        for needle in ("10 x Linen Cloth", "before", "If it arrived", "If it did not arrive", "Not now",
+                       "does not know"):
+            self.assertIn(needle, body)
+        self.assertNotIn("bag", body.lower().replace("check your bags", ""))   # no bag-count inference
+        self.assertEqual(f.confirm.text, "It arrived")
+        self.assertEqual(f.other.text, "It did not arrive")
+        self.assertEqual(f.cancel.text, "Not now")
+        self.assertIsNotNone(self.lua.globals().PriceBrokerForeverDB.buyOpen)   # step 1 changes nothing
+        f.other.Click(f.other)                                                   # -> step 2
+        self.assertIn("failed", self.text())
+        self.assertEqual(f.confirm.text, "Yes, it did not arrive")
+        self.assertEqual(f.cancel.text, "Not now")
+        self.assertIsNotNone(self.lua.globals().PriceBrokerForeverDB.buyOpen)
+        f.confirm.Click(f.confirm)
+        self.assertIsNone(self.lua.globals().PriceBrokerForeverDB.buyOpen)
+        self.assertEqual(calls(), 0)
+
+    def test_not_now_changes_nothing(self):
+        self.lua.execute(self.OPEN)
+        self.diag.ShowResolve()
+        f = self.dialog().frame
+        f.cancel.Click(f.cancel)
+        self.assertIsNotNone(self.lua.globals().PriceBrokerForeverDB.buyOpen)
+        self.diag.ShowResolve()
+        f.confirm.Click(f.confirm)                 # step 2 of "It arrived"
+        f.cancel.Click(f.cancel)                   # Not now
+        self.assertIsNotNone(self.lua.globals().PriceBrokerForeverDB.buyOpen)
+
+    def test_revalidated_at_the_final_click(self):
+        self.lua.execute(self.OPEN)
+        self.diag.ShowResolve()
+        f = self.dialog().frame
+        f.confirm.Click(f.confirm)                 # step 2 shown
+        # meanwhile another purchase replaced it (or it was resolved by /pbf buy)
+        self.lua.execute("PriceBrokerForeverDB.buyOpen.quantity = 3; PriceBrokerForeverDB.buyOpen.total = 2400")
+        f.confirm.Click(f.confirm)
+        self.assertIsNotNone(self.lua.globals().PriceBrokerForeverDB.buyOpen)
+        self.assertIn("not the one you were shown", self.diag.lastControl)
+
+    def test_answering_purchase_blocks_the_final_click(self):
+        self.lua.execute(self.OPEN)
+        self.diag.ShowResolve()
+        f = self.dialog().frame
+        f.confirm.Click(f.confirm)
+        self.lua.eval("function(b) b.inflight = { state = 'buying' } end")(self.ns.Buy)
+        f.confirm.Click(f.confirm)
+        self.assertIsNotNone(self.lua.globals().PriceBrokerForeverDB.buyOpen)
+
+    def test_nothing_to_resolve(self):
+        ok = self.lua.eval("function(d) return (d.ShowResolve()) end")(self.diag)
+        self.assertFalse(ok)
+
+
+class DiagnosticsPageTest(ECase):
+    def page(self):
+        self.ns.AF.Show("diagnostics")
+        self.assertIsNone(self.ns.AF.errors, self.ns.AF.lastError)
+        return self.lua.globals().AuctionForeverFrame.pages["diagnostics"]
+
+    def test_quiet_install_says_what_was_checked(self):
+        p = self.page()
+        self.assertIn("No problem found", p.summary.text)
+        self.assertIn("by these checks", p.summary.text)
+        self.assertIn("Addon memory", p.status.text)          # "not available", never OK
+        self.assertIn("Not available", p.status.text)
+
+    def test_issue_block_has_why_affects_action_and_check(self):
+        self.lua.execute("PriceBrokerForeverDB.buyOpen = { at = Mock.now - 60, name = 'Linen Cloth', quantity = 2,"
+                         " total = 10, key = 'k' }")
+        p = self.page()
+        b = p.blocks[1]
+        for needle in ("[X] Critical", "Why it matters:", "Affects: trading, evidence", "What to do:", "Checked"):
+            self.assertIn(needle, b.text.text)
+        self.assertTrue(b.control.shown)
+        self.assertEqual(b.control.text, "Resolve...")
+        self.assertIn("changes behaviour", b.tag.text)
+        b.details.Click(b.details)
+        self.assertTrue(p.blocks[1].extra.shown)
+        self.assertIn("Last purchase steps", p.blocks[1].extra.text)
+
+    def test_trace_control_uses_the_settings_confirmation(self):
+        p = self.page()
+        p.traceButton.Click(p.traceButton)
+        self.assertFalse(self.ns.Diag.On())                   # confirmation first
+        f = self.ns.SettingsUI.Dialog.frame
+        self.assertEqual(f.confirm.text, "Turn on the event trace")
+        f.confirm.Click(f.confirm)
+        self.assertTrue(self.ns.Diag.On())
+        p.traceButton.Click(p.traceButton)                    # off: no confirmation without a test
+        self.assertFalse(self.ns.Diag.On())
+
+    def test_read_only_tools_change_nothing(self):
+        p = self.page()
+        calls = self.count_mutating_calls()
+        for b in (p.postButton, p.buyButton, p.check, p.eventsButton):
+            b.Click(b)
+        self.assertIn("Event trace", p.toolOut.text)
+        self.assertEqual(calls(), 0)
+
+    def test_copy_report_has_no_names_or_gold(self):
+        self.lua.execute("PriceBrokerForeverDB.buyOpen = { at = Mock.now - 60, name = 'Linen Cloth', quantity = 2,"
+                         " total = 123456, key = 'k' }")
+        p = self.page()
+        p.copy.Click(p.copy)
+        report = p.report
+        self.assertIn("purchase.unknown", report)
+        self.assertNotIn("Linen", report)
+        self.assertNotIn("12g", report)
+        realm = self.lua.eval("GetRealmName and GetRealmName() or 'NO_REALM_FN'")
+        if realm and realm != "NO_REALM_FN":
+            self.assertNotIn(realm, report)
+        self.assertNotIn("|c", report)

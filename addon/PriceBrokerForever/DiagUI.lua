@@ -375,10 +375,572 @@ function DiagUI.CanResolve()
     return ns.Buy ~= nil and ns.Buy.OpenPurchase() ~= nil and not (p and p.state == "buying")
 end
 
--- outcome = "bought" | "failed": the same function as /pbf buy.
-function DiagUI.Resolve(outcome)
+-- -- resolving an UNKNOWN purchase (PO rules 16-12, E4) ----------------------------------
+--
+-- Two steps, both by the player: (1) what happened, with the purchase's
+-- identity, quantity, cost, why its outcome is unknown and what each answer
+-- does, or "Not now"; (2) the exact consequence, confirmed or "Not now".
+-- At the final click the open purchase is read again: if it is not the
+-- same purchase (another one, already resolved, or the game is answering
+-- now) nothing is changed. Bags are never counted to guess the answer, and
+-- nothing is bought, retried or resolved by itself.
+
+-- What makes a purchase the same purchase.
+function DiagUI.Identity(o)
+    if type(o) ~= "table" then
+        return nil
+    end
+    return table.concat({ tostring(o.at), tostring(o.itemID), tostring(o.suffix), tostring(o.quantity),
+        tostring(o.total), tostring(o.auctionID), tostring(o.key) }, "|")
+end
+
+-- A copy of what the player saw when the dialog opened.
+function DiagUI.Snapshot()
+    local o = ns.Buy and ns.Buy.OpenPurchase()
+    if not o then
+        return nil
+    end
+    return { id = DiagUI.Identity(o), name = o.name, quantity = o.quantity, total = o.total,
+             unitPrice = o.unitPrice, at = o.at, unknown = o.unknown, before = ns.Buy.inflight == nil }
+end
+
+-- outcome = "bought" | "failed"; snapshot from DiagUI.Snapshot(). The same
+-- function as /pbf buy, after checking it is still the same purchase.
+function DiagUI.Resolve(outcome, snapshot)
     if outcome ~= "bought" and outcome ~= "failed" then
         return false, "Choose what happened."
     end
+    if not snapshot then
+        return false, "Open the purchase again: nothing was changed."
+    end
+    local o = ns.Buy and ns.Buy.OpenPurchase()
+    if not o then
+        return false, "This purchase is no longer waiting (it was resolved elsewhere): nothing was changed."
+    end
+    if DiagUI.Identity(o) ~= snapshot.id then
+        return false, "The open purchase is not the one you were shown: nothing was changed. Look again."
+    end
+    if not DiagUI.CanResolve() then
+        return false, "The game may be answering this purchase now: nothing was changed. Try again in a minute."
+    end
     return ns.Buy.Resolve(outcome)
 end
+
+local function Money(v)
+    return v and ns.MoneyText(v) or "unknown"
+end
+
+-- Step 1: the dialog's text (a spec for SettingsUI.Dialog).
+function DiagUI.ResolveStep1(snapshot, done)
+    local R = DiagUI.ResolveTexts()
+    local age = snapshot.at and ns.FormatAge(time() - snapshot.at) or "?"
+    return {
+        title = R.title or DiagUI.RESOLVE.title,
+        height = 330,
+        extra = {
+            string.format("Purchase: %d x %s, total %s (%s each), started %s ago.", snapshot.quantity or 0,
+                tostring(snapshot.name), Money(snapshot.total), Money(snapshot.unitPrice), age),
+            "Why it is unknown: " .. (snapshot.before and "it was opened before a reload, so the game's answer was not seen."
+                or ("the game did not answer (" .. tostring(snapshot.unknown or "unknown") .. ").")),
+            "Only you can tell: the addon does not know whether the gold was spent. "
+                .. (R.check or DiagUI.RESOLVE.check),
+            "If it arrived: it is logged as bought; its units stay counted against the buy list.",
+            "If it did not arrive: it is logged as failed; its units are given back, so Buy may offer them again.",
+            "Not now: nothing changes; Buy stays off until you answer.",
+        },
+        confirmText = R.arrived or DiagUI.RESOLVE.arrived,
+        otherText = R.notArrived or DiagUI.RESOLVE.notArrived,
+        cancelText = "Not now",
+        onConfirm = function() DiagUI.ShowResolve(snapshot, "bought", done) end,
+        onOther = function() DiagUI.ShowResolve(snapshot, "failed", done) end,
+    }
+end
+
+-- Step 2: the exact consequence of one answer.
+function DiagUI.ResolveStep2(snapshot, outcome, done)
+    local R = DiagUI.ResolveTexts()
+    local bought = outcome == "bought"
+    local fmt = bought and (R.arrivedConfirm or DiagUI.RESOLVE.arrivedConfirm)
+        or (R.notArrivedConfirm or DiagUI.RESOLVE.notArrivedConfirm)
+    local ok, text = pcall(string.format, fmt, snapshot.quantity or 0, tostring(snapshot.name), Money(snapshot.total))
+    return {
+        title = bought and "Log this purchase as bought?" or "Log this purchase as failed?",
+        height = 220,
+        extra = { ok and text or fmt, "This cannot be undone from the addon; the trace keeps your answer." },
+        confirmText = bought and (R.arrivedYes or DiagUI.RESOLVE.arrivedYes)
+            or (R.notArrivedYes or DiagUI.RESOLVE.notArrivedYes),
+        cancelText = "Not now",
+        onConfirm = function()
+            local fine, why = DiagUI.Resolve(outcome, snapshot)
+            DiagUI.lastControl = (fine and "" or "Refused: ") .. tostring(why or "")
+            if done then
+                done(fine, why)
+            end
+        end,
+    }
+end
+
+-- step = nil (start), "bought" or "failed".
+function DiagUI.ShowResolve(snapshot, outcome, done)
+    local Dialog = ns.SettingsUI and ns.SettingsUI.Dialog
+    if not Dialog then
+        return false, "The dialog is not available; use /pbf buy bought|failed."
+    end
+    if not outcome then
+        snapshot = DiagUI.Snapshot()
+        if not snapshot or not DiagUI.CanResolve() then
+            return false, "No purchase can be resolved now."
+        end
+        Dialog.Show(DiagUI.ResolveStep1(snapshot, done))
+    else
+        Dialog.Show(DiagUI.ResolveStep2(snapshot, outcome, done))
+    end
+    return true
+end
+
+-- -- details, how each check reads, the copy report -------------------------------------
+
+DiagUI.HOW = {
+    appdata = "the app's data file, as loaded at login or reload",
+    purchase = "the saved open purchase and the Buy tab's state",
+    post = "the post waiting for the game's dialog",
+    journal = "the decision journal's own counters",
+    tests = "the Test Center buffer and the event trace switch",
+    trace = "the event trace switch and the running test",
+    tsm = "whether TradeSkillMaster and OribosExchange are loaded",
+    window = "the window's and data readers' error counters",
+    storage = "an estimate counting the saved file's distinct values (not exact)",
+    sync = "the sync checks of the Sync page",
+    scanner = "the Auction Forever Scanner's own checks",
+    check = "the check itself failed",
+}
+
+function DiagUI.How(issue)
+    local prefix = tostring(issue.id or ""):match("^([^.]+)") or ""
+    return DiagUI.HOW[prefix] or "this addon's saved state"
+end
+
+local function TraceLine(r)
+    return string.format("%s %s%s%s%s", date("%H:%M:%S", r.at or 0), tostring(r.ev or "?"),
+        r.item and (" item " .. tostring(r.item)) or "", r.qty and (" x" .. tostring(r.qty)) or "",
+        (r.note or r.why) and (" - " .. tostring(r.note or r.why)) or "")
+end
+
+-- Technical lines behind an issue (shown on "Details"); read only.
+function DiagUI.Details(issue)
+    local prefix = tostring(issue.id or ""):match("^([^.]+)") or ""
+    local lines = {}
+    if prefix == "purchase" then
+        local log = ns.db and ns.db.buyTrace or {}
+        lines[#lines + 1] = "Last purchase steps (buy trace, newest last):"
+        for i = math.max(1, #log - 7), #log do
+            lines[#lines + 1] = "  " .. TraceLine(log[i])
+        end
+    elseif prefix == "appdata" then
+        lines = ns.Data:LoadReport()
+    elseif prefix == "journal" then
+        lines = ns.Journal and ns.Journal.StatusLines() or {}
+    elseif prefix == "tests" or prefix == "trace" then
+        lines = ns.TestCenter and ns.TestCenter.StatusLines() or {}
+    elseif prefix == "scanner" then
+        local api = AuctionForeverScanner_API
+        if type(api) == "table" and type(api.DiagLines) == "function" then
+            local ok, l = pcall(api.DiagLines)
+            lines = ok and type(l) == "table" and l or { "The Scanner did not answer." }
+        end
+    elseif prefix == "storage" and DiagUI.storage then
+        lines = { string.format("About %d constants%s, measured %s.", DiagUI.storage.constants,
+            DiagUI.storage.truncated and " (counting stopped early: more)" or "",
+            date("%H:%M:%S", DiagUI.storage.at)) }
+    elseif prefix == "check" or prefix == "window" then
+        lines = { tostring(issue.why or ""), tostring(issue.action and issue.action.text or "") }
+    end
+    return lines
+end
+
+local function Plain(text)
+    return (tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+-- The report for the Copy box: versions, counts, issue ids. No character,
+-- realm or account names, no item names, no gold amounts (PO E3: "without
+-- unnecessary sensitive info").
+function DiagUI.Report(now)
+    now = now or time()
+    local lines = { "Auction Forever diagnostics report", "Checked: " .. date("%Y-%m-%d %H:%M:%S", now) }
+    local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+    lines[#lines + 1] = string.format("Price Broker Forever %s, saved layout %s, data addon %s, data format up to %s.",
+        tostring(ns.VERSION), tostring(ns.db and ns.db.version or ns.DB_VERSION),
+        tostring(GetMetadata and GetMetadata("PriceBrokerForever_Data", "Version") or "missing"),
+        tostring(ns.Data.FORMAT_VERSION))
+    local app = ns.Data:App()
+    lines[#lines + 1] = app and string.format("App data: format %s, %s old.", tostring(app.formatVersion),
+        ns.FormatAge(now - (app.generatedAt or 0))) or "App data: missing or unreadable."
+    local api = AuctionForeverScanner_API
+    lines[#lines + 1] = "Scanner API: " .. (type(api) == "table" and tostring(api.apiVersion or "?") or "not loaded")
+    local issues = DiagUI.Issues(now)
+    lines[#lines + 1] = string.format("Issues: %d", #issues)
+    for _, issue in ipairs(issues) do
+        lines[#lines + 1] = string.format("  %s %s affects=%s checked=%s", (DiagUI.SEVERITY[issue.severity]
+            or DiagUI.SEVERITY.info).word, tostring(issue.id), table.concat(issue.affects or {}, ","),
+            date("%H:%M:%S", issue.checkedAt or now))
+    end
+    local J = ns.Journal
+    if J then
+        local dj = ns.db and ns.db.dj or {}
+        lines[#lines + 1] = string.format("Journal: %s, waiting %d of %d, overflow %d, errors %d.",
+            J.CaptureOn() and "on" or "off", J.unacked or 0, J.CAP or 0, #(dj.overflow or {}), J.errors or 0)
+    end
+    local TC = ns.TestCenter
+    if TC then
+        lines[#lines + 1] = string.format("Test Center: buffer %d of %d%s, runs %d, open %d.", TC.Waiting(), TC.CAP,
+            TC.full and " (full)" or "", #TC.runs, #TC.OpenRuns())
+    end
+    local db = ns.db or {}
+    lines[#lines + 1] = string.format("Logs: posts %d, purchases %d, buy trace %d, event trace %d (%s).",
+        #(db.postLog or {}), #(db.buyLog or {}), #(db.buyTrace or {}), #(db.eventTrace or {}),
+        ns.Diag.On() and "on" or "off")
+    local est = DiagUI.storage
+    lines[#lines + 1] = est and string.format("Saved file: about %d constants (estimate%s).", est.constants,
+        est.truncated and ", partial" or "") or "Saved file: not measured."
+    local kb = DiagUI.MemoryKB()
+    lines[#lines + 1] = "Memory: " .. (kb and string.format("%.0f KB", kb) or "not available")
+    for i, line in ipairs(lines) do
+        lines[i] = Plain(line)
+    end
+    return table.concat(lines, "\n")
+end
+
+-- -- the page --------------------------------------------------------------------------
+
+DiagUI.WIDTH = 520
+DiagUI.REFRESH_SECONDS = 5
+
+local function Font(role)
+    return ns.Style and ns.Style.font[role] or "GameFontHighlightSmall"
+end
+
+local function Height(fs, lines)
+    local h = fs.GetStringHeight and fs:GetStringHeight()
+    if type(h) == "number" and h > 0 then
+        return h
+    end
+    return 13 * (lines or 1)
+end
+
+local function Tag()
+    local S = ns.Style
+    return S and S.Wrap and S.Wrap("gold", "changes behaviour") or "changes behaviour"
+end
+
+DiagUI.CONTROL_TEXT = {
+    resolve = "Resolve...",
+    journal = "Turn the journal on",
+    trace = "Turn the trace off",
+    reload = "Save and send (reload)",
+}
+
+-- Runs a control. Every one is the same function as a slash command, and
+-- the confirmations are the Settings page's (PO E4).
+function DiagUI.RunControl(control, page)
+    local SUI = ns.SettingsUI
+    local by = ns.SettingsRegistry and ns.SettingsRegistry.byKey or {}
+    local function after(ok, why)
+        DiagUI.lastControl = ok == false and ("Refused: " .. tostring(why or "")) or (why and tostring(why) or nil)
+        if page then
+            DiagUI.Refresh(page)
+        end
+    end
+    if control == "resolve" then
+        local ok, why = DiagUI.ShowResolve(nil, nil, after)
+        if not ok then
+            after(false, why)
+        end
+    elseif control == "journal" and by.journalCapture and SUI then
+        SUI.Request(by.journalCapture, not (ns.Journal and ns.Journal.CaptureOn()), nil)
+    elseif control == "trace" and by.eventTrace and SUI then
+        SUI.Request(by.eventTrace, not ns.Diag.On(), nil)
+    elseif control == "reload" then
+        ReloadUI()
+    end
+end
+
+local function Block(page, i)
+    local b = page.blocks[i]
+    if b then
+        return b
+    end
+    b = CreateFrame("Frame", nil, page.child)
+    b:SetWidth(DiagUI.WIDTH)
+    b.text = ns.AF.Label(b, Font("body"))
+    b.text:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0)
+    b.text:SetWidth(DiagUI.WIDTH)
+    b.details = ns.AF.Button(b, "Details", 80, function()
+        local id = b.issue and b.issue.id
+        if id then
+            page.expanded[id] = not page.expanded[id]
+            DiagUI.Refresh(page)
+        end
+    end)
+    b.control = ns.AF.Button(b, "", 170, function()
+        if b.issue and b.issue.action then
+            DiagUI.RunControl(b.issue.action.control, page)
+        end
+    end)
+    b.tag = ns.AF.Label(b, Font("small"))
+    b.tag:SetPoint("LEFT", b.control, "RIGHT", 6, 0)
+    b.extra = ns.AF.Label(b, Font("small"))
+    b.extra:SetWidth(DiagUI.WIDTH - 12)
+    page.blocks[i] = b
+    return b
+end
+
+-- The text of one issue: severity and what, why, affects, what to do,
+-- when and how it was checked.
+function DiagUI.IssueLines(issue)
+    local lines = { DiagUI.SeverityText(issue.severity) .. "  " .. tostring(issue.what) }
+    if issue.why then
+        lines[#lines + 1] = "Why it matters: " .. tostring(issue.why)
+    end
+    if #(issue.affects or {}) > 0 then
+        lines[#lines + 1] = "Affects: " .. table.concat(issue.affects, ", ")
+    end
+    if issue.action and issue.action.text then
+        lines[#lines + 1] = "What to do: " .. tostring(issue.action.text)
+    end
+    lines[#lines + 1] = string.format("Checked %s, from %s.", date("%H:%M:%S", issue.checkedAt or time()),
+        DiagUI.How(issue))
+    return lines
+end
+
+function DiagUI.Build(page)
+    page.expanded, page.blocks = {}, {}
+    page.summary = ns.AF.Label(page, Font("heading"))
+    page.summary:SetPoint("TOPLEFT", page, "TOPLEFT", 4, -6)
+    page.summary:SetWidth(330)
+    page.copy = ns.AF.Button(page, "Copy report", 100, function() DiagUI.ShowReport(page) end)
+    page.copy:SetPoint("TOPRIGHT", page, "TOPRIGHT", -4, -4)
+    page.check = ns.AF.Button(page, "Check now", 90, function()
+        DiagUI.MeasureStorage()
+        DiagUI.Refresh(page)
+    end)
+    page.check:SetPoint("RIGHT", page.copy, "LEFT", -6, 0)
+
+    local scroll = CreateFrame("ScrollFrame", nil, page, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", page, "TOPLEFT", 4, -32)
+    scroll:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -26, 4)
+    local child = CreateFrame("Frame", nil, scroll)
+    child:SetSize(DiagUI.WIDTH, 10)
+    scroll:SetScrollChild(child)
+    page.scroll, page.child = scroll, child
+
+    -- read-only status
+    page.statusHead = ns.AF.Label(child, Font("heading"))
+    page.statusHead:SetText("Status (read only)")
+    page.status = ns.AF.Label(child, Font("small"))
+    page.status:SetWidth(DiagUI.WIDTH)
+
+    -- controls that change something, kept apart
+    page.controlsHead = ns.AF.Label(child, Font("heading"))
+    page.controlsHead:SetText("Controls that change something  " .. Tag())
+    page.traceButton = ns.AF.Button(child, "", 170, function() DiagUI.RunControl("trace", page) end)
+    page.journalButton = ns.AF.Button(child, "", 170, function() DiagUI.RunControl("journal", page) end)
+    page.resolveButton = ns.AF.Button(child, "Resolve a purchase...", 170, function()
+        DiagUI.RunControl("resolve", page)
+    end)
+    page.reloadButton = ns.AF.Button(child, "Save and send (reload)", 170, function()
+        DiagUI.RunControl("reload", page)
+    end)
+    page.controlNote = ns.AF.Label(child, Font("small"))
+    page.controlNote:SetWidth(DiagUI.WIDTH)
+
+    -- read-only tools
+    page.toolsHead = ns.AF.Label(child, Font("heading"))
+    page.toolsHead:SetText("Tools (read only: nothing is sent)")
+    page.postButton = ns.AF.Button(child, "Dry run of Post", 140, function()
+        page.toolLines = ns.Diag.PostLines()
+        DiagUI.Refresh(page)
+    end)
+    page.eventsButton = ns.AF.Button(child, "Last 15 events", 140, function()
+        page.toolLines = ns.Diag.EventLines(15)
+        DiagUI.Refresh(page)
+    end)
+    page.buyButton = ns.AF.Button(child, "Last purchase steps", 140, function()
+        page.toolLines = DiagUI.Details({ id = "purchase.trace" })
+        DiagUI.Refresh(page)
+    end)
+    page.toolOut = ns.AF.Label(child, Font("small"))
+    page.toolOut:SetWidth(DiagUI.WIDTH)
+
+    -- the copy box: the report selected, Ctrl+C copies it
+    page.reportBox = CreateFrame("EditBox", nil, page, "InputBoxTemplate")
+    page.reportBox:SetMultiLine(true)
+    page.reportBox:SetAutoFocus(false)
+    page.reportBox:SetSize(DiagUI.WIDTH, 200)
+    page.reportBox:SetPoint("TOPLEFT", page, "TOPLEFT", 4, -32)
+    page.reportBox:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+        self:Hide()
+        page.scroll:Show()
+    end)
+    page.reportBox:Hide()
+
+    page.toolLines, page.elapsed = nil, 0
+    page:SetScript("OnUpdate", function(self, elapsed)
+        self.elapsed = (self.elapsed or 0) + (elapsed or 0)
+        if self.elapsed >= DiagUI.REFRESH_SECONDS then
+            self.elapsed = 0
+            DiagUI.Refresh(self)
+        end
+    end)
+    DiagUI.MeasureStorage()
+end
+
+function DiagUI.ShowReport(page)
+    page.report = DiagUI.Report()
+    page.reportBox:SetText(page.report)
+    page.scroll:Hide()
+    page.reportBox:Show()
+    page.reportBox:SetFocus()
+    page.reportBox:HighlightText()
+end
+
+local function Place(fs, child, y)
+    fs:ClearAllPoints()
+    fs:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y)
+end
+
+function DiagUI.Refresh(page, now)
+    if not page.child then
+        return
+    end
+    now = now or time()
+    local issues = DiagUI.Issues(now)
+    page.issues = issues
+    local counts = {}
+    for _, issue in ipairs(issues) do
+        counts[issue.severity] = (counts[issue.severity] or 0) + 1
+    end
+    local problems = (counts.critical or 0) + (counts.warning or 0) + (counts.unknown or 0)
+    if #issues == 0 then
+        page.summary:SetText((ns.Style and ns.Style.StatusText("ok", "No problem found") or "No problem found")
+            .. " by these checks at " .. date("%H:%M:%S", now))
+    else
+        page.summary:SetText(string.format("%d critical, %d need attention, %d not available, %d other",
+            counts.critical or 0, counts.warning or 0, counts.unknown or 0, #issues - problems))
+    end
+    for _, b in ipairs(page.blocks) do
+        b:Hide()
+    end
+    local child, y = page.child, 0
+    for i, issue in ipairs(issues) do
+        local b = Block(page, i)
+        b.issue = issue
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y)
+        local lines = DiagUI.IssueLines(issue)
+        b.text:SetText(table.concat(lines, "\n"))
+        local h = Height(b.text, #lines) + 4
+        local details = DiagUI.Details(issue)
+        local control = issue.action and issue.action.kind == "control" and issue.action.control
+        b.control:SetShown(control and true or false)
+        b.tag:SetShown(control and true or false)
+        b.details:SetShown(#details > 0)
+        if control then
+            b.control:SetText(DiagUI.CONTROL_TEXT[control] or control)
+            b.control:Enable()
+            if control == "resolve" and not DiagUI.CanResolve() then
+                b.control:Disable()
+            end
+            b.tag:SetText(Tag())
+        end
+        if control or #details > 0 then
+            b.control:ClearAllPoints()
+            b.control:SetPoint("TOPLEFT", b, "TOPLEFT", 0, -h)
+            b.details:ClearAllPoints()
+            b.details:SetPoint("TOPRIGHT", b, "TOPRIGHT", 0, -h)
+            h = h + 26
+        end
+        local open = page.expanded[issue.id] and #details > 0
+        b.extra:SetShown(open and true or false)
+        if open then
+            b.extra:ClearAllPoints()
+            b.extra:SetPoint("TOPLEFT", b, "TOPLEFT", 12, -h)
+            b.extra:SetText(table.concat(details, "\n"))
+            h = h + Height(b.extra, #details) + 4
+        end
+        b.details:SetText(open and "Hide details" or "Details")
+        b:SetHeight(h)
+        b:Show()
+        y = y + h + 10
+    end
+    if #issues == 0 then
+        y = y + 4
+    end
+
+    -- status
+    Place(page.statusHead, child, y)
+    y = y + 18
+    local status = {}
+    for _, line in ipairs(ns.Diag.Lines()) do
+        status[#status + 1] = line
+    end
+    local est = DiagUI.storage
+    status[#status + 1] = est and string.format("Saved file: about %d constants of the %d limit (estimate%s, %s).",
+        est.constants, DiagUI.CONSTANT_LIMIT, est.truncated and ", partial" or "", date("%H:%M:%S", est.at))
+        or "Saved file: not measured yet (Check now)."
+    local kb = DiagUI.MemoryKB()
+    status[#status + 1] = "Addon memory: " .. (kb and string.format("%.0f KB", kb)
+        or DiagUI.SeverityText("unknown") .. " (the client did not answer)")
+    Place(page.status, child, y)
+    page.status:SetText(table.concat(status, "\n"))
+    y = y + Height(page.status, #status) + 12
+
+    -- controls
+    Place(page.controlsHead, child, y)
+    y = y + 20
+    page.traceButton:SetText(ns.Diag.On() and "Turn the trace off" or "Turn the trace on...")
+    local journalOn = ns.Journal and ns.Journal.CaptureOn()
+    page.journalButton:SetText(journalOn and "Turn the journal off..." or "Turn the journal on")
+    page.journalButton:SetShown(ns.Journal ~= nil)
+    page.traceButton:ClearAllPoints()
+    page.traceButton:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y)
+    page.journalButton:ClearAllPoints()
+    page.journalButton:SetPoint("LEFT", page.traceButton, "RIGHT", 6, 0)
+    page.resolveButton:ClearAllPoints()
+    page.resolveButton:SetPoint("LEFT", page.journalButton, "RIGHT", 6, 0)
+    if DiagUI.CanResolve() then
+        page.resolveButton:Enable()
+    else
+        page.resolveButton:Disable()
+    end
+    y = y + 26
+    page.reloadButton:ClearAllPoints()
+    page.reloadButton:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y)
+    y = y + 26
+    Place(page.controlNote, child, y)
+    page.controlNote:SetText(DiagUI.lastControl and DiagUI.lastControl ~= "" and DiagUI.lastControl
+        or "Each control does what its slash command does (/pbf trace, /pbf journal, /pbf buy). None posts, buys or cancels.")
+    y = y + 28
+
+    -- tools
+    Place(page.toolsHead, child, y)
+    y = y + 20
+    page.postButton:ClearAllPoints()
+    page.postButton:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y)
+    page.eventsButton:ClearAllPoints()
+    page.eventsButton:SetPoint("LEFT", page.postButton, "RIGHT", 6, 0)
+    page.buyButton:ClearAllPoints()
+    page.buyButton:SetPoint("LEFT", page.eventsButton, "RIGHT", 6, 0)
+    y = y + 28
+    Place(page.toolOut, child, y)
+    local out = type(page.toolLines) == "table" and page.toolLines or {}
+    page.toolOut:SetText(table.concat(out, "\n"))
+    y = y + Height(page.toolOut, #out) + 8
+    child:SetHeight(math.max(10, y))
+end
+
+if ns.AF and ns.AF.ReplaceSection then
+    ns.AF.ReplaceSection("diagnostics", "Diagnostics", 30, DiagUI.Build, DiagUI.Refresh)
+end
+ns.On("BUY_UPDATED", function() if ns.AF then ns.AF.Refresh() end end)
