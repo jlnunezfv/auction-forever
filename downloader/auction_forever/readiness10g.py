@@ -5,21 +5,27 @@ claim? This module answers that before any model is fitted or recalibrated:
 
 * the versioned semantics of every recorded forecast and of its outcome
   (FORECAST_SEMANTICS, OUTCOME_RULES): target B, full stack, per horizon;
+* what each version of the Decision Journal can and cannot record
+  (JOURNAL_HISTORY, INSTRUMENTS);
 * five tracks kept apart (TRACKS, A-E), each with its own estimand, evidence
   and metrics; Track A also reviews the Reconfigure advice
   (RECONFIGURE_REVIEW);
-* the readiness funnels of the Decision Journal per horizon and model family
-  (journal_funnel), with clusters by item, variant and day;
+* per decision, historical compatibility (a lenient funnel) kept apart from
+  strict confirmatory eligibility (every reason counted), per horizon and
+  model family (journal_funnel), with clusters by item, variant and day;
+* outcomes identified from the evidence alone (unconditional bounds), with
+  the sale-to-mail lags as conditional sensitivities (identify);
 * the legacy recorded forecasts (rec_journal, 8 h, heuristic link) as an
-  EXPLORATORY funnel only (legacy_funnel);
+  EXPLORATORY, descriptive funnel only (legacy_funnel);
 * the prospective observation dates and the evidence still missing
-  (prospective, requirements);
-* the preregistered evaluation design (PREREGISTRATION, frozen by its hash)
-  and a fail-closed evaluation of recorded forecasts (evaluate).
+  (prospective, requirements, planning_projection);
+* the preregistered evaluation design (PREREGISTRATION, its hash pinned in
+  PREREG_DESIGN_SHA256 and in an approval manifest) and a fail-closed
+  evaluation of recorded forecasts (evaluate).
 
 Nothing here fits, recalibrates or activates anything. Offline only, on a
 migrated throwaway copy of a backup (run): the live databases are never
-opened.
+opened, and the backup files are checked unchanged after the run.
 """
 from __future__ import annotations
 
@@ -37,23 +43,64 @@ from pathlib import Path
 from . import accounting as acc
 from . import correctionimpact as ci
 from . import outcomes as oc
+from . import pitbacktest
 from . import selectionbias as sb
 from . import validationbaseline as vb
 
-READINESS_VERSION = 1
-SEMANTICS_VERSION = "10g-semantics-v1"
+READINESS_VERSION = 2
+SEMANTICS_VERSION = "10g-semantics-v2"
 REGION = "eu"
 HORIZONS = (2, 8, 24)
 FAMILIES = ("general_full_stack", "gear_variant")
-JOURNAL_MIN_ADDON = (2, 10, 0)     # PR 8 record version 2: the prospective journal
 PREREG_NOT_BEFORE = 1797465600     # 2026-12-17 00:00 UTC: no confirmatory decision before
-REF_LAG_H = 1.0                    # reference sale-to-mail lag of the primary timing rule
+LAGS_H = (1.0, 2.0, 4.0, 8.0)      # CONDITIONAL sale-to-mail lag sensitivities (assumed)
+POST_WINDOW_S = 300                # a post logged within this after its decision click
 SEED = 20261216
 BOOTSTRAP = 2000
+MIN_COVERAGE = 0.95                # valid bootstrap draws below this share: no interval
+PLANNING_RHO = (0.02, 0.05, 0.10)  # planning ICCs when the design effect is unidentified
 
 
 class ReadinessError(Exception):
-    """A backup, work folder or output the tool refuses to use."""
+    """A backup, work folder, manifest or output the tool refuses to use."""
+
+
+# -- the journal's history and what each version can record (review §2, P0-86) -----------------
+JOURNAL_HISTORY = {
+    1: {"addon": "2.8.0", "pr": "PR 6",
+        "introduced": "the prospective Decision Journal: one record per post made from the"
+                      " Price Broker tab, the shown chance (p / ph), the recommendation, the"
+                      " action, the data times (ta ts tc tp tl), model versions (mv), the"
+                      " explicit post link and execution records"},
+    2: {"addon": "2.10.0", "pr": "PR 8",
+        "introduced": "record version 2: broader decision coverage (every opportunity ends"
+                      " with one record: POST / OVERRIDE / VENDOR / DISENCHANT / WAIT / NONE /"
+                      " UNRESOLVED), evidence class and units"}}
+JOURNAL_MIN_ADDON = (2, 8, 0)      # the journal exists from here (record version 1)
+# What a confirmatory forecast observation needs from the instrument.
+CONFIRMATORY_REQUIRES = ("forecast_value", "forecast_horizon", "forecast_source",
+                         "forecast_quantity_basis", "model_versions", "provenance_times",
+                         "explicit_post_link", "execution_records")
+_V1 = ("forecast_value", "forecast_horizon", "model_versions", "provenance_times",
+       "explicit_post_link", "execution_records")
+_NOT_RECORDED = ["forecast_source (cs: model family and sub-source)",
+                 "forecast_quantity_basis (Data.ChanceQuantity)",
+                 "forecasts at the other horizons", "actual-action forecasts",
+                 "gear variant forecasts"]
+INSTRUMENTS = {1: {"provides": _V1, "not_recorded": _NOT_RECORDED},
+               2: {"provides": _V1, "not_recorded": _NOT_RECORDED}}
+
+
+def instrument_gaps(journal_version) -> list[str]:
+    """What a record of this version cannot provide for confirmatory use
+    (an unknown version provides nothing that can be trusted)."""
+    try:
+        inst = INSTRUMENTS.get(int(journal_version))
+    except (TypeError, ValueError):
+        inst = None
+    if inst is None:
+        return ["unknown_record_version"]
+    return [k for k in CONFIRMATORY_REQUIRES if k not in inst["provides"]]
 
 
 # -- versioned semantics -------------------------------------------------------------------------
@@ -69,11 +116,18 @@ FORECAST_SEMANTICS: dict = {
                          " price, the quantity equals the chance's basis and the listing is"
                          " at least h hours; only for the 'Sell within' horizon of that"
                          " moment (one horizon per decision, Journal.lua field p / ph)",
+        "forecast_kinds": {
+            "recommendation_as_executed": "action POST: the recommendation's forecast, and"
+                                          " the action is the recommendation",
+            "recommendation_terms_override": "action OVERRIDE at the recommended price and"
+                                             " quantity: the shown chance is still the"
+                                             " recommendation's forecast",
+            "actual_action": "a forecast at the action's own terms: never recorded"},
         "family_recorded": False,
         "family_note": "the chance source (cs) is not written in the decision record:"
-                       " the family is INFERRED (Data.ChanceFor never returns a gear variant"
-                       " chance, so every recorded chance is general full-stack); its"
-                       " sub-source (model / market / market+own) is unknown"},
+                       " the family is INFERRED for compatibility (Data.ChanceFor never"
+                       " returns a gear variant chance); confirmatory use requires it"
+                       " recorded"},
     "gear_variant": {
         "source": "the share of this item + suffix's history sold within h (cs variant...)",
         "event": "not a chance at a price: the variant's historical sold share",
@@ -94,24 +148,32 @@ OUTCOME_RULES = {
     "version": SEMANTICS_VERSION,
     "target": "B (approved estimand, PR 10D): the contracted listing is at least h hours;"
               " a shorter listing is outside the population whatever its outcome",
-    "unit": "full: every posted unit sold within h; 'any unit' is computed as a semantics"
-            " sensitivity and disagreements (partial sales) are counted",
-    "sale_time": "a sale took place at or before its mail and never after its listing ended"
-                 " (selectionbias._window); primary rule: the mail time (the latest possible"
-                 " sale time)",
-    "timing_uncertainty": f"with the sale up to {REF_LAG_H:g} h before its mail, an"
-                          " observation whose sale may fall on either side of h is"
-                          " timing-uncertain: kept in the primary score at its mail-time value"
-                          " and bounded by 0 and 1 in the sensitivity (lags 1, 2, 4, 8 h)",
-    "cancellation": "a cancellation before h with no complete sale by then is censored:"
-                    " outside the primary population, counted, and scored as 0 in a"
-                    " sensitivity",
+    "unit": "full: every posted unit sold within h, matching the forecast's event; 'any"
+            " unit' is computed as a semantics sensitivity and disagreements are counted",
+    "sale_time_evidence": "a sale took place after the posting and at or before its mail,"
+                          " and never after its listing ended (a sale mailed after the"
+                          " contracted end happened within the listing); no transaction"
+                          " timestamp is made up",
+    "primary_identification": "UNCONDITIONAL: an event is identified when every sale mail"
+                              " arrived by h; a non-event when a unit never sold (expired,"
+                              " or cancelled after h); a full sale with a mail after h is"
+                              " timing-uncertain (unidentified, never a failure), bounded by"
+                              " 0 and 1",
+    "conditional_sensitivities": "sale-to-mail lags of 1, 2, 4 and 8 h are ASSUMPTIONS, not"
+                                 " established bounds: reported apart, never the primary"
+                                 " rule",
+    "cancellation": "a cancellation took place at or before its return mail. Cancelled by h"
+                    " (mail by h) without every unit sold: censored. Mail after h: the"
+                    " cancellation may be before or after h, so the censoring is timing-"
+                    "uncertain. Censoring may be informative (a listing is cancelled when"
+                    " it is not selling): every censored case is reported, and a"
+                    " sensitivity scores them as failures",
     "identity": "an ambiguous mail-to-post identity is never an outcome; confirmed API"
-                " identity is NOT required (the forecast and the mail-to-post link are"
-                " established independently)",
-    "completeness": "the outcome must be complete (every unit resolved by exact or unique"
-                    " mail evidence) or already decided by a complete sale",
-    "maturity": "decision time + h + outcomes.MATURE_H (24 h) <= the evidence cutoff,"
+                " identity is NOT required (the forecast-to-post link and the mail-to-post"
+                " link are established independently)",
+    "completeness": "a non-event needs a complete outcome (every unit resolved); an event"
+                    " is identified by its sale mails alone",
+    "maturity": "decision time + h + outcomes.MATURE_H (24 h) <= the evidence event cutoff,"
                 " outcome-independent",
 }
 
@@ -200,7 +262,8 @@ RECONFIGURE_REVIEW: dict = {
         "changes": ["ingame_timing", "lag_scans"],
         "kind": "data / operational",
         "rests_on": "the measured API delay from in-game scans (PR 69)",
-        "concern": "low risk; changes timing inputs, not a probability",
+        "concern": "operational: changes timing inputs, not a probability or a price"
+                   " policy; reviewed separately from the economic and calibration rules",
         "evidence_before_any_change": "repeated lag measurements outside the usual range",
         "track": "B"},
     "promised": {
@@ -229,62 +292,86 @@ def reconfigure_review() -> dict:
             "stale_review": sorted(reviewed - built),
             "proposing_changes": proposing,
             "validated_by_recorded_evidence": [],
-            "finding": "no rule that proposes a change rests on evidence this gate accepts;"
-                       " until its track is evaluable, its plan should stay informational"
-                       " (recommendation for 10H, nothing changed here)"}
+            "economic_or_calibration_proposals": sorted(
+                k for k, v in RECONFIGURE_REVIEW.items()
+                if v["changes"] and v["kind"] != "data / operational"),
+            "operational_proposals": sorted(
+                k for k, v in RECONFIGURE_REVIEW.items()
+                if v["changes"] and v["kind"] == "data / operational"),
+            "finding": "no rule that proposes a calibration or economic change rests on"
+                       " evidence this gate accepts: until its track is evaluable its plan"
+                       " should stay informational; the intrahour timing advice is an"
+                       " operational data setting, reviewed separately, not an economic"
+                       " policy change (proposal for 10G.2, nothing changed here)"}
+
+
 
 
 # -- the preregistered design (frozen by its hash; changed only with a new version) ------------
 PREREGISTRATION: dict = {
-    "version": 1,
+    "version": 2,
     "semantics_version": SEMANTICS_VERSION,
     "objective": "do recorded probabilities correspond to the events they claim, per horizon"
                  " and family, on a valid population; no correction is chosen on the"
                  " confirmatory data",
     "populations": {
-        "primary": "journal POST decisions (as recommended) with a recorded chance, a"
-                   " recorded model version, temporal provenance, a compatible execution,"
-                   " one consistent linked post, no conflict, target B listing, mature,"
-                   " complete unambiguous outcome",
-        "strata": "horizon (2 / 8 / 24) x family; gear items with a general chance reported"
-                  " apart; never pooled across horizons or families",
-        "exploratory": "every decision before the confirmatory start, the legacy rec_journal"
-                       " forecasts, and every backup examined in PRs 10A-10F"},
+        "primary": "journal POST decisions (recommendation_as_executed) that pass every"
+                   " confirmatory eligibility check (CONFIRMATORY_CHECKS), made between the"
+                   " approved start and the reading date",
+        "strata": "horizon (2 / 8 / 24) x family; gear items with a general chance apart;"
+                  " every stratum declared in the approval manifest is reported, also with"
+                  " zero observations; never pooled",
+        "separate": "recommendation_terms_override forecasts: their own population, never"
+                    " pooled with the primary one",
+        "exploratory": "every decision before the start, the legacy rec_journal forecasts, and"
+                       " every backup examined in PRs 10A-10F"},
     "outcome_rules": OUTCOME_RULES,
-    "minimum_sample": {"per_stratum": 385, "rule": "a calibration rate within +-0.05 at p 0.5"
-                       " (95 %), multiplied by the design effect of item clustering",
-                       "items": 20, "days": 14, "max_item_share": 0.10,
-                       "max_timing_uncertain_share": 0.10, "events": 20, "non_events": 20},
+    "minimum_sample": {
+        "per_stratum": 385,
+        "rule": "estimation precision: a calibration rate within +-0.05 at p 0.5 (95 %),"
+                " multiplied by the two-way design effect (items, days; unequal sizes);"
+                " not the power of a paired Brier comparison",
+        "items": 20, "days": 14, "max_item_share": 0.10,
+        "max_timing_uncertain_share": 0.10, "events": 20, "non_events": 20},
     "metrics": {
-        "primary": "Brier score of the recorded forecast",
-        "secondary": ["calibration-in-the-large (mean forecast - event rate)",
+        "primary": "Brier score of the recorded forecast on the identified outcomes, with"
+                   " its per-observation bounds over the timing-uncertain ones",
+        "secondary": ["calibration-in-the-large (mean forecast - event rate) and its bounds",
                       "reliability table on equal-count bins (at most 10, at least 30 per"
                       " bin)", "ECE on those bins, reported only with at least 5 bins",
                       "AUC (discrimination), only with at least 20 events and 20 non-events",
                       "Brier skill against the exploratory base rate"],
-        "intervals": "percentile 95 % bootstrap resampling items (2000 draws, seed fixed);"
-                     " days as a sensitivity",
-        "bounds": "timing-uncertain observations at 0 and at 1; censored cancellations as 0;"
-                  " 'any unit' semantics"},
+        "intervals": "two-way bootstrap resampling items and days independently (2000"
+                     " draws, seed fixed), reported only with at least 95 % valid draws;"
+                     " item-only and day-only intervals as sensitivities",
+        "bounds": "per observation: the smaller and the larger feasible squared error of an"
+                  " unidentified outcome, then averaged; censored cancellations scored as"
+                  " failures in a sensitivity; 'any unit' semantics; conditional lags"},
     "holdout": {
-        "temporal": "confirmatory = decisions at or after the confirmatory start; the start"
-                    " is set at approval and never before PREREG_NOT_BEFORE",
+        "temporal": "confirmatory = decisions at or after the approved start and before the"
+                    " reading date; the start is never before PREREG_NOT_BEFORE",
         "embargo": "an exploratory observation whose outcome window (decision + h + 24 h)"
                    " reaches the confirmatory start is dropped from the reference",
         "item_holdout": "the PR 10A frozen item split is reported as a secondary check"},
-    "champion": "the recorded production forecast, as shown",
+    "predictive_champion": "the recorded production forecast, as shown",
+    "economic_champion": "NOT this protocol: the approved baseline trading policy of PR 10H",
     "challengers": "none fitted in 10G; a 10H challenger must be preregistered with its"
-                   " training data (exploratory only) before the confirmatory window opens",
-    "mde": "calibration-in-the-large: (z 0.975 + z 0.8) x sqrt(p(1-p) x deff / n); Brier"
-           " differences paired on the same observations",
+                   " training data (exploratory only) and the power of the paired Brier"
+                   " comparison before the confirmatory window opens",
+    "comparison_power": "paired Brier difference: (z 0.975 + z 0.8) x sd(differences) x"
+                        " sqrt(deff / n); sd from exploratory data at the challenger's"
+                        " preregistration, never assumed from the 385 precision reference",
     "not_evaluable_when": [
-        "the stratum is below its minimum sample, items, days or class counts",
+        "the approval manifest is missing, not approved, or its pinned hash differs",
+        "the operational acceptance evidence is missing or later than the start",
+        "a stratum is below its minimum sample, items, days or class counts",
+        "the design effect cannot be estimated (fewer than 2 clusters with variation)",
         "one item holds more than the maximum share",
         "timing-uncertain observations exceed the maximum share",
-        "any observation is a reconstructed (not recorded) forecast",
-        "any observation is before the confirmatory start or immature at the cutoff",
-        "the preregistration hash differs from the one frozen",
-        "the journal is not operationally accepted"],
+        "an observation is not confirmatory-eligible, duplicated, reconstructed, outside the"
+        " window, immature, of an undeclared stratum or of a version the manifest does not"
+        " allow",
+        "valid bootstrap draws fall below 95 %"],
 }
 
 
@@ -300,7 +387,82 @@ def prereg_sha256() -> str:
     return sha256(canonical(PREREGISTRATION))
 
 
-# -- outcome of one observation ----------------------------------------------------------------
+# Pinned independently of the design above: a change to the design without a
+# new version and a new pin fails the tests and every evaluation.
+PREREG_DESIGN_SHA256 = "0b37cd5cc9a9f38dea7010df3b1909b27d1471da452e6172fbfda3ec4dbeaaf2"
+MANIFEST_FILE = "10g_preregistration_v2.json"     # docs/audit/evidence
+
+
+# -- outcome identification (review P0-87) -----------------------------------------------------
+def _sale_window(t: float, cap: int | None, lag: float | None) -> tuple:
+    """When one sale took place, as (earliest, latest) hours after posting:
+    at or before its mail (t), never after the contracted end (cap). lag
+    None: no assumption (earliest = the posting); lag L: an assumed
+    sale-to-mail lag of at most L hours (a conditional sensitivity)."""
+    hi = max(0.0, t)
+    if cap is not None:
+        hi = min(hi, float(cap))
+    lo = 0.0 if lag is None else max(0.0, min(hi, t - lag))
+    return lo, hi
+
+
+def identify(o: sb.Obs, h: int, lag: float | None = None) -> dict:
+    """The target B full-stack outcome at h. lag None = the primary,
+    unconditional identification. state: event / non_event /
+    timing_uncertain / censored_cancellation / censoring_timing_uncertain /
+    listing_shorter_than_horizon / ambiguous_identity / outcome_incomplete.
+    value None unless identified; lo / hi the feasible outcome range."""
+    out: dict = {"state": None, "value": None, "lo": None, "hi": None}
+    edge = sb.EDGE_H
+    if o.ambiguous:
+        out["state"] = "ambiguous_identity"
+        return out
+    if o.listing is None or o.listing < h - edge:
+        out["state"] = "listing_shorter_than_horizon"
+        return out
+    cap = o.listing
+    sold = sum(u for _t, u in o.sales)
+    if o.quantity and sold >= o.quantity:
+        ws = [_sale_window(t, cap, lag) for t, _u in o.sales]
+        lo, hi = max(w[0] for w in ws), max(w[1] for w in ws)
+        if hi <= h + edge:
+            out.update(state="event", value=1.0, lo=1.0, hi=1.0)
+        elif lo > h + edge:
+            out.update(state="non_event", value=0.0, lo=0.0, hi=0.0)
+        else:
+            out.update(state="timing_uncertain", lo=0.0, hi=1.0)
+        return out
+    if not o.complete:
+        out["state"] = "outcome_incomplete"
+        return out
+    if o.cancel_h is not None:
+        c_hi = o.cancel_h
+        c_lo = 0.0 if lag is None else max(0.0, c_hi - lag)
+        if c_hi <= h - edge:
+            out["state"] = "censored_cancellation"
+        elif c_lo >= h - edge:
+            out.update(state="non_event", value=0.0, lo=0.0, hi=0.0)
+        else:
+            out["state"] = "censoring_timing_uncertain"
+        return out
+    out.update(state="non_event", value=0.0, lo=0.0, hi=0.0)
+    return out
+
+
+def outcome_record(o: sb.Obs, h: int) -> dict:
+    """The primary identification, the 'any unit' reading and the
+    conditional lag sensitivities of one observation."""
+    res = identify(o, h)
+    anyv = sb.outcome(o, "B", h, "any") if res["state"] not in (
+        "ambiguous_identity", "listing_shorter_than_horizon") else None
+    res["any_unit"] = anyv
+    res["semantics_disagree"] = (anyv is not None and res["value"] is not None
+                                 and anyv != res["value"])
+    res["by_lag"] = {f"{lag:g}h": identify(o, h, lag)["state"] for lag in LAGS_H}
+    res["cancelled"] = o.cancel_h is not None
+    return res
+
+
 def observation(book: acc.Book, p: oc.Post) -> sb.Obs:
     """The evidence of a post in this reconciliation (selectionbias.Obs)."""
     links = [(mk, u) for _pk, mk, u, _m, _b in book.links.get(p.key, [])]
@@ -310,74 +472,27 @@ def observation(book: acc.Book, p: oc.Post) -> sb.Obs:
                   bool(s["complete"]), ambiguous=bool(book.ambiguous.get(p.key)))
 
 
-def target_b(o: sb.Obs, h: int, lag: float = REF_LAG_H) -> dict:
-    """The target B full-stack outcome of one observation at horizon h:
-    state (event / non_event / timing_uncertain / censored_cancellation /
-    listing_shorter_than_horizon / ambiguous_identity / outcome_incomplete),
-    the mail-time value and its bounds, and whether 'any unit' disagrees."""
-    out: dict = {"state": None, "value": None, "lo": None, "hi": None, "any_unit": None,
-           "semantics_disagree": False}
-    if o.ambiguous:
-        out["state"] = "ambiguous_identity"
-        return out
-    if o.listing is None or o.listing < h - sb.EDGE_H:
-        out["state"] = "listing_shorter_than_horizon"
-        return out
-    point = sb.outcome(o, "B", h, "full")
-    if point is None:
-        if o.cancel_h is not None and o.cancel_h < h - sb.EDGE_H:
-            out["state"] = "censored_cancellation"
-        else:
-            out["state"] = "outcome_incomplete"
-        return out
-    lagged = sb.outcome(o, "B", h, "full", lag=lag)
-    out["value"] = point
-    if lagged is None:
-        out.update(state="timing_uncertain", lo=0.0, hi=1.0)
-    else:
-        out.update(state="event" if point else "non_event", lo=point, hi=point)
-    anyv = sb.outcome(o, "B", h, "any")
-    out["any_unit"] = anyv
-    out["semantics_disagree"] = anyv is not None and anyv != point
-    return out
-
-
-def timing_sensitivity(o: sb.Obs, h: int) -> dict:
-    """The value at each sale-to-mail lag: None = timing-uncertain there."""
-    return {f"{lag:g}h": sb.outcome(o, "B", h, "full", lag=lag) for lag in sb.TIMING_LAGS}
-
-
-# -- versions ----------------------------------------------------------------------------------
+# -- versions and provenance -------------------------------------------------------------------
 def addon_version(text) -> tuple | None:
     try:
-        return tuple(int(x) for x in str(text).split(".")[:3])
+        v = tuple(int(x) for x in str(text).split(".")[:3])
     except (TypeError, ValueError):
         return None
+    return v if len(v) == 3 else None
 
 
 def version_recorded(r: dict) -> bool:
     """The decision names the addon and the exported model blocks it used."""
-    v = addon_version(r.get("addon_version"))
-    return v is not None and bool(r.get("model_versions"))
+    return addon_version(r.get("addon_version")) is not None and bool(r.get("model_versions"))
 
 
-def _gear(conn) -> set:
-    return vb._gear_items(conn)
+PROVENANCE_ORDER = ("data_snapshot_at", "data_computed_at", "data_published_at",
+                    "data_generated_at", "data_loaded_at", "rec_at", "at")
 
 
-def _day(t: int) -> int:
-    return int(t) // 86400
-
-
-# -- the Decision Journal funnel ---------------------------------------------------------------
-J_STEPS = ("post_decisions", "forecast_recorded", "model_version_recorded",
-           "temporal_provenance", "recommendation_recorded", "action_compatible",
-           "execution_not_contradicted", "one_consistent_post", "no_conflict",
-           "target_b_listing", "mature", "outcome_complete_unambiguous",
-           "event_decided_without_timing_uncertainty")
-
-
-def _provenance_ok(r: dict) -> bool:
+def provenance_partial(r: dict) -> bool:
+    """Historical compatibility (PR 10A rule): computed <= published <= the
+    decision; the other times checked only when present."""
     at = r["at"]
     comp, pub, loaded = r.get("data_computed_at"), r.get("data_published_at"), \
         r.get("data_loaded_at")
@@ -391,136 +506,338 @@ def _provenance_ok(r: dict) -> bool:
     return rec_at is None or rec_at <= at
 
 
+def provenance_strict(r: dict) -> str | None:
+    """Confirmatory: every time present and in order (newest statistics <=
+    computed <= published <= file written <= loaded <= recommendation <=
+    decision). None when sufficient, else the reason."""
+    vals = [r.get(k) for k in PROVENANCE_ORDER]
+    missing = [k for k, v in zip(PROVENANCE_ORDER, vals) if v is None]
+    if missing:
+        return "provenance_missing:" + ",".join(missing)
+    ints = [int(v) for v in vals if v is not None]
+    if any(a > b for a, b in zip(ints, ints[1:])):
+        return "provenance_out_of_order"
+    return None
+
+
+def _person(name: str | None, realm: str | None = None) -> tuple:
+    n, _sep, r = (name or "").partition("-")
+    return n, (r or realm or "")
+
+
+def identity_problems(r: dict, p: oc.Post) -> list[str]:
+    """Decision vs post: character, market, item, suffix, quantity, duration,
+    price and times. Unknown market or realm on either side is a problem for
+    confirmatory use (cannot be checked)."""
+    bad = []
+    dn, dr = _person(r.get("character"))
+    pn, pr = _person(p.character, p.realm)
+    if dn != pn:
+        bad.append("identity_character")
+    if not dr or not pr:
+        bad.append("identity_realm_unknown")
+    elif dr != pr:
+        bad.append("identity_realm")
+    if r.get("market") is None or p.market is None:
+        bad.append("identity_market_unknown")
+    elif r["market"] != p.market:
+        bad.append("identity_market")
+    if r["item_id"] != p.item_id or (r.get("suffix") or "") != (p.suffix or ""):
+        bad.append("identity_item")
+    if (p.unit_price, p.quantity, p.duration_h) != (r.get("action_price"), r.get("action_qty"),
+                                                    r.get("action_duration_h")):
+        bad.append("identity_terms")
+    if not r["at"] <= p.posted_at <= r["at"] + POST_WINDOW_S:
+        bad.append("identity_time")
+    if r.get("post_posted_at") is not None and r["post_posted_at"] != p.posted_at:
+        bad.append("identity_post_time")
+    return bad
+
+
+def _gear(conn) -> set:
+    return vb._gear_items(conn)
+
+
+def _day(t: int) -> int:
+    return int(t) // 86400
+
+
+# -- the Decision Journal: historical compatibility vs confirmatory eligibility (P0-86) -------
+H_STEPS = ("post_decisions", "forecast_recorded", "horizon_and_probability_valid",
+           "model_version_recorded", "temporal_provenance_partial", "recommendation_recorded",
+           "action_compatible", "execution_not_contradicted", "one_consistent_post",
+           "no_conflict", "target_b_listing", "mature", "outcome_identified_or_bounded",
+           "outcome_identified_unconditionally")
+CONFIRMATORY_CHECKS = (
+    "instrument", "horizon_supported", "probability_finite", "model_version",
+    "provenance_strict", "forecast_kind", "execution_confirmed", "execution_unambiguous",
+    "explicit_link", "one_post", "identity", "no_journal_conflict", "no_import_collision",
+    "availability_known", "target_b_listing", "mature", "outcome_identifiable")
+
+
+def _executions(conn, region: str) -> dict:
+    out: dict = defaultdict(int)
+    try:
+        for r in acc._rows(conn, "SELECT decision_id, COUNT(*) n FROM dj_execution WHERE"
+                           " region=? AND result='confirmed' GROUP BY 1", (region,)):
+            out[r["decision_id"]] = r["n"]
+    except sqlite3.OperationalError:
+        pass
+    return out
+
+
+def _collisions(conn, region: str) -> set:
+    try:
+        return {(c, at, item, q, unit) for c, at, item, q, unit in conn.execute(
+            "SELECT character, posted_at, item_id, quantity, unit_price FROM"
+            " my_post_collisions WHERE region=? AND COALESCE(reconciled, 0) = 0", (region,))}
+    except sqlite3.OperationalError:
+        return set()
+
+
+def _stratum(r: dict, gear: set) -> tuple:
+    c, h = r.get("shown_chance"), r.get("shown_chance_h")
+    is_gear = r["item_id"] in gear or bool(r.get("suffix"))
+    hh: int | None
+    try:
+        hh = int(h) if h is not None else None
+    except (TypeError, ValueError):
+        hh = None
+    hs = f"{hh}h" if hh in HORIZONS else "unsupported_horizon"
+    try:
+        ok = c is not None and math.isfinite(float(c)) and 0 <= float(c) <= 1
+    except (TypeError, ValueError):
+        ok = False
+    return f"{hs}|general_full_stack" + ("|gear_item" if is_gear else ""), hh, ok, is_gear
+
+
 def journal_funnel(conn, region: str, times: dict, gear: set | None = None) -> dict:
-    """Per horizon x family, step by step (J_STEPS); the observations that
-    pass every step but the last carry their outcome (timing-uncertain ones
-    kept with bounds). Decisions with no recorded chance have no horizon:
-    they are counted under 'no_forecast'."""
+    """Per stratum: the lenient historical-compatibility funnel (H_STEPS)
+    and, apart, strict confirmatory eligibility with every failed check
+    counted (CONFIRMATORY_CHECKS). Decisions with no recorded chance have
+    no horizon: counted as post_decisions_without_forecast."""
     cut, avail = times["outcome_event_cutoff"], times["evidence_available_by"]
     gear = _gear(conn) if gear is None else gear
     book = acc.Book(conn, region, cut, avail)
     post_of: dict = defaultdict(list)
-    for p in book.posts:
-        if p.decision_id:
-            post_of[p.decision_id].append(p)
+    for q in book.posts:
+        if q.decision_id:
+            post_of[q.decision_id].append(q)
     from . import decisionjournal
     conflicts = decisionjournal.decision_conflicts(conn, region)
-    funnel: dict = defaultdict(lambda: {k: 0 for k in J_STEPS})
+    confirmed = _executions(conn, region)
+    collisions = _collisions(conn, region)
+    funnel: dict = defaultdict(lambda: {k: 0 for k in H_STEPS})
+    reasons: dict = defaultdict(lambda: defaultdict(int))
+    first: dict = defaultdict(lambda: defaultdict(int))
+    eligible: dict = defaultdict(int)
     states: dict = defaultdict(lambda: defaultdict(int))
+    overrides: dict = defaultdict(int)
+    instruments: dict = defaultdict(int)
     obs: list = []
     no_forecast = 0
-    exec_confirmed: dict = defaultdict(int)
     rows = acc._rows(conn, "SELECT * FROM dj_decision WHERE region=? AND at <= ? AND"
                      " imported_at <= ? AND action IN ('POST', 'OVERRIDE') ORDER BY"
                      " decision_id", (region, cut, avail))
     for r in rows:
-        c, h = r.get("shown_chance"), r.get("shown_chance_h")
-        if c is None or h is None or not 0 <= c <= 1:
+        if r.get("shown_chance") is None:
             no_forecast += 1
             continue
-        h = int(h)
-        is_gear = r["item_id"] in gear or bool(r.get("suffix"))
-        key = f"{h}h|general_full_stack" + ("|gear_item" if is_gear else "")
+        key, h, finite, is_gear = _stratum(r, gear)
+        instruments[str(r.get("journal_version"))] += 1
         f = funnel[key]
         f["post_decisions"] += 1
         f["forecast_recorded"] += 1
+        why: list = [f"instrument:{g}" for g in instrument_gaps(r.get("journal_version"))]
+        if h not in HORIZONS:
+            why.append("horizon_supported")
+        if not finite:
+            why.append("probability_finite")
         if not version_recorded(r):
-            continue
-        f["model_version_recorded"] += 1
-        if not _provenance_ok(r):
-            continue
-        f["temporal_provenance"] += 1
-        if r.get("rec_kind") != "POST" or r.get("rec_price") is None:
-            continue
-        f["recommendation_recorded"] += 1
-        aq, ad = r.get("action_qty"), r.get("action_duration_h")
-        if not (r["action"] == "POST" and r.get("action_price") == r["rec_price"]
-                and aq is not None and ad is not None and ad >= h
-                and (r.get("rec_qty") is None or aq == r["rec_qty"])
-                and (r.get("rec_duration_h") is None or ad == r["rec_duration_h"])):
-            continue
-        f["action_compatible"] += 1
-        if r.get("exec_status") in ("not_sent", "call_failed", "failed") \
-                or r.get("exec_compatible") == 0:
-            continue
-        f["execution_not_contradicted"] += 1
-        if r.get("exec_status") == "confirmed":
-            exec_confirmed[key] += 1
-        found = post_of.get(r["decision_id"], [])
-        if len(found) != 1 or r.get("link_method") in ("ambiguous", "none", "not_sent"):
-            continue
-        p = found[0]
-        if (p.unit_price, p.quantity, p.duration_h) != (r["action_price"], aq, ad):
-            continue
-        f["one_consistent_post"] += 1
+            why.append("model_version")
+        strict = provenance_strict(r)
+        if strict:
+            why.append(strict)
+        kind = ("recommendation_as_executed" if r["action"] == "POST" else
+                "recommendation_terms_override")
+        if kind != "recommendation_as_executed":
+            overrides[key] += 1
+            why.append("forecast_kind:" + kind)
+        st = r.get("exec_status")
+        if st != "confirmed" or r.get("exec_compatible") == 0:
+            why.append("execution_confirmed")
+        if confirmed.get(r["decision_id"], 0) > 1:
+            why.append("execution_unambiguous")
+        if r.get("link_method") != "explicit":
+            why.append("explicit_link")
         if r["decision_id"] in conflicts:
-            continue
-        f["no_conflict"] += 1
-        if p.duration_h is None or p.duration_h < h:
-            continue
-        f["target_b_listing"] += 1
-        if r["at"] + (h + oc.MATURE_H) * 3600 > cut:
-            continue
-        f["mature"] += 1
-        o = observation(book, p)
-        res = target_b(o, h)
-        states[key][res["state"]] += 1
-        if res["value"] is None:
-            continue
-        f["outcome_complete_unambiguous"] += 1
-        if res["state"] != "timing_uncertain":
-            f["event_decided_without_timing_uncertainty"] += 1
-        obs.append({"key": key, "horizon": h, "family": "general_full_stack",
-                    "gear_item": is_gear, "forecast": float(c), "value": res["value"],
-                    "lo": res["lo"], "hi": res["hi"], "state": res["state"],
-                    "any_unit": res["any_unit"], "semantics_disagree": res["semantics_disagree"],
-                    "timing": timing_sensitivity(o, h), "item": r["item_id"],
-                    "variant": f"{r['item_id']}:{r.get('suffix') or ''}", "day": _day(r["at"]),
-                    "at": r["at"], "holdout": vb.holdout(r["item_id"], r.get("suffix") or ""),
-                    "recorded": True, "decision": r["decision_id"]})
+            why.append("no_journal_conflict")
+        found = post_of.get(r["decision_id"], [])
+        p: oc.Post | None = found[0] if len(found) == 1 else None
+        if p is None:
+            why.append("one_post")
+        else:
+            why.extend(identity_problems(r, p))
+            if (p.character, p.posted_at, p.item_id, p.quantity, p.unit_price) in collisions:
+                why.append("no_import_collision")
+            mails = [book.mail_of[mk] for _pk, mk, _u, _m, _b in book.links.get(p.key, [])]
+            if p.imported_at is None or any(m.imported_at is None for m in mails):
+                why.append("availability_known")
+        # the historical, lenient funnel (steps in order; a decision stops at its first
+        # failed step)
+        aq, ad = r.get("action_qty"), r.get("action_duration_h")
+        listing_ok = p is not None and h is not None and (p.duration_h or 0) >= h
+        if not listing_ok:
+            why.append("target_b_listing")
+        mature = h is not None and r["at"] + (h + oc.MATURE_H) * 3600 <= cut
+        if not mature:
+            why.append("mature")
+        hsteps = [
+            ("horizon_and_probability_valid", h in HORIZONS and finite),
+            ("model_version_recorded", version_recorded(r)),
+            ("temporal_provenance_partial", provenance_partial(r)),
+            ("recommendation_recorded", r.get("rec_kind") == "POST"
+             and r.get("rec_price") is not None),
+            ("action_compatible", r["action"] == "POST"
+             and r.get("action_price") == r.get("rec_price") and aq is not None
+             and ad is not None and h is not None and ad >= h
+             and (r.get("rec_qty") is None or aq == r["rec_qty"])
+             and (r.get("rec_duration_h") is None or ad == r["rec_duration_h"])),
+            ("execution_not_contradicted", st not in ("not_sent", "call_failed", "failed")
+             and r.get("exec_compatible") != 0),
+            ("one_consistent_post", p is not None
+             and (p.unit_price, p.quantity, p.duration_h) == (r.get("action_price"), aq, ad)
+             and r.get("link_method") not in ("ambiguous", "none", "not_sent")),
+            ("no_conflict", r["decision_id"] not in conflicts),
+            ("target_b_listing", listing_ok),
+            ("mature", mature)]
+        pre_ok = all(bool(ok) for _n, ok in hsteps)
+        res = None
+        if p is not None and h in HORIZONS and listing_ok and mature:
+            res = outcome_record(observation(book, p), h)
+            if res["state"] not in ("event", "non_event", "timing_uncertain"):
+                why.append("outcome_identifiable:" + res["state"])
+        hsteps += [("outcome_identified_or_bounded", res is not None and res["state"] in (
+                       "event", "non_event", "timing_uncertain")),
+                   ("outcome_identified_unconditionally",
+                    res is not None and res["value"] is not None)]
+        hist_ok = True
+        for name, ok in hsteps:
+            hist_ok = hist_ok and bool(ok)
+            if hist_ok:
+                f[name] += 1
+        if res is not None and pre_ok:
+            states[key][res["state"]] += 1
+        for w in sorted(set(why)):
+            reasons[key][w] += 1
+        if why:
+            first[key][min((_check_of(w) for w in why), key=CONFIRMATORY_CHECKS.index)] += 1
+        else:
+            eligible[key] += 1
+        if res is not None and res["state"] in ("event", "non_event", "timing_uncertain"):
+            obs.append({"key": key, "horizon": h, "family": "general_full_stack",
+                        "forecast_kind": kind, "gear_item": is_gear,
+                        "forecast": float(r["shown_chance"]), "value": res["value"],
+                        "lo": res["lo"], "hi": res["hi"], "state": res["state"],
+                        "any_unit": res["any_unit"],
+                        "semantics_disagree": res["semantics_disagree"],
+                        "by_lag": res["by_lag"], "item": r["item_id"],
+                        "variant": f"{r['item_id']}:{r.get('suffix') or ''}",
+                        "day": _day(r["at"]), "at": r["at"],
+                        "holdout": vb.holdout(r["item_id"], r.get("suffix") or ""),
+                        "recorded": True, "decision": r["decision_id"],
+                        "post": p.key if p else None,
+                        "addon_version": r.get("addon_version"),
+                        "model_versions": r.get("model_versions"),
+                        "journal_version": r.get("journal_version"),
+                        "historically_compatible": hist_ok,
+                        "confirmatory_eligible": not why,
+                        "confirmatory_reasons": sorted(set(why))})
     for h in HORIZONS:          # Track D: never recorded, by construction
         funnel[f"{h}h|gear_variant"]
-    return {"steps": list(J_STEPS),
-            "funnel": {k: funnel[k] for k in sorted(funnel)},
+    keys = sorted(funnel)
+    return {"steps": list(H_STEPS), "confirmatory_checks": list(CONFIRMATORY_CHECKS),
+            "historical_funnel": {k: funnel[k] for k in keys},
+            "confirmatory": {k: {"eligible": eligible.get(k, 0),
+                                 "ineligible_by_reason": dict(sorted(reasons[k].items())),
+                                 "ineligible_by_first_reason": dict(sorted(first[k].items()))}
+                             for k in keys},
             "outcome_states": {k: dict(sorted(v.items())) for k, v in sorted(states.items())},
-            "execution_confirmed": dict(sorted(exec_confirmed.items())),
+            "override_forecasts": dict(sorted(overrides.items())),
+            "record_versions": dict(sorted(instruments.items())),
             "post_decisions_without_forecast": no_forecast,
             "post_decisions": len(rows),
             "clusters": clusters(obs), "_obs": obs}
 
 
+def _check_of(reason: str) -> str:
+    """The confirmatory check a reason belongs to."""
+    if reason.startswith("provenance"):
+        return "provenance_strict"
+    if reason.startswith("identity_"):
+        return "identity"
+    return reason.split(":")[0]
+
+
+# -- clusters and dependence (review P1-90) ----------------------------------------------------
+def deff_unequal(sizes: list[int], rho: float | None) -> float | None:
+    """Design effect with unequal cluster sizes: 1 + ((1 + cv^2) m - 1) rho
+    (Kish / Eldridge); None when rho is unidentified."""
+    if rho is None or not sizes:
+        return None
+    m = sum(sizes) / len(sizes)
+    var = sum((s - m) ** 2 for s in sizes) / len(sizes)
+    cv2 = var / (m * m) if m else 0.0
+    return 1 + ((1 + cv2) * m - 1) * rho
+
+
+def two_way_deff(xs: list) -> dict:
+    """Item and day design effects of the identified outcomes and their
+    two-way combination (item + day - 1, the additive approximation of
+    crossed random effects). None where an ICC cannot be estimated."""
+    ident = [x for x in xs if x["value"] is not None]
+    out: dict = {}
+    for name in ("item", "day"):
+        groups: dict = defaultdict(list)
+        for x in ident:
+            groups[x[name]].append(x["value"])
+        rho = vb.icc(groups)
+        sizes = [len(v) for v in groups.values()]
+        out[name] = {"clusters": len(groups), "icc": None if rho is None else round(rho, 4),
+                     "design_effect": None if rho is None else
+                     round(deff_unequal(sizes, rho) or 1.0, 4)}
+    di, dd = out["item"]["design_effect"], out["day"]["design_effect"]
+    out["two_way_design_effect"] = None if di is None or dd is None else round(di + dd - 1, 4)
+    out["identified"] = out["two_way_design_effect"] is not None
+    return out
+
+
 def clusters(obs: list) -> dict:
     """Items, variants and days per stratum, the largest item's share and
-    the item ICC of the (decided) events."""
+    the two-way design effect."""
     by: dict = defaultdict(list)
     for x in obs:
         by[x["key"]].append(x)
     out = {}
     for k, xs in sorted(by.items()):
-        items: dict = defaultdict(list)
-        for x in xs:
-            if x["state"] != "timing_uncertain":
-                items[x["item"]].append(x["value"])
         counts: dict = defaultdict(int)
         for x in xs:
             counts[x["item"]] += 1
-        rho = vb.icc(items)
         out[k] = {"observations": len(xs), "items": len({x["item"] for x in xs}),
                   "variants": len({x["variant"] for x in xs}),
                   "days": len({x["day"] for x in xs}),
                   "largest_item_share": round(max(counts.values()) / len(xs), 4),
-                  "item_icc": None if rho is None else round(rho, 4),
-                  "design_effect": round(vb.deff(list(counts.values()), rho), 4)}
+                  "dependence": two_way_deff(xs)}
     return out
 
 
-# -- the legacy recorded forecasts (exploratory only) ------------------------------------------
+# -- the legacy recorded forecasts (exploratory, descriptive only) -----------------------------
 L_STEPS = ("posts", "rec_journal_row_in_24h", "price_within_2pct", "target_b_listing",
-           "mature", "outcome_complete_unambiguous", "event_decided_without_timing_uncertainty")
+           "mature", "outcome_identified_or_bounded", "outcome_identified_unconditionally")
 LEGACY_H = 8
-LEGACY_STATUS = ("exploratory: heuristic forecast-to-post link, model version and stack basis"
-                 " unknown, forecast time = statistics time (export time not stored), data"
-                 " already examined in PRs 10A-10F; never confirmatory")
+LEGACY_STATUS = ("exploratory and descriptive: heuristic forecast-to-post link, model version"
+                 " and stack basis unknown, forecast time = statistics time (export time not"
+                 " stored), data already examined in PRs 10A-10F; never confirmatory")
 
 
 def _sell_within(conn, region: str) -> dict:
@@ -533,73 +850,104 @@ def _sell_within(conn, region: str) -> dict:
     return out
 
 
+def _rec_row(conn, region: str, p: oc.Post):
+    try:
+        return conn.execute(
+            "SELECT rec_price, rec_prob_8h, at FROM rec_journal WHERE region=? AND item_id=?"
+            " AND suffix=? AND at <= ? AND at >= ? ORDER BY at DESC LIMIT 1",
+            (region, p.item_id, p.suffix or "", p.posted_at, p.posted_at - 86400)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+
+
 def legacy_funnel(conn, region: str, times: dict, gear: set | None = None) -> dict:
+    from .ownresults import JOURNAL_MATCH
     cut, avail = times["outcome_event_cutoff"], times["evidence_available_by"]
     gear = _gear(conn) if gear is None else gear
     book = acc.Book(conn, region, cut, avail)
     sw = _sell_within(conn, region)
     f = {k: 0 for k in L_STEPS}
     states: dict = defaultdict(int)
+    lag_states: dict = defaultdict(lambda: defaultdict(int))
     obs = []
-    app_price_equal = 0
     for p in sorted(book.posts, key=lambda q: q.key):
         f["posts"] += 1
-        try:
-            row = conn.execute(
-                "SELECT rec_price, rec_prob_8h, at FROM rec_journal WHERE region=? AND"
-                " item_id=? AND suffix=? AND at <= ? AND at >= ? ORDER BY at DESC LIMIT 1",
-                (region, p.item_id, p.suffix or "", p.posted_at,
-                 p.posted_at - 86400)).fetchone()
-        except sqlite3.OperationalError:
-            row = None
+        row = _rec_row(conn, region, p)
         if not row or row[0] is None or row[1] is None:
             continue
         f["rec_journal_row_in_24h"] += 1
-        from .ownresults import JOURNAL_MATCH
         if abs(p.unit_price - row[0]) > JOURNAL_MATCH * row[0]:
             continue
         f["price_within_2pct"] += 1
-        within, app = sw.get((p.character, p.posted_at, p.item_id, p.suffix or "", p.quantity,
-                              p.unit_price), (None, None))
-        if app is not None and app == p.unit_price:
-            app_price_equal += 1
         if p.duration_h is None or p.duration_h < LEGACY_H:
             continue
         f["target_b_listing"] += 1
         if p.posted_at + (LEGACY_H + oc.MATURE_H) * 3600 > cut:
             continue
         f["mature"] += 1
-        o = observation(book, p)
-        res = target_b(o, LEGACY_H)
+        res = outcome_record(observation(book, p), LEGACY_H)
         states[res["state"]] += 1
-        if res["value"] is None:
+        for lag, st in res["by_lag"].items():
+            lag_states[lag][st] += 1
+        if res["state"] not in ("event", "non_event", "timing_uncertain"):
             continue
-        f["outcome_complete_unambiguous"] += 1
-        if res["state"] != "timing_uncertain":
-            f["event_decided_without_timing_uncertainty"] += 1
+        f["outcome_identified_or_bounded"] += 1
+        if res["value"] is not None:
+            f["outcome_identified_unconditionally"] += 1
         is_gear = p.item_id in gear or bool(p.suffix)
+        within, _app = sw.get((p.character, p.posted_at, p.item_id, p.suffix or "", p.quantity,
+                               p.unit_price), (None, None))
         obs.append({"key": f"{LEGACY_H}h|legacy" + ("|gear_item" if is_gear else ""),
                     "horizon": LEGACY_H, "family": "legacy_rec_journal", "gear_item": is_gear,
                     "forecast": float(row[1]), "value": res["value"], "lo": res["lo"],
                     "hi": res["hi"], "state": res["state"], "any_unit": res["any_unit"],
-                    "semantics_disagree": res["semantics_disagree"],
-                    "timing": timing_sensitivity(o, LEGACY_H), "item": p.item_id,
-                    "variant": f"{p.item_id}:{p.suffix or ''}", "day": _day(p.posted_at),
-                    "at": p.posted_at, "holdout": vb.holdout(p.item_id, p.suffix or ""),
-                    "recorded": True, "forecast_age_h": round((p.posted_at - row[2]) / 3600, 2),
+                    "semantics_disagree": res["semantics_disagree"], "by_lag": res["by_lag"],
+                    "item": p.item_id, "variant": f"{p.item_id}:{p.suffix or ''}",
+                    "day": _day(p.posted_at), "at": p.posted_at,
+                    "holdout": vb.holdout(p.item_id, p.suffix or ""), "recorded": True,
+                    "decision": None, "post": p.key,
+                    "forecast_age_h": round((p.posted_at - row[2]) / 3600, 2),
                     "sell_within": within})
     ages = sorted(x["forecast_age_h"] for x in obs)
     return {"status": LEGACY_STATUS, "horizon_h": LEGACY_H, "steps": list(L_STEPS),
             "funnel": f, "outcome_states": dict(sorted(states.items())),
-            "posted_at_app_price": app_price_equal,
+            "outcome_states_by_conditional_lag": {k: dict(sorted(v.items()))
+                                                  for k, v in sorted(lag_states.items())},
             "forecast_age_h": {"median": ages[len(ages) // 2] if ages else None,
                                "max": ages[-1] if ages else None},
             "clusters": clusters(obs), "_obs": obs}
 
 
-# -- metrics -----------------------------------------------------------------------------------
+# -- metrics (review P0-88, P1-90) -------------------------------------------------------------
 def brier(pairs: list) -> float | None:
     return sum((c - e) ** 2 for c, e in pairs) / len(pairs) if pairs else None
+
+
+def brier_bounds(xs: list) -> list | None:
+    """Per observation, the smaller and the larger feasible squared error
+    (identified: its own; unidentified binary: min / max of c^2 and
+    (1 - c)^2), averaged: the exact range of the Brier score over every
+    assignment of the unidentified outcomes."""
+    if not xs:
+        return None
+    lo = hi = 0.0
+    for x in xs:
+        c = x["forecast"]
+        if x["value"] is not None:
+            e = (c - x["value"]) ** 2
+            lo, hi = lo + e, hi + e
+        else:
+            a, b = c * c, (1 - c) ** 2
+            lo, hi = lo + min(a, b), hi + max(a, b)
+    return [round(lo / len(xs), 6), round(hi / len(xs), 6)]
+
+
+def rate_bounds(xs: list) -> list | None:
+    if not xs:
+        return None
+    k = sum(x["value"] for x in xs if x["value"] is not None)
+    u = sum(1 for x in xs if x["value"] is None)
+    return [round(k / len(xs), 6), round((k + u) / len(xs), 6)]
 
 
 def auc(pairs: list) -> float | None:
@@ -631,108 +979,193 @@ def reliability(pairs: list, max_bins: int = 10, min_per_bin: int = 30) -> dict:
     bins = []
     for b in range(k):
         part = srt[b * n // k:(b + 1) * n // k]
-        bins.append({"n": len(part), "mean_forecast": round(sum(c for c, _ in part) / len(part),
-                                                            4),
+        bins.append({"n": len(part),
+                     "mean_forecast": round(sum(c for c, _ in part) / len(part), 4),
                      "event_rate": round(sum(e for _, e in part) / len(part), 4)})
     ece = sum(b["n"] * abs(b["mean_forecast"] - b["event_rate"]) for b in bins) / n
     return {"bins": bins, "ece": round(ece, 4) if k >= 5 else None,
             "note": None if k >= 5 else "fewer than 5 bins: ECE not reported"}
 
 
-def _boot(xs: list, stat, draws: int = BOOTSTRAP, seed: int = SEED) -> list | None:
-    groups: dict = defaultdict(list)
-    for x in xs:
-        groups[x["item"]].append((x["forecast"], x["value"]))
-    gs = [groups[k] for k in sorted(groups)]
-    if len(gs) < vb.MIN_CLUSTERS:
-        return None
+def _wbrier(ws):
+    tot = sum(w for w, _c, _e in ws)
+    return sum(w * (c - e) ** 2 for w, c, e in ws) / tot
+
+
+def _wcitl(ws):
+    tot = sum(w for w, _c, _e in ws)
+    return sum(w * (c - e) for w, c, e in ws) / tot
+
+
+def bootstrap(xs: list, stat, mode: str = "two_way", draws: int = BOOTSTRAP,
+              seed: int = SEED, min_items: int = vb.MIN_CLUSTERS, min_days: int = 2) -> dict:
+    """Percentile 95 % interval of a weighted statistic of the identified
+    observations. two_way: items and days resampled independently, each
+    observation weighted by the product of its item's and its day's counts
+    (pigeonhole bootstrap); item / day: one way. A draw with no weight is
+    invalid; below MIN_COVERAGE valid draws, no interval."""
+    ident = [x for x in xs if x["value"] is not None]
+    items = sorted({x["item"] for x in ident})
+    days = sorted({x["day"] for x in ident})
+    if len(items) < min_items or (mode != "item" and len(days) < min_days):
+        return {"interval": None, "coverage": None,
+                "limitation": f"too few clusters ({len(items)} items, {len(days)} days)"}
     rng = random.Random(seed)
-    vals = []
+    vals, valid = [], 0
     for _ in range(draws):
-        pick = [p for _ in gs for p in gs[rng.randrange(len(gs))]]
-        vals.append(stat(pick))
+        wi: dict = defaultdict(int)
+        wd: dict = defaultdict(int)
+        if mode in ("two_way", "item"):
+            for _k in items:
+                wi[items[rng.randrange(len(items))]] += 1
+        if mode in ("two_way", "day"):
+            for _k in days:
+                wd[days[rng.randrange(len(days))]] += 1
+        ws = []
+        for x in ident:
+            w = (wi[x["item"]] if mode != "day" else 1) * (wd[x["day"]] if mode != "item"
+                                                           else 1)
+            if w:
+                ws.append((w, x["forecast"], x["value"]))
+        if not ws:
+            continue
+        valid += 1
+        vals.append(stat(ws))
+    coverage = valid / draws
+    if coverage < MIN_COVERAGE:
+        return {"interval": None, "coverage": round(coverage, 4),
+                "limitation": f"valid draws below {MIN_COVERAGE:.0%}"}
     vals.sort()
-    return [round(vals[int(0.025 * draws)], 4), round(vals[int(0.975 * draws) - 1], 4)]
+    return {"interval": [round(vals[int(0.025 * len(vals))], 4),
+                         round(vals[int(0.975 * len(vals)) - 1], 4)],
+            "coverage": round(coverage, 4), "draws": draws, "seed": seed, "mode": mode}
 
 
-def _citl(pairs):
-    return sum(c for c, _ in pairs) / len(pairs) - sum(e for _, e in pairs) / len(pairs)
-
-
-def metrics(xs: list) -> dict:
-    """The preregistered metrics of one stratum (no minimum checked here:
-    evaluate() decides whether they may be read as confirmatory)."""
-    pairs = [(x["forecast"], x["value"]) for x in xs]
-    if not pairs:
-        return {"n": 0}
-    lo = [(x["forecast"], x["lo"]) for x in xs]
-    hi = [(x["forecast"], x["hi"]) for x in xs]
-    any_unit = [(x["forecast"], x["any_unit"]) for x in xs if x["any_unit"] is not None]
-    timing = {}
-    for lag in sb.TIMING_LAGS:
-        k = f"{lag:g}h"
-        timing[k] = sum(1 for x in xs if x["timing"][k] is None)
+def metrics(xs: list, descriptive: bool = False) -> dict:
+    """The preregistered metrics of one stratum. descriptive: counts, point
+    values and bounds only (no interval, no reliability, no AUC): a small or
+    exploratory sample is never read as evidence."""
+    ident = [x for x in xs if x["value"] is not None]
+    pairs = [(x["forecast"], x["value"]) for x in ident]
+    out: dict = {"n": len(xs), "identified": len(ident),
+                 "timing_uncertain": len(xs) - len(ident),
+                 "descriptive_only": descriptive}
+    if not xs:
+        return out
     events = sum(int(e) for _, e in pairs)
-    b_any, area = brier(any_unit), auc(pairs)
-    return {"n": len(pairs), "events": events, "non_events": len(pairs) - events,
-            "mean_forecast": round(sum(c for c, _ in pairs) / len(pairs), 4),
-            "event_rate": round(events / len(pairs), 4),
-            "brier": round(brier(pairs) or 0, 4),
-            "brier_ci_items": _boot(xs, brier),
-            "calibration_in_the_large": round(_citl(pairs), 4),
-            "citl_ci_items": _boot(xs, _citl),
-            "brier_bounds_timing": [round(min(brier(lo) or 0, brier(hi) or 0), 4),
-                                    round(max(brier(lo) or 0, brier(hi) or 0), 4)],
-            "brier_any_unit": round(b_any, 4) if b_any is not None else None,
-            "semantics_disagree": sum(1 for x in xs if x["semantics_disagree"]),
-            "timing_uncertain_by_lag": timing,
-            "reliability": reliability(pairs),
-            "auc": round(area, 4) if area is not None else None}
+    b = brier(pairs)
+    any_unit = [(x["forecast"], x["any_unit"]) for x in xs if x["any_unit"] is not None]
+    b_any = brier(any_unit)
+    out.update({
+        "events": events, "non_events": len(pairs) - events,
+        "mean_forecast": round(sum(x["forecast"] for x in xs) / len(xs), 4),
+        "event_rate_identified": round(events / len(pairs), 4) if pairs else None,
+        "event_rate_bounds": rate_bounds(xs),
+        "brier_identified": round(b, 4) if b is not None else None,
+        "brier_bounds": brier_bounds(xs),
+        "brier_any_unit": round(b_any, 4) if b_any is not None else None,
+        "semantics_disagree": sum(1 for x in xs if x["semantics_disagree"]),
+        "states_by_conditional_lag": {
+            f"{lag:g}h": dict(sorted(_count(x["by_lag"][f"{lag:g}h"] for x in xs).items()))
+            for lag in LAGS_H}})
+    if descriptive or not pairs:
+        return out
+    area = auc(pairs)
+    out.update({
+        "calibration_in_the_large": round(_wcitl([(1, c, e) for c, e in pairs]), 4),
+        "brier_ci_two_way": bootstrap(xs, _wbrier),
+        "brier_ci_item": bootstrap(xs, _wbrier, "item"),
+        "brier_ci_day": bootstrap(xs, _wbrier, "day", min_items=0),
+        "citl_ci_two_way": bootstrap(xs, _wcitl),
+        "reliability": reliability(pairs),
+        "auc": round(area, 4) if area is not None else None})
+    return out
+
+
+def _count(values) -> dict:
+    out: dict = defaultdict(int)
+    for v in values:
+        out[v] += 1
+    return out
+
+
+def paired_brier_mde(sd_diff: float, n: int, deff: float = 1.0) -> float | None:
+    """The smallest paired Brier difference detectable (two-sided 5 %, power
+    80 %) given the SD of per-observation differences (P1-90)."""
+    if n <= 0 or sd_diff is None:
+        return None
+    return round((vb.Z_A + vb.Z_B) * sd_diff * math.sqrt(deff / n), 6)
+
+
+def paired_brier_n(sd_diff: float, delta: float, deff: float = 1.0) -> int | None:
+    if not delta or sd_diff is None:
+        return None
+    return math.ceil(((vb.Z_A + vb.Z_B) * sd_diff / delta) ** 2 * deff)
 
 
 # -- readiness and requirements ----------------------------------------------------------------
-def requirements(clus: dict, n_eligible: int, weeks_observed: float | None) -> dict:
-    """What one stratum still needs: observations (with the design effect),
-    items, days; and the weeks at the observed rate (None: no rate)."""
+def requirements(clus: dict | None, n_eligible: int, weeks_observed: float | None) -> dict:
+    """What one stratum still needs for estimation precision (not comparison
+    power): observations with the two-way design effect when identified,
+    else planning values at PLANNING_RHO; items, days; weeks at the observed
+    rate (None: no rate)."""
     m = PREREGISTRATION["minimum_sample"]
-    d = (clus or {}).get("design_effect") or 1.0
-    need = math.ceil(m["per_stratum"] * max(1.0, d))
+    dep = (clus or {}).get("dependence") or {}
+    d = dep.get("two_way_design_effect")
+    base = m["per_stratum"]
+    need = math.ceil(base * max(1.0, d)) if d is not None else None
     rate = n_eligible / weeks_observed if weeks_observed else None
-    missing = max(0, need - n_eligible)
-    return {"needed_observations": need, "eligible": n_eligible, "missing": missing,
-            "design_effect": d,
+    missing = max(0, need - n_eligible) if need is not None else None
+    sizes_m = max(1.0, (n_eligible / max(1, (clus or {}).get("items", 1))))
+    planning = {f"rho_{r:g}": math.ceil(base * (1 + (sizes_m - 1) * r)) for r in PLANNING_RHO}
+    return {"precision_reference_n": base,
+            "design_effect": d, "design_effect_identified": d is not None,
+            "needed_observations": need, "planning_needed_if_unidentified": planning,
+            "eligible": n_eligible, "missing": missing,
             "items": {"have": (clus or {}).get("items", 0), "need": m["items"]},
             "days": {"have": (clus or {}).get("days", 0), "need": m["days"]},
             "eligible_per_week": round(rate, 2) if rate else None,
             "weeks_to_minimum": (math.ceil(missing / rate) if rate and missing
-                                 else (0 if not missing else None))}
+                                 else (0 if missing == 0 else None)),
+            "comparison_power": "not computable: no challenger preregistered (needs the SD of"
+                                " paired Brier differences from exploratory data)"}
 
 
 def prospective(conn, region: str, cut: int) -> dict:
-    """The journal's prospective observations: dates, addon versions, the
-    horizons recorded, and operational acceptance (validationbaseline)."""
-    rows = acc._rows(conn, "SELECT at, addon_version, shown_chance, shown_chance_h, action"
-                     " FROM dj_decision WHERE region=? AND at <= ?", (region, cut))
-    v2 = [r for r in rows if (addon_version(r["addon_version"]) or (0,)) >= JOURNAL_MIN_ADDON]
-    ats = sorted(r["at"] for r in v2)
+    """The journal's prospective observations: dates, addon and record
+    versions, horizons recorded, and operational acceptance."""
+    rows = acc._rows(conn, "SELECT at, addon_version, journal_version, shown_chance,"
+                     " shown_chance_h, action FROM dj_decision WHERE region=? AND at <= ?",
+                     (region, cut))
+    j = [r for r in rows if (addon_version(r["addon_version"]) or (0, 0, 0))
+         >= JOURNAL_MIN_ADDON]
+    ats = sorted(r["at"] for r in j)
     span_days = (ats[-1] - ats[0]) / 86400 if len(ats) > 1 else 0.0
     by_h: dict = defaultdict(int)
-    for r in v2:
+    for r in j:
         if r["shown_chance"] is not None and r["action"] in ("POST", "OVERRIDE"):
-            by_h[int(r["shown_chance_h"] or 0)] += 1
+            by_h[str(r["shown_chance_h"])] += 1
     versions: dict = defaultdict(int)
+    records: dict = defaultdict(int)
     for r in rows:
         versions[str(r["addon_version"])] += 1
-    return {"decisions": len(rows), "decisions_journal_v2": len(v2),
+        records[str(r["journal_version"])] += 1
+    return {"decisions": len(rows), "decisions_journal": len(j),
+            "journal_history": JOURNAL_HISTORY,
             "first": ats[0] if ats else None, "last": ats[-1] if ats else None,
             "span_days": round(span_days, 2),
             "weeks_observed": round(span_days / 7, 3) if span_days else None,
             "addon_versions": dict(sorted(versions.items())),
+            "record_versions": dict(sorted(records.items())),
             "post_decisions_with_chance_by_horizon_h": dict(sorted(by_h.items())),
             "confirmatory_start_not_before": PREREG_NOT_BEFORE,
-            "operationally_accepted": vb.JOURNAL_OPERATIONALLY_ACCEPTED,
-            "note": "observations before the confirmatory start are exploratory; a later"
-                    " backup adds evidence only when its decisions pass the funnel"}
+            "operational_acceptance": "not recorded: an approval manifest must carry its"
+                                      " evidence (validationbaseline flag"
+                                      f" {vb.JOURNAL_OPERATIONALLY_ACCEPTED})",
+            "instruments": {str(k): {"gaps": instrument_gaps(k), **v}
+                            for k, v in INSTRUMENTS.items()},
+            "note": "every record version so far lacks the forecast source and quantity"
+                    " basis: none of its decisions can be confirmatory evidence"}
 
 
 def horizon_usage(conn, region: str) -> dict:
@@ -748,62 +1181,184 @@ def horizon_usage(conn, region: str) -> dict:
 
 
 def planning_projection(conn, region: str) -> dict:
-    """A planning estimate per horizon (never evidence): posts a week that
-    the journal COULD record with a chance at h, from the posts of the
-    backup (price = the app's price, 'Sell within' = h, listing >= h). The
-    quantity basis is not stored on posts, so the rate is an upper bound
-    and the weeks a lower bound."""
-    rows = acc._rows(conn, "SELECT posted_at, unit_price, app_price, sell_within, duration_h"
-                     " FROM my_posts WHERE region=?", (region,))
+    """Conditional, optimistic planning estimates per horizon (never
+    evidence): the posts a week a journal could record with a chance at h.
+    current: one horizon ('Sell within' = h); all_horizons: a chance at
+    every horizon recorded (the 10G.2 proposal). Two proxies of 'posted at
+    the recommended price': the post's recorded app price (which is the
+    'Sell within' price, not always the recommended one), and an exact
+    match with the newest rec_journal price (only where rec_journal
+    covers). Quantity basis, linking, maturity and completeness losses are
+    not applied, so rates are upper bounds and weeks lower bounds."""
+    rows = acc._rows(conn, "SELECT character, posted_at, item_id, suffix, unit_price,"
+                     " app_price, sell_within, duration_h FROM my_posts WHERE region=?",
+                     (region,))
     if len(rows) < 2:
-        return {"posts": len(rows), "by_horizon_h": {}, "note": "too few posts"}
+        return {"posts": len(rows), "note": "too few posts"}
     weeks = (max(r["posted_at"] for r in rows) - min(r["posted_at"] for r in rows)) / 86400 / 7
     need = PREREGISTRATION["minimum_sample"]["per_stratum"]
+    rec_ok = {}
+    covered = []
+    for r in rows:
+        p = oc.Post("", r["character"], r["posted_at"], r["item_id"], r["suffix"] or "", 0,
+                    r["unit_price"], r["duration_h"])
+        row = _rec_row(conn, region, p)
+        if row and row[0] is not None:
+            covered.append(r["posted_at"])
+            rec_ok[(r["character"], r["posted_at"], r["item_id"])] = row[0] == r["unit_price"]
+    cweeks = (max(covered) - min(covered)) / 86400 / 7 if len(covered) > 1 else None
+
+    def per(k, w):
+        rate = k / w if w else None
+        return {"posts": k, "per_week_upper_bound": round(rate, 2) if rate else 0,
+                "weeks_to_385_lower_bound": math.ceil(need / rate) if rate else None}
     out = {}
     for h in HORIZONS:
-        k = sum(1 for r in rows if r["sell_within"] == h and r["app_price"] is not None
-                and r["unit_price"] == r["app_price"] and (r["duration_h"] or 0) >= h)
-        rate = k / weeks if weeks else None
-        out[h] = {"recordable_posts": k, "per_week_upper_bound": round(rate, 2) if rate else 0,
-                  "weeks_to_minimum_lower_bound": math.ceil(need / rate) if rate else None}
-    return {"posts": len(rows), "weeks_of_posts": round(weeks, 2), "by_horizon_h": out,
-            "note": "upper bound of recordable forecasts: quantity basis, maturity, linking"
-                    " and completeness losses not applied"}
+        app = [r for r in rows if r["app_price"] is not None
+               and r["unit_price"] == r["app_price"] and (r["duration_h"] or 0) >= h]
+        rec = [r for r in rows if rec_ok.get((r["character"], r["posted_at"], r["item_id"]))
+               and (r["duration_h"] or 0) >= h]
+        out[h] = {"app_price_proxy": {
+                      "current": per(sum(1 for r in app if r["sell_within"] == h), weeks),
+                      "all_horizons": per(len(app), weeks)},
+                  "exact_rec_journal_proxy": {
+                      "current": per(sum(1 for r in rec if r["sell_within"] == h), cweeks),
+                      "all_horizons": per(len(rec), cweeks)}}
+    return {"posts": len(rows), "weeks_of_posts": round(weeks, 2),
+            "posts_covered_by_rec_journal": len(covered),
+            "weeks_covered_by_rec_journal": round(cweeks, 2) if cweeks else None,
+            "by_horizon_h": out,
+            "note": "conditional optimistic planning projections, not evidence: upper bounds"
+                    " of recordable forecasts before the quantity-basis, linking, maturity,"
+                    " identity and timing losses; the 385 is the precision reference before"
+                    " the design effect"}
 
 
-# -- the fail-closed evaluation ----------------------------------------------------------------
-def evaluate(obs: list, *, confirmatory_from: int | None, cutoff: int,
-             reference: list | None = None, prereg_hash: str | None = None,
-             operationally_accepted: bool | None = None) -> dict:
-    """Score recorded forecasts per stratum, only when every preregistered
-    condition holds; otherwise 'not_evaluable' with every reason. reference:
-    exploratory observations for the base rate (embargoed)."""
-    reasons_all = []
-    if prereg_hash != prereg_sha256():
-        reasons_all.append("preregistration hash differs from the frozen design")
-    if confirmatory_from is None or confirmatory_from < PREREG_NOT_BEFORE:
-        reasons_all.append("no valid confirmatory start (set at approval, not before"
-                           f" {PREREG_NOT_BEFORE})")
-    accepted = vb.JOURNAL_OPERATIONALLY_ACCEPTED if operationally_accepted is None \
-        else operationally_accepted
-    if not accepted:
-        reasons_all.append("the Decision Journal is not operationally accepted")
+# -- the approval manifest and the fail-closed evaluation (review P0-89) -----------------------
+MANIFEST_FIELDS = ("design_sha256", "design", "approval")
+APPROVAL_FIELDS = ("status", "approved_by", "approved_at", "confirmatory_start",
+                   "reading_date", "allowed_addon_versions", "allowed_record_versions",
+                   "allowed_model_versions", "strata", "operational_acceptance")
+
+
+def draft_manifest() -> dict:
+    """The manifest as committed: the design and its hash, approval empty."""
+    return {"design_sha256": prereg_sha256(), "design": PREREGISTRATION,
+            "approval": {"status": "draft", "approved_by": None, "approved_at": None,
+                         "confirmatory_start": None, "reading_date": None,
+                         "allowed_addon_versions": [], "allowed_record_versions": [],
+                         "allowed_model_versions": [],
+                         "strata": [f"{h}h|general_full_stack" for h in HORIZONS]
+                         + [f"{h}h|general_full_stack|gear_item" for h in HORIZONS]
+                         + [f"{h}h|gear_variant" for h in HORIZONS],
+                         "operational_acceptance": None}}
+
+
+def manifest_problems(manifest: dict | None, cutoff: int) -> list[str]:
+    """Every reason the manifest cannot authorise a confirmatory reading."""
+    if not isinstance(manifest, dict):
+        return ["no approval manifest"]
+    bad = [f"manifest field missing: {k}" for k in MANIFEST_FIELDS if k not in manifest]
+    if bad:
+        return bad
+    if manifest["design_sha256"] != PREREG_DESIGN_SHA256:
+        bad.append("manifest hash differs from the pinned PREREG_DESIGN_SHA256")
+    if sha256(canonical(manifest["design"])) != PREREG_DESIGN_SHA256:
+        bad.append("manifest design does not hash to the pinned hash")
+    if prereg_sha256() != PREREG_DESIGN_SHA256:
+        bad.append("the code's design differs from the pinned hash")
+    a = manifest["approval"] or {}
+    bad += [f"approval field missing: {k}" for k in APPROVAL_FIELDS if k not in a]
+    if bad:
+        return bad
+    if a["status"] != "approved" or not a["approved_by"] or not a["approved_at"]:
+        bad.append("not approved")
+    start, reading = a["confirmatory_start"], a["reading_date"]
+    if not isinstance(start, int) or start < PREREG_NOT_BEFORE:
+        bad.append(f"no valid confirmatory start (not before {PREREG_NOT_BEFORE})")
+    if isinstance(a["approved_at"], int) and isinstance(start, int) \
+            and a["approved_at"] > start:
+        bad.append("approved after the confirmatory start")
+    if not isinstance(reading, int) or not isinstance(start, int) or reading <= start:
+        bad.append("no valid reading date after the start")
+    elif cutoff < reading + (max(HORIZONS) + oc.MATURE_H) * 3600:
+        bad.append("evidence cutoff before the reading date plus maturity")
+    for k in ("allowed_addon_versions", "allowed_record_versions", "strata"):
+        if not a[k]:
+            bad.append(f"no {k.replace('_', ' ')}")
+    oa = a["operational_acceptance"]
+    if not isinstance(oa, dict) or not oa.get("accepted_at") or not oa.get("evidence") \
+            or not (oa.get("evidence") or {}).get("document") \
+            or not (oa.get("evidence") or {}).get("sha256"):
+        bad.append("operational acceptance evidence missing (document and its sha256)")
+    elif not isinstance(start, int) or oa["accepted_at"] > start:
+        bad.append("operational acceptance later than the confirmatory start")
+    return bad
+
+
+def _observation_problems(x: dict, a: dict, cutoff: int) -> list[str]:
+    bad = []
+    if not x.get("recorded"):
+        bad.append("reconstructed forecast")
+    if not x.get("confirmatory_eligible"):
+        bad.append("not confirmatory-eligible")
+    if x["key"] not in a["strata"]:
+        bad.append("undeclared stratum")
+    if x["at"] < a["confirmatory_start"] or x["at"] >= a["reading_date"]:
+        bad.append("outside the confirmatory window")
+    if x["at"] + (x["horizon"] + oc.MATURE_H) * 3600 > cutoff:
+        bad.append("immature")
+    if str(x.get("addon_version")) not in map(str, a["allowed_addon_versions"]):
+        bad.append("addon version not allowed")
+    if str(x.get("journal_version")) not in map(str, a["allowed_record_versions"]):
+        bad.append("record version not allowed")
+    if a["allowed_model_versions"] and x.get("model_versions") not in \
+            a["allowed_model_versions"]:
+        bad.append("model version not allowed")
+    return bad
+
+
+def evaluate(obs: list, manifest: dict | None, cutoff: int,
+             reference: list | None = None) -> dict:
+    """Score recorded forecasts per declared stratum, only when the approved
+    manifest and every preregistered condition hold; otherwise
+    'not_evaluable' with every reason. Every declared stratum is reported,
+    with zero observations too. reference: exploratory observations for the
+    base rate (embargoed, never in the window). Project readiness = every
+    declared stratum evaluated."""
+    reasons_all = manifest_problems(manifest, cutoff)
+    a = (manifest or {}).get("approval") or {}
+    declared = list(a.get("strata") or [])
+    for x in obs:
+        if x["key"] not in declared:
+            declared.append(x["key"])
+    dup_d = [d for d, n in _count(x.get("decision") for x in obs).items() if d and n > 1]
+    dup_p = [p for p, n in _count(x.get("post") for x in obs).items() if p and n > 1]
+    if dup_d or dup_p or any(not x.get("decision") for x in obs):
+        reasons_all.append("observation identity not unique or missing")
     m = PREREGISTRATION["minimum_sample"]
     by: dict = defaultdict(list)
     for x in obs:
         by[x["key"]].append(x)
     strata = {}
-    for key in sorted(by):
-        xs = by[key]
+    for key in sorted(declared):
+        xs = by.get(key, [])
         reasons = list(reasons_all)
-        if any(not x.get("recorded") for x in xs):
-            reasons.append("reconstructed forecasts present")
-        if confirmatory_from is not None and any(x["at"] < confirmatory_from for x in xs):
-            reasons.append("observations before the confirmatory start")
-        if any(x["at"] + (x["horizon"] + oc.MATURE_H) * 3600 > cutoff for x in xs):
-            reasons.append("immature observations")
+        if key.endswith("gear_variant"):
+            reasons.append("never recorded by any record version")
+        if not xs:
+            reasons.append("no observations")
+            strata[key] = {"status": "not_evaluable", "reasons": reasons, "n": 0}
+            continue
+        if not reasons_all:
+            for x in xs:
+                reasons += [f"observation: {w}" for w in _observation_problems(x, a, cutoff)]
+        reasons = sorted(set(reasons), key=reasons.index)
         clus = clusters(xs).get(key, {})
-        need = math.ceil(m["per_stratum"] * max(1.0, clus.get("design_effect") or 1.0))
+        d = (clus.get("dependence") or {}).get("two_way_design_effect")
+        if d is None:
+            reasons.append("design effect unidentified")
+        need = math.ceil(m["per_stratum"] * max(1.0, d or 1.0))
         if len(xs) < need:
             reasons.append(f"{len(xs)} observations < {need}")
         if clus.get("items", 0) < m["items"]:
@@ -812,111 +1367,136 @@ def evaluate(obs: list, *, confirmatory_from: int | None, cutoff: int,
             reasons.append(f"{clus.get('days', 0)} days < {m['days']}")
         if (clus.get("largest_item_share") or 0) > m["max_item_share"]:
             reasons.append("one item above the maximum share")
-        unc = sum(1 for x in xs if x["state"] == "timing_uncertain") / len(xs)
+        unc = sum(1 for x in xs if x["value"] is None) / len(xs)
         if unc > m["max_timing_uncertain_share"]:
             reasons.append(f"timing-uncertain share {unc:.2f} above"
                            f" {m['max_timing_uncertain_share']}")
-        ev = sum(int(x["value"]) for x in xs)
-        if ev < m["events"] or len(xs) - ev < m["non_events"]:
+        ev = sum(int(x["value"]) for x in xs if x["value"] is not None)
+        nev = sum(1 for x in xs if x["value"] == 0)
+        if ev < m["events"] or nev < m["non_events"]:
             reasons.append("too few events or non-events")
+        res = metrics(xs) if not reasons else None
+        if res is not None and ((res["brier_ci_two_way"] or {}).get("interval") is None):
+            reasons.append("two-way bootstrap interval not valid")
         if reasons:
             strata[key] = {"status": "not_evaluable", "reasons": reasons, "n": len(xs)}
             continue
-        res = metrics(xs)
-        base = None
-        if reference and confirmatory_from is not None:
-            ref = [y for y in reference if y["key"] == key
-                   and y["at"] + (y["horizon"] + oc.MATURE_H) * 3600 < confirmatory_from]
-            if ref:
-                base = sum(y["value"] for y in ref) / len(ref)
-        if base is not None:
-            bref = brier([(base, x["value"]) for x in xs]) or 0
-            res["brier_skill_vs_exploratory_base_rate"] = round(1 - res["brier"] / bref, 4) \
-                if bref else None
+        assert res is not None
+        start = a["confirmatory_start"]
+        ref = [y for y in (reference or []) if y["key"] == key and y["value"] is not None
+               and y.get("recorded") and y["at"] + (y["horizon"] + oc.MATURE_H) * 3600 < start
+               and y.get("decision") not in {x.get("decision") for x in xs}]
+        if ref:
+            base = sum(y["value"] for y in ref) / len(ref)
+            ident = [(x["forecast"], x["value"]) for x in xs if x["value"] is not None]
+            bref = brier([(base, e) for _c, e in ident]) or 0
+            res["brier_skill_vs_exploratory_base_rate"] = (
+                round(1 - (res["brier_identified"] or 0) / bref, 4) if bref else None)
+            res["reference_n"] = len(ref)
         strata[key] = {"status": "evaluated", "metrics": res}
-    return {"preregistration_sha256": prereg_sha256(), "strata": strata,
-            "status": "evaluated" if strata and all(
-                s["status"] == "evaluated" for s in strata.values()) else "not_evaluable",
-            "global_reasons": reasons_all,
-            "note": "no correction is chosen on these observations"}
+    evaluated = [k for k, s in strata.items() if s["status"] == "evaluated"]
+    return {"design_sha256": prereg_sha256(), "pinned_sha256": PREREG_DESIGN_SHA256,
+            "strata": strata, "global_reasons": reasons_all,
+            "strata_evaluated": evaluated,
+            "project_status": "evaluated" if strata and len(evaluated) == len(strata)
+            else "not_evaluable",
+            "note": "readiness per stratum is not readiness of the project; no correction is"
+                    " chosen on these observations"}
 
 
 # -- the report ----------------------------------------------------------------------------------
 def track_status(jf: dict, evaluation: dict, review: dict) -> dict:
-    general = {k: v for k, v in jf["funnel"].items() if "general" in k}
-    eligible = sum(v["outcome_complete_unambiguous"] for v in general.values())
+    eligible = sum(v["eligible"] for v in jf["confirmatory"].values())
     return {
         "A": {"status": "not_evaluable", "why": "no independent truth set of market events;"
-              f" {len(review['proposing_changes'])} Reconfigure rules propose changes without"
-              " evidence this gate accepts"},
+              f" {len(review['economic_or_calibration_proposals'])} Reconfigure rules propose"
+              " calibration or economic changes without evidence this gate accepts"},
         "B": {"status": "not_evaluable", "why": "no identified market sales beyond the API"
               " pictures; D1 neutral, D4 off (reports 25, 25A)"},
-        "C": {"status": evaluation["status"], "eligible_observations": eligible,
-              "why": "see funnel and evaluation reasons"},
+        "C": {"status": evaluation["project_status"], "confirmatory_eligible": eligible,
+              "why": "no record version provides the forecast source and quantity basis;"
+                     " see the funnels and the evaluation reasons"},
         "D": {"status": "not_evaluable", "why": "gear variant chances are never recorded per"
               " decision (Data.ChanceFor); a recorded gear forecast is needed first"},
-        "E": {"status": "not_evaluable", "why": "economic champion not built, costs not linked,"
-              " journal not operationally accepted (validationbaseline.readiness_10h)"}}
+        "E": {"status": "not_evaluable", "why": "economic champion (the approved baseline"
+              " trading policy, 10H) not built, costs not linked, journal not operationally"
+              " accepted (validationbaseline.readiness_10h)"}}
 
 
-def compute(conn, region: str, times: dict, backup: dict | None = None) -> dict:
+def compute(conn, region: str, times: dict, provenance: dict | None = None,
+            manifest: dict | None = None) -> dict:
     gear = _gear(conn)
     cut = times["outcome_event_cutoff"]
     jf = journal_funnel(conn, region, times, gear)
     lf = legacy_funnel(conn, region, times, gear)
     pro = prospective(conn, region, cut)
-    usage = horizon_usage(conn, region)
     jobs, lobs = jf.pop("_obs"), lf.pop("_obs")
-    by: dict = defaultdict(list)
+    eligible_by: dict = defaultdict(int)
     for x in jobs:
-        by[x["key"]].append(x)
+        if x["confirmatory_eligible"]:
+            eligible_by[x["key"]] += 1
     reqs = {}
-    for key in sorted(set(jf["funnel"]) | set(by)):
-        reqs[key] = requirements(jf["clusters"].get(key), len(by.get(key, [])),
+    for key in sorted(jf["historical_funnel"]):
+        reqs[key] = requirements(jf["clusters"].get(key), eligible_by.get(key, 0),
                                  pro["weeks_observed"])
         if key.endswith("gear_variant"):
             reqs[key]["blocked"] = "never recorded: no amount of time fills it"
+        else:
+            reqs[key]["blocked"] = ("the record versions seen lack the forecast source and"
+                                    " quantity basis: no decision can become confirmatory"
+                                    " until a record version provides them")
     lby: dict = defaultdict(list)
     for x in lobs:
         lby[x["key"]].append(x)
-    span = (max(x["at"] for x in lobs) - min(x["at"] for x in lobs)) / 86400 / 7 \
-        if len(lobs) > 1 else None
-    legacy_proj = {k: requirements(lf["clusters"].get(k), len(v), span)
-                   for k, v in sorted(lby.items())}
-    evaluation = evaluate(jobs, confirmatory_from=None, cutoff=cut,
-                          prereg_hash=prereg_sha256())
     review = reconfigure_review()
+    evaluation = evaluate(jobs, manifest if manifest is not None else draft_manifest(), cut)
     report: dict = {
         "header": {"readiness_version": READINESS_VERSION, "semantics_version": SEMANTICS_VERSION,
                    "region": region, "times": times,
-                   "preregistration_sha256": prereg_sha256(), "backup": backup},
+                   "preregistration_sha256": prereg_sha256(),
+                   "pinned_sha256": PREREG_DESIGN_SHA256, "provenance": provenance},
         "semantics": {"forecast": FORECAST_SEMANTICS, "outcome": OUTCOME_RULES},
         "tracks": TRACKS,
         "track_status": track_status(jf, evaluation, review),
         "reconfigure_review": review,
         "journal": jf,
-        "legacy_exploratory": {**lf, "metrics": {k: metrics(v) for k, v in sorted(lby.items())},
-                               "projection_if_journal_matched_legacy_rate": legacy_proj},
-        "prospective": pro, "horizon_usage": usage,
+        "legacy_exploratory": {**lf, "metrics": {k: metrics(v, descriptive=True)
+                                                 for k, v in sorted(lby.items())}},
+        "prospective": pro, "horizon_usage": horizon_usage(conn, region),
         "planning_projection": planning_projection(conn, region),
         "requirements": reqs,
         "evaluation": evaluation,
-        "gate": {"ready": evaluation["status"] == "evaluated",
+        "gate": {"project_ready": evaluation["project_status"] == "evaluated",
+                 "strata_ready": evaluation["strata_evaluated"],
                  "fitting": "pending: no model is fitted, no correction chosen",
-                 "confirmatory_evaluation": "pending until every stratum is evaluable"}}
+                 "confirmatory_evaluation": "pending until the manifest is approved and a"
+                                            " stratum is evaluable"}}
     report["header"]["report_sha256"] = sha256(canonical(report))
     return report
 
 
+def _fingerprints(folder: Path, stamp: str) -> dict:
+    return ci.source_files(folder, stamp)
+
+
 def run(folder: Path, stamp: str, work: Path, out: Path, settings: dict | None = None,
-        keep_copy: bool = False) -> dict:
+        manifest_path: Path | None = None, event_cutoff: int | None = None,
+        available_by: int | None = None, keep_copy: bool = False) -> dict:
+    """The reproducible entry point (readiness, and the confirmatory
+    evaluation when an approved manifest is given): copies the backup,
+    migrates the copy, records source fingerprints (checked unchanged at
+    the end), effective settings, code identity, the three times and the
+    temporal preflight."""
     folder, work, out = Path(folder), Path(work), Path(out)
     for a, b in ((folder, work), (folder, out)):
         if ci._overlap(a, b):
             raise ReadinessError(f"{b} may not overlap the backup folder")
     if out.exists() and any(out.iterdir()):
         raise ReadinessError(f"{out} is not empty: never written over")
-    files = ci.source_files(folder, stamp)
+    manifest = None
+    if manifest_path is not None:
+        manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    files = _fingerprints(folder, stamp)
     work.mkdir(parents=True, exist_ok=True)
     copy = work / f"readiness10g-{stamp}"
     if copy.exists():
@@ -929,19 +1509,35 @@ def run(folder: Path, stamp: str, work: Path, out: Path, settings: dict | None =
         conn = ci.connect_copy(history)
         try:
             stored = ci.stored_run(conn, REGION, settings)
-            rep = compute(conn, REGION, vb.times_of(stored["now"]),
-                          {"stamp": stamp, "files": files})
+            times = vb.times_of(stored["now"], event_cutoff, available_by)
+            effective = ci.effective_settings(stored["settings"] or {})
+            prov = {"backup": {"stamp": stamp, "files": files},
+                    "statistics_run": {k: stored[k] for k in ("now", "run_id", "basis",
+                                                               "settings_hash")},
+                    "settings_source": "given" if settings is not None else "backup",
+                    "effective_settings_sha256": sha256(pitbacktest.canonical(effective)),
+                    "code": {**pitbacktest.code_version(), "package_sha256": ci.code_hash()},
+                    "temporal_preflight": vb.temporal_checks(conn, REGION, times),
+                    "schema_after_migration": ci.schema_of(conn),
+                    "times_note": "the evidence event cutoff, the import availability and"
+                                  " the statistics computation time are kept apart"}
+            rep = compute(conn, REGION, times, prov, manifest)
         finally:
             conn.close()
     finally:
         if not keep_copy:
             shutil.rmtree(copy, ignore_errors=True)
+    if _fingerprints(folder, stamp) != files:
+        raise ReadinessError("the backup files changed during the run")
     out.mkdir(parents=True, exist_ok=True)
     (out / "readiness.json").write_text(json.dumps(rep, indent=1, sort_keys=True, default=str),
                                         encoding="utf-8")
     (out / "preregistration.json").write_text(
-        json.dumps({"sha256": prereg_sha256(), "design": PREREGISTRATION}, indent=1,
-                   sort_keys=True), encoding="utf-8")
+        json.dumps(draft_manifest(), indent=1, sort_keys=True), encoding="utf-8")
+    if manifest is not None:
+        (out / "evaluation.json").write_text(
+            json.dumps(rep["evaluation"], indent=1, sort_keys=True, default=str),
+            encoding="utf-8")
     return rep
 
 
@@ -953,16 +1549,24 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--settings", help="a JSON file of the statistics settings (when the"
                                        " backup does not record them)")
+    ap.add_argument("--manifest", help="an approved preregistration manifest: also runs the"
+                                       " confirmatory evaluation (evaluation.json)")
+    ap.add_argument("--event-cutoff", type=int, help="the outcome event cutoff (default: the"
+                                                     " statistics time)")
+    ap.add_argument("--available-by", type=int, help="evidence imported by then (default:"
+                                                     " the event cutoff)")
     args = ap.parse_args(argv)
     try:
         settings = (json.loads(Path(args.settings).read_text(encoding="utf-8"))
                     if args.settings else None)
-        rep = run(Path(args.backups), args.stamp, Path(args.work), Path(args.out), settings)
-    except (ReadinessError, ci.ImpactError, sqlite3.Error) as exc:
+        rep = run(Path(args.backups), args.stamp, Path(args.work), Path(args.out), settings,
+                  Path(args.manifest) if args.manifest else None, args.event_cutoff,
+                  args.available_by)
+    except (ReadinessError, ci.ImpactError, sqlite3.Error, json.JSONDecodeError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     print(json.dumps({"report_sha256": rep["header"]["report_sha256"],
-                      "ready": rep["gate"]["ready"]}))
+                      "project_ready": rep["gate"]["project_ready"]}))
     return 0
 
 

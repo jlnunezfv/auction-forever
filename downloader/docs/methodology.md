@@ -2500,21 +2500,28 @@ duration, and only for your "Sell within" hours. Gear chances (the history of an
 suffix) are never recorded as a decision chance, and the source of a chance is not recorded.
 
 **How an outcome is decided.** Only listings of at least h hours count. Every unit must
-sell within h; a sale took place no later than its mail and never after its listing ended. When
-the sale may fall on either side of h, the observation is kept with bounds 0 and 1. A
-cancellation before h is left out, and an unclear mail-to-post link is never an outcome.
+sell within h. A sale happened after the posting, no later than its mail and never after its
+listing ended; no sale time is made up. A sale whose mail came after h may have happened before
+or after h: it is not counted as a failure but kept with bounds 0 and 1 (assumed mail delays
+are only a sensitivity). A cancellation known to be before h is left out and counted, and an
+unclear mail-to-post link is never an outcome.
 
-**When it can be scored.** The design is fixed in advance and frozen by its hash: per
-horizon, at least 385 recorded decisions (more when items repeat), 20 items, 14 days, at least
-20 sales and 20 non-sales, few uncertain sale times, all made after a start date set at
-approval, by a Decision Journal accepted as working. Then the Brier score, the calibration and
-the discrimination are computed with intervals that resample whole items. Otherwise the
-answer is "not evaluable" with its reasons. No correction is chosen on the data that scores
-it.
+**When it can be scored.** The design is fixed in advance, frozen by its hash and read
+only under an approval file that sets the start and reading dates, the allowed versions and the
+proof that the Decision Journal was accepted as working. Each decision must pass strict checks:
+a journal version that records the chance's source and stack size, every data time present and
+in order, the post executed and linked explicitly, the same character, market, item, price,
+quantity and duration, no conflict, known import times. Then, per horizon, at least 385
+decisions times the effect of repeated items and days, 20 items, 14 days, at least 20 sales and
+20 non-sales and few uncertain sale times. The Brier score (with its exact bounds over the
+uncertain outcomes), the calibration and the discrimination get intervals that resample whole
+items and days. Otherwise the answer is "not evaluable" with its reasons. No correction is
+chosen on the data that scores it.
 
-**Today.** The last backup has no journal decision yet. At the current posting pace,
-enough 8 h decisions would take at least about 21 weeks and 24 h decisions at least about 55
-weeks; 2 h chances are never recorded because no post uses "Sell within 2 h"; gear chances
-cannot be checked until they are recorded. The Reconfigure advice of the backtest, holdout,
-tiers and promised checks rests on evidence this check does not yet accept (audit report
-26).
+**Today.** The Decision Journal exists since Price Broker 2.8.0 (2.10.0 widened it), but
+no version yet records the chance's source and stack size, so no decision can be confirmatory
+evidence, and the last backup has no journal decision at all. Gear chances are never recorded.
+At the current posting pace even an extended journal would need months of decisions per
+horizon (conditional estimates). The Reconfigure advice of the backtest, holdout, tiers and
+promised checks rests on evidence this check does not yet accept; the intrahour timing advice
+is an operational setting, reviewed apart (audit report 26).
