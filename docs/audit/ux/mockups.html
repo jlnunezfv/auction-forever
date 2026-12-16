@@ -286,5 +286,87 @@
   </div>
 </div>
 
+<!-- 6. Sell states -->
+<div class="shot" id="s6">
+  <p class="note">06 · Sell detail, six states. The recommendation (top box) is shown apart from what Post will actually send (bottom box). Values are illustrative.</p>
+  <style>
+    .grid6 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+    .st { background: var(--panel); border: 1px solid var(--edge); border-radius: 5px; padding: 8px; }
+    .st .lbl { color: var(--gold); font-size: 11px; letter-spacing: .06em; margin-bottom: 4px; }
+    .terms { border: 1px solid #3a3122; background: var(--panel2); border-radius: 4px; padding: 6px 8px; margin-top: 6px; }
+    .terms div { display: flex; justify-content: space-between; }
+    .decision.over { border-color: #6a4aa8; background: #1c1430; } .decision.over .verb { color: #b99bff; }
+    .decision.none { border-color: #555; background: #1a1a1a; } .decision.none .verb { color: #aaa; }
+    .warnline { color: var(--orange); margin-top: 4px; }
+  </style>
+  <div class="grid6">
+    <div class="st"><div class="lbl">SELL (FOLLOWS THE APP)</div>
+      <div class="decision"><span class="verb">SELL</span><div><b>21c each · 8 h</b><br><span class="muted">app price for 8 h · chance 81 % for 20 at 21c (estimated)</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>20 × 21c = 4s 20c</b></div><div><span>Duration · deposit</span><span>8 h · 3c</span></div><div><span>After AH cut (5 %)</span><span>3s 99c</span></div></div>
+      <div style="text-align:right;margin-top:6px"><span class="btn">Post</span></div></div>
+    <div class="st"><div class="lbl">WAIT</div>
+      <div class="decision wait"><span class="verb">WAIT</span><div><b>Cheapest other auction is below your floor</b><br><span class="muted">floor 34c · cheapest 28c</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>nothing (no price)</b></div><div class="muted"><span>Type a price to post anyway (recorded as your choice)</span></div></div>
+      <div style="text-align:right;margin-top:6px"><span class="btn" style="opacity:.45">Post</span></div></div>
+    <div class="st"><div class="lbl">OVERRIDE (YOUR PRICE)</div>
+      <div class="decision over"><span class="verb">YOUR PRICE</span><div><b>App said 21c · you typed 25c</b><br><span class="muted">no chance estimated at 25c</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>20 × 25c = 5s</b></div><div><span>Duration · deposit</span><span>8 h · 3c</span></div></div>
+      <div class="warnline">▲ 4c above the cheapest other auction</div>
+      <div style="text-align:right;margin-top:6px"><span class="btn">Post</span></div></div>
+    <div class="st"><div class="lbl">NO APP DATA FOR THIS ITEM</div>
+      <div class="decision none"><span class="verb">NO PRICE</span><div><b>The app has no price for Frost Oil</b><br><span class="muted">cheapest other auction 1s 2c (live)</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>what you type</b></div><div class="muted">no chance shown: none estimated</div></div>
+      <div style="text-align:right;margin-top:6px"><span class="btn" style="opacity:.45">Post</span></div></div>
+    <div class="st"><div class="lbl">STALE DATA</div>
+      <div class="decision"><span class="verb">SELL</span><div><b>21c each · 8 h</b><br><span class="warn">prices 31 h old: may be out of date</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>20 × 21c = 4s 20c</b></div><div><span>Duration · deposit</span><span>8 h · 3c</span></div></div>
+      <div class="warnline">▲ Open the app and press Download API / Import in-game</div>
+      <div style="text-align:right;margin-top:6px"><span class="btn">Post</span></div></div>
+    <div class="st"><div class="lbl">CHANCE FOR ANOTHER QUANTITY / HORIZON</div>
+      <div class="decision"><span class="verb">SELL</span><div><b>21c each · 24 h</b><br><span class="warn">chance 81 % was estimated for 5 units in 8 h, not for 60 in 24 h</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>60 × 21c = 12s 60c</b></div><div><span>Duration · deposit</span><span>24 h · 12c</span></div></div>
+      <div class="muted" style="margin-top:4px">Gear: "sold in its history" is shown instead, never as a chance at this price</div>
+      <div style="text-align:right;margin-top:6px"><span class="btn">Post</span></div></div>
+  </div>
+</div>
+
+<!-- 7. Compact / detached test panel -->
+<div class="shot" id="s7">
+  <p class="note">07 · Test panel, compact forms: collapsed strip in the AH, detached panel at a vendor (AH closed), and a paused multi-session run after a reload. The panel never covers Post, Buy or Confirm. Values are illustrative.</p>
+  <div style="display:flex; gap:12px; align-items:flex-start">
+    <div style="width:380px">
+      <div class="muted" style="margin-bottom:4px">A · collapsed (one line, inside the AH frame top)</div>
+      <div class="teststrip" style="border-radius:4px"><b>▣ J-12</b> step 2/3 · capture on<span class="grow"></span><span class="btn ghost">▾</span><span class="btn">Stop</span></div>
+      <div class="muted" style="margin:14px 0 4px">C · paused run after a planned reload</div>
+      <div class="side" style="width:380px">
+        <h4>Resume: J-15 Disenchant is recorded</h4>
+        <div><span class="pill wait">paused · checkpoint 2 of 4</span></div>
+        <div style="margin-top:6px">Resume when: <b>logged in as Gorlan</b> <span class="bad">✗ you are Jhul</span></div>
+        <div>Mail with the two greens arrived <span class="ok">✓ checked now</span></div>
+        <div class="muted" style="margin-top:6px">Capture is off while paused. The reload at step 2 was planned: the run is not interrupted.</div>
+        <div style="margin-top:8px"><span class="btn ghost">Show steps</span> <span class="btn ghost">Abandon</span> <span class="btn" style="opacity:.45">Resume</span></div>
+      </div>
+    </div>
+    <div style="flex:1">
+      <div class="muted" style="margin-bottom:4px">B · detached panel, moved by the player, AH closed (at a vendor)</div>
+      <div style="background:#1b2a1b; border-radius:6px; padding:14px; height:360px; position:relative">
+        <div style="position:absolute; left:20px; top:20px; width:300px; height:300px; background:#2b2318; border:2px solid var(--edge); border-radius:6px; padding:8px">
+          <div style="color:var(--gold)">Merchant (Blizzard window)</div>
+          <div class="muted" style="margin-top:8px">Stag Meat ×7 · sell</div>
+        </div>
+        <div class="side" style="position:absolute; right:20px; top:20px; width:330px">
+          <h4>J-12 · step 2 of 3 <span style="float:right" class="muted">⇲ dock · — collapse</span></h4>
+          <div><span class="k" style="color:#9cc7ff">▶</span>Sell all 7 Stag Meat to this vendor</div>
+          <div class="muted" style="margin:4px 0 8px">Capture on: merchant and bag events only</div>
+          <div><span class="k ok">✓</span>Merchant window open <span class="muted">(checked now)</span></div>
+          <div><span class="k ok">✓</span>Stag Meat ×7 in bags <span class="muted">(checked now)</span></div>
+          <div style="margin-top:8px">Evidence: <span class="warn">Recorded — not saved yet</span></div>
+          <div style="margin-top:8px"><span class="btn ghost">Step done</span> <span class="btn ghost">Pause</span> <span class="btn">Stop</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 </body>
 </html>

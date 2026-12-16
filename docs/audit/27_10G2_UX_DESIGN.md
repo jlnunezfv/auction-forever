@@ -1,6 +1,6 @@
 # 27 — 10G.2 Addon UX Redesign and Operational Validation Experience: design proposal
 
-**Status:** design proposal for independent review, 16-12-2026. **Nothing is implemented.** No code, pricing, strategy, calibration, correction flag, journal contract or setting is changed by this document. D1 stays neutral, D4 stays disabled. Implementation starts only after the Product Owner's explicit approval of this proposal (or of a revised version).
+**Status:** version 2, 16-12-2026. Version 1 (f3aa98c) was reviewed by the Product Owner the same day: the architecture was approved in general, with decisions and corrections now in **§17, which prevails over §1-16 wherever they differ**. **Nothing is implemented.** No code, pricing, strategy, calibration, correction flag, journal contract or setting is changed by this document. D1 stays neutral, D4 stays disabled. Implementation starts only after the Product Owner's explicit approval of this proposal (or of a revised version).
 
 **Scope.** Price Broker Forever 2.10.1 and Auction Forever Scanner 1.9.0 (Interface 16001), the desktop app at `main` 35775ac (PR 120 merged). Forever UI facts checked against `Gethe/wow-ui-source`, branch `forever`, build 1.60.1 (71427, 14-12-2026).
 
@@ -24,6 +24,7 @@ Contents
 14. Updated roadmap
 15. Disagreements and how they were resolved
 16. What this proposal does not do
+17. Version 2: review decisions and corrections (prevails)
 
 ---
 
@@ -261,6 +262,8 @@ Rendered mockups (HTML → PNG, not game screenshots): `docs/audit/ux/`.
 | `ux/03_test_center.png` | Auction Forever window › Tests: session plan, test card, run states |
 | `ux/04_diagnostics.png` | Auction Forever window › Diagnostics: problem cards and sections |
 | `ux/05_validation_center.png` | Desktop Validation Center |
+| `ux/06_sell_states.png` | (v2) Sell detail in six states: SELL, WAIT, override, no app data, stale data, chance for another quantity/horizon |
+| `ux/07_test_panel_compact.png` | (v2) Test panel collapsed, detached at a vendor, and a paused multi-session run |
 
 ### 7.1 Sell tab, Player (wireframe)
 
@@ -539,7 +542,252 @@ No change to economic strategies, pricing algorithms, the wall rule, gear plan, 
 
 ### Open questions for the Product Owner
 
-1. Approve "layers, not modes" (D1)?
-2. Tab names **Sell** / **Buy** instead of Price Broker / Broker Buy?
-3. Who is the independent reviewer recorded in the Validation Center (you only, or a named second person)?
-4. Approve the PR order A → B → C (instrumentation first), D/E/F after?
+Answered in the review of 16-12-2026: see §17.1.
+
+---
+
+## 17. Version 2: review decisions and corrections (prevails)
+
+Product Owner review of version 1 (commit f3aa98c), 16-12-2026: the architecture is approved in general. This section records the decisions and the corrections that the review asked for. Where it differs from §1-16, this section prevails. The design is still a proposal: nothing here is implemented.
+
+### 17.0 Strategic objective (restated)
+
+1. Make Auction Forever easier and faster to use in ordinary play.
+2. Make operational testing, evidence collection and diagnosis possible for the player without technical knowledge or external instructions.
+3. Build reliable, traceable validation infrastructure for the remaining phases.
+
+The **Test Center** and the **Validation Center** are permanent capabilities. They will serve future releases, operational acceptance (10G.4), forecast validation (10G.5) and economic experiments (10H), not only this phase.
+
+### 17.1 Answers to the open questions
+
+| Question | Decision |
+|---|---|
+| Layers or modes (D1) | **Layers, approved.** The Player UI stays available during tests. Testing adds a strip and the Test Center panel. Diagnostics is a separate window. No mutually exclusive modes. |
+| Tab names | **Sell / Buy, approved.** Internal frame names stay (`PriceBrokerForeverTab`, `PriceBrokerForeverPanel`, the Buy frames). Before release, a check in game: the labels must be clearly told apart from Blizzard's tabs and from the other addons installed (Auctionator, TSM). If they are ambiguous in real play, the fallback is **AF Sell / AF Buy**. |
+| Reviewer | Three roles, kept apart in data and in the UI. **Claude:** engineering, implementation, technical tests, evidence preparation and proposed conclusions. **ChatGPT:** independent technical and methodological review. **José-Luis:** Product Owner and player; runs the in-game tests, gives final acceptance and authorizes changes. Claude never records an independent review or an acceptance of its own work. The Product Owner records a ChatGPT review by hand or imports it, with its source and the identity of the evidence package it reviewed. No review is shown unless it really took place. No other human reviewer is needed. |
+| Order | **A → B → C, then D/E/F, approved in principle**, with one change: the minimum reliable acknowledgement of evidence ships **with** the Test Center MVP (B). It is not postponed to the synchronization dashboard (D). |
+
+### 17.2 UX-17 (P0): evidence lifecycle
+
+**Findings checked in the code (35775ac).**
+
+* `eventTrace` rows are `{ at, t, ev, a, n }`: wall time in seconds, `GetTime()`, event name and up to 8 values. `buyTrace` rows are `{ at, t, ev, … }` plus free fields. **Neither ring has an install, session or sequence id.** Both drop their oldest row with `table.remove(log, 1)` when they pass 300 rows, without telling anyone (`Diag.Record`, `Buy.Trace`).
+* `GetTime()` is the client's uptime and restarts with the client. Within one client run, `(at, t)` orders rows; across client restarts it does not.
+* Journal records carry `install`, `session` and `seq` and are acknowledged by exact ranges (`journalAck`). They also record the `generatedAt` of the Data.lua they were made with (`ta`).
+* A test can produce more than 300 events (a busy AH search sends many `*_RESULTS_UPDATED`). Several tests can run before the game writes SavedVariables.
+
+**Lifecycle (every new evidence record goes through these states):**
+
+| # | State | Where it is decided | Shown to the player as |
+|---|---|---|---|
+| 1 | Captured in memory | addon | "Recorded (not saved yet)" |
+| 2 | Written to SavedVariables | addon, inferred: a reload or logout happened after capture | "Saved to disk" |
+| 3 | Available for import | app: the file's modification time and hash have changed | (app only) |
+| 4 | Imported | app: rows stored, idempotent | "Imported" (after the receipt) |
+| 5 | Verified complete | app: no sequence gap, no overflow, no conflict for the run | "Complete" / "Gaps found" |
+| 6 | Acknowledged | app: exact ranges written in the next Data.lua | (addon may now evict it) |
+| 7 | Archived | app: an immutable snapshot in the evidence store | (app only) |
+| 8 | Reviewed | the Product Owner records a review (ChatGPT) | "Reviewed" |
+| 9 | Accepted | the Product Owner records acceptance | "Accepted" |
+
+State 2 is inferred, never observed by the addon: Lua cannot tell whether the write succeeded. A crash before the write loses the data with no trace (see the end of this section).
+
+**Design.**
+
+* **A dedicated test evidence buffer** (`PriceBrokerForeverDB.tev`), separate from the diagnostic rings, used only while a run needs active capture. Each record is one packed string (one Lua constant, like the journal): `install|session|seq|run|kind|at|t|payload`. `seq` grows by one per record within a session, so the app can see gaps.
+* **No silent eviction of unacknowledged evidence.** Acknowledged records may be evicted (oldest first). When the buffer is full of unacknowledged records, capture of new detail rows **stops**: the run gets an `overflow` record with a counter, its evidence becomes **incomplete**, and the strip tells the player to save and let the app import before continuing. The general trace rings are not enlarged.
+* **Capture scope per test.** The catalog says which events a test needs (for example: `COMMODITY_*` and the purchase calls for B tests; merchant and bag events for VENDOR tests). Only those events are written, which keeps the buffer small and makes "event not seen" meaningful.
+* **Negative assertions.** A test that needs to prove that something did **not** happen ("no journal record", "no second purchase") needs proof that capture was active and complete for the whole window: a `capture_on` record, a `capture_off` record, consecutive `seq` numbers in between, and no overflow. Without that proof the assertion is **inconclusive**. Missing evidence never counts as a negative result.
+* **Trace settings restored.** At Start the run stores the previous trace setting. At Stop, at expiry, or at the first load after an interruption, the addon restores it and writes a `restored` record. If it cannot restore it (for example, the player changed the setting by hand during the run), it writes `restore_conflict` and Diagnostics shows the current value with a button to put it back.
+* **Run completeness.** A run is complete only if all of these hold: its record exists; start and stop (or an expected checkpoint) records exist; the `seq` range of each session it spans has no gap; there was no overflow; the import of every session it spans succeeded; and each required evidence item of the catalog is present. Start and stop markers alone are not enough.
+* **Importing old traces (10G.2-A).** Rows of `eventTrace` and `buyTrace` saved before this design are imported with provenance **`legacy_ring`**. Their identity is a **content fingerprint**: SHA-256 of `(file account, ring name, at, t, ev, canonical payload)`. It is labelled "content identity, not exact event identity": two identical events in the same second with the same `t` would merge. Repeated imports of the same saved file are idempotent through that fingerprint. Ring truncation is reported (the oldest row of a newer save is later than the newest row of the previous save → possible lost rows), but it is never "repaired". No install, session or sequence id is invented for these rows.
+
+**Storage and Lua constant budget (estimates; measured in 10G.2-B).**
+
+| Store | Bound | Constants (max) | Size (max) |
+|---|---|---|---|
+| Existing eventTrace (unchanged) | 300 rows | ≈ 300 × 6 = 1,800 | ≈ 60 KB |
+| Existing buyTrace (unchanged) | 300 rows | ≈ 300 × 6 = 1,800 | ≈ 60 KB |
+| New test evidence buffer `tev` | 2,000 records, unacknowledged ones never evicted | 2,000 | ≈ 300 KB (≈ 150 B each) |
+| New run and checkpoint records `truns` | 60 runs × (1 + up to 8 checkpoints) | 540 | ≈ 60 KB |
+| Today's file with the full journal (measured, PR 8) | — | ≈ 15,100 | ≈ 1.7 MB |
+| **Total at the worst case** | | **≈ 21,200** (project limit 150,000; Lua hard limit 262,143) | **≈ 2.2 MB** |
+
+These numbers are estimates from the record shapes. 10G.2-B must measure the worst case on a filled file (the existing `luacheck` count) before release.
+
+**Losses that cannot be detected.** If the client crashes or the computer loses power before SavedVariables is written, everything captured since the last write is lost. Nothing is left behind to show it. The app can only see that a run has a start and no later record. It shows such a run as **interrupted, evidence lost**, never as a run that did not happen. A file that the game writes but that is damaged is detected by the existing parse and constant checks (`luacheck`, salvage of the scanner file).
+
+### 17.3 UX-18 (P0): multi-session and long-running tests
+
+**Execution types in the catalog.**
+
+| Type | Example | Capture |
+|---|---|---|
+| Immediate | B-15 stale quote | active for the run |
+| Multi-step | S-16 sell queue | active for the run |
+| Across reload (expected) | J-08 acknowledgement | active; the reload is a planned step |
+| Across logout | I-04 saved-file budget | none in game; the app measures |
+| Across characters | J-15 disenchant on Gorlan, J-18 | active on each character for its steps |
+| Waiting for an external event | mail arrives; a second player lists (B-05) | off while waiting |
+| Waiting for outcome maturity | S-10 WAIT, then evaluated ≥ 6 h later; journal 7-day window | off while waiting; the app evaluates |
+| Desktop only | backup and restore, I-05 … I-09 | none in game |
+| External participant needed | B-05 second player | active only during that step |
+
+**Run states.** `prepared → ready → running ⇄ paused → waiting_event | waiting_maturity → evaluating → done`, plus `interrupted` (an unplanned reload, logout or crash in a step that does not allow it), `expired` (the deadline in the catalog passed) and `abandoned` (the player stopped it). Each step in the catalog says whether a reload or logout is **expected**, **allowed** or **not allowed**. An expected reload creates a checkpoint and does not make the run inconclusive. Only a reload that is not allowed makes the run `interrupted`. The player can then resume it if the catalog allows that, or start it again.
+
+**Checkpoints.** A checkpoint is written at every finished step and at every expected reload: run id, step, time, character, session, and the active capture state. At load, the Test Center reads the open runs and shows **Resume** with the next step and the resume condition (for example: "on Gorlan", "after 21:35", "when the mail has arrived"). The instructions stay visible in the detachable panel (§17.9) outside the AH, at a vendor or at the mailbox.
+
+**Active capture only where needed.** The catalog sets a capture window per step. While a run waits (for an event or for maturity), capture is off and the trace is back at its previous setting. Long-running runs never keep the trace on for days.
+
+### 17.4 UX-19 (P1): session planning and live prerequisites
+
+Each prerequisite shows one of four origins, with its own label:
+
+| Origin | Label | Example |
+|---|---|---|
+| Satisfied when the session was prepared (app, last import) | "at planning, 13:02" | Stag Meat ×7 was in the bags |
+| Verified now in game (rechecked when Start is pressed) | "checked now" | Stag Meat ×7 is in the bags now |
+| Player confirmation | "you said" | the merchant window is open; a second player is ready |
+| Cannot be verified | "not verifiable" | the item was never looked at earlier than the journal's 7-day window |
+
+Rules:
+
+* All in-game prerequisites are checked again when Start is pressed. A test does not start on prepared data alone.
+* The catalog can list **substitutes** (for example, "any cheap commodity with ≥ 5 units and an app price"). The Test Center offers one that is in the bags now.
+* When a test cannot start, the card says **why** in one line and offers **Run next compatible test** (the next test whose prerequisites hold and that conflicts with nothing open). The planned order is a suggestion, not a requirement.
+* **Conflicts** are declared in the catalog (for example: any test that turns `journal off` conflicts with every test that has an open journal observation). The planner never puts them in one session, and Start refuses while a conflicting run is open.
+* **Temporary settings.** A test that needs a setting stores the original value in its run record and changes it only after a click from the player. The original comes back at the end, at expiry or after an interruption. If it cannot be restored automatically, Diagnostics shows "Setting X was changed by test J-20 and not restored" with a **Restore** button.
+* Each card shows the **gold at risk**, the **materials needed**, the **estimated active effort** in minutes, and whether it **needs another player** or **cannot be finished in this session**.
+* A player confirmation is recorded as a statement and never as an observed fact. The absence of an item from a bounded journal history is shown as "not verifiable", never as "never looked at".
+
+### 17.5 UX-20 (P0): test contamination
+
+The approach of §8.5 (time intervals only) is replaced. The import classifies every journal decision and every opportunity into one of four classes:
+
+| Class | Meaning | Cohort |
+|---|---|---|
+| `ordinary` | confirmed ordinary play: no open run with active capture shares its identity scope, and none of its inputs were touched by a test | eligible, if the other rules allow it |
+| `test` | explicit test activity: the decision was made during an active step of a run, with the same install, character and market | excluded, reason `test_activity` |
+| `possibly_contaminated` | not made in a test step, but affected by one: the opportunity was opened or changed during a run; the units come from a test purchase; a test setting was active; evidence of a run arrived late and overlaps it | excluded, reason `possible_test_contamination` |
+| `unknown` | attribution cannot be decided: a run with no stop and no checkpoint; clock or session overlap that cannot be resolved; a crash gap | excluded, reason `test_attribution_unknown` |
+
+Rules:
+
+* **Identity before time.** Matching uses install, session, character and market first. Time is used only inside one session (`at` together with `GetTime()`). A run on Gorlan does not mark Jhul's decisions.
+* **Runs that wait are not active.** A run that is `waiting_event` or `waiting_maturity` has no active steps, so ordinary play in that period stays `ordinary`, except for the opportunities that the run itself is following.
+* **Effects that carry forward.** Units bought during a test and test settings are followed until they are sold or restored. Decisions that depend on them are `possibly_contaminated`.
+* **Late evidence.** A classification can change when later evidence arrives (a missing stop, a delayed mail). Every classification keeps its version and the time of the evidence it used. A confirmatory reading uses a frozen snapshot.
+* **Fail closed.** `unknown` and `possibly_contaminated` never fall into the confirmatory cohort. The denominator of the whole population and each exclusion reason are kept and reported, as `readiness10g.cohorts()` already does.
+* **Protocol.** These are new cohort eligibility rules. They need a new preregistration version and a pinned identity **before** the confirmatory window starts (10G.2-C). Journal v3 (10G.3) adds an explicit test context and the forecast identity to new records. Historical records are never rewritten: their class is derived, versioned and can be recomputed.
+
+### 17.6 UX-21 (P0): truthful synchronization
+
+The interface uses the seven states of the review, and never suggests real time:
+
+| # | State | Addon label (to be tested with the player) |
+|---|---|---|
+| 1 | In addon memory | "Recorded — not saved yet" |
+| 2 | Written to disk (inferred after a reload) | "Saved — waiting for the app" |
+| 3 | Waiting for the app to import | "Waiting for app import" |
+| 4 | Import completed | "Imported" |
+| 5 | Evidence verified | "Imported — complete" or "Imported — gaps found" |
+| 6 | Receipt published in Data.lua | (app) "Receipt ready: reload to see it" |
+| 7 | Receipt loaded by the addon | "App result available" |
+
+The button "Send to the app (reloads the game UI)" becomes **Save evidence (Reload UI)**. Its tooltip says that the app imports within about 5 minutes and that the result appears after the **next** reload.
+
+**Receipt binding (minimum version in 10G.2-B).** Data.lua gains an optional field `receipt` with: install id; per session, the exact acknowledged `seq` ranges of `tev` and of the runs; the SHA-256 of the saved file that was imported; the import time; the `generatedAt` of this Data.lua. A receipt applies only to records whose install, session and seq fall inside its ranges. A receipt for another install, or an older one, cannot mark newer evidence as imported. Records captured after the file was saved stay at state 1 or 2, whatever the receipt says. The richer synchronization view (history, timings, per-store details) is 10G.2-D.
+
+### 17.7 UX-22 (P0): verdicts and acceptance
+
+The single "status" of §8.3 is replaced by **six separate dimensions**. The app stores and shows each one on its own:
+
+| Dimension | Values |
+|---|---|
+| Execution | not run, running, paused, waiting, interrupted, expired, abandoned, done |
+| Evidence completeness | complete, incomplete (with the gaps), lost |
+| Technical assertions | pass, fail, inconclusive, not applicable (per required assertion, with its version) |
+| Player observation | as expected, not as expected, unsure, none |
+| Independent review (ChatGPT) | none, recorded (source, date, package identity, finding) |
+| Product Owner acceptance | none, accepted, rejected, N/A (with reason) |
+
+A summary label is derived only for display (for example "Technically passed — awaiting independent review"). Rules:
+
+* The catalog **names the required assertions** of each test. Only those decide the technical result.
+* Missing evidence makes an assertion **inconclusive**, never a pass (negative assertions included, §17.2).
+* A technical **fail** stays a fail. Acceptance cannot turn it into "Passed". The Product Owner can record "accepted with known failure", which is shown as such.
+* When the player's observation and the technical result disagree, the run is flagged **review required**.
+* **Visual and manual-only tests** (layout, readability) have an explicit path: the player's observation, plus a screenshot if wanted, plus Product Owner acceptance. They never get a technical pass.
+* **N/A** needs a recorded reason and the Product Owner's approval.
+* Each run keeps its **catalog version**, **test definition version** and **assertion implementation version**.
+* A review or acceptance refers to the **exact evidence package identity** (its SHA-256). If the evidence changes (late import, re-import, a new assertion version), a new package is built. The earlier review is kept but does not carry over to the new package.
+* **Version scope.** A result applies to the addon and app versions it was run on. When a release changes the components a test covers (by file hashes or a declared list), the result becomes **historical for the new release**. It counts toward operational acceptance only for its own version.
+* **Historical results.** The P0, J and S results already recorded (`P0_results.md`, the test sheets) are imported as **historical evidence**, with their source (hand-recorded, verified from a SavedVariables copy by Claude) and their limits. They are never discarded and never upgraded to "complete" provenance.
+
+### 17.8 UX-23 (P1): evidence packages
+
+The package manifest (§8.6) is extended with: catalog version and test definition version; run id; addon versions; app version; the **Data.lua generation loaded during the test** (its `generatedAt`, recorded by the addon in the run record at start, as journal records already do with `ta`; a Data.lua copied after the test is not proof of what was loaded); the relevant settings (the effective values at start, and the temporary changes); fingerprints of the source evidence (SHA-256 of the saved file and of the rows used); assertion engine version; assertion results; player observations; the reference of the independent review; Product Owner acceptance; known gaps.
+
+* **Immutable snapshots.** A package is written once, into a new folder, and never changed. A correction is a new package that links the earlier one.
+* **Raw kept apart from derived.** `raw/` holds the copied evidence rows and file fingerprints. `derived/` holds the assertion results and reports.
+* **Data minimisation.** No credentials and no account name beyond the folder name already in the paths. Only the rows of the run's own characters and time windows. No mail contents other than the fields the tests use.
+* **Two outputs.** A readable `summary.md` for independent review, and machine-readable JSON for detailed checks. Most tests can then be reviewed without access to the player's computer and without rebuilding an import from SavedVariables.
+
+### 17.9 Mockup review and corrections
+
+| Mockup | Decision | Changes |
+|---|---|---|
+| Sell, Player | Approved as a visual direction | The recommendation and the actual posting terms are shown apart. Unit price, total, quantity, duration, deposit and warnings are visible before Post. A chance is shown only where it was estimated, and labelled when it is for another quantity, horizon or price. Nothing critical is hidden in Details. Market evidence and own history stay one click away. WAIT and override semantics are unchanged. Golden tests prove that posting behaviour is unchanged. New mockup of the states: `ux/06_sell_states.png` (SELL, WAIT, override, no app data, stale data, chance for another quantity). |
+| Sell, Testing | Approved as a concept | The panel can be collapsed, detached and moved; it stays visible outside the AH; it never covers the Post, Buy or Confirm buttons (anchored outside the AH frame, clamped to the screen); it handles UI scale and resolution; Scanner and save controls stay reachable; it shows the next action without automating anything. New mockup: `ux/07_test_panel_compact.png` (collapsed strip, detached panel at a vendor, paused run). |
+| Test Center | Approved | Adds **Run next compatible test**, **Resume**, filters (priority, area, status), estimated active effort, prerequisites with their origin, "why blocked", evidence availability, and the separate dimensions of §17.7. Technical ids and metrics only in the detail view. |
+| Diagnostics | Approved | Each issue shows: what happened; why it matters; whether it affects **trading**, **testing** or **evidence**; what the player can do; when it was last checked. Read-only sections are kept apart from **controls that change state** (trace on/off, restore a setting, resolve an UNKNOWN purchase), and the window is not called read-only. Resolving an UNKNOWN purchase stays a deliberate, recorded action with today's guarantees (counted, one in flight, `/reload` advice). |
+| Validation Center | Approved: the central validation workspace | The first view answers: what to test next; which tests need the player; which have complete evidence; which wait for independent review; what blocks operational acceptance; how much valid prospective evidence is being collected. The **current release** is shown apart from **historical results**. Readiness, operational acceptance and experiment progress are never merged into one percentage. |
+
+**Mockups still required before the corresponding component is built** (they do not delay 10G.2-A): Broker Buy quote and Confirm; UNKNOWN purchase and stale quote; Scanner with an incomplete scan or cooldown; Settings, compact and advanced; test session preparation in the Windows app; a paused or multi-session test (first version in `ux/07`); evidence waiting for synchronization; independent review and Product Owner acceptance.
+
+### 17.10 Usability and performance measurement (refines §11)
+
+**Time is split** into: active player time; waiting for a game event; waiting for SavedVariables to be written (until the next reload or logout); waiting for the import; waiting for independent review. Only active time is a usability measure. The waits are system or process measures.
+
+**Descriptive measures on comparable real tasks** (the same test ids, before and after): clicks; slash commands; active time; external instructions needed (sheets, messages); missing evidence; repeated tests; prerequisite mistakes; manual interventions by Claude (SavedVariables copies, scratch imports). With one player these are descriptive, within-subject numbers. No claim that usability improved is made from code inspection alone.
+
+**Performance** is measured in game, not assumed from a 1 Hz refresh: frame rate with the AH open and the panels visible (`GetFramerate()` is in the Forever API documentation), sampled with and without the panels; addon memory (the Forever API documentation lists the addon memory functions in `PerformanceDocumentation.lua`; whether they answer for addons is checked in game, else marked not available); SavedVariables size and constant count at the **maximum** configuration (`tev` full, 60 runs, full trace rings, full journal); load time with the largest Data.lua. Each item is verified in Forever before it is claimed.
+
+### 17.11 Revised implementation roadmap (replaces §12 and §14)
+
+Small PRs, each on its own branch, each reviewed independently and approved before merge.
+
+| PR | Scope | Notes |
+|---|---|---|
+| **10G.2-A Evidence Foundation** | versioned import of the existing `eventTrace` and `buyTrace` (provenance `legacy_ring`, content identity, idempotent, truncation and gap reports, payload conflicts); additive evidence tables (migration); historical evidence provenance (import of the recorded P0/J/S results as historical rows); read-only Validation Center skeleton (summary, journal coverage, readiness, versions) using the existing engines | no addon change; no invented identities |
+| **10G.2-B Guided Test Center MVP** | versioned test catalog (`docs/audit/tests/catalog.json`) with execution types and capture windows; session preparation in the app; run identity and lifecycle that survives reloads (checkpoints, pause, resume, expected reload); live prerequisites; guided steps; `tev` buffer with bounded storage and overflow; **minimum receipt and acknowledgement** (§17.6); detachable panel | Price Broker 2.11.0 |
+| **10G.2-C Assertions, verdicts and evidence** | versioned assertions; six dimensions; evidence packages; Product Owner records for review and acceptance; contamination classes (§17.5); **preregistration update with a new pinned identity** | before any confirmatory start |
+| **10G.2-D Synchronization and system health** | detailed receipts and history; version compatibility; evidence freshness; import diagnostics; actionable warnings | |
+| **10G.2-E Diagnostics and Settings** | every `/pbf` and `/afs` diagnostic in the UI; Scanner diagnostics; effective settings; advanced settings; controls that change state shown apart | slash commands kept as aliases |
+| **10G.2-F Player UX** | Sell / Buy names (checked in game); decision-first layout; compact settings; warnings; Buy execution and UNKNOWN resolution UX; visual consistency; in-game usability and regression tests | golden tests: posting behaviour unchanged |
+| **10G.3 Forecast coverage** | journal v3: forecasts for several horizons, explicit forecast source, quantity basis, forecasts for the recommendation and for the actual action, gear forecast semantics, test context, forecast identity | coordinated with the B/C UI; not delayed by D/E/F |
+| **10G.4 Operational acceptance** | the new instrumentation and guided tests validated in real play | |
+| **10G.5 Prospective validation** | confirmatory collection only after operational acceptance, a frozen instrument version and an approved protocol | |
+| **10H Champion–Challenger** | economic evaluation infrastructure when its dependencies allow; no challenger promoted without valid evidence | |
+
+The minimum to start collecting better evidence is **A + B + C**. Minimum acknowledgement is part of B.
+
+### 17.12 Expected discoveries (to be tested, not assumed)
+
+Each is a hypothesis for 10G.2-A … C. Contrary evidence counts as much as supporting evidence.
+
+* Test evidence can be collected and reviewed without repeated manual inspection of SavedVariables. (Checked by counting manual interventions by Claude per session.)
+* The existing trace retention is too small for some test workloads. (10G.2-A reports truncation found in the real saved files.)
+* Guided testing reduces missed steps. This must be shown with the measures of §17.10.
+* Some tests need state that lasts across sessions rather than a single start and stop.
+* Better feedback on synchronization reduces needless reloads and repeated tests.
+* Operational readiness can be followed without showing the player too much technical detail.
+* Historical evidence stays useful even with weaker provenance.
+* Test contamination can be controlled without excluding unrelated ordinary play.
+* The UX improvements need no change to economic recommendations (golden tests).
+
+The approved architecture is a starting point, not proof that it is the best one.
+
+### 17.13 Restrictions (unchanged)
+
+No pricing or economic policy changes; no model fitting or recalibration; no experimental correction activated (D1 neutral, D4 disabled); no autonomous protected game actions; historical journal semantics never rewritten; no change to the safety guarantees for purchases and posting; no claim of operational validation without real evidence.
