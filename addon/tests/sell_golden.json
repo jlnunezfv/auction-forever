@@ -1,0 +1,392 @@
+{
+ "default_commodity": {
+  "before": {
+   "duration": 2,
+   "money": 1000,
+   "qty": "27",
+   "suggested": 1000,
+   "wait": false
+  },
+  "confirms": [],
+  "log": [
+   {
+    "ahState": "searching",
+    "appPrice": 1000,
+    "commodity": true,
+    "deposit": 810,
+    "duration": 2,
+    "itemID": 2589,
+    "lowest": null,
+    "market": "pve_horde",
+    "others": null,
+    "priceMode": "smart",
+    "quantity": 27,
+    "sellWithin": 8,
+    "seq": 1,
+    "status": "posted",
+    "suggested": 1000,
+    "unitPrice": 1000
+   }
+  ],
+  "posts": [
+   {
+    "bid": null,
+    "duration": 2,
+    "kind": "commodity",
+    "price": 1000,
+    "quantity": 27
+   }
+  ]
+ },
+ "duration_override": {
+  "before": {
+   "duration": 3,
+   "money": 1000,
+   "qty": "27",
+   "suggested": 1000,
+   "wait": false
+  },
+  "confirms": [],
+  "log": [
+   {
+    "ahState": "searching",
+    "appPrice": 1000,
+    "commodity": true,
+    "deposit": 450,
+    "duration": 3,
+    "itemID": 2589,
+    "lowest": null,
+    "market": "pve_horde",
+    "others": null,
+    "priceMode": "smart",
+    "quantity": 10,
+    "sellWithin": 8,
+    "seq": 1,
+    "status": "posted",
+    "suggested": 1000,
+    "unitPrice": 1000
+   }
+  ],
+  "posts": [
+   {
+    "bid": null,
+    "duration": 3,
+    "kind": "commodity",
+    "price": 1000,
+    "quantity": 10
+   }
+  ]
+ },
+ "item_with_dialog": {
+  "before": {
+   "duration": 2,
+   "money": null,
+   "qty": "1",
+   "suggested": null,
+   "wait": false
+  },
+  "confirms": [
+   25000
+  ],
+  "log": [
+   {
+    "ahState": "searching",
+    "appPrice": null,
+    "commodity": null,
+    "deposit": 200,
+    "duration": 2,
+    "itemID": 1234,
+    "lowest": null,
+    "market": "pve_horde",
+    "others": null,
+    "priceMode": "smart",
+    "quantity": 1,
+    "sellWithin": 8,
+    "seq": 1,
+    "status": "posted",
+    "suggested": null,
+    "unitPrice": 25000
+   }
+  ],
+  "posts": [
+   {
+    "bid": null,
+    "duration": 2,
+    "kind": "item",
+    "price": 25000,
+    "quantity": 1
+   }
+  ]
+ },
+ "live_undercut": {
+  "before": {
+   "duration": 2,
+   "money": 949,
+   "qty": "27",
+   "suggested": 949,
+   "wait": false
+  },
+  "confirms": [],
+  "log": [
+   {
+    "ahState": "done",
+    "appPrice": 1000,
+    "commodity": true,
+    "deposit": 150,
+    "duration": 2,
+    "itemID": 2589,
+    "lowest": 950,
+    "market": "pve_horde",
+    "others": 45,
+    "priceMode": "smart",
+    "quantity": 5,
+    "sellWithin": 8,
+    "seq": 1,
+    "status": "posted",
+    "suggested": 949,
+    "unitPrice": 949
+   }
+  ],
+  "posts": [
+   {
+    "bid": null,
+    "duration": 2,
+    "kind": "commodity",
+    "price": 949,
+    "quantity": 5
+   }
+  ]
+ },
+ "mode_app": {
+  "before": {
+   "duration": 2,
+   "money": 1000,
+   "qty": "27",
+   "suggested": 1000,
+   "wait": false
+  },
+  "confirms": [],
+  "log": [
+   {
+    "ahState": "done",
+    "appPrice": 1000,
+    "commodity": true,
+    "deposit": 810,
+    "duration": 2,
+    "itemID": 2589,
+    "lowest": 950,
+    "market": "pve_horde",
+    "others": 45,
+    "priceMode": "app",
+    "quantity": 27,
+    "sellWithin": 8,
+    "seq": 1,
+    "status": "posted",
+    "suggested": 1000,
+    "unitPrice": 1000
+   }
+  ],
+  "posts": [
+   {
+    "bid": null,
+    "duration": 2,
+    "kind": "commodity",
+    "price": 1000,
+    "quantity": 27
+   }
+  ]
+ },
+ "mode_undercut_pct": {
+  "before": {
+   "duration": 2,
+   "money": 902,
+   "qty": "27",
+   "suggested": 902,
+   "wait": false
+  },
+  "confirms": [],
+  "log": [
+   {
+    "ahState": "done",
+    "appPrice": 1000,
+    "commodity": true,
+    "deposit": 810,
+    "duration": 2,
+    "itemID": 2589,
+    "lowest": 950,
+    "market": "pve_horde",
+    "others": 45,
+    "priceMode": "undercut",
+    "quantity": 27,
+    "sellWithin": 8,
+    "seq": 1,
+    "status": "posted",
+    "suggested": 902,
+    "unitPrice": 902
+   }
+  ],
+  "posts": [
+   {
+    "bid": null,
+    "duration": 2,
+    "kind": "commodity",
+    "price": 902,
+    "quantity": 27
+   }
+  ]
+ },
+ "override_price": {
+  "confirms": [],
+  "log": [
+   {
+    "ahState": "done",
+    "appPrice": 1000,
+    "commodity": true,
+    "deposit": 210,
+    "duration": 2,
+    "itemID": 2589,
+    "lowest": 950,
+    "market": "pve_horde",
+    "others": 45,
+    "priceMode": "smart",
+    "quantity": 7,
+    "sellWithin": 8,
+    "seq": 1,
+    "status": "posted",
+    "suggested": 949,
+    "unitPrice": 1100
+   }
+  ],
+  "posts": [
+   {
+    "bid": null,
+    "duration": 2,
+    "kind": "commodity",
+    "price": 1100,
+    "quantity": 7
+   }
+  ]
+ },
+ "sell_within_24": {
+  "before": {
+   "duration": 3,
+   "money": 3000,
+   "qty": "4",
+   "suggested": 3000,
+   "wait": false
+  },
+  "confirms": [],
+  "log": [
+   {
+    "ahState": "searching",
+    "appPrice": 3000,
+    "commodity": true,
+    "deposit": 180,
+    "duration": 3,
+    "itemID": 2592,
+    "lowest": null,
+    "market": "pve_horde",
+    "others": null,
+    "priceMode": "smart",
+    "quantity": 4,
+    "sellWithin": 24,
+    "seq": 1,
+    "status": "posted",
+    "suggested": 3000,
+    "unitPrice": 3000
+   }
+  ],
+  "posts": [
+   {
+    "bid": null,
+    "duration": 3,
+    "kind": "commodity",
+    "price": 3000,
+    "quantity": 4
+   }
+  ]
+ },
+ "settings_duration_2h": {
+  "before": {
+   "duration": 1,
+   "money": 1000,
+   "qty": "27",
+   "suggested": 1000,
+   "wait": false
+  },
+  "confirms": [],
+  "log": [
+   {
+    "ahState": "searching",
+    "appPrice": 1000,
+    "commodity": true,
+    "deposit": 405,
+    "duration": 1,
+    "itemID": 2589,
+    "lowest": null,
+    "market": "pve_horde",
+    "others": null,
+    "priceMode": "smart",
+    "quantity": 27,
+    "sellWithin": 8,
+    "seq": 1,
+    "status": "posted",
+    "suggested": 1000,
+    "unitPrice": 1000
+   }
+  ],
+  "posts": [
+   {
+    "bid": null,
+    "duration": 1,
+    "kind": "commodity",
+    "price": 1000,
+    "quantity": 27
+   }
+  ]
+ },
+ "wait_then_typed": {
+  "before": {
+   "duration": 2,
+   "money": null,
+   "qty": "27",
+   "suggested": null,
+   "wait": true
+  },
+  "confirms": [],
+  "log": [
+   {
+    "ahState": "done",
+    "appPrice": 1000,
+    "commodity": true,
+    "deposit": 810,
+    "duration": 2,
+    "itemID": 2589,
+    "lowest": 700,
+    "market": "pve_horde",
+    "others": 5,
+    "priceMode": "smart",
+    "quantity": 27,
+    "sellWithin": 8,
+    "seq": 1,
+    "status": "posted",
+    "suggested": null,
+    "unitPrice": 900
+   }
+  ],
+  "mid": {
+   "confirms": [],
+   "log": [],
+   "posts": []
+  },
+  "posts": [
+   {
+    "bid": null,
+    "duration": 2,
+    "kind": "commodity",
+    "price": 900,
+    "quantity": 27
+   }
+  ]
+ }
+}
