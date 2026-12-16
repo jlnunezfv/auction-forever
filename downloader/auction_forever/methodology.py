@@ -2110,6 +2110,33 @@ hidden listings were bought is not known). A sale check row written before this 
 nothing about whether its factor was applied then, and is shown that way. When the check cannot
 read its evidence it says so, instead of reporting an empty sample.</p>
 """),
+        ("readiness10g", "39. Can the chances to sell be checked yet? (Phase 0, PR 10G)", """
+<p>Before any correction of the chances, the app must be able to check that the chances it
+showed came true as often as they said. This is an offline check, run on a copy of a backup;
+it changes nothing in the app.</p>
+<p><b>What a chance claims.</b> The chance shown in Price Broker for a decision is the chance
+that a listing at the recommended price, of the usual stack, at least h hours long, sells every
+unit within h hours. Price Broker records it only when you post at that price, quantity and
+duration, and only for your "Sell within" hours. Gear chances (the history of an item and
+suffix) are never recorded as a decision chance, and the source of a chance is not recorded.</p>
+<p><b>How an outcome is decided.</b> Only listings of at least h hours count. Every unit must
+sell within h; a sale took place no later than its mail and never after its listing ended. When
+the sale may fall on either side of h, the observation is kept with bounds 0 and 1. A
+cancellation before h is left out, and an unclear mail-to-post link is never an outcome.</p>
+<p><b>When it can be scored.</b> The design is fixed in advance and frozen by its hash: per
+horizon, at least 385 recorded decisions (more when items repeat), 20 items, 14 days, at least
+20 sales and 20 non-sales, few uncertain sale times, all made after a start date set at
+approval, by a Decision Journal accepted as working. Then the Brier score, the calibration and
+the discrimination are computed with intervals that resample whole items. Otherwise the
+answer is "not evaluable" with its reasons. No correction is chosen on the data that scores
+it.</p>
+<p><b>Today.</b> The last backup has no journal decision yet. At the current posting pace,
+enough 8 h decisions would take at least about 21 weeks and 24 h decisions at least about 55
+weeks; 2 h chances are never recorded because no post uses "Sell within 2 h"; gear chances
+cannot be checked until they are recorded. The Reconfigure advice of the backtest, holdout,
+tiers and promised checks rests on evidence this check does not yet accept (audit report
+26).</p>
+"""),
     ]
 
 
