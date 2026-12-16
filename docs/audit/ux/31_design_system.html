@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Auction Forever design system (report 31) - PROTOTYPE</title>
+<style>
+:root{--bg:#0d0b08;--panel:#16130e;--raised:#2a241a;--edge:#5a4a2a;--gold:#f2c55c;--text:#e8e2d4;--muted:#9a917e;--disabled:#6b6457;--ok:#4fd16a;--warning:#f0a030;--error:#ff6464;--info:#6aa8ff}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:#050403;color:var(--text);font:12px/1.35 "Friz Quadrata TT","Trebuchet MS",Arial,sans-serif}
+h1{color:var(--gold);font-size:18px;margin:0 0 4px}
+h2{color:var(--gold);font-size:14px;margin:18px 0 6px}
+.proto{display:inline-block;background:var(--error);color:#000;font-weight:bold;padding:2px 8px;margin-bottom:8px}
+.muted{color:var(--muted)} .small{font-size:11px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start}
+.sw{width:118px;border:1px solid var(--edge);background:var(--panel);padding:4px}
+.sw i{display:block;height:28px;margin-bottom:4px}
+.st{font-weight:bold}
+.ok{color:var(--ok)}.warning{color:var(--warning)}.error{color:var(--error)}.info{color:var(--info)}.unknown{color:var(--muted)}.off{color:var(--disabled)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:middle}
+.btn{display:inline-block;height:22px;min-width:64px;padding:3px 12px;border:1px solid #7a2a10;border-radius:3px;background:linear-gradient(#8b1a0a,#5a1005);color:var(--gold);text-align:center;font-weight:bold}
+.btn.sec{background:linear-gradient(#3a3226,#221d15);border-color:var(--edge);color:var(--text);font-weight:normal}
+.btn.sell{background:linear-gradient(#2f7a3c,#1b4a24);border-color:#3f9a4f;color:#e8ffe8}
+.btn.wait{background:linear-gradient(#a8661a,#6a400f);border-color:#c88030;color:#fff3e0}
+.btn.dis{background:#1d1a15;border-color:#33302a;color:var(--disabled);font-weight:normal}
+.btn.danger{background:linear-gradient(#3a1414,#220b0b);border-color:#6a2a2a;color:var(--error);font-weight:normal}
+.ah{position:relative;width:800px;height:538px;border:2px solid var(--edge);background:var(--bg);overflow:hidden}
+.ah .title{height:26px;background:linear-gradient(#2a2218,#17130d);border-bottom:1px solid var(--edge);color:var(--gold);padding:5px 10px;font-weight:bold}
+.ah .tabs{position:absolute;bottom:-1px;left:10px;display:flex;gap:2px}
+.ah .tabs span{background:var(--raised);border:1px solid var(--edge);border-bottom:none;padding:3px 10px;color:var(--muted)}
+.ah .tabs span.on{color:var(--gold);background:var(--panel)}
+.col{position:absolute;top:34px;bottom:30px;border:1px solid var(--edge);background:var(--panel);padding:8px}
+.list div{height:18px;display:flex;justify-content:space-between;padding:0 4px}
+.list div.sel{background:var(--raised);color:var(--gold)}
+.lbl{color:var(--gold);font-size:11px}
+.big{font-size:15px}
+.terms{border:1px solid var(--edge);background:#1d1912;padding:6px;margin-top:8px}
+.terms table{width:100%;border-collapse:collapse}.terms td{padding:1px 2px}.terms td.r{text-align:right}
+.det{height:20px;background:var(--raised);border-top:1px solid var(--edge);padding:2px 6px;display:flex;justify-content:space-between;margin-top:4px}
+.det b{color:var(--gold)}
+.dialog{width:340px;border:2px solid var(--edge);background:var(--panel);padding:12px}
+.note{border-left:3px solid var(--edge);padding:4px 8px;margin:6px 0;background:var(--panel)}
+.card{border:1px solid var(--edge);background:var(--panel);padding:8px;width:250px}
+</style>
+</head>
+<body>
+<span class="proto">PROTOTYPE - not an in-game screenshot</span>
+<h1>Auction Forever design system - style version 1 (report 31)</h1>
+<div class="muted">Tokens from Style.lua, identical in both addons. Sizes in UI units at UI scale 1.0. Fonts approximate the game's templates; the game draws its own. Contrast ratios are against the panel colour.</div>
+
+<h2>Colours (3.2)</h2>
+<div class="row">
+<div class="sw"><i style="background:var(--bg)"></i>bg 0d0b08</div>
+<div class="sw"><i style="background:var(--panel)"></i>panel 16130e</div>
+<div class="sw"><i style="background:var(--raised)"></i>raised 2a241a</div>
+<div class="sw"><i style="background:var(--edge)"></i>edge 5a4a2a</div>
+<div class="sw"><i style="background:var(--gold)"></i>gold f2c55c 11.4:1</div>
+<div class="sw"><i style="background:var(--text)"></i>text e8e2d4 14.3:1</div>
+<div class="sw"><i style="background:var(--muted)"></i>muted 9a917e 5.9:1</div>
+<div class="sw"><i style="background:var(--disabled)"></i>disabled 6b6457 3.2:1*</div>
+<div class="sw"><i style="background:var(--ok)"></i>ok 4fd16a 9.4:1</div>
+<div class="sw"><i style="background:var(--warning)"></i>warning f0a030 8.6:1</div>
+<div class="sw"><i style="background:var(--error)"></i>error ff6464 6.4:1</div>
+<div class="sw"><i style="background:var(--info)"></i>info 6aa8ff 7.6:1</div>
+</div>
+<div class="small muted">* disabled never carries information alone. Orange is for WAIT (PO decision) and for conditions that need attention ([!]); never for controls.</div>
+
+<h2>Status: colour + mark + word, never colour alone (3.4)</h2>
+<div class="row">
+<span class="st ok"><span class="dot" style="background:var(--ok)"></span>[OK] Ready</span>
+<span class="st info"><span class="dot" style="background:#888"></span>[i] Info</span>
+<span class="st info"><span class="dot" style="background:#888"></span>[...] Pending</span>
+<span class="st warning"><span class="dot" style="background:var(--warning)"></span>[!] Attention</span>
+<span class="st error"><span class="dot" style="background:var(--error)"></span>[X] Blocked</span>
+<span class="st unknown"><span class="dot" style="background:#888"></span>[?] Unknown</span>
+<span class="st off"><span class="dot" style="background:#555"></span>[-] Off</span>
+</div>
+<div class="small muted">Greyscale check: the marks [OK] [i] [...] [!] [X] [?] [-] stay distinct without colour.</div>
+
+<h2>Advice is not a warning (4.2)</h2>
+<div class="row">
+<span class="st ok">SELL</span> <span class="muted">- the price is at the market; chance to sell in 24 h: 82 % (estimated for this price)</span>
+</div>
+<div class="row" style="margin-top:4px">
+<span class="st warning">WAIT</span> <span class="muted">- your price is 18 % above the cheapest; the model says waiting is better</span>
+</div>
+<div class="small muted">The Post button takes the advice colour (green SELL, orange WAIT) but never changes its label or is disabled: the player decides. <span class="btn sell">Post</span> <span class="btn wait">Post</span></div>
+
+<h2>Buttons (4.4)</h2>
+<div class="row">
+<span class="btn">Post 20</span><span class="muted">primary: one per view, a verb</span>
+<span class="btn sec">Refresh</span><span class="muted">secondary</span>
+<span class="btn dis">Post</span><span class="muted">disabled: reason beside it - "Post is off: no price yet"</span>
+<span class="btn danger">Stop recording the journal</span><span class="muted">danger: never primary, always confirmed</span>
+</div>
+
+<h2>Three layers in the auction house frame (4.1) - compact sell view, 800 x 538</h2>
+<div class="ah">
+ <div class="title">Auction House</div>
+ <div class="col list" style="left:8px;width:250px">
+  <div class="lbl" style="height:auto;margin-bottom:4px">YOUR BAGS (12)</div>
+  <div class="sel"><span>Linen Cloth x20</span><span>SELL</span></div>
+  <div><span>Silverleaf x7</span><span class="warning">WAIT</span></div>
+  <div><span>Bandit Cloak</span><span class="muted">no data</span></div>
+  <div><span>Wildvine x3</span><span>SELL</span></div>
+ </div>
+ <div class="col" style="left:266px;right:8px">
+  <div class="lbl">1 DECISION</div>
+  <div class="big"><span class="st ok">[OK] SELL</span> Linen Cloth - at the market, 20 in your bags</div>
+  <div class="muted">Chance to sell within 24 h: 82 % (estimated for this price and quantity)</div>
+  <div class="st warning" style="margin-top:4px">[!] You already have 2 auctions of Linen Cloth at a higher price. Cancel them or post below them.</div>
+  <div class="lbl" style="margin-top:8px">2 YOUR POST</div>
+  <div class="terms"><table>
+   <tr><td class="muted">Unit price</td><td class="r big">24c</td><td class="r muted">recommended 24c</td></tr>
+   <tr><td class="muted">Quantity</td><td class="r">20</td><td class="r muted">all in bags</td></tr>
+   <tr><td class="muted">Duration</td><td class="r">24 h</td><td class="r muted">recommended</td></tr>
+   <tr><td class="muted">You receive (after 5 % cut)</td><td class="r">4s 56c</td><td class="r muted">deposit 6c</td></tr>
+  </table></div>
+  <div style="margin-top:8px"><span class="btn sell">Post 20</span> <span class="muted">(advice SELL: green; with WAIT the same button is orange)</span></div>
+  <div class="lbl" style="margin-top:12px">3 EVIDENCE (closed by default)</div>
+  <div class="det"><span><b>+</b> Market depth</span><span class="muted">cheapest 24c, 1,240 for sale (live)</span></div>
+  <div class="det"><span><b>+</b> Price history</span><span class="muted">median 7 d: 26c</span></div>
+  <div class="det"><span><b>+</b> Your results</span><span class="muted">sold 9 of 11 posts</span></div>
+  <div class="det"><span><b>+</b> Why this price</span><span class="muted">wall rule, cheapest minus 1c</span></div>
+ </div>
+ <div class="tabs"><span>Buy</span><span>Sell</span><span>Auctions</span><span class="on">Sell</span><span>Buy</span></div>
+</div>
+<div class="small muted">Illustrative figures. The layout itself is F1's to propose (report 35); this frame only shows the hierarchy rule: decision, then the player's own terms (recommended shown beside any override), then evidence on demand.</div>
+
+<h2>States every view draws (4.5)</h2>
+<div class="row">
+<div class="card"><div class="st info">[...] Pending</div>Waiting for the auction house results.</div>
+<div class="card"><div class="muted">Empty</div>No items to sell in your bags. Items you can sell appear here.</div>
+<div class="card"><div class="st warning">[!] Prices are 3 h old</div>The app has not written new prices. Import in the app, then /reload.</div>
+<div class="card"><div class="st unknown">[?] Unknown</div>No market data for this item. Post is off: no price.</div>
+<div class="card"><div class="st error">[X] Purchase result UNKNOWN</div>Purchases are locked until you resolve it (Diagnostics).</div>
+<div class="card"><div class="st warning">[!] Scan incomplete</div>812 of 1,040 pages read. The app will not treat it as a full scan.</div>
+</div>
+
+<h2>Confirmation of a consequential change (4.7)</h2>
+<div class="dialog">
+<div class="lbl">STOP RECORDING THE DECISION JOURNAL?</div>
+<p>What changes: new sell decisions are not recorded until you turn it on again.</p>
+<p>For how long: until you turn it on (Settings, Advanced).</p>
+<p>Undo: Settings, Advanced, Decision journal: On.</p>
+<span class="btn danger">Stop recording</span> <span class="btn sec">Keep recording</span>
+</div>
+
+<h2>Navigation (4.8)</h2>
+<div class="note">Auction house tabs: <b>Sell</b>, <b>Buy</b> (trading only). Auction Forever window (/af, AF button): Overview, Tests, Diagnostics, Settings, Sync &amp; health. Test panel: docked or detached, collapses to an 18-unit strip; hosts may show <code>TestUI.StripLine()</code>. Scanner: its own compact window; Price Broker shows its one-line status only when the Scanner is installed.</div>
+</body>
+</html>

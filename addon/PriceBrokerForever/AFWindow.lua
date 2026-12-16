@@ -5,6 +5,9 @@
 -- Tests (TestUI.lua), Diagnostics and Settings. Later deliveries plug into
 -- it without editing this file:
 --   ns.AF.RegisterSection(id, title, order, build, refresh)  a page of the window
+--   ns.AF.ReplaceSection(id, title, order, build, refresh)   take over a page
+--   ns.AF.AddOverviewLines(id, fn)  lines added to the Overview page
+--   ns.AF.RegisterCommand(word, fn, help)  an /af word
 --   ns.SettingsRegistry.Register{ key, label, kind, choices, help, section }
 --                                                     a setting shown in Settings
 --   ns.DataExt.On(field, fn)        called at load with an optional Data.lua field
@@ -75,11 +78,50 @@ end
 local Registry = { list = {}, byKey = {} }
 ns.SettingsRegistry = Registry
 
--- def = { key, label, kind = "toggle" | "choice", choices = { { value, text } },
--- help, section }. The value lives in ns.settings[key] (ns.DEFAULTS gives
--- its default); changing it fires SETTINGS_CHANGED with the key.
+-- def = { key, label, kind = "toggle" | "choice" | "number" | "readonly",
+-- choices = { { value, text } } or a function returning that list, min,
+-- max, step (number), help, section, level = "basic" | "advanced" (default
+-- basic), scope = "character" | "account" | "scanner" | "app" (default:
+-- character for ns.PER_CHARACTER keys, else account), get = function(def)
+-- -> value, set = function(def, value) -> ok, why }. Without get/set the
+-- value lives in ns.settings[key] (ns.DEFAULTS gives its default); with
+-- them the owner of the value reads and writes it (event trace, journal,
+-- the Scanner). A successful change fires SETTINGS_CHANGED with the key.
+-- A readonly entry can never be set.
+--
+-- Reading keeps three cases apart (P1-102): a value (false is a value),
+-- no value ("missing") and a getter that failed ("error"). Setting is
+-- strict: a toggle takes only true or false, a number must be finite, in
+-- range and on its step (never rounded or clamped), a choice must be one
+-- of the choices offered now. A refused change leaves everything as it was.
+Registry.KINDS = { toggle = true, choice = true, number = true, readonly = true }
+Registry.LEVELS = { basic = true, advanced = true }
+Registry.SCOPES = { character = true, account = true, scanner = true, app = true }
+
+local function finite(x)
+    return type(x) == "number" and x == x and x ~= math.huge and x ~= -math.huge
+end
+Registry.Finite = finite
+
 function Registry.Register(def)
     if type(def) ~= "table" or type(def.key) ~= "string" or Registry.byKey[def.key] then
+        return false
+    end
+    def.kind = def.kind or "choice"
+    def.level = def.level or "basic"
+    def.scope = def.scope or ((ns.PER_CHARACTER and ns.PER_CHARACTER[def.key]) and "character" or "account")
+    if not (Registry.KINDS[def.kind] and Registry.LEVELS[def.level] and Registry.SCOPES[def.scope]) then
+        return false
+    end
+    if def.kind == "number" then
+        if not (finite(def.min) and finite(def.max) and def.min <= def.max) then
+            return false
+        end
+        if def.step ~= nil and not (finite(def.step) and def.step > 0) then
+            return false
+        end
+    end
+    if (def.get ~= nil and type(def.get) ~= "function") or (def.set ~= nil and type(def.set) ~= "function") then
         return false
     end
     Registry.list[#Registry.list + 1] = def
@@ -87,32 +129,128 @@ function Registry.Register(def)
     return true
 end
 
+-- The choices of a choice entry (a list, or what its function returns), and
+-- the reason when a choices function failed.
+function Registry.Choices(def)
+    local c = def.choices
+    if type(c) == "function" then
+        local ok, list = pcall(c, def)
+        if not ok then
+            return {}, "The choices could not be read: " .. tostring(list)
+        end
+        c = list
+    end
+    return type(c) == "table" and c or {}
+end
+
+-- The current value: value, state, why. state is "ok" (value may be false),
+-- "missing" (no value and no default) or "error" (the owner's getter failed;
+-- why says how). Unknown keys are "missing".
+function Registry.Get(key)
+    local def = Registry.byKey[key]
+    if not def then
+        return nil, "missing", "Unknown setting."
+    end
+    local v
+    if def.get then
+        local ok, got = pcall(def.get, def)
+        if not ok then
+            return nil, "error", "Could not read it: " .. tostring(got)
+        end
+        v = got
+    else
+        v = ns.settings and ns.settings[key]
+        if v == nil and ns.DEFAULTS then
+            v = ns.DEFAULTS[key]
+        end
+    end
+    if v == nil then
+        return nil, "missing", "No value."
+    end
+    return v, "ok"
+end
+
+-- Sets a value: true, or false and a short reason for the player.
 function Registry.Set(key, value)
     local def = Registry.byKey[key]
     if not def then
-        return false
+        return false, "Unknown setting."
     end
-    if def.kind == "choice" then
+    if def.kind == "readonly" then
+        return false, "This value is shown here only."
+    elseif def.kind == "choice" then
+        local choices, why = Registry.Choices(def)
+        if why then
+            return false, why
+        end
         local ok = false
-        for _, c in ipairs(def.choices or {}) do
-            ok = ok or c.value == value
+        for _, c in ipairs(choices) do
+            ok = ok or (value ~= nil and c.value == value)
         end
         if not ok then
-            return false
+            return false, "Not one of the choices."
         end
     elseif def.kind == "toggle" then
-        value = value and true or false
+        if type(value) ~= "boolean" then
+            return false, "Must be On or Off."
+        end
+    elseif def.kind == "number" then
+        if type(value) == "string" then
+            value = tonumber(value)
+        end
+        if type(value) ~= "number" then
+            return false, "Not a number."
+        elseif not finite(value) then
+            return false, "Not a usable number."
+        elseif value < def.min then
+            return false, "At least " .. tostring(def.min) .. "."
+        elseif value > def.max then
+            return false, "At most " .. tostring(def.max) .. "."
+        end
+        if def.step then
+            local n = (value - def.min) / def.step
+            if math.abs(n - math.floor(n + 0.5)) > 1e-9 then
+                return false, "Must be in steps of " .. tostring(def.step) .. "."
+            end
+        end
+    end
+    if def.set then
+        local ok, done, why = pcall(def.set, def, value)
+        if not ok then
+            return false, "Could not change it: " .. tostring(done)
+        elseif done ~= true then
+            return false, why or "Could not change it."
+        end
+        if ns.Fire then
+            ns.Fire("SETTINGS_CHANGED", key)
+        end
+        return true
     end
     ns.SetSetting(key, value)
     return true
 end
 
+-- What the Settings page shows. A failed or missing read is never shown as
+-- Off or as a choice.
 function Registry.Text(def)
-    local value = ns.settings and ns.settings[def.key]
-    if def.kind == "toggle" then
-        return value and "On" or "Off"
+    local value, state, why = Registry.Get(def.key)
+    if state == "error" then
+        return "Unavailable"
+    elseif state == "missing" then
+        return "Not set"
     end
-    for _, c in ipairs(def.choices or {}) do
+    if def.kind == "readonly" then
+        return tostring(value)
+    end
+    if def.kind == "toggle" then
+        if value == true then
+            return "On"
+        elseif value == false then
+            return "Off"
+        end
+        return "Unknown (" .. tostring(value) .. ")"
+    end
+    for _, c in ipairs((Registry.Choices(def))) do
         if c.value == value then
             return c.text
         end
@@ -145,6 +283,78 @@ function AF.RegisterSection(id, title, order, build, refresh)
     if AF.frame then
         AF.BuildNav()
     end
+    return true
+end
+
+-- Replaces a section's page (report 29 §2, coordinated shell extension):
+-- used by a delivery that takes over a built-in page (Diagnostics,
+-- Settings). An already built page is dropped and built again when shown.
+function AF.ReplaceSection(id, title, order, build, refresh)
+    local old = AF.sections[id]
+    if not old then
+        return AF.RegisterSection(id, title, order, build, refresh)
+    end
+    AF.sections[id] = { id = id, title = title or old.title, order = order or old.order, build = build,
+                        refresh = refresh }
+    local f = AF.frame
+    if f then
+        if f.pages[id] then
+            f.pages[id]:Hide()
+            f.pages[id] = nil
+        end
+        if f.navButtons[id] then     -- the title may have changed
+            f.navButtons[id]:SetText(AF.sections[id].title)
+        end
+        AF.BuildNav()
+        if AF.current == id and f:IsShown() then
+            AF.Show(id)
+        end
+    end
+    return true
+end
+
+-- Lines other deliveries add to the Overview page, after the built-in
+-- ones: fn() returns a list of lines. A failing provider is counted and
+-- skipped, never stops the page.
+AF.overviewProviders = {}
+function AF.AddOverviewLines(id, fn)
+    if type(id) ~= "string" or type(fn) ~= "function" or AF.overviewProviders[id] then
+        return false
+    end
+    AF.overviewProviders[id] = fn
+    AF.overviewOrder = AF.overviewOrder or {}
+    AF.overviewOrder[#AF.overviewOrder + 1] = id
+    return true
+end
+
+function AF.ProvidedOverviewLines()
+    local out = {}
+    for _, id in ipairs(AF.overviewOrder or {}) do
+        local ok, lines = pcall(AF.overviewProviders[id])
+        if ok and type(lines) == "table" then
+            for _, line in ipairs(lines) do
+                out[#out + 1] = tostring(line)
+            end
+        elseif not ok then
+            AF.errors = (AF.errors or 0) + 1
+            AF.lastError = "overview " .. id .. ": " .. tostring(lines)
+        end
+    end
+    return out
+end
+
+-- /af words other deliveries add: AF.RegisterCommand("sync", fn, "/af sync
+-- (synchronization)"). Built-in words cannot be taken.
+AF.commands = {}
+AF.BUILTIN_COMMANDS = { [""] = true, tests = true, test = true, ["test status"] = true, diag = true,
+                        diagnostics = true, settings = true, panel = true, ["tabs short"] = true,
+                        ["tabs af"] = true }
+function AF.RegisterCommand(word, fn, help)
+    word = type(word) == "string" and word:lower() or nil
+    if not word or AF.BUILTIN_COMMANDS[word] or AF.commands[word] or type(fn) ~= "function" then
+        return false
+    end
+    AF.commands[word] = { fn = fn, help = help }
     return true
 end
 
@@ -383,6 +593,13 @@ function AF.OverviewLines()
     lines[#lines + 1] = "Event trace: " .. (ns.Diag.On() and "ON" or "off") .. "."
     lines[#lines + 1] = "The game saves what the addon recorded only at a reload or a logout;"
         .. " the app imports it within about 5 minutes and answers at the next reload."
+    local extra = AF.ProvidedOverviewLines()
+    if #extra > 0 then
+        lines[#lines + 1] = " "
+        for _, line in ipairs(extra) do
+            lines[#lines + 1] = line
+        end
+    end
     return lines
 end
 
@@ -424,16 +641,27 @@ AF.RegisterSection("settings", "Settings", 40, function(page)
         end
         label:SetText(def.label)
         local button = AF.Button(page, Registry.Text(def), 150, function()
+            local current, state = Registry.Get(def.key)
+            local ok, why = true, nil
             if def.kind == "toggle" then
-                Registry.Set(def.key, not ns.settings[def.key])
-            else
-                local choices, at = def.choices, 1
+                if state == "ok" and type(current) == "boolean" then
+                    ok, why = Registry.Set(def.key, not current)
+                else
+                    ok, why = false, "The current value could not be read; nothing was changed."
+                end
+            elseif def.kind == "choice" then
+                local choices, at = Registry.Choices(def), 1
                 for i, c in ipairs(choices) do
-                    if c.value == ns.settings[def.key] then
+                    if c.value == current then
                         at = i
                     end
                 end
-                Registry.Set(def.key, choices[at % #choices + 1].value)
+                if #choices > 0 then
+                    ok, why = Registry.Set(def.key, choices[at % #choices + 1].value)
+                end
+            end
+            if not ok and why then
+                print("|cffff6464" .. def.label .. ": " .. why .. "|r")
             end
         end)
         button:SetPoint("LEFT", label, "RIGHT", 8, 0)
@@ -520,9 +748,17 @@ function AF.Slash(text)
     elseif text == "tabs short" or text == "tabs af" then
         Registry.Set("tabLabels", text == "tabs af" and "af" or "short")
         ns.Print("Auction house tabs: " .. ns.TabLabel("sell") .. " / " .. ns.TabLabel("buy") .. ".")
+    elseif AF.commands[text] then
+        AF.commands[text].fn(text)
     else
+        local more = {}
+        for word, c in pairs(AF.commands) do
+            more[#more + 1] = c.help or ("/af " .. word)
+        end
+        table.sort(more)
         ns.Print("Commands: /af (the Auction Forever window), /af tests, /af test status, /af diag, /af settings,"
-            .. " /af panel (show the test panel), /af tabs short|af (Sell / Buy or AF Sell / AF Buy).")
+            .. " /af panel (show the test panel), /af tabs short|af (Sell / Buy or AF Sell / AF Buy)"
+            .. (#more > 0 and (", " .. table.concat(more, ", ")) or "") .. ".")
     end
 end
 
