@@ -602,6 +602,24 @@ def _import_evidence(db, f, mtime, raw, data, read_error=None) -> dict:
     return result
 
 
+def _note_missing_files(db, files) -> None:
+    """A saved file whose evidence was imported before but that is no longer
+    found is a read failure (P0-91b): its earlier evidence is kept, never
+    shown as verified from a file that cannot be read now."""
+    from . import evidence
+    try:
+        known = [p for (p,) in db.conn.execute(
+            "SELECT path FROM ev_file_state WHERE read_error IS NULL")]
+    except Exception:  # an older database: nothing to note
+        return
+    present = {str(f) for f in files}
+    for path in known:
+        if path not in present:
+            evidence.record_read_failure(db.conn, Path(path), "the file was not found at the"
+                                         " last check")
+    db.conn.commit()
+
+
 def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
     """Reads every PriceBrokerForever.lua that changed (by modification time)
     and imports it. Returns a line for the log ("" when nothing changed).
@@ -632,6 +650,14 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                 data = f.read_bytes()
             except OSError as exc:
                 log.info("Could not read %s: %s", f, exc)
+                # PR 125 review (P0-91b): shown in the Validation Center, apart
+                # from the last successful import of that file
+                try:
+                    from . import evidence
+                    evidence.record_read_failure(db.conn, f, str(exc))
+                    db.conn.commit()
+                except Exception as err:  # evidence state must never stop the check
+                    log.warning("Could not record the read failure of %s: %s", f, err)
                 continue
             if unchanged:
                 raw, read_error = None, None
@@ -698,6 +724,7 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
             # transaction, also when they failed (P0-91)
             if ev_due:
                 _import_evidence(db, f, mtime, raw, data, read_error)
+        _note_missing_files(db, files)
         db.set_meta(STATUS_KEY, json.dumps(status))
         if posts:
             from .history import mark_own_results, write_tx

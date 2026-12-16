@@ -1,6 +1,6 @@
 # 28 — 10G.2-A Evidence Foundation
 
-**Status:** implementation for independent review, revised after the first independent review (16-12-2026: P0-91, P0-92, P0-93, P1-94, P1-95; answers in §10). Not merged. It may be merged only after independent technical review, passing tests and the Product Owner's explicit approval. Design: `27_10G2_UX_DESIGN.md` §17.2, §17.7, §17.9 and §17.11.
+**Status:** revised after two independent reviews (16-12-2026). Answers to the first review are in §10; the localized corrections of the final review (P0-92b, P0-91b, P1-95b) are in §11. The Product Owner authorized the merge after these corrections, passing tests, this report and green CI. **Merge approval is not deployment acceptance:** see the deployment checklist in §12. Design: `27_10G2_UX_DESIGN.md` §17.2, §17.7, §17.9 and §17.11.
 
 **Scope (10G.2-A only).**
 * App side only; no addon change.
@@ -84,11 +84,13 @@ Lua array order is numeric. Missing indexes are counted as holes; non-array keys
 | `identical` | same rows as the head | no | yes |
 | `appended` | the head's rows, then new rows | no | yes |
 | `appended_with_eviction` | full ring: the head minus rows evicted at the front (already imported), then new rows | no | yes |
-| `partial_disappearance` | rows left the front of a ring that is not full (anomaly) | no (they were imported) | yes |
+| `partial_disappearance` | rows left the front of a ring that is not full, but newer rows follow (anomaly) | no (they were imported) | yes |
+| `ambiguous_subset` | only some of the head's rows, in order, and nothing newer: a partial or restored file looks the same | no | **no** |
 | `no_overlap_full` | full ring, nothing in common with the head: rows between may be missing | **yes** | yes |
 | `no_overlap` | not full yet nothing in common (reset, other file, loss) | **yes** | yes |
-| `ring_emptied` | empty ring whose head had rows | **yes** | yes |
-| `older_or_restored` | an older or restored file: it starts or slices the head, or every row was seen before | no | **no** |
+| `ring_emptied` | empty ring whose head had rows (a reset, or a partial or restored file) | **yes** | **no** |
+| `refilled_after_empty` | new rows after an observed empty ring; the possible loss was flagged at the emptying | no | yes |
+| `older_or_restored` | an older or restored file: its last rows start the head, or every row was seen before | no | **no** |
 | `reordered` | shares rows with the head but not as a continuation | no | **no** |
 | `clock_ambiguous` | nothing in common and older by the wall clock | no | **no** |
 | `unavailable` | ring absent or not a table (an anomaly if an earlier observation had rows) | no | no |
@@ -117,7 +119,12 @@ Lua array order is numeric. Missing indexes are counted as holes; non-array keys
 * the file was never processed;
 * the file changed;
 * the import version changed;
+* the last read of the file failed;
 * an earlier attempt on the same file failed fewer than `MAX_ATTEMPTS` (3) times.
+
+**Read failures (P0-91b).** When a saved file cannot be read (missing, locked, permissions), the failure is stored on that file's state (`read_error`, `read_error_at`). The last successful import is kept separately (`last_ok_at`, `last_ok_sha256`, `last_ok_version`), and the Validation Center says that the evidence shown comes from that import, not from the current file. A file whose evidence was imported before but is no longer found is recorded the same way. The next successful read clears the failure. Each file is isolated from the others and from the other import engines.
+
+**Import version.** The import version is part of the observation's identity, so a new version really interprets the current saved file again: it creates a new observation, compared with the head. Earlier observations keep the version that made them and are never rewritten. Saved files that are no longer on disk cannot be reinterpreted. **Retrying a file** (same version) and **reinterpreting evidence** (new version, current files only) are different things.
 
 **In `ownresults.check`.**
 * An unchanged file whose evidence is due is read again and imports **only** its evidence. Posts, journal, inventory and ledger are not imported again.
@@ -169,8 +176,8 @@ The 34 rows come from `P0_results.md` and `J_pruebas_en_juego_2.10.0.md` v3. The
 * journal gaps and conflicts, or the journal being unavailable.
 
 **Readiness.** The result carries its region, computation time and a data stamp: row counts, last row ids and import status of the tables it reads. It is shown as:
-* **current**;
-* **stale**: the data changed since;
+* **no change detected**: a lightweight check of row counts, last row ids and import status found no change. It is not a verified identity of the input, and edits in place can go unseen;
+* **stale**: a change was detected;
 * **for another region**;
 * **failed**;
 * **not computed**.
@@ -216,7 +223,7 @@ Limit: the stamp sees new and removed rows. An edit in place that keeps counts a
 * The Validation Center test now also checks that the button comes back.
 * A new test checks that a readiness failure restores the button and shows the failure.
 
-**Totals.** Full suite 1,145 passed, 18 skipped; ruff and mypy clean.
+**Totals.** Full suite 1,149 passed, 18 skipped (after the final corrections, §11); ruff and mypy clean.
 
 ## 8. Real data (read-only copies)
 
@@ -424,3 +431,71 @@ B-01 and B-07 are one row in the source; their evidence now says so.
 * Marks are written to both rings. They are counted once, from `buyTrace`; both original rows are kept and never paired by time.
 * The Test Center will get its own run and event identities, bounded storage, persistent checkpoints and minimum acknowledgement in the `tev` buffer.
 * The two legacy rings stay independent of that buffer.
+
+## 11. Final review corrections (16-12-2026)
+
+### P0-92b Ambiguous partial observations must not replace the head — **Confirmed**
+
+`classify` checked the forward continuation before the subset case, so `[A,B,C]` then `[B,C]` became `partial_disappearance` and replaced the head.
+
+**Correction.**
+* A contiguous part of the head with nothing newer is now `ambiguous_subset`. It is reported as an anomaly ("ambiguous … the head is kept") and does not become the head.
+* Only a demonstrated continuation (head rows followed by **new** rows) replaces the head.
+* An empty ring (`ring_emptied`, possible loss) no longer becomes the head either.
+* The next fill after it is `refilled_after_empty` (no second break claimed). An empty first observation followed by rows is an ordinary `appended`.
+* All observations are stored as found.
+
+**Tests.**
+* `test_a_contraction_never_replaces_the_head`: `[B,C]`, `[A,B]` and `[B]` are all ambiguous; the full head is kept and the next continuation is compared with it.
+* `test_refilling_after_an_empty_ring_is_not_a_second_break`.
+
+### P0-91b Source-file read failures — **Confirmed**
+
+**Before.** An `OSError` on stat or read only reached the log.
+
+**Correction.**
+* `record_read_failure` stores the failure on the file's state, apart from the last successful import, which is kept.
+* `due()` stays true until the file is read again, so the file recovers automatically.
+* Files no longer found are recorded too.
+* The Validation Center reports "could not be read … not verified from the current file" and the evidence state `failed`.
+* Unreadable content is never marked imported.
+
+**Import version.** The import version is now part of the observation identity, so a new version reinterprets the current file instead of returning the earlier result (§4).
+
+**Tests.**
+* `test_read_failures_are_shown_apart_from_the_last_import`: locked file, isolation between two accounts, recovery, missing file.
+* `test_a_new_import_version_really_reinterprets_the_file`.
+
+### P1-95b Honest readiness freshness — **Confirmed**
+
+**Correction.**
+* The state `current` is renamed `no_change_detected`.
+* The page says the check is lightweight and not a verified identity of the input.
+* It shows the calculation time.
+* It distinguishes "a change was detected" (stale) from "no change detected".
+* It states that the only confirmatory evaluation is the reproducible run on a backup. The display stays fail-closed.
+* No database-wide hashing was added.
+
+**Test.** `test_readiness_result_is_bound_to_region_and_data`.
+
+### Expected discoveries
+
+| Expected | Result |
+|---|---|
+| Ambiguous snapshots cannot replace a more complete reference | Confirmed (tests). |
+| File access failures cannot hide behind an earlier import | Confirmed (tests). |
+| The player can tell unavailable evidence, stale calculations and successful observations apart | Confirmed. |
+| The real-copy result is unchanged | Confirmed: 96 rows (19 + 77); `.bak` → current → current gives first → identical → already imported. The upgrade path does not import posts again. Validation Center: 0 changes, no problem. Result hash `3339ca6b…`, identical in two runs. It differs from `61a873fa…` only because import ids now include the import version. Report `/mnt/project-files/phase0/pr10g2a/real-copy-20261216-v3.json`. |
+
+Growth and speed are unchanged: 400 synthetic saves, 6.1 MB, median 5.3 ms per file.
+
+## 12. Deployment acceptance (before deploying the new app version)
+
+Merging is not deployment acceptance. Before the version with migration 27 is used on the real databases, do each step and record the result. Do not run any destructive test on the live database.
+
+1. Make a backup and verify that it can be restored (the app's backup check: VERIFIED).
+2. Record the schema version before migration, and the row counts of `my_posts`, `dj_decision`, `dj_execution`, `my_auction_results`, `snapshots` and `meta`.
+3. Start the new version so that migration 27 runs.
+4. Run `PRAGMA integrity_check` (or quick_check) on history.db, addon.db and stats.db, and compare the counts from step 2: they must be unchanged.
+5. Confirm that the evidence of the existing `PriceBrokerForever.lua` is imported: in the Validation Center, the file shows as `ok` and 19 + 77 rows or more.
+6. Confirm that the Validation Center loads, and that Compute readiness finishes or reports its failure.

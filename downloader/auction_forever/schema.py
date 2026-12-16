@@ -882,11 +882,16 @@ CREATE TABLE IF NOT EXISTS ev_file_state (
     mtime_ns       TEXT NOT NULL,
     file_sha256    TEXT,
     import_version TEXT NOT NULL,
-    status         TEXT NOT NULL,     -- ok / error / gave_up
+    status         TEXT NOT NULL,     -- never / ok / error / gave_up (of the latest attempt)
     attempts       INTEGER NOT NULL,  -- failed attempts for this mtime and version
     error          TEXT,
     last_attempt_at INTEGER NOT NULL,
-    completed_at   INTEGER            -- the ok attempt (written in its own transaction)
+    completed_at   INTEGER,           -- the latest attempt, when it was ok
+    read_error     TEXT,              -- the file could not be read at the latest check
+    read_error_at  INTEGER,
+    last_ok_at     INTEGER,           -- the last successful import (kept across failures)
+    last_ok_sha256 TEXT,
+    last_ok_version TEXT
 ) WITHOUT ROWID;
 -- In-game test results recorded before the Test Center (testhistory.py):
 -- project reference data (not tests run on this installation) with their

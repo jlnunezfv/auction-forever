@@ -2564,15 +2564,18 @@ in order, with the newest accepted observation of the ring (its head). The head'
 followed by new rows, possibly minus rows evicted from the front of a full ring, is consistent
 with no loss between the two files. A full ring the first time, a full ring with nothing in
 common with the head, a ring that emptied or a ring with nothing in common with its head is a
-**possible loss**: a flag, never a number of lost events. An older or restored file, or a
-file that shares rows with the head out of order, never becomes the head. No possible loss
+**possible loss**: a flag, never a number of lost events. Only a file that shows the head's rows followed by
+newer rows replaces the head; an older or restored file, a file with only part of the head's
+rows and nothing newer, an empty ring, or a file that shares rows with the head out of order
+never does (each is kept as found and reported). No possible loss
 found does not mean the evidence is complete, and rows written after the game last saved its
 file (a crash, a power loss) cannot be seen.
 
 **Its own processing state.** Each saved file has an evidence state (ok, error, gave up)
 apart from the app's other imports. A failure is tried again on the same file, without a new
-/reload in game, up to 3 times; a new import version imports again files an older app already
-read. The rows and the state are committed together. Accounts and installations are kept
+/reload in game, up to 3 times; a file that cannot be read (missing, locked) is shown as such,
+apart from its last successful import, and never as verified from the current file; a new
+import version interprets the current files again (earlier observations are never rewritten). The rows and the state are committed together. Accounts and installations are kept
 apart; a copy found outside a WTF account folder is an unknown source, never merged with
 another. Nothing is deleted automatically.
 

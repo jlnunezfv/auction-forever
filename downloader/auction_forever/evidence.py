@@ -74,13 +74,20 @@ CONTINUITY = {
     "appended": (False, "the head's rows, then new rows (consistent with no loss)"),
     "appended_with_eviction": (False, "the head's rows minus some evicted at the front of a"
                                       " full ring (already imported), then new rows"),
-    "partial_disappearance": (False, "rows of the head are gone from the front although the"
-                                     " ring is not full (they were imported before)"),
+    "partial_disappearance": (False, "rows of the head are gone from the front of a ring that"
+                                     " is not full, but newer rows follow (taken as the head,"
+                                     " reported as an anomaly)"),
     "no_overlap_full": (True, "ring full and nothing in common with the head: rows between"
                               " the two may have been evicted unseen"),
     "no_overlap": (True, "ring not full yet nothing in common with the head (reset, other"
                          " file or loss)"),
-    "ring_emptied": (True, "the ring is empty but its head had rows"),
+    "ring_emptied": (True, "the ring is empty but its head had rows: a reset, or a partial or"
+                           " restored file; not taken as the head"),
+    "ambiguous_subset": (False, "only some of the head's rows, in order, and nothing newer: a"
+                                " partial or restored file looks the same; not taken as the"
+                                " head"),
+    "refilled_after_empty": (False, "new rows after an observed empty ring (the possible loss"
+                                    " was flagged at the emptying)"),
     "older_or_restored": (False, "an older or restored file: not taken as the head"),
     "reordered": (False, "shares rows with the head but not as a continuation: not taken as"
                          " the head"),
@@ -232,33 +239,43 @@ def _head(conn: sqlite3.Connection, source: str, ring: str):
 
 
 def classify(head: list | None, head_newest: int | None, new: list,
-             newest: int | None, full: bool, seen_before: bool) -> tuple[str, int, bool]:
+             newest: int | None, full: bool, seen_before: bool,
+             after_empty: bool = False) -> tuple[str, int, bool]:
     """(continuity, overlap with the head, becomes head) of an observation
     `new` against the head's ordered membership. `seen_before`: every row of
-    `new` was already stored by an earlier import."""
+    `new` was already stored by an earlier import. `after_empty`: the ring's
+    latest observation was an emptied ring.
+
+    Only a demonstrated continuation replaces the head: the head's rows (or,
+    in a full ring, its tail) followed by NEW rows. An observation that holds
+    only some of the head's rows and nothing newer (a contraction, an empty
+    ring) is ambiguous (a restored or partial file looks the same) and never
+    replaces it (review P0-92b)."""
     if head is None:
         if not new:
             return "first", 0, True
         return ("first_full" if full else "first"), 0, True
     if not new:
-        return ("ring_emptied" if head else "identical"), 0, True
+        return ("ring_emptied", 0, False) if head else ("identical", 0, True)
     if new == head:
         return "identical", len(new), True
-    # forward: head[i:] is a prefix of new (i rows evicted from the front)
+    if not head:  # the head was an empty ring: everything here is new
+        return ("no_overlap_full" if full else "appended"), 0, True
+    n = len(new)
+    if n < len(head) and any(head[s:s + n] == new for s in range(len(head) - n + 1)):
+        return "ambiguous_subset", n, False
+    # forward: head[i:] is a prefix of new and new rows follow
     for i in range(len(head)):
         k = len(head) - i
-        if k <= len(new) and new[:k] == head[i:]:
+        if k < len(new) and new[:k] == head[i:]:
             if i == 0:
                 return "appended", k, True
             return ("appended_with_eviction" if full else "partial_disappearance"), k, True
-    # backward: new is older (its suffix starts the head, or it is a slice of it)
+    # backward: new is older (its suffix starts the head)
     for j in range(len(new)):
         k = len(new) - j
         if k <= len(head) and new[j:] == head[:k]:
             return "older_or_restored", k, False
-    n = len(new)
-    if any(head[s:s + n] == new for s in range(len(head) - n + 1)):
-        return "older_or_restored", n, False
     shared = len(set(head) & set(new))
     if shared:
         return "reordered", shared, False
@@ -266,6 +283,8 @@ def classify(head: list | None, head_newest: int | None, new: list,
         return "older_or_restored", 0, False
     if newest is not None and head_newest is not None and newest < head_newest:
         return "clock_ambiguous", 0, False
+    if after_empty and not full:
+        return "refilled_after_empty", 0, True
     return ("no_overlap_full" if full else "no_overlap"), 0, True
 
 
@@ -276,7 +295,9 @@ def import_ring(conn: sqlite3.Connection, source: str, ring: str, value, file_sh
     observation. Runs in the caller's transaction. Idempotent per (source,
     ring, file content)."""
     now = int(time.time() if now is None else now)
-    import_id = _sha("\x1f".join((source, ring, file_sha256)))
+    # the import version is part of the identity: a new version interprets the
+    # file again (a new observation); an earlier one is never rewritten
+    import_id = _sha("\x1f".join((source, ring, file_sha256, IMPORT_VERSION)))
     done = conn.execute("SELECT positions, continuity, possible_loss FROM ev_trace_import"
                         " WHERE import_id=?", (import_id,)).fetchone()
     if done:
@@ -341,9 +362,12 @@ def import_ring(conn: sqlite3.Connection, source: str, ring: str, value, file_sh
             anomalies.append(f"ring {state} in this file although an earlier observation had"
                              " rows")
     else:
+        last = conn.execute("SELECT continuity FROM ev_trace_import WHERE source=? AND ring=?"
+                            " AND ring_state IN ('empty', 'rows') ORDER BY rowid DESC LIMIT 1",
+                            (source, ring)).fetchone()
         continuity, overlap, becomes = classify(
             _member_ids(conn, head_id) if head_id else None, head[1] if head else None, order,
-            newest, full, bool(order) and new == 0)
+            newest, full, bool(order) and new == 0, bool(last and last[0] == "ring_emptied"))
     if order_anomalies:
         anomalies.append(f"{order_anomalies} row(s) with a wall time older than the row before")
     if holes:
@@ -360,6 +384,9 @@ def import_ring(conn: sqlite3.Connection, source: str, ring: str, value, file_sh
         anomalies.append("new rows older by the wall clock than the head's newest row")
     if continuity == "partial_disappearance":
         anomalies.append("rows left the front of a ring that is not full")
+    if continuity in ("ambiguous_subset", "ring_emptied"):
+        anomalies.append("ambiguous: fewer rows than the head and nothing newer; the head is"
+                         " kept, this observation is stored as found")
     membership_sha = _sha(json.dumps([positions_list, [
         fp for _p, _r, fp in parsed], rejected], separators=(",", ":")))
     same_as = conn.execute(
@@ -408,16 +435,38 @@ def import_file(conn: sqlite3.Connection, raw: dict, path: Path, data: bytes,
 
 def due(conn: sqlite3.Connection, path: str, mtime_ns: str) -> bool:
     """True when the evidence of this file still has to be imported: never
-    done, the file changed, the import version changed, or an earlier attempt
-    on this same file failed fewer than MAX_ATTEMPTS times."""
+    done, the file changed, the import version changed, the last read of the
+    file failed, or an earlier attempt on this same file failed fewer than
+    MAX_ATTEMPTS times."""
     try:
-        st = conn.execute("SELECT mtime_ns, import_version, status, attempts FROM"
+        st = conn.execute("SELECT mtime_ns, import_version, status, attempts, read_error FROM"
                           " ev_file_state WHERE path=?", (path,)).fetchone()
     except sqlite3.OperationalError:
         return False
-    if st is None or st[0] != mtime_ns or st[1] != IMPORT_VERSION:
+    if st is None or st[0] != mtime_ns or st[1] != IMPORT_VERSION or st[4]:
         return True
     return st[2] == "error" and st[3] < MAX_ATTEMPTS
+
+
+def _state(conn, key: str, now: int, **cols) -> None:
+    """Upsert one file's processing state; columns not given are kept (the
+    last successful import survives later failures)."""
+    if conn.execute("SELECT 1 FROM ev_file_state WHERE path=?", (key,)).fetchone() is None:
+        conn.execute("INSERT INTO ev_file_state (path, mtime_ns, import_version, status,"
+                     " attempts, last_attempt_at) VALUES (?, '', ?, 'never', 0, ?)",
+                     (key, IMPORT_VERSION, now))
+    sets = ", ".join(f"{k}=?" for k in cols)
+    conn.execute(f"UPDATE ev_file_state SET {sets} WHERE path=?", (*cols.values(), key))
+
+
+def record_read_failure(conn: sqlite3.Connection, path: Path, error: str,
+                        now: int | None = None) -> None:
+    """The saved file could not be read (missing, locked, permissions). Kept
+    apart from the last successful import, which stays as it was: evidence
+    imported earlier is never shown as verified from the current file.
+    Cleared by the next successful read (due() is true meanwhile)."""
+    now = int(time.time() if now is None else now)
+    _state(conn, str(path), now, read_error=str(error)[:500], read_error_at=now)
 
 
 def import_saved_file(conn: sqlite3.Connection, path: Path, mtime_ns: str, data: bytes,
@@ -427,7 +476,8 @@ def import_saved_file(conn: sqlite3.Connection, path: Path, mtime_ns: str, data:
     The rows and the `ok` state are written in one savepoint, so the state
     says complete only once the caller commits them together. A failure rolls
     the rows back and records the error (attempts counted per file, mtime and
-    version); the caller's other imports are not touched."""
+    version); the last successful import is kept; the caller's other imports
+    are not touched."""
     now = int(time.time() if now is None else now)
     key = str(path)
     sha = hashlib.sha256(data).hexdigest()
@@ -442,17 +492,20 @@ def import_saved_file(conn: sqlite3.Connection, path: Path, mtime_ns: str, data:
         if raw is None:
             raise ValueError(f"the file could not be read: {read_error or 'unknown error'}")
         found = import_file(conn, raw, path, data, now, mtime_ns)
-        conn.execute("INSERT OR REPLACE INTO ev_file_state VALUES (?, ?, ?, ?, ?, 'ok', ?, NULL,"
-                     " ?, ?)", (key, source, mtime_ns, sha, IMPORT_VERSION, attempts, now, now))
+        _state(conn, key, now, source=source, mtime_ns=mtime_ns, file_sha256=sha,
+               import_version=IMPORT_VERSION, status="ok", attempts=attempts, error=None,
+               last_attempt_at=now, completed_at=now, read_error=None, read_error_at=None,
+               last_ok_at=now, last_ok_sha256=sha, last_ok_version=IMPORT_VERSION)
         conn.execute("RELEASE SAVEPOINT evidence_file")
     except Exception as exc:  # recorded, retried; never stops the other imports
         conn.execute("ROLLBACK TO SAVEPOINT evidence_file")
         conn.execute("RELEASE SAVEPOINT evidence_file")
         attempts += 1
         status = "gave_up" if attempts >= MAX_ATTEMPTS else "error"
-        conn.execute("INSERT OR REPLACE INTO ev_file_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                     " NULL)", (key, source, mtime_ns, sha, IMPORT_VERSION, status, attempts,
-                                str(exc)[:500], now))
+        _state(conn, key, now, source=source, mtime_ns=mtime_ns, file_sha256=sha,
+               import_version=IMPORT_VERSION, status=status, attempts=attempts,
+               error=str(exc)[:500], last_attempt_at=now, completed_at=None,
+               read_error=None, read_error_at=None)
         return {"status": status, "attempts": attempts, "error": str(exc)}
     return {"status": "ok", "rings": {r["ring"]: {k: r.get(k) for k in (
         "positions", "new_rows", "continuity", "possible_loss", "already_imported")}
@@ -481,9 +534,11 @@ def summary(conn: sqlite3.Connection) -> dict:
     the tables do not exist; `files` empty when nothing was imported yet."""
     try:
         files = [dict(zip(("path", "source", "status", "attempts", "error", "last_attempt_at",
-                           "completed_at", "import_version"), r)) for r in conn.execute(
+                           "completed_at", "import_version", "read_error", "read_error_at",
+                           "last_ok_at", "last_ok_version"), r)) for r in conn.execute(
             "SELECT path, source, status, attempts, error, last_attempt_at, completed_at,"
-            " import_version FROM ev_file_state ORDER BY path")]
+            " import_version, read_error, read_error_at, last_ok_at, last_ok_version"
+            " FROM ev_file_state ORDER BY path")]
         for f in files:
             f["source"] = source_label(f["source"] or "")
         rings = conn.execute(

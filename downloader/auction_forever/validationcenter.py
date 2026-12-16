@@ -91,7 +91,7 @@ def evidence_state(ev: dict) -> str:
     files = ev.get("files") or []
     if not files:
         return "not_imported"
-    if any(f["status"] != "ok" for f in files):
+    if any(f["status"] != "ok" or f.get("read_error") for f in files):
         return "failed"
     return "imported"
 
@@ -99,9 +99,16 @@ def evidence_state(ev: dict) -> str:
 def evidence_problems(ev: dict) -> list[str]:
     out = []
     for f in ev.get("files") or []:
-        if f["status"] != "ok":
+        if f.get("read_error"):
+            last = (f"the evidence shown is from the last successful import"
+                    f" ({_t(f['last_ok_at'])}), not verified from the current file"
+                    if f.get("last_ok_at") else "no successful import of it yet")
+            out.append(f"Saved file {f['path']} could not be read at {_t(f['read_error_at'])}:"
+                       f" {f['read_error']}; {last}")
+        if f["status"] not in ("ok", "never"):
             out.append(f"Evidence import {f['status']} for {f['path']} (attempt {f['attempts']}):"
-                       f" {f['error']}")
+                       f" {f['error']}" + (f"; last successful import {_t(f['last_ok_at'])}"
+                                           if f.get("last_ok_at") else ""))
     for i in ev.get("imports") or []:
         for key, what in (("malformed", "malformed row(s)"),
                           ("collisions", "possible content collision(s)"),
@@ -201,8 +208,9 @@ def _t(ts) -> str:
 
 
 def readiness_state(s: dict) -> str:
-    """not_computed, failed, other_region, stale (the data changed since) or
-    current."""
+    """not_computed, failed, other_region, stale (a change was detected since)
+    or no_change_detected. The lightweight data stamp can miss edits in place:
+    no detected change is not a verified identity of the input."""
     r = s.get("readiness") or {}
     if r.get("error"):
         return "failed"
@@ -212,7 +220,7 @@ def readiness_state(s: dict) -> str:
         return "other_region"
     if r.get("data_stamp") != s.get("data_stamp"):
         return "stale"
-    return "current"
+    return "no_change_detected"
 
 
 EVIDENCE_STATE_TEXT = {
@@ -269,9 +277,16 @@ def render_html(s: dict) -> str:
     else:
         out.append(f"<p><i>{e(ev['note'])}</i></p>")
         for f in ev["files"]:
-            out.append(f"<p>File {e(f['path'])} ({e(f['source'])}): {e(f['status'])}"
-                       + (f", completed {e(_t(f['completed_at']))}" if f["completed_at"] else
-                          f", attempt {f['attempts']}: {e(str(f['error']))}") + "</p>")
+            line = f"File {f['path']} ({f['source']}): latest import {f['status']}"
+            if f["completed_at"]:
+                line += f" at {_t(f['completed_at'])}"
+            elif f["status"] not in ("ok", "never"):
+                line += f", attempt {f['attempts']}: {f['error']}"
+            if f.get("read_error"):
+                line += (f"; NOT READABLE since {_t(f['read_error_at'])} ({f['read_error']}):"
+                         " the evidence below comes from the last successful import"
+                         f" ({_t(f.get('last_ok_at'))}), not from the current file")
+            out.append(f"<p>{e(line)}</p>")
         if not ev["files"]:
             out.append("<p>No saved file processed yet: no observation, which is not the same"
                        " as zero rows.</p>")
@@ -331,10 +346,16 @@ def render_html(s: dict) -> str:
             out.append(f"<p><b>Computed for region {e(str(r.get('region')))}, not for this one."
                        " Press Compute readiness again.</b></p>")
         elif rstate == "stale":
-            out.append("<p><b>Stale: the data changed after this result was computed. Press"
-                       " Compute readiness again.</b></p>")
+            out.append("<p><b>Stale: a change in the data was detected after this result was"
+                       " computed. Press Compute readiness again.</b></p>")
+        else:
+            out.append("<p>No change detected in the data since this result was computed"
+                       " (a lightweight check of row counts and import status, not a verified"
+                       " identity of the input: edits in place can go unseen).</p>")
         out.append(f"<p><i>{e(r['note'])}; computed {e(_t(r.get('computed_at')))} for region"
-                   f" {e(str(r.get('region')))}; report {e(r['report_sha256'][:12])}</i></p>"
+                   f" {e(str(r.get('region')))}; report {e(r['report_sha256'][:12])}. For"
+                   " display only and fail-closed: the only confirmatory evaluation is the"
+                   " reproducible run on a backup.</i></p>"
                    f"<p>Project status: <b>{e(str(r['project_status']))}</b>; manifest:"
                    f" {e(str(r.get('manifest_level')))}</p><ul>")
         for k, v in (r.get("track_status") or {}).items():

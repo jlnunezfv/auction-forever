@@ -120,7 +120,8 @@ def test_absent_malformed_and_empty_rings_are_distinguished(tmp_path):
     r = _imp(db, "garbage", "s2")
     assert r["continuity"] == "unavailable" and any("although" in a for a in r["anomalies"])
     r = _imp(db, [], "s3")
-    assert (r["continuity"], r["possible_loss"]) == ("ring_emptied", True)
+    assert (r["continuity"], r["possible_loss"], r["became_head"]) == ("ring_emptied", True,
+                                                                       False)
 
 
 def test_lua_array_holes_and_order_are_kept(tmp_path):
@@ -179,10 +180,46 @@ def test_older_or_restored_file_never_becomes_the_head(tmp_path):
     _imp(db, rows[:3], "s1")
     _imp(db, rows[:5], "s2")
     r = _imp(db, rows[:3], "s1-restored")  # the older content under another file hash
-    assert (r["continuity"], r["became_head"]) == ("older_or_restored", False)
+    assert (r["continuity"], r["became_head"]) == ("ambiguous_subset", False)
     assert r["repeated_any"] == 3  # seen before, by any import
     r = _imp(db, rows, "s3")  # compared with the real head (5 rows), not the restored one
     assert (r["continuity"], r["overlap_head"]) == ("appended", 5)
+
+
+def test_a_contraction_never_replaces_the_head(tmp_path):
+    """P0-92b: [A, B, C] then [B, C]: a partial or restored file looks the
+    same as rows leaving the front, so the head stays [A, B, C]."""
+    db = _db(tmp_path)
+    a, b, c, d = _ring(0, 4)
+    _imp(db, [a, b, c], "s1")
+    for sha, obs in (("s2", [b, c]), ("s3", [a, b]), ("s4", [b])):
+        r = _imp(db, obs, sha)
+        assert (r["continuity"], r["became_head"], r["possible_loss"]) == (
+            "ambiguous_subset", False, False)
+        assert any("ambiguous" in x for x in r["anomalies"])
+    r = _imp(db, [a, b, c, d], "s5")  # still compared with the complete head
+    assert (r["continuity"], r["overlap_head"], r["became_head"]) == ("appended", 3, True)
+    # rows left the front AND newer rows follow: newer, taken, with the anomaly
+    r = _imp(db, [c, d] + _ring(10, 1), "s6")
+    assert (r["continuity"], r["became_head"]) == ("partial_disappearance", True)
+    assert db.conn.execute("SELECT COUNT(*) FROM ev_trace_import").fetchone()[0] == 6  # all kept
+
+
+def test_refilling_after_an_empty_ring_is_not_a_second_break(tmp_path):
+    db = _db(tmp_path)
+    _imp(db, _ring(0, 5), "s1")
+    r = _imp(db, [], "s2")
+    assert (r["continuity"], r["possible_loss"], r["became_head"]) == ("ring_emptied", True,
+                                                                       False)
+    r = _imp(db, _ring(100, 2), "s3")  # the game refilled the ring
+    assert (r["continuity"], r["possible_loss"], r["became_head"]) == (
+        "refilled_after_empty", False, True)
+    r = _imp(db, _ring(100, 3), "s4")
+    assert r["continuity"] == "appended"
+    # an empty first observation, then rows: an ordinary fill
+    _imp(db, [], "e1", ring="eventTrace")
+    r = _imp(db, _ring(0, 2), "e2", ring="eventTrace")
+    assert (r["continuity"], r["possible_loss"]) == ("appended", False)
 
 
 def test_no_overlap_and_older_clock_is_ambiguous(tmp_path):
@@ -307,6 +344,60 @@ def test_permanent_failure_gives_up_then_a_new_version_retries(tmp_path, monkeyp
         ("ok", "10g2a-next")]
 
 
+def test_a_new_import_version_really_reinterprets_the_file(tmp_path, monkeypatch):
+    (saved,), db_path = _setup(tmp_path)
+    ownresults.check("", str(saved), db_path, "eu")
+    monkeypatch.setattr(evidence, "IMPORT_VERSION", "10g2a-next")
+    ownresults.check("", str(saved), db_path, "eu")
+    rows = _count(db_path, "SELECT import_version, ring, continuity FROM ev_trace_import"
+                           " ORDER BY rowid")
+    assert [r[0] for r in rows] == ["10g2a-2", "10g2a-2", "10g2a-next", "10g2a-next"]
+    assert rows[2][2] == "identical"  # a new observation, compared with the head
+    assert _count(db_path, "SELECT COUNT(*) FROM ev_trace")[0][0] == 4  # contents not doubled
+
+
+def test_read_failures_are_shown_apart_from_the_last_import(tmp_path, monkeypatch):
+    _folders, db_path = _setup(tmp_path, ("ACC1", "ACC2"))
+    files = [tmp_path / "WTF" / "Account" / a / "SavedVariables" / "PriceBrokerForever.lua"
+             for a in ("ACC1", "ACC2")]
+    monkeypatch.setattr(ownresults, "broker_files", lambda *_: files)
+    ownresults.check("", "", db_path, "eu")
+    real = Path.read_bytes
+
+    def locked(self):
+        if "ACC1" in str(self):
+            raise PermissionError("locked by another program")
+        return real(self)
+    monkeypatch.setattr(Path, "read_bytes", locked)
+    files[0].touch()  # changed, so it is read again, and the read fails
+    import os
+    os.utime(files[0], ns=(files[0].stat().st_atime_ns, files[0].stat().st_mtime_ns + 10**9))
+    ownresults.check("", "", db_path, "eu")
+    db = HistoryDB(db_path)
+    s = validationcenter.summary(db.conn, "eu", now=AT)
+    db.close()
+    acc1 = next(f for f in s["evidence"]["files"] if "ACC1" in f["path"])
+    acc2 = next(f for f in s["evidence"]["files"] if "ACC2" in f["path"])
+    assert acc1["read_error"] and acc1["last_ok_at"] and acc1["status"] == "ok"
+    assert acc2["read_error"] is None  # isolated
+    assert s["evidence_state"] == "failed"
+    assert any("could not be read" in p and "not verified from the current file" in p
+               for p in s["problems"])
+    assert "NOT READABLE" in validationcenter.render_html(s)
+    monkeypatch.setattr(Path, "read_bytes", real)
+    ownresults.check("", "", db_path, "eu")  # readable again: recovered
+    assert _count(db_path, "SELECT COUNT(*) FROM ev_file_state WHERE read_error IS NOT NULL"
+                  )[0][0] == 0
+    # a file that disappears is a read failure, its evidence kept
+    files[1].unlink()
+    monkeypatch.setattr(ownresults, "broker_files", lambda *_: files[:1])
+    ownresults.check("", "", db_path, "eu")
+    st = _count(db_path, "SELECT read_error, last_ok_at FROM ev_file_state WHERE path LIKE"
+                         " '%ACC2%'")
+    assert "not found" in st[0][0] and st[0][1]
+    assert _count(db_path, "SELECT COUNT(*) FROM ev_trace")[0][0] == 8
+
+
 def test_unreadable_file_is_recorded_as_an_evidence_error(tmp_path):
     (saved,), db_path = _setup(tmp_path)
     (saved / "PriceBrokerForever.lua").write_bytes(b"PriceBrokerForeverDB = { [")
@@ -404,7 +495,9 @@ def test_readiness_result_is_bound_to_region_and_data(tmp_path):
     ready = {"computed": True, "region": "eu", "data_stamp": s["data_stamp"], "note": "n",
              "computed_at": AT, "report_sha256": "f" * 64, "project_status": "x",
              "track_status": {}}
-    assert validationcenter.readiness_state({**s, "readiness": ready}) == "current"
+    assert validationcenter.readiness_state({**s, "readiness": ready}) == "no_change_detected"
+    html = validationcenter.render_html({**s, "readiness": ready})
+    assert "not a verified identity" in html and "reproducible run on a backup" in html
     assert validationcenter.readiness_state({**s, "region": "us", "readiness": ready}) == \
         "other_region"
     evidence.import_saved_file(db.conn, PATH, "1", SAVED, {"buyTrace": _ring(0, 2)})
