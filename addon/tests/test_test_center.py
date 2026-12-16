@@ -1158,3 +1158,78 @@ class PanelTest(TestCenterCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShellExtensionTest(TestCenterCase):
+    """Coordinated shell extensions (report 29 §2, report 31 §2): later
+    deliveries plug in without editing AFWindow.lua."""
+
+    def test_replace_section_takes_over_a_built_page(self):
+        af = self.ns.AF
+        af.Show("diagnostics")
+        f = self.lua.globals().AuctionForeverFrame
+        old = f.pages["diagnostics"]
+        built = self.lua.eval("function(af) return af.ReplaceSection('diagnostics', 'Diagnostics', 30,"
+                              " function(page) page.mine = true end, function(page) Mock.refreshed ="
+                              " (Mock.refreshed or 0) + 1 end) end")(af)
+        self.assertTrue(built)
+        page = f.pages["diagnostics"]
+        self.assertTrue(page.mine)                   # rebuilt at once: it was being shown
+        self.assertNotEqual(page, old)
+        self.assertFalse(old.shown)
+        self.assertGreaterEqual(self.lua.globals().Mock.refreshed, 1)
+        self.assertFalse(af.RegisterSection("diagnostics", "x", 1, None, None))   # duplicates still refused
+
+    def test_overview_lines_from_other_deliveries(self):
+        af = self.ns.AF
+        add = self.lua.eval("function(af, id, line) return af.AddOverviewLines(id, function() return { line } end) end")
+        self.assertTrue(add(af, "sync", "Sync & health: OK"))
+        self.assertFalse(add(af, "sync", "twice"))
+        self.lua.eval("function(af) af.AddOverviewLines('broken', function() error('boom') end) end")(af)
+        lines = list(af.OverviewLines().values())
+        self.assertIn("Sync & health: OK", lines)
+        self.assertNotIn("twice", lines)
+        self.assertIn("boom", af.lastError)
+
+    def test_af_words_from_other_deliveries(self):
+        af = self.ns.AF
+        reg = self.lua.eval("function(af, w) return af.RegisterCommand(w, function() Mock.afword = w end,"
+                            " '/af ' .. w .. ' (test)') end")
+        self.assertTrue(reg(af, "sync"))
+        self.assertFalse(reg(af, "settings"))        # built-in words stay
+        self.assertFalse(reg(af, "sync"))
+        self.lua.execute('SlashCmdList.AUCTIONFOREVERWINDOW("Sync")')
+        self.assertEqual(self.lua.globals().Mock.afword, "sync")
+        self.lua.execute('SlashCmdList.AUCTIONFOREVERWINDOW("what")')
+        self.assertIn("/af sync (test)", "\n".join(self.mock.printed.values()))
+
+    def test_registry_number_readonly_level_scope(self):
+        reg = self.ns.SettingsRegistry
+        r = self.lua.eval("function(reg, d) return reg.Register(d) end")
+        t = self.lua.table_from
+        self.assertTrue(r(reg, t({"key": "tcNum", "label": "n", "kind": "number", "min": 1, "max": 10,
+                                  "step": 0.5, "level": "advanced", "scope": "account"})))
+        self.assertFalse(r(reg, t({"key": "bad1", "label": "n", "kind": "number"})))          # no range
+        self.assertFalse(r(reg, t({"key": "bad2", "label": "n", "kind": "slider"})))
+        self.assertFalse(r(reg, t({"key": "bad3", "label": "n", "kind": "toggle", "level": "expert"})))
+        self.assertTrue(reg.Set("tcNum", 3.3))
+        self.assertEqual(self.ns.settings["tcNum"], 3.5)
+        self.assertFalse(reg.Set("tcNum", 11))
+        self.assertTrue(r(reg, self.lua.eval("{ key = 'tcRead', label = 'r', kind = 'readonly',"
+                                             " get = function() return 'v1' end }")))
+        self.assertFalse(reg.Set("tcRead", "x"))
+        self.assertEqual(reg.Text(reg.byKey["tcRead"]), "v1")
+        old = reg.byKey["tabLabels"]
+        self.assertEqual((old.kind, old.level, old.scope), ("choice", "basic", "character"))   # defaults
+
+    def test_strip_line_for_host_layouts(self):
+        self.assertIsNone(self.ui.StripLine())
+        self.open_ah()
+        run = self.start("TC-02")
+        text, kind = self.ui.StripLine()
+        self.assertIn("TC-02", text)
+        self.assertIn("step 1/3", text)
+        self.assertNotIn("|c", text)
+        self.assertEqual(kind, "info")
+        self.tc.Pause(run)
+        self.assertEqual(self.ui.StripLine()[1], "pending")

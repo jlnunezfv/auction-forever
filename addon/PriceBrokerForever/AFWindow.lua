@@ -5,6 +5,9 @@
 -- Tests (TestUI.lua), Diagnostics and Settings. Later deliveries plug into
 -- it without editing this file:
 --   ns.AF.RegisterSection(id, title, order, build, refresh)  a page of the window
+--   ns.AF.ReplaceSection(id, title, order, build, refresh)   take over a page
+--   ns.AF.AddOverviewLines(id, fn)  lines added to the Overview page
+--   ns.AF.RegisterCommand(word, fn, help)  an /af word
 --   ns.SettingsRegistry.Register{ key, label, kind, choices, help, section }
 --                                                     a setting shown in Settings
 --   ns.DataExt.On(field, fn)        called at load with an optional Data.lua field
@@ -75,11 +78,28 @@ end
 local Registry = { list = {}, byKey = {} }
 ns.SettingsRegistry = Registry
 
--- def = { key, label, kind = "toggle" | "choice", choices = { { value, text } },
--- help, section }. The value lives in ns.settings[key] (ns.DEFAULTS gives
--- its default); changing it fires SETTINGS_CHANGED with the key.
+-- def = { key, label, kind = "toggle" | "choice" | "number" | "readonly",
+-- choices = { { value, text } }, min, max, step (number), help, section,
+-- level = "basic" | "advanced" (default basic), scope = "character" |
+-- "account" | "scanner" | "app" (default character), get = function()
+-- (readonly: the value shown) }. The value lives in ns.settings[key]
+-- (ns.DEFAULTS gives its default); changing it fires SETTINGS_CHANGED with
+-- the key. A readonly entry can never be set.
+Registry.KINDS = { toggle = true, choice = true, number = true, readonly = true }
+Registry.LEVELS = { basic = true, advanced = true }
+Registry.SCOPES = { character = true, account = true, scanner = true, app = true }
 function Registry.Register(def)
     if type(def) ~= "table" or type(def.key) ~= "string" or Registry.byKey[def.key] then
+        return false
+    end
+    def.kind = def.kind or "choice"
+    def.level = def.level or "basic"
+    def.scope = def.scope or "character"
+    if not (Registry.KINDS[def.kind] and Registry.LEVELS[def.level] and Registry.SCOPES[def.scope]) then
+        return false
+    end
+    if def.kind == "number" and not (type(def.min) == "number" and type(def.max) == "number"
+            and def.min <= def.max) then
         return false
     end
     Registry.list[#Registry.list + 1] = def
@@ -102,6 +122,17 @@ function Registry.Set(key, value)
         end
     elseif def.kind == "toggle" then
         value = value and true or false
+    elseif def.kind == "number" then
+        value = tonumber(value)
+        if not value or value < def.min or value > def.max then
+            return false
+        end
+        if def.step and def.step > 0 then
+            value = def.min + math.floor((value - def.min) / def.step + 0.5) * def.step
+            value = math.min(def.max, value)
+        end
+    elseif def.kind == "readonly" then
+        return false
     end
     ns.SetSetting(key, value)
     return true
@@ -109,6 +140,10 @@ end
 
 function Registry.Text(def)
     local value = ns.settings and ns.settings[def.key]
+    if def.kind == "readonly" then
+        local ok, v = pcall(def.get or function() return value end)
+        return ok and tostring(v) or "?"
+    end
     if def.kind == "toggle" then
         return value and "On" or "Off"
     end
@@ -145,6 +180,78 @@ function AF.RegisterSection(id, title, order, build, refresh)
     if AF.frame then
         AF.BuildNav()
     end
+    return true
+end
+
+-- Replaces a section's page (report 29 §2, coordinated shell extension):
+-- used by a delivery that takes over a built-in page (Diagnostics,
+-- Settings). An already built page is dropped and built again when shown.
+function AF.ReplaceSection(id, title, order, build, refresh)
+    local old = AF.sections[id]
+    if not old then
+        return AF.RegisterSection(id, title, order, build, refresh)
+    end
+    AF.sections[id] = { id = id, title = title or old.title, order = order or old.order, build = build,
+                        refresh = refresh }
+    local f = AF.frame
+    if f then
+        if f.pages[id] then
+            f.pages[id]:Hide()
+            f.pages[id] = nil
+        end
+        if f.navButtons[id] then     -- the title may have changed
+            f.navButtons[id]:SetText(AF.sections[id].title)
+        end
+        AF.BuildNav()
+        if AF.current == id and f:IsShown() then
+            AF.Show(id)
+        end
+    end
+    return true
+end
+
+-- Lines other deliveries add to the Overview page, after the built-in
+-- ones: fn() returns a list of lines. A failing provider is counted and
+-- skipped, never stops the page.
+AF.overviewProviders = {}
+function AF.AddOverviewLines(id, fn)
+    if type(id) ~= "string" or type(fn) ~= "function" or AF.overviewProviders[id] then
+        return false
+    end
+    AF.overviewProviders[id] = fn
+    AF.overviewOrder = AF.overviewOrder or {}
+    AF.overviewOrder[#AF.overviewOrder + 1] = id
+    return true
+end
+
+function AF.ProvidedOverviewLines()
+    local out = {}
+    for _, id in ipairs(AF.overviewOrder or {}) do
+        local ok, lines = pcall(AF.overviewProviders[id])
+        if ok and type(lines) == "table" then
+            for _, line in ipairs(lines) do
+                out[#out + 1] = tostring(line)
+            end
+        elseif not ok then
+            AF.errors = (AF.errors or 0) + 1
+            AF.lastError = "overview " .. id .. ": " .. tostring(lines)
+        end
+    end
+    return out
+end
+
+-- /af words other deliveries add: AF.RegisterCommand("sync", fn, "/af sync
+-- (synchronization)"). Built-in words cannot be taken.
+AF.commands = {}
+AF.BUILTIN_COMMANDS = { [""] = true, tests = true, test = true, ["test status"] = true, diag = true,
+                        diagnostics = true, settings = true, panel = true, ["tabs short"] = true,
+                        ["tabs af"] = true }
+function AF.RegisterCommand(word, fn, help)
+    word = type(word) == "string" and word:lower() or nil
+    if not word or AF.BUILTIN_COMMANDS[word] or AF.commands[word] or type(fn) ~= "function" then
+        return false
+    end
+    AF.commands[word] = { fn = fn, help = help }
     return true
 end
 
@@ -383,6 +490,13 @@ function AF.OverviewLines()
     lines[#lines + 1] = "Event trace: " .. (ns.Diag.On() and "ON" or "off") .. "."
     lines[#lines + 1] = "The game saves what the addon recorded only at a reload or a logout;"
         .. " the app imports it within about 5 minutes and answers at the next reload."
+    local extra = AF.ProvidedOverviewLines()
+    if #extra > 0 then
+        lines[#lines + 1] = " "
+        for _, line in ipairs(extra) do
+            lines[#lines + 1] = line
+        end
+    end
     return lines
 end
 
@@ -520,9 +634,17 @@ function AF.Slash(text)
     elseif text == "tabs short" or text == "tabs af" then
         Registry.Set("tabLabels", text == "tabs af" and "af" or "short")
         ns.Print("Auction house tabs: " .. ns.TabLabel("sell") .. " / " .. ns.TabLabel("buy") .. ".")
+    elseif AF.commands[text] then
+        AF.commands[text].fn(text)
     else
+        local more = {}
+        for word, c in pairs(AF.commands) do
+            more[#more + 1] = c.help or ("/af " .. word)
+        end
+        table.sort(more)
         ns.Print("Commands: /af (the Auction Forever window), /af tests, /af test status, /af diag, /af settings,"
-            .. " /af panel (show the test panel), /af tabs short|af (Sell / Buy or AF Sell / AF Buy).")
+            .. " /af panel (show the test panel), /af tabs short|af (Sell / Buy or AF Sell / AF Buy)"
+            .. (#more > 0 and (", " .. table.concat(more, ", ")) or "") .. ".")
     end
 end
 

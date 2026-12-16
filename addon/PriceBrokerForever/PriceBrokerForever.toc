@@ -6,6 +6,7 @@
 ## SavedVariables: PriceBrokerForeverDB, PriceBrokerForeverGold
 ## OptionalDeps: PriceBrokerForever_Data
 
+Style.lua
 Core.lua
 Data.lua
 Card.lua
