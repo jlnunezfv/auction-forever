@@ -11,8 +11,8 @@
 | Scope completed | Audit (§2–4), 14 mockups + alternatives (§5), safeguard matrix (§6), PO decisions (§10), implementation `BuyUI.lua` (§12), golden + safety + layout tests (§13) |
 | Remaining | Independent review → explicit PO merge approval → release PR 38 (version) → in-game session §9 |
 | Dependencies | F1 `Style.lua` tokens and `Card.lua` (F1 owns, F2 only consumes); E Diagnostics UNKNOWN control (shares `ns.BuyUI.RESOLVE` / `CanResolve`); programme doc 31 design system |
-| Shared-file changes | One TOC line (`BuyUI.lua`). Cherry-picked the coordinator's shell commits 40b862f, 9c9fc12, a2549f5, 4821686 (Style.lua, `TestUI.StripLine`) as instructed; they will drop out on rebase once PR 129 merges |
-| Tests executed | Addon suite 465 OK (436 baseline + 11 from the cherry-picked shell + 18 new in `test_buy_ui.py`); app suite untouched (no Python app change) |
+| Shared-file changes | One TOC line (`BuyUI.lua`). Rebased on main after PR 129 (shell, Style.lua, `TestUI.StripLine`) merged |
+| Tests executed | Addon suite OK after rebase on main (469 tests, 18 new in `test_buy_ui.py`); app suite untouched (no Python app change) |
 | CI | PR #128 runs the addon workflow on the pull request |
 | PR | draft, stays unmerged until independent review and explicit PO approval |
 | Operational acceptance | Not started (needs the in-game session §9) |
