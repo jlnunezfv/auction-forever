@@ -153,12 +153,12 @@ Grounded in the branches and messages of the workstreams at that time; statuses 
 
 | Workstream | Status | Branch | PR | CI | Dependencies | Next decision |
 |---|---|---|---|---|---|---|
-| Coordination | Audit and design | `claude/project-thread-dsxrnd` | opened with this revision | pending | – | PO: design system (report 31) in the consolidated visual review |
+| Coordination | Audit and design | `claude/project-thread-dsxrnd` | #129 | pending | – | PO: design system (report 31) in the consolidated visual review |
 | C — Assertions | Implementation | `claude/10g2c-verdicts` (local commit, not pushed yet) | not yet | – | B (merged); `a2549f5`, `c1733bf` | PO later: J-14 v4, preregistration v4 |
 | D — Synchronization | Implementation | `claude/10g2d-sync` | not yet | – | shell `40b862f`; `c1733bf` | – |
 | E — Diagnostics | Implementation | `claude/10g2e-settings` (295ffbc) | not yet | – | shell `40b862f` + `9c9fc12` | PO: settings classification and mockups |
-| F1 — Sell UX | Awaiting PO design feedback | `claude/project-thread-wo3pv9` (ad4e3be) | not yet | – | Style.lua; `TestUI.StripLine()`; F3 `StripLine()` | PO: layout B "order ticket" |
-| F2 — Buy UX | Awaiting PO design feedback | `claude/10g2f2-buy-ux` (acd77b1) | #128 (draft, docs only) | – | Style.lua | PO: layout A; budget stays informational; dim Confirm at 30 s |
-| F3 — Scanner UX | Awaiting PO design feedback | `claude/10g2f3-scanner-ux` | #127 (draft, docs only) | – | Style.lua | PO: compact default, "Stop asking", reading time estimate |
+| F1 — Sell UX | PO decided 18:48: layout B, Post button in advice colour, WAIT orange, Scanner footer | `claude/project-thread-wo3pv9` (ad4e3be) | not yet | – | Style.lua; `TestUI.StripLine()`; F3 `StripLine()` | – (may implement) |
+| F2 — Buy UX | PO decided 18:46: layout A, budget stays information, dim Confirm at 30 s | `claude/10g2f2-buy-ux` (acd77b1) | #128 (draft, docs only) | – | Style.lua | – (may implement) |
+| F3 — Scanner UX | PO decided 18:48: compact default, no "Stop asking", keep reading-time estimate | `claude/10g2f3-scanner-ux` | #127 (draft, docs only) | – | Style.lua | – (may implement) |
 
 No workstream is operationally validated. The Test Center itself (B) waits for the in-game session TC-01, TC-04, TC-02, TC-03, TC-05.

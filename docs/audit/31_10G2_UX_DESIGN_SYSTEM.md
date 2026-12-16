@@ -6,7 +6,7 @@ Programme brief: the Product Owner's "10G.2 Parallel Development Programme" (16-
 
 ## 1. Why one design system
 
-Today the two addons use 16 ad-hoc colour escapes (`|cffff6060` alone appears 18 times), six game font templates chosen file by file, and three meanings for orange: warning, the WAIT advice, and "controls that change state" (E's first draft). The workstreams F1 (Sell), F2 (Buy), F3 (Scanner), E (Diagnostics & Settings), D (Synchronization) and C (Verdicts) are drawing their interfaces at the same time. Without one vocabulary they would drift apart in the first week.
+Today the two addons use 16 ad-hoc colour escapes (`|cffff6060` alone appears 18 times), six game font templates chosen file by file, and three meanings for orange: warning, the WAIT advice, and "controls that change state" (E's first draft). The PO kept the first two (§6) and the third is dropped. The workstreams F1 (Sell), F2 (Buy), F3 (Scanner), E (Diagnostics & Settings), D (Synchronization) and C (Verdicts) are drawing their interfaces at the same time. Without one vocabulary they would drift apart in the first week.
 
 The system below is a set of rules and tokens, not a widget library. Each addon owns its own frames. They share only a copy of the tokens (`Style.lua`), so neither addon needs the other installed (brief §7).
 
@@ -42,9 +42,9 @@ The same file is `addon/PriceBrokerForever/Style.lua` and `addon/AuctionForeverS
 | `muted` | 9a917e | Labels, secondary values, help | yes |
 | `disabled` | 6b6457 | Disabled controls only (never the only cue) | no |
 | `ok` | 4fd16a | Done, received, within limits, the SELL advice | yes |
-| `warning` | f0a030 | Needs attention; the player can go on | yes |
+| `warning` | f0a030 | Needs attention; the player can go on. Also the WAIT advice (PO decision, §6) | yes |
 | `error` | ff6464 | Blocked, failed, refused, an UNKNOWN purchase | yes |
-| `info` | 6aa8ff | Information, pending work, the WAIT advice, links to details | yes |
+| `info` | 6aa8ff | Information, pending work, links to details | yes |
 
 ### 3.3 Contrast
 
@@ -107,9 +107,9 @@ This keeps the approved decision-first architecture of report 27. It does not re
 
 ### 4.2 Advice and warnings are different things
 
-- **Advice** (SELL, WAIT, BUY, SKIP) is a recommendation. SELL is `ok`. WAIT is `info`, because it is not a problem.
-- The orange `warning` colour is for conditions that need attention: stale data, missing estimate, own competing auction, a quote about to expire. A warning line starts with `[!]` and says what to do: "[!] Prices are 3 h old — the app has not written new ones. Import in the app, then /reload."
-- **Advice never tints a button.** The primary button looks the same whether the advice is SELL or WAIT. The player decides (from F1's conventions, adopted).
+- **Advice** (SELL, WAIT, BUY, SKIP) is a recommendation. SELL is `ok`. WAIT is orange (`warning` colour), as today: Product Owner decision of 16-12-2026 18:48 UTC. Because WAIT and warnings share a colour, they never share a mark: WAIT is always the word WAIT (with its reason), a warning line always starts with `[!]`. Colour is never the only cue.
+- Apart from WAIT, the orange `warning` colour is for conditions that need attention: stale data, missing estimate, own competing auction, a quote about to expire. A warning line starts with `[!]` and says what to do: "[!] Prices are 3 h old — the app has not written new ones. Import in the app, then /reload."
+- **The Post button follows the advice colour** (green for SELL, orange for WAIT): Product Owner decision of 16-12-2026 18:48 UTC. The button label never changes and it is never disabled by the advice: the player still decides. Other primary buttons (Buy, Confirm, Scan) keep the neutral gold style.
 
 ### 4.3 Estimates are labelled
 
@@ -200,10 +200,10 @@ The player switches between them with one control, and the choice is remembered.
 
 `docs/audit/ux/31_design_system.html` shows the tokens, status marks, buttons, the three layers on a sell card (compact and expanded), the states of §4.5 and a confirmation dialog. It is drawn inside a 800 × 538 auction house frame at scale 1. It is labelled **PROTOTYPE — not an in-game screenshot**.
 
-## 6. Decisions taken by the coordinator (can be overruled by the Product Owner)
+## 6. Decisions (coordinator, overruled where the Product Owner decided)
 
-1. WAIT advice is `info` (blue), not orange. Orange is reserved for warnings (F1 asked; the PO was also asked by F1).
-2. Advice never tints the primary button (F1's proposal, adopted).
+1. **WAIT advice is orange** (PO, 16-12-2026 18:48 UTC, answering F1's question). This overrules the coordinator's first choice (blue `info`). Orange therefore means "WAIT" or "needs attention"; the two are told apart by the word WAIT versus the `[!]` mark.
+2. **The Post button takes the advice colour** (PO, same message: "different colours"). This overrules F1's proposal of one neutral colour. The advice never disables or relabels the button.
 3. Orange does not mark controls that change behaviour (E's first draft). Those controls carry the text tag "changes behaviour" and, if consequential, a confirmation.
 4. The test panel stays TestUI's (owner: coordinator). F1 and F2 may show the current run as an 18-unit line inside their own layout through `TestUI.StripLine()` (text without colour escapes, plus a `ns.Style` status kind; nil when no run is open) and open the panel with `TestUI.ShowPanel(true)` on click. They never reparent or edit the panel.
 5. The Scanner never requires Price Broker, and Price Broker never requires the Scanner; each shows the other's status only when present.
