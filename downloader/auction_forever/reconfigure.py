@@ -27,7 +27,6 @@ TARGET_STEP = 0.05          # sell_target up when the app promises too much
 TARGET_MAX = 0.95           # ... never above this
 OWN_WEIGHT_FACTOR = 2.0     # own results weigh this much more when promises fail
 CASES_FACTOR = 2.0          # more replayed auctions when grades / errors need data
-UNDERCUT_STEP = 0.05        # cancellation check stricter / looser by this much
 LAG_SCANS_MORE = 30         # in-game scans combined when the API delay looks odd
 
 # Backtest variants (backtest.VARIANTS) as settings changes.
@@ -162,77 +161,57 @@ class _Builder:
         return self.values[key]
 
 
+# PR 10F / D1 safety review P0-83: the sale check and the hidden flow are
+# diagnostics. Their plans explain what was observed and propose no setting:
+# D1 cannot identify hidden sales or validate a parameter change, and the
+# sold share of D4 is not identified (audit reports 25 and 25A). Evaluating
+# alternative advice belongs to 10G Track A.
+INVESTIGATE_ONLY = ("These observations point to issues to investigate, not to validated"
+                    " corrections: no setting is proposed from them (audit report 25A).")
+
+
 def _sale_check(b: _Builder, result: dict, v: guide.Verdict) -> None:
     plan = b.plan
     rows = result.get("sale_check") or []
     total = guide._part(rows, "total") or {}
-    factor = guide._f(total.get("value2")) or 1.0
+    factor = guide._f(total.get("value2"))
     n = int(total.get("cases") or 0)
     relist = sum(int(r.get("cases") or 0) for r in rows
                  if r["part"] in ("relist -> sold", "undercut -> sold"))
     expired = sum(int(r.get("cases") or 0) for r in rows if r["part"] == "expired -> sold")
+    phantom = sum(int(r.get("cases") or 0) for r in rows
+                  if r["part"] in ("sold -> expired", "sold -> cancelled"))
+    shown = f"{factor:.2f}" if factor is not None else "none"
     if "sale_high" in v.rules:
         plan.problem = (
             f"The app checked {fmt.num(n)} of your own auctions against your mailbox. For"
-            f" every 100 sales the app counted, there were really about {factor * 100:.0f}"
-            f" (factor {factor:.2f}). So the app sees fewer sales than really happen: it"
-            " thinks the market buys less than it does.")
-        plan.matters = (
-            "When the app underestimates the demand, it gives lower chances to sell and"
-            " prices that are more careful (cheaper) than needed. You may be selling below"
-            " what the market would pay.")
-        hidden = (result.get("hidden_flow") or [None])[0] or {}
-        hf = guide._f(hidden.get("value2"))
-        if hf is not None and hf >= guide.FACTOR_HIGH:
-            b.change("hidden_flow", True,
-                     "Adds the sales that happen between two hourly downloads (seen only by"
-                     f" your in-game scans, factor {hf:.2f}). Both checks say sales are"
-                     " missed, so the demand is raised by that share too.")
-        if relist and n and relist >= 0.05 * n:
-            b.change("undercut", round(b.value("undercut") - UNDERCUT_STEP, 2),
-                     f"{fmt.num(relist)} real sales were taken for cancellations. Today an"
-                     " auction that vanished while a cheaper one stayed counts as 'cancelled'."
-                     " Asking for a clearly cheaper listing before saying 'cancelled' makes"
-                     " the app call fewer real sales cancellations.")
-        if expired and n and expired >= 0.05 * n:
-            b.change("expiry_clock", True,
-                     f"{fmt.num(expired)} real sales were taken for expired auctions. The"
-                     " expiry clock counts an auction that vanished before it could have"
-                     " expired as sold.", already="It already counts early vanishings as"
-                                                  " sales.")
-        plan.steps.append("Keep watching Hidden flow: if it also stays above 1.2 for weeks,"
-                          " the two checks agree that sales are missed.")
+            f" every 100 sales the app counted on them, there were about"
+            f" {(factor or 1.0) * 100:.0f} (factor {shown}): on these auctions the app saw"
+            " fewer sales than really happened.")
     elif "sale_low" in v.rules:
         plan.problem = (
             f"The app checked {fmt.num(n)} of your own auctions against your mailbox. For"
-            f" every 100 sales the app counted, there were really only about"
-            f" {factor * 100:.0f} (factor {factor:.2f}). The app counts 'phantom' sales:"
-            " auctions it believes sold but that expired or were cancelled.")
-        plan.matters = (
-            "When the app overestimates the demand, its chances to sell are too high and its"
-            " prices too bold: your auctions come back unsold more often than it says, and"
-            " you lose deposits and time.")
-        b.change("undercut", round(b.value("undercut") + UNDERCUT_STEP / 2, 3),
-                 "Counts more vanished auctions as 'cancelled' (a slightly cheaper listing that"
-                 " stayed is enough), so fewer of them are taken for sales.")
-        if b.value("hidden_flow"):
-            b.change("hidden_flow", False,
-                     "The hidden flow adds even more demand; while the app already counts too"
-                     " many sales, it only makes the chances more optimistic.")
-        b.change("sell_target", min(TARGET_MAX, b.value("sell_target") + TARGET_STEP),
-                 "Aims for a higher chance to sell, so even with the inflated chances your"
-                 " prices land where they still sell. Put it back once the factor is near 1.")
-    if "sale_relist" in v.rules and "sale_high" not in v.rules:
-        b.change("undercut", round(b.value("undercut") - UNDERCUT_STEP, 2),
-                 "Many real sales were taken for cancellations: asking for a clearly cheaper"
-                 " listing before saying 'cancelled' makes the app call fewer real sales"
-                 " cancellations.")
-    if not plan.problem:
+            f" every 100 sales the app counted on them, there were only about"
+            f" {(factor or 1.0) * 100:.0f} (factor {shown}): on these auctions the app counted"
+            " 'phantom' sales, auctions it believed sold that expired or were cancelled.")
+    else:
         plan.problem = v.text
-        plan.matters = "The demand of the market is the base of every price and chance."
-    # PR 10F safety change: the factor itself is never applied and cannot be
-    # switched on, so it is never proposed as a change.
+    plan.matters = (
+        "The check pairs auction ids without confirming they are the same auction, counts"
+        " auctions while the demand counts units with its own weights, and depends on how"
+        " outcomes are labelled. Its factor is never applied, and it cannot tell which setting"
+        " would be right.")
+    if relist:
+        plan.steps.append(f"{fmt.num(relist)} real sales were taken for cancellations (relist"
+                          " or undercut -> sold).")
+    if expired:
+        plan.steps.append(f"{fmt.num(expired)} real sales were taken for expiries (expired ->"
+                          " sold).")
+    if phantom:
+        plan.steps.append(f"{fmt.num(phantom)} counted sales were really expiries or"
+                          " cancellations (sold -> expired / cancelled).")
     plan.steps.append("The factor is a diagnostic: the app never multiplies the demand by it.")
+    plan.caution = INVESTIGATE_ONLY
 
 
 def _hidden_flow(b: _Builder, result: dict, v: guide.Verdict) -> None:
@@ -243,26 +222,15 @@ def _hidden_flow(b: _Builder, result: dict, v: guide.Verdict) -> None:
     plan.problem = (
         "The API gives one picture of the auction house an hour. Auctions posted and bought"
         " between two pictures are never seen by it, only by your in-game scans. About"
-        f" {_pct(share)} of the units your scans saw never reached an API picture: the"
-        f" demand the app counts should be about {factor:.2f} times higher.")
+        f" {_pct(share)} of the units your scans saw never reached an API picture; with the"
+        f" share bought assumed in Settings, the formula gives a factor of {factor:.2f}.")
     plan.matters = (
-        "Missed sales make the app believe items sell slower than they do: prices more"
-        " careful than needed, and 'wait' advice where a sale was likely.")
-    sale = guide._part(result.get("sale_check") or [], "total") or {}
-    sale_factor = guide._f(sale.get("value2"))
-    if sale_factor is not None and sale_factor > 1:
-        b.change("hidden_flow", True,
-                 "Raises the demand by the share of sales the hourly pictures miss. The Sale"
-                 f" check agrees (factor {sale_factor:.2f}: more true sales than counted).",
-                 already="The hidden demand is already added.")
-    elif sale_factor is not None:
-        plan.steps.append(
-            f"The Sale check does not agree (factor {sale_factor:.2f}, at or under 1): do not"
-            " turn the hidden flow on yet; one signal alone is only a hint.")
-    else:
-        plan.steps.append("The Sale check has no factor yet: wait until it confirms that sales"
-                          " are missed before adding the hidden demand.")
-    plan.steps.append("Change it only if it stays this high for several weeks.")
+        "These are listings seen in scans, not identified sales: how many of them were bought"
+        " is not known, and the scans are irregularly spaced while the formula reads each as"
+        " one hour. The Sale check cannot confirm hidden sales either.")
+    plan.steps.append("The hidden flow setting is left as it is; whether to switch it on needs"
+                      " evidence that these listings were bought.")
+    plan.caution = INVESTIGATE_ONLY
 
 
 def _backtest(b: _Builder, result: dict, v: guide.Verdict) -> None:

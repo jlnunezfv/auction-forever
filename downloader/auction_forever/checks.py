@@ -57,6 +57,11 @@ FACTOR_LIMITS = (0.5, 2.0)
 # D1 safety (PR 10F): the multiplier the statistics apply from the sale check.
 # Fixed, not a setting: reaching SALE_CHECK_MIN never switches the factor on.
 D1_APPLIED = 1.0
+# Recorded with every diagnostic this code writes (D1 safety review P1-84): the
+# application policy of the run that wrote the row. A row without it was
+# written before the change; whether its factor was applied then is not known
+# from the row (checks_guide reads it as unknown).
+D1_POLICY = "neutral"
 # Why the calculated factor is not applied (the total row's detail "status").
 D1_STATUSES = {
     "unavailable": "the check could not read its evidence (no market house, or a table is"
@@ -94,12 +99,21 @@ def _guess(outcome: str | None, signal: str | None) -> str:
     return outcome or "listed"
 
 
+# The tables the sale check's evidence comes from. sellresults reads a missing
+# table as empty, so they are checked first: unreadable evidence is not an
+# empty sample (D1 safety review P1-85).
+EVIDENCE_TABLES = ("my_posts", "my_auction_results", "auctions")
+
+
 def _post_rows(conn, region: str, houses: tuple, now: int, since: int) -> list:
     """(auction id, truth, app outcome, cancel signal) of your posts made with
     Price Broker whose game auction id is an ended API auction and whose
-    mails all came (sellresults pairing), sold or not."""
+    mails all came (sellresults pairing), sold or not. Raises
+    sqlite3.OperationalError when the evidence cannot be read."""
     from . import sellresults
 
+    for table in EVIDENCE_TABLES:
+        conn.execute(f"SELECT 1 FROM {table} LIMIT 0").fetchall()
     posts = [p for p in sellresults.load(conn, region, now, days=CHECK_DAYS).posts
              if p.get("auction_id") and p["posted_at"] >= since
              and p.get("status") in ("sold", "expired", "cancelled")]
@@ -107,13 +121,10 @@ def _post_rows(conn, region: str, houses: tuple, now: int, since: int) -> list:
         return []
     out = []
     for p in posts:
-        try:
-            row = conn.execute(
-                "SELECT outcome, cancel_signal FROM auctions WHERE region=? AND auction_id=?"
-                f" AND house_id {_in(houses)} AND ended_at IS NOT NULL",
-                (region, p["auction_id"], *houses)).fetchone()
-        except sqlite3.OperationalError:
-            return []
+        row = conn.execute(
+            "SELECT outcome, cancel_signal FROM auctions WHERE region=? AND auction_id=?"
+            f" AND house_id {_in(houses)} AND ended_at IS NOT NULL",
+            (region, p["auction_id"], *houses)).fetchone()
         if row:
             out.append((p["auction_id"], p["status"], row[0], row[1]))
     return out
@@ -126,7 +137,8 @@ def sale_check_diagnostic(conn, region: str, scope: str, houses, now: int) -> di
     D1_APPLIED) and the status saying why the candidate is not applied."""
     houses = tuple(houses)
     out: dict = {"n": 0, "true_sold": 0, "counted_sold": 0, "raw": None, "candidate": None,
-                 "applied": D1_APPLIED, "minimum": SALE_CHECK_MIN,
+                 "applied": D1_APPLIED, "application_policy": D1_POLICY,
+                 "minimum": SALE_CHECK_MIN,
                  "limits": list(FACTOR_LIMITS), "status": "unavailable"}
     rows = None
     if houses:

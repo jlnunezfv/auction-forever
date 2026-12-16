@@ -49,6 +49,9 @@ def test_the_threshold_never_applies_the_factor(conn, monkeypatch, n, status):
     assert applied == checks.D1_APPLIED == 1.0
     assert d["applied"] == 1.0 and d["status"] == status and d["n"] == n == total["cases"]
     assert d["minimum"] == checks.SALE_CHECK_MIN == 30 and d["why"] == checks.D1_STATUSES[status]
+    assert d["application_policy"] == checks.D1_POLICY == "neutral"
+    if n >= 30:
+        assert "diagnostic, not applied" in checks_guide.sale_check({"sale_check": [total]}).text
     if n == 0:
         assert d["raw"] is None and d["candidate"] is None
     elif n < 30:
@@ -137,7 +140,7 @@ def test_stored_rows_of_the_old_format_are_read_as_not_applied():
             "detail": {"true_sold": 60, "counted_sold": 45}},
            {"part": "relist -> sold", "cases": 20, "value": 0.1, "value2": None, "detail": {}}]
     v = checks_guide.sale_check({"sale_check": old})
-    assert "not applied" in v.text and "1.33" in v.headline
+    assert "applied then unknown, not applied now" in v.text and "1.33" in v.headline
 
 
 def test_hidden_flow_is_unchanged():
@@ -177,3 +180,94 @@ def test_recompute_and_export_ignore_a_candidate_factor(tmp_path, monkeypatch):
     monkeypatch.setattr(checks, "sale_check", df.legacy_sale_check)
     legacy = flag_off_scenario.run(tmp_path / "b" / "history.db")
     assert legacy["statistics"] != golden["statistics"]
+
+
+# -- review P1-84: historical and offline application provenance ----------------------------
+def _total(conn):
+    return next(r for r in checks.rows(conn, "eu", "pve_horde", "sale_check")
+                if r["part"] == "total")
+
+
+def test_offline_scenarios_record_what_they_really_apply(conn, monkeypatch):
+    monkeypatch.setattr(checks, "_post_rows", lambda *a: _rows(189, sold=60, counted=45))
+    with df.factor_mode("historical", "off") as eff:
+        f = checks.sale_check(conn, "eu", "pve_horde", (114,), 10 ** 9)
+    d = _total(conn)["detail"]
+    assert f == pytest.approx(60 / 45) == pytest.approx(d["applied"])
+    assert d["application_policy"] == "offline_legacy" and d["candidate"] == pytest.approx(f)
+    assert eff["d1_applied"].startswith("offline_legacy")
+    assert eff["production_D1_APPLIED"] == 1.0
+    assert "offline scenario" in checks_guide.sale_check(
+        {"sale_check": checks.rows(conn, "eu", "pve_horde", "sale_check")}).text
+    # below the minimum the legacy rule applies nothing, and says so
+    monkeypatch.setattr(checks, "_post_rows", lambda *a: _rows(10, sold=8, counted=4))
+    with df.factor_mode("historical", "off"):
+        assert checks.sale_check(conn, "eu", "pve_horde", (114,), 10 ** 9) is None
+    assert _total(conn)["detail"]["applied"] == 1.0
+    with df.factor_mode("off", "off") as eff:
+        assert checks.sale_check(conn, "eu", "pve_horde", (114,), 10 ** 9) is None
+    assert _total(conn)["detail"] == {"factor_mode": "off", "applied": 1.0,
+                                      "application_policy": "offline_off"}
+    assert eff["d1_applied"].startswith("offline_off")
+    # back in production: neutral, the same evidence
+    monkeypatch.setattr(checks, "_post_rows", lambda *a: _rows(189, sold=60, counted=45))
+    assert checks.sale_check(conn, "eu", "pve_horde", (114,), 10 ** 9) == 1.0
+    d = _total(conn)["detail"]
+    assert d["application_policy"] == "neutral" and d["applied"] == 1.0
+    assert d["candidate"] == pytest.approx(60 / 45)
+
+
+def test_weighted_offline_mode_records_its_factor(conn, monkeypatch):
+    monkeypatch.setattr(df, "sample", lambda *a: [])
+    monkeypatch.setattr(df, "engine_variants",
+                        lambda rows: {"count_weighted": 3.0, "used": 40, "true_sold": 30,
+                                      "expected_sold": 10.0, "counted_sold": 12,
+                                      "excluded": 0})
+    with df.factor_mode("weighted", "off"):
+        f = checks.sale_check(conn, "eu", "pve_horde", (114,), 10 ** 9)
+    d = _total(conn)["detail"]
+    assert f == 2.0 == d["applied"] and d["application_policy"] == "offline_weighted"
+
+
+def test_historical_manifests_are_not_rewritten():
+    """The stored 10F/10E run identities stay as recorded: the pinned S0r hash
+    and the 10E results hash are unchanged constants."""
+    assert df.S0R_CONTENT_SHA256.startswith("5645cfd5")
+    assert df.LABEL_BASELINE["results_sha256"].startswith("0b0f2b71")
+
+
+# -- review P1-85: unavailable evidence is not an empty sample -------------------------------
+def _db(tmp_path):
+    from auction_forever.history import HistoryDB
+    return HistoryDB(tmp_path / "history.db")
+
+
+def _schema_of(conn, table):
+    for schema in [r[1] for r in conn.execute("PRAGMA database_list")]:
+        if conn.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE type='table'"
+                        " AND name=?", (table,)).fetchone():
+            return schema
+    raise AssertionError(table)
+
+
+def test_empty_evidence_is_no_observations(tmp_path):
+    db = _db(tmp_path)
+    assert checks.sale_check(db.conn, "eu", "pve_horde", (114,), 10 ** 9) == 1.0
+    assert _total(db.conn)["detail"]["status"] == "no_observations"
+    db.close()
+
+
+@pytest.mark.parametrize("table", checks.EVIDENCE_TABLES)
+def test_a_failing_evidence_query_is_unavailable(tmp_path, table):
+    db = _db(tmp_path)
+    # a current-looking diagnostic from an earlier run
+    db.conn.execute("INSERT INTO kpi_checks VALUES ('eu', 'pve_horde', 'sale_check', 'total',"
+                    " 40, 0.7, 1.5, '{}', 1)")
+    db.conn.execute(f"DROP TABLE {_schema_of(db.conn, table)}.{table}")
+    assert checks.sale_check(db.conn, "eu", "pve_horde", (114,), 10 ** 9) == 1.0
+    rows = checks.rows(db.conn, "eu", "pve_horde", "sale_check")
+    assert len(rows) == 1 and rows[0]["cases"] == 0 and rows[0]["value2"] is None
+    d = rows[0]["detail"]
+    assert d["status"] == "unavailable" and d["applied"] == 1.0
+    assert "could not read" in checks_guide.sale_check({"sale_check": rows}).text
+    db.close()

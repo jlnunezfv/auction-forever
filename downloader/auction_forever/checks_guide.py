@@ -595,7 +595,16 @@ def sale_check(result: dict) -> Verdict:
         v.text = f"{fmt.num(n)} auctions checked; no factor (no sale counted)."
         return v
     v.headline += f" · factor {factor:.2f}"
-    state = "diagnostic, not applied"   # PR 10F safety change: D1 is never applied
+    # D1 safety change: this code never applies the factor. A row written
+    # before it carries no policy: whether its factor was applied then is not
+    # known from the row (review P1-84).
+    policy = (total.get("detail") or {}).get("application_policy")
+    if policy == checks.D1_POLICY:
+        state = "diagnostic, not applied"
+    elif policy is None:
+        state = "recorded before the D1 safety change: applied then unknown, not applied now"
+    else:
+        state = f"offline scenario, application {policy}"
     if factor > FACTOR_HIGH:
         v.tone, v.text = "orange", (f"Factor {factor:.2f} ({state}): the app sees fewer sales"
                                     " than there are, its prices lean prudent.")

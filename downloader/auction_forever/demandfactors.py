@@ -67,6 +67,12 @@ LABEL_BASELINE = {"labelintegrity": li.LABELINTEGRITY_VERSION, "labelimpact": 3,
 # (setting "Sale check: correct the demand", removed). The offline scenarios
 # that reproduce it (FH, the reproduction) use legacy_sale_check.
 LEGACY_SALE_CHECK_CORRECT = True
+# What each offline D1 mode really applies (recorded in the run and on its
+# sale check total row; D1 safety review P1-84).
+D1_OFFLINE_APPLICATION = {
+    "off": "offline_off: 1",
+    "historical": "offline_legacy: the clamped candidate from SALE_CHECK_MIN auctions on",
+    "weighted": "offline_weighted: the clamped weighted ratio from SALE_CHECK_MIN on"}
 S0R_CONTENT_SHA256 = "5645cfd5c0473d270143ca79a5b07f66cb520c08d7b5541fb6feee063dd74418"
 # Baseline comparison states (review P1-81b): only the first two are a verified
 # comparison; only "verified_identical" can count as acceptance evidence.
@@ -1174,7 +1180,8 @@ def weighted_sale_check(conn, region: str, scope: str, houses, now: int) -> floa
     factor = (None if w is None or v["used"] < checks.SALE_CHECK_MIN else min(max(w, lo), hi))
     checks._write(conn, region, scope, "sale_check", [
         ("total", v["used"], None, factor,
-         json.dumps({"factor_mode": "weighted", "true_sold": v["true_sold"],
+         json.dumps({"factor_mode": "weighted", "application_policy": "offline_weighted",
+                     "applied": 1.0 if factor is None else factor, "true_sold": v["true_sold"],
                      "expected_sold": v["expected_sold"], "counted_sold": v["counted_sold"],
                      "excluded": v["excluded"]}))], now)
     return factor
@@ -1186,14 +1193,35 @@ def legacy_sale_check(conn, region: str, scope: str, houses, now: int) -> float 
     candidate of checks.sale_check_diagnostic when the old switch was on and
     at least SALE_CHECK_MIN auctions were checked, else None."""
     d = checks.sale_check_diagnostic(conn, region, scope, houses, now)
-    return d["candidate"] if LEGACY_SALE_CHECK_CORRECT else None
+    applied = d["candidate"] if LEGACY_SALE_CHECK_CORRECT else None
+    _record_offline_application(conn, region, scope, now, applied, "offline_legacy")
+    return applied
+
+
+def _record_offline_application(conn, region: str, scope: str, now: int,
+                                applied: float | None, policy: str) -> None:
+    """The total row of an offline scenario's sale check records the factor
+    the scenario really applies (D1 safety review P1-84): never the
+    production policy's 1 when the scenario multiplies the demand."""
+    rows = checks.rows(conn, region, scope, "sale_check")
+    out = []
+    for r in rows:
+        detail = dict(r["detail"] or {})
+        if r["part"] == "total":
+            detail.update(applied=1.0 if applied is None else applied,
+                          application_policy=policy)
+        out.append((r["part"], r["cases"], r["value"], r["value2"],
+                    json.dumps(detail, sort_keys=True) if detail else None))
+    checks._write(conn, region, scope, "sale_check", out, now)
 
 
 def _no_sale_check(conn, region: str, scope: str, houses, now: int) -> None:
     """No sale factor, recorded as such (the copy's stored rows would else
     show the backup's factor)."""
     checks._write(conn, region, scope, "sale_check",
-                  [("total", 0, None, None, json.dumps({"factor_mode": "off"}))], now)
+                  [("total", 0, None, None, json.dumps({
+                      "factor_mode": "off", "applied": 1.0,
+                      "application_policy": "offline_off"}))], now)
     return None
 
 
@@ -1218,7 +1246,8 @@ def factor_mode(d1: str, d4: str):
         yield {"d1": d1, "d4": d4, "sale_check": getattr(checks.sale_check, "__name__", "?"),
                "trusted_id": "every recorded id" if d1 == "historical" else "sure ids (PR 4)",
                "SALE_CHECK_CORRECT": LEGACY_SALE_CHECK_CORRECT if d1 == "historical" else None,
-               "D1_APPLIED": checks.D1_APPLIED,
+               "d1_applied": D1_OFFLINE_APPLICATION[d1],
+               "production_D1_APPLIED": checks.D1_APPLIED,
                "SALE_CHECK_MIN": checks.SALE_CHECK_MIN, "FACTOR_LIMITS": list(checks.FACTOR_LIMITS),
                "HIDDEN_FLOW": checks.HIDDEN_FLOW, "HIDDEN_SOLD_SHARE": checks.HIDDEN_SOLD_SHARE,
                "HIDDEN_WINDOW": checks.HIDDEN_WINDOW, "exact_clock": _exact_clock()}
