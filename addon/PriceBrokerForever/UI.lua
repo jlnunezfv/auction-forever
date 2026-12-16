@@ -411,12 +411,12 @@ function UI:CreateSettingsBar(panel)
     foot:SetHeight(FOOT_HEIGHT)
     Background(foot)
     self.footer = foot
-    local send = Button(foot, "Send to the app", 112, function() UI:SendScansToApp() end)
+    local send = Button(foot, "Send to the app", 112, function() UI:RunStripAction("primary") end)
     send:SetPoint("TOPRIGHT", foot, "TOPRIGHT", -2, -1)
     Tooltip(send, "Send to the app", "The game writes the scans to disk only when the interface"
         .. " reloads (or at logout). This reloads it now, so the Auction Forever app imports them"
         .. " a few minutes later.")
-    local scan = Button(foot, "Scan now", 74, function() UI:StartFullScan() end)
+    local scan = Button(foot, "Scan now", 74, function() UI:RunStripAction("secondary") end)
     scan:SetPoint("RIGHT", send, "LEFT", -4, 0)
     Tooltip(scan, "Scan now", "A full scan of this auction house for the app (Auction Forever Scanner)."
         .. " The server allows one full scan every 15 minutes per account, shared with Auctionator and TSM.")
@@ -434,6 +434,13 @@ function UI:CreateSettingsBar(panel)
         GameTooltip:Show()
     end)
     stripHover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- Scanner API v2: a click on the line opens the Scanner's own window.
+    stripHover:SetScript("OnMouseUp", function()
+        local api = UI.ScannerAPI()
+        if api and (api.apiVersion or 1) >= 2 and type(api.OpenDetails) == "function" then
+            pcall(api.OpenDetails)
+        end
+    end)
     stripHover.elapsed = 0
     stripHover:SetScript("OnUpdate", function(self, elapsed)
         self.elapsed = self.elapsed + (elapsed or 0)
@@ -681,11 +688,81 @@ function UI.ScannerLine(status, now)
     return text .. "  ·  " .. next, tip, (status.cooldownLeft or 0) <= 0, false
 end
 
+-- Scanner API v2 (10G.2-F3, docs/audit/37): the Scanner's own status line,
+-- { kind, word, text, tip, progress, action, secondary }, drawn here as
+-- "[mark] word" in the status colour then the rest of the text. nil when the
+-- Scanner is older (apiVersion 1) or the call fails: the caller falls back to
+-- UI.ScannerLine.
+function UI.ScannerLineV2(api, now)
+    if not api or (api.apiVersion or 1) < 2 or type(api.StripLine) ~= "function" then
+        return nil
+    end
+    local ok, line = pcall(api.StripLine, now)
+    if not ok or type(line) ~= "table" or type(line.text) ~= "string" then
+        return nil
+    end
+    local word = line.word or ""
+    local rest = line.text
+    if word ~= "" and rest:sub(1, #word) == word then
+        rest = rest:sub(#word + 1)
+    end
+    local text = ns.Style.StatusText(line.kind, word ~= "" and word or nil) .. rest
+    if type(line.progress) == "number" then
+        text = text .. string.format("  (%d %%)", math.floor(line.progress * 100 + 0.5))
+    end
+    return text, line.tip, line.action, line.secondary
+end
+
+-- One footer button from a v2 action { id, label, enabled, tip } (nil hides it).
+local function ShowStripAction(button, action)
+    button:SetShown(action ~= nil)
+    if not action then
+        return
+    end
+    button:SetText(action.label or action.id or "")
+    button:SetEnabled(action.enabled ~= false and (action.id ~= "scan" or ns.ahOpen))
+    button:UnlockHighlight()
+end
+
+-- A click on a footer button: the v2 action it shows, or (Scanner API v1)
+-- Send to the app / Scan now.
+function UI:RunStripAction(slot)
+    local action = self.stripActions and self.stripActions[slot]
+    local api = UI.ScannerAPI()
+    if action and api and type(api.Run) == "function" then
+        local ok, done, message = pcall(api.Run, action.id)
+        if ok and not done and message then
+            ns.Print(message)
+        end
+        self:RefreshScanner()
+        return
+    end
+    if slot == "primary" then
+        self:SendScansToApp()
+    else
+        self:StartFullScan()
+    end
+end
+
 function UI:RefreshScanner()
     if not self.strip then
         return
     end
     local api = UI.ScannerAPI()
+    local v2text, v2tip, primary, secondary = UI.ScannerLineV2(api)
+    if v2text then
+        self.strip.text:SetText(v2text)
+        self.scannerTip = v2tip
+        self.stripActions = { primary = primary, secondary = secondary }
+        ShowStripAction(self.strip.send, primary)
+        ShowStripAction(self.strip.scan, secondary)
+        local ok, status = pcall(api.Status)
+        self:RefreshScannerHouse(ok and status or nil)
+        return
+    end
+    self.stripActions = nil
+    self.strip.send:SetText("Send to the app")
+    self.strip.scan:SetText("Scan now")
     local ok, status = false, nil
     if api then
         ok, status = pcall(api.Status)
@@ -705,6 +782,12 @@ function UI:RefreshScanner()
     else
         self.strip.send:UnlockHighlight()
     end
+    self:RefreshScannerHouse(status)
+end
+
+-- The Scanner house switch in the settings box (until E's Settings page
+-- takes it over).
+function UI:RefreshScannerHouse(status)
     local house = self.controls and self.controls.house
     if house then
         house:SetShown(status ~= nil)

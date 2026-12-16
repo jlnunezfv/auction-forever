@@ -7,14 +7,14 @@
 | Workstream | 10G.2-F1 Sell UX |
 | Branch | `claude/project-thread-wo3pv9` (stands in for `claude/10g2f1-sell-ux`: the session may push only to this branch) |
 | Baseline | main `44b8eb9` (PR 126 merged) |
-| Status | **Awaiting Product Owner design feedback** |
-| Scope done | current-state audit, 3 layouts compared, recommended layout, 12 state mockups, interaction counts |
-| Remaining | layout lock after PO feedback; implementation in `UI.lua` (+ new `SellUI*.lua` if needed); golden tests; in-game usability plan |
-| Dependencies | design system (report 31, `Style.lua` by the programme coordinator); Scanner strip contract from F3 (`AuctionForeverScanner_API.apiVersion = 2`, `StripLine`); test strip from TestUI (coordinator) |
-| Shared files | none changed yet. Planned: `Core.lua` / `.toc` one-line appends only |
-| PR | none yet (opened with the implementation, kept unmerged until independent review and PO approval) |
-| CI | not run (docs and mockups only) |
-| Operational acceptance | not started |
+| Status | **Implemented, awaiting independent review** (PR unmerged; nothing tested in game) |
+| Scope done | audit, 3 layouts, recommended layout, 12 state mockups, click counts; PO decisions 16-12 applied; layout B built in `UI.lua`; golden behaviour test; Scanner API v2 line with fallback |
+| Remaining | independent review; PO approval; in-game usability session (§9) after merge and deployment |
+| Dependencies | design system `Style.lua` (coordinator, cherry-picked e7b451a, cdc901b, bc456a8, bae28e9: the same commits as the shell PR, so they merge cleanly in either order); F3 Scanner API v2 (PR #127, used when present, fallback otherwise); TestUI.StripLine (not used: the test panel docks outside the frame, §12.13) |
+| Shared files | `UI.lua` (owned by F1). `broker_mock.lua`: +2 lines (LockHighlight/UnlockHighlight state). No change to `Core.lua`, `.toc`, `Data.lua`, `Post.lua`, `Queue.lua`, journal |
+| PR | see the PR on this branch (unmerged) |
+| CI | addon suite 449 tests green locally (`python -m unittest discover -s addon/tests`) |
+| Operational acceptance | not started (needs the game) |
 
 Mockups (PROTOTYPES, not game screenshots): `docs/audit/ux/f1/` (`f1_sell_mockups.html`, built by `build_f1_mockups.py`, rendered by `render_f1.js`):
 `f1_00_today` (audit) · `f1_01_layouts` (three layouts) · `f1_02_commodity` · `f1_03_gear` · `f1_04_wait` · `f1_05_states` (override, other quantity, no chance, stale data, no app data, own auctions, post pending, post failed) · `f1_06_test_panel` · `f1_07_conventions` · `f1_08_clicks`.
@@ -65,7 +65,7 @@ Contrary findings count as much as supporting ones; the layout is not locked unt
 * **Top bar (24 px):** chips *Price ▾ · Sell within ▾ · Duration ▾ · market*; data age dot + words; ⚙ (full Settings page, owned by E) and AF. Each chip opens a small menu.
 * **Left (214 px):** bag search (new, small), sell queue first, classes, *Priced only*.
 * **Middle:** item; **"The app recommends"** box (verb, price, horizon, chance only where estimated, cheapest live); evidence tabs *Auctions · Prices · My history · Why* (the current card split into tabs, same numbers, same functions).
-* **Right, "Your post":** quantity (of N, Max), unit price, source links (Suggested · Last · Flip), duration (segmented Auto/2/8/24 h, the advice shown under it), total, deposit, net after cut, one line comparing to the app's price, warnings as stacked notes, **Post** (one colour, says why it is off), post status line.
+* **Right, "Your post":** quantity (of N, Max), unit price, source links (Suggested · Last · Flip), duration (segmented Auto/2/8/24 h, the advice shown under it), total, deposit, net after cut, one line comparing to the app's price, warnings as stacked notes starting with `[!]` / `[X]`, **Post** (always the word "Post"; green for SELL, orange for WAIT; says why only when it cannot post, e.g. "Type a price"), post status line.
 * **Footer (20 px):** scanner line from the Scanner addon (F3 contract), with fallback to today's `UI.ScannerLine`.
 * **States:** `f1_02`–`f1_06` (standard commodity, gear, WAIT, override, other quantity, no chance, stale data, no app data, own auctions, post pending, post failed, Test Center visible).
 
@@ -86,9 +86,9 @@ The post status line only **reads** events the addon already receives (`POST_SEN
 ## 8. Risks
 
 * Three columns at 800 px: the middle is ~330 px; long item names cut with tooltip. Mitigation: verified in mock renderer, checked in game.
-* Changing the Post button tint removes a cue some players may rely on. The advice stays in the recommendation box.
+* Post keeps the advice tint (PO decision): a player could read orange as "blocked". Mitigation: the button always says "Post" and stays enabled; the reason is in the recommendation box.
 * The scanner footer depends on F3's contract; fallback keeps today's line.
-* WAIT is orange today; the programme's design system reserves orange for warnings. Needs one decision (see open questions).
+* WAIT stays orange (PO decision) while orange also means "warning" in the design system; warnings always carry `[!]` and words, so the two are told apart without colour.
 
 ## 9. In-game usability plan (after implementation, release session)
 
@@ -98,10 +98,70 @@ Tasks J1–J4 on real items, with the measures of doc 27 §17.10 (clicks, slash 
 
 Counts in `f1_08_clicks` are from code, not measurements. Mockups approximate the game's fonts and textures. The post failure text depends on the game's error codes, which are not documented for Forever.
 
-## 11. Open questions for the Product Owner
+## 11. Product Owner decisions (16-12, "Del sell: 1 si, 2 distintos colores, 3 naranja, 4 si, 5 si")
 
-1. Layout B (order ticket) as the direction?
-2. Post button: one colour always, advice only in the recommendation box?
-3. WAIT colour: keep orange (today) or another colour, since orange means "warning" in the design system?
-4. Scanner as a one-line footer of the Sell tab?
-5. A search box over the bag list (new)?
+1. Layout B (order ticket): **yes**.
+2. Post button: **distinct colours** (green SELL, orange WAIT). Clarified with the design system (report 31): Post always says "Post" and the advice never disables it.
+3. WAIT colour: **orange**.
+4. Scanner as a one-line footer: **yes**.
+5. Bag search box: **yes**.
+
+## 12. Implementation report (brief §64)
+
+### 12.1 Executive summary
+The Sell tab is rebuilt as layout B in `UI.lua`: settings chips on one bar, bag search, "The app recommends" box over evidence tabs, a "Your post" ticket with everything Post will send, a post status line and a one-line scanner footer. A golden test recorded on unchanged main shows the suggestions and Post calls are identical. Nothing is tested in game yet.
+
+### 12.2 Strategic objective
+Faster, clearer everyday selling with the recommendation and the actual post terms visible together, without touching the economic engine (brief Part V, §36).
+
+### 12.3 Current-state findings
+§2 (findings 1–11). Two more found while building: `Diag.PostPlan` ignores the per-post duration override (pre-existing, E's area, reported to E, not changed here); the preview renderer (`layout.py`) draws text unclipped, so long lines look overlapped in previews while the game cuts them (nowrap lines with fixed width).
+
+### 12.4 Implemented solution
+* **Bar** (`CreateSettingsBar`): Settings (opens the existing settings box, unchanged), chips *Price*, *Sell within*, *Duration* (`UI.CHIPS`, `UI:OpenChipMenu`, each choice calls the existing `ns.SetSetting`), market and data age (`UI.DataAgeText`: `[X] No app prices`, `[!] prices N old` past 24 h).
+* **Bag list** (214 px, was 270): search box (`UI.bagFilter`, `UI.MatchesFilter`, `UI.FilterItems`, opens hidden sections while filtering), Rescan, Priced only.
+* **Middle** (`CreateDetail`): item, **The app recommends** (decision and Why from `UI.Decision` with the *suggested* price and quantity, not the typed ones; hover = full card), tabs *Auctions · Prices · My history* (`UI.EV_TABS`, `UI:ShowEvidence`; same blocks as the old card, split with `UI.SplitBlocks` / `UI.HistoryBlocks`).
+* **Your post** (`CreateTicket`): quantity of N + Max, unit price, Suggested / Last price / Flip price, duration buttons Auto/2/8/24 h (`UI:SetPostDuration`, per post only, reset for the next item), Total, Deposit (lost if unsold), You get after the cut, a line against the suggestion (`UI.VsSuggestion`), up to 4 notes (`UI.TicketNotes`: problem `[X]`, stale `[!]`, above max `[!]`, stack warning `[!]`, own listed, chance or "Chance not estimated for N at P"), **Post**, status line.
+* **Post status** (`UI.POST_STATUS`, `UI:SetPostStatus`): `[...] Confirm in the game's dialog` → `[...] Sent, waiting` (POSTED) → `[OK] Listed HH:MM` (AUCTION_CREATED) or `[X] Refused` (AUCTION_HOUSE_SHOW_ERROR within 30 s of a post of this tab). Read only; no retry.
+* **Footer**: Scanner line. With `AuctionForeverScanner_API.apiVersion >= 2`, `UI.ScannerLineV2` draws `Style.StatusText(kind, word)` + the Scanner's text (+ progress %), the two buttons show the Scanner's `action` / `secondary` and run them with `Run(id)`; a click on the line calls `OpenDetails()`. Otherwise (or if `StripLine` fails) the old `UI.ScannerLine` with Scan now / Send to the app.
+
+### 12.5 Architectural changes
+All in `UI.lua`. No new files, no new SavedVariables (the search text and the duration override live in memory only). No new events registered beyond the three post events the tab now listens to.
+
+### 12.6 Data-contract changes
+None to the app or SavedVariables. Consumes the F3 Scanner API v2 contract read-only (`StripLine`, `Run`, `OpenDetails`, `Status` for the house switch).
+
+### 12.7 UX changes
+See §5 and the mockups `f1_02`–`f1_06` (updated to the PO decisions: Post green/orange, label "Post", `[!]` warnings). Text changes: "Send to the app (reloads the game UI)" → "Send to the app" (the tooltip says it reloads); the Post button no longer says "Post now" / "Post (wait)" but always "Post" (tint kept).
+
+### 12.8 Evidence supporting the implementation
+Golden behaviour test (§12.9); layout solver previews (`addon/tests/layout.py`, `PREVIEW_DIR`) for 8 states: simple, details, wait, wait details, queue, settings open, craft, empty, with no overlap reported by the solver; mockups.
+
+### 12.9 Regression tests
+* `addon/tests/test_sell_golden.py` + `sell_golden.json`, **recorded on main 44b8eb9 before the redesign** (commit 251f1da): 10 scenarios (default commodity, live undercut, WAIT then typed price, typed override, duration override, warning dialog, app mode, undercut %, sell within 24 h, Settings duration 2 h). For each: suggested price and quantity, decision verb, and the exact arguments of every Post call (item, quantity, unit price, duration). Passes unchanged after the redesign.
+* Updated: `test_price_broker.py` (duration buttons, flip vs suggestion), `test_sell_queue.py` (tabs, chips, footer, Scanner v2 line, actions and fallback), `test_layout.py` (overlap rules for the three columns, notes above Post).
+* Full addon suite: **449 tests, OK**.
+
+### 12.10 Integration tests
+Scanner API v2 against a mock of the contract (`test_scanner_api_v2_line_and_actions`), including fallback when `StripLine` errors. Not yet run against the real F3 branch combined; the combined run is part of the rebased-combination step before release (report 38). `git merge-tree` with current main: clean.
+
+### 12.11 Performance measurements
+Mock only (lupa, not the game): `RefreshDetail` 0.56 ms per call; filter + `RefreshBagRows` with 123 bag items 0.15 ms per keystroke. The footer refresh stays once per second as before. No SavedVariables growth.
+
+### 12.12 Expected discoveries and actual findings
+Expected: the decision line had to move to the suggested values without changing any suggestion; confirmed by the golden test. Found: `Diag.PostPlan` ignores the duration override (§12.3); the mock returned a function for unknown fields, so highlight assertions needed a real `LockHighlight` state in the mock.
+
+### 12.13 Remaining limitations
+* Nothing tested in the game: fonts, real widths at the player's UI scale and the auction-house error texts are unverified.
+* The test strip (`TestUI.StripLine`) is not drawn in the Sell tab: the Test Center panel docks outside the frame, so the Sell layout needs no room for it. If the PO wants the strip inside, it is one line above the recommendation box.
+* "Refused" is shown only for an error within 30 s of a post of this tab, the same narrow attribution as the journal; other failures stay silent.
+* Colours still use the existing literal values in `UI.lua`; moving them to `ns.Style` tokens is cosmetic and left for the release pass to avoid churn while Style.lua is under review.
+
+### 12.14 In-game acceptance plan
+§9, after merge and deployment, in this order: (1) open the auction house at real scale, check no text overflows and no Blizzard/other-addon tab is covered; (2) J1 sell a queued commodity at the suggestion; (3) J2 WAIT item: type a price and post, check the journal records the override; (4) J3 change Sell within and Duration from the chips; (5) J4 search the bags; (6) watch the status line through dialog → sent → listed, and one refused post (not enough gold) if it happens naturally; (7) Scanner line: Scan now / Send to the app from the footer; (8) TC-04 with the Test Center panel open. Count clicks against `f1_08_clicks`.
+
+### 12.15 Deployment and rollback considerations
+Addon-only change, no data migration, no SavedVariables change: rollback = install the previous Price Broker zip. No version bump here (release PR, report 38).
+
+### 12.16 What has not changed
+`Data.Suggest`, price modes, floors, craft-cost floor, `Data.ChanceFor`, `Data.Timing`, duration advice, WAIT semantics (empty price, typed price posted and journaled as override), `Post.Plan` / `Post:Post` / the warning dialog hook, journal capture and attribution, sell queue rules and auto-next, Settings values and their storage, the settings box itself, Buy tab, Scanner addon, app code.

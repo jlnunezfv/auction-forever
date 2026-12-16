@@ -45,6 +45,8 @@ body{margin:0;background:#262626;color:var(--text);font:11px/1.35 "Friz Quadrata
 .btn.link{background:none;border:none;color:var(--info);padding:0 2px;font-weight:400}
 .btn.off{opacity:.38}
 .btn.post{height:34px;line-height:32px;font-size:14px;width:100%}
+.btn.post.sell{background:linear-gradient(#2f7a2f,#1b4a1b);border-color:#4d9a4d;color:#dfffdf}
+.btn.post.wait{background:linear-gradient(#8a5a1a,#5a3a10);border-color:#c07a2a;color:#ffe8c8}
 .body{flex:1;display:flex;gap:3px;min-height:0}
 .col{background:var(--panel);border:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 .list{width:214px}
@@ -180,7 +182,7 @@ def topbar(age="2 h old", dot="d-ok", extra=""):
     </div>"""
 
 
-def foot(text="Scanner ✓ full scan 14:02 · sent to the app · next possible in 6 min", dot="d-ok", action="Scan now",
+def foot(text="Scanner [OK] full scan 14:02 · sent to the app · next possible in 6 min", dot="d-ok", action="Scan now",
          action_off=True):
     return f"""<div class="foot"><span class="dot {dot}"></span><span class="mut" style="flex:1">{text}</span>
       <span class="btn sec{' off' if action_off else ''}">{action}</span><span class="btn sec">Send to the app ⟳</span></div>"""
@@ -257,7 +259,7 @@ STD_AUCTIONS = [("22c", "200", "> 12 h", "Grumthak"), ("22c", "40", "2 - 12 h", 
 
 
 def ticket(qty="20", of="60", price=("", "", "21"), src_on="Suggested", dur="Auto · 8 h", seg_on="Auto",
-           rows=None, notes="", post="Post", post_off=False, status="", head_right="", src_note="", cmp="vs the app: same price (21c)"):
+           rows=None, notes="", post="Post", post_off=False, tone="sell", status="", head_right="", src_note="", cmp="vs the app: same price (21c)"):
     g, s, c = price
     rows = rows or [("Total", "4s 20c", True), ("Deposit (lost if unsold)", "3c", False),
                     ("You get after the 5 % cut", "3s 99c", False)]
@@ -276,7 +278,7 @@ def ticket(qty="20", of="60", price=("", "", "21"), src_on="Suggested", dur="Aut
     <div class="sum">{sums}</div>
     <div class="mut" style="font-size:10px">{cmp}</div>
     <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end">{notes}</div>
-    <span class="btn post{' off' if post_off else ''}">{post}</span>
+    <span class="btn post {tone}{' off' if post_off else ''}">{post}</span>
     <div class="status">{status}</div>"""
 
 
@@ -350,7 +352,7 @@ def page():
     # ---------------------------------------------------------------- 1 standard commodity
     parts.append(f"""<div class="shot" id="s2"><p class="cap"><span class="proto">PROTOTYPE</span><b>F1-01 · Standard commodity sale</b> (layout B, real frame size 800 × 538). The middle says what the app recommends; the right column is exactly what Post will send. Values are illustrative.</p>
 {frame(baglist(), center_std(), ticket(status="Next after Post: Sungrass (sell queue)"), foot())}
-<div class="legend"><b>Order of reading:</b> item → recommendation (verb, price, horizon, chance only where estimated) → evidence tabs → your post (quantity, unit price, source, duration, total, deposit, net) → warnings → Post. The Post button always says "Post" and has one colour; the advice never tints it. Chips open a small menu (2 clicks to change "Sell within", was 3). The scanner moves to a one-line footer (its texts come from the Scanner addon, F3).</div></div>""")
+<div class="legend"><b>Order of reading:</b> item → recommendation (verb, price, horizon, chance only where estimated) → evidence tabs → your post (quantity, unit price, source, duration, total, deposit, net) → warnings → Post. The Post button always says "Post" and takes the advice colour (green SELL, orange WAIT; PO decision 16-12); the advice never relabels or disables it. Chips open a small menu (2 clicks to change "Sell within", was 3). The scanner moves to a one-line footer (its texts come from the Scanner addon, F3).</div></div>""")
 
     # ---------------------------------------------------------------- 2 gear
     gear_rec = rec("SELL", "sell", "3g 80s · sell within 24 h",
@@ -361,7 +363,7 @@ def page():
     gear_ticket = ticket(qty="1", of="1", price=("3", "80", "0"), dur="Auto · 24 h (app advice)", seg_on="Auto", cmp="vs the app: same price (3g 80s)",
                          rows=[("Total", "3g 80s", True), ("Deposit (lost if unsold)", "12s", False),
                                ("You get after the 5 % cut", "3g 61s", False)],
-                         notes='<div class="note i">ⓘ Gear: one auction per item. The history is for this item + suffix, not a chance at 3g 80s.</div>')
+                         notes='<div class="note i">[i] Gear: one auction per item. The history is for this item + suffix, not a chance at 3g 80s.</div>')
     parts.append(f"""<div class="shot" id="s3"><p class="cap"><span class="proto">PROTOTYPE</span><b>F1-02 · Gear sale.</b> Same layout, different hierarchy: no stack quantity, the deposit matters more, and the "chance" is the item's own history (never shown as a chance at this price).</p>
 {frame(baglist("Ironforge Breastplate").replace('Bracers of the Bear <span class="mut"></span></span><span class="badge wait">WAIT</span></div><div class="sec">TRADE', 'Bracers of the Bear <span class="mut"></span></span><span class="badge wait">WAIT</span></div><div class="sec">TRADE'), gear_center, gear_ticket, foot())}
 <div class="legend"><b>Differences gear vs commodity:</b> quantity fixed at 1 (Max hidden); the recommendation line names the suffix; the evidence tab lists single auctions of the same item + suffix; a note explains what the history means. Prices and the duration advice come from the same functions as today.</div></div>""")
@@ -374,11 +376,11 @@ def page():
                               ("40c", "200", "> 12 h", "Pell")])
     wait_ticket = ticket(qty="6", of="6", price=("", "", ""), src_on="", dur="Auto · 24 h", cmp="the app recommends WAIT: no price",
                          rows=[("Total", "—", True), ("Deposit (lost if unsold)", "—", False), ("You get after the 5 % cut", "—", False)],
-                         notes='<div class="note w">▲ No price on purpose (WAIT). Type one to post anyway: it is recorded as your choice.</div>',
-                         post="Type a price", post_off=True)
+                         notes='<div class="note w">[!] No price on purpose (WAIT). Type one to post anyway: it is recorded as your choice.</div>',
+                         post="Type a price", post_off=True, tone="wait")
     parts.append(f"""<div class="shot" id="s4"><p class="cap"><span class="proto">PROTOTYPE</span><b>F1-03 · WAIT.</b> The recommendation says how long; the post ticket stays empty until you type a price. Auctions under your floor are marked.</p>
 {frame(baglist("Wildvine"), head("Wildvine", "q1", "6 in bags") + wait_rec + evtabs(count="5") + wait_ev, wait_ticket, foot())}
-<div class="legend"><b>Unchanged semantics:</b> WAIT leaves the price empty (waitAboveCheapest), you can still type a price, and that post is journaled as your override. The Post button says why it is off ("Type a price"); it is not tinted orange as today.</div></div>""")
+<div class="legend"><b>Unchanged semantics:</b> WAIT leaves the price empty (waitAboveCheapest), you can still type a price, and that post is journaled as your override. Post keeps the orange WAIT tint (PO decision 16-12) and says why it is off ("Type a price", the empty price, not the advice). Type a price and it says "Post" again, still orange.</div></div>""")
 
     # ---------------------------------------------------------------- crops 4..11
     def cropbox(label, center, tk, note):
@@ -390,13 +392,13 @@ def page():
         center_std(),
         ticket(price=("", "", "25"), src_on="", cmp="vs the app: 4c above its 21c", rows=[("Total", "5s", True), ("Deposit (lost if unsold)", "3c", False), ("You get after the 5 % cut", "4s 75c", False)],
                src_note='<div class="mut" style="padding-left:57px;color:var(--own)">Your price · app said 21c</div>',
-               notes='<div class="note w">▲ 3c above the cheapest other auction (22c, live).</div><div class="note i">ⓘ No chance estimated at 25c.</div>'),
+               notes='<div class="note w">[!] 3c above the cheapest other auction (22c, live).</div><div class="note i">[i] No chance estimated at 25c.</div>'),
         "The recommendation stays on screen (middle) while the ticket shows your price in neutral purple, labelled \"Your price\". \"Suggested\" brings back the add-on's suggestion; it is a plain link, not a highlighted button."))
     # 5 different stack quantity
     c.append(cropbox("F1-05 · Different quantity than the estimate",
         center_std(recbox=rec("SELL", "sell", "21c each · sell within 8 h", 'chance 81 % was estimated for 20 units <span class="tag est">estimated</span>, not for 60')),
         ticket(qty="60", rows=[("Total", "12s 60c", True), ("Deposit (lost if unsold)", "9c", False), ("You get after the 5 % cut", "11s 97c", False)],
-               notes='<div class="note w">▲ 60 is more than the 14 sold on a usual day: it may take days. Post part of it?</div><div class="note i">ⓘ No chance estimated for 60 units.</div>'),
+               notes='<div class="note w">[!] 60 is more than the 14 sold on a usual day: it may take days. Post part of it?</div><div class="note i">[i] No chance estimated for 60 units.</div>'),
         "A chance is shown only for the price, quantity and horizon it was estimated for (Data.ChanceFor). Otherwise the box says which quantity it was for. The stack warning (Data.StackWarning) is never cut off any more."))
     # 6 missing probability
     c.append(cropbox("F1-06 · No chance estimated",
@@ -406,31 +408,31 @@ def page():
     # 7 stale data
     c.append(cropbox("F1-07 · Stale market data",
         center_std(recbox=rec("SELL", "sell", "21c each · sell within 8 h", 'app prices are <b style="color:var(--warn)">31 h old</b> · cheapest other 22c <span class="tag live">live</span>', "stale")),
-        ticket(notes='<div class="note w">▲ App prices 31 h old: open the app and press Download API, then Import in-game.</div>'),
-        "The top bar dot turns orange (▲ + words, not colour only); the recommendation box gets a dashed edge; the live auctions still come from the game now. Post is not blocked, as today."))
+        ticket(notes='<div class="note w">[!] App prices 31 h old: open the app and press Download API, then Import in-game.</div>'),
+        "The top bar dot turns orange ([!] + words, not colour only); the recommendation box gets a dashed edge; the live auctions still come from the game now. Post is not blocked, as today."))
     # 8 no market data
     c.append(cropbox("F1-08 · No app data for this item",
         head("Frost Oil", "q1", "3 in bags") + rec("NO PRICE", "none", "The app has no price for Frost Oil", 'cheapest other auction 1s 2c <span class="tag live">live</span>') + evtabs(count="3")
         + auctions_table([("1s 2c", "5", "> 12 h", "Morv"), ("1s 10c", "20", "> 12 h", "Pell"), ("1s 40c", "2", "2 - 12 h", "Tessa")]),
-        ticket(qty="3", of="3", price=("", "", ""), src_on="", cmp="no app price to compare", rows=[("Total", "—", True), ("Deposit", "—", False), ("After the cut", "—", False)],
-               notes='<div class="note i">ⓘ Type a price, or click an auction to undercut it.</div>', post="Type a price", post_off=True),
+        ticket(qty="3", of="3", price=("", "", ""), src_on="", tone="", cmp="no app price to compare", rows=[("Total", "—", True), ("Deposit", "—", False), ("After the cut", "—", False)],
+               notes='<div class="note i">[i] Type a price, or click an auction to undercut it.</div>', post="Type a price", post_off=True),
         "No invented numbers: the Prices tab says \"no app data\"; the live auctions are still shown."))
     # 9 own competing auctions
     c.append(cropbox("F1-09 · You already have auctions of this item",
         center_std(ev=auctions_table([("22c", "200", "> 12 h", "Grumthak"), ("24c", "120", "> 12 h", "You", "mine"), ("24c", "60", "2 - 12 h", "You", "mine"),
                                       ("25c", "60", "> 12 h", "Morv"), ("27c", "20", "30 min - 2 h", "Tessa")])),
-        ticket(notes='<div class="note i">ⓘ You have 180 listed (24c). The app does not count them as competition; this post adds to them.</div>'),
+        ticket(notes='<div class="note i">[i] You have 180 listed (24c). The app does not count them as competition; this post adds to them.</div>'),
         "Your rows are blue with \"You\"; the note is the card's existing note (e.mine) moved next to Post. No new rule: nothing stops or changes the post."))
     # 10 posting pending
     c.append(cropbox("F1-10 · Post sent, waiting",
         center_std(),
-        ticket(notes='<div class="note i">⏳ Confirm the post in the game\'s dialog.</div>', post="Post", post_off=True,
+        ticket(notes='<div class="note i">[...] Confirm the post in the game\'s dialog.</div>', post="Post", post_off=True,
                status="Waiting for your answer in the game's dialog"),
-        "Two waits are told apart: the game's own warning dialog (AUCTION_HOUSE_POST_WARNING, needs your click there) and \"Sent · waiting for the auction house\" until AUCTION_HOUSE_AUCTION_CREATED arrives; then \"✓ Listed 14:33\". Today the tab says \"Posted\" as soon as it is sent."))
+        "Two waits are told apart: the game's own warning dialog (AUCTION_HOUSE_POST_WARNING, needs your click there) and \"Sent · waiting for the auction house\" until AUCTION_HOUSE_AUCTION_CREATED arrives; then \"[OK] Listed 14:33\". Today the tab says \"Posted\" as soon as it is sent."))
     # 11 posting failed
     c.append(cropbox("F1-11 · Post failed",
         center_std(),
-        ticket(notes='<div class="note e">✖ The auction house refused the post (not enough gold for the deposit, or the item moved). Nothing was listed.</div>',
+        ticket(notes='<div class="note e">[X] The auction house refused the post (not enough gold for the deposit, or the item moved). Nothing was listed.</div>',
                status="Failed 14:34 · the items are still in your bags"),
         "Shown from AUCTION_HOUSE_SHOW_ERROR after a post of this tab (the journal already records it; the tab will read the same event). Post is enabled again; no automatic retry."))
     parts.append(f'<div class="shot" id="s5"><p class="cap"><span class="proto">PROTOTYPE</span><b>F1-04 … F1-11 · States of the middle and right columns</b> (the list and the bars are the same as F1-01).</p><div class="crops">{"".join(c)}</div></div>')
@@ -442,8 +444,8 @@ def page():
                ticket(), foot())
     tp = """<div class="tp"><div class="h">▣ Test Center<span class="grow"></span>— ⇱ ✕</div><div class="b">
 <b>J-12 · Post a stack and see it listed</b><br><span class="mut">Session A · 16-12</span><br>
-✓ journal on<br>✓ Linen Cloth ×60 in bags<br>☐ auction house open (you)<br>
-<b>Steps</b><br>1 ✓ open Linen Cloth in Sell<br>2 ▶ post 20 at any price<br>3 ○ reload (button)<br>
+[OK] journal on<br>[OK] Linen Cloth ×60 in bags<br>☐ auction house open (you)<br>
+<b>Steps</b><br>1 [OK] open Linen Cloth in Sell<br>2 ▶ post 20 at any price<br>3 ○ reload (button)<br>
 <span class="mut">The panel never covers Post, Buy or Confirm.</span></div></div>"""
     parts.append(f"""<div class="shot" id="s6"><p class="cap"><span class="proto">PROTOTYPE</span><b>F1-12 · Selling with the Test Center panel visible.</b> The panel (300 × 196, TestUI.lua) docks outside the auction house frame; the test strip is a line in the middle column, so the ticket and Post keep their place.</p>
 <div class="wrap">{ah}{tp}</div>
@@ -454,9 +456,9 @@ def page():
 <table class="tbl">
 <tr><th>Thing</th><th>Rule</th></tr>
 <tr><td>Verbs and their colours</td><td><span class="sw" style="background:#4dff4d"></span>SELL / BUY <span class="sw" style="background:#ff8c1a"></span>WAIT <span class="sw" style="background:#b99bff"></span>YOUR PRICE <span class="sw" style="background:#9d9d9d"></span>NO PRICE <span class="sw" style="background:#ff6060"></span>UNKNOWN / failed. Always the word too: colour never carries meaning alone.</td></tr>
-<tr><td>Messages</td><td>✖ error (red box) · ▲ warning (orange) · ⓘ information (blue) · ✓ done (green) · ⏳ waiting. Glyph + words; next to the button they are about.</td></tr>
+<tr><td>Messages</td><td>[X] error (red box) · [!] warning (orange) · [i] information (blue) · [OK] done (green) · [...] waiting. Glyph + words; next to the button they are about.</td></tr>
 <tr><td>Provenance tags</td><td><span class="tag live">live</span> observed in the game now · <span class="tag est">estimated</span> by the app (dashed) · <span class="tag nr">not recorded</span>.</td></tr>
-<tr><td>Buttons</td><td>One primary (red Blizzard button) per view: Post, Ask price/Confirm, Scan. Secondary: plain grey. Links (blue text) for sources and "Details". Disabled = 38 % opacity and the button says why (e.g. "Type a price"). Advice never tints a button.</td></tr>
+<tr><td>Buttons</td><td>One primary (red Blizzard button) per view: Post, Ask price/Confirm, Scan. Secondary: plain grey. Links (blue text) for sources and "Details". Disabled = 38 % opacity and the button says why (e.g. "Type a price"). Exception (PO decision 16-12): Post takes the advice colour, green SELL / orange WAIT, but always says "Post" and the advice never disables it.</td></tr>
 <tr><td>Text sizes</td><td>GameFontNormalLarge item name · GameFontNormal verb box line · GameFontHighlightSmall body · GameFontDisableSmall labels. No text smaller than the game's small font.</td></tr>
 <tr><td>Spacing</td><td>4 px grid; rows 18 px; bars 24 px; primary button 34 px high. Columns separated by 3 px.</td></tr>
 <tr><td>Progressive disclosure</td><td>Decision and the terms of the action are always visible. Evidence in tabs (Auctions · Prices · My history · Why). Diagnostics in the AF window (E). Nothing that changes what a button sends is hidden.</td></tr>

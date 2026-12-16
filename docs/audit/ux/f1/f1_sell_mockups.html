@@ -34,6 +34,8 @@ body{margin:0;background:#262626;color:var(--text);font:11px/1.35 "Friz Quadrata
 .btn.link{background:none;border:none;color:var(--info);padding:0 2px;font-weight:400}
 .btn.off{opacity:.38}
 .btn.post{height:34px;line-height:32px;font-size:14px;width:100%}
+.btn.post.sell{background:linear-gradient(#2f7a2f,#1b4a1b);border-color:#4d9a4d;color:#dfffdf}
+.btn.post.wait{background:linear-gradient(#8a5a1a,#5a3a10);border-color:#c07a2a;color:#ffe8c8}
 .body{flex:1;display:flex;gap:3px;min-height:0}
 .col{background:var(--panel);border:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 .list{width:214px}
@@ -217,16 +219,16 @@ tr.hot td{background:#2a2414}
     <div class="sum"><div class=big><span>Total</span><span>4s 20c</span></div><div><span>Deposit (lost if unsold)</span><span>3c</span></div><div><span>You get after the 5 % cut</span><span>3s 99c</span></div></div>
     <div class="mut" style="font-size:10px">vs the app: same price (21c)</div>
     <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"></div>
-    <span class="btn post">Post</span>
+    <span class="btn post sell">Post</span>
     <div class="status">Next after Post: Sungrass (sell queue)</div></div>
     </div>
-    <div class="foot"><span class="dot d-ok"></span><span class="mut" style="flex:1">Scanner ✓ full scan 14:02 · sent to the app · next possible in 6 min</span>
+    <div class="foot"><span class="dot d-ok"></span><span class="mut" style="flex:1">Scanner [OK] full scan 14:02 · sent to the app · next possible in 6 min</span>
       <span class="btn sec off">Scan now</span><span class="btn sec">Send to the app ⟳</span></div>
   </div>
   <div class="gold">1,204<i>g</i> 33<i style="color:#c0c0c0">s</i> 10<i style="color:#e08040">c</i></div>
   <div class="tabs"><div class="tab">Browse</div><div class="tab">Auctions</div><div class="tab on">Sell</div><div class="tab">Buy</div></div>
 </div>
-<div class="legend"><b>Order of reading:</b> item → recommendation (verb, price, horizon, chance only where estimated) → evidence tabs → your post (quantity, unit price, source, duration, total, deposit, net) → warnings → Post. The Post button always says "Post" and has one colour; the advice never tints it. Chips open a small menu (2 clicks to change "Sell within", was 3). The scanner moves to a one-line footer (its texts come from the Scanner addon, F3).</div></div>
+<div class="legend"><b>Order of reading:</b> item → recommendation (verb, price, horizon, chance only where estimated) → evidence tabs → your post (quantity, unit price, source, duration, total, deposit, net) → warnings → Post. The Post button always says "Post" and takes the advice colour (green SELL, orange WAIT; PO decision 16-12); the advice never relabels or disables it. Chips open a small menu (2 clicks to change "Sell within", was 3). The scanner moves to a one-line footer (its texts come from the Scanner addon, F3).</div></div>
 <div class="shot" id="s3"><p class="cap"><span class="proto">PROTOTYPE</span><b>F1-02 · Gear sale.</b> Same layout, different hierarchy: no stack quantity, the deposit matters more, and the "chance" is the item's own history (never shown as a chance at this price).</p>
 
 <div class="ah">
@@ -258,11 +260,11 @@ tr.hot td{background:#2a2414}
     <div class="mut" style="padding-left:57px;margin-top:-3px">Auto · 24 h (app advice)</div>
     <div class="sum"><div class=big><span>Total</span><span>3g 80s</span></div><div><span>Deposit (lost if unsold)</span><span>12s</span></div><div><span>You get after the 5 % cut</span><span>3g 61s</span></div></div>
     <div class="mut" style="font-size:10px">vs the app: same price (3g 80s)</div>
-    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note i">ⓘ Gear: one auction per item. The history is for this item + suffix, not a chance at 3g 80s.</div></div>
-    <span class="btn post">Post</span>
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note i">[i] Gear: one auction per item. The history is for this item + suffix, not a chance at 3g 80s.</div></div>
+    <span class="btn post sell">Post</span>
     <div class="status"></div></div>
     </div>
-    <div class="foot"><span class="dot d-ok"></span><span class="mut" style="flex:1">Scanner ✓ full scan 14:02 · sent to the app · next possible in 6 min</span>
+    <div class="foot"><span class="dot d-ok"></span><span class="mut" style="flex:1">Scanner [OK] full scan 14:02 · sent to the app · next possible in 6 min</span>
       <span class="btn sec off">Scan now</span><span class="btn sec">Send to the app ⟳</span></div>
   </div>
   <div class="gold">1,204<i>g</i> 33<i style="color:#c0c0c0">s</i> 10<i style="color:#e08040">c</i></div>
@@ -300,17 +302,17 @@ tr.hot td{background:#2a2414}
     <div class="mut" style="padding-left:57px;margin-top:-3px">Auto · 24 h</div>
     <div class="sum"><div class=big><span>Total</span><span>—</span></div><div><span>Deposit (lost if unsold)</span><span>—</span></div><div><span>You get after the 5 % cut</span><span>—</span></div></div>
     <div class="mut" style="font-size:10px">the app recommends WAIT: no price</div>
-    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note w">▲ No price on purpose (WAIT). Type one to post anyway: it is recorded as your choice.</div></div>
-    <span class="btn post off">Type a price</span>
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note w">[!] No price on purpose (WAIT). Type one to post anyway: it is recorded as your choice.</div></div>
+    <span class="btn post wait off">Type a price</span>
     <div class="status"></div></div>
     </div>
-    <div class="foot"><span class="dot d-ok"></span><span class="mut" style="flex:1">Scanner ✓ full scan 14:02 · sent to the app · next possible in 6 min</span>
+    <div class="foot"><span class="dot d-ok"></span><span class="mut" style="flex:1">Scanner [OK] full scan 14:02 · sent to the app · next possible in 6 min</span>
       <span class="btn sec off">Scan now</span><span class="btn sec">Send to the app ⟳</span></div>
   </div>
   <div class="gold">1,204<i>g</i> 33<i style="color:#c0c0c0">s</i> 10<i style="color:#e08040">c</i></div>
   <div class="tabs"><div class="tab">Browse</div><div class="tab">Auctions</div><div class="tab on">Sell</div><div class="tab">Buy</div></div>
 </div>
-<div class="legend"><b>Unchanged semantics:</b> WAIT leaves the price empty (waitAboveCheapest), you can still type a price, and that post is journaled as your override. The Post button says why it is off ("Type a price"); it is not tinted orange as today.</div></div>
+<div class="legend"><b>Unchanged semantics:</b> WAIT leaves the price empty (waitAboveCheapest), you can still type a price, and that post is journaled as your override. Post keeps the orange WAIT tint (PO decision 16-12) and says why it is off ("Type a price", the empty price, not the advice). Type a price and it says "Post" again, still orange.</div></div>
 <div class="shot" id="s5"><p class="cap"><span class="proto">PROTOTYPE</span><b>F1-04 … F1-11 · States of the middle and right columns</b> (the list and the bars are the same as F1-01).</p><div class="crops"><div><p class="cl">F1-04 · Your price (override)</p><div class="crop"><div class="col center"><div class="head"><span class="ico big"></span><div style="flex:1;min-width:0">
       <div class="nm q1">Linen Cloth</div><div class="mut">60 in bags</div></div></div><div class="rec sell "><span class="verb">SELL</span><div style="min-width:0">
       <div class="lab">The app recommends</div><div class="l1">21c each · sell within 8 h</div><div class="l2">chance 81 % for 20 at 21c in 8 h <span class="tag est">estimated</span> · cheapest other 22c <span class="tag live">live</span></div></div></div><div class="tabs2"><span class="t2 on">Auctions (7)</span><span class="t2">Prices</span><span class="t2">My history</span><span class="t2">Why</span></div><div class="ev"><div class="mut" style="display:flex;justify-content:space-between">
@@ -325,8 +327,8 @@ tr.hot td{background:#2a2414}
     <div class="mut" style="padding-left:57px;margin-top:-3px">Auto · 8 h</div>
     <div class="sum"><div class=big><span>Total</span><span>5s</span></div><div><span>Deposit (lost if unsold)</span><span>3c</span></div><div><span>You get after the 5 % cut</span><span>4s 75c</span></div></div>
     <div class="mut" style="font-size:10px">vs the app: 4c above its 21c</div>
-    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note w">▲ 3c above the cheapest other auction (22c, live).</div><div class="note i">ⓘ No chance estimated at 25c.</div></div>
-    <span class="btn post">Post</span>
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note w">[!] 3c above the cheapest other auction (22c, live).</div><div class="note i">[i] No chance estimated at 25c.</div></div>
+    <span class="btn post sell">Post</span>
     <div class="status"></div></div></div><p class="legend" style="width:560px;margin-top:5px">The recommendation stays on screen (middle) while the ticket shows your price in neutral purple, labelled "Your price". "Suggested" brings back the add-on's suggestion; it is a plain link, not a highlighted button.</p></div><div><p class="cl">F1-05 · Different quantity than the estimate</p><div class="crop"><div class="col center"><div class="head"><span class="ico big"></span><div style="flex:1;min-width:0">
       <div class="nm q1">Linen Cloth</div><div class="mut">60 in bags</div></div></div><div class="rec sell "><span class="verb">SELL</span><div style="min-width:0">
       <div class="lab">The app recommends</div><div class="l1">21c each · sell within 8 h</div><div class="l2">chance 81 % was estimated for 20 units <span class="tag est">estimated</span>, not for 60</div></div></div><div class="tabs2"><span class="t2 on">Auctions (7)</span><span class="t2">Prices</span><span class="t2">My history</span><span class="t2">Why</span></div><div class="ev"><div class="mut" style="display:flex;justify-content:space-between">
@@ -341,8 +343,8 @@ tr.hot td{background:#2a2414}
     <div class="mut" style="padding-left:57px;margin-top:-3px">Auto · 8 h</div>
     <div class="sum"><div class=big><span>Total</span><span>12s 60c</span></div><div><span>Deposit (lost if unsold)</span><span>9c</span></div><div><span>You get after the 5 % cut</span><span>11s 97c</span></div></div>
     <div class="mut" style="font-size:10px">vs the app: same price (21c)</div>
-    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note w">▲ 60 is more than the 14 sold on a usual day: it may take days. Post part of it?</div><div class="note i">ⓘ No chance estimated for 60 units.</div></div>
-    <span class="btn post">Post</span>
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note w">[!] 60 is more than the 14 sold on a usual day: it may take days. Post part of it?</div><div class="note i">[i] No chance estimated for 60 units.</div></div>
+    <span class="btn post sell">Post</span>
     <div class="status"></div></div></div><p class="legend" style="width:560px;margin-top:5px">A chance is shown only for the price, quantity and horizon it was estimated for (Data.ChanceFor). Otherwise the box says which quantity it was for. The stack warning (Data.StackWarning) is never cut off any more.</p></div><div><p class="cl">F1-06 · No chance estimated</p><div class="crop"><div class="col center"><div class="head"><span class="ico big"></span><div style="flex:1;min-width:0">
       <div class="nm q1">Linen Cloth</div><div class="mut">60 in bags</div></div></div><div class="rec sell "><span class="verb">SELL</span><div style="min-width:0">
       <div class="lab">The app recommends</div><div class="l1">1s 4c each · sell within 8 h</div><div class="l2">chance not estimated (too few sales) · cheapest other 1s 6c <span class="tag live">live</span></div></div></div><div class="tabs2"><span class="t2 on">Auctions (7)</span><span class="t2">Prices</span><span class="t2">My history</span><span class="t2">Why</span></div><div class="ev"><div class="mut" style="display:flex;justify-content:space-between">
@@ -358,7 +360,7 @@ tr.hot td{background:#2a2414}
     <div class="sum"><div class=big><span>Total</span><span>14s 56c</span></div><div><span>Deposit (lost if unsold)</span><span>6c</span></div><div><span>You get after the 5 % cut</span><span>13s 83c</span></div></div>
     <div class="mut" style="font-size:10px">vs the app: same price (1s 4c)</div>
     <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"></div>
-    <span class="btn post">Post</span>
+    <span class="btn post sell">Post</span>
     <div class="status"></div></div></div><p class="legend" style="width:560px;margin-top:5px">"Chance not estimated" is said once, in words, never as 0 % or a grey bar that looks like a value.</p></div><div><p class="cl">F1-07 · Stale market data</p><div class="crop"><div class="col center"><div class="head"><span class="ico big"></span><div style="flex:1;min-width:0">
       <div class="nm q1">Linen Cloth</div><div class="mut">60 in bags</div></div></div><div class="rec sell stale"><span class="verb">SELL</span><div style="min-width:0">
       <div class="lab">The app recommends</div><div class="l1">21c each · sell within 8 h</div><div class="l2">app prices are <b style="color:var(--warn)">31 h old</b> · cheapest other 22c <span class="tag live">live</span></div></div></div><div class="tabs2"><span class="t2 on">Auctions (7)</span><span class="t2">Prices</span><span class="t2">My history</span><span class="t2">Why</span></div><div class="ev"><div class="mut" style="display:flex;justify-content:space-between">
@@ -373,9 +375,9 @@ tr.hot td{background:#2a2414}
     <div class="mut" style="padding-left:57px;margin-top:-3px">Auto · 8 h</div>
     <div class="sum"><div class=big><span>Total</span><span>4s 20c</span></div><div><span>Deposit (lost if unsold)</span><span>3c</span></div><div><span>You get after the 5 % cut</span><span>3s 99c</span></div></div>
     <div class="mut" style="font-size:10px">vs the app: same price (21c)</div>
-    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note w">▲ App prices 31 h old: open the app and press Download API, then Import in-game.</div></div>
-    <span class="btn post">Post</span>
-    <div class="status"></div></div></div><p class="legend" style="width:560px;margin-top:5px">The top bar dot turns orange (▲ + words, not colour only); the recommendation box gets a dashed edge; the live auctions still come from the game now. Post is not blocked, as today.</p></div><div><p class="cl">F1-08 · No app data for this item</p><div class="crop"><div class="col center"><div class="head"><span class="ico big"></span><div style="flex:1;min-width:0">
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note w">[!] App prices 31 h old: open the app and press Download API, then Import in-game.</div></div>
+    <span class="btn post sell">Post</span>
+    <div class="status"></div></div></div><p class="legend" style="width:560px;margin-top:5px">The top bar dot turns orange ([!] + words, not colour only); the recommendation box gets a dashed edge; the live auctions still come from the game now. Post is not blocked, as today.</p></div><div><p class="cl">F1-08 · No app data for this item</p><div class="crop"><div class="col center"><div class="head"><span class="ico big"></span><div style="flex:1;min-width:0">
       <div class="nm q1">Frost Oil</div><div class="mut">3 in bags</div></div></div><div class="rec none "><span class="verb">NO PRICE</span><div style="min-width:0">
       <div class="lab">The app recommends</div><div class="l1">The app has no price for Frost Oil</div><div class="l2">cheapest other auction 1s 2c <span class="tag live">live</span></div></div></div><div class="tabs2"><span class="t2 on">Auctions (3)</span><span class="t2">Prices</span><span class="t2">My history</span><span class="t2">Why</span></div><div class="ev"><div class="mut" style="display:flex;justify-content:space-between">
       <span>Click a row to undercut it · <span style="color:var(--info)">⟳ Refresh</span></span><span class="tag live">live, 14:31</span></div>
@@ -389,8 +391,8 @@ tr.hot td{background:#2a2414}
     <div class="mut" style="padding-left:57px;margin-top:-3px">Auto · 8 h</div>
     <div class="sum"><div class=big><span>Total</span><span>—</span></div><div><span>Deposit</span><span>—</span></div><div><span>After the cut</span><span>—</span></div></div>
     <div class="mut" style="font-size:10px">no app price to compare</div>
-    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note i">ⓘ Type a price, or click an auction to undercut it.</div></div>
-    <span class="btn post off">Type a price</span>
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note i">[i] Type a price, or click an auction to undercut it.</div></div>
+    <span class="btn post  off">Type a price</span>
     <div class="status"></div></div></div><p class="legend" style="width:560px;margin-top:5px">No invented numbers: the Prices tab says "no app data"; the live auctions are still shown.</p></div><div><p class="cl">F1-09 · You already have auctions of this item</p><div class="crop"><div class="col center"><div class="head"><span class="ico big"></span><div style="flex:1;min-width:0">
       <div class="nm q1">Linen Cloth</div><div class="mut">60 in bags</div></div></div><div class="rec sell "><span class="verb">SELL</span><div style="min-width:0">
       <div class="lab">The app recommends</div><div class="l1">21c each · sell within 8 h</div><div class="l2">chance 81 % for 20 at 21c in 8 h <span class="tag est">estimated</span> · cheapest other 22c <span class="tag live">live</span></div></div></div><div class="tabs2"><span class="t2 on">Auctions (7)</span><span class="t2">Prices</span><span class="t2">My history</span><span class="t2">Why</span></div><div class="ev"><div class="mut" style="display:flex;justify-content:space-between">
@@ -405,8 +407,8 @@ tr.hot td{background:#2a2414}
     <div class="mut" style="padding-left:57px;margin-top:-3px">Auto · 8 h</div>
     <div class="sum"><div class=big><span>Total</span><span>4s 20c</span></div><div><span>Deposit (lost if unsold)</span><span>3c</span></div><div><span>You get after the 5 % cut</span><span>3s 99c</span></div></div>
     <div class="mut" style="font-size:10px">vs the app: same price (21c)</div>
-    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note i">ⓘ You have 180 listed (24c). The app does not count them as competition; this post adds to them.</div></div>
-    <span class="btn post">Post</span>
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note i">[i] You have 180 listed (24c). The app does not count them as competition; this post adds to them.</div></div>
+    <span class="btn post sell">Post</span>
     <div class="status"></div></div></div><p class="legend" style="width:560px;margin-top:5px">Your rows are blue with "You"; the note is the card's existing note (e.mine) moved next to Post. No new rule: nothing stops or changes the post.</p></div><div><p class="cl">F1-10 · Post sent, waiting</p><div class="crop"><div class="col center"><div class="head"><span class="ico big"></span><div style="flex:1;min-width:0">
       <div class="nm q1">Linen Cloth</div><div class="mut">60 in bags</div></div></div><div class="rec sell "><span class="verb">SELL</span><div style="min-width:0">
       <div class="lab">The app recommends</div><div class="l1">21c each · sell within 8 h</div><div class="l2">chance 81 % for 20 at 21c in 8 h <span class="tag est">estimated</span> · cheapest other 22c <span class="tag live">live</span></div></div></div><div class="tabs2"><span class="t2 on">Auctions (7)</span><span class="t2">Prices</span><span class="t2">My history</span><span class="t2">Why</span></div><div class="ev"><div class="mut" style="display:flex;justify-content:space-between">
@@ -421,9 +423,9 @@ tr.hot td{background:#2a2414}
     <div class="mut" style="padding-left:57px;margin-top:-3px">Auto · 8 h</div>
     <div class="sum"><div class=big><span>Total</span><span>4s 20c</span></div><div><span>Deposit (lost if unsold)</span><span>3c</span></div><div><span>You get after the 5 % cut</span><span>3s 99c</span></div></div>
     <div class="mut" style="font-size:10px">vs the app: same price (21c)</div>
-    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note i">⏳ Confirm the post in the game's dialog.</div></div>
-    <span class="btn post off">Post</span>
-    <div class="status">Waiting for your answer in the game's dialog</div></div></div><p class="legend" style="width:560px;margin-top:5px">Two waits are told apart: the game's own warning dialog (AUCTION_HOUSE_POST_WARNING, needs your click there) and "Sent · waiting for the auction house" until AUCTION_HOUSE_AUCTION_CREATED arrives; then "✓ Listed 14:33". Today the tab says "Posted" as soon as it is sent.</p></div><div><p class="cl">F1-11 · Post failed</p><div class="crop"><div class="col center"><div class="head"><span class="ico big"></span><div style="flex:1;min-width:0">
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note i">[...] Confirm the post in the game's dialog.</div></div>
+    <span class="btn post sell off">Post</span>
+    <div class="status">Waiting for your answer in the game's dialog</div></div></div><p class="legend" style="width:560px;margin-top:5px">Two waits are told apart: the game's own warning dialog (AUCTION_HOUSE_POST_WARNING, needs your click there) and "Sent · waiting for the auction house" until AUCTION_HOUSE_AUCTION_CREATED arrives; then "[OK] Listed 14:33". Today the tab says "Posted" as soon as it is sent.</p></div><div><p class="cl">F1-11 · Post failed</p><div class="crop"><div class="col center"><div class="head"><span class="ico big"></span><div style="flex:1;min-width:0">
       <div class="nm q1">Linen Cloth</div><div class="mut">60 in bags</div></div></div><div class="rec sell "><span class="verb">SELL</span><div style="min-width:0">
       <div class="lab">The app recommends</div><div class="l1">21c each · sell within 8 h</div><div class="l2">chance 81 % for 20 at 21c in 8 h <span class="tag est">estimated</span> · cheapest other 22c <span class="tag live">live</span></div></div></div><div class="tabs2"><span class="t2 on">Auctions (7)</span><span class="t2">Prices</span><span class="t2">My history</span><span class="t2">Why</span></div><div class="ev"><div class="mut" style="display:flex;justify-content:space-between">
       <span>Click a row to undercut it · <span style="color:var(--info)">⟳ Refresh</span></span><span class="tag live">live, 14:31</span></div>
@@ -437,8 +439,8 @@ tr.hot td{background:#2a2414}
     <div class="mut" style="padding-left:57px;margin-top:-3px">Auto · 8 h</div>
     <div class="sum"><div class=big><span>Total</span><span>4s 20c</span></div><div><span>Deposit (lost if unsold)</span><span>3c</span></div><div><span>You get after the 5 % cut</span><span>3s 99c</span></div></div>
     <div class="mut" style="font-size:10px">vs the app: same price (21c)</div>
-    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note e">✖ The auction house refused the post (not enough gold for the deposit, or the item moved). Nothing was listed.</div></div>
-    <span class="btn post">Post</span>
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"><div class="note e">[X] The auction house refused the post (not enough gold for the deposit, or the item moved). Nothing was listed.</div></div>
+    <span class="btn post sell">Post</span>
     <div class="status">Failed 14:34 · the items are still in your bags</div></div></div><p class="legend" style="width:560px;margin-top:5px">Shown from AUCTION_HOUSE_SHOW_ERROR after a post of this tab (the journal already records it; the tab will read the same event). Post is enabled again; no automatic retry.</p></div></div></div>
 <div class="shot" id="s6"><p class="cap"><span class="proto">PROTOTYPE</span><b>F1-12 · Selling with the Test Center panel visible.</b> The panel (300 × 196, TestUI.lua) docks outside the auction house frame; the test strip is a line in the middle column, so the ticket and Post keep their place.</p>
 <div class="wrap">
@@ -472,27 +474,27 @@ tr.hot td{background:#2a2414}
     <div class="sum"><div class=big><span>Total</span><span>4s 20c</span></div><div><span>Deposit (lost if unsold)</span><span>3c</span></div><div><span>You get after the 5 % cut</span><span>3s 99c</span></div></div>
     <div class="mut" style="font-size:10px">vs the app: same price (21c)</div>
     <div style="flex:1;display:flex;flex-direction:column;gap:4px;justify-content:flex-end"></div>
-    <span class="btn post">Post</span>
+    <span class="btn post sell">Post</span>
     <div class="status"></div></div>
     </div>
-    <div class="foot"><span class="dot d-ok"></span><span class="mut" style="flex:1">Scanner ✓ full scan 14:02 · sent to the app · next possible in 6 min</span>
+    <div class="foot"><span class="dot d-ok"></span><span class="mut" style="flex:1">Scanner [OK] full scan 14:02 · sent to the app · next possible in 6 min</span>
       <span class="btn sec off">Scan now</span><span class="btn sec">Send to the app ⟳</span></div>
   </div>
   <div class="gold">1,204<i>g</i> 33<i style="color:#c0c0c0">s</i> 10<i style="color:#e08040">c</i></div>
   <div class="tabs"><div class="tab">Browse</div><div class="tab">Auctions</div><div class="tab on">Sell</div><div class="tab">Buy</div></div>
 </div><div class="tp"><div class="h">▣ Test Center<span class="grow"></span>— ⇱ ✕</div><div class="b">
 <b>J-12 · Post a stack and see it listed</b><br><span class="mut">Session A · 16-12</span><br>
-✓ journal on<br>✓ Linen Cloth ×60 in bags<br>☐ auction house open (you)<br>
-<b>Steps</b><br>1 ✓ open Linen Cloth in Sell<br>2 ▶ post 20 at any price<br>3 ○ reload (button)<br>
+[OK] journal on<br>[OK] Linen Cloth ×60 in bags<br>☐ auction house open (you)<br>
+<b>Steps</b><br>1 [OK] open Linen Cloth in Sell<br>2 ▶ post 20 at any price<br>3 ○ reload (button)<br>
 <span class="mut">The panel never covers Post, Buy or Confirm.</span></div></div></div>
 <div class="legend">The Sell layout does not change in a test: same recommendation, same Post. The strip only adds one 18 px line above the recommendation (owned by TestUI; Sell only leaves room for it).</div></div>
 <div class="shot" id="s7"><p class="cap"><b>Shared visual conventions (proposal for F1, F2, F3 and E).</b> In game they become ns.Style (Price Broker) and a small copy in the Scanner, so neither addon needs the other.</p>
 <table class="tbl">
 <tr><th>Thing</th><th>Rule</th></tr>
 <tr><td>Verbs and their colours</td><td><span class="sw" style="background:#4dff4d"></span>SELL / BUY <span class="sw" style="background:#ff8c1a"></span>WAIT <span class="sw" style="background:#b99bff"></span>YOUR PRICE <span class="sw" style="background:#9d9d9d"></span>NO PRICE <span class="sw" style="background:#ff6060"></span>UNKNOWN / failed. Always the word too: colour never carries meaning alone.</td></tr>
-<tr><td>Messages</td><td>✖ error (red box) · ▲ warning (orange) · ⓘ information (blue) · ✓ done (green) · ⏳ waiting. Glyph + words; next to the button they are about.</td></tr>
+<tr><td>Messages</td><td>[X] error (red box) · [!] warning (orange) · [i] information (blue) · [OK] done (green) · [...] waiting. Glyph + words; next to the button they are about.</td></tr>
 <tr><td>Provenance tags</td><td><span class="tag live">live</span> observed in the game now · <span class="tag est">estimated</span> by the app (dashed) · <span class="tag nr">not recorded</span>.</td></tr>
-<tr><td>Buttons</td><td>One primary (red Blizzard button) per view: Post, Ask price/Confirm, Scan. Secondary: plain grey. Links (blue text) for sources and "Details". Disabled = 38 % opacity and the button says why (e.g. "Type a price"). Advice never tints a button.</td></tr>
+<tr><td>Buttons</td><td>One primary (red Blizzard button) per view: Post, Ask price/Confirm, Scan. Secondary: plain grey. Links (blue text) for sources and "Details". Disabled = 38 % opacity and the button says why (e.g. "Type a price"). Exception (PO decision 16-12): Post takes the advice colour, green SELL / orange WAIT, but always says "Post" and the advice never disables it.</td></tr>
 <tr><td>Text sizes</td><td>GameFontNormalLarge item name · GameFontNormal verb box line · GameFontHighlightSmall body · GameFontDisableSmall labels. No text smaller than the game's small font.</td></tr>
 <tr><td>Spacing</td><td>4 px grid; rows 18 px; bars 24 px; primary button 34 px high. Columns separated by 3 px.</td></tr>
 <tr><td>Progressive disclosure</td><td>Decision and the terms of the action are always visible. Evidence in tabs (Auctions · Prices · My history · Why). Diagnostics in the AF window (E). Nothing that changes what a button sends is hidden.</td></tr>

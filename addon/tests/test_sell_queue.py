@@ -278,6 +278,41 @@ class ScannerStripTest(SellTabCase):
         self.assertFalse(s.send.enabled)
         self.assertTrue(self.lua.globals().PriceBrokerForever_ScannerStrip)
 
+    def test_scanner_api_v2_line_and_actions(self):
+        """10G.2-F3 contract: apiVersion 2 draws the Scanner's own StripLine and runs its actions."""
+        self.lua.execute(SCANNER + SCANNER_V2)
+        self.ui.tab.Click(self.ui.tab)
+        s = self.ui.strip
+        self.assertIn("[!] Not sent", s.text.text)
+        self.assertIn(" · Scan saved 2 min ago, not in the app yet  (40 %)", s.text.text)
+        self.assertEqual(self.ui.scannerTip, "The game writes scans at a reload.")
+        self.assertEqual((s.send.text, s.send.shown, s.send.enabled), ("Send to the app", True, True))
+        self.assertEqual((s.scan.text, s.scan.shown), ("Scan now", True))
+        s.send.Click(s.send)
+        s.scan.Click(s.scan)
+        self.assertEqual(list(self.lua.globals().Mock.scannerCalls.values()), ["run:send", "run:scan"])
+        # no secondary action: the button hides
+        self.lua.execute("Mock.v2.secondary = nil")
+        self.ui.RefreshScanner(self.ui)
+        self.assertFalse(s.scan.shown)
+        # a failing StripLine falls back to the version 1 line
+        self.lua.execute("AuctionForeverScanner_API.StripLine = function() error('boom') end")
+        self.ui.RefreshScanner(self.ui)
+        self.assertIn("Full scan: 14 min ago (Horde)", s.text.text)
+        self.assertEqual(s.send.text, "Send to the app")
+        self.assertTrue(s.scan.shown)
+
+
+SCANNER_V2 = """
+Mock.v2 = { state = "unsent", kind = "warning", mark = "!", word = "Not sent",
+            text = "Not sent · Scan saved 2 min ago, not in the app yet", tip = "The game writes scans at a reload.",
+            progress = 0.4,
+            action = { id = "send", label = "Send to the app", enabled = true },
+            secondary = { id = "scan", label = "Scan now", enabled = true } }
+AuctionForeverScanner_API.apiVersion = 2
+AuctionForeverScanner_API.StripLine = function() return Mock.v2 end
+AuctionForeverScanner_API.Run = function(id) table.insert(Mock.scannerCalls, "run:" .. id); return true end
+"""
 
 BUDGET = tpb.SHOPPING + """
 PriceBrokerForever_AppData.budget = 500000
