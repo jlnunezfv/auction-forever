@@ -63,6 +63,10 @@ DEMANDFACTORS_REPORT_VERSION = 3
 LABEL_BASELINE = {"labelintegrity": li.LABELINTEGRITY_VERSION, "labelimpact": 3,
                   "results_sha256": "0b0f2b7187fc8bab6ae6fe14b5df3e44978a9adc5d4e0eef5d63b6ba82b95281"}
 # The 10E S0r run as listed in that report's run manifest (review P1-81b).
+# Before the D1 safety change, the sale check's factor was applied by default
+# (setting "Sale check: correct the demand", removed). The offline scenarios
+# that reproduce it (FH, the reproduction) use legacy_sale_check.
+LEGACY_SALE_CHECK_CORRECT = True
 S0R_CONTENT_SHA256 = "5645cfd5c0473d270143ca79a5b07f66cb520c08d7b5541fb6feee063dd74418"
 # Baseline comparison states (review P1-81b): only the first two are a verified
 # comparison; only "verified_identical" can count as acceptance evidence.
@@ -104,7 +108,8 @@ def inventory() -> dict:
         "application": "analysis.market_v2: miss = 1 - (1 - item miss rate) x sale factor x"
                        " hidden factor; velocity_per_hour *= 1 - miss; days_of_supply ="
                        " listed / (velocity x 24); miss_rate stored per row",
-        "sale_check": {"code": "checks.sale_check", "default_on": checks.SALE_CHECK_CORRECT,
+        "sale_check": {"code": "checks.sale_check", "default_on": LEGACY_SALE_CHECK_CORRECT,
+                       "applied_since_safety_change": checks.D1_APPLIED,
                        "min_auctions": checks.SALE_CHECK_MIN, "days": checks.CHECK_DAYS,
                        "limits": list(checks.FACTOR_LIMITS),
                        "formula": "true sales / auctions counted sold (guess 'sold'; unknown"
@@ -357,7 +362,7 @@ def identity_audit(conn, region: str, houses: tuple, now: int) -> dict:
         steps[mode] = {"check_rows": len(rows),
                        "duplicate_auctions_in_check": sum(1 for v in dup.values() if v > 1),
                        "reactivates": len(rows) >= checks.SALE_CHECK_MIN
-                       and checks.SALE_CHECK_CORRECT
+                       and LEGACY_SALE_CHECK_CORRECT
                        and any(checks._guess(None if r["features"]["outcome"] == "listed"
                                              else r["features"]["outcome"],
                                              r["features"]["signal"] or None) == "sold"
@@ -373,7 +378,9 @@ def identity_audit(conn, region: str, houses: tuple, now: int) -> dict:
 
 
 REACTIVATION = (
-    "checks.sale_check returns a factor (analysis.market_v2 applies it) when SALE_CHECK_CORRECT"
+    "Before the D1 safety change (since then the applied factor is checks.D1_APPLIED, 1, at"
+    " any count): checks.sale_check returned a factor (analysis.market_v2 applied it) when"
+    " SALE_CHECK_CORRECT"
     " is on (default) AND n >= SALE_CHECK_MIN (30) AND counted_sold > 0, where n counts the"
     " my_posts rows posted in the last CHECK_DAYS (30) days whose status after the mail pairing"
     " (sellresults.load) is sold, expired or cancelled (not partly sold, listed or waiting)"
@@ -577,7 +584,7 @@ def variants(rows: list[dict], rules: dict) -> dict:
             "true_units": int(true_units), "app_units": round(app_units, 3),
             "production": prod,
             "production_clamped": None if prod is None else round(min(max(prod, lo), hi), 4),
-            "production_used": (n >= checks.SALE_CHECK_MIN and checks.SALE_CHECK_CORRECT
+            "production_used": (n >= checks.SALE_CHECK_MIN and LEGACY_SALE_CHECK_CORRECT
                                 and prod is not None),
             "weighted": ratio(true, weighted), "units": ratio(true_units, app_units),
             "classification_only": ratio(cls_true, cls_counted),
@@ -933,7 +940,7 @@ def analyse_copy(conn, region: str, run: dict, stored_hidden: dict | None) -> di
         repro = {}
         for m in IDENTITY_MODES:
             with identity(m):
-                f = checks.sale_check(conn, region, SCOPE, houses, now)
+                f = legacy_sale_check(conn, region, SCOPE, houses, now)
             repro[m] = {"returned": f, "rows": checks.rows(conn, region, SCOPE, "sale_check")}
         out["reproduction"] = repro
         hist = samples["historical"]
@@ -1051,7 +1058,7 @@ def analyse_engine_labels(conn, region: str, run: dict, flags: tuple) -> dict:
         with ci.frozen_clock(now):
             rows = sample(conn, region, houses, now, "historical")
             with identity("historical"):
-                f = checks.sale_check(conn, region, SCOPE, houses, now)
+                f = legacy_sale_check(conn, region, SCOPE, houses, now)
             cells: dict = {}
             for r in rows:
                 e = r["engine"]
@@ -1173,6 +1180,15 @@ def weighted_sale_check(conn, region: str, scope: str, houses, now: int) -> floa
     return factor
 
 
+def legacy_sale_check(conn, region: str, scope: str, houses, now: int) -> float | None:
+    """The sale check as production applied it before the D1 safety change
+    (offline only, to reproduce the historical factor): the clamped
+    candidate of checks.sale_check_diagnostic when the old switch was on and
+    at least SALE_CHECK_MIN auctions were checked, else None."""
+    d = checks.sale_check_diagnostic(conn, region, scope, houses, now)
+    return d["candidate"] if LEGACY_SALE_CHECK_CORRECT else None
+
+
 def _no_sale_check(conn, region: str, scope: str, houses, now: int) -> None:
     """No sale factor, recorded as such (the copy's stored rows would else
     show the backup's factor)."""
@@ -1197,10 +1213,12 @@ def factor_mode(d1: str, d4: str):
         elif d1 == "weighted":
             checks.sale_check = weighted_sale_check   # type: ignore[assignment]
         if d1 == "historical":
+            checks.sale_check = legacy_sale_check   # type: ignore[assignment]
             ownresults.trusted_id = lambda p: p.get("auction_id")   # type: ignore[assignment]
         yield {"d1": d1, "d4": d4, "sale_check": getattr(checks.sale_check, "__name__", "?"),
                "trusted_id": "every recorded id" if d1 == "historical" else "sure ids (PR 4)",
-               "SALE_CHECK_CORRECT": checks.SALE_CHECK_CORRECT,
+               "SALE_CHECK_CORRECT": LEGACY_SALE_CHECK_CORRECT if d1 == "historical" else None,
+               "D1_APPLIED": checks.D1_APPLIED,
                "SALE_CHECK_MIN": checks.SALE_CHECK_MIN, "FACTOR_LIMITS": list(checks.FACTOR_LIMITS),
                "HIDDEN_FLOW": checks.HIDDEN_FLOW, "HIDDEN_SOLD_SHARE": checks.HIDDEN_SOLD_SHARE,
                "HIDDEN_WINDOW": checks.HIDDEN_WINDOW, "exact_clock": _exact_clock()}

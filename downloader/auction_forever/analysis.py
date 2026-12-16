@@ -630,7 +630,9 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
     now_hour = t_end // 3600
     window_start = t_end - 14 * 86400
     house_rate, per_item = miss_rates(conn, region, houses, window_start)
-    # 2026-12 review D1 / D4: the sale check and the hidden flow scale the demand
+    # 2026-12 review D1 / D4: the hidden flow may scale the demand (setting,
+    # off by default); the sale check is recorded as a diagnostic and its
+    # applied factor is always checks.D1_APPLIED (PR 10F safety change)
     from . import checks
     stage("checking the sale detection against your mailbox")
     sale_factor = checks.sale_check(conn, region, scope, houses, t_end)

@@ -163,7 +163,6 @@ class _Builder:
 
 
 def _sale_check(b: _Builder, result: dict, v: guide.Verdict) -> None:
-    from . import checks
     plan = b.plan
     rows = result.get("sale_check") or []
     total = guide._part(rows, "total") or {}
@@ -182,11 +181,6 @@ def _sale_check(b: _Builder, result: dict, v: guide.Verdict) -> None:
             "When the app underestimates the demand, it gives lower chances to sell and"
             " prices that are more careful (cheaper) than needed. You may be selling below"
             " what the market would pay.")
-        b.change("sale_check_correct", True,
-                 "Lets the app multiply the demand of the market by this factor, so the prices"
-                 " and chances use the sales that really happen.",
-                 already="The demand is already corrected by the factor: this check is mostly"
-                         " for watching.")
         hidden = (result.get("hidden_flow") or [None])[0] or {}
         hf = guide._f(hidden.get("value2"))
         if hf is not None and hf >= guide.FACTOR_HIGH:
@@ -218,9 +212,6 @@ def _sale_check(b: _Builder, result: dict, v: guide.Verdict) -> None:
             "When the app overestimates the demand, its chances to sell are too high and its"
             " prices too bold: your auctions come back unsold more often than it says, and"
             " you lose deposits and time.")
-        b.change("sale_check_correct", True,
-                 "Lets the app multiply the demand by this factor (below 1), so it stops"
-                 " counting the phantom sales.", already="The correction is already on.")
         b.change("undercut", round(b.value("undercut") + UNDERCUT_STEP / 2, 3),
                  "Counts more vanished auctions as 'cancelled' (a slightly cheaper listing that"
                  " stayed is enough), so fewer of them are taken for sales.")
@@ -239,10 +230,9 @@ def _sale_check(b: _Builder, result: dict, v: guide.Verdict) -> None:
     if not plan.problem:
         plan.problem = v.text
         plan.matters = "The demand of the market is the base of every price and chance."
-    used = checks.SALE_CHECK_CORRECT and n >= checks.SALE_CHECK_MIN
-    if used and not plan.changes:
-        plan.caution = ("Nothing needs changing: the correction already fixes the demand by"
-                        " itself. The tile stays orange so you keep an eye on it.")
+    # PR 10F safety change: the factor itself is never applied and cannot be
+    # switched on, so it is never proposed as a change.
+    plan.steps.append("The factor is a diagnostic: the app never multiplies the demand by it.")
 
 
 def _hidden_flow(b: _Builder, result: dict, v: guide.Verdict) -> None:

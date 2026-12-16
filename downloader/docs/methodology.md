@@ -1085,12 +1085,17 @@ Price Broker keep the id the game gave the auction; once all their mails came, t
 auction with that id shows what the app guessed (sold, expired, relisted...) against your
 mailbox (the truth), over 30 days. Sold and unsold posts are taken alike: a sale
 mail matched to an API auction by price would only add sales and push the factor up, so it
-is not used here. With at least 30 auctions and
-on, the demand of the market is scaled by
+is not used here. With at least 30 auctions it shows
 
 ```
-factor = true sales / sales the app counted   (between 0.5 and 2)
+factor = true sales / sales the app counted   (candidate between 0.5 and 2)
 ```
+
+The factor is a diagnostic and is never applied: the demand of the market is multiplied
+by 1 whatever the count, and no setting changes that (section 38: the check pairs ids without
+confirming them, counts auctions while the demand counts weighted units, and depends on how
+outcomes are labelled). The check records the raw ratio, the clamped candidate, the applied
+factor (1), the number of auctions and why the candidate is not applied.
 
 **Expiry clock** (D2, on): each sighting's time left bucket (short,
 medium, long, very long) gives an earliest end. An auction that vanished before it could
@@ -2471,3 +2476,11 @@ directions; only a proven, identical baseline counts as a match. Changes that re
 chances or durations are called indirect effects of the engine, not refits, since the comparison
 does not show how they arise. A factor of 1 is the reference for experiments, not a proven best
 value.
+
+Safety change (after section 38's review). The sale check's factor is no longer applied at
+all: the statistics multiply the demand by 1 whatever the number of checked auctions, and the
+setting that switched the correction on is gone (a saved value of it is ignored). Before, the
+factor would have switched itself on at the 30th accepted id join, without 30 confirmed
+observations. The check still runs and records the raw ratio, the candidate between 0.5 and 2,
+the applied factor (1), the number of auctions and the reason the candidate is not applied.
+The hidden flow is unchanged (off unless switched on).

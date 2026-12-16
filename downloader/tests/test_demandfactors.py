@@ -100,7 +100,7 @@ def test_factor_mode_sets_both_factors_and_restores_production():
                 if d1 == "weighted":
                     assert checks.sale_check is df.weighted_sale_check
                 if d1 == "historical":
-                    assert checks.sale_check is sc
+                    assert checks.sale_check is df.legacy_sale_check
                     assert ownresults.trusted_id({"auction_id": 9, "id_match": "lifo"}) == 9
             assert (checks.sale_check, checks.HIDDEN_FLOW, ownresults.trusted_id) == (sc, hf, tid)
     with pytest.raises(df.DemandFactorError):
@@ -151,7 +151,8 @@ def test_bootstrap_clusters_by_item():
 
 def test_inventory_names_every_factor():
     inv = df.inventory()
-    assert inv["sale_check"]["default_on"] is checks.SALE_CHECK_CORRECT
+    assert inv["sale_check"]["default_on"] is df.LEGACY_SALE_CHECK_CORRECT
+    assert inv["sale_check"]["applied_since_safety_change"] == checks.D1_APPLIED == 1.0
     assert inv["hidden_flow"]["default_on"] is checks.HIDDEN_FLOW
     assert inv["sale_check"]["min_auctions"] == checks.SALE_CHECK_MIN
     assert "not_scaled" in inv

@@ -19,12 +19,17 @@ Rows (part = guess -> truth, cases = auctions):
     expired -> sold         the app took a real sale for an expiry
     unknown -> sold / ...   left out by the app
 
-With at least SALE_CHECK_MIN checked auctions (and the setting on), the
-demand of the market is scaled by
+With at least SALE_CHECK_MIN checked auctions it calculates
 
-    factor = true sales / sales the app counted       (between 0.5 and 2)
+    factor = true sales / sales the app counted       (candidate between 0.5 and 2)
 
-among those auctions: the same correction as the re-post check of 12.4.
+among those auctions. It is a diagnostic only (PR 10F, audit report 25): the
+check counts accepted id joins, not confirmed identities, its denominator is
+not the statistics' own, and no evidence supports a global correction. So the
+factor the statistics apply (D1_APPLIED) is always 1, whatever the count, and
+no setting changes that. The total row records the raw ratio, the clamped
+candidate, the applied factor, the count and a status saying why it is not
+applied (sale_check_diagnostic).
 
 D4 hidden flow: the API shows one picture an hour, so an auction posted and
 bought (or taken back) between two pictures is never seen. An in-game scan
@@ -44,12 +49,25 @@ import json
 import sqlite3
 
 # Settings (tuning.py, Calibration and my results)
-SALE_CHECK_CORRECT = True   # D1: correct the demand with the sale check
-SALE_CHECK_MIN = 30         # D1: checked auctions needed for the correction
+SALE_CHECK_MIN = 30         # D1: checked auctions needed to calculate the factor
 CHECK_DAYS = 30             # days of results / in-game scans looked at
 HIDDEN_FLOW = False         # D4: add the demand the hourly API pictures miss
 HIDDEN_SOLD_SHARE = 0.5     # D4: share of the hidden listings that were bought
 FACTOR_LIMITS = (0.5, 2.0)
+# D1 safety (PR 10F): the multiplier the statistics apply from the sale check.
+# Fixed, not a setting: reaching SALE_CHECK_MIN never switches the factor on.
+D1_APPLIED = 1.0
+# Why the calculated factor is not applied (the total row's detail "status").
+D1_STATUSES = {
+    "unavailable": "the check could not read its evidence (no market house, or a table is"
+                   " missing)",
+    "no_observations": "no checked auction in the window",
+    "below_minimum": "fewer checked auctions than SALE_CHECK_MIN: no candidate factor",
+    "no_counted_sales": "the app counted no sale among the checked auctions: the ratio has no"
+                        " denominator",
+    "diagnostic_only": "calculated, never applied: the check counts accepted id joins, not"
+                       " confirmed identities, and its denominator is not the statistics' own"
+                       " (audit report 25)"}
 HIDDEN_WINDOW = 2 * 3600  # D4: an API picture this soon after the scan shows the listing
 
 
@@ -101,18 +119,27 @@ def _post_rows(conn, region: str, houses: tuple, now: int, since: int) -> list:
     return out
 
 
-def sale_check(conn, region: str, scope: str, houses, now: int) -> float | None:
-    """D1: compares what the app guessed for your own auctions with your
-    mailbox and writes the rows. Returns the demand factor, or None when it
-    is not used (too few auctions or setting off)."""
+def sale_check_diagnostic(conn, region: str, scope: str, houses, now: int) -> dict:
+    """D1 as a diagnostic: compares what the app guessed for your own auctions
+    with your mailbox, writes the rows and returns the total: n, true and
+    counted sales, raw ratio, clamped candidate, the applied factor (always
+    D1_APPLIED) and the status saying why the candidate is not applied."""
     houses = tuple(houses)
-    if not houses:
-        return None
-    since = now - CHECK_DAYS * 86400
-    try:
-        rows = [r[1:] for r in _post_rows(conn, region, houses, now, since)]
-    except sqlite3.OperationalError:
-        return None
+    out: dict = {"n": 0, "true_sold": 0, "counted_sold": 0, "raw": None, "candidate": None,
+                 "applied": D1_APPLIED, "minimum": SALE_CHECK_MIN,
+                 "limits": list(FACTOR_LIMITS), "status": "unavailable"}
+    rows = None
+    if houses:
+        try:
+            rows = [r[1:] for r in _post_rows(conn, region, houses, now,
+                                               now - CHECK_DAYS * 86400)]
+        except sqlite3.OperationalError:
+            rows = None
+    if rows is None:
+        out["why"] = D1_STATUSES["unavailable"]
+        _write(conn, region, scope, "sale_check",
+               [("total", 0, None, None, json.dumps(out, sort_keys=True))], now)
+        return out
     counts: dict = {}
     true_sold = counted_sold = 0
     for truth, outcome, signal in rows:
@@ -121,20 +148,37 @@ def sale_check(conn, region: str, scope: str, houses, now: int) -> float | None:
         true_sold += truth == "sold"
         counted_sold += guess == "sold"
     n = sum(counts.values())
-    out = [(f"{g} -> {t}", c, c / n if n else None, None, None)
+    if n == 0:
+        status = "no_observations"
+    elif n < SALE_CHECK_MIN:
+        status = "below_minimum"
+    elif not counted_sold:
+        status = "no_counted_sales"
+    else:
+        status = "diagnostic_only"
+    # the raw ratio whenever it has a denominator; the clamped candidate only
+    # from SALE_CHECK_MIN on. Neither is applied.
+    raw = true_sold / counted_sold if counted_sold else None
+    candidate = (min(max(raw, FACTOR_LIMITS[0]), FACTOR_LIMITS[1])
+                 if raw is not None and status == "diagnostic_only" else None)
+    out.update(n=n, true_sold=true_sold, counted_sold=counted_sold, raw=raw,
+               candidate=candidate, status=status, why=D1_STATUSES[status])
+    rws = [(f"{g} -> {t}", c, c / n if n else None, None, None)
            for (g, t), c in sorted(counts.items(), key=lambda kv: -kv[1])]
-    factor = None
-    if n and counted_sold:
-        raw = true_sold / counted_sold
-        factor = min(max(raw, FACTOR_LIMITS[0]), FACTOR_LIMITS[1])
     right = sum(c for (g, t), c in counts.items()
                 if (g == "sold") == (t == "sold") and g != "unknown")
-    out.append(("total", n, right / n if n else None, factor,
-                json.dumps({"true_sold": true_sold, "counted_sold": counted_sold})))
-    _write(conn, region, scope, "sale_check", out, now)
-    if not SALE_CHECK_CORRECT or n < SALE_CHECK_MIN:
-        return None
-    return factor
+    rws.append(("total", n, right / n if n else None, candidate,
+                json.dumps(out, sort_keys=True)))
+    _write(conn, region, scope, "sale_check", rws, now)
+    return out
+
+
+def sale_check(conn, region: str, scope: str, houses, now: int) -> float:
+    """D1 as the statistics apply it (analysis.market_v2): records the
+    diagnostic (sale_check_diagnostic) and returns the applied multiplier,
+    D1_APPLIED, never the calculated candidate."""
+    sale_check_diagnostic(conn, region, scope, houses, now)
+    return D1_APPLIED
 
 
 def hidden_flow(conn, region: str, scope: str, houses, now: int,

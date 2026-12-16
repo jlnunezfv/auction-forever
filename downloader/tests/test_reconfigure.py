@@ -38,9 +38,12 @@ def test_sale_check_and_hidden_flow():
     keys = {c.key: c.to for c in plan.changes}
     # both checks say sales are missed, many relist -> sold rows
     assert keys["hidden_flow"] is True and keys["undercut"] == pytest.approx(0.90)
-    assert any("already" in a for a in plan.already)   # correction already on
-    off = dict(tuning.defaults(), sale_check_correct=False)
-    assert reconfigure.plan("sale_check", RESULT, off).changes[0].key == "sale_check_correct"
+    # D1 safety change: the factor is never proposed for application
+    assert "sale_check_correct" not in keys and "sale_check_correct" not in tuning.BY_KEY
+    assert any("never multiplies the demand" in s for s in plan.steps)
+    old = dict(tuning.defaults(), sale_check_correct=False)   # a saved old value
+    assert all(c.key != "sale_check_correct"
+               for c in reconfigure.plan("sale_check", RESULT, old).changes)
     low = {"sale_check": [{"part": "total", "cases": 40, "value": 0.7, "value2": 0.6}]}
     plan = reconfigure.plan("sale_check", low, tuning.defaults())
     assert plan.tone == "red" and "phantom" in plan.problem
