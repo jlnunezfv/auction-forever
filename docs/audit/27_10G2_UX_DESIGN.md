@@ -772,6 +772,18 @@ Small PRs, each on its own branch, each reviewed independently and approved befo
 
 The minimum to start collecting better evidence is **A + B + C**. Minimum acknowledgement is part of B.
 
+**Roadmap update after the first review of 10G.2-A (PR 125, 16-12-2026; report 28 §10).**
+* A now also includes:
+  * an evidence processing state per saved file, with retry;
+  * observation membership per saved file;
+  * continuity judged by membership instead of clocks;
+  * project-reference historical results that are never an acceptance;
+  * truthful Validation Center states.
+* B inherits two rules:
+  * marks are written to both legacy rings; count them once (from `buyTrace`) and never pair them by time;
+  * keep the two legacy rings independent of the new `tev` buffer.
+* D/C must define a pruning rule for reviewed evidence that never deletes unreviewed evidence.
+
 ### 17.12 Expected discoveries (to be tested, not assumed)
 
 Each is a hypothesis for 10G.2-A … C. Contrary evidence counts as much as supporting evidence.

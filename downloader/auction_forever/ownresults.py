@@ -582,6 +582,44 @@ def _import_journal(db, f, mtime, raw, region, status) -> list[str]:
     return notes
 
 
+def _import_evidence(db, f, mtime, raw, data, read_error=None) -> dict:
+    """10G.2-A: the diagnostic rings of the file as evidence (evidence.py),
+    with a processing state of its own (PR 125 review P0-91): a failure rolls
+    back only the evidence rows, is recorded with the file, and is tried again
+    on the same file at the next check; the other imports are not touched.
+    Committed here, apart from the other imports of the file."""
+    from . import evidence
+    result = evidence.import_saved_file(db.conn, f, mtime, data, raw, read_error)
+    db.conn.commit()
+    if result["status"] != "ok":
+        log.warning("%s: trace evidence not imported (%s, attempt %s): %s", f.name,
+                    result["status"], result["attempts"], result["error"])
+    else:
+        for ring, r in result["rings"].items():
+            if r.get("possible_loss"):
+                log.warning("%s: %s: possible loss of trace rows (%s)", f.name, ring,
+                            r["continuity"])
+    return result
+
+
+def _note_missing_files(db, files) -> None:
+    """A saved file whose evidence was imported before but that is no longer
+    found is a read failure (P0-91b): its earlier evidence is kept, never
+    shown as verified from a file that cannot be read now."""
+    from . import evidence
+    try:
+        known = [p for (p,) in db.conn.execute(
+            "SELECT path FROM ev_file_state WHERE read_error IS NULL")]
+    except Exception:  # an older database: nothing to note
+        return
+    present = {str(f) for f in files}
+    for path in known:
+        if path not in present:
+            evidence.record_read_failure(db.conn, Path(path), "the file was not found at the"
+                                         " last check")
+    db.conn.commit()
+
+
 def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
     """Reads every PriceBrokerForever.lua that changed (by modification time)
     and imports it. Returns a line for the log ("" when nothing changed).
@@ -602,58 +640,91 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                 # PR 6 review (P1-21): a journal import that failed is tried
                 # again on the same file; the other imports are not repeated
                 retry = unchanged and db.get_meta(f"{JOURNAL_RETRY_KEY}:{f}") == mtime
-                if unchanged and not retry:
+                # PR 125 review (P0-91): the evidence has its own state, so a
+                # failed or never-run evidence import (an upgrade) is done on
+                # a file the other imports already processed
+                from . import evidence
+                ev_due = evidence.due(db.conn, str(f), mtime)
+                if unchanged and not retry and not ev_due:
                     continue
                 data = f.read_bytes()
             except OSError as exc:
                 log.info("Could not read %s: %s", f, exc)
+                # PR 125 review (P0-91b): shown in the Validation Center, apart
+                # from the last successful import of that file
+                try:
+                    from . import evidence
+                    evidence.record_read_failure(db.conn, f, str(exc))
+                    db.conn.commit()
+                except Exception as err:  # evidence state must never stop the check
+                    log.warning("Could not record the read failure of %s: %s", f, err)
                 continue
-            if retry:
+            if unchanged:
+                raw, read_error = None, None
                 try:
                     raw, _gold = read_broker_file(data)
                 except Exception as exc:  # a bad file must not stop the app
                     log.warning("Could not read %s again: %s", f, exc)
-                    continue
-                notes = _import_journal(db, f, mtime, raw, region, status)
-                if notes:
-                    status["warnings"] = list(status.get("warnings") or []) + [
-                        "decision journal: " + w for w in notes]
-                db.conn.commit()
+                    read_error = str(exc)
+                if retry and raw is not None:
+                    notes = _import_journal(db, f, mtime, raw, region, status)
+                    if notes:
+                        status["warnings"] = list(status.get("warnings") or []) + [
+                            "decision journal: " + w for w in notes]
+                    db.conn.commit()
+                if ev_due:
+                    _import_evidence(db, f, mtime, raw, data, read_error)
                 continue
+            raw, read_error, ok = None, None, False
             try:
                 raw, gold = read_broker_file(data)
-                warnings = log_gaps(db.conn, raw, region)
-                for line in warnings:
-                    log.warning("%s: %s", f.name, line)
-                status["warnings"] = warnings
-                p, i = import_broker(db.conn, raw, region)
-                # PR 6: the decision journal (after the posts, to link them)
-                notes = _import_journal(db, f, mtime, raw, region, status)
-                if notes:
-                    status["warnings"] = warnings + ["decision journal: " + w for w in notes]
-                from . import crafting, goldledger
-                status["recipes"] = crafting.import_game(db.conn, raw)
-                gold_new = goldledger.import_gold(db.conn, gold, region)
-                gold_rows += gold_new
-                status["gold_characters"] = len((gold or {}).get("chars") or {}) \
-                    if isinstance((gold or {}).get("chars"), dict) else 0
-                if gold_new:
-                    status["gold_imported_at"] = int(time.time())
             except Exception as exc:  # a bad file must not stop the app
                 log.warning("Could not import %s: %s", f, exc)
                 status["error"] = f"{f.name}: {exc}"
-                continue
-            posts += p
-            inv += i
-            read += 1
-            status.update(imported_at=int(time.time()), file=str(f), error="",
-                          posts=len(_list(raw.get("postLog"))),
-                          buys=len(_list(raw.get("buyLog"))),
-                          characters=len(raw.get("inventory") or {})
-                          if isinstance(raw.get("inventory"), dict) else 0,
-                          has_inventory=isinstance(raw.get("inventory"), dict))
-            db.set_meta(f"broker_file_mtime:{f}", mtime)
-            db.conn.commit()
+                read_error = str(exc)
+            if raw is not None:
+                try:
+                    warnings = log_gaps(db.conn, raw, region)
+                    for line in warnings:
+                        log.warning("%s: %s", f.name, line)
+                    status["warnings"] = warnings
+                    p, i = import_broker(db.conn, raw, region)
+                    # PR 6: the decision journal (after the posts, to link them)
+                    notes = _import_journal(db, f, mtime, raw, region, status)
+                    if notes:
+                        status["warnings"] = warnings + ["decision journal: " + w for w in notes]
+                    from . import crafting, goldledger
+                    status["recipes"] = crafting.import_game(db.conn, raw)
+                    gold_new = goldledger.import_gold(db.conn, gold, region)
+                    gold_rows += gold_new
+                    status["gold_characters"] = len((gold or {}).get("chars") or {}) \
+                        if isinstance((gold or {}).get("chars"), dict) else 0
+                    if gold_new:
+                        status["gold_imported_at"] = int(time.time())
+                    ok = True
+                except Exception as exc:  # a bad file must not stop the app
+                    log.warning("Could not import %s: %s", f, exc)
+                    status["error"] = f"{f.name}: {exc}"
+                    # nothing half-imported is committed with the evidence below;
+                    # the whole file is read again at the next check (no mtime kept)
+                    db.conn.rollback()
+            if ok and raw is not None:
+                posts += p
+                inv += i
+                read += 1
+                status.update(imported_at=int(time.time()), file=str(f), error="",
+                              posts=len(_list(raw.get("postLog"))),
+                              buys=len(_list(raw.get("buyLog"))),
+                              characters=len(raw.get("inventory") or {})
+                              if isinstance(raw.get("inventory"), dict) else 0,
+                              has_inventory=isinstance(raw.get("inventory"), dict))
+                db.set_meta(f"broker_file_mtime:{f}", mtime)
+                db.conn.commit()
+            # the evidence after the other imports are committed, in its own
+            # transaction, also when they failed (P0-91)
+            if ev_due:
+                _import_evidence(db, f, mtime, raw, data, read_error)
+        _note_missing_files(db, files)
         db.set_meta(STATUS_KEY, json.dumps(status))
         if posts:
             from .history import mark_own_results, write_tx

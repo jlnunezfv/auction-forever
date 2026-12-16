@@ -88,10 +88,12 @@ class Page(QWidget):
     # Pages that read a lot load in the background (load_async): the
     # database is read in a thread and only the filling of the widgets runs
     # on the window's thread, so the window never freezes.
-    def load_async(self, params, load, show, what: str = "", channel: str = "main") -> None:
+    def load_async(self, params, load, show, what: str = "", channel: str = "main",
+                   on_error=None) -> None:
         """Run load(params) in a thread, then show(result) here. In each
         channel a newer call wins: the result of an older one is dropped.
-        Different channels (the item and its analysis) load side by side."""
+        Different channels (the item and its analysis) load side by side.
+        on_error(message), when given, is called if load raised."""
         tokens = self.__dict__.setdefault("_load_tokens", {})
         tokens[channel] = token = tokens.get(channel, 0) + 1
         pending = self.__dict__.setdefault("_load_pending", set())
@@ -113,8 +115,9 @@ class Page(QWidget):
             if finish():
                 show(result)
 
-        def failed(_message):
-            finish()
+        def failed(message):
+            if finish() and on_error is not None:
+                on_error(message)
 
         self.shared.background(lambda: load(params), done, f"Loading {self.title}", failed,
                                pool=True)

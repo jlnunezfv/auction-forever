@@ -424,6 +424,16 @@ def _v26(conn: sqlite3.Connection) -> None:
                  (PRUNE_TRACKED_KEY, "1" if empty else "0"))
 
 
+@step(27, "keep the addon's test traces as evidence and the earlier in-game test results")
+def _v27(conn: sqlite3.Connection) -> None:
+    """10G.2-A (docs/audit/27 §17.2, §17.7): additive only. ev_trace,
+    ev_trace_import, ev_trace_conflict and test_result_hist (addon.db) come
+    with the schema; the earlier in-game results are stored once as
+    historical evidence (testhistory.py). No existing row is changed."""
+    from . import testhistory
+    testhistory.seed(conn)
+
+
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
                "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
                "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",
