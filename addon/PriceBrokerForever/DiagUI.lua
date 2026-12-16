@@ -352,12 +352,14 @@ end
 
 -- -- controls (each one = a slash command) ----------------------------------------------
 
-DiagUI.RESOLVE = {   -- F2's wording; replaced by ns.BuyUI.RESOLVE when present
+DiagUI.RESOLVE = {   -- F2's keys and wording; ns.BuyUI.RESOLVE replaces it when present
     title = "What happened to this purchase?",
-    arrived = "It arrived", arrivedConfirm = "Yes, it arrived",
-    arrivedDoes = "Logged as bought. Its units stay counted.",
-    missing = "It did not arrive", missingConfirm = "Yes, it did not arrive",
-    missingDoes = "Logged as failed. Its units are given back to the buy list.",
+    check = "Check your bags and mail first.",
+    arrived = "It arrived", arrivedYes = "Yes, it arrived",
+    arrivedConfirm = "%d x %s for %s: logged as bought. Its units stay counted.",
+    notArrived = "It did not arrive", notArrivedYes = "Yes, it did not arrive",
+    notArrivedConfirm = "%d x %s: logged as failed. Its units are given back to the buy list.",
+    cancel = "Cancel",
 }
 
 function DiagUI.ResolveTexts()
