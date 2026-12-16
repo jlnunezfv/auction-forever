@@ -582,6 +582,27 @@ def _import_journal(db, f, mtime, raw, region, status) -> list[str]:
     return notes
 
 
+def _import_evidence(db, f, raw, data) -> dict:
+    """10G.2-A: the diagnostic rings of the file as evidence (evidence.py).
+    In a savepoint of its own: a failure leaves no half rows and never stops
+    the other imports (the rings are read again from the next saved file)."""
+    from . import evidence
+    try:
+        db.conn.execute("SAVEPOINT evidence_import")
+        found = evidence.import_file(db.conn, raw, f, data)
+        db.conn.execute("RELEASE SAVEPOINT evidence_import")
+    except Exception as exc:  # evidence must not stop the import of posts
+        db.conn.execute("ROLLBACK TO SAVEPOINT evidence_import")
+        db.conn.execute("RELEASE SAVEPOINT evidence_import")
+        log.warning("%s: trace evidence not imported: %s", f.name, exc)
+        return {"error": str(exc)}
+    for r in found:
+        if r.get("loss"):
+            log.warning("%s: %s: possible loss of trace rows (%s)", f.name, r["ring"], r["loss"])
+    return {r["ring"]: {k: r.get(k) for k in ("rows", "new_rows", "loss", "already_imported")}
+            for r in found}
+
+
 def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
     """Reads every PriceBrokerForever.lua that changed (by modification time)
     and imports it. Returns a line for the log ("" when nothing changed).
@@ -631,6 +652,7 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                 notes = _import_journal(db, f, mtime, raw, region, status)
                 if notes:
                     status["warnings"] = warnings + ["decision journal: " + w for w in notes]
+                status["evidence"] = _import_evidence(db, f, raw, data)
                 from . import crafting, goldledger
                 status["recipes"] = crafting.import_game(db.conn, raw)
                 gold_new = goldledger.import_gold(db.conn, gold, region)

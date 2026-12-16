@@ -2157,6 +2157,40 @@ horizon (conditional estimates). The Reconfigure advice of the backtest, holdout
 promised checks rests on evidence this check does not yet accept; the intrahour timing advice
 is an operational setting, reviewed apart (audit report 26).</p>
 """),
+        ("evidencecenter", "40. Test evidence and the Validation Center (10G.2-A)", """
+<p>Price Broker Forever keeps two small diagnostic rings in its saved file: the buy trace (every
+step of a Broker Buy purchase, and the <code>/pbf mark</code> markers) and the event trace
+(auction house events while <code>/pbf trace on</code> is set). Each holds at most 300 rows and
+drops the oldest row, without telling anyone, when it is full. The app now imports both rings
+each time it reads the saved file, so the evidence of an in-game test no longer needs a manual
+copy of that file.</p>
+<p><b>What a row is, and what it is not.</b> A row has its time (seconds), the game's
+<code>GetTime()</code> (which restarts with the game) and an event name with its values. It has
+no install, session or sequence number, so the app gives each row a <b>content
+fingerprint</b>: the SHA-256 of the account folder, the ring, the two times, the event and its
+values. This is not an exact event identity: two identical events in the same second with the
+same values become one row, and the import counts them. No identity is made up.</p>
+<p><b>Imports are idempotent.</b> The same file content is imported once; a row seen again in a
+later file is counted as repeated, never stored twice. Two rows with the same times and event but
+different values are both kept and reported as a conflict.</p>
+<p><b>Losses are reported, never repaired.</b> When a ring is full the game is dropping rows: a
+first import of a full ring cannot know the rows before it; a full ring with nothing in common
+with the previous import may have lost the rows in between (a gap); a file older than the
+previous one, or a ring that is not full yet shares nothing with the previous import, is
+flagged. Rows written after the game last saved its file (a crash, a power loss) cannot be
+seen at all.</p>
+<p><b>Earlier test results.</b> The results of the in-game tests recorded before the Test Center
+(Phase 0 and the Decision Journal sessions) are stored as historical evidence, with the
+document they come from and how they were checked (the player's report, or Claude's reading of
+a copy of the saved file). They keep the word they were recorded with and are never upgraded:
+they have no run id, no evidence package, no independent review and no acceptance recorded by
+the app.</p>
+<p><b>The Validation Center</b> (Data &amp; health) shows these results, the imported evidence
+and what may have been lost, the Decision Journal coverage of the last 7 days, the versions,
+and, on request, the readiness gate computed on the current data (display only: the
+reproducible run is done on a backup). It reads only. Readiness, operational acceptance and
+experiment progress are always shown apart, never as one percentage.</p>
+"""),
     ]
 
 

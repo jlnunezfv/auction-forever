@@ -1312,3 +1312,19 @@ def test_addon_version_buttons_above_the_sync_buttons(window, tmp_path):
     window.update_addon_buttons()
     assert scanner.tile.clickable and scanner.tile.sub == "update to v1.8.0"
     assert scanner.property("clickable") is True
+
+
+def test_validation_center_shows_historical_tests_and_readiness(window):
+    window.go("validation")
+    page = window.pages["validation"]
+    assert window.current_page().key == "validation"
+    settle(window)
+    text = page.body.toPlainText()
+    assert "B-15" in text and "never as one percentage" in text
+    page.compute_readiness()
+    for _ in range(200):
+        settle(window)
+        if page.ready is not None:
+            break
+    assert page.ready and page.ready["computed"]
+    assert "Track C" in page.body.toPlainText()

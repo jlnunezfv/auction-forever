@@ -786,6 +786,72 @@ CREATE TABLE IF NOT EXISTS dj_gap (
     resolved_at INTEGER,             -- unknown gaps filled by a later import
     PRIMARY KEY (region, install, session, seq_from, cause)
 ) WITHOUT ROWID;
+-- 10G.2-A (docs/audit/27 §17.2): rows of the addon's diagnostic rings
+-- (PriceBrokerForeverDB.eventTrace and buyTrace), imported as evidence. Those
+-- rows carry no install, session or sequence id: their identity is a content
+-- fingerprint (provenance 'legacy_ring'), never an exact event identity.
+CREATE TABLE IF NOT EXISTS ev_trace (
+    fingerprint    TEXT PRIMARY KEY,  -- sha256 of source, ring, at, t, ev, payload
+    source         TEXT NOT NULL,     -- the WTF account folder of the saved file
+    ring           TEXT NOT NULL,     -- eventTrace / buyTrace
+    at             INTEGER NOT NULL,  -- wall time of the row (seconds)
+    t              REAL,              -- GetTime() of the client (restarts with it)
+    ev             TEXT NOT NULL,
+    payload        TEXT NOT NULL,     -- canonical JSON of the other fields
+    provenance     TEXT NOT NULL,     -- legacy_ring
+    identity       TEXT NOT NULL,     -- content (not exact)
+    import_version TEXT NOT NULL,
+    first_import   TEXT NOT NULL,     -- ev_trace_import.import_id that first stored it
+    first_seen_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ev_trace_at ON ev_trace(source, ring, at);
+-- One row per (saved file content, ring): what an import found. A file
+-- imported again with the same content adds nothing (idempotent).
+CREATE TABLE IF NOT EXISTS ev_trace_import (
+    import_id      TEXT PRIMARY KEY,  -- sha256 of source, ring and the file's sha256
+    source         TEXT NOT NULL,
+    ring           TEXT NOT NULL,
+    file_sha256    TEXT NOT NULL,
+    imported_at    INTEGER NOT NULL,
+    import_version TEXT NOT NULL,
+    rows           INTEGER NOT NULL,  -- rows in the ring of this file
+    new_rows       INTEGER NOT NULL,
+    repeated_rows  INTEGER NOT NULL,  -- already stored by an earlier import
+    merged_rows    INTEGER NOT NULL,  -- identical rows inside this file (one kept)
+    malformed      INTEGER NOT NULL,
+    conflicts      INTEGER NOT NULL,
+    order_anomalies INTEGER NOT NULL, -- a row older than the row before it
+    oldest_at      INTEGER,
+    newest_at      INTEGER,
+    ring_full      INTEGER NOT NULL,  -- rows >= the ring's cap: the game evicts the oldest
+    loss           TEXT,              -- NULL, gap, before_first_import, older_file, inconsistent
+    detail         TEXT
+);
+-- Two rows with the same source, ring, at, t and event but different values.
+CREATE TABLE IF NOT EXISTS ev_trace_conflict (
+    fingerprint_a  TEXT NOT NULL,
+    fingerprint_b  TEXT NOT NULL,
+    source         TEXT NOT NULL,
+    ring           TEXT NOT NULL,
+    at             INTEGER NOT NULL,
+    ev             TEXT NOT NULL,
+    found_at       INTEGER NOT NULL,
+    PRIMARY KEY (fingerprint_a, fingerprint_b)
+) WITHOUT ROWID;
+-- In-game test results recorded before the Test Center (testhistory.py):
+-- historical evidence with its original source and limits, never upgraded.
+CREATE TABLE IF NOT EXISTS test_result_hist (
+    test_id        TEXT NOT NULL,
+    session        TEXT NOT NULL,     -- the session as the source names it
+    recorded_on    TEXT NOT NULL,     -- YYYY-MM-DD
+    addon_version  TEXT NOT NULL,
+    result         TEXT NOT NULL,     -- as recorded: pass, fail, n/a, not_executed, ...
+    evidence       TEXT NOT NULL,
+    source         TEXT NOT NULL,     -- the document it was recorded in
+    provenance     TEXT NOT NULL,     -- hand_recorded / sv_copy_checked_by_claude
+    limits         TEXT NOT NULL,
+    PRIMARY KEY (test_id, session)
+) WITHOUT ROWID;
 -- What your characters carry (bags, bank, mail), saved by Price Broker Forever.
 CREATE TABLE IF NOT EXISTS my_inventory (
     region      TEXT NOT NULL,

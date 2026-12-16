@@ -395,6 +395,9 @@ class HistoryDB:
         if row is None:   # a new database: every prune is recorded (P0-55b)
             self.conn.execute("INSERT OR IGNORE INTO meta VALUES (?, '1')",
                               (PRUNE_TRACKED_KEY,))
+            # and holds the earlier in-game test results (migration 27 for older ones)
+            from . import testhistory
+            testhistory.seed(self.conn)
         # New database: made current, no step to run (migrations.py).
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)",
                           (str(migrations.latest() if row is None
