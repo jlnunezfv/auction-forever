@@ -70,5 +70,20 @@ class StyleTest(unittest.TestCase):
         self.assertEqual(style.Wrap("nope", "x"), "|cff" + style.hex["text"] + "x|r")
 
 
+class AdviceTest(unittest.TestCase):
+    """Product Owner decision 16-12-2026: WAIT orange, Post button in the
+    advice colour; WAIT never uses the warning mark."""
+
+    def test_wait_is_orange_but_not_a_warning_mark(self):
+        lua, style = load()
+        self.assertEqual(style.advice["WAIT"].color, "warning")
+        self.assertEqual(style.advice["SELL"].color, "ok")
+        wait = style.AdviceText("WAIT")
+        self.assertIn("WAIT", wait)
+        self.assertNotIn("[!]", wait)
+        self.assertIn("[!]", style.StatusText("warning"))
+        self.assertIsNone(style.AdviceText("MAYBE"))
+
+
 if __name__ == "__main__":
     unittest.main()

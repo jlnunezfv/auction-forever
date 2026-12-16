@@ -19,7 +19,7 @@ Report 29 §2 made the Auction Forever window the shell that later deliveries pl
 | `AF.ReplaceSection(id, title, order, build, refresh)` | E (Diagnostics, Settings pages) | Takes over a page. A page that was already built is dropped and built again; the shown page is rebuilt at once. Returns true. `RegisterSection` still refuses duplicate ids. |
 | `AF.AddOverviewLines(id, fn)` | D (one sync line), later others | `fn()` returns a list of lines, added after the built-in Overview lines in registration order. A failing provider is counted in `AF.errors` and skipped. One provider per id. |
 | `AF.RegisterCommand(word, fn, help)` | D (`/af sync`), E, others | Adds an `/af` word (case-insensitive). Built-in words cannot be taken. The help text is listed with the built-in commands. |
-| `SettingsRegistry`: kinds `number` (`min`, `max`, optional `step`) and `readonly`; optional `level` (`basic` / `advanced`, default `basic`) and `scope` (`character` / `account` / `scanner` / `app`; default `character` for per-character keys, else `account`); optional `get(def)` and `set(def, value) -> ok, why` for any kind (the owner of the value, such as the event trace, the journal or the Scanner, reads and writes it); `choices` may be a function; `Registry.Get(key)`, `Registry.Choices(def)` | E | `Register` refuses unknown kinds, levels or scopes, and a number without a range. `Set` returns `false, why` with a short player-facing reason (out of range, not a choice, shown only, the owner's refusal), rounds numbers to the step, and fires `SETTINGS_CHANGED` after an owner's successful `set`. Existing entries behave as before. |
+| `SettingsRegistry`: kinds `number` (`min`, `max`, optional `step`) and `readonly`; optional `level` (`basic` / `advanced`, default `basic`) and `scope` (`character` / `account` / `scanner` / `app`; default `character` for per-character keys, else `account`); optional `get(def)` and `set(def, value) -> ok, why` for any kind (the owner of the value, such as the event trace, the journal or the Scanner, reads and writes it); `choices` may be a function; `Registry.Get(key) -> value, state, why`, `Registry.Choices(def) -> list, why` | E | `Register` refuses unknown kinds, levels or scopes, a number whose `min`, `max` or `step` is not finite (or `step` ≤ 0), and a non-function `get`/`set`. `Get` keeps `false` as a value and tells apart `ok`, `missing` and `error` (getter failed); the page shows a failed read as "Unavailable" and a missing one as "Not set", never as Off. `Set` is strict (P1-102): a toggle takes only `true`/`false`; a number must be finite, in range and on its step (refused, never rounded or clamped); a choice must be one of the choices offered now (a failing choices function refuses with its reason); an owner's `set` must answer exactly `true`. Any refusal returns `false, why` and leaves the value as it was. `SETTINGS_CHANGED` fires after an owner's successful `set`. |
 
 Workstreams that need these before this PR merges cherry-pick its shell commit; git applies the identical change cleanly when the PRs meet. Wrapping `AF.OverviewLines`, `AF.Slash` or `SlashCmdList.AUCTIONFOREVERWINDOW` is not allowed: two wrappers from two branches break each other silently.
 
@@ -106,6 +106,8 @@ Every trading view has three layers, in this order on screen:
 This keeps the approved decision-first architecture of report 27. It does not remove information: everything visible today stays reachable in at most one click from the view where it is visible now.
 
 ### 4.2 Advice and warnings are different things
+
+`Style.advice` and `Style.AdviceText(advice)` carry this rule in code: SELL in `ok`, WAIT in `warning` orange, as a word, never with the `[!]` mark.
 
 - **Advice** (SELL, WAIT, BUY, SKIP) is a recommendation. SELL is `ok`. WAIT is orange (`warning` colour), as today: Product Owner decision of 16-12-2026 18:48 UTC. Because WAIT and warnings share a colour, they never share a mark: WAIT is always the word WAIT (with its reason), a warning line always starts with `[!]`. Colour is never the only cue.
 - Apart from WAIT, the orange `warning` colour is for conditions that need attention: stale data, missing estimate, own competing auction, a quote about to expire. A warning line starts with `[!]` and says what to do: "[!] Prices are 3 h old — the app has not written new ones. Import in the app, then /reload."
@@ -214,6 +216,11 @@ Workstreams found two defects in B's code (owner: the coordinator). They are fix
 - `c1733bf`, found by D: the saved-file reader gives an empty Lua table as a list, so a file whose `tc.defs` was empty (only ad-hoc runs, or only the per-load records) was rejected whole as a malformed section and nothing in it was imported. An empty list is now an empty definitions table; a non-empty list stays malformed. Regression test in `test_testcenter.py`.
 - `a2549f5`, found by C: `capture_on` said `calls:partial` without naming the missing functions, so a negative assertion such as "no post was sent" could not be decided even when all posting functions were hooked. It now carries a 4th value with the missing names (`family:NAME ...`, empty when every name is offered). Record layout unchanged otherwise.
 
+### 7.1 Review corrections (PR 129 review, 16-12-2026 19:04)
+
+- **P1-102 SettingsRegistry contract.** `Registry.Get` used `return ok and v or nil`, which turned a getter's legitimate `false` into `nil` and hid getter failures. Now `Get` returns `value, state, why` (`ok` / `missing` / `error`); `Text` shows "Unavailable" or "Not set" instead of Off; the Settings page refuses to toggle a value it could not read and prints the reason. `Set` rejects non-boolean toggles (no truthy coercion), NaN and infinite numbers (also typed as text), off-step numbers (no rounding) and values outside the choices; owner refusals and failing choices functions return their reason; nothing changes on refusal. `Register` rejects non-finite ranges and steps and non-function owners. `Get` falls back to `ns.DEFAULTS` so the effective value is shown.
+- **P1-103 design consistency.** The PR description, this report, the prototype, `Style.lua` (`Style.advice`, button comment) and the workstream instructions now all say: WAIT is orange and is told apart from warnings by its word; the Post button takes the advice colour but the colour never changes its label or whether it can be pressed; other primary buttons keep the gold style. No other visual decision was added.
+
 ## 8. Tests of this delivery
 
 - `test_style.py` (5 tests):
@@ -229,8 +236,9 @@ Workstreams found two defects in B's code (owner: the coordinator). They are fix
   - registry kinds, levels and scopes, and the defaults of existing entries;
   - `TestUI.StripLine()` for host layouts.
 - `ShellExtensionTest` also covers owner `get`/`set`, dynamic choices and refusal reasons; `test_missing_capability_is_recorded_not_silence` covers the missing names; `test_empty_definitions_table_is_not_malformed` covers the defs correction.
-- Addon suite: 447 tests pass. App suite: see the PR (one module changed, `testcenter.py`).
+- P1-102: `test_registry_false_missing_and_failed_reads`, `test_registry_strict_numbers_and_definitions`, `test_registry_choices_failure_and_owner_refusal_keep_value`; P1-103: `AdviceTest`.
+- Addon suite: 451 tests pass. App suite: see the PR (one module changed, `testcenter.py`).
 
 ## 9. Limits
 
-The tokens and rules are proposals until the Product Owner reviews the consolidated visual review (brief §55). Contrast and fit are computed, not seen in the game. The dot textures are standard client files expected in Forever (build 71427); if one is missing, the word and mark still carry the state.
+The Product Owner approved the design system and the mockup decisions (16-12-2026 18:46, 18:48, 19:04); they are still not validated in the game. Contrast and fit are computed, not seen in the game. The dot textures are standard client files expected in Forever (build 71427); if one is missing, the word and mark still carry the state.

@@ -69,7 +69,7 @@ B1 shell + Sell/Buy + AF window ──► (review, merge, release 2.11.0, check 
 
 Claude recommended splitting B into two PRs (B1 shell, B2 Test Center). On 2026-12-16 the Product Owner chose **one PR for all of B**. B1 and B2 are therefore delivered together on one branch (`claude/10g2b-test-center`) and reviewed as one PR (report 30). E and F start after B merges; the file ownership in §2 still applies, so they need no Lua changes in B's files.
 
-## 5. Workstreams (revision 2)
+## 5. Workstreams (revision 3)
 
 | Workstream | Scope | Branch | Report | Mockups |
 |---|---|---|---|---|
@@ -81,6 +81,7 @@ Claude recommended splitting B into two PRs (B1 shell, B2 Test Center). On 2026-
 | F2 | Buy UX | `claude/10g2f2-buy-ux` | 36 | `docs/audit/ux/f2/` |
 | F3 | Scanner UX | `claude/10g2f3-scanner-ux` | 37 | `docs/audit/ux/f3/` |
 | Release | integrated release candidate(s) | `claude/project-thread-dsxrnd` (later) | 38 | – |
+| G | App Accuracy & Scientific Dashboard (added by the PO 16-12-2026 19:04): audit, information architecture, mockups, dependency matrix, roadmap; no model, pricing, policy, calibration or correction change | `claude/10g2g-app-accuracy` | 39 | `docs/audit/ux/g/` |
 
 Each workstream is a separate Claude thread with its own container and git checkout. That is the isolation the brief asks for: no two workstreams share a working tree. Each has one branch and one PR. Each PR stays open until independent review, green CI and the Product Owner's explicit merge approval. Each report opens with the status block of brief §63.
 
@@ -147,18 +148,21 @@ These contracts are frozen. A change needs coordination and is announced to ever
 | `c1733bf` | An empty `tc.defs` table was rejected as a malformed section. | D |
 | `a2549f5` | `capture_on` did not name the functions the game lacks, so "no post sent" could not be decided. | C |
 
-## 9. Programme dashboard (16-12-2026, 18:50 UTC)
+## 9. Programme dashboard (16-12-2026, 19:10 UTC)
 
-Grounded in the branches and messages of the workstreams at that time; statuses use the taxonomy of brief §63.
+Grounded in the branches and messages of the workstreams at that time; statuses use the taxonomy of brief §63. All Product Owner design decisions on the mockups are taken (16-12 18:46, 18:48 and 19:04); every workstream may implement.
 
-| Workstream | Status | Branch | PR | CI | Dependencies | Next decision |
-|---|---|---|---|---|---|---|
-| Coordination | Audit and design | `claude/project-thread-dsxrnd` | #129 | pending | – | PO: design system (report 31) in the consolidated visual review |
-| C — Assertions | Implementation | `claude/10g2c-verdicts` (local commit, not pushed yet) | not yet | – | B (merged); `a2549f5`, `c1733bf` | PO later: J-14 v4, preregistration v4 |
-| D — Synchronization | Implementation | `claude/10g2d-sync` | not yet | – | shell `40b862f`; `c1733bf` | – |
-| E — Diagnostics | Implementation | `claude/10g2e-settings` (295ffbc) | not yet | – | shell `40b862f` + `9c9fc12` | PO: settings classification and mockups |
-| F1 — Sell UX | PO decided 18:48: layout B, Post button in advice colour, WAIT orange, Scanner footer | `claude/project-thread-wo3pv9` (ad4e3be) | not yet | – | Style.lua; `TestUI.StripLine()`; F3 `StripLine()` | – (may implement) |
-| F2 — Buy UX | PO decided 18:46: layout A, budget stays information, dim Confirm at 30 s | `claude/10g2f2-buy-ux` (acd77b1) | #128 (draft, docs only) | – | Style.lua | – (may implement) |
-| F3 — Scanner UX | PO decided 18:48: compact default, no "Stop asking", keep reading-time estimate | `claude/10g2f3-scanner-ux` | #127 (draft, docs only) | – | Style.lua | – (may implement) |
+| Workstream | Status | Branch | PR | Next |
+|---|---|---|---|---|
+| Coordination | Merge authorized after P1-102/P1-103 and green CI | `claude/project-thread-dsxrnd` | #129 | merge |
+| C — Assertions | Awaiting independent review | `claude/10g2c-verdicts` | #130 | review; migration 29 |
+| D — Synchronization | Awaiting independent review; design approved 19:04 | `claude/10g2d-sync` | #131 | review; migration 30 |
+| E — Diagnostics & Settings | Implementation; E1–E4 approved 19:04 | `claude/10g2e-settings` | not yet | – |
+| F1 — Sell UX | Implementation; layout B, Post in advice colour, WAIT orange, Scanner footer | `claude/project-thread-wo3pv9` | not yet | – |
+| F2 — Buy UX | Awaiting independent review; layout A, budget information, Confirm dimmed at 30 s | `claude/10g2f2-buy-ux` | #128 | review |
+| F3 — Scanner UX | Awaiting independent review; compact default, no "Stop asking", reading estimate kept | `claude/10g2f3-scanner-ux` | #127 | review |
+| G — App Accuracy | Audit and design | `claude/10g2g-app-accuracy` | not yet | – |
+
+Migration numbers: 29 = C, 30 = D; whichever merges second adds the other's number to the migration-list tests. G needs none for its first deliverable.
 
 No workstream is operationally validated. The Test Center itself (B) waits for the in-game session TC-01, TC-04, TC-02, TC-03, TC-05.
