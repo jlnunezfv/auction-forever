@@ -641,6 +641,17 @@ def _note_missing_files(db, files) -> None:
         if path not in present:
             evidence.record_read_failure(db.conn, Path(path), "the file was not found at the"
                                          " last check")
+    # the same for the Test Center import (review P1-101, as P0-91b)
+    from . import testcenter
+    try:
+        tc_known = [p for (p,) in db.conn.execute(
+            "SELECT path FROM tc_file_state WHERE read_error IS NULL")]
+    except Exception:  # an older database
+        tc_known = []
+    for path in tc_known:
+        if path not in present:
+            testcenter.record_read_failure(db.conn, Path(path), "the file was not found at the"
+                                           " last check")
     db.conn.commit()
 
 
@@ -681,6 +692,8 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                 try:
                     from . import evidence
                     evidence.record_read_failure(db.conn, f, str(exc))
+                    from . import testcenter
+                    testcenter.record_read_failure(db.conn, f, str(exc))
                     db.conn.commit()
                 except Exception as err:  # evidence state must never stop the check
                     log.warning("Could not record the read failure of %s: %s", f, err)

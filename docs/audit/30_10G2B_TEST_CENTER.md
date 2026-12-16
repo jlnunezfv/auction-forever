@@ -4,6 +4,8 @@ Delivery B of 10G.2 (design: report 27 §8 and §17, which prevails; branch plan
 
 **Status: implemented and tested off-line only.** No in-game test of this delivery has been executed. Nothing here is operationally validated, and completing a test's steps never passes a test. The PR stays unmerged until an independent review and the Product Owner's explicit approval.
 
+**Revision 2 (16-12-2026):** the independent review of PR 126 (findings P0-96 to P1-101) is answered in §13. The sections below describe revision 2; where §13 and an earlier wording differ, §13 prevails.
+
 ## 1. What was asked and where it is
 
 | Priority (Product Owner, 16-12) | Where |
@@ -15,10 +17,10 @@ Delivery B of 10G.2 (design: report 27 §8 and §17, which prevails; branch plan
 | Versioned test catalog | `docs/audit/tests/catalog.json`, `testcatalog.py` (§3.1) |
 | Live prerequisites | `TestCenter.CHECKS`, origins (§3.3) |
 | Stable test run and evidence identities | run `install:session:r<n>`, record `install|session|seq` (§3.4) |
-| Persistent checkpoints | up to 8 per run, at each finished step and expected reload (§3.5) |
+| Persistent checkpoints | the newest 8 per run, lossless, at each finished step and reload; older ones counted (§3.5, §13.1) |
 | Pause/resume and expected reload handling | run states and reload rules (§3.5) |
 | Dedicated bounded test evidence buffer | `PriceBrokerForeverDB.tc.tev`, 2,000 records (§3.6) |
-| Minimum reliable acknowledgement | Data.lua `receipt`, exact ranges per install and session (§4.3) |
+| Minimum reliable acknowledgement | Data.lua `receipt`: exact identity **and content hash** per record, per install (§4.3, §13.2) |
 | No silent eviction of unacknowledged evidence | only acknowledged records leave; full buffer stops detail capture (§3.6) |
 | The addon captures evidence, never approves | no verdict anywhere; steps done ≠ pass (§3.8) |
 | Economics and posting/buying safety unchanged | §7 |
@@ -162,15 +164,15 @@ At each load (the moment the game wrote the saved file), every open run gets a `
 | running, reload **not allowed** | `interrupted` (reason recorded), trace put back; **Resume** continues the same step if the test is resumable |
 | paused / waiting | `reload_seen` only |
 
-A reload and a logout cannot be told apart by the addon; both are treated the same.
+Whether the load was a reload or a new login is recorded afterwards from `PLAYER_ENTERING_WORLD` (`load_kind`); a new login where a reload was expected is a deviation (§13.3). A step that ends with a reload is finished only by the reload, never by Done; a maturity wait only after its `minHours` by the game's clock; an awaited event by "It happened", recorded as the player's statement.
 
-**Checkpoints:** at most 8 per run, written at every finished step and every expected or allowed reload. Each holds step, time, session, the seq of its record and the kind (`step`, `expected_reload`, `reload`). The newest replaces the eighth when there are more.
+**Checkpoints:** written at every finished step and every expected or allowed reload. Each holds step, time, session, the seq of its record and the kind (`step`, `expected_reload`, `reload`). The run keeps the newest 8, without loss; older ones are counted in `cpdrop` (every checkpoint is also a record of the buffer).
 
 ### 3.6 Evidence buffer (report 27 §17.2)
 
 * **Where:** `PriceBrokerForeverDB.tc.tev`, apart from `eventTrace` and `buyTrace`, which are not enlarged and not otherwise touched.
-* **Record format:** `install|session|seq|run|kind|at|t|payload`. The payload is a list of values separated by commas; `%`, `,`, `|` and new lines are percent-encoded; a value is cut to 120 characters ("~" marks the cut) and an event keeps at most 8 values.
-* **Kinds:** `run_start`, `prereq`, `said`, `step`, `step_done`, `checkpoint`, `capture_on`, `capture_off`, `ev`, `call`, `buy`, `mark`, `screenshot`, `observation`, `observing`, `pause`, `resume`, `save_requested`, `reload_seen`, `session`, `interrupted`, `expired`, `abandoned`, `stop`, `overflow`, `trace_on`, `restored`, `restore_conflict`.
+* **Record format:** `install|session|seq|run|kind|at|t|payload`. The payload is a list of values separated by commas, percent-encoded without loss (`%`, `,`, `|`, `;` and control characters). Only captured, descriptive values are bounded: at most 120 bytes, cut at a whole UTF-8 character and marked `%T`; `%Z` is a missing value, `%U<type>` a value of a type that is not kept, `%M<n>` says n more values were dropped (an event keeps 8).
+* **Kinds:** `run_start`, `prereq`, `said`, `prereq_check`, `step`, `step_done`, `checkpoint`, `capture_on`, `capture_off`, `ev`, `call`, `buy`, `mark`, `screenshot`, `observation`, `observing`, `answers_missing`, `pause`, `resume`, `save_requested`, `reload_seen`, `session`, `load_kind`, `character_change`, `interrupted`, `deviation`, `expired`, `abandoned`, `stop`, `overflow`, `trace_on`, `restored`, `restore_conflict`, `capture_error`, `error`, `receipt`, `run_unreadable`.
 * **Capture families:**
   * `ah`: the diagnostics' auction house events;
   * `calls`: the game's post, buy, bid and cancel functions, watched with `hooksecurefunc`;
@@ -181,15 +183,17 @@ A reload and a logout cannot be told apart by the addon; both are treated the sa
 
   Only the families of the current step are recorded, and only while the run is running.
 * **Bound:** at most 2,000 records wait for the app. Detail records (`ev`, `call`, `buy`) stop at 1,950: the run then gets one `overflow` record and counts what it did not capture (`run.overflow`). The last 50 places are kept for control records (steps, checkpoints, stop). A control record that still does not fit is counted in `run.lost`. Nothing is ever removed to make room. Starting a new run is refused while the buffer is full; the reason says to save and let the app import.
-* **Removal:** a record leaves only at a load, when the Data.lua receipt lists its exact install, session and seq (§4.3).
+* **Removal:** a record leaves only at a load, when the Data.lua receipt lists its exact install, session and seq **and** the content hash of exactly that record (§4.3, §13.2).
 * **Event trace:** a step with `legacyTrace` switches the old event trace on, records `trace_on`, and switches it off again when that step's capture ends (`restored`). If the player switched it off by hand meanwhile, it writes `restore_conflict` and changes nothing. An interrupted or expired run puts it back at the next load.
 * **Markers:** Start and stop (or abandon, expire) write `tc start|stop <run> <test>` markers into both legacy rings, through `ns.Mark`, the same path as `/pbf mark`. The app counts marks once, from `buyTrace`, as 10G.2-A requires. The panel's Mark button writes only to the run's own evidence.
 
 ### 3.7 Run records
 
-`PriceBrokerForeverDB.tc.runs`: one string per run (22 percent-encoded fields: id, test, test version, catalog sha, state, step, revision, times, character, market, `generatedAt` of the loaded Data.lua, trace flag, reloads, overflow, lost, deadline, pending save, ad-hoc, reason, title, checkpoints). The revision grows on every change.
+`PriceBrokerForeverDB.tc.runs`: one string per run, layout 2, 30 losslessly encoded fields: layout, id, test, test version, **test definition hash**, catalog sha, state, step, revision, times, character, market, `generatedAt` of the loaded Data.lua, trace flag, reloads, overflow, lost, **capture errors**, deadline, pending save, ad-hoc, reason, title (ad-hoc, at most 60 bytes), checkpoints, **checkpoints dropped**, **answers**, **deviations**, **step start**, **capture coverage**. Any change of contents raises the revision (one revision, one content). The id, test, version, definition hash, catalog sha, start, character, market, Data.lua time, deadline, ad-hoc flag and title never change after the start.
 
-At most 60 runs are kept. A run is removed only past that cap, only when it is finished, and only when the receipt holds its current revision. An open or unacknowledged run is never removed: a new run is then refused instead.
+`PriceBrokerForeverDB.tc.defs`: the exact packed definition each kept run started with, by its content hash. A run follows that definition even when the app prepares a changed one; without it, it cannot resume.
+
+At most 60 runs are kept. A run is removed only past that cap, only when it is finished, and only when the receipt holds its current revision with the hash of exactly its text. An open or unacknowledged run is never removed: a new run is then refused instead.
 
 ### 3.8 What the addon never does
 
@@ -199,12 +203,13 @@ It never posts, buys, bids, cancels, changes a price or a setting other than the
 
 ### 4.1 Import (`testcenter.py`, migration 28)
 
-Migration 28 is additive. It adds seven empty tables to addon.db:
+Migration 28 is additive. It adds eight empty tables to addon.db:
 
-* `tc_event`: records keyed by install, session, seq;
+* `tc_event`: records keyed by install, session, seq, with decoded values, their flags (cut, unsupported, dropped) and content hash;
 * `tc_run`: the latest revision of each run;
 * `tc_run_rev`: every revision seen;
-* `tc_conflict`;
+* `tc_def`: the test definitions runs started with, by content hash;
+* `tc_conflict` (records, run revisions, contradictory run metadata, definitions; with the run concerned);
 * `tc_rejected`;
 * `tc_file_state`: the processing state per saved file;
 * `tc_plan`: the prepared sessions.
@@ -214,7 +219,7 @@ How a saved file is imported:
 * The import runs next to the 10G.2-A evidence import, with its own processing state, savepoint and retry (at most 3 attempts per file version). A failure never stops the other imports.
 * It is idempotent: the same identity with the same content is a duplicate.
 * The same identity with other content is a **conflict**: it is kept apart, the first stored content is never replaced, and the record is never acknowledged.
-* Malformed records and unknown kinds are rejected with the reason.
+* Strict contract (§13.6): malformed records, run strings and definitions, unknown kinds, non-whole or non-finite numbers are rejected with the reason, the file and the array position. A missing `tc` part (`absent`) and an unreadable one (`malformed`) are told apart. Read failures and missing files are recorded as for 10G.2-A (P0-91b).
 * Sequence gaps per session are reported.
 
 ### 4.2 Session preparation
@@ -230,12 +235,11 @@ This is the only thing the Validation Center writes.
 
 ### 4.3 Receipt (report 27 §17.6, minimum version)
 
-`receipt = { install, importedAt, savedSha, tev = { [session] = "1-57,59" }, runs = { [runId] = rev } }` in Data.lua.
+`receipt = { v = 2, installs = { [install] = { fileSha, importedAt, tev = { [session] = "1-57:<57 hashes>;59-59:<hash>" }, runs = { [runId] = "rev:hash" } } } }` in Data.lua (revision 2, §13.2).
 
-* **Content:** the exact stored ranges, for sessions imported in the last 30 days, and the latest stored revision of each run. Records and runs with a conflict are left out.
-* **One install per receipt:** the install of the newest successful import. With a second WoW account, its records wait; they are never acknowledged wrongly.
-* **A file that mixes installs** (not expected) gets no receipt at all.
-* **In the game:** a receipt of another install acknowledges nothing and the game says so. An older receipt lists only fewer records, so it can never remove one the app has not stored.
+* **Content:** per install, from the newest successfully read file that held that install: each record of that file the app stored with the same content, as its seq and 8-digit content hash; each run revision likewise. Records and runs with a conflict are left out. No time window.
+* **Several installs:** up to 8, each from its own newest file; a newer file without Test Center records, or of another account, never hides one.
+* **In the game:** a record leaves only if identity and hash match; a match of identity with another hash keeps the record and is counted and shown. A malformed receipt, or the malformed entry of one install, removes nothing. Each load writes a `receipt` record with what it did and the file and Data.lua it came from.
 
 ### 4.4 Validation Center
 
@@ -263,11 +267,12 @@ The receipt line says when the app imported and which Data.lua brought it. State
 
 | What | Result |
 |---|---|
-| Test Center part at its worst case (60 runs × 8 checkpoints, buffer full: 1,956 records), serialized as the game does, counted with the app's `luacheck` (`docs/audit/evidence/10g2b_budget.py`) | **2,022 constants, 308 KB** (estimate in 27 §17.2: 2,540 constants, about 360 KB) |
-| Real `PriceBrokerForever.lua` (read-only copy, 16-12 15:58 save, 1.9 MB) | 12,660 constants |
-| Real file + the full Test Center part, as one file | **14,680 constants**, 2.1 MB |
-| Worst case also with a full decision journal (+3,611 constants, measured in PR 6) | about 18,300 constants; project limit 150,000, Lua limit 262,143 |
-| App import of a full buffer (1,956 records, 60 runs) | 20 ms; the same file again 10 ms (all duplicates); receipt 1.6 ms, 2.6 KB in Data.lua |
+| Test Center part at its worst case, revision 2 (60 runs × 8 complete checkpoints, title at its limit, answers, coverage notes, 60 kept definitions of the longest test, buffer full: 1,958 records), serialized as the game does, counted with the app's `luacheck` (`docs/audit/evidence/10g2b_budget.py`) | **2,147 constants, 391 KB** (revision 1: 2,022 constants, 308 KB; estimate in 27 §17.2: 2,540 constants) |
+| Same, every captured event with 8 values at the 120-byte limit (`--max-values`, the byte worst case) | 2,147 constants, **1.97 MB** |
+| Real `PriceBrokerForever.lua` (read-only copy, 16-12 15:58 save, 1.8 MB) | 12,660 constants |
+| Real file + the full Test Center part, as one file | **14,805 constants**, 2.2 MB (3.8 MB with `--max-values`) |
+| Worst case also with a full decision journal (+3,611 constants, measured in PR 6) | about 18,400 constants; project limit 150,000, Lua limit 262,143 |
+| App import of a full buffer, revision 2 (1,958 records, 60 runs, 61 definitions, strict parsing and content hashes) | 79 ms; the same file again 71 ms (all duplicates); receipt 5.8 ms, 19 KB in Data.lua (revision 1: 20 ms, 10 ms, 1.6 ms, 2.6 KB) |
 | App import of the real file (no `tc` yet) | ok, 0 records, 1.9 ms |
 
 The 44 records of the reserve that this measurement did not fill add at most 44 constants.
@@ -282,14 +287,16 @@ The 44 records of the reserve that this measurement did not fill add at most 44 
   * `Core.lua`:
     * `ns.Mark`, shared by `/pbf mark` with the same behaviour;
     * the defaults `tabLabels` and `testPanel`;
-    * the status line that names the tabs and `/af`.
+    * the status line that names the tabs and `/af`;
+    * `ns.RegisterEvent` now returns whether the game accepted the event (revision 2, §13.5); callers that ignore it behave as before.
   * `.toc`: version 2.11.0 and the three new files.
 * **Tests that prove the Test Center makes no game action:** several, including the full-buffer test and the panel test, check that no post, confirm or purchase call was made.
 * **Journal:** its contract, records and semantics are unchanged. The Test Center only reads `dj.install`, `dj.open` and `dj.closed`.
 
 ## 8. Tests
 
-* **Addon:** 39 new (`addon/tests/test_test_center.py`): catalog parsing and identity; start, prerequisites and blocking; capture per family; expected, allowed and not-allowed reloads; pause and resume across a reload; questions and finish; expiry; conflicts; one running run; "you said"; the bounded 7-day check; the informational planning check; trace switch, restore and conflict; full buffer; receipt (exact, another install, records of this session, pruning of runs); window, slash, tabs, AF button, Tests page; DataExt errors; panel placement, collapse, detach, answers, and staying after the auction house closes. All 390 addon tests pass.
+* **Revision 2:** see §13.8 (addon 426 tests, app 1,200).
+* **Addon (revision 1):** 39 new (`addon/tests/test_test_center.py`): catalog parsing and identity; start, prerequisites and blocking; capture per family; expected, allowed and not-allowed reloads; pause and resume across a reload; questions and finish; expiry; conflicts; one running run; "you said"; the bounded 7-day check; the informational planning check; trace switch, restore and conflict; full buffer; receipt (exact, another install, records of this session, pruning of runs); window, slash, tabs, AF button, Tests page; DataExt errors; panel placement, collapse, detach, answers, and staying after the auction house closes. All 390 addon tests pass.
 * **App:** 19 new (`downloader/tests/test_testcenter.py`): catalog identity and strict validation, packing, conflicts, preparation, the plan in Data.lua, import (identity, idempotency, conflicts, rejections, revisions, gaps, failure and retry), the receipt, migration 28, the Validation Center. It includes an **end-to-end test** with the real addon code: run → saved file → the app's reader → import → receipt in Data.lua → reload → exactly the saved records leave the buffer and the run is at its next step. All 1,186 app tests pass; ruff and mypy are clean.
 * **Dialog:** the session-preparation dialog was exercised off-screen. It refuses J-14 with J-20 and stores TC-01, TC-02, J-14.
 
@@ -300,7 +307,7 @@ The 44 records of the reserve that this measurement did not fill add at most 44 
 * **Temporary settings other than the event trace** (report 27 §17.4) are not implemented; no catalog test needs one yet.
 * **Substitutes** ("any cheap commodity") are not implemented. Catalog prerequisites name one item, and the text says "or another …" where the plan allows it.
 * **A crash or power loss** before the game writes the file loses the records since the last write, with no trace. The app can only see a run with a start and no later record.
-* **One install per receipt** (§4.3).
+* **Receipt hash** is a content check (8 hex digits, a polynomial hash modulo a prime below 2^32), not a cryptographic one (§13.2).
 * **Mockups:** none was added. The panel follows `ux/07`. The mockups that report 27 §17.9 still requires (evidence waiting for synchronization; independent review and acceptance) belong to D and C.
 * **Data.lua:** the session reaches the game only with the next price file and a `/reload`, like the prices.
 
@@ -327,6 +334,8 @@ Merging is not deployment acceptance. No destructive test is done on the live da
 4. **TC-03:** interruption and resume.
 5. **TC-05:** receipt round trip; needs one app import and one more reload.
 
+Within these, as the review asks: the AH window placement at the player's real UI scale; other installed addons; panel access at a vendor and a mailbox; no protected action button covered; long instructions and several prerequisite check boxes; evidence visible after a reload; the distinction between recorded, saved, imported and acknowledged; no change in pricing, posting or buying. A clamped frame is not proof of no overlap, and mock or off-line GUI results are not Forever compatibility evidence.
+
 The journal tests can follow in later sessions; J-20 never shares a session with the others.
 
 ## 12. Expected discoveries (to be tested, not assumed)
@@ -335,3 +344,92 @@ The journal tests can follow in later sessions; J-20 never shares a session with
 * Some events may be too frequent for the 2,000-record buffer in a long step (for example browse results). If so, the overflow count will show it, and the catalog should narrow that step's capture.
 * The short tab names may or may not be clear next to Auctionator and TSM (TC-01).
 * Players may type `/reload` instead of pressing Save evidence; the run treats both the same.
+
+## 13. Independent review of PR 126 (16-12-2026): answers per finding
+
+The review (commit bc48be8, report 30, branch plan 29, the Lua and Python code, the catalog, migration and tests) approved the architecture and the UX direction and did not authorize the merge. Each finding is answered below with: verdict, code evidence (at bc48be8), reproduction, minimal correction, regression tests and residual limitations. All six are **confirmed**. Nothing in this revision changes prices, economic policy, models, corrections, D1, D4, the journal's contract or the purchase and posting code. No verdict engine was added (delivery C).
+
+### 13.1 P0-96 — Checkpoint serialization truncation: confirmed
+
+* **Evidence.** `Enc()` cut every value to 120 characters and appended "~"; `RunText()` passed the joined checkpoint field (`cps`, joined with ";") through `Enc()`; `Checkpoint()` overwrote the eighth checkpoint when more came.
+* **Reproduction.** A checkpoint such as `1:1767225600:6955b900-1-e9:6:step` has 33 characters. Four of them joined are 135 characters, so from the fourth checkpoint the saved field was cut: the fourth was truncated, later ones lost, and the "~" left a malformed last entry. The same cut applied to `why` and `title`.
+* **Correction.**
+  * Two encodings: `Enc` (structural, lossless: `%`, `,`, `|`, `;` and control characters percent-encoded, never cut) and `Desc` (descriptive, at most 120 bytes, cut at a whole UTF-8 character, explicit `%T` marker). Identities, numbers, states, checkpoints and every run field use `Enc`; only captured event values, notes and question texts use `Desc`. The ad-hoc title is bounded at the start (60 bytes, whole characters) and the start record says `title cut`.
+  * Checkpoints are written unencoded inside the field, each validated against `step:at:session:seq:kind` on both sides; the run keeps the newest 8 and counts older ones in `cpdrop` (each checkpoint is also a buffer record).
+  * Run layout 2 starts with its layout number; a run string that does not parse is kept as it is (`broken`), recorded (`run_unreadable`) and never overwritten.
+* **Tests.** `EncodingTest`: eleven reloads of one run (8 checkpoints kept, 3 counted, every checkpoint parses in the game and in the app, the string is far longer than the old limit); a 480-character `why` with accents and separators round-trips in Lua and Python; 100 two-byte characters are cut to 60 whole characters with `%T`; a cut that would split a character backs off one byte; nil, unsupported and dropped values; the ad-hoc title cut.
+* **Budget.** Repeated with complete structural records (§6): 2,147 constants, 391 KB (1.97 MB with every captured value at its limit).
+* **Limits.** The checkpoint list on the run is bounded (8); the complete history is in the records, which the app keeps.
+
+### 13.2 P0-97 — Receipt content integrity and recovery: confirmed
+
+* **Evidence.** `IsAcked()` compared install, session and seq only; `RunAcked()` accepted any receipt revision `>=` the run's; `receipt()` listed sessions imported in the last 30 days, used only the install of the newest successful file, and returned nothing when that file held no install or two.
+* **Reproduction.** (a) A receipt for the same identities with other contents (a restored or edited saved file, a stale Data.lua) removed the records. (b) A newer file without Test Center records (another account's file, read later) made the receipt empty for every install: starvation. (c) A record older than 30 days in the file was never acknowledged and blocked the buffer for ever. (d) A receipt revision higher than the run's pruned a run whose current text the app had never seen.
+* **Correction (the smallest that is safe with Forever's Lua).**
+  * A content hash, the same in both programs (`TC.Hash`, `testcenter.content_hash`): a polynomial hash of the bytes modulo the prime 4,294,967,291, exact in Lua 5.1 numbers, 8 hex digits. It is a content check, not a cryptographic hash; no hash API of the game is assumed (none was verified, so none is used).
+  * The app stores, per imported file, what it held (identities with hashes, run revisions with hashes). The receipt, per install, comes from the newest good file that held that install and lists only records whose stored content has the same hash, in ranges with one hash per seq; runs as `rev:hash`. Conflicts are left out. No time window; at most 8 installs. Its size is bounded by what the game still holds (at most 2,000 records and 60 runs per install, about 20 KB in Data.lua).
+  * The game parses the receipt strictly (layout, ranges ascending and not overlapping, exactly 8 hex digits per seq, run `rev:hash`). A malformed receipt removes nothing; a malformed install entry is rejected by name. A record leaves only if identity **and** hash match; identity with another hash is kept, counted and shown in the receipt line. A run is pruned only with the exact revision and the hash of its exact current text.
+  * Each load records what it did with the receipt (`receipt`: state, Data.lua `generatedAt`, the file's sha and import time, removed, kept, mismatches, rejected installs).
+* **Tests.** Game: the hash equals the app's for ASCII, accents and 1,000 bytes; identity-and-content removal with one wrong hash kept; another install removes nothing; four malformed receipts and overlapping ranges remove nothing; a receipt for other contents under the same identities (restored file) removes nothing; runs pruned only with the exact revision and text. App: receipt per install with hashes; a newer file without records does not starve an install; no time window; records the app lost (restored database) are not acknowledged; mixed installs each acknowledged; conflicts excluded. The end-to-end lupa test (game → saved file → import → receipt → reload) passes with the new format.
+* **Limits.** If the app database is restored to a copy older than a receipt the game already applied, the records removed in between exist only in the backups of the saved file (report 28 §12 checklist: verified backup first). A deliberate forgery of the receipt is out of scope (the hash is not cryptographic).
+
+### 13.3 P0-98 — Run lifecycle and resume conditions: confirmed
+
+* **Evidence.** `StepDone()` accepted Done on a step whose rule is "reload expected"; `Resume()` set every resumed run to `running` (a waiting step lost its waiting state) and accepted waiting runs; it rechecked neither prerequisites nor conflicts; answers lived in session memory (`TC.answers`) and were lost at a reload; `FinishRun()` did not note missing answers; expiry was checked only at a load; a click on Done ended a maturity wait.
+* **Correction.**
+  * A step that ends with a reload is finished only by the reload (`step_done` with basis `reload_observed`); Done is refused with the reason and the panel's button becomes **Reload** (Save evidence).
+  * The kind of load is recorded at `PLAYER_ENTERING_WORLD` (`load_kind`: reload or login); a new login where a reload was expected is the deviation `logout_instead_of_reload`.
+  * Deviations are explicit records with a code and are counted on the run (`dev`) and shown in the panel: `reload_not_allowed`, `logout_instead_of_reload`, `resumed_after_interruption`, `other_character` (except in tests across characters).
+  * `step_done` records its basis: `player_done`, `player_statement` (an awaited event: the button says "It happened"), `time_elapsed` (a maturity wait, only after the catalog's new `minHours` by the game's clock), `reload_observed`.
+  * Resume (paused or interrupted runs only): refused while another run runs, while a conflicting run is open (both directions, by the kept definitions and the prepared session), when the definition is not kept, after an interruption of a non-resumable test, or when a standing prerequisite fails (journal capture, open purchase, the 7-day check, app data, addon version). Situational ones (auction house open, items in bags) are recorded again (`prereq_check`) and do not block. The run returns to the state of its step (a waiting step waits again).
+  * Answers are kept on the run (`ans`) and survive reloads; Finish records `answers_missing` and the reason says how many are missing. Expiry is checked on every action, at each refresh and every 60 seconds.
+  * Step completion stays an execution state: the stop record says "steps done (not a verdict)". Abandon and repeat remain possible.
+* **Tests.** `LifecycleRulesTest` (14): Done refused on a reload step and the Reload button; new login instead of reload; interruption then resume (two deviations, panel warning); maturity refused before 6 h and accepted after by the clock; "It happened" as statement; pause and resume keep `waiting_maturity` across a reload; answers across a reload and missing answers; expiry without a load; standing prerequisite blocks resume; conflicting open runs cannot resume; another character is a deviation; a changed session keeps the run's definition; a lost definition cannot resume; a finished test can be repeated.
+* **Limits.** Whether the player really did a step stays the player's statement. Tests that interrupt on purpose (TC-03, J-20) still record the deviation: it is what happened, and C decides what the test expected.
+
+### 13.4 P0-99 — Honest prerequisite coverage: confirmed
+
+* **Evidence.** `SeenRecently()` returned false when no key matched, and `key_not_seen_7d` then said "ok", although `Journal.PruneClosed()` keeps at most 400 closed keys and the journal does not know when capture was off; it also matched any character's key.
+* **Correction.** `TC.JournalMemory(item)` answers `seen` (a key of this character and market is kept: verified), `not_found` (bounded history: not proof) or `unknown` (journal younger than 7 days, capture off now, memory unreadable), with the basis (closed keys kept of the maximum, other characters' keys). Checks now return a coverage (`verified`, `bounded`, `unknown`). A bounded or unknown answer is never "ok" alone: the catalog must name a player statement (`assist`) that completes it, labelled "not found in the kept history + you said" or "the game cannot check it + you said". The catalog validator requires `assist` for bounded checks. J-14 (version 3) has the statement "I have not looked at this item in the Sell tab on this character in the last 7 days". Results, coverage and basis are recorded at start, at each later step and at resume.
+* **Tests.** `PrerequisiteCoverageTest` (8): young journal unknown; old journal bounded; the statement completes it with its label; this character's key blocks; another character's key does not count but is reported; capture off unknown; a full history names the eviction; the recorded result.
+* **Limits.** A genuinely unevaluated item cannot be proven by the game without a journal change (out of scope); the statement is the player's.
+
+### 13.5 P0-100 — Persistent capture completeness: confirmed
+
+* **Evidence.** In `Record()`, a full buffer increased `overflow` and `lost` and saved the run without a new revision, so one revision could have two contents; `Guard()` counted callback errors only in memory; registration results were thrown away (`pcall` result ignored in `ns.RegisterEvent`) and a missing `C_AuctionHouse` function was skipped silently; `<table>` and a trailing "~" were ambiguous with real values; gaps were reported per session only.
+* **Correction.**
+  * `SaveRun` compares the run's contents (all fields but revision and time) with the last saved and raises the revision on any change.
+  * A failing callback is counted on the capturing run (`cerr`) and recorded (`capture_error`, with the error text) and so survives a reload.
+  * `ns.RegisterEvent` returns whether the game accepted the event (Core.lua, one line); the Test Center records per family how many events or functions are available; `capture_on` and the run (`cov`) carry `family:none|partial|unknown`, shown in the panel.
+  * Explicit value markers `%Z`, `%U<type>`, `%M<n>`, `%T`; the app stores them as flags per record.
+  * App `run_evidence()`: per run, every known reason the evidence may be incomplete or contradictory: overflow, lost, capture errors, capability, gaps inside the run's own records per session, conflicts of its records or revisions, records after its end, missing start or end record, missing definition, deviations not stored. `coverage_established` is true only for a finished run with none of these; the text says "no capture problem detected (not proof that everything was captured)". This is the condition delivery C must require for a negative assertion.
+* **Tests.** Game: one content per revision during overflow; a callback failure persisted on the run across a reload; a family without capability recorded and shown; every family's capability known; overflow kept across a reload. App: a run with overflow, error, capability gap, a gap inside its records, a conflicting record after it finished, records after its end and no definition lists all seven problems; a clean run is only "no problem detected".
+* **Limits.** A crash before the game writes the file loses records without a gap the app can see (report 30 §9). Memory, CPU and file size stay bounded by the same caps (§6).
+
+### 13.6 P1-101 — Contract and catalog identity: confirmed
+
+* **Evidence.** `parse_record()` accepted any characters in install and session and `float("nan")` as the time; `parse_run()` used `int(float(v))`, so "1.5" became 1 and "inf" raised an exception that failed the whole file's import; a missing `tc` and a broken one were the same; a run was bound only to test id and version (`TestOf` looked up the prepared session), so a changed procedure with the same id and version would have been followed; a file that could not be read was not recorded for the Test Center.
+* **Correction.**
+  * Strict grammar on both sides: identities (`[0-9A-Za-z]`, sessions also `-`), seq from 1, whole times, client time decimal only, a known kind, the run id of the record's install, each payload value in the encoding (no raw separators, valid escapes, valid UTF-8). Runs: layout 2, 30 fields, whole numbers only, known state, run id, definition hash, checkpoints, answers, ad-hoc 0 or 1.
+  * `section` = `absent`, `ok` or `malformed`; rejected parts are kept with the file's sha, its path and the array position (0 for the section).
+  * Run metadata set at the start is immutable; a later revision that changes it is a `run_meta` conflict, the stored run is not updated, and the run is not acknowledged.
+  * The definition: `tsha` = hash of the exact packed test the run started with, kept in `tc.defs`, imported into `tc_def`; the run follows it even when the app prepares another; without it the run cannot resume and says so.
+  * Read failures and missing files go to `tc_file_state.read_error` as in P0-91b; parsing stays in its own savepoint and never touches the journal, inventory, posting or buying imports.
+* **Tests.** App: ten malformed record forms (nan, 0, fractional, inf, bad install, foreign run, raw separator, bad escape, unknown marker) and ten malformed run forms rejected; markers decoded; absent vs malformed; positions with file; definitions stored only under their own hash; contradictory metadata; read failure. Game: the run keeps its definition when the session changes; a lost definition cannot resume.
+* **Limits.** No new economic or journal contract. The Data.lua provenance of each load is in the `session` and `receipt` records.
+
+### 13.7 Expected discoveries (review §10), as found off-line
+
+* Structural records exceed the descriptive limit: yes (a run string with 8 checkpoints is about 700 bytes).
+* A complete lifecycle needs more than Start, Done and Stop: yes (reload-only steps, clock-only waits, statements, deviations, standing rechecks).
+* A bounded journal cannot establish a negative prerequisite: yes; now only with the player's statement.
+* Capture failures without a sequence gap: yes; now recorded per run.
+* Stronger receipts prevent incorrect deletion: yes, tested with restored and conflicting content.
+* Contradictory evidence: none found off-line. Whether the panel simplifies real testing without changing trading behaviour can only be shown in the game (§11).
+
+### 13.8 Tests and measurements of revision 2
+
+* Addon: **426** tests pass (36 new for this revision, 7 adapted). App: **1,200** pass (14 new, 7 adapted), ruff and mypy clean.
+* Budget repeated (§6): 2,147 constants worst case; real file plus worst case 14,805 constants.
+* Catalog 2026.12.16-2 (schema 2: `minHours`, `assist`): TC-05 v2, S-10 v3, J-10 v3, J-14 v3.
+* Methodology section 41 updated. PR 126 stays open until independent review and explicit merge approval.

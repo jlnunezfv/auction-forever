@@ -436,7 +436,7 @@ def _v27(conn: sqlite3.Connection) -> None:
 
 @step(28, "keep the evidence of the guided Test Center and the test sessions you prepare")
 def _v28(conn: sqlite3.Connection) -> None:
-    """10G.2-B (docs/audit/30): additive only. tc_event, tc_run, tc_run_rev,
+    """10G.2-B (docs/audit/30): additive only. tc_event, tc_run, tc_run_rev, tc_def,
     tc_conflict, tc_rejected, tc_file_state and tc_plan (addon.db) come with
     the schema and start empty. No existing row is changed."""
     conn.execute("SELECT COUNT(*) FROM tc_event").fetchone()

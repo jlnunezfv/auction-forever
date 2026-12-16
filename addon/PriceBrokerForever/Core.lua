@@ -309,14 +309,19 @@ ns.ahOpen = false
 local handlers = {}
 
 -- Several files can listen to the same game event.
+local registered = {}
+
+-- Returns whether the game accepted the event (the Test Center records
+-- what it cannot capture, 10G.2-B review P0-100).
 function ns.RegisterEvent(event, handler)
     if not handlers[event] then
         handlers[event] = {}
         -- pcall: an event this version of the game does not have (the
         -- diagnostics trace lists many) must not stop the addon loading
-        pcall(eventFrame.RegisterEvent, eventFrame, event)
+        registered[event] = pcall(eventFrame.RegisterEvent, eventFrame, event) and true or false
     end
     table.insert(handlers[event], handler)
+    return registered[event]
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)

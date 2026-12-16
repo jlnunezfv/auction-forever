@@ -289,8 +289,7 @@ function UIx.RefreshTestsPage(page)
         page.start:SetEnabled(false)
         page.why:SetText(page.st.message or "")
     end
-    page.resume:SetEnabled(run ~= nil and (run.state == "paused" or run.state == "interrupted"
-        or run.state:find("^waiting_") ~= nil))
+    page.resume:SetEnabled(run ~= nil and (run.state == "paused" or run.state == "interrupted"))
     PlayerChecks(page, test)
 end
 
@@ -437,11 +436,18 @@ function UIx.BuildPanel()
         return UIx.Current()
     end
     local r1 = Row(26, {
-        { "Done", 66, function() local run = Current(); if run then TC.StepDone(run) end end },
+        { "Done", 66, function()
+            local run = Current()
+            if run then
+                local ok, why = UIx.DoneAction(run)
+                UIx.message = not ok and why or nil
+                UIx.RefreshPanel()
+            end
+        end },
         { "Pause", 66, function()
             local run = Current()
             if run then
-                if run.state == "paused" or run.state == "interrupted" or run.state:find("^waiting_") then
+                if run.state == "paused" or run.state == "interrupted" then
                     local ok, why = TC.Resume(run)
                     UIx.message = not ok and why or nil
                 else
@@ -506,7 +512,7 @@ function UIx.AnswerCurrent(answer)
         return
     end
     local test = TC.TestOf(run)
-    local given = TC.answers[run.id] or {}
+    local given = TC.Answers(run)
     for i = 1, #test.observations do
         if not given[i] then
             TC.Answer(run, i, answer)
@@ -516,23 +522,49 @@ function UIx.AnswerCurrent(answer)
     UIx.RefreshPanel()
 end
 
+-- What the Done button does for the current step: a step that ends with a
+-- reload is done only by the reload (Save evidence); any other step by
+-- TC.StepDone, which says why not when it cannot (time still to pass).
+function UIx.DoneLabel(run)
+    local test = run and TC.TestOf(run)
+    local step = test and test.steps[run.step]
+    if step and step.reload == "expected" then
+        return "Reload"
+    elseif step and step.wait == "event" then
+        return "It happened"
+    end
+    return "Done"
+end
+
+function UIx.DoneAction(run)
+    local test = TC.TestOf(run)
+    local step = test and test.steps[run.step]
+    if step and step.reload == "expected" and run.state == "running" then
+        return TC.SaveEvidence()
+    end
+    return TC.StepDone(run)
+end
+
 -- What the panel says now (also used by the tests): title, step text, rule
 -- line, evidence line.
 function UIx.PanelText(run)
     if not run then
         return "Test panel", "No open test run.", "", TC.SyncLabel(nil)
     end
-    local test = TC.TestOf(run)
+    local test, defWhy = TC.TestOf(run)
     if not test then
-        return run.test .. " (not in the prepared session)",
-            "The app's prepared session no longer has version " .. tostring(run.tver)
-            .. " of this test. Stop the run, or prepare the session again in the app.", "", TC.SyncLabel(run.id)
+        return run.test .. " (cannot continue)",
+            "This run cannot resume safely: " .. tostring(defWhy) .. ". Press Stop and start the test again.",
+            "", TC.SyncLabel(run.id)
     end
     local title = string.format("%s %s", test.id, test.title)
+    if TC.DefinitionChanged(run) then
+        title = title .. " (old version kept)"
+    end
     local step = test.steps[run.step]
     local text, rule
     if TC.Observing(run) then
-        local given = TC.answers[run.id] or {}
+        local given = TC.Answers(run)
         local nextQ
         for i, q in ipairs(test.observations) do
             if not given[i] then
@@ -549,15 +581,37 @@ function UIx.PanelText(run)
                         not_allowed = "Do not reload or log out during this step." }
         rule = (TC.STATE_LABEL[run.state] or run.state) .. ". " .. (step and rules[step.reload] or "")
         if run.state == "interrupted" then
-            rule = "Interrupted: " .. tostring(run.why) .. ". Press Resume to continue this step."
-        elseif run.state:find("^waiting_") then
-            rule = (TC.STATE_LABEL[run.state] or run.state) .. ". Capture is off while waiting; press Resume or Done when it happened."
+            rule = "|cffff9020Interrupted: " .. tostring(run.why) .. " (recorded as a deviation).|r Resume continues"
+                .. " this step; the evidence keeps the interruption."
+        elseif run.state == "waiting_event" then
+            rule = "Waiting for an event. Capture is off while waiting; press It happened when you saw it"
+                .. " (recorded as your statement)."
+        elseif run.state == "waiting_maturity" then
+            local why = TC.DoneBlocked(run, test)
+            rule = "Waiting: time must pass (" .. (step and step.minHours or 0) .. " h, by the game's clock). "
+                .. (why or "The time has passed: press Done.")
+        elseif step and step.reload == "expected" and run.state == "running" then
+            rule = "This step ends with a reload: press Reload (Save evidence). Done alone cannot finish it."
         end
         if TC.capture and TC.capture.run == run.id then
             rule = rule .. " Recording."
         end
     end
-    return title, text, rule, "Evidence: " .. TC.SyncLabel(run.id) .. (TC.full and " |cffff6060Buffer full.|r" or "")
+    local problems = {}
+    if (run.dev or 0) > 0 then
+        problems[#problems + 1] = string.format("%d deviation(s) from the procedure", run.dev)
+    end
+    if (run.overflow or 0) + (run.lost or 0) > 0 then
+        problems[#problems + 1] = string.format("%d record(s) not kept", (run.overflow or 0) + (run.lost or 0))
+    end
+    if (run.cerr or 0) > 0 then
+        problems[#problems + 1] = string.format("%d capture error(s)", run.cerr)
+    end
+    if (run.cov or "") ~= "" then
+        problems[#problems + 1] = "cannot capture " .. run.cov
+    end
+    local warn = #problems > 0 and (" |cffff9020" .. table.concat(problems, "; ") .. ".|r") or ""
+    return title, text, rule, "Evidence: " .. TC.SyncLabel(run.id) .. (TC.full and " |cffff6060Buffer full.|r" or "") .. warn
 end
 
 function UIx.RefreshPanel()
@@ -577,7 +631,7 @@ function UIx.RefreshPanel()
     p:SetHeight(s.collapsed and UIx.STRIP or UIx.HEIGHT)
     p.body:SetShown(not s.collapsed)
     local observing = run and TC.Observing(run)
-    local waiting = run and (run.state == "paused" or run.state == "interrupted" or run.state:find("^waiting_") ~= nil)
+    local waiting = run and (run.state == "paused" or run.state == "interrupted")
     for _, b in ipairs({ p.done, p.pause, p.mark, p.shot }) do
         b:SetShown(not observing)
     end
@@ -586,6 +640,7 @@ function UIx.RefreshPanel()
     end
     p.finish:SetShown(observing and true or false)
     p.stop:SetShown(not observing)
+    p.done:SetText(UIx.DoneLabel(run))
     p.done:SetEnabled(run ~= nil and not observing and run.state ~= "paused" and run.state ~= "interrupted")
     p.pause:SetText(waiting and "Resume" or "Pause")
     p.pause:SetEnabled(run ~= nil)
@@ -610,6 +665,7 @@ end
 
 -- At load and whenever a run changes: the panel shows while a run is open.
 function UIx.Update()
+    TC.CheckExpiry()
     if #TC.OpenRuns() > 0 then
         if not UIx.hidden then
             UIx.ShowPanel(false)

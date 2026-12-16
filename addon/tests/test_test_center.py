@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1] / "downloader"))
 
-from auction_forever import testcatalog  # noqa: E402
+from auction_forever import testcatalog, testcenter  # noqa: E402
 from test_price_broker import BrokerTestCase  # noqa: E402
 
 CATALOG = testcatalog.load()
@@ -169,10 +169,12 @@ class LifecycleTest(TestCenterCase):
         run = self.start("TC-02")
         self.assertEqual(run.id, f"{self.tc.install}:{self.tc.session}:r1")
         self.assertEqual(self.kinds(run.id)[:5], ["run_start", "prereq", "prereq", "step", "capture_on"])
+        self.assertEqual(self.kinds()[0], "receipt")       # what the load did with the receipt
         recs = self.records()
         self.assertEqual([int(r["seq"]) for r in recs], list(range(1, len(recs) + 1)))   # no gap
-        start = recs[0]["payload"].split(",")
-        self.assertEqual(start[:3], ["TC-02", "1", CATALOG["sha256"]])
+        start = [r for r in recs if r["kind"] == "run_start"][0]["payload"].split(",")
+        self.assertEqual(start[:2], ["TC-02", "1"])
+        self.assertEqual(start[2:4], [self.catalog_test("TC-02").sha, CATALOG["sha256"]])
         db = self.lua.globals().PriceBrokerForeverDB
         notes = [db.buyTrace[i].note for i in range(1, len(db.buyTrace) + 1) if db.buyTrace[i].ev == "mark"]
         self.assertIn(f"tc start {run.id} TC-02", notes)
@@ -199,7 +201,7 @@ class LifecycleTest(TestCenterCase):
         self.lua.execute('C_AuctionHouse.PostCommodity(ItemLocation:CreateFromBagAndSlot(0, 1), 1, 5, 100)')
         calls = [r["payload"] for r in self.records() if r["kind"] == "call"]
         self.assertEqual(len(calls), 1)
-        self.assertTrue(calls[0].startswith("PostCommodity,<table>,1,5,100"))
+        self.assertTrue(calls[0].startswith("PostCommodity,%Utable,1,5,100"))
 
     def test_expected_reload_is_a_checkpoint_not_an_interruption(self):
         self.open_ah()
@@ -283,7 +285,7 @@ class LifecycleTest(TestCenterCase):
 
     def test_conflicting_tests_never_run_together(self):
         self.bag(0, 1, 2459, 2, name="Swiftness Potion")
-        self.tc.confirmed["J-14"] = self.lua.table_from({"ahclosed": True})
+        self.tc.confirmed["J-14"] = self.lua.table_from({"ahclosed": True, "unseen_said": True})
         run = self.start("J-14")
         self.tc.Pause(run)
         why = self.tc.Blocked(self.catalog_test("J-20"))
@@ -310,7 +312,7 @@ class LifecycleTest(TestCenterCase):
         self.assertIsNone(self.tc.Blocked(self.catalog_test("J-14")) if False else None)
         self.lua.execute('PriceBrokerForeverDB.dj.closed["Tester-Testrealm|pve_horde|2459|"] = "x|1|?||"')
         why = self.tc.Blocked(self.catalog_test("J-14"))
-        self.assertIn("looked at in the Sell tab in the last 7 days", why)
+        self.assertIn("looked at in the Sell tab: this character looked at it", why)
 
     def test_planning_prerequisite_is_informational(self):
         self.app_extra = tests_lua(self.plan, {"planned": "fail"})
@@ -396,15 +398,38 @@ class BufferTest(TestCenterCase):
 
 
 class ReceiptTest(TestCenterCase):
-    def receipt(self, install, ranges, runs="", session=None):
-        return (f'PriceBrokerForever_AppData.receipt = {{ install = "{install}", importedAt = 1767225000,'
-                f' savedSha = "abc", tev = {{ ["{session or self.first_session}"] = "{ranges}" }},'
-                f' runs = {{ {runs} }} }}')
+    """Review P0-97: a record leaves only when the receipt lists its exact
+    identity AND the content hash of exactly that record."""
 
     def setUp(self):
         super().setUp()
         if not getattr(self, "first_session", None):
             self.first_session = self.tc.session
+
+    def raw_records(self):
+        tev = self.lua.globals().PriceBrokerForeverDB.tc.tev
+        return [tev[i] for i in range(1, len(tev) + 1)]
+
+    def raw_runs(self):
+        runs = self.lua.globals().PriceBrokerForeverDB.tc.runs
+        return [runs[i] for i in range(1, len(runs) + 1)]
+
+    def receipt_for(self, texts, runs=(), install=None, bad_hash=(), v=2):
+        """A receipt (Data.lua) acknowledging these record texts (and run texts)."""
+        by = {}
+        inst = install or self.tc.install
+        for text in texts:
+            i, session, seq = text.split("|")[:3]
+            h = testcenter.content_hash(text)
+            if int(seq) in bad_hash:
+                h = "0badbeef"
+            by.setdefault(session, []).append((int(seq), h))
+        r = {"v": v, "installs": {inst: {
+            "fileSha": "ab12", "importedAt": 1767225000,
+            "tev": {s: testcenter._acks(p) for s, p in by.items()},
+            "runs": {t.split("|")[1]: f"{t.split('|')[8]}:{testcenter.content_hash(t)}" for t in runs}}}}
+        return ("AF_R = {\n" + "\n".join(testcenter.receipt_lua(r)) + "\n}\n"
+                "PriceBrokerForever_AppData.receipt = AF_R.receipt")
 
     def make_run(self):
         self.open_ah()
@@ -414,37 +439,96 @@ class ReceiptTest(TestCenterCase):
         self.tc.FinishRun(run)
         return run
 
-    def test_only_acknowledged_records_leave(self):
+    def test_hash_is_the_same_in_the_game_and_the_app(self):
+        for text in ("", "abc", "é|ü,%", "x" * 1000, "é" * 300):
+            self.assertEqual(self.tc.Hash(text), testcenter.content_hash(text))
+
+    def test_only_records_with_identity_and_content_listed_leave(self):
         run = self.make_run()
-        n = len(self.records())
-        install = self.tc.install
-        self.reload(self.receipt(install, f"1-3,5"))
-        recs = self.records()
-        old = [int(r["seq"]) for r in recs if r["session"] == self.first_session]
-        self.assertEqual(old, [4] + list(range(6, n + 1)))
-        self.assertEqual(self.tc.received[run.id], 4)
-        self.assertIn("Received by the app (4)", self.tc.SyncLabel(run.id))
+        texts = self.raw_records()
+        n = len(texts)
+        acked = [t for t in texts if int(t.split("|")[2]) in (1, 2, 3, 4, 5)]
+        self.reload(self.receipt_for(acked, bad_hash=(4,)))
+        old = [int(r["seq"]) for r in self.records() if r["session"] == self.first_session]
+        self.assertEqual(old, [4] + list(range(6, n + 1)))         # 4: same id, other content
+        of_run = sum(1 for t in acked if t.split("|")[3] == run.id and t.split("|")[2] != "4")
+        self.assertEqual(self.tc.received[run.id], of_run)
+        self.assertEqual(self.tc.mismatch, 1)
+        self.assertIn("differ from what the app stored", self.tc.ReceiptLine())
+        self.assertIn(f"Received by the app ({of_run})", self.tc.SyncLabel(run.id))
         self.assertIn("Saved - waiting for the app", self.tc.SyncLabel(run.id))
-        self.assertEqual(self.tc.receipt.state, "ok")
+        rec = [r for r in self.records() if r["kind"] == "receipt"][-1]["payload"].split(",")
+        self.assertEqual(rec[0], "ok")
+        self.assertEqual(rec[2], "ab12")                            # bound to the file it came from
 
     def test_receipt_of_another_install_removes_nothing(self):
         self.make_run()
-        n = len(self.records())
-        self.reload(self.receipt("someoneelse", f"1-{n}"))
-        self.assertEqual(len([r for r in self.records() if r["session"] == self.first_session]), n)
-        self.assertEqual(self.tc.receipt.state, "other_install")
-        self.assertIn("another installation", self.tc.ReceiptLine())
+        texts = self.raw_records()
+        self.reload(self.receipt_for(texts, install="someoneelse"))
+        self.assertEqual(len([r for r in self.records() if r["session"] == self.first_session]), len(texts))
+        self.assertIn("none for this installation", self.tc.ReceiptLine())
+
+    def test_malformed_receipts_remove_nothing(self):
+        self.make_run()
+        texts = self.raw_records()
+        n = len(texts)
+        good = self.receipt_for(texts)
+        broken = [
+            good.replace("v = 2", "v = 1"),                                       # old layout
+            good.replace(f'"1-{n}:', f'"1-{n + 1}:'),                              # hashes != seqs
+            good.replace(f'"1-{n}:', f'"0-{n - 1}:'),                              # seq 0
+            "PriceBrokerForever_AppData.receipt = 'yes'",                          # not a table
+        ]
+        for lua in broken:
+            with self.subTest(lua=lua[:60]):
+                self.first_session = None
+                self.plan = TestCenterCase.plan
+                self._keep_extra = False
+                self.setUp()
+                self.make_run()
+                n2 = len(self.raw_records())
+                self.reload(lua.replace(self.tc.session, self.tc.session) if False else lua)
+                kept = [r for r in self.records() if r["session"] != self.tc.session]
+                self.assertEqual(len(kept), n2)
+
+    def test_overlapping_ranges_are_malformed(self):
+        acks = "1-2:" + "0" * 16 + ";2-3:" + "0" * 16
+        app = self.lua.execute(
+            'return { receipt = { v = 2, installs = { ["x1"] = { fileSha = "ab", importedAt = 1,'
+            ' tev = { ["s-1"] = "' + acks + '" }, runs = {} } } } }')
+        out = self.tc.ReadReceipt(app)
+        self.assertEqual(out.state, "ok")
+        self.assertEqual(out.rejected[1], "x1")
+        self.assertIsNone(out.installs["x1"])
+
+    def test_restored_game_file_keeps_records_whose_content_differs(self):
+        # a receipt made for other contents under the same identities (a
+        # restored or edited saved file): nothing is removed
+        self.make_run()
+        texts = self.raw_records()
+        other = [t.rsplit("|", 1)[0] + "|changed" for t in texts]
+        self.reload(self.receipt_for(other))
+        self.assertEqual(len([r for r in self.records() if r["session"] == self.first_session]), len(texts))
+        self.assertEqual(self.tc.mismatch, len(texts))
 
     def test_records_of_this_session_are_not_saved_yet(self):
         run = self.make_run()
         label = self.tc.SyncLabel(run.id)
         self.assertTrue(label.startswith("Recorded - not saved yet"))
 
-    def test_finished_acked_runs_are_pruned_only_past_the_cap(self):
+    def test_finished_runs_are_pruned_only_with_the_exact_revision_and_content(self):
         run = self.make_run()
         rid = run.id
-        self.reload(self.receipt(self.tc.install, "1-200", runs=f'["{rid}"] = 99'))
-        self.assertIsNotNone(self.tc.Run(rid))       # under the cap: kept
+        self.reload()
+        runs = self.raw_runs()
+        wrong = [r.replace("|done|", "|done|", 1)[:-1] + "x" for r in runs]
+        self.reload(self.receipt_for([], runs=wrong))
+        self.tc.MAX_RUNS = 0
+        self.tc.PruneRuns()
+        self.assertIsNotNone(self.tc.Run(rid))                      # other content: kept
+        runs = self.raw_runs()
+        self.reload(self.receipt_for([], runs=runs))
+        self.assertIsNotNone(self.tc.Run(rid))                      # under the cap: kept
         self.tc.MAX_RUNS = 0
         self.tc.PruneRuns()
         self.assertIsNone(self.tc.Run(rid))
@@ -459,6 +543,380 @@ class ReceiptTest(TestCenterCase):
         self.assertIsNotNone(self.tc.Run(rid))
         self.assertIsNotNone(self.tc.Run(open_run.id))
         self.assertTrue(self.tc.RunsFull())
+
+
+class EncodingTest(TestCenterCase):
+    """Review P0-96: structural values are never cut; descriptive values are
+    cut at a whole UTF-8 character and say so."""
+
+    def test_eight_checkpoints_survive_repeated_reloads(self):
+        run, why = self.two(self.tc.Start(self.tc.AdhocTest("reloads")))
+        rid = run.id
+        for _ in range(11):
+            self.reload()
+        run = self.tc.Run(rid)
+        cps = [run.cps[i] for i in range(1, len(run.cps) + 1)]
+        self.assertEqual(len(cps), self.tc.MAX_CHECKPOINTS)
+        self.assertEqual(run.cpdrop, 11 - self.tc.MAX_CHECKPOINTS)
+        for cp in cps:
+            self.assertRegex(cp, r"^\d+:\d+:[0-9A-Za-z-]+:\d+:reload$")
+        sessions = [c.split(":")[2] for c in cps]
+        self.assertEqual(len(set(sessions)), len(cps))               # each reload its own session
+        text = self.lua.globals().PriceBrokerForeverDB.tc.runs[1]
+        self.assertGreater(len(text), 120 + 8 * 30)                  # far past the old limit
+        parsed, why = testcenter.parse_run(text)
+        self.assertIsNotNone(parsed, why)
+        self.assertEqual(parsed["cps"], cps)
+
+    def test_long_structural_fields_round_trip(self):
+        run, _ = self.two(self.tc.Start(self.tc.AdhocTest("x")))
+        run.why = "é, | ; %" * 60
+        self.tc.SaveRun(run)
+        text = self.tc.RunText(run)
+        back, why = self.two(self.tc.ParseRun(text))
+        self.assertIsNotNone(back, why)
+        self.assertEqual(back.why, run.why)
+        self.assertEqual(testcenter.parse_run(text)[0]["why"], "é, | ; %" * 60)
+
+    def test_descriptive_values_are_cut_whole_and_marked(self):
+        value = "ñ" * 100                       # 200 bytes
+        enc = self.tc.Desc(value)
+        self.assertTrue(enc.endswith("%T"))
+        values, flags = testcenter.decode_values(enc)
+        self.assertEqual(values, ["ñ" * 60])     # 120 bytes, no half character
+        self.assertEqual(flags["truncated"], [0])
+        odd = self.tc.Desc("a" + "ñ" * 100)      # a cut that would split a character
+        values, flags = testcenter.decode_values(odd)
+        self.assertEqual(values, ["a" + "ñ" * 59])
+        self.assertEqual(self.tc.Desc("short"), "short")
+
+    def test_missing_unsupported_and_dropped_values_are_explicit(self):
+        enc = self.lua.eval("function(tc) return tc.Values(nil, {}, 'x', 1, true, 2, 3, 4, 5, 6) end")(self.tc)
+        values, flags = testcenter.decode_values(enc)
+        self.assertEqual(values[:5], [None, None, "x", "1", "true"])
+        self.assertEqual(flags["unsupported"], {"1": "table"})
+        self.assertEqual(flags["dropped"], 2)
+
+    def test_adhoc_title_is_cut_and_said(self):
+        run, _ = self.two(self.tc.Start(self.tc.AdhocTest("é" * 50)))
+        self.assertEqual(run.title, "é" * 30)
+        start = [r for r in self.records() if r["kind"] == "run_start"][0]["payload"].split(",")
+        self.assertEqual(start[-1], "title cut")
+
+
+class LifecycleRulesTest(TestCenterCase):
+    """Review P0-98."""
+    plan = ("TC-01", "TC-02", "TC-03", "TC-05", "S-10", "J-14", "J-20")
+
+    def deviations(self, rid):
+        return [r["payload"].split(",")[0] for r in self.records() if r["run"] == rid and r["kind"] == "deviation"]
+
+    def test_done_cannot_finish_a_step_that_needs_a_reload(self):
+        self.open_ah()
+        run = self.start("TC-02")
+        self.tc.StepDone(run)
+        ok, why = self.two(self.tc.StepDone(run))
+        self.assertFalse(ok)
+        self.assertIn("ends with a reload", why)
+        self.assertEqual(run.step, 2)
+        p = self.lua.globals().AuctionForeverTestPanel
+        self.assertEqual(p.done.text, "Reload")
+        p.done.Click(p.done)                         # the Reload button saves (reloads)
+        self.assertEqual(self.mock.reloads, 1)
+        rid = run.id
+        self.reload()
+        done = [r["payload"].split(",") for r in self.records() if r["run"] == rid and r["kind"] == "step_done"]
+        self.assertEqual(done[-1][2], "reload_observed")
+        self.assertEqual(self.tc.Run(rid).step, 3)
+
+    def test_new_login_instead_of_reload_is_a_deviation(self):
+        self.open_ah()
+        run = self.start("TC-02")
+        self.tc.StepDone(run)
+        rid = run.id
+        self.reload()
+        self.tc.OnEnterWorld(True, False)
+        self.assertEqual(self.deviations(rid), ["logout_instead_of_reload"])
+        self.assertIn("load_kind", self.kinds(rid))
+
+    def test_interruption_and_resume_stay_distinguishable(self):
+        run = self.start("TC-03")
+        rid = run.id
+        self.reload()
+        self.tc.OnEnterWorld(False, True)
+        run = self.tc.Run(rid)
+        self.assertEqual(run.state, "interrupted")
+        self.assertEqual(self.deviations(rid), ["reload_not_allowed"])
+        ok, why = self.two(self.tc.Resume(run))
+        self.assertTrue(ok, why)
+        self.assertEqual(self.deviations(rid), ["reload_not_allowed", "resumed_after_interruption"])
+        self.assertEqual(run.dev, 2)
+        self.assertIn("deviation", self.ui.PanelText(run)[3])
+
+    def test_maturity_is_the_clock_not_a_click(self):
+        self.bag(0, 1, 11186, 1)
+        self.open_ah()
+        run = self.start("S-10")
+        self.tc.StepDone(run)
+        self.assertEqual(run.state, "waiting_maturity")
+        ok, why = self.two(self.tc.StepDone(run))
+        self.assertFalse(ok)
+        self.assertIn("time must pass", why)
+        self.lua.execute(f"Mock.now = Mock.now + 6 * 3600 + 1")
+        ok, why = self.two(self.tc.StepDone(run))
+        self.assertTrue(ok, why)
+        done = [r["payload"].split(",") for r in self.records() if r["kind"] == "step_done"]
+        self.assertEqual(done[-1][2], "time_elapsed")
+
+    def test_awaited_event_is_the_players_statement(self):
+        run = self.start("TC-05")
+        self.tc.StepDone(run)
+        self.assertEqual(run.state, "waiting_event")
+        self.assertEqual(self.ui.DoneLabel(run), "It happened")
+        self.tc.StepDone(run)
+        done = [r["payload"].split(",") for r in self.records() if r["kind"] == "step_done"]
+        self.assertEqual(done[-1][2], "player_statement")
+
+    def test_pause_and_resume_restore_the_waiting_state(self):
+        self.bag(0, 1, 11186, 1)
+        self.open_ah()
+        run = self.start("S-10")
+        self.tc.StepDone(run)
+        self.tc.Pause(run)
+        rid = run.id
+        self.reload()
+        run = self.tc.Run(rid)
+        self.assertEqual(run.state, "paused")
+        ok, why = self.two(self.tc.Resume(run))
+        self.assertTrue(ok, why)
+        self.assertEqual(run.state, "waiting_maturity")
+
+    def test_answers_survive_a_reload_and_missing_ones_are_recorded(self):
+        self.open_ah()
+        run = self.start("TC-01")
+        self.tc.StepDone(run)
+        self.tc.StepDone(run)
+        self.tc.Answer(run, 1, "not as expected")
+        rid = run.id
+        self.reload()
+        run = self.tc.Run(rid)
+        self.assertEqual(dict(self.tc.Answers(run)), {1: "n"})
+        self.assertTrue(self.tc.FinishRun(run))
+        self.assertIn("answers_missing", self.kinds(rid))
+        self.assertIn("1 answer(s) missing", run.why)
+
+    def test_expiry_during_play(self):
+        run = self.start("TC-03")
+        self.lua.execute("Mock.now = Mock.now + 25 * 3600")
+        self.assertTrue(self.tc.CheckExpiry())
+        self.assertEqual(run.state, "expired")
+
+    def test_resume_rechecks_standing_prerequisites(self):
+        self.tc.confirmed["J-20"] = self.lua.table_from({"alone": True})
+        run = self.start("J-20")
+        self.tc.Pause(run)
+        self.ns.settings.journalCapture = False
+        ok, why = self.two(self.tc.Resume(run))
+        self.assertFalse(ok)
+        self.assertIn("decision journal is off", why)
+        self.ns.settings.journalCapture = True
+        ok, why = self.two(self.tc.Resume(run))
+        self.assertTrue(ok, why)
+        checks = [r["payload"].split(",") for r in self.records() if r["kind"] == "prereq_check"]
+        self.assertEqual(checks[-1][5], "resume")
+
+    def test_conflicting_open_runs_cannot_resume_together(self):
+        self.bag(0, 1, 2459, 2)
+        self.tc.confirmed["J-14"] = self.lua.table_from({"ahclosed": True, "unseen_said": True})
+        self.tc.confirmed["J-20"] = self.lua.table_from({"alone": True})
+        j14 = self.start("J-14")
+        self.tc.Pause(j14)
+        # a session prepared without the conflict let J-20 start too
+        self.lua.execute("local ns = ...", ) if False else None
+        cat20 = self.catalog_test("J-20")
+        cat20.conflicts["J-14"] = None
+        j20 = self.start("J-20")
+        self.tc.Pause(j20)
+        cat20.conflicts["J-14"] = True
+        why = self.tc.ResumeBlocked(j14)
+        self.assertIn("conflicts with the open run of J-20", why)
+
+    def test_resume_on_another_character_is_a_deviation(self):
+        run = self.start("TC-03")
+        self.tc.Pause(run)
+        self.lua.execute("local ns = PriceBrokerForever_NS") if False else None
+        self.ns.CharKey = self.lua.eval("function() return 'Other-Realm' end")
+        ok, why = self.two(self.tc.Resume(run))
+        self.assertTrue(ok, why)
+        self.assertEqual(self.deviations(run.id), ["other_character"])
+
+    def test_run_keeps_its_definition_when_the_session_changes(self):
+        self.open_ah()
+        run = self.start("TC-01")
+        rid, sha = run.id, run.tsha
+        changed = dict(BY_ID["TC-01"], title="Another procedure")
+        plan = (f"PriceBrokerForever_AppData.tests.plan[1] = "
+                f"{json.dumps(testcatalog.pack(changed, {}, 1767225600 - 3600))}")
+        self.reload(plan)
+        run = self.tc.Run(rid)
+        self.assertTrue(self.tc.DefinitionChanged(run))
+        self.assertEqual(self.tc.TestOf(run).title, "Sell and Buy tab names are clear")
+        self.assertEqual(run.tsha, sha)
+        self.assertIn("(old version kept)", self.ui.PanelText(run)[0])
+
+    def test_lost_definition_cannot_resume(self):
+        self.open_ah()
+        run = self.start("TC-01")
+        rid = run.id
+        self.tc.Pause(run)
+        self.lua.execute("PriceBrokerForeverDB.tc.defs = {}")
+        self.reload()
+        run = self.tc.Run(rid)
+        why = self.tc.ResumeBlocked(run)
+        self.assertIn("cannot resume safely", why)
+        self.assertTrue(self.tc.Abandon(run))
+
+    def test_a_finished_test_can_be_repeated(self):
+        self.open_ah()
+        run = self.start("TC-01")
+        self.tc.Abandon(run)
+        again = self.start("TC-01")
+        self.assertNotEqual(again.id, run.id)
+
+
+class PrerequisiteCoverageTest(TestCenterCase):
+    """Review P0-99: a bounded history never proves an absence."""
+    plan = ("J-14",)
+
+    def check(self):
+        test = self.catalog_test("J-14")
+        p = [test.prereqs[i] for i in range(1, len(test.prereqs) + 1) if test.prereqs[i].id == "unseen"][0]
+        return self.tc.CheckPrereq(test, p)
+
+    def test_young_journal_is_unknown_not_absent(self):
+        r = self.check()
+        self.assertIsNone(r.ok)
+        self.assertEqual(r.coverage, "unknown")
+        self.assertIn("less than 7 days", r.why)
+        self.assertIn("cannot prove", r.why)
+
+    def test_old_journal_is_bounded_not_verified(self):
+        self.lua.execute("PriceBrokerForeverDB.dj.activatedAt = Mock.now - 8 * 86400")
+        r = self.check()
+        self.assertIsNone(r.ok)
+        self.assertEqual(r.coverage, "bounded")
+        self.assertIn("not found in the journal's retained history", r.basis)
+
+    def test_player_statement_completes_it_and_is_labelled(self):
+        self.lua.execute("PriceBrokerForeverDB.dj.activatedAt = Mock.now - 8 * 86400")
+        self.tc.confirmed["J-14"] = self.lua.table_from({"unseen_said": True})
+        r = self.check()
+        self.assertTrue(r.ok)
+        self.assertEqual(r.label, "not found in the kept history + you said")
+
+    def test_seen_by_this_character_blocks(self):
+        self.lua.execute('PriceBrokerForeverDB.dj.closed["Tester-Testrealm|pve_horde|2459|"] = "x|1|?||"')
+        self.tc.confirmed["J-14"] = self.lua.table_from({"unseen_said": True})
+        r = self.check()
+        self.assertFalse(r.ok)
+        self.assertEqual(r.coverage, "verified")
+
+    def test_another_characters_key_is_not_this_characters(self):
+        self.lua.execute("PriceBrokerForeverDB.dj.activatedAt = Mock.now - 8 * 86400")
+        self.lua.execute('PriceBrokerForeverDB.dj.closed["Other-Testrealm|pve_horde|2459|"] = "x|1|?||"')
+        r = self.check()
+        self.assertIsNone(r.ok)
+        self.assertIn("other characters' keys 1", r.basis)
+
+    def test_capture_off_is_unknown(self):
+        self.lua.execute("PriceBrokerForeverDB.dj.activatedAt = Mock.now - 8 * 86400")
+        self.ns.settings.journalCapture = False
+        r = self.check()
+        self.assertEqual(r.coverage, "unknown")
+        self.assertIn("capture is off", r.basis)
+
+    def test_eviction_is_named_when_the_history_is_full(self):
+        self.lua.execute("""
+            PriceBrokerForeverDB.dj.activatedAt = Mock.now - 8 * 86400
+            for i = 1, 400 do PriceBrokerForeverDB.dj.closed["Tester-Testrealm|pve_horde|" .. (90000 + i) .. "|"] = "x|1|?||" end
+        """)
+        r = self.check()
+        self.assertEqual(r.coverage, "bounded")
+        self.assertIn("closed keys kept 400 of at most 400", r.basis)
+
+    def test_result_and_basis_are_recorded(self):
+        self.bag(0, 1, 2459, 2)
+        self.tc.confirmed["J-14"] = self.lua.table_from({"ahclosed": True, "unseen_said": True})
+        self.start("J-14")
+        pre = [r["payload"].split(",") for r in self.records() if r["kind"] == "prereq"]
+        unseen = [p for p in pre if p[0] == "unseen"][0]
+        self.assertEqual(unseen[2:5], ["ok", "the game cannot check it + you said", "unknown"])
+
+
+class CaptureCompletenessTest(TestCenterCase):
+    """Review P0-100."""
+    plan = ("TC-02", "J-14")
+
+    def start_j14(self):
+        self.bag(0, 1, 2459, 2)
+        self.tc.confirmed["J-14"] = self.lua.table_from({"ahclosed": True, "unseen_said": True})
+        return self.start("J-14")
+
+    def test_every_change_of_a_run_is_a_new_revision(self):
+        self.tc.CAP, self.tc.RESERVE = 40, 10
+        self.open_ah()
+        run = self.start("TC-02")
+        texts = {}
+        for _ in range(40):
+            self.lua.execute('Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)')
+            text = self.lua.globals().PriceBrokerForeverDB.tc.runs[1]
+            rev = text.split("|")[8]
+            self.assertEqual(texts.setdefault(rev, text), text)    # one content per revision
+        self.assertGreater(run.overflow, 0)
+
+    def test_callback_failure_is_kept_on_the_run_across_a_reload(self):
+        run = self.start_j14()
+        rid = run.id
+        self.lua.execute("GetMoney = function() error('no money API') end")
+        self.lua.execute('Mock.FireEvent("PLAYER_MONEY")')
+        self.assertEqual(run.cerr, 1)
+        err = [r for r in self.records() if r["kind"] == "capture_error"]
+        self.assertEqual(err[0]["run"], rid)
+        self.lua.execute("GetMoney = function() return Mock.money end")
+        self.tc.Pause(run)
+        self.reload()
+        self.assertEqual(self.tc.Run(rid).cerr, 1)
+        parsed = testcenter.parse_run(self.lua.globals().PriceBrokerForeverDB.tc.runs[1])[0]
+        self.assertEqual(parsed["cerr"], 1)
+
+    def test_missing_capability_is_recorded_not_silence(self):
+        self.lua.execute("""
+            local ns = select(2, ...) or nil
+        """) if False else None
+        cap = self.tc.capability
+        cap.merchant = self.lua.table_from({"total": 3, "ok": 0, "missing": self.lua.table_from([])})
+        run = self.start_j14()
+        on = [r["payload"].split(",") for r in self.records() if r["kind"] == "capture_on"][0]
+        self.assertEqual(on[2], "merchant:none")
+        self.assertEqual(run.cov, "merchant:none")
+        self.assertIn("cannot capture merchant:none", self.ui.PanelText(run)[3])
+
+    def test_registration_result_is_known(self):
+        cap = self.tc.capability
+        for fam in ("ah", "merchant", "bags", "mail", "spell", "money", "calls", "buy"):
+            self.assertIsNotNone(cap[fam], fam)
+            self.assertGreater(cap[fam].total, 0)
+
+    def test_full_buffer_during_capture_then_reload(self):
+        self.tc.CAP, self.tc.RESERVE = 40, 10
+        self.open_ah()
+        run = self.start("TC-02")
+        for _ in range(50):
+            self.lua.execute('Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)')
+        overflow, rid = run.overflow, run.id
+        self.tc.Pause(run)
+        self.reload()
+        self.assertEqual(self.tc.Run(rid).overflow, overflow)
 
 
 class WindowTest(TestCenterCase):

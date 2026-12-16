@@ -24,7 +24,7 @@ import json
 import re
 from pathlib import Path
 
-SCHEMA = 1
+SCHEMA = 2
 
 # Execution types (27 §17.3), plus manual_visual (27 §17.7: visual and
 # manual-only tests, never a technical pass).
@@ -42,6 +42,10 @@ GAME_CHECKS = {"ah_open": 0, "merchant_open": 0, "mailbox_open": 0, "app_data": 
                "app_data_age_max_h": 1, "addon_version_min": 1, "journal_capture_on": 0,
                "item_in_bags": 2, "gold_min": 1, "no_open_purchase": 0, "key_not_seen_7d": 1}
 APP_CHECKS = {"item_in_last_import": 2}
+# Game checks that can only search a bounded history (TestCenter.lua: the
+# answer is "not found in the kept history", never a verified absence);
+# they name a player statement (assist) that completes them (review P0-99).
+BOUNDED_CHECKS = ("key_not_seen_7d",)
 PLAYER_CHECKS = {"confirm": 0}
 SEVERITIES = ("P0", "P1", "P2")
 MAX_STEPS = 8          # a run keeps at most 8 checkpoints (27 §17.2)
@@ -180,7 +184,7 @@ def _prereqs(t: dict, w: str, p: list) -> None:
         if not isinstance(rid, str) or not _ID.match(rid) or rid in seen:
             p.append(f"{w}: bad or repeated prerequisite id {rid!r}")
         seen.add(rid)
-        if set(r) - {"id", "origin", "check", "args", "required", "text"}:
+        if set(r) - {"id", "origin", "check", "args", "required", "text", "assist"}:
             p.append(f"{w}.{rid}: unknown prerequisite fields")
         origin = r.get("origin")
         if origin not in ORIGINS:
@@ -198,6 +202,16 @@ def _prereqs(t: dict, w: str, p: list) -> None:
             p.append(f"{w}.{rid}: {check} takes {checks[check]} text argument(s)")
         _bool_ok(r.get("required"), f"{w}.{rid}.required", p)
         _text_ok(r.get("text"), f"{w}.{rid}.text", p)
+        if origin == "game" and check in BOUNDED_CHECKS and "assist" not in r:
+            p.append(f"{w}.{rid}: {check} can only search a bounded history: name the player"
+                     " statement that completes it (assist)")
+        if "assist" in r:
+            target = next((x for x in pre if isinstance(x, dict) and x.get("id") == r["assist"]),
+                          None)
+            if origin != "game" or check not in BOUNDED_CHECKS:
+                p.append(f"{w}.{rid}: assist is only for {BOUNDED_CHECKS}")
+            elif not target or target.get("origin") != "player":
+                p.append(f"{w}.{rid}: assist must name a player prerequisite of the test")
 
 
 def _steps(t: dict, w: str, p: list) -> None:
@@ -216,7 +230,7 @@ def _steps(t: dict, w: str, p: list) -> None:
         if not isinstance(sid, str) or not _ID.match(sid) or sid in seen:
             p.append(f"{w}: bad or repeated step id {sid!r}")
         seen.add(sid)
-        if set(s) - {"id", "reload", "capture", "legacyTrace", "wait", "text"}:
+        if set(s) - {"id", "reload", "capture", "legacyTrace", "wait", "minHours", "text"}:
             p.append(f"{w}.{sid}: unknown step fields")
         if s.get("reload") not in RELOAD:
             p.append(f"{w}.{sid}: reload must be one of {RELOAD}")
@@ -232,6 +246,15 @@ def _steps(t: dict, w: str, p: list) -> None:
                 p.append(f"{w}.{sid}: a waiting step captures nothing (27 §17.3)")
             elif s.get("reload") == "not_allowed":
                 p.append(f"{w}.{sid}: a waiting step must allow a reload")
+        if s.get("wait") == "maturity":
+            # review P0-98: maturity is the game's clock, never a click
+            mh = s.get("minHours")
+            if not isinstance(mh, int) or isinstance(mh, bool) or mh < 1:
+                p.append(f"{w}.{sid}: a maturity wait needs minHours >= 1")
+        elif "minHours" in s:
+            p.append(f"{w}.{sid}: minHours is only for a maturity wait")
+        if s.get("reload") == "expected" and s.get("wait"):
+            p.append(f"{w}.{sid}: a step that ends with a reload cannot wait")
         _text_ok(s.get("text"), f"{w}.{sid}.text", p)
 
 
@@ -258,10 +281,11 @@ def pack(test: dict, planning: dict | None = None, planned_at: int | None = None
         lines.append("\t".join(["P", r["id"], r["origin"], check, ",".join(r.get("args", [])),
                                 _flag(r["required"]), plan,
                                 str(int(planned_at or 0)) if r["origin"] == "app" else "0",
-                                r["text"]]))
+                                r.get("assist", "-"), r["text"]]))
     for s in t["steps"]:
         lines.append("\t".join(["S", s["id"], s["reload"], ",".join(s["capture"]),
-                                _flag(s.get("legacyTrace")), s.get("wait", "-"), s["text"]]))
+                                _flag(s.get("legacyTrace")), s.get("wait", "-"),
+                                str(s.get("minHours", 0)), s["text"]]))
     lines += ["O\t" + o for o in t["observations"]]
     lines += ["A\t" + a for a in t["assertions"]]
     lines.append("R\t" + t["risk"])

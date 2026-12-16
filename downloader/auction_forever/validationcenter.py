@@ -419,8 +419,12 @@ def _test_center_html(tc: dict) -> list[str]:
     files = tc.get("files") or []
     for f in files:
         line = f"Saved file {f['path']}: Test Center import {f['status']}"
+        if f.get("section") and f["section"] != "ok":
+            line += f" (Test Center part {f['section']})"
         if f["status"] != "ok":
             line += f", attempt {f['attempts']}: {f['error']}"
+        if f.get("read_error"):
+            line += f"; NOT READABLE at the latest check: {f['read_error']}"
         if f.get("last_ok_at"):
             line += f"; last successful import {_t(f['last_ok_at'])}"
         out.append(f"<p>{e(line)}</p>")
@@ -433,10 +437,11 @@ def _test_center_html(tc: dict) -> list[str]:
         out.append(f"<p>Session {e(g['session'])}: records {g['first']} to {g['last']},"
                    f" {g['missing']} missing (stored {g['stored']}).</p>")
     rc = tc.get("receipt") or {}
-    out.append("<p>Receipt for the game: " + (
-        f"install {e(rc['install'])}, {len(rc['tev'])} session(s), {len(rc['runs'])} run(s), import of {e(_t(rc['importedAt']))}"
-        if rc else "nothing to acknowledge yet") + ". The game removes only the records listed"
-        " in it, at its next reload.</p>")
+    parts = [f"install {e(inst)}: {r['sessions']} session(s), {r['runs']} run(s), from the"
+             f" import of {e(_t(r['importedAt']))}" for inst, r in sorted(rc.items())]
+    out.append("<p>Receipt for the game: " + ("; ".join(parts) if parts else
+               "nothing to acknowledge yet") + ". The game removes only the records listed in"
+               " it with the same content, at its next reload.</p>")
     runs = tc.get("runs") or []
     if runs:
         out.append("<table border='0' cellspacing='0' cellpadding='3'><tr><th>Test</th>"
@@ -444,7 +449,13 @@ def _test_center_html(tc: dict) -> list[str]:
                    "<th>Records</th><th>Checkpoints</th><th>Evidence</th></tr>")
         for r in runs:
             name = r["test_id"] + (f" ({r['title']})" if r["adhoc"] and r["title"] else "")
-            problems = "; ".join(r["evidence_problems"]) or "no problem found (not a verdict)"
+            problems = "; ".join(r["evidence_problems"]) or ("no capture problem detected (not"
+                                                             " proof of completeness, not a"
+                                                             " verdict)")
+            if r.get("deviations"):
+                problems += "; deviations: " + ", ".join(r["deviations"])
+            if r.get("answers_missing"):
+                problems += f"; {r['answers_missing']} answer(s) missing"
             out.append("<tr>" + "".join(f"<td>{e(str(x))}</td>" for x in (
                 name, r["run_id"], r["state"] + (f": {r['why']}" if r["why"] else ""), r["step"],
                 _t(r["started_at"]), r["character"], r["events"], r["checkpoints"], problems))

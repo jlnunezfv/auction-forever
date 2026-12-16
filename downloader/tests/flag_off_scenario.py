@@ -27,7 +27,7 @@ SKIP_TABLES = ("meta", "kpi_rollup_state", "auction_reopenings", "lifecycle_base
                "sqlite_sequence", "ev_trace", "ev_trace_import", "ev_trace_members",
                "ev_trace_rejected",
                "ev_trace_collision", "ev_file_state", "test_result_hist", "tc_event", "tc_run",
-               "tc_run_rev", "tc_conflict", "tc_rejected", "tc_file_state", "tc_plan")
+               "tc_run_rev", "tc_def", "tc_conflict", "tc_rejected", "tc_file_state", "tc_plan")
 SKIP_COLUMNS = ("computed_at", "download_seconds", "changed_at", "started_at", "published_at",
                 "available_at")
 

@@ -1,6 +1,6 @@
 {
-  "schema": 1,
-  "catalogVersion": "2026.12.16-1",
+  "schema": 2,
+  "catalogVersion": "2026.12.16-2",
   "note": "10G.2-B test catalog (docs/audit/27 §8.1, §17.3, §17.4). The app validates it (testcatalog.py) and sends the in-game tests of the prepared session to Price Broker Forever in Data.lua. Assertions are only named here; they are implemented in 10G.2-C. Completing the steps never passes a test.",
   "tests": [
     {
@@ -211,7 +211,7 @@
     },
     {
       "id": "TC-05",
-      "version": 1,
+      "version": 2,
       "title": "The app's receipt reaches the game",
       "area": "test_center",
       "severity": "P0",
@@ -244,7 +244,7 @@
           "reload": "allowed",
           "capture": [],
           "wait": "event",
-          "text": "Wait until the app has imported the game's file (Import in-game, or about 5 minutes) and has written new prices. Then type /reload."
+          "text": "Wait until the app has imported the game's file (Import in-game, or about 5 minutes) and has written new prices. Then type /reload and press It happened."
         },
         {
           "id": "check",
@@ -265,7 +265,7 @@
     },
     {
       "id": "J-14",
-      "version": 2,
+      "version": 3,
       "title": "Selling to a vendor an item never looked at",
       "area": "journal",
       "severity": "P1",
@@ -297,7 +297,15 @@
             "2459"
           ],
           "required": true,
-          "text": "Not looked at in the Sell tab in the journal's memory (7 days)"
+          "text": "Not looked at in the Sell tab on this character (the game can only search the journal's kept history)",
+          "assist": "unseen_said"
+        },
+        {
+          "id": "unseen_said",
+          "origin": "player",
+          "check": "confirm",
+          "required": false,
+          "text": "I have not looked at this item in the Sell tab on this character in the last 7 days"
         },
         {
           "id": "ahclosed",
@@ -331,7 +339,7 @@
     },
     {
       "id": "S-10",
-      "version": 2,
+      "version": 3,
       "title": "An item the app says to wait for",
       "area": "journal",
       "severity": "P1",
@@ -377,7 +385,8 @@
           "reload": "allowed",
           "capture": [],
           "wait": "maturity",
-          "text": "Do not look at it again for at least 6 hours. Then open the auction house once, wait 5 seconds and close it."
+          "text": "Do not look at it again for at least 6 hours. Then open the auction house once, wait 5 seconds and close it.",
+          "minHours": 6
         }
       ],
       "observations": [
@@ -662,7 +671,7 @@
     },
     {
       "id": "J-10",
-      "version": 2,
+      "version": 3,
       "title": "The journal stays acknowledged after days of play",
       "area": "journal",
       "severity": "P1",
@@ -689,7 +698,8 @@
           "reload": "allowed",
           "capture": [],
           "wait": "maturity",
-          "text": "Play normally for one or two days, with the app importing as usual."
+          "text": "Play normally for one or two days, with the app importing as usual.",
+          "minHours": 24
         },
         {
           "id": "diag",

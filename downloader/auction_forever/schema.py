@@ -905,8 +905,10 @@ CREATE TABLE IF NOT EXISTS tc_event (
     at           INTEGER NOT NULL,   -- wall time in the game
     t            TEXT,               -- GetTime() (restarts with the client)
     payload      TEXT NOT NULL,      -- as recorded (percent-encoded values)
-    values_json  TEXT NOT NULL,      -- the decoded values
+    values_json  TEXT NOT NULL,      -- the decoded values (null = a missing value)
+    flags_json   TEXT NOT NULL,      -- {"truncated": [i], "unsupported": {i: type}, "dropped": n}
     raw_sha256   TEXT NOT NULL,      -- of the whole record string
+    chash        TEXT NOT NULL,      -- content hash the receipt sends back (testcenter.content_hash)
     file_sha256  TEXT NOT NULL,      -- the saved file it was first read from
     imported_at  INTEGER NOT NULL,
     PRIMARY KEY (install, session, seq)
@@ -918,6 +920,7 @@ CREATE TABLE IF NOT EXISTS tc_run (
     install       TEXT NOT NULL,
     test_id       TEXT NOT NULL,
     test_version  INTEGER NOT NULL,
+    test_sha      TEXT,               -- content hash of the exact definition the run started with
     catalog_sha   TEXT,
     state         TEXT NOT NULL,      -- running, paused, waiting_*, interrupted, done, expired, abandoned
     step          INTEGER NOT NULL,
@@ -931,11 +934,16 @@ CREATE TABLE IF NOT EXISTS tc_run (
     reloads       INTEGER,
     overflow      INTEGER,            -- detail records not captured (buffer full)
     lost          INTEGER,            -- control records not kept (buffer full)
+    capture_errors INTEGER,           -- capture callbacks that failed during the run
+    deviations    INTEGER,            -- procedure deviations recorded
+    coverage      TEXT,               -- families the game could not (fully) capture
+    answers       TEXT,               -- "1=a,2=n" (a/n/u), missing ones absent
     deadline      INTEGER,
     adhoc         INTEGER,
     why           TEXT,
     title         TEXT,
     checkpoints   TEXT,               -- JSON list "step:at:session:seq:kind"
+    checkpoints_dropped INTEGER,
     file_sha256   TEXT,
     imported_at   INTEGER
 ) WITHOUT ROWID;
@@ -944,13 +952,24 @@ CREATE TABLE IF NOT EXISTS tc_run_rev (
     rev          INTEGER NOT NULL,
     raw          TEXT NOT NULL,
     raw_sha256   TEXT NOT NULL,
+    chash        TEXT NOT NULL,
     file_sha256  TEXT NOT NULL,
     imported_at  INTEGER NOT NULL,
     PRIMARY KEY (run_id, rev)
 ) WITHOUT ROWID;
+-- The exact test definitions runs started with (tc.defs), by content hash.
+CREATE TABLE IF NOT EXISTS tc_def (
+    test_sha     TEXT PRIMARY KEY,
+    test_id      TEXT NOT NULL,
+    test_version INTEGER NOT NULL,
+    raw          TEXT NOT NULL,
+    file_sha256  TEXT NOT NULL,
+    imported_at  INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS tc_conflict (
-    part          TEXT NOT NULL,      -- tev / run
-    key           TEXT NOT NULL,      -- install|session|seq or run_id|rev
+    part          TEXT NOT NULL,      -- tev / run / run_meta / def
+    key           TEXT NOT NULL,      -- install|session|seq, run_id|rev, run_id or test_sha
+    run_id        TEXT,               -- the run it concerns, when known
     stored_sha256 TEXT NOT NULL,
     other_sha256  TEXT NOT NULL,
     other_raw     TEXT NOT NULL,
@@ -960,8 +979,9 @@ CREATE TABLE IF NOT EXISTS tc_conflict (
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS tc_rejected (
     file_sha256  TEXT NOT NULL,
-    part         TEXT NOT NULL,       -- tev / runs
-    position     INTEGER NOT NULL,
+    path         TEXT NOT NULL,       -- the saved file (its provenance)
+    part         TEXT NOT NULL,       -- tc / tev / runs / defs
+    position     INTEGER NOT NULL,    -- array position in the file (0: the section)
     raw          TEXT NOT NULL,
     reason       TEXT NOT NULL,
     found_at     INTEGER NOT NULL,
@@ -977,9 +997,13 @@ CREATE TABLE IF NOT EXISTS tc_file_state (
     attempts        INTEGER NOT NULL,
     error           TEXT,
     last_attempt_at INTEGER NOT NULL,
+    section         TEXT,             -- the tc section: absent / ok / malformed
+    read_error      TEXT,             -- the file could not be read at the latest check
+    read_error_at   INTEGER,
     last_ok_at      INTEGER,
     last_ok_sha256  TEXT,
-    installs        TEXT              -- JSON list of the installs in the file
+    installs        TEXT,             -- JSON list of the installs in the file
+    present         TEXT              -- JSON: what the last good file held (receipt source)
 ) WITHOUT ROWID;
 -- Test sessions prepared in the Validation Center (newest = sent to the game).
 CREATE TABLE IF NOT EXISTS tc_plan (
