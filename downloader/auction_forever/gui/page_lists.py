@@ -128,12 +128,19 @@ class OpportunitiesPage(Page):
             Col("left", "Left", "num", "Units not sold yet"),
             Col("revenue", "Sales (after cut)", "money", width=130),
             Col("deposits", "Lost deposits", "money", "Deposits of the expired and cancelled"
-                " auctions of this flip", 115),
+                " auctions of this flip (the game's mail does not say it: taken from the post"
+                " that came back)", 115),
             Col("expiries", "Expired", "num", "Times its auctions came back expired"),
             Col("status_text", "Result", width=130),
-            Col("result", "Profit / loss", "money", "Sales after the cut (+ value of the units"
-                " left when it failed) - cost - lost deposits", 125),
+            Col("result", "Profit / loss", "money", "Money really in and out so far: sales after"
+                " the cut - cost - lost deposits (the units left are not counted)", 125),
             Col("roi", "Return", "signed", "Profit / loss divided by the cost"),
+            Col("held_value", "Stock value", "money", "Estimated value of the units left, at"
+                " their liquidation value after the cut", 115),
+            Col("estimate", "If stock sells", "money", "Profit / loss + stock value: the result"
+                " if the units left sell at that value", 125),
+            Col("estimate_roi", "Return if sells", "signed", "If stock sells / cost",
+                pro=True),
             Col("market_name", "Auction house", hidden=True),
             Col("character", "Character", hidden=True),
             Col("buys", "Purchases", "num", "Purchases grouped into this flip", hidden=True),
@@ -152,7 +159,8 @@ class OpportunitiesPage(Page):
             "failed": Card("Failed", "Sold at a loss, or still unsold after the limit in"
                            " Settings, Flipping"),
             "net": Card("Money won / lost", "Profit of the winners plus loss of the failed"
-                        " flips (closed flips only)"),
+                        " flips (closed flips only; money really in and out, the stock left"
+                        " is shown apart)"),
             "profitability": Card("Profitability", "Net result / cost of the closed flips"),
         }
         mine = QWidget()
@@ -387,6 +395,8 @@ class OpportunitiesPage(Page):
         closed = s.get("closed")
         cards["net"].set(money(net) if closed else "–",
                          f"won {money(s.get('won') or 0)} · lost {money(-(s.get('lost') or 0))}"
+                         + (f" · {money(s['stock_value'])} in stock"
+                            if s.get("stock_value") else "")
                          if closed else "",
                          "green" if net > 0 else ("red" if net < 0 else None))
         prof = s.get("profitability")

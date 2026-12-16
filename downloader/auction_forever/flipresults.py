@@ -12,18 +12,27 @@ that item after the purchase (my_auction_results, from the scanner addon):
 * a sale takes units of the oldest open flip; its money after the cut is
   spread per unit,
 * an expired or cancelled auction charges its lost deposit to the oldest open
-  flip and counts as one return (expired ones count towards failure).
+  flip and counts as one return (expired ones count towards failure). The
+  game's expired and cancelled mails carry no deposit, so it is taken from the
+  post that came back (my_posts, Price Broker): same character and item, an
+  expiry at post time + duration, its deposit in proportion to the units that
+  came back. Without such a post: the median deposit per unit of the item's
+  posts by that character (or by anyone), else 0 (counted as unknown).
 
 Outcome:
 
 * every unit sold: "profit" when result >= MIN_ROI x cost, else "loss",
 * units left and the flip is older than FAIL_DAYS or came back expired
-  MAX_EXPIRIES times: "unsold" (failed); the units left are valued at the
-  24 h price after the cut (UNSOLD_VALUE of it) to give an estimated result,
+  MAX_EXPIRIES times: "unsold" (failed),
 * otherwise "pending".
 
-result = sales after the cut + value of the units left (unsold only)
-         - cost - lost deposits
+result (Profit / loss) is money that really came and went, never an estimate:
+
+result = sales after the cut - cost - lost deposits
+return = result / cost
+
+The units left are shown apart as stock value (their liquidation value after
+the cut, UNSOLD_VALUE of it) and "if the stock sells" = result + stock value.
 """
 
 from __future__ import annotations
@@ -39,6 +48,7 @@ from . import sellmodel as sm
 GROUP_MINUTES = 60      # purchases of one item this close together are one flip
 FAIL_DAYS = 7           # units still unsold after this many days: failed
 MAX_EXPIRIES = 3        # or after this many expired auctions
+EXPIRY_TOLERANCE_S = 1800   # an expired mail arrives this close to post time + duration
 MIN_ROI = 0.0           # a sold flip succeeds when result / cost is above this
 UNSOLD_VALUE = 1.0      # unsold units are worth this share of the 24 h price after the cut
 HISTORY_DAYS = 90       # flips shown: bought in the last N days (0 = all)
@@ -100,8 +110,8 @@ def follow(flips: list[dict], results: list[dict]) -> None:
     (first in, first out) and fills sold, revenue, deposits, expiries,
     returns, last_sale_at of every flip."""
     for f in flips:
-        f.update(left=f["units"], sold=0, revenue=0, deposits=0, expiries=0, returns=0,
-                 last_sale_at=None)
+        f.update(left=f["units"], sold=0, revenue=0, deposits=0, deposits_unknown=0,
+                 expiries=0, returns=0, last_sale_at=None)
     events = sorted([(f["bought_at"], 0, i) for i, f in enumerate(flips)]
                     + [(r["received_at"], 1, i) for i, r in enumerate(results)])
     open_: list[dict] = []
@@ -130,32 +140,84 @@ def follow(flips: list[dict], results: list[dict]) -> None:
             f = open_[0]
             f["deposits"] += r.get("deposit") or 0
             f["returns"] += 1
+            if r.get("deposit_basis") == "unknown":
+                f["deposits_unknown"] = f.get("deposits_unknown", 0) + 1
             if r["outcome"] == "expired":
                 f["expiries"] += 1
 
 
+def fill_deposits(results: list[dict], posts: list[dict]) -> None:
+    """Expired and cancelled mails carry no deposit in the game: takes it from
+    the post that came back. Sets deposit and deposit_basis (mail, post,
+    median or unknown) of each expired or cancelled result in place. posts
+    need character, item_id, posted_at, quantity, duration_h, deposit."""
+    by_item: dict = {}
+    for p in posts:
+        if p.get("deposit") and p.get("quantity") and p.get("posted_at") is not None:
+            by_item.setdefault(p["item_id"], []).append(p)
+    for r in results:
+        if r.get("outcome") not in ("expired", "cancelled"):
+            continue
+        if r.get("deposit"):
+            r["deposit_basis"] = "mail"
+            continue
+        qty = r.get("quantity") or 0
+        at = r["received_at"]
+        char = r.get("character") or ""
+        cands = [p for p in by_item.get(r.get("item_id"), [])
+                 if (not char or not p.get("character") or p["character"] == char)
+                 and p["posted_at"] <= at and p["quantity"] >= qty]
+        best = None
+        for p in cands:
+            end = p["posted_at"] + (p.get("duration_h") or 0) * 3600
+            if r["outcome"] == "expired":
+                ok = p.get("duration_h") and abs(end - at) <= EXPIRY_TOLERANCE_S
+            else:   # cancelled: any time while it was listed
+                ok = not p.get("duration_h") or at <= end + EXPIRY_TOLERANCE_S
+            if ok and (best is None or p["posted_at"] > best["posted_at"]):
+                best = p
+        if best is not None:
+            r["deposit"] = int(round(best["deposit"] * qty / best["quantity"]))
+            r["deposit_basis"] = "post"
+            continue
+        mine = [p for p in by_item.get(r.get("item_id"), [])
+                if char and p.get("character") == char] or by_item.get(r.get("item_id"), [])
+        if mine and qty:
+            r["deposit"] = int(round(sm.median([p["deposit"] / p["quantity"]
+                                                for p in mine]) * qty))
+            r["deposit_basis"] = "median"
+        else:
+            r["deposit"] = 0
+            r["deposit_basis"] = "unknown"
+
+
 def classify(f: dict, now: int, unit_value: float | None) -> None:
-    """Sets status and result of one followed flip."""
+    """Sets status, result (money really in and out) and the estimate with
+    the stock left of one followed flip."""
     cost = f["cost"]
+    held = f["left"] * (unit_value or 0) * UNSOLD_VALUE if f["left"] > 0 else 0
+    f["held_value"] = int(round(held)) if f["left"] > 0 and unit_value else (
+        0 if f["left"] <= 0 else None)
+    result = f["revenue"] - cost - f["deposits"]
     if f["left"] <= 0:
-        result = f["revenue"] - cost - f["deposits"]
         f["status"] = "profit" if result > MIN_ROI * cost else "loss"
         f["closed_at"] = f["last_sale_at"]
     elif (FAIL_DAYS and now - f["bought_at"] >= FAIL_DAYS * 86400) or \
             (MAX_EXPIRIES and f["expiries"] >= MAX_EXPIRIES):
-        held = f["left"] * (unit_value or 0) * UNSOLD_VALUE
-        f["held_value"] = int(held)
-        result = f["revenue"] + held - cost - f["deposits"]
         f["status"] = "unsold"
         f["closed_at"] = None
     else:
         f["status"] = "pending"
         f["result"] = None
         f["roi"] = None
+        f["estimate"] = None
+        f["estimate_roi"] = None
         f["status_text"] = STATUS_TEXT["pending"]
         return
     f["result"] = int(round(result))
     f["roi"] = result / cost if cost else None
+    f["estimate"] = int(round(result + held))
+    f["estimate_roi"] = (result + held) / cost if cost else None
     f["status_text"] = STATUS_TEXT[f["status"]]
 
 
@@ -176,6 +238,9 @@ def summarize(flips: list[dict]) -> dict:
         "profitability": net / cost if cost else None,
         "success_rate": len(won) / len(closed) if closed else None,
         "pending_cost": sum(f["cost"] for f in flips if f["status"] == "pending"),
+        # units of the closed (unsold) flips still held, at their liquidation value
+        "stock_value": sum(f.get("held_value") or 0 for f in closed),
+        "estimate": net + sum(f.get("held_value") or 0 for f in closed),
     }
 
 
@@ -197,15 +262,20 @@ def load(conn, region: str, home_market: str, now: float | None = None,
         return FlipResults(summary=summarize([]))
     flips = group_buys(buys, GROUP_MINUTES)
     results: dict = {}
-    for r in _rows(conn, "SELECT r.item_id, r.received_at, r.outcome, r.quantity, r.net,"
-                   " r.deposit, a.suffix FROM my_auction_results r LEFT JOIN auctions a"
+    for r in _rows(conn, "SELECT r.item_id, r.character, r.received_at, r.outcome,"
+                   " r.quantity, r.net, r.deposit, a.suffix FROM my_auction_results r LEFT JOIN auctions a"
                    " ON a.region = r.region AND a.house_id = r.house_id"
                    " AND a.auction_id = r.auction_id WHERE r.region = ? AND r.item_id IS NOT NULL"
                    " ORDER BY r.received_at", (region,)) or _rows(
-            conn, "SELECT item_id, received_at, outcome, quantity, net, deposit"
+            conn, "SELECT item_id, character, received_at, outcome, quantity, net, deposit"
             " FROM my_auction_results WHERE region = ? AND item_id IS NOT NULL"
             " ORDER BY received_at", (region,)):
         results.setdefault(r["item_id"], []).append(r)
+    posts = _rows(conn, "SELECT character, item_id, posted_at, quantity, duration_h, deposit"
+                  " FROM my_posts WHERE region = ? AND item_id IN (SELECT DISTINCT item_id"
+                  " FROM my_buys WHERE region = ? AND paper = 0)", (region, region))
+    for rs in results.values():
+        fill_deposits(rs, posts)
     by_item: dict = {}
     for f in flips:
         by_item.setdefault(f["item_id"], {}).setdefault(f.get("suffix") or "", []).append(f)
