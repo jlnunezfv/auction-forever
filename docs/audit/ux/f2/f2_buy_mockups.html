@@ -63,7 +63,7 @@
   .src { font-size: 10.5px; color: var(--muted); border: 1px solid #3d3423; border-radius: 8px; padding: 0 6px; }
   .decision { display: flex; align-items: center; gap: 10px; border: 1px solid #2c4f80; background: #0f1d33; border-radius: 4px;
               padding: 5px 9px; margin-bottom: 6px; }
-  .decision .verb { font-size: 17px; font-weight: 800; color: var(--blue); min-width: 76px; letter-spacing: .02em; }
+  .decision .verb { font-size: 15px; font-weight: 800; color: var(--blue); min-width: 76px; letter-spacing: .02em; }
   .decision .why { flex: 1; } .decision .why b { color: #fff; } .decision .why .sub { color: var(--muted); font-size: 11px; }
   .decision.done { border-color: #2f6b3a; background: #10261a; } .decision.done .verb { color: var(--green); }
   .decision.warn { border-color: #7a5620; background: #2a1d0b; } .decision.warn .verb { color: var(--orange); }
@@ -113,7 +113,7 @@
   table { border-collapse: collapse; width: 100%; font-size: 11px; }
   td, th { padding: 1px 4px; border-bottom: 1px solid #221d14; text-align: left; }
   th { color: var(--muted); font-weight: 400; font-size: 10px; }
-  td.r, th.r { text-align: right; }
+  td.rt, th.rt { text-align: right; }
   .empty { padding: 28px 18px; color: var(--muted); text-align: center; }
   .empty h4 { color: #fff; font-size: 14px; margin: 0 0 6px; }
   .modal { position: absolute; inset: 0; background: #000a; display: flex; align-items: center; justify-content: center; }
@@ -170,20 +170,21 @@ function listHtml(sel, opts = {}) {
     }).join('');
     return `<div class="sec"><span>${title}</span><span>${LIST[key].length}</span></div>${rows}`;
   };
-  const lock = opts.lock ? `<div class="banner bad" style="margin:6px">⛔ One purchase is unresolved: Ask price is off for every item until it is resolved.</div>` : '';
+  const lock = opts.lock === 'pending' ? `<div class="banner info" style="margin:6px">⏳ A purchase is waiting for the game: Ask price is off for every item.</div>` : opts.lock ? `<div class="banner bad" style="margin:6px">✖ A purchase is UNKNOWN: Ask price is off for every item.</div>` : '';
   return `<div class="list"><div class="lhead"><span class="grow">Buy list · Horde (9)</span><span class="mut" title="filter">⚙</span></div>
     ${lock}${sec("YOUR BUY LIST", "list")}${sec("CRAFT MATERIALS", "craft")}${sec("FLIPS FOUND BY THE APP", "flip")}
     <div style="flex:1"></div>
-    <div class="sec" style="border-top:1px solid #5a4a2a88"><span>TODAY'S PURCHASES ▸</span><span>3 · ${g(0, 41, 20)}</span></div></div>`;
+    <div class="sec" style="border-top:1px solid #5a4a2a88"><span>TODAY ▸</span><span>3 · ${g(0, 41, 20)}</span></div></div>`;
 }
 function topbar(opts = {}) {
   const budget = opts.budget || `Budget left today <b class="ok">${g(412, 30)}</b> of ${g(500)} <span class="tag app">info, not a limit</span>`;
   const age = opts.age || `<span class="dot g"></span>app data 2 h old`;
-  return `<div class="topbar"><span>${budget}</span><span class="grow"></span><span>${age}</span><span class="btn ghost">⟳ Refresh</span></div>`;
+  return `<div class="topbar2"><span>${budget}</span><span class="grow"></span><span>${age}</span><span class="btn ghost sm">⟳ Refresh</span><span class="btn ghost sm">⚙</span><span class="btn ghost sm">AF</span></div>`;
 }
-function ah(sel, right, opts = {}) {
+// three columns like Sell (F1): list | decision + evidence tabs | "Your purchase" ticket
+function ah(sel, mid, ticket, opts = {}) {
   return `<div class="ah"><div class="title">Auction House</div><div class="x">✕</div>
-    <div class="panel">${listHtml(sel, opts)}<div class="detail">${right}</div></div>
+    <div class="panel3">${topbar(opts)}<div class="cols">${listHtml(sel, opts)}<div class="mid">${mid}</div><div class="ticket">${ticket}</div></div></div>
     <div class="gold">${g(1288, 41, 7)}</div>
     <div class="tabs"><span class="tab">Browse</span><span class="tab">Auctions</span><span class="tab">Sell</span><span class="tab on">Buy</span></div></div>`;
 }
@@ -191,220 +192,249 @@ function shot(id, caption, frame, foot) {
   return `<div class="shot" id="${id}"><p class="cap"><span class="proto">PROTOTYPE · not a game screenshot</span>${caption}</p>${frame}
     ${foot ? `<p class="foot">${foot}</p>` : ''}</div>`;
 }
-const head = (name, q, src) => `<div class="item"><h3 class="${q}">${name}</h3><span class="src">${src}</span></div>`;
+const head = (name, q, src) => `<div class="item"><span class="icon"></span><div><h3 class="${q}">${name}</h3><span class="mut" style="font-size:11px">${src}</span></div></div>`;
 const decision = (cls, verb, why, sub) => `<div class="decision ${cls}"><span class="verb">${verb}</span><span class="why"><b>${why}</b>${sub ? `<br><span class="sub">${sub}</span>` : ''}</span></div>`;
 const term = (l, v, h, cls = '') => `<div class="term"><div class="l">${l}</div><div class="v ${cls}">${v}</div>${h ? `<div class="h">${h}</div>` : ''}</div>`;
-const kv = (k, v, m = '', cls = '') => `<div class="kv ${cls}"><span class="k">${k}</span><span class="v">${v}</span>${m !== null ? `<span class="m">${m}</span>` : ''}</div>`;
+const kv = (k, v, cls = '') => `<div class="kv ${cls}"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+const terms = (a, b, c, d) => `<div class="terms2">${a}${b}${c}${d}</div>`;
+const linen = (o = {}) => terms(term("Pay at most", g(0, 0, 21) + " each", "your limit", "blue"),
+  term("Still wanted", o.left ?? "40 of 40", o.leftH ?? "counted per entry", o.leftCls ?? ""),
+  term("Listed ≤ limit", o.listed ?? "64 units", o.listedH ?? `cost ${g(0, 12, 80)}`, o.listedCls ?? "ok"),
+  term("Cheapest now", o.cheap ?? g(0, 0, 19), o.cheapH ?? `<span class="tag live">live 14:32</span>`));
+const LINEN_ROWS = [[19, 24, "Grumthak", 1], [20, 16, "Lirael", 1], [21, 24, "Morv", 1], [23, 200, "Tessa", 0], [26, 60, "You", 2], [30, 40, "Pell", 0]];
+function listings(rows = LINEN_ROWS, active = "Listings", note) {
+  const tabsH = ["Listings", "Prices", "My purchases", "Why"].map(t => `<span class="etab ${t === active ? 'on' : ''}">${t}${t === "Listings" ? " (" + rows.length + ")" : ""}</span>`).join('');
+  const body = rows.map(([p, q, s, u]) => `<tr class="${u === 1 ? 'under' : u === 2 ? 'mine' : 'over'}"><td>${g(Math.floor(p / 10000), Math.floor(p / 100) % 100, p % 100)}</td><td class="rt">${q}</td><td>${s}</td><td class="rt">${u === 1 ? '<span class="ok">✓ ≤ limit</span>' : u === 2 ? '<span class="blue">yours, skipped</span>' : '<span class="mut">over</span>'}</td></tr>`).join('');
+  return `<div class="etabs">${tabsH}</div><div class="ebox"><div class="mut" style="font-size:10.5px;display:flex"><span style="flex:1">${note || "Read only · cheapest sold first"}</span><span class="tag live">live, 14:32</span></div>
+    <table><tr><th>Unit price</th><th class="rt">Qty</th><th>Seller</th><th class="rt"></th></tr>${body}</table></div>`;
+}
+const T = (title, body, bottom) => `<div class="th">${title}</div><div class="tbody">${body}</div><div class="tbottom">${bottom}</div>`;
+const unitsRow = (n, max, why, cls = '') => `<div class="kv"><span class="k">Units</span><span class="v"><span class="input ${cls}">${n}</span> <span class="mut">of ${max}</span> <span class="btn ghost sm">Max</span></span></div><div class="mut" style="font-size:10.5px;text-align:right">${why}</div>`;
+const primary = (label, off) => `<div class="pbtn ${off ? 'off' : ''}">${label}</div>`;
+const quoteRows = (o = {}) => `
+  <div class="sub2">THE GAME QUOTED <span class="tag live">${o.time || "14:32:10"}</span></div>
+  ${kv("<b>40 × Linen Cloth</b>", `<b>${o.total || g(0, 8, 12)}</b>`)}
+  ${kv("Unit price (average)", o.unit || "20.3c")}
+  <div class="sub2" style="margin-top:4px">CHECKED BEFORE IT IS BOUGHT</div>
+  ${kv("≤ your limit " + g(0, 0, 21), o.limit || '<span class="ok">✓ yes</span>')}
+  ${kv("≤ the search " + (o.searchV || g(0, 8, 12)), o.search || '<span class="ok">✓ yes</span>')}
+  ${kv("≤ still wanted (40)", '<span class="ok">✓ yes</span>')}
+  ${kv("Quote younger than 30 s", o.age || '<span class="ok">✓ 8 s</span>')}
+  <div class="sub2" style="margin-top:4px">NOT CHECKED, FOR INFORMATION</div>
+  ${kv("Budget left today", g(412, 30) + ' <span class="tag app">info</span>')}
+  ${kv("If resold at 31c, after cut", "≈ " + g(0, 3, 66) + ' <span class="tag est">est.</span>')}
+  ${o.timer || `<div class="kv" style="margin-top:4px"><span class="k mut">Quote valid for</span><span class="v"><b>22 s</b></span></div><div class="meter"><i style="width:73%"></i></div>`}`;
 
-const linenTerms = (opts = {}) => `<div class="terms">
-  ${term("Pay at most", g(0, 0, 21) + " each", "your limit", "blue")}
-  ${term("Still wanted", opts.left ?? "40 of 40", opts.leftH ?? "counted per entry", opts.leftCls ?? "")}
-  ${term("Listed ≤ limit", opts.listed ?? "64 units", opts.listedH ?? `for ${g(0, 12, 80)} <span class="tag live">live 14:32</span>`, opts.listedCls ?? "ok")}
-  ${term("Cheapest now", opts.cheap ?? g(0, 0, 19), opts.cheapH ?? "per unit", "")}</div>`;
-const evidence = (open) => open ? '' : `<div class="ev">▸ Market evidence: usual price, sales per hour, sells within 2/8/24 h, price range <span class="tag app">app, 2 h old</span></div>`;
-const why = (text) => `<div class="ev" style="color:#cfc6b2">ⓘ ${text}</div>`;
-
-// ---------------------------------------------------------------- screens
 const S = [];
+S.push(`<style>
+  .panel3 { position: absolute; left: 8px; top: 28px; right: 6px; bottom: 30px; display: flex; flex-direction: column; gap: 4px; }
+  .topbar2 { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); background: var(--panel2); border: 1px solid #2c2619; padding: 2px 6px; height: 24px; }
+  .topbar2 .grow { flex: 1; }
+  .btn.sm { padding: 0 6px; font-size: 11px; }
+  .cols { flex: 1; display: flex; gap: 4px; min-height: 0; }
+  .cols .list { width: 205px; }
+  .mid { flex: 1; background: var(--panel); border: 1px solid #2c2619; padding: 6px 7px; overflow: hidden; display: flex; flex-direction: column; }
+  .ticket { width: 236px; background: var(--panel); border: 1px solid #2c2619; display: flex; flex-direction: column; }
+  .ticket .th { color: var(--gold); font-size: 11px; letter-spacing: .06em; padding: 5px 8px 3px; }
+  .ticket .tbody { flex: 1; padding: 0 8px; font-size: 11.5px; overflow: hidden; }
+  .ticket .tbottom { padding: 6px 8px; }
+  .ticket .kv { padding: 1px 0; }
+  .sub2 { color: var(--muted); font-size: 10px; letter-spacing: .05em; display: flex; justify-content: space-between; margin-bottom: 1px; }
+  .pbtn { background: linear-gradient(#8a1e14, #520f09); border: 1px solid #b4483a; color: #ffd27a; border-radius: 3px; padding: 6px 4px; text-align: center; font-weight: 700; font-size: 13px; }
+  .pbtn.off { background: #2a1210; border-color: #4a2a22; color: #7a5a48; }
+  .item { display: flex; gap: 7px; align-items: center; margin-bottom: 5px; }
+  .item .icon { width: 30px; height: 30px; background: linear-gradient(135deg,#6b5a3a,#2b2418); border: 1px solid #555; border-radius: 3px; }
+  .item h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .terms2 { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-bottom: 5px; }
+  .etabs { display: flex; gap: 2px; border-bottom: 1px solid #3a3122; }
+  .etab { padding: 2px 8px; font-size: 11px; color: var(--muted); border: 1px solid #2c2619; border-bottom: none; border-radius: 3px 3px 0 0; }
+  .etab.on { color: var(--gold); background: var(--panel2); border-color: #3a3122; }
+  .ebox { flex: 1; background: var(--panel2); border: 1px solid #3a3122; border-top: none; padding: 3px 5px; overflow: hidden; }
+  tr.under td:first-child { color: #fff; } tr.over td { color: #8a8170; } tr.mine td { color: var(--blue); }
+  .lockbar { background: #2c0f0c; border: 1px solid #8a2a24; color: #ffb0a8; padding: 3px 6px; font-size: 11px; margin: 4px; border-radius: 3px; }
+  .rbanner { border-radius: 3px; padding: 4px 7px; margin-bottom: 5px; font-size: 11px; }
+</style>`);
 
-// B-01 Opportunity list
-S.push(shot("b01", `<b>B-01 · Opportunity list.</b> Three sections by source (you added it / craft material / flip found by the app), each row with its limit or its state as a word and symbol. Nothing is selected yet, so no protected button is shown.`,
-  ah(null, `${topbar()}
-   <div class="empty"><h4>Choose an item on the left</h4>
+// B-01
+S.push(shot("b01", `<b>B-01 · Opportunity list.</b> Same three columns as the Sell tab (F1): list · decision and evidence · your purchase. Three sections by source; each row ends in its limit or its state as a word and symbol. Nothing selected, so the ticket has no protected button.`,
+  ah(null, `<div class="empty" style="padding-top:60px"><h4>Choose an item on the left</h4>
    Each row shows the most you pay per unit, or its state:<br><br>
-   <span class="ok">✓ 20/20</span> all units bought &nbsp; · &nbsp; <span class="warn">! over limit</span> listed, but above your limit &nbsp; · &nbsp; <span class="mut">– not listed</span><br><br>
-   <span class="mut">Buying is always two clicks: <b class="white">Ask price</b> (the game quotes, nothing is bought) then <b class="white">Confirm</b>.</span></div>
-   <div class="banner info" style="position:absolute;left:9px;right:9px;bottom:6px">ⓘ Today's purchases (bottom left) opens what this tab bought today; the app gets it after a /reload or logout.</div>`),
-  `<b>vs today:</b> section headers and counts are kept; the right column replaces "≤ price" with a word+symbol state where one is known (today: coloured text only). New: a closed "Today's purchases" footer read from the existing buy log (display only). The list narrows 300 → 250 px so the detail gets 50 px more.`));
+   <span class="ok">✓ 20/20</span> all units bought<br><span class="warn">! over limit</span> listed, but above your limit<br><span class="mut">– not listed</span> not on the auction house now</div>`,
+   T("YOUR PURCHASE", `<div class="mut" style="padding-top:40px;text-align:center">Nothing chosen.<br><br>Buying is always two clicks:<br><b class="white">Ask price</b> (the game quotes; nothing is bought)<br>then <b class="white">Confirm</b>.</div>`, primary("Ask price", true))),
+  `<b>vs today:</b> sections and counts kept; the row state becomes word + symbol (today colour only). New: "Today's purchases" footer from the existing buy log (display only). Columns 205 / flexible / 236 px inside the 786 × 480 panel, matching Sell.`));
 
-// B-02 Opportunity detail (flip)
-S.push(shot("b02", `<b>B-02 · Opportunity detail (a flip).</b> One verb and one reason first, the four numbers that bind the purchase next, the action box last. Why it is an opportunity is one line; the evidence is one click away.`,
-  ah("Silk Cloth", `${topbar()}
-   ${head("Silk Cloth", "q1", "flip found by the app")}
-   ${decision("", "BUY", "Up to 60 · pay at most " + g(0, 0, 52) + " each", "Resale " + g(0, 0, 78) + ' <span class="tag est">app estimate</span> → about ' + g(0, 0, 22) + ' per unit after the 5 % cut <span class="tag est">estimated</span>')}
-   ${`<div class="terms">${term("Pay at most", g(0, 0, 52) + " each", "your limit", "blue")}${term("Still wanted", "60 of 60", "counted per entry")}${term("Listed ≤ limit", "112 units", `for ${g(0, 49, 60)} <span class="tag live">live</span>`, "ok")}${term("Cheapest now", g(0, 0, 41), "per unit")}</div>`}
-   ${why('Why: the app saw it listed well under its usual price. Confidence <b class="ok">A</b>, sells 3.4/h <span class="tag app">app</span>.')}
-   <div class="box"><div class="bh"><span>Buy</span></div>
-     <div class="actions">Units <span class="input">60</span> <span class="mut">of at most 60 (still wanted)</span><span class="grow"></span><span class="btn big">Ask price</span></div>
-     <div class="mut" style="font-size:11px;margin-top:3px">The game will quote the exact price of 60 units. Nothing is bought until you click Confirm.</div></div>
-   ${evidence()}`),
-  `<b>vs today:</b> the "Buy" button becomes <b>Ask price</b> (same call, <code>Buy:Start</code>); the limits line and the market line become four labelled tiles; the info card (440 px, about 230 px tall) moves under "Market evidence", closed by default. Estimates carry an "estimated" tag; live listings a "live" tag.`));
+// B-02
+S.push(shot("b02", `<b>B-02 · Opportunity detail (a flip).</b> Middle: one verb and one reason, the four numbers that bind the purchase, then evidence tabs (live listings first). Right: what Ask price will do, with the single primary button at the bottom.`,
+  ah("Silk Cloth", `${head("Silk Cloth", "q1", "flip found by the app")}
+   ${decision("", "BUY", "Up to 60 at most " + g(0, 0, 52) + " each", "resale " + g(0, 0, 78) + ' <span class="tag est">app estimate</span> → ≈ ' + g(0, 0, 22) + '/unit after the 5 % cut')}
+   ${terms(term("Pay at most", g(0, 0, 52) + " each", "your limit", "blue"), term("Still wanted", "60 of 60", "counted per entry"), term("Listed ≤ limit", "112 units", `cost ${g(0, 49, 60)}`, "ok"), term("Cheapest now", g(0, 0, 41), '<span class="tag live">live 14:32</span>'))}
+   ${listings([[41, 50, "Morv", 1], [44, 40, "Tessa", 1], [50, 22, "Pell", 1], [55, 200, "Grumthak", 0], [61, 80, "Lirael", 0]])}`,
+   T("YOUR PURCHASE", `${unitsRow(60, 60, "at most 60: still wanted")}
+     <div style="margin-top:10px" class="mut">Ask price asks the game for the exact price of 60 units. <b class="white">Nothing is bought</b> until you click Confirm.</div>
+     <div style="margin-top:8px">${kv("Expected cost (search)", g(0, 26, 72))}${kv("Most it may cost (limit)", g(0, 31, 20))}</div>`,
+     primary("Ask price"))),
+  `<b>vs today:</b> "Buy" becomes <b>Ask price</b> (same call <code>Buy:Start</code>). Limits and market lines become four labelled tiles; the info card's contents move to the Prices / Why tabs; the live listings get their own tab (today only a total). Your own listings are shown but marked "skipped", as the code already ignores them.`));
 
-// B-03 Quantity selection
-S.push(shot("b03", `<b>B-03 · Quantity selection.</b> The units box is pre-filled with the smaller of "still wanted" and "listed at or under your limit" (as today). Typing more than allowed is explained before the click; Ask price stays the same call and refuses it anyway.`,
-  ah("Linen Cloth", `${topbar()}
+// B-03
+S.push(shot("b03", `<b>B-03 · Quantity selection.</b> Pre-filled with the smaller of "still wanted" and "listed at or under your limit" (as today). Typing more is explained before the click.`,
+  ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list · added 2 days ago")}
+   ${decision("", "BUY", "Up to 40 at most " + g(0, 0, 21) + " each", "")}
+   ${linen({ listed: "28 units", listedH: `cost ${g(0, 5, 40)}` })}
+   ${listings([[19, 12, "Grumthak", 1], [20, 16, "Lirael", 1], [23, 200, "Tessa", 0], [26, 60, "You", 2]])}`,
+   T("YOUR PURCHASE", `${unitsRow(35, 28, "", "warnb")}
+     <div class="rbanner warn" style="margin-top:6px">! Only <b>28</b> are listed at or under your limit: type 28 or fewer.<br><span class="mut">40 still wanted · 28 listed ≤ 21c</span></div>
+     <div class="mut" style="font-size:10.5px">If some sell before you confirm, the game's quote says so and nothing is bought above your limit.</div>`,
+     primary("Ask price", true))),
+  `<b>Same checks as <code>Buy:Start</code></b> (≥ 1, ≤ still wanted, ≤ listed under the limit). Today the refusal appears after the click; here while typing, Ask price dimmed (display only; <code>Buy:Start</code> keeps its refusals and trace). "Max" fills the box, it buys nothing.`));
+
+// B-04
+S.push(shot("b04", `<b>B-04 · Valid quote.</b> The ticket shows exactly what Confirm buys, the guards the code applies (when the quote arrives and again inside <code>Buy:Confirm</code>) as ✓ rows, and apart from them what is <i>not</i> checked.`,
+  ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("", "CONFIRM?", "40 for " + g(0, 8, 12) + " · all checks pass", "Confirm buys them. Cancel tells the game to drop the quote.")}
+   ${linen()}${listings()}`,
+   T("YOUR PURCHASE", quoteRows(), `<div style="display:flex;gap:4px"><span class="btn ghost" style="padding:5px 8px">Cancel</span><div style="flex:1">${primary("Confirm 40 for " + g(0, 8, 12))}</div></div>`)),
+  `<b>Truthfulness:</b> the budget is <i>not</i> a guard (<code>Buy.Budget</code> is display only), so it sits under "not checked". The unit price is the game's average: the guards ensure total ≤ limit × units and total ≤ the search's cost, not that every unit is ≤ the limit (PR 2 review, finding 4). The countdown is display only; the 30 s check stays in <code>Buy:Confirm</code>.`));
+
+// B-05
+S.push(shot("b05", `<b>B-05 · Explicit confirmation of a gear purchase.</b> No game quote: Ask price picks the cheapest listing at or under the limit; <b>Buy out</b> places the bid. The listing comes from the last search, so its age is shown.`,
+  ah("Bracers of the Bear", `${head("Bracers of the Bear", "q2", "your buy list")}
+   ${decision("", "CONFIRM?", "Buy out 1 for " + g(3, 80), "If someone buys it first, the game refuses and nothing is spent.")}
+   ${terms(term("Pay at most", g(4), "your limit", "blue"), term("Still wanted", "1 of 1", ""), term("Listed ≤ limit", "2 listings", "", "ok"), term("Cheapest now", g(3, 80), '<span class="tag live">searched 18 s ago</span>'))}
+   ${listings([[38000, 1, "Morv", 1], [39500, 1, "Pell", 1], [52000, 1, "Tessa", 0]])}`,
+   T("YOUR PURCHASE", `<div class="sub2">CHEAPEST ≤ YOUR LIMIT <span class="tag live">14:31:52</span></div>
+     ${kv('<b class="q2">Bracers of the Bear</b>', '<b>' + g(3, 80) + '</b>')}${kv("item level 24 · seller Morv", "")}
+     <div class="sub2" style="margin-top:4px">CHECKED BEFORE IT IS BOUGHT</div>
+     ${kv("≤ your limit " + g(4), '<span class="ok">✓ yes</span>')}${kv("≤ still wanted (1)", '<span class="ok">✓ yes</span>')}${kv("not your own listing", '<span class="ok">✓ yes</span>')}
+     <div class="sub2" style="margin-top:4px">NOT CHECKED, FOR INFORMATION</div>
+     ${kv("Budget left today", g(412, 30) + ' <span class="tag app">info</span>')}
+     ${kv("Search age", "18 s")}
+     <div class="mut" style="font-size:10.5px;margin-top:3px">Gear has no game quote and no 30 s limit: the bid is the listed buyout.</div>`,
+     `<div style="display:flex;gap:4px"><span class="btn ghost" style="padding:5px 8px">Cancel</span><div style="flex:1">${primary("Buy out 1 for " + g(3, 80))}</div></div>`)),
+  `<b>Unchanged:</b> <code>CheapestItemAuction</code> (cheapest, ≤ limit, not yours, ≤ still wanted), <code>PlaceBid(auctionID, buyout)</code>, counting at Confirm, refund only on the game's error. New: the search age (today nothing says the listing may be gone).`));
+
+// B-06
+S.push(shot("b06", `<b>B-06 · Stale quote.</b> After 30 s the quote may no longer hold. Today Confirm stays clickable and then refuses; here it is dimmed at 30 s and <b>Ask price again</b> takes its place (one click instead of a refused click plus two).`,
+  ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("warn", "EXPIRED", "! The quote is older than 30 s: ask again before buying", "Nothing was bought.")}
+   ${linen()}${listings()}`,
+   T("YOUR PURCHASE", quoteRows({ time: "14:32:10 · 34 s ago", age: '<span class="warn">! 34 s</span>',
+      timer: `<div class="kv" style="margin-top:4px"><span class="k warn">! Quote expired 4 s ago</span><span class="v"></span></div><div class="meter o"><i style="width:100%"></i></div>` }),
+     `<div style="display:flex;gap:4px;margin-bottom:4px"><span class="btn ghost" style="padding:5px 8px">Cancel</span><div style="flex:1">${primary("Confirm 40 for " + g(0, 8, 12), true)}</div></div>${primary("Ask price again")}`)),
+  `<b>Safety:</b> dimming is display only and only removes clicks; the 30 s refusal inside <code>Buy:Confirm</code> stays (a click in the same instant is still refused and traced). 10 s before expiry the bar turns orange with "!". Gear never shows this state.`));
+
+// B-07
+S.push(shot("b07", `<b>B-07 · Requote.</b> The game sent a new price for the same units. Still within every guard, so Confirm stays with the new total; the old one is struck through. Above the limit or above the search it is refused instead (lower box).`,
+  ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("warn", "CHECK", "! The price changed to " + g(0, 8, 30) + " (was " + g(0, 8, 12) + ")", "Still within your limit and the search: check it and confirm again.")}
+   ${linen()}
+   <div class="rbanner bad">✖ The other case: "The 40 units now cost ${g(0, 9, 60)}, more than the ${g(0, 8, 40)} of the search (cheaper units are gone): not bought. Search again." → no Confirm, only <b>Refresh</b>.</div>
+   ${listings([[20, 16, "Lirael", 1], [21, 24, "Morv", 1], [23, 200, "Tessa", 0]])}`,
+   T("YOUR PURCHASE", quoteRows({ time: "new 14:32:25", total: `<s class="mut">${g(0, 8, 12)}</s> ${g(0, 8, 30)}`, unit: "20.8c", searchV: g(0, 8, 40), age: '<span class="ok">✓ 0 s</span>',
+      timer: `<div class="kv" style="margin-top:4px"><span class="k mut">Quote valid for</span><span class="v"><b>30 s</b> <span class="mut">(restarted)</span></span></div><div class="meter"><i style="width:100%"></i></div>` }),
+     `<div style="display:flex;gap:4px"><span class="btn ghost" style="padding:5px 8px">Cancel</span><div style="flex:1">${primary("Confirm 40 for " + g(0, 8, 30))}</div></div>`)),
+  `<b>Unchanged:</b> <code>COMMODITY_PRICE_UPDATED</code>: over the limit or dearer than the search = refused and cancelled; a new in-limit price restarts the 30 s and must be confirmed again; a requote over the limit while buying cancels the purchase.`));
+
+// B-08
+S.push(shot("b08", `<b>B-08 · Successful purchase.</b> The result stays in a banner until the next action (today the one-line message is replaced by "Searching…"). When the entry has all its units the next item opens by itself, as today.`,
+  ah("Wool Cloth", `<div class="rbanner ok">✓ <b>Bought 40 × Linen Cloth at 20.3c each (${g(0, 8, 12)})</b> · 14:32:14 · game confirmed<br><span class="mut">Logged for the app (read after /reload or logout). Linen Cloth 40/40. Next on the list:</span> <b>Wool Cloth</b></div>
+   ${head("Wool Cloth", "q1", "craft material · 2 recipes")}
+   ${decision("", "BUY", "Up to 20 at most " + g(0, 0, 34) + " each", "")}
+   ${terms(term("Pay at most", g(0, 0, 34) + " each", "your limit", "blue"), term("Still wanted", "20 of 20", ""), term("Listed ≤ limit", "<span class='mut'>searching…</span>", ""), term("Cheapest now", "–", ""))}
+   <div class="ebox" style="border-top:1px solid #3a3122"><span class="mut">Searching the auction house… (up to 4 s, then by name up to 8 s)</span></div>`,
+   T("YOUR PURCHASE", `${unitsRow(20, 20, "at most 20: still wanted")}`, primary("Ask price", true)),
+   { budget: `Budget left today <b class="ok">${g(404, 18)}</b> of ${g(500)} <span class="tag app">info, not a limit</span>`, status: { "Linen Cloth": "<span class='ok'>✓ 40/40</span>" } }),
+  `<b>Unchanged:</b> <code>Buy.Log</code>, counting, <code>Buy.AfterPurchase</code>. New: "game confirmed" vs "late answer after UNKNOWN" is visible (the trace already records <code>late</code>).`));
+
+// B-09
+S.push(shot("b09", `<b>B-09 · Failed purchase.</b> The game said it failed: units given back, nothing spent, the tab searches again so the next Ask price uses fresh listings.`,
+  ah("Linen Cloth", `<div class="rbanner bad">✖ <b>The purchase failed</b> · 14:32:15 · game answer<br><span class="mut">Someone may have bought the units first. Nothing was spent; the 40 units are wanted again.</span></div>
    ${head("Linen Cloth", "q1", "your buy list")}
-   ${decision("", "BUY", "Up to 40 · pay at most " + g(0, 0, 21) + " each", "you added it to the buy list 2 days ago")}
-   ${linenTerms({ listed: "28 units", listedH: `for ${g(0, 5, 40)} <span class="tag live">live 14:32</span>` })}
-   <div class="box focus"><div class="bh"><span>Buy</span></div>
-     <div class="actions">Units <span class="input" style="border-color:var(--orange)">35</span> <span class="mut">of at most</span> <b>28</b>
-       <span class="btn ghost">Max 28</span><span class="grow"></span><span class="btn big off">Ask price</span></div>
-     <div class="banner warn" style="margin:5px 0 0">! Only 28 are listed at or under your limit right now: type 28 or fewer. <span class="mut">(40 still wanted, 28 listed ≤ 21c.)</span></div>
-     <div class="mut" style="font-size:11px;margin-top:4px">If the game sells part of them before you confirm, the quote will say so and nothing is bought above your limit.</div></div>
-   ${evidence()}`),
-  `<b>Same checks as <code>Buy:Start</code>:</b> units ≥ 1, ≤ still wanted, ≤ listed at or under the limit. Today the message appears only after the click; the proposal shows it while typing and dims Ask price (display only: <code>Buy:Start</code> keeps its own refusals and trace). "Max 28" is a fill helper, not a purchase.`));
+   ${decision("", "BUY", "Up to 40 at most " + g(0, 0, 21) + " each", "")}
+   ${linen({ listed: "12 units", listedH: `cost ${g(0, 2, 40)}`, cheap: g(0, 0, 20), cheapH: '<span class="tag live">live 14:32:17</span>' })}
+   ${listings([[20, 12, "Lirael", 1], [23, 200, "Tessa", 0], [26, 60, "You", 2]])}`,
+   T("YOUR PURCHASE", `${unitsRow(12, 12, "at most 12: listed ≤ limit")}`, primary("Ask price"))),
+  `<b>Unchanged:</b> <code>COMMODITY_PURCHASE_FAILED</code> / <code>AUCTION_HOUSE_SHOW_ERROR</code> give units back only for the purchase sent (<code>Answered</code>), then <code>Buy:Refresh</code>. An answer after another addon's auction call is never matched (stays UNKNOWN).`));
 
-// B-04 Valid quote
-const quoteBox = (opts = {}) => `<div class="box quote focus"><div class="bh"><span>The game quoted</span><span class="tag live">${opts.time || "14:32:10"}</span></div>
-  ${kv("<b>40 × Linen Cloth</b>", `<b>${opts.total || g(0, 8, 12)}</b>`, '')}
-  ${kv("Unit price (average of the 40)", opts.unit || "20.3c", '')}
-  ${kv("Your limit " + g(0, 0, 21), "", opts.limit || '<span class="ok">✓ within</span>')}
-  ${kv("Not dearer than the search (" + g(0, 8, 12) + ")", "", opts.search || '<span class="ok">✓ same</span>')}
-  ${kv("Still wanted 40", "", '<span class="ok">✓ 40 ≤ 40</span>')}
-  ${opts.extra || ''}
-  <div style="border-top:1px solid #3a3122;margin-top:3px;padding-top:2px" class="mut">
-  ${kv("Budget left today " + g(412, 30) + ' <span class="tag app">info, not checked</span>', "", "")}
-  ${kv("If resold at " + g(0, 0, 31) + ", after the cut", "≈ " + g(0, 3, 66), '<span class="tag est">estimated</span>')}</div>
-  ${opts.timer || `<div class="actions"><span class="mut">Quote valid for</span> <b>22 s</b><span class="grow"></span></div><div class="meter"><i style="width:73%"></i></div>`}
-  <div class="actions"><span class="grow"></span><span class="btn ghost">Cancel</span><span class="btn big ${opts.off ? 'off' : ''}">${opts.confirm || "Confirm 40 for " + g(0, 8, 12)}</span></div></div>`;
-S.push(shot("b04", `<b>B-04 · Valid quote.</b> The quote box replaces the units row. Every guard the code applies to this quote (when it arrives, and again inside <code>Buy:Confirm</code>) is a ✓ row; things it does <i>not</i> check (budget, resale) sit apart and say so. Confirm repeats the exact units and total.`,
-  ah("Linen Cloth", `${topbar()}
-   ${head("Linen Cloth", "q1", "your buy list")}
-   ${decision("", "CONFIRM?", "40 for " + g(0, 8, 12) + " · every check passes", "Clicking Confirm buys them. Cancel tells the game to drop the quote.")}
-   ${quoteBox()}`),
-  `<b>Truthfulness fixes vs the earlier F draft:</b> "Budget left" is <i>not</i> a check in the code (<code>Buy.Budget</code> is display only) and is shown as information. The quote's unit price is the game's average: the guards ensure total ≤ limit × units and total ≤ the search's cost, not that every single unit is ≤ the limit (review of PR 2, finding 4). The countdown is display only; the 30 s check stays inside <code>Buy:Confirm</code>.`));
+// B-10
+S.push(shot("b10", `<b>B-10 · Pending purchase.</b> Sent, counted, locked; blue with a clock, distinct from UNKNOWN (red). Ask price is off for every item until the answer comes.`,
+  ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("", "BUYING", "40 × Linen Cloth for " + g(0, 8, 12) + " · waiting for the game", "Sent 14:32:14. The units count as bought now; given back only if the game says it failed.")}
+   ${linen()}${listings()}`,
+   T("YOUR PURCHASE", `<div class="sub2">WAITING FOR THE GAME'S ANSWER <span>0:12 of 1:00</span></div><div class="meter"><i style="width:20%"></i></div>
+     ${kv("40 × Linen Cloth", "<b>" + g(0, 8, 12) + "</b>")}
+     <div class="mut" style="font-size:10.5px;margin-top:6px">No answer in 60 s, or an auction call by another addon or the Blizzard tabs meanwhile, makes it <b class="bad">UNKNOWN</b>.<br><br>Do not buy, post or cancel elsewhere until it ends.</div>`,
+     `<div style="margin-bottom:4px"><span class="btn ghost" style="display:block;text-align:center">Ask the game to stop</span></div>${primary("Ask price", true)}`), { lock: 'pending' }),
+  `<b>Unchanged:</b> one purchase in flight, <code>INFLIGHT_WAIT = 60</code>, the foreign-call hook, counting at Confirm. "Ask the game to stop" is today's Cancel while buying (<code>CancelCommoditiesPurchase</code>; it may already be bought, so it stays counted), renamed so it does not read as an undo. The elapsed time is display only.`));
 
-// B-05 Explicit confirmation (focus on the click)
-S.push(shot("b05", `<b>B-05 · Explicit confirmation of a gear purchase.</b> Gear has no game quote: Ask price picks the cheapest listing at or under the limit, and <b>Buy out</b> places the bid. The listing is from the last search, so its age is shown.`,
-  ah("Bracers of the Bear", `${topbar()}
-   ${head("Bracers of the Bear", "q2", "your buy list")}
-   ${decision("", "CONFIRM?", "Buy out 1 for " + g(3, 80) + " · within your limit of " + g(4), "If someone buys it first, the game refuses and nothing is spent.")}
-   <div class="box quote focus"><div class="bh"><span>Cheapest listing at or under your limit</span><span class="tag live">searched 14:31:52 · 18 s ago</span></div>
-    ${kv('<b class="q2">Bracers of the Bear</b> of the Bear · item level 24', "<b>" + g(3, 80) + "</b>", "")}
-    ${kv("Your limit " + g(4), "", '<span class="ok">✓ within</span>')}
-    ${kv("Still wanted 1", "", '<span class="ok">✓ 1 ≤ 1</span>')}
-    ${kv("Seller", "not yours", '<span class="ok">✓</span>')}
-    <div class="mut" style="border-top:1px solid #3a3122;margin-top:3px;padding-top:2px">
-    ${kv("Budget left today " + g(412, 30) + ' <span class="tag app">info, not checked</span>', "", "")}
-    ${kv("No quote expiry for gear (the bid is the listed buyout)", "", "")}</div>
-    <div class="actions"><span class="grow"></span><span class="btn ghost">Cancel</span><span class="btn big">Buy out 1 for ${g(3, 80)}</span></div></div>
-   ${evidence()}`),
-  `<b>Unchanged:</b> <code>CheapestItemAuction</code> (cheapest, ≤ limit, not yours, ≤ still wanted), <code>PlaceBid(auctionID, buyout)</code>, counting at Confirm, refunds only on the game's error. Shown new: the search age, so the player knows the listing may be gone (today nothing tells them).`));
-
-// B-06 Stale quote
-S.push(shot("b06", `<b>B-06 · Stale quote.</b> After 30 s the game's quote may no longer hold. Today Confirm stays clickable and then refuses; the proposal disables it at 30 s and offers <b>Ask price again</b> (one click instead of a refused click plus two more).`,
-  ah("Linen Cloth", `${topbar()}
-   ${head("Linen Cloth", "q1", "your buy list")}
-   ${decision("warn", "EXPIRED", "The quote is older than 30 s: ask again before buying", "Nothing was bought. The game is told to drop the old quote.")}
-   ${quoteBox({ time: "14:32:10 · 34 s ago", timer: `<div class="actions"><span class="warn">! Quote expired 4 s ago</span><span class="grow"></span></div><div class="meter o"><i style="width:100%"></i></div>`,
-       confirm: "Confirm 40 for " + g(0, 8, 12), off: true }).replace('<span class="btn ghost">Cancel</span>', '<span class="btn ghost">Cancel</span><span class="btn">Ask price again</span>')}`),
-  `<b>Safety:</b> disabling Confirm early is display only and only removes clicks; the 30 s refusal inside <code>Buy:Confirm</code> stays (a click in the same frame is still refused and traced as today). 10 s before expiry the bar turns orange ("about to expire"). Gear is never shown as stale (no quote), only its search age.`));
-
-// B-07 Requote
-S.push(shot("b07", `<b>B-07 · Requote.</b> The game sent a new price for the same units (cheaper ones were bought by someone else). It is still within every check, so Confirm stays, with the new total in its label and the old one struck through. Above the search's cost it is refused instead.`,
-  ah("Linen Cloth", `${topbar()}
-   ${head("Linen Cloth", "q1", "your buy list")}
-   ${decision("warn", "CHECK", "The price changed to " + g(0, 8, 30) + " (was " + g(0, 8, 12) + ")", "Still within your limit and the search: check it and click Confirm again.")}
-   ${quoteBox({ time: "new 14:32:25", total: `<s class="mut">${g(0, 8, 12)}</s> ${g(0, 8, 30)}`, unit: "20.8c", confirm: "Confirm 40 for " + g(0, 8, 30),
-      search: '<span class="bad">✖ dearer than the search</span>',
-      timer: `<div class="actions"><span class="mut">Quote valid for</span> <b>30 s</b> <span class="mut">(restarted)</span><span class="grow"></span></div><div class="meter"><i style="width:100%"></i></div>` })
-     .replace('<span class="bad">✖ dearer than the search</span>', '<span class="ok">✓ ≤ search ' + g(0, 8, 40) + '</span>')}
-   <div class="banner bad">✖ Example of the other case: <i>"The 40 units now cost ${g(0, 9, 60)}, more than the ${g(0, 8, 40)} of the search (cheaper units are gone): not bought. Search again."</i> → no Confirm, only <b>Refresh</b>.</div>`),
-  `<b>Unchanged:</b> <code>COMMODITY_PRICE_UPDATED</code> rules: over the limit or dearer than the search = refused and cancelled; a new in-limit price restarts the 30 s and must be confirmed again; a requote while buying that goes over the limit cancels the purchase.`));
-
-// B-08 Successful purchase
-S.push(shot("b08", `<b>B-08 · Successful purchase.</b> A result banner that stays until the next action (today the one-line message is overwritten by the next refresh). When the entry has all its units the next item opens by itself, as today, and the banner says which.`,
-  ah("Wool Cloth", `${topbar({ budget: `Budget left today <b class="ok">${g(404, 18)}</b> of ${g(500)} <span class="tag app">info, not a limit</span>` })}
-   <div class="banner ok">✓ <b>Bought 40 × Linen Cloth at 20.3c each (${g(0, 8, 12)})</b> · 14:32:14 · game confirmed<br>
-   <span class="mut">Logged for the app (it reads it after /reload or logout). Linen Cloth: 40/40 bought. Next on the list:</span> <b>Wool Cloth</b>.</div>
-   ${head("Wool Cloth", "q1", "craft material")}
-   ${decision("", "BUY", "Up to 20 · pay at most " + g(0, 0, 34) + " each", "material for 2 recipes on your craft list")}
-   <div class="terms">${term("Pay at most", g(0, 0, 34) + " each", "your limit", "blue")}${term("Still wanted", "20 of 20", "counted per entry")}${term("Listed ≤ limit", "<span class='mut'>searching…</span>", "", "")}${term("Cheapest now", "–", "")}</div>
-   <div class="box"><div class="bh"><span>Buy</span></div><div class="actions">Units <span class="input">20</span><span class="grow"></span><span class="btn big off">Ask price</span></div>
-   <div class="mut" style="font-size:11px;margin-top:3px">Searching the auction house… (at most 4 s, then by name up to 8 s)</div></div>`, { status: { "Linen Cloth": "<span class='ok'>✓ 40/40</span>" } }),
-  `<b>Unchanged:</b> <code>Buy.Log</code>, counting, <code>Buy.AfterPurchase</code>. New: "game confirmed" vs "late answer after UNKNOWN" is visible (the trace already records <code>late</code>). The banner keeps the result while the next search runs, instead of being replaced by "Searching…".`));
-
-// B-09 Failed purchase
-S.push(shot("b09", `<b>B-09 · Failed purchase.</b> The game said it failed. The units are given back to the entry and nothing was spent. The tab searches again so the next Ask price uses fresh listings.`,
-  ah("Linen Cloth", `${topbar()}
-   <div class="banner bad">✖ <b>The purchase failed</b> · 14:32:15 · game answer<br><span class="mut">Someone may have bought the units first. Nothing was spent; the 40 units are wanted again.</span></div>
-   ${head("Linen Cloth", "q1", "your buy list")}
-   ${decision("", "BUY", "Up to 40 · pay at most " + g(0, 0, 21) + " each", "")}
-   ${linenTerms({ listed: "12 units", listedH: `for ${g(0, 2, 40)} <span class="tag live">live 14:32:17</span>`, cheap: g(0, 0, 20) })}
-   <div class="box"><div class="bh"><span>Buy</span></div>
-    <div class="actions">Units <span class="input">12</span> <span class="mut">of at most 12 (listed ≤ limit)</span><span class="grow"></span><span class="btn big">Ask price</span></div></div>
-   ${evidence()}`),
-  `<b>Unchanged:</b> <code>COMMODITY_PURCHASE_FAILED</code> / <code>AUCTION_HOUSE_SHOW_ERROR</code> give the units back only for the purchase sent (<code>Answered</code>), then <code>Buy:Refresh</code>. An answer after another addon's auction call is never matched (stays UNKNOWN).`));
-
-// B-10 Pending purchase
-S.push(shot("b10", `<b>B-10 · Pending purchase (waiting for the game's answer).</b> Sent, counted, and locked. Distinct from UNKNOWN: blue and a clock, not red. Ask price is off on every item until the answer comes.`,
-  ah("Linen Cloth", `${topbar()}
-   ${head("Linen Cloth", "q1", "your buy list")}
-   ${decision("", "BUYING", "40 × Linen Cloth for " + g(0, 8, 12) + " · waiting for the game", "Sent 14:32:14. The 40 units already count as bought; they are given back only if the game says it failed.")}
-   <div class="box focus"><div class="bh"><span>Waiting for the game's answer</span><span>0:12 of 1:00</span></div>
-     <div class="meter"><i style="width:20%"></i></div>
-     <div class="mut" style="font-size:11px;margin-top:4px">If there is no answer in 60 s, or another addon or the Blizzard tabs make an auction call meanwhile, the purchase becomes <b class="bad">UNKNOWN</b> and you will be asked to check your bags and mail.</div>
-     <div class="actions"><span class="mut">Do not buy, post or cancel elsewhere until it ends.</span><span class="grow"></span><span class="btn ghost">Ask the game to stop</span><span class="btn big off">Ask price</span></div></div>
-   ${evidence()}`, {}),
-  `<b>Unchanged:</b> one purchase in flight, <code>INFLIGHT_WAIT = 60</code>, the foreign-call hook, counting at Confirm. "Ask the game to stop" is today's Cancel while buying (<code>CancelCommoditiesPurchase</code>; it may already be bought, so it stays counted): renamed so it does not read as an undo. New: the elapsed time (display only).`));
-
-// B-11 UNKNOWN resolution
-S.push(shot("b11", `<b>B-11 · UNKNOWN purchase resolution.</b> No answer in 60 s (or an ambiguous one). Buying stays locked. The player checks bags and mail, then answers with two deliberate clicks instead of typing <code>/pbf buy bought|failed</code>.`,
-  `<div style="position:relative">` + ah("Linen Cloth", `${topbar()}
-   ${head("Linen Cloth", "q1", "your buy list")}
-   ${decision("bad", "UNKNOWN", "Did 40 × Linen Cloth (" + g(0, 8, 12) + ") arrive?", "No answer from the game in 60 s (sent 14:32:14). It stays counted and Ask price stays off until you answer.")}
-   <div class="box focus" style="border-color:var(--red)"><div class="bh"><span>Check before you answer</span></div>
-    ${kv("1. Your bags: Linen Cloth now", "<b>52</b>", '<span class="tag nr">before: not recorded</span>')}
-    ${kv("2. Your mailbox: a mail from the auction house", "", '<span class="mut">check at a mailbox</span>')}
-    ${kv("3. Your gold: was " + g(1296, 49, 19) + " when sent, now " + g(1288, 41, 7), "", '<span class="tag live">live</span>')}
-    <div class="actions"><span class="grow"></span><span class="btn">It arrived</span><span class="btn">It did not arrive</span></div>
-    <div class="mut" style="font-size:11px;margin-top:3px">"It arrived" logs it as bought. "It did not arrive" gives the 40 units back to this entry. Your answer is recorded as yours, not as the game's.</div></div>
-   <div class="banner info">ⓘ You can also answer later from the Auction Forever window (Diagnostics), for example at a mailbox. A late answer from the game settles it by itself if nothing else was sent meanwhile.</div>`, { lock: true })
+// B-11
+S.push(shot("b11", `<b>B-11 · UNKNOWN purchase resolution.</b> Buying stays locked. The player checks bags and mail, then answers with two deliberate clicks instead of typing <code>/pbf buy bought|failed</code>.`,
+  `<div style="position:relative">` + ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("bad", "UNKNOWN", "✖ Did 40 × Linen Cloth (" + g(0, 8, 12) + ") arrive?", "No answer from the game in 60 s (sent 14:32:14). It stays counted and Ask price stays off until you answer.")}
+   <div class="rbanner info">ⓘ You can also answer later from the Auction Forever window (Diagnostics), for example at a mailbox. A late answer from the game settles it by itself if nothing else was sent meanwhile.</div>
+   ${listings()}`,
+   T("RESOLVE THE PURCHASE", `<div class="sub2">CHECK BEFORE YOU ANSWER</div>
+     ${kv("1. Linen Cloth in bags now", "<b>52</b>")}${kv("&nbsp;&nbsp;&nbsp;before sending", '<span class="tag nr">not recorded</span>')}
+     ${kv("2. Auction house mail", '<span class="mut">at a mailbox</span>')}
+     ${kv("3. Gold now", g(1288, 41, 7))}${kv("&nbsp;&nbsp;&nbsp;before sending", '<span class="tag nr">not recorded</span>')}
+     <div class="mut" style="font-size:10.5px;margin-top:6px">"It arrived" logs it as bought. "It did not arrive" gives the 40 units back to this entry. Recorded as your answer, not the game's.</div>`,
+     `<div style="display:flex;gap:4px"><div style="flex:1">${primary("It arrived")}</div><div style="flex:1">${primary("It did not arrive")}</div></div>`), { lock: true })
   + `<div class="modal" style="position:absolute;width:800px;height:538px;top:0;left:0"><div class="dialog"><h4>Record that it arrived?</h4>
      40 × Linen Cloth for ${g(0, 8, 12)} will be logged as <b>bought</b> (your answer). The app will count it in your holdings and results.<br><br>
-     <span class="mut">If you are not sure, Cancel and check your mail first. This cannot be changed from the addon afterwards.</span>
+     <span class="mut">Not sure? Cancel and check your mail first. The addon cannot change the answer afterwards.</span>
      <div class="actions" style="margin-top:8px"><span class="grow"></span><span class="btn ghost">Cancel</span><span class="btn">Yes, it arrived</span></div></div></div></div>`,
-  `<b>Unchanged:</b> <code>Buy.Resolve("bought"|"failed")</code> is the only call; it is hidden while <code>Buy.inflight.state == "buying"</code>; an open purchase from before a /reload can be answered at once; <code>/pbf buy bought|failed</code> stays as an alias. Same wording and two steps as the Diagnostics control (E). Gold at send time is not recorded today: shown only if a later delivery records it, else "not recorded".`));
+  `<b>Unchanged:</b> <code>Buy.Resolve("bought"|"failed")</code> is the only call; hidden while <code>Buy.inflight.state == "buying"</code>; a purchase open from before a /reload can be answered at once ("opened before a reload"); <code>/pbf buy bought|failed</code> stays. Same texts and two steps as the Diagnostics control (E) via <code>ns.BuyUI.RESOLVE</code>. Bag count and gold before sending are not recorded today, so they say "not recorded".`));
 
-// B-12 Purchase cap reached
-S.push(shot("b12", `<b>B-12 · Purchase cap reached.</b> The entry's unit cap is met (counted at Confirm since the entry started). Ask price is off with the reason. The daily budget is shown as exceeded but, as today, it does <i>not</i> block a purchase: that is a separate decision for the Product Owner.`,
-  ah("Coarse Thread", `${topbar({ budget: `Budget left today <b class="bad">${g(0)}</b> of ${g(500)} · spent ${g(512, 4)} <span class="tag app">info, not a limit</span>` })}
-   ${head("Coarse Thread", "q1", "craft material")}
-   ${decision("done", "DONE", "20 of 20 bought for this entry", "Counted since your craft list changed on 14-12 (14:05). The app can raise the units; then it opens again.")}
-   <div class="terms">${term("Pay at most", g(0, 0, 9) + " each", "your limit", "blue")}${term("Still wanted", "0 of 20", "cap reached", "ok")}${term("Listed ≤ limit", "340 units", `<span class="tag live">live</span>`, "")}${term("Cheapest now", g(0, 0, 6), "per unit")}</div>
-   <div class="box"><div class="bh"><span>Buy</span></div>
-    <div class="actions"><span class="mut">✓ Nothing left to buy for this entry.</span><span class="grow"></span><span class="btn ghost">Next item ▸</span><span class="btn big off">Ask price</span></div></div>
-   <div class="banner warn">! Today's purchases (${g(512, 4)}) are over the budget picked in the app (${g(500)}). The budget is a guide; it does not stop purchases.</div>
-   ${evidence()}`, { status: {} }),
-  `<b>Unchanged:</b> <code>Buy.Remaining</code>, <code>Buy.Counter</code>, <code>Buy:Start</code> refusal "Only N still wanted". Today Ask (Buy) stays clickable at 0 left and then refuses; the proposal dims it with the reason (display only). <b>Open question for the PO:</b> should the daily budget block purchases? Not part of F2 (it would change purchase behaviour).`));
+// B-12
+S.push(shot("b12", `<b>B-12 · Purchase cap reached.</b> The entry's unit cap is met (counted at Confirm since the entry started). Ask price is off with the reason. The daily budget is over, but as today it does <i>not</i> block: whether it should is a separate PO decision.`,
+  ah("Coarse Thread", `${head("Coarse Thread", "q1", "craft material")}
+   ${decision("done", "DONE", "✓ 20 of 20 bought for this entry", "Counted since your craft list changed on 14-12 14:05. If the app raises the units, it opens again.")}
+   ${terms(term("Pay at most", g(0, 0, 9) + " each", "your limit", "blue"), term("Still wanted", "0 of 20", "cap reached", "ok"), term("Listed ≤ limit", "340 units", ""), term("Cheapest now", g(0, 0, 6), '<span class="tag live">live</span>'))}
+   <div class="rbanner warn">! Today's purchases (${g(512, 4)}) are over the app's budget (${g(500)}). The budget is a guide; it does not stop purchases.</div>
+   ${listings([[6, 200, "Tessa", 1], [7, 140, "Morv", 1]])}`,
+   T("YOUR PURCHASE", `<div class="ok" style="padding-top:24px;text-align:center">✓ Nothing left to buy<br>for this entry.</div>`,
+     `<div style="margin-bottom:4px"><span class="btn ghost" style="display:block;text-align:center">Next item ▸ Wool Cloth</span></div>${primary("Ask price", true)}`),
+   { budget: `Budget left today <b class="bad">${g(0)}</b> of ${g(500)} · spent ${g(512, 4)} <span class="tag app">info, not a limit</span>` }),
+  `<b>Unchanged:</b> <code>Buy.Remaining</code>, <code>Buy.Counter</code>, the refusal "Only N still wanted". Today Buy stays clickable at 0 left and then refuses; here it is dimmed with the reason (display only).`));
 
-// B-13 No valid opportunities
-S.push(shot("b13", `<b>B-13 · No valid opportunities.</b> Two different empty states: nothing on the list for this house, and an item that is listed only above your limit. Each says why and what to do.`,
-  `<div style="display:flex;gap:10px">` + `<div style="width:800px">` + ah(null, `${topbar({ age: '<span class="dot o"></span>app data 26 h old' })}
-   <div class="empty"><h4>Nothing to buy in this auction house</h4>
+// B-13
+S.push(shot("b13", `<b>B-13 · No valid opportunities.</b> Nothing on the list for this house: why, and what to do. (The other empty case, listed only above your limit, is the Bleach row: "! NOT NOW · every listing costs more than your limit", Ask price off.)`,
+  ah(null, `<div class="empty" style="padding-top:50px"><h4>Nothing to buy in this auction house</h4>
    The app sent no flips, buy-list items or craft materials for <b>Horde</b> for this character.<br><br>
-   <span class="mut">Add items in the app (Opportunities, right-click › Add to buy list) or wait for a clear flip, then /reload so this tab reads the new list.</span><br><br>
-   <span class="warn">! The app's data is 26 h old: open the app and let it download before trusting any flip.</span></div>`, { empty: true }) + `</div></div>`,
-  `<b>Unchanged:</b> the list is the app's <code>shopping</code> for this market and character (<code>Buy.List</code>). The "listed only above your limit" case is the Bleach row: decision <span class="warn">! NOT NOW</span> "Every listing costs more than your limit (cheapest 41c, limit 30c). Refresh later.", Ask price off. Data age uses the same colour rule as the app's data light (green / orange / red + word).`));
+   Add items in the app (Opportunities, right-click › Add to buy list) or wait for a clear flip, then /reload.<br><br>
+   <span class="warn">! The app's data is 26 h old: let the app download before trusting any flip.</span></div>`,
+   T("YOUR PURCHASE", `<div class="mut" style="padding-top:40px;text-align:center">Nothing to buy.</div>`, primary("Ask price", true)),
+   { empty: true, age: '<span class="dot o"></span>! app data 26 h old' }),
+  `<b>Unchanged:</b> the list is the app's <code>shopping</code> for this market and character (<code>Buy.List</code>). Data age uses the app's data-light rule (dot + word).`));
 
-// B-14 With the Test Center panel
-S.push(`<div class="shot" id="b14"><p class="cap" style="width:1100px"><span class="proto">PROTOTYPE · not a game screenshot</span><b>B-14 · Buy with the Test Center panel visible.</b> The panel (300 × 196, TestUI.lua) is docked beside the auction house, outside its frame, so it never covers Ask price, Confirm or the UNKNOWN answers. A thin test strip inside the Buy tab says a test is running.</p>
-  <div class="wrap">` + ah("Linen Cloth", `<div class="banner info" style="margin-bottom:4px;padding:2px 8px;font-size:11px">🧪 Test running: <b>example: stale quote test</b> · step 2 of 4 · this tab's purchase events go into the test's evidence</div>
-   ${topbar()}
+// B-14
+S.push(`<div class="shot" id="b14"><p class="cap" style="width:1100px"><span class="proto">PROTOTYPE · not a game screenshot</span><b>B-14 · Buy with the Test Center panel visible.</b> The panel (300 × 196, TestUI.lua) docks beside the auction house, outside its frame, so it never covers Ask price, Confirm or the UNKNOWN answers.</p>
+  <div class="wrap">` + ah("Linen Cloth", `<div class="rbanner info" style="padding:2px 7px">🧪 Test running: <b>example test</b> · step 2 of 4 · this tab's events go into the test's evidence</div>
    ${head("Linen Cloth", "q1", "your buy list")}
-   ${decision("", "CONFIRM?", "40 for " + g(0, 8, 12) + " · every check passes", "")}
-   ${quoteBox()}`) + `
+   ${decision("", "CONFIRM?", "40 for " + g(0, 8, 12) + " · all checks pass", "")}
+   ${linen()}${listings()}`,
+   T("YOUR PURCHASE", quoteRows(), `<div style="display:flex;gap:4px"><span class="btn ghost" style="padding:5px 8px">Cancel</span><div style="flex:1">${primary("Confirm 40 for " + g(0, 8, 12))}</div></div>`)) + `
   <div class="tc"><div class="h"><b>Test Center · example test</b><span class="btn ghost">–</span><span class="btn ghost">⇱</span></div>
-   <div class="c"><b class="white">Step 2 of 4 · Let the quote expire</b><br>Ask price for any commodity, wait 35 s, then click Confirm.<br><span class="mut">Expected: Confirm is off; "Ask price again" is offered; nothing is bought.</span>
-   <div style="margin-top:6px"><label>☑ AH open</label> &nbsp; <label>☑ an item on the buy list</label></div>
+   <div class="c"><b class="white">Step 2 of 4 · Let the quote expire</b><br>Ask price for any commodity, wait 35 s, then try Confirm.<br><span class="mut">Expected: Confirm dimmed; "Ask price again" offered; nothing bought.</span>
+   <div style="margin-top:6px">☑ AH open &nbsp; ☑ an item on the buy list</div>
    <div class="actions" style="margin-top:6px"><span class="btn">Done</span><span class="btn ghost">Pause</span><span class="btn ghost">Mark</span><span class="grow"></span><span class="btn ghost">Stop</span></div>
    <div class="mut" style="margin-top:4px">Evidence saved at the next Reload UI.</div></div></div>
-  </div><p class="foot" style="width:1100px"><b>Unchanged:</b> Test Center behaviour (B). The strip inside the Buy tab is one line (18 px) taken from the top; it reads the running test from <code>ns.TestCenter</code> and never changes a purchase. At UI scale 1.0 a 16:9 screen is about 1365 UI units wide, so the AH (800) + panel (300) fit side by side; the real UI scale is checked in TC-04; on narrower screens the panel collapses to its 26 px strip or can be detached.</p></div>`);
+  </div><p class="foot" style="width:1100px"><b>Unchanged:</b> Test Center behaviour (B). The one-line strip inside the tab reads <code>ns.TestCenter</code> and never changes a purchase. At UI scale 1.0 a 16:9 screen is about 1365 UI units wide, so AH (800) + panel (300) fit side by side; the real UI scale is checked in TC-04. On narrower screens the panel collapses to its 26 px strip or is detached.</p></div>`);
 
-// ---------------------------------------------------------------- alternatives
-S.push(`<div class="shot" id="balt"><div class="sheet"><h2>F2 · Three layouts considered for the Buy tab</h2>
+// alternatives
+S.push(`<div class="shot" id="balt"><div class="sheet"><h2>F2 · Layouts considered for the Buy tab</h2>
 <table><tr><th style="width:190px">Layout</th><th>Idea</th><th>For</th><th>Against</th><th>Verdict</th></tr>
-<tr><td><b>A. List + decision detail</b><br>(B-01 … B-14)</td><td>Keep the list on the left; the right side reads top-down: decision → binding terms → action box (Ask price, quote, Confirm) → evidence closed.</td><td>Same structure as Sell (F1), so one learning. The item being bought is always named next to the button. Next item opens by itself after a full purchase.</td><td>The 786 px panel is tight: the evidence card must be closed by default.</td><td class="ok"><b>Recommended</b></td></tr>
-<tr><td><b>B. Guided queue</b></td><td>One item at a time, full width, "Skip" / "Ask price" / "Confirm", list hidden in a dropdown.</td><td>Fewest pointer moves for a long craft list.</td><td>Hides what else is waiting and the state of other entries; easier to confirm without reading which item it is; differs from Sell.</td><td class="warn">Keep only its "Next item ▸" button inside A</td></tr>
-<tr><td><b>C. Table with inline buttons</b></td><td>Every entry a row with limit, listed, still wanted and its own Ask price / Confirm.</td><td>Everything visible at once.</td><td>Many protected buttons next to each other: a misclick buys the wrong item; a quote is per purchase, so several open quotes cannot exist (one in flight); rows too narrow for the checks.</td><td class="bad"><b>Rejected</b> for safety</td></tr></table>
-<h2 style="margin-top:12px">Interaction count (from the code, not measured in game)</h2>
+<tr><td><b>A. Three columns, like Sell</b><br>(B-01 … B-14)</td><td>List · decision + evidence tabs · "Your purchase" ticket with the one primary button at the bottom.</td><td>Same structure and reading order as the Sell tab (F1): one thing to learn. What will be bought and every guard sit next to the only button that buys.</td><td>Narrow ticket (236 px): quote rows must stay short.</td><td class="ok"><b>Recommended</b></td></tr>
+<tr><td><b>A′. Two columns</b></td><td>List · one long detail column, action box in the middle.</td><td>More width per line.</td><td>Differs from Sell; the button moves as the content above it grows.</td><td class="warn">Dropped for consistency</td></tr>
+<tr><td><b>B. Guided queue</b></td><td>One item at a time, full width, list in a dropdown.</td><td>Fewest pointer moves for a long craft list.</td><td>Hides the other entries; easier to confirm without reading which item it is.</td><td class="warn">Keep only "Next item ▸"</td></tr>
+<tr><td><b>C. Table with inline buttons</b></td><td>Each entry a row with its own Ask price / Confirm.</td><td>Everything visible.</td><td>Many protected buttons side by side: a misclick buys the wrong item; only one purchase may be open anyway.</td><td class="bad"><b>Rejected</b> for safety</td></tr></table>
+<h2 style="margin-top:12px">Interaction count (read from the code, not measured in game)</h2>
 <table><tr><th>Task</th><th>Today</th><th>Proposed</th><th>Note</th></tr>
-<tr><td>Buy a commodity on the list</td><td>3 clicks (item, Buy, Confirm)</td><td>3 clicks (item, Ask price, Confirm)</td><td>Ask price and Confirm are safety barriers: kept.</td></tr>
+<tr><td>Buy a commodity on the list</td><td>3 clicks (item, Buy, Confirm)</td><td>3 clicks (item, Ask price, Confirm)</td><td>Both buttons are safety barriers: kept.</td></tr>
 <tr><td>Recover from a stale quote</td><td>Confirm (refused) + Buy + Confirm = 3</td><td>Ask price again + Confirm = 2</td><td>The refused click disappears.</td></tr>
-<tr><td>Resolve an UNKNOWN purchase</td><td>type <code>/pbf buy bought</code> (≈20 keys) + remember the command</td><td>2 clicks (answer + yes)</td><td>Second click is a deliberate barrier.</td></tr>
-<tr><td>See why an item is an opportunity</td><td>read the 230 px card</td><td>1 line visible, 1 click for the evidence</td><td>No information removed.</td></tr>
-<tr><td>Know the units cap is reached</td><td>click Buy, read refusal</td><td>visible (DONE + Ask price off)</td><td>Display only.</td></tr></table>
-<p class="mut" style="margin-top:8px">Usability is claimed only after a timed in-game session (plan in doc 36 §9); these counts come from reading Buy.lua.</p></div></div>`);
+<tr><td>Resolve an UNKNOWN purchase</td><td>type <code>/pbf buy bought</code> (≈20 keys) and remember it</td><td>2 clicks (answer + yes)</td><td>Second click is a deliberate barrier.</td></tr>
+<tr><td>See the listings you would buy from</td><td>not shown (only a total)</td><td>visible tab</td><td>Read only.</td></tr>
+<tr><td>Know the unit cap is reached</td><td>click Buy, read refusal</td><td>visible (DONE, Ask price off)</td><td>Display only.</td></tr></table>
+<p class="mut" style="margin-top:8px">Usability is claimed only after a timed in-game session (report 36 §9).</p></div></div>`);
 
 document.getElementById('out').innerHTML = S.join('\n');
 </script>

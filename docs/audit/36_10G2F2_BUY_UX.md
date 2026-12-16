@@ -67,7 +67,7 @@ Flow and states, as coded:
 
 ## 5. Proposed design (mockups `docs/audit/ux/f2/`)
 
-Layout A, recommended (alternatives B guided queue and C inline table in `balt.png`; C rejected for safety).
+Layout A, recommended: **three columns like the Sell tab (F1)**: list (205 px) · decision, four binding terms and evidence tabs (Listings / Prices / My purchases / Why) · a "Your purchase" ticket (236 px) with the single primary button at its bottom. Alternatives in `balt.png`: A′ two columns (dropped for consistency with Sell), B guided queue (only its "Next item ▸" kept), C inline table (rejected for safety).
 
 | Mockup | Brief §43 |
 |---|---|
@@ -86,7 +86,7 @@ Layout A, recommended (alternatives B guided queue and C inline table in `balt.p
 | `b13.png` | 13 No valid opportunities |
 | `b14.png` | 14 Buy with the Test Center panel |
 
-Right side reads top-down: **decision** (BUY / CONFIRM? / CHECK / EXPIRED / BUYING / UNKNOWN / DONE / NOT NOW, each a word plus a symbol) → **four binding terms** (pay at most, still wanted, listed ≤ limit, cheapest) → **action box** (the only place with protected buttons) → **Market evidence** (closed). Visual tokens follow F1 and doc 31; orange always carries "!", status is never colour alone.
+Reading order: **decision** (BUY / CONFIRM? / CHECK / EXPIRED / BUYING / UNKNOWN / DONE / NOT NOW, each a word plus a symbol) → **four binding terms** (pay at most, still wanted, listed ≤ limit, cheapest) → **evidence tabs** (live listings first, read only, your own listings marked "skipped") → **ticket**: what the next click does, the quote, the guards as ✓ rows, then "not checked, for information" (budget, resale estimate), then the only protected button. As in Sell, advice never tints the action button. Pending (blue, clock) and UNKNOWN (red, ✖) have distinct colours, words and symbols. Visual tokens follow F1 and doc 31; orange always carries "!", status is never colour alone.
 
 ## 6. Safeguard preservation matrix
 
@@ -113,7 +113,7 @@ Every safeguard stays in `Buy.lua`, which F2 does not change outside the UI bloc
 
 ## 7. Implementation plan (after PO feedback)
 
-* New `BuyUI.lua` (F2): the `BuyUI` table moves out of `Buy.lua` unchanged in name and frame names (`PriceBrokerForeverBuyPanel`, `PriceBrokerForeverBuyTab`), then gets the new layout. `Buy.lua` logic is not edited; the diff of `Buy.lua` must show only the removed UI block.
+* New `BuyUI.lua` (F2, three-column layout): the `BuyUI` table moves out of `Buy.lua` unchanged in name and frame names (`PriceBrokerForeverBuyPanel`, `PriceBrokerForeverBuyTab`), then gets the new layout. `Buy.lua` logic is not edited; the diff of `Buy.lua` must show only the removed UI block.
 * Display-only helpers in `BuyUI.lua`: `BuyUI.State()` (the decision verb from `Buy.current`, `Buy.pending`, `Buy.inflight`, `Buy.OpenPurchase()`), `BuyUI.QuoteRows(p)`, `BuyUI.QuoteAge(p)`, a 1 s `C_Timer` ticker only while a quote or purchase is open.
 * For E: `ns.BuyUI.RESOLVE` (texts) and `ns.BuyUI.CanResolve()`; both controls call only `ns.Buy.Resolve`.
 * Consumes F1's `ns.Style`; never edits `UI.lua` or `Card.lua`. One TOC line. No version bump (release PR 38).
