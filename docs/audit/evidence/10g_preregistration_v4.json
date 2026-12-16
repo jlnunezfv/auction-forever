@@ -1,0 +1,106 @@
+{
+ "approval": {
+  "allowed_addon_versions": [],
+  "allowed_model_versions": [],
+  "allowed_record_versions": [],
+  "approved_at": null,
+  "approved_by": null,
+  "confirmatory_start": null,
+  "operational_acceptance": null,
+  "reading_date": null,
+  "status": "draft",
+  "strata": [
+   "2h|general_full_stack",
+   "8h|general_full_stack",
+   "24h|general_full_stack",
+   "2h|general_full_stack|gear_item",
+   "8h|general_full_stack|gear_item",
+   "24h|general_full_stack|gear_item",
+   "2h|gear_variant",
+   "8h|gear_variant",
+   "24h|gear_variant"
+  ]
+ },
+ "design": {
+  "approval": {
+   "caller_claims": "a name, hash or boolean supplied by a caller is never evidence",
+   "identity": "sha256 of the complete canonical manifest (dates, versions, strata, acceptance evidence); reported in every evaluation output",
+   "levels": "draft (approved false) / structurally_valid (every field and the pinned hash correct) / independently_approved (structurally valid, its acceptance document verified against its sha256 in the evidence folder, and its manifest identity recorded in APPROVED_MANIFESTS by a reviewed commit); only the last is evaluable",
+   "model_versions": "allowed_model_versions must list explicit versions; an empty list authorizes nothing"
+  },
+  "challengers": "none fitted in 10G; a 10H challenger must be preregistered with its training data (exploratory only) and the power of the paired Brier comparison before the confirmatory window opens",
+  "comparison_power": "paired Brier difference: (z 0.975 + z 0.8) x sd(differences) x sqrt(deff / n); sd from exploratory data at the challenger's preregistration, never assumed from the 385 precision reference",
+  "economic_champion": "NOT this protocol: the approved baseline trading policy of PR 10H",
+  "holdout": {
+   "embargo": "an exploratory observation whose outcome window (decision + h + 24 h) reaches the confirmatory start is dropped from the reference",
+   "item_holdout": "the PR 10A frozen item split is reported as a secondary check",
+   "temporal": "confirmatory = decisions at or after the approved start and before the reading date; the start is never before PREREG_NOT_BEFORE"
+  },
+  "metrics": {
+   "bounds": "per observation: the smaller and the larger feasible squared error of an unidentified outcome, then averaged; 'any unit' semantics; conditional lags (state counts)",
+   "cancellation_as_failure": "sensitivity on the compatible censored population: the primary population plus the censored cancellations (and censorings with uncertain timing) of the same stratum, every censored one scored as a non-event; Brier, event-rate and CITL bounds",
+   "intervals": "two-way bootstrap resampling items and days independently (2000 draws, seed fixed), reported only with at least 95 % valid draws; item-only and day-only intervals as sensitivities",
+   "outputs": "PROTOCOL_OUTPUTS lists each preregistered output as implemented, restricted, partial or not implemented",
+   "primary": "Brier score of the recorded forecast on the identified outcomes (brier_identified), reported apart from its full-population bounds (brier_bounds_full: per-observation bounds over the timing-uncertain ones)",
+   "secondary": [
+    "calibration-in-the-large: citl_identified on identified outcomes; citl_bounds_full = mean forecast - event_rate_bounds_full (upper and lower swapped), so it is consistent with the event-rate bounds",
+    "reliability table on equal-count bins (at most 10, at least 30 per bin)",
+    "ECE on those bins, reported only with at least 5 bins",
+    "AUC (discrimination), only with at least 20 events and 20 non-events",
+    "Brier skill against the exploratory base rate"
+   ]
+  },
+  "minimum_sample": {
+   "days": 14,
+   "events": 20,
+   "items": 20,
+   "max_item_share": 0.1,
+   "max_timing_uncertain_share": 0.1,
+   "non_events": 20,
+   "per_stratum": 385,
+   "rule": "estimation precision: a calibration rate within +-0.05 at p 0.5 (95 %), multiplied by the two-way design effect (items, days; unequal sizes); not the power of a paired Brier comparison"
+  },
+  "not_evaluable_when": [
+   "the approval manifest is missing, not approved, or its pinned hash differs",
+   "the manifest identity is not recorded in APPROVED_MANIFESTS",
+   "the acceptance document is missing, outside the evidence folder, or does not match its recorded sha256",
+   "allowed_model_versions is empty",
+   "the temporal preflight is missing or refused",
+   "a forecast identity is missing or duplicated",
+   "the operational acceptance evidence is missing or later than the start",
+   "a stratum is below its minimum sample, items, days or class counts",
+   "the design effect cannot be estimated (fewer than 2 clusters with variation)",
+   "one item holds more than the maximum share",
+   "timing-uncertain observations exceed the maximum share",
+   "an observation is not confirmatory-eligible, duplicated, reconstructed, outside the window, immature, of an undeclared stratum or of a version the manifest does not allow",
+   "valid bootstrap draws fall below 95 %"
+  ],
+  "objective": "do recorded probabilities correspond to the events they claim, per horizon and family, on a valid population; no correction is chosen on the confirmatory data",
+  "outcome_rules": {
+   "cancellation": "a cancellation took place at or before its return mail. Cancelled by h (mail by h) without every unit sold: censored. Mail after h: the cancellation may be before or after h, so the censoring is timing-uncertain. Censoring may be informative (a listing is cancelled when it is not selling): every censored case is reported, and a sensitivity scores them as failures",
+   "completeness": "a non-event needs a complete outcome (every unit resolved); an event is identified by its sale mails alone",
+   "conditional_sensitivities": "sale-to-mail lags of 1, 2, 4 and 8 h are ASSUMPTIONS, not established bounds: reported apart, never the primary rule",
+   "identity": "an ambiguous mail-to-post identity is never an outcome; confirmed API identity is NOT required (the forecast-to-post link and the mail-to-post link are established independently)",
+   "maturity": "decision time + h + outcomes.MATURE_H (24 h) <= the evidence event cutoff, outcome-independent",
+   "primary_identification": "UNCONDITIONAL: an event is identified when every sale mail arrived by h; a non-event when a unit never sold (expired, or cancelled after h); a full sale with a mail after h is timing-uncertain (unidentified, never a failure), bounded by 0 and 1",
+   "sale_time_evidence": "a sale took place after the posting and at or before its mail, and never after its listing ended (a sale mailed after the contracted end happened within the listing); no transaction timestamp is made up",
+   "target": "B (approved estimand, PR 10D): the contracted listing is at least h hours; a shorter listing is outside the population whatever its outcome",
+   "unit": "full: every posted unit sold within h, matching the forecast's event; 'any unit' is computed as a semantics sensitivity and disagreements are counted",
+   "version": "10g-semantics-v2"
+  },
+  "populations": {
+   "cohorts": "before any scoring every observation is put in exactly one cohort: exploratory (before the start), out_of_window (at or after the reading date, immature, or without a horizon), incompatible (fails a confirmatory eligibility check) or confirmatory; each count is reported against the original denominator; only the confirmatory cohort is scored, so old incompatible records never block a valid cohort, and an invalid observation passed to the evaluation explicitly fails it",
+   "exploratory": "every decision before the start, the legacy rec_journal forecasts, and every backup examined in PRs 10A-10F",
+   "forecast_identity": "decision | horizon | kind; one decision may carry several horizons, but a forecast identity, or one post within one stratum, appears at most once",
+   "primary": "journal POST decisions (recommendation_as_executed) that pass every confirmatory eligibility check (CONFIRMATORY_CHECKS), made between the approved start and the reading date",
+   "separate": "recommendation_terms_override forecasts: their own population, never pooled with the primary one",
+   "strata": "horizon (2 / 8 / 24) x family; gear items with a general chance apart; every stratum declared in the approval manifest is reported, also with zero observations; never pooled",
+   "test_contamination": "10G.2-C (contamination.py, 10g2c-contamination-1): before any cohort, every journal decision is ordinary, test, possibly_contaminated or unknown; identity (install, session) before time; only ordinary decisions can be confirmatory (check test_contamination; reasons test_activity, possible_test_contamination, test_attribution_unknown); a waiting, paused or interrupted run has no active step; decisions of addons without the Test Center (before 2.11.0) are unknown; the classification is derived, versioned and frozen with the reading's snapshot, never written into the journal; journal v3 (10G.3) adds an explicit test context"
+  },
+  "predictive_champion": "the recorded production forecast, as shown",
+  "preflight": "blocking: the production temporal preflight must be ok and the evidence must be available at or after the outcome event cutoff; a missing or refused preflight makes the evaluation not evaluable",
+  "semantics_version": "10g-semantics-v2",
+  "version": 4
+ },
+ "design_sha256": "38f5d31eeba07a08c238f416f4cbf93a255596a3786139b875b5074b367888f4"
+}

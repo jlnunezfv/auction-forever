@@ -1,0 +1,81 @@
+"""Price Broker Forever: the app's verdicts shown read-only in the game
+(10G.2-C, TestVerdicts.lua; report docs/audit/32). Needs lupa.
+
+The verdicts field is written by the app's own code
+(downloader/auction_forever/verdicts.py verdicts_lua), so both sides are
+tested against the same format."""
+
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1] / "downloader"))
+
+from auction_forever import verdicts  # noqa: E402
+from test_price_broker import BrokerTestCase  # noqa: E402
+
+RUNS = {
+    "i1:s1:r1": "Technically passed — awaiting independent review|done|complete|pass|as_expected|"
+                "none|none|0123456789ab|tc.no_post_sent=P;tc.no_seq_gap=P",
+    "i1:s1:r2": "Inconclusive: evidence or assertion missing|done|incomplete|inconclusive|unsure|"
+                "none|none||tc.no_post_sent=I",
+    "i1:s2:r3": "Technically failed|done|complete|fail|as_expected|none|none||tc.capture_restored=F",
+}
+
+
+def verdicts_lua(runs=RUNS):
+    lines = verdicts.verdicts_lua({"v": 1, "engine": "10g2c-1", "at": 1767225600, "runs": runs})
+    return "AF_V = {\n" + "\n".join(lines) + "\n}\nPriceBrokerForever_AppData.verdicts = AF_V.verdicts"
+
+
+class VerdictsTest(BrokerTestCase):
+    def load(self, extra):
+        self.app_extra = extra
+        self.setUp()
+        return self.ns.TestVerdicts
+
+    def test_runs_are_read_and_shown_with_six_dimensions(self):
+        tv = self.load(verdicts_lua())
+        self.assertEqual(tv.state, "ok")
+        self.assertEqual(len(tv.order), 3)
+        v = tv.For("i1:s1:r1")
+        self.assertEqual((v.execution, v.technical, v.review, v.acceptance),
+                         ("done", "pass", "none", "none"))
+        self.assertEqual(len(v.list), 2)
+        text = "\n".join(tv.PageLines().values())
+        for word in ("Execution: done", "Evidence: complete", "Technical: pass",
+                     "Your observation: as expected", "Independent review: none",
+                     "Acceptance: none", "[X] tc.capture_restored: fail",
+                     "[?] tc.no_post_sent: inconclusive"):
+            self.assertIn(word, text)
+        self.assertIn("Passed only after its independent review and your acceptance", text)
+        self.assertNotIn("Passed\n", text)
+
+    def test_status_is_never_shown_by_colour_alone(self):
+        tv = self.load(verdicts_lua())
+        text = "\n".join(tv.PageLines().values())
+        self.assertNotIn("|c", text)   # marks and words, no colour codes
+
+    def test_older_app_and_malformed_field(self):
+        tv = self.load(None)
+        self.assertEqual(tv.state, "none")
+        self.assertIn("No results from the app yet", tv.PageLines()[1])
+        tv = self.load("PriceBrokerForever_AppData.verdicts = 5")
+        self.assertEqual(tv.state, "malformed")
+        tv = self.load(verdicts_lua({"i1:s1:r1": "only|three|fields", **{
+            "i1:s1:r2": RUNS["i1:s1:r2"]}}))
+        self.assertEqual((tv.state, len(tv.order), tv.bad), ("ok", 1, 1))
+
+    def test_results_page_is_registered_and_never_acts(self):
+        self.load(verdicts_lua())
+        self.assertIsNotNone(self.ns.AF.sections.results)
+        self.assertEqual(self.ns.DataExt.errors, 0)
+        self.assertEqual(len(self.mock.posts), 0)
+        self.assertEqual(len(self.mock.confirms), 0)
+        self.assertEqual(len(self.mock.purchases), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

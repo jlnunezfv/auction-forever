@@ -1,0 +1,486 @@
+"""10G.2-C: assertions, the six verdict dimensions, evidence packages and test
+contamination (assertions.py, verdicts.py, evidencepkg.py, contamination.py;
+report docs/audit/32)."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from auction_forever import (assertions, broker_export, contamination, evidencepkg, migrations,
+                             ownresults, readiness10g, testcatalog, testcenter, verdicts)
+from auction_forever.history import HistoryDB
+
+ROOT = Path(__file__).resolve().parents[2]
+PATH = Path("C:/WoW/_forever_/WTF/Account/ACC1/SavedVariables/PriceBrokerForever.lua")
+NOW = 1_797_000_000
+
+
+def _db(tmp_path):
+    return HistoryDB(tmp_path / "history.db")
+
+
+# ---- runs made by the real addon code (lupa) ----------------------------------------------
+
+# The mock lacks C_AuctionHouse.CancelAuction, so by default the game reports
+# the calls family as partial, and no negative assertion on calls can pass
+# (test_partial_call_capability_is_inconclusive). FULL gives the mock every
+# hooked function, as the game is expected to have them (checked in Forever).
+FULL = "C_AuctionHouse.CancelAuction = C_AuctionHouse.CancelAuction or function() end"
+
+
+def _game(plan, full=True):
+    pytest.importorskip("lupa")
+    sys.path.insert(0, str(ROOT / "addon" / "tests"))
+    import test_test_center as addon_tests
+    case = addon_tests.TestCenterCase("setUp")
+    case.plan = plan
+    if full:
+        case.extra_mock = addon_tests.EXTRA_MOCK + "\n" + FULL
+    case.setUp()
+    return case, addon_tests
+
+
+_MTIME = [0]
+
+
+def _import(case, addon_tests, db, now=NOW):
+    saved = "PriceBrokerForeverDB = " + addon_tests.serialize(case.lua)(
+        case.lua.globals().PriceBrokerForeverDB) + "\n"
+    data = saved.encode("latin-1")
+    raw, _gold = ownresults.read_broker_file(data)
+    _MTIME[0] += 1
+    r = testcenter.import_saved_file(db.conn, PATH, str(_MTIME[0]), data, raw, now=now)
+    db.conn.commit()
+    assert r["status"] == "ok", r
+    return r
+
+
+def _tc02(case, answer="as expected", post=False):
+    mock = FULL if "CancelAuction" in (case.extra_mock or "") else ""
+    case.open_ah()
+    run = case.start("TC-02")
+    rid = run.id
+    case.lua.execute('Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)')
+    if post:
+        case.tc.OnCall("PostCommodity", "bag 0 slot 1", 1, 100, 8)
+    case.tc.StepDone(run)
+    case.tc.SaveEvidence()
+    case.reload(mock=mock)
+    run = case.tc.Run(rid)
+    assert run.step == 3, run.why
+    case.open_ah()
+    case.tc.StepDone(run)
+    if answer:
+        case.tc.Answer(run, 1, answer)
+    case.tc.FinishRun(run)
+    return rid
+
+
+def _by(results):
+    return {r["id"]: r for r in results}
+
+
+def test_a_real_tc02_run_passes_its_assertions_with_established_coverage(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    res = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])
+    assert set(res) == {"tc.run_record_complete", "tc.checkpoint_at_expected_reload",
+                        "tc.no_seq_gap", "tc.no_post_sent"}
+    assert {k: r["status"] for k, r in res.items()} == dict.fromkeys(res, "pass"), res
+    cov = res["tc.no_post_sent"]["coverage"]
+    assert cov["established"] and cov["windows"] and cov["windows"][0].startswith("step 1 ")
+    assert "scope: the steps that capture calls only" in res["tc.no_post_sent"]["reasons"][0]
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert (v["execution"]["value"], v["evidence"]["value"], v["technical"]["value"],
+            v["observation"]["value"]) == ("done", "complete", "pass", "as_expected")
+    assert v["review"]["value"] == "none" and v["acceptance"]["value"] == "none"
+    assert not v["passed"] and v["label"] == "Technically passed — evidence package to build"
+    assert v["versions"]["assertions"]["tc.no_post_sent"] == 1
+    case.no_game_action()
+
+
+def test_partial_call_capability_is_inconclusive(tmp_path):
+    # contrary evidence for the assertion: when the game could not hook every
+    # posting and buying function, the evidence does not say which ones are
+    # missing, so "no post" cannot be established (report 32 finding C-3)
+    case, at = _game(("TC-02",), full=False)
+    rid = _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["tc.no_post_sent"]
+    assert r["status"] == "inconclusive"
+    assert r["coverage"]["missing"] == ["the game could not fully capture calls:partial"]
+
+
+def test_review_and_acceptance_of_the_exact_package_reach_passed(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    root = tmp_path / "evidence"
+    pkg = evidencepkg.build(db.conn, "eu", rid, root, "2.0.test", NOW)
+    assert pkg["new"] and evidencepkg.verify(root / pkg["folder"]) == []
+    db.conn.execute(evidencepkg.PACKAGE_SQL, pkg["row"])
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert v["label"] == "Technically passed — awaiting independent review"
+    # building again with the same evidence returns the same package
+    again = evidencepkg.build(db.conn, "eu", rid, root, "2.0.test", NOW + 5)
+    assert (again["new"], again["package_sha"]) == (False, pkg["package_sha"])
+    db.conn.execute(verdicts.REVIEW_SQL, verdicts.review_args(
+        db.conn, pkg["package_sha"], "ChatGPT", "review thread link", "approved", now=NOW + 10))
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert v["review"]["value"] == "approved"
+    assert v["label"] == "Technically passed — awaiting Product Owner acceptance"
+    db.conn.execute(verdicts.ACCEPTANCE_SQL, verdicts.acceptance_args(
+        db.conn, pkg["package_sha"], "accepted", now=NOW + 20))
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert v["passed"] and v["label"] == "Passed"
+
+
+def test_changed_evidence_needs_a_new_package_and_a_new_review(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    root = tmp_path / "evidence"
+    pkg = evidencepkg.build(db.conn, "eu", rid, root, "", NOW)
+    db.conn.execute(evidencepkg.PACKAGE_SQL, pkg["row"])
+    db.conn.execute(verdicts.REVIEW_SQL, verdicts.review_args(
+        db.conn, pkg["package_sha"], "ChatGPT", "src", "approved", now=NOW + 1))
+    db.conn.execute(verdicts.ACCEPTANCE_SQL, verdicts.acceptance_args(
+        db.conn, pkg["package_sha"], "accepted", now=NOW + 2))
+    assert verdicts.run_verdict(db.conn, "eu", rid)["passed"]
+    # late contradictory evidence: another content for a stored record of the run
+    install, session, seq = db.conn.execute("SELECT install, session, seq FROM tc_event WHERE"
+                                            " run_id=? ORDER BY seq LIMIT 1",
+                                            (rid,)).fetchone()
+    other = f"{install}|{session}|{seq}|{rid}|run_start|{NOW}|1.000|X"
+    testcenter.import_file(db.conn, {"tc": {"tev": [other], "runs": [], "defs": {}}}, "f2", NOW)
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert not v["passed"] and not v["package"]["matches_evidence"]
+    assert v["review"]["value"] == "none" and v["earlier_decisions"][0]["reviews"] == 1
+    assert v["technical"]["value"] == "inconclusive"     # contradictions: never a pass
+    new = evidencepkg.build(db.conn, "eu", rid, root, "", NOW + 3)
+    assert new["new"] and new["row"][6] == pkg["package_sha"]        # supersedes
+    assert (root / pkg["folder"]).exists()                           # the old one is kept
+
+
+def test_negative_assertion_needs_its_own_coverage(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    db.conn.execute("UPDATE tc_run SET overflow=3 WHERE run_id=?", (rid,))
+    r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["tc.no_post_sent"]
+    assert r["status"] == "inconclusive"
+    assert any("buffer full" in m for m in r["coverage"]["missing"])
+    # the B indicator is never what decides
+    ev = testcenter.run_evidence(db.conn, rid)
+    assert ev["assertion_coverage"] == "not_evaluated"
+
+
+def test_a_missing_capture_window_makes_no_post_inconclusive_not_pass(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    db.conn.execute("DELETE FROM tc_event WHERE run_id=? AND kind='capture_on'", (rid,))
+    res = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])
+    assert res["tc.no_post_sent"]["status"] == "inconclusive"
+    assert any("no capture window" in m for m in res["tc.no_post_sent"]["coverage"]["missing"])
+    assert res["tc.no_seq_gap"]["status"] == "fail"           # the deleted seqs are a gap
+
+
+def test_a_captured_post_fails_even_with_incomplete_coverage(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case, post=True)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    db.conn.execute("UPDATE tc_run SET overflow=1 WHERE run_id=?", (rid,))
+    r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["tc.no_post_sent"]
+    assert r["status"] == "fail" and "posting call" in r["reasons"][0]
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert v["technical"]["value"] == "fail"
+    assert v["review_required"]          # the player said "as expected"
+    assert v["label"].startswith("Review required")
+
+
+def test_a_technical_fail_is_never_accepted_as_passed(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case, post=True)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    pkg = evidencepkg.build(db.conn, "eu", rid, tmp_path / "ev", "", NOW)
+    db.conn.execute(evidencepkg.PACKAGE_SQL, pkg["row"])
+    with pytest.raises(ValueError, match="cannot be accepted"):
+        verdicts.acceptance_args(db.conn, pkg["package_sha"], "accepted")
+    with pytest.raises(ValueError, match="reason"):
+        verdicts.acceptance_args(db.conn, pkg["package_sha"], "accepted_with_known_failure")
+    db.conn.execute(verdicts.ACCEPTANCE_SQL, verdicts.acceptance_args(
+        db.conn, pkg["package_sha"], "accepted_with_known_failure", "cosmetic", NOW + 1))
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert not v["passed"] and v["label"] == "Accepted with known failure (technical fail)"
+    with pytest.raises(ValueError, match="reason"):
+        verdicts.acceptance_args(db.conn, pkg["package_sha"], "not_applicable")
+    with pytest.raises(ValueError, match="source"):
+        verdicts.review_args(db.conn, pkg["package_sha"], "ChatGPT", " ", "approved")
+    with pytest.raises(ValueError, match="no such"):
+        verdicts.review_args(db.conn, "f" * 64, "ChatGPT", "x", "approved")
+
+
+def test_finished_run_with_too_few_records_never_passes(tmp_path):
+    db = _db(tmp_path)
+    cat = testcatalog.load()
+    text = testcatalog.pack(next(t for t in cat["tests"] if t["id"] == "TC-02"), {}, NOW)
+    h = testcenter.content_hash(text)
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_testcenter import _raw, rec, run_text
+    testcenter.import_saved_file(db.conn, PATH, "1", b"x", _raw(
+        [rec(1, "run_start"), rec(2), rec(3, "stop")],
+        [run_text(rev=3, state="done", step=4, tsha=h, ans="1=a")], {h: text}), now=NOW)
+    res = _by(assertions.evaluate_run(db.conn, "eu", "i1:s1:r1")["results"])
+    assert res["tc.run_record_complete"]["status"] == "fail"
+    assert res["tc.no_post_sent"]["status"] == "inconclusive"
+    assert res["tc.checkpoint_at_expected_reload"]["status"] in ("fail", "inconclusive")
+    v = verdicts.run_verdict(db.conn, "eu", "i1:s1:r1")
+    assert v["technical"]["value"] == "fail" and v["evidence"]["value"] == "incomplete"
+
+
+def test_abandoned_and_unfinished_runs_never_pass(tmp_path):
+    case, at = _game(("TC-02",))
+    case.open_ah()
+    run = case.start("TC-02")
+    case.tc.Abandon(run)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    v = verdicts.run_verdict(db.conn, "eu", run.id)
+    assert v["execution"]["value"] == "abandoned"
+    assert v["technical"]["value"] != "pass" and not v["passed"]
+    assert v["evidence"]["value"] != "complete"
+
+
+def test_tc03_deliberate_interruption_is_not_an_accident(tmp_path):
+    case, at = _game(("TC-03",))
+    run = case.start("TC-03")
+    rid = run.id
+    case.reload()
+    run = case.tc.Run(rid)
+    assert run.state == "interrupted"
+    case.tc.Resume(run)
+    case.tc.StepDone(run)
+    case.tc.StepDone(run)
+    case.tc.Answer(run, 1, "as expected")
+    case.tc.FinishRun(run)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    res = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])
+    assert res["tc.interrupted_after_unallowed_reload"]["status"] == "pass", res
+    assert res["tc.capture_restored"]["status"] == "pass", res
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert v["technical"]["value"] == "pass", v["technical"]
+    assert "reload_not_allowed" in v["technical"]["deliberate_deviations"]
+
+
+def test_unexpected_deviation_blocks_a_technical_pass(tmp_path):
+    case, at = _game(("TC-02",))
+    case.open_ah()
+    run = case.start("TC-02")
+    rid = run.id
+    case.tc.StepDone(run)
+    case.tc.SaveEvidence()
+    case.reload(enter="login")          # a new login where a reload was expected
+    db = _db(tmp_path)
+    _import(case, at, db)
+    res = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])
+    assert res["tc.checkpoint_at_expected_reload"]["status"] == "fail"
+
+
+def test_visual_test_is_never_a_technical_pass(tmp_path):
+    case, at = _game(("TC-01",))
+    case.open_ah()
+    run = case.start("TC-01")
+    case.tc.StepDone(run)
+    case.tc.StepDone(run)
+    case.tc.Answer(run, 1, "as expected")
+    case.tc.Answer(run, 2, "as expected")
+    case.tc.FinishRun(run)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    v = verdicts.run_verdict(db.conn, "eu", run.id)
+    assert v["technical"]["value"] == "not_applicable"
+    assert v["label"] == "Visual test: as expected — evidence package to build"
+    pkg = evidencepkg.build(db.conn, "eu", run.id, tmp_path / "ev", "", NOW)
+    db.conn.execute(evidencepkg.PACKAGE_SQL, pkg["row"])
+    db.conn.execute(verdicts.REVIEW_SQL, verdicts.review_args(
+        db.conn, pkg["package_sha"], "ChatGPT", "src", "approved", now=NOW + 1))
+    db.conn.execute(verdicts.ACCEPTANCE_SQL, verdicts.acceptance_args(
+        db.conn, pkg["package_sha"], "accepted", now=NOW + 2))
+    assert verdicts.run_verdict(db.conn, "eu", run.id)["passed"]
+
+
+def test_unimplemented_and_unknown_assertions_are_inconclusive(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    ctx = assertions.context(db.conn, "eu", rid)
+    assert assertions.evaluate(ctx, "buy.unit_limit_respected")["status"] == "inconclusive"
+    assert assertions.evaluate(ctx, "x.unknown")["status"] == "inconclusive"
+    assert not assertions.implemented("buy.unit_limit_respected")
+
+
+def test_every_catalog_assertion_is_registered_with_a_contract():
+    for t in testcatalog.load()["tests"]:
+        for a in t["assertions"]:
+            spec = assertions.REGISTRY.get(a)
+            assert spec is not None, a
+            assert spec.claim and spec.requires
+    negatives = [a for a in assertions.REGISTRY.values() if a.kind == "negative"]
+    assert {a.id for a in negatives} == {"tc.no_seq_gap", "tc.no_post_sent",
+                                         "dj.no_record_for_key", "dj.no_new_record_while_off"}
+
+
+def test_j14_negative_journal_assertion_needs_a_recorded_capture_check(tmp_path):
+    # the catalog's J-14 has no journal_capture_on prerequisite: the absence of
+    # a record can never be told from a journal that was off
+    case, at = _game(("J-14",))
+    case.bag(0, 1, 2459, 2)
+    case.tc.confirmed["J-14"] = case.lua.table_from({"ahclosed": True, "unseen_said": True})
+    run = case.start("J-14")
+    case.lua.execute('Mock.FireEvent("MERCHANT_SHOW")')
+    case.tc.StepDone(run)
+    case.tc.Answer(run, 1, "as expected")
+    case.tc.FinishRun(run)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    r = _by(assertions.evaluate_run(db.conn, "eu", run.id)["results"])["dj.no_record_for_key"]
+    assert r["status"] == "inconclusive"
+    assert any("journal_capture_on" in m for m in r["coverage"]["missing"])
+
+
+def test_package_contents_are_minimal_and_verifiable(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    root = tmp_path / "evidence"
+    pkg = evidencepkg.build(db.conn, "eu", rid, root, "", NOW)
+    folder = root / pkg["folder"]
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    for key in ("run", "test", "versions", "provenance", "results", "observations",
+                "known_gaps", "evidence_fingerprint", "files"):
+        assert key in manifest
+    assert manifest["provenance"]["event_identities"]
+    blob = "".join(p.read_text(encoding="utf-8") for p in folder.rglob("*") if p.is_file())
+    assert "ACC1" not in blob and "WTF" not in blob       # no account folder
+    assert (folder / "summary.md").read_text(encoding="utf-8").startswith("# Evidence package")
+    (folder / "derived" / "assertions.json").write_text("[]", encoding="utf-8")
+    assert any("sha256 differs" in p for p in evidencepkg.verify(folder))
+
+
+def test_data_lua_carries_verdicts_and_still_parses(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    data = broker_export.collect(db.conn, "eu", now=NOW)
+    assert data["verdicts"]["runs"][rid].split("|")[3] == "pass"
+    text = broker_export.to_lua(data)
+    from auction_forever import luacheck
+    assert luacheck.check(text).ok and "verdicts = { v = 1" in text
+
+
+def test_verdicts_never_stop_the_prices(tmp_path, monkeypatch):
+    db = _db(tmp_path)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("x")
+    monkeypatch.setattr(verdicts, "for_game", boom)
+    data = broker_export.collect(db.conn, "eu", now=NOW)
+    assert data["verdicts"] == {}
+
+
+def test_golden_economic_equivalence_of_data_lua(tmp_path):
+    """The verdicts block is the only difference C makes to Data.lua."""
+    case, at = _game(("TC-02",))
+    _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    data = broker_export.collect(db.conn, "eu", now=NOW)
+    with_v = broker_export.to_lua(data)
+    without = broker_export.to_lua({**data, "verdicts": {}})
+    a, b = with_v.splitlines(), without.splitlines()
+    extra = [x for x in a if x not in b]
+    assert all(x not in a for x in b if x not in a) and [x for x in b if x not in a] == []
+    assert extra[0].startswith("  verdicts = {")
+
+
+def test_migration_29_is_additive(tmp_path):
+    db = _db(tmp_path)
+    assert migrations.latest() >= 29
+    for t in ("tc_package", "tc_review", "tc_acceptance"):
+        assert db.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == 0
+
+
+# ---- contamination (27 §17.5) ---------------------------------------------------------------
+
+def _decision(db, did, inst, sess, at, version="2.11.0", item=2589, char="Jhul-",
+              opp=None):
+    db.conn.execute("INSERT INTO dj_decision (region, decision_id, install, session, seq,"
+                    " journal_version, character, at, imported_at, item_id, action, raw,"
+                    " addon_version, opportunity_id) VALUES ('eu', ?, ?, ?, 1, 2, ?, ?, ?, ?,"
+                    " 'POST', '', ?, ?)", (did, inst, sess, char, at, at, item, version, opp))
+
+
+def test_contamination_classes(tmp_path):
+    case, at = _game(("TC-02", "TC-05"))
+    rid = _tc02(case)
+    run05 = case.start("TC-05")
+    case.tc.StepDone(run05)                  # waiting for an event: no active step
+    db = _db(tmp_path)
+    _import(case, at, db)
+    rows = db.conn.execute("SELECT session, MIN(at), MAX(at) FROM tc_event WHERE run_id=?"
+                           " GROUP BY session ORDER BY 2", (rid,)).fetchall()
+    inst = rid.split(":")[0]
+    s1, t1_lo, _t1_hi = rows[0]
+    s2 = rows[-1][0]
+    _decision(db, "d-test", inst, s1, t1_lo)                      # inside step 1
+    _decision(db, "d-old", inst, s1, t1_lo, version="2.10.1")    # no Test Center: but in step
+    _decision(db, "d-old2", inst, "other", t1_lo, version="2.10.1")
+    _decision(db, "d-wait", inst, s2, int(case.mock.now) + 1)    # while TC-05 waits
+    _decision(db, "d-late", inst, s2, NOW * 2)                    # after the last import
+    c = contamination.classify(db.conn, "eu")
+    cls = {k: v["class"] for k, v in c["by_decision"].items()}
+    assert cls["d-test"] == "test" and cls["d-old"] == "test"
+    assert cls["d-old2"] == "unknown"
+    assert cls["d-wait"] == "ordinary", c["by_decision"]["d-wait"]
+    assert cls["d-late"] == "unknown"
+    assert c["version"] == contamination.CONTAMINATION_VERSION
+
+
+def test_followed_item_and_test_purchase_are_possibly_contaminated(tmp_path):
+    case, at = _game(("J-14",))
+    case.bag(0, 1, 2459, 2)
+    case.tc.confirmed["J-14"] = case.lua.table_from({"ahclosed": True, "unseen_said": True})
+    run = case.start("J-14")                 # follows item 2459; still open
+    case.tc.Pause(run)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    inst, sess = run.id.split(":")[0], run.id.split(":")[1]
+    t = int(case.mock.now) + 5          # after the pause (same second counts as the step)
+    _decision(db, "d-item", inst, sess, t, item=2459, char=run.char)
+    _decision(db, "d-other", inst, sess, t, item=2589, char=run.char)
+    cls = {k: v["class"] for k, v in contamination.classify(db.conn, "eu")["by_decision"].items()}
+    assert cls == {"d-item": "possibly_contaminated", "d-other": "ordinary"}
+
+
+def test_contamination_is_a_confirmatory_check_of_preregistration_v4():
+    assert readiness10g.PREREGISTRATION["version"] == 4
+    assert "test_contamination" in readiness10g.CONFIRMATORY_CHECKS
+    assert "test_contamination" in readiness10g.PREREGISTRATION["populations"]
+    for r in ("test_activity", "possible_test_contamination", "test_attribution_unknown"):
+        assert readiness10g._check_of(r) == "test_contamination"
