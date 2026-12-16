@@ -21,10 +21,34 @@ def test_the_flag_off_equals_the_previous_main_commit(tmp_path, monkeypatch):
     ours = flag_off_scenario.run(tmp_path / "history.db")
     assert golden["commit"].startswith("fd7a9a2")
     assert set(ours) == set(golden["digests"])
-    assert {k: v for k, v in ours.items() if golden["digests"][k] != v} == {}
-    c = sqlite3.connect(tmp_path / "history.db")
-    assert c.execute("SELECT COUNT(*) FROM auction_reopenings").fetchone()[0] == 0
-    c.close()
+    # D1 safety change (PR 10F): the sale check's total rows record the
+    # diagnostic (raw, candidate, applied, status) in their detail; with that
+    # detail written as before, every table is the previous main's.
+    assert {k: v for k, v in ours.items() if golden["digests"][k] != v} \
+        in ({}, {"stats.kpi_checks": ours["stats.kpi_checks"]})
+    db = history.HistoryDB(tmp_path / "history.db")
+    details = _legacy_sale_check_detail(db.conn)
+    assert flag_off_scenario.digest(db.conn)["stats.kpi_checks"] \
+        == golden["digests"]["stats.kpi_checks"]
+    assert all(d["applied"] == 1.0 and d["candidate"] is None for d in details.values())
+    assert db.conn.execute("SELECT COUNT(*) FROM auction_reopenings").fetchone()[0] == 0
+    db.close()
+
+
+def _legacy_sale_check_detail(conn) -> dict:
+    """The sale check's total rows' detail (one per market) rewritten as the
+    code before the D1 safety change wrote it; returns the new details."""
+    rows = conn.execute("SELECT region, scope, detail FROM kpi_checks"
+                        " WHERE kind = 'sale_check' AND part = 'total'").fetchall()
+    assert len(rows) == 2       # one market per faction
+    out = {}
+    for region, scope, detail in rows:
+        d = out[scope] = json.loads(detail)
+        conn.execute("UPDATE kpi_checks SET detail = ? WHERE region = ? AND scope = ?"
+                     " AND kind = 'sale_check' AND part = 'total'",
+                     (json.dumps({"true_sold": d["true_sold"],
+                                  "counted_sold": d["counted_sold"]}), region, scope))
+    return out
 
 
 def test_the_scenario_holds_the_cases_it_is_for(tmp_path, monkeypatch):

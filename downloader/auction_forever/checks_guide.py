@@ -119,8 +119,9 @@ BLOCKS = {
         "Sale check",
         "Does the app guess right whether an auction sold?",
         "The API never says whether an auction sold, only that it vanished. Your mailbox knows"
-        " the truth for your own auctions: the app compares its guess with it and corrects"
-        " the demand of the market with the factor true sales / sales it counted.",
+        " the truth for your own auctions: the app compares its guess with it and shows the"
+        " factor true sales / sales it counted. It is a diagnostic: the demand of the market"
+        " is never multiplied by it.",
         "Guess -> truth: what the app guessed and what your mailbox said. Auctions: how many."
         " Share: part of the total.",
         """<p><b>The problem.</b> The Blizzard API takes a picture of the auction house every
@@ -156,18 +157,21 @@ matter, neither is a sale; unknown never counts as right).</p>
 <td>did not decide, and it was a sale</td></tr></table>
 <p>Right = 20 + 12 = 32 of 50 = 64 %. True sales = 20 + 8 + 5 = 33. Sales the app counted
 (guessed sold) = 20 + 5 = 25. Factor = 33 / 25 = <b>1.32</b>: the market sells 32 % more
-than the app thought, and the app multiplies its demand by 1.32.</p>
+than the app thought on these auctions. The app shows this factor but does not multiply
+its demand by it (see "Not applied" below).</p>
 <p><b>How to read it.</b> Factor near 1: the app counts sales well. Above 1: the app is
 pessimistic (sees fewer sales than there are; its prices lean prudent). Below 1: the app is
-optimistic (counts phantom sales; its chances are inflated). "(used)": the factor is
-applied to the whole market; "(not used...)": fewer than the auctions needed (Settings) or
-the correction is off.</p>
-<p><b>What to do.</b> With fewer than 30 cases, only look at which kind of error dominates.
-With 30 or more, keep the correction on unless the factor jumps a lot from week to week. A
-big <i>relist -> sold</i> row means the cancellation check is too eager; a big <i>sold ->
-expired</i> row, too soft.</p>
+optimistic (counts phantom sales; its chances are inflated). The factor is shown from the
+number of auctions needed (Settings) on.</p>
+<p><b>Not applied.</b> The factor is never applied to the demand, however many auctions are
+checked (audit report 25): the check pairs auction ids without confirming that they are the
+same auction, it counts auctions while the demand counts units with its own weights, and its
+value depends on how outcomes are labelled. No setting switches it on. The demand factor
+applied is always 1.</p>
+<p><b>What to do.</b> Look at which kind of error dominates. A big <i>relist -> sold</i> row
+means the cancellation check is too eager; a big <i>sold -> expired</i> row, too soft.</p>
 <p><b>Caution.</b> Only your items are checked. If you mostly sell one kind of item, the
-factor reflects that kind, and it is applied to the whole market.</p>"""),
+factor reflects that kind.</p>"""),
     "hidden_flow": (
         "Hidden flow",
         "How many sales does the API miss because they happen between two pictures?",
@@ -480,8 +484,9 @@ badly).</p>
 # Order and grouping of the page: (group title, group question, block keys)
 GROUPS = (
     ("How much really sells?",
-     "These two correct the demand (units the market buys an hour): price and chances are"
-     " built on it.", ("sale_check", "hidden_flow")),
+     "These two check the demand (units the market buys an hour): price and chances are"
+     " built on it. Only the hidden flow can change it, when switched on.",
+     ("sale_check", "hidden_flow")),
     ("What if other settings had been used?", "", ("backtest",)),
     ("Can you trust the chances?", "", ("holdout", "tiers")),
     ("The only real experiment", "", ("ab", "abr")),
@@ -563,6 +568,9 @@ def sale_check(result: dict) -> Verdict:
     from . import checks
     rows = result.get("sale_check") or []
     total = _part(rows, "total")
+    if total and (total.get("detail") or {}).get("status") == "unavailable":
+        return Verdict(text="The sale check could not read its evidence this time (no market"
+                            " house, or a table is missing). Nothing is applied either way.")
     if not total or not total.get("cases"):
         return Verdict(text="No checked auctions yet: it needs your own auctions with a"
                             " mailbox result, matched to the API.")
@@ -571,7 +579,6 @@ def sale_check(result: dict) -> Verdict:
     factor = _f(total.get("value2"))
     head = f"{fmt.pct(right)} right" if right is not None else "–"
     v = Verdict(headline=head)
-    used = checks.SALE_CHECK_CORRECT and n >= checks.SALE_CHECK_MIN
     big = max((r for r in rows if r["part"] != "total"), key=lambda r: r.get("cases") or 0,
               default=None)
     relist = sum(int(r.get("cases") or 0) for r in rows
@@ -580,7 +587,7 @@ def sale_check(result: dict) -> Verdict:
         v.rules.add("sale_relist")
     if n < checks.SALE_CHECK_MIN:
         v.text = (f"Only {fmt.num(n)} checked auctions (needs {checks.SALE_CHECK_MIN}):"
-                  " look at which error dominates, the factor is not used yet.")
+                  " look at which error dominates; no factor is shown yet.")
         if big:
             v.text += f" Biggest row: {big['part']}."
         return v
@@ -588,7 +595,16 @@ def sale_check(result: dict) -> Verdict:
         v.text = f"{fmt.num(n)} auctions checked; no factor (no sale counted)."
         return v
     v.headline += f" · factor {factor:.2f}"
-    state = "used" if used else "not used"
+    # D1 safety change: this code never applies the factor. A row written
+    # before it carries no policy: whether its factor was applied then is not
+    # known from the row (review P1-84).
+    policy = (total.get("detail") or {}).get("application_policy")
+    if policy == checks.D1_POLICY:
+        state = "diagnostic, not applied"
+    elif policy is None:
+        state = "recorded before the D1 safety change: applied then unknown, not applied now"
+    else:
+        state = f"offline scenario, application {policy}"
     if factor > FACTOR_HIGH:
         v.tone, v.text = "orange", (f"Factor {factor:.2f} ({state}): the app sees fewer sales"
                                     " than there are, its prices lean prudent.")

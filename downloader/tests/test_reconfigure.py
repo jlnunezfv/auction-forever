@@ -33,23 +33,69 @@ def test_every_plan_explains_and_proposes_values_in_range():
             assert c.show_to() != c.show_now()
 
 
-def test_sale_check_and_hidden_flow():
-    plan = reconfigure.plan("sale_check", RESULT, tuning.defaults())
-    keys = {c.key: c.to for c in plan.changes}
-    # both checks say sales are missed, many relist -> sold rows
-    assert keys["hidden_flow"] is True and keys["undercut"] == pytest.approx(0.90)
-    assert any("already" in a for a in plan.already)   # correction already on
-    off = dict(tuning.defaults(), sale_check_correct=False)
-    assert reconfigure.plan("sale_check", RESULT, off).changes[0].key == "sale_check_correct"
-    low = {"sale_check": [{"part": "total", "cases": 40, "value": 0.7, "value2": 0.6}]}
-    plan = reconfigure.plan("sale_check", low, tuning.defaults())
-    assert plan.tone == "red" and "phantom" in plan.problem
-    assert {c.key for c in plan.changes} == {"undercut", "sell_target"}
-    # hidden flow orange but the sale check disagrees: no change, a hint
-    disagree = dict(RESULT, sale_check=[{"part": "total", "cases": 50, "value": 0.6,
-                                         "value2": 0.9}])
-    plan = reconfigure.plan("hidden_flow", disagree, tuning.defaults())
-    assert not plan.changes and "does not agree" in plan.steps[0]
+def _d1(factor, n=50, extra=()):
+    rows = [{"part": "sold -> sold", "cases": 20, "value": 0.4}, *extra,
+            {"part": "total", "cases": n, "value": 0.64, "value2": factor,
+             "detail": {"application_policy": "neutral", "applied": 1.0}}]
+    return dict(RESULT, sale_check=rows)
+
+
+ECONOMIC = {"undercut", "expiry_clock", "hidden_flow", "sell_target", "sale_check_min"}
+
+
+@pytest.mark.parametrize("factor, tone", [(1.32, "orange"), (0.6, "red")])
+def test_d1_plan_is_informational_for_high_and_low(factor, tone):
+    """D1 safety review P0-83: no setting is proposed from the sale check."""
+    extra = ({"part": "relist -> sold", "cases": 8, "value": 0.16},
+             {"part": "expired -> sold", "cases": 6, "value": 0.12},
+             {"part": "sold -> expired", "cases": 5, "value": 0.1})
+    plan = reconfigure.plan("sale_check", _d1(factor, extra=extra), tuning.defaults())
+    assert plan.tone == tone and plan.changes == [] and not plan.already
+    assert plan.problem and plan.matters and "not to validated" in plan.caution
+    text = " ".join(plan.steps)
+    assert "8 real sales were taken for cancellations" in text
+    assert "6 real sales were taken for expiries" in text
+    assert "5 counted sales were really expiries" in text
+    assert "never multiplies the demand" in text
+    assert ("phantom" in plan.problem) is (factor < 1)
+
+
+def test_d1_near_neutral_has_no_plan_and_no_changes():
+    plan = reconfigure.plan("sale_check", _d1(1.02), tuning.defaults())
+    assert plan.tone == "green" and not plan.needed and plan.changes == []
+
+
+@pytest.mark.parametrize("values", [tuning.defaults(),
+                                    dict(tuning.defaults(), hidden_flow=True, undercut=0.9,
+                                         expiry_clock=False, sell_target=0.6)])
+def test_no_d1_plan_changes_an_economic_setting(values):
+    for factor in (1.32, 0.6, 1.02, None):
+        for extra in ((), ({"part": "relist -> sold", "cases": 30, "value": 0.6},),
+                      ({"part": "expired -> sold", "cases": 30, "value": 0.6},)):
+            plan = reconfigure.plan("sale_check", _d1(factor, extra=extra), values)
+            assert not {c.key for c in plan.changes} & ECONOMIC, (factor, extra)
+
+
+def test_old_d1_rows_get_the_same_informational_plan():
+    old = dict(RESULT, sale_check=[
+        {"part": "relist -> sold", "cases": 8, "value": 0.16},
+        {"part": "total", "cases": 189, "value": 0.6, "value2": 1.3333,
+         "detail": {"true_sold": 60, "counted_sold": 45}}])
+    plan = reconfigure.plan("sale_check", old, tuning.defaults())
+    assert plan.changes == [] and "never multiplies the demand" in " ".join(plan.steps)
+    assert "applied then unknown" in guide.sale_check(old).text
+    assert "sale_check_correct" not in tuning.BY_KEY
+
+
+@pytest.mark.parametrize("d1", [1.32, 0.9, None])
+def test_hidden_flow_plan_never_uses_d1_as_evidence(d1):
+    result = _d1(d1)
+    plan = reconfigure.plan("hidden_flow", result, tuning.defaults())
+    assert plan.tone == "orange" and plan.changes == []
+    assert "Sale check" not in " ".join(plan.steps)
+    assert "not identified sales" in plan.matters and "not to validated" in plan.caution
+    on = reconfigure.plan("hidden_flow", result, dict(tuning.defaults(), hidden_flow=True))
+    assert on.changes == []     # the setting is left as it is either way
 
 
 def test_backtest_variant_becomes_its_settings():

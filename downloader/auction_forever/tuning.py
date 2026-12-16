@@ -486,13 +486,12 @@ PARAMS: tuple[Param, ...] = (
           ((A, "GRADE_A_WIDTH", 1),)),
     Param("grade_b_width", "own", "Grade B: price interval at most", 0.35, "pct", 0.01, 2,
           "Width of the 8 h price interval allowed for grade B.", ((A, "GRADE_B_WIDTH", 1),)),
-    Param("sale_check_correct", "own", "Sale check: correct the demand", True, "bool",
-          help="Compare what the app guessed for your own auctions (sold / expired /"
-               " cancelled) with your mailbox, and scale the demand of the market by true"
-               " sales / counted sales (between 0.5 and 2).",
-          targets=((CK, "SALE_CHECK_CORRECT", 1),)),
+    # The former "Sale check: correct the demand" switch is gone (PR 10F safety
+    # change): the sale check is a diagnostic and its factor is never applied.
+    # A saved value of it is ignored (clean keeps known keys only).
     Param("sale_check_min", "own", "Sale check: auctions needed", 30, "int", 1, 10000,
-          "Checked auctions needed before the demand is corrected.",
+          "Checked auctions needed before the sale check shows a candidate factor. It is a"
+          " diagnostic only: the demand is never scaled by it.",
           ((CK, "SALE_CHECK_MIN", 1),)),
     Param("check_days", "own", "Checks: days looked at", 30, "days", 1, 365,
           "Days of results and in-game scans used by the sale check and the hidden flow.",
