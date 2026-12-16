@@ -955,7 +955,7 @@ function UI.BagPriceText(entry, settings, now)
             .. " within " .. hours .. " h above the app's floor" .. (entry.floor and (" (" .. ns.MoneyString(entry.floor) .. ")") or "")
             .. (wait and (". " .. advice.text) or ". Open it to see the price to post.")
     elseif wait then
-        return "|cffff8c1a" .. money .. "|r", "orange = the app's price, but it advises to wait: " .. advice.text
+        return UI.DECISION_COLOR.WAIT .. money .. "|r", "orange = the app's price, but it advises to wait: " .. advice.text
     end
     return money, used == "rec" and "the app's recommended price." or
         string.format("the app's price for selling within %d h.", type(used) == "number" and used or hours)
@@ -1548,8 +1548,8 @@ end
 -- the suggestion is Wait: the floor is above the cheapest auction), plain
 -- "Post" when the app has no advice.
 UI.POST_TONES = {
-    now = { text = "Post now", color = { 0.3, 0.9, 0.3 }, tip = "The app says: sell now." },
-    wait = { text = "Post (wait)", color = { 1, 0.55, 0.1 },
+    now = { text = "Post now", color = ns.Style.color[ns.Style.advice.SELL.color], tip = "The app says: sell now." },
+    wait = { text = "Post (wait)", color = ns.Style.color[ns.Style.advice.WAIT.color],
              tip = "The app says: better to wait. You can still post at the price you typed." },
 }
 
@@ -1622,7 +1622,10 @@ end
 -- at 9s 40c  ·  62 % in 8 h (measured on market data)  ·  ~241g after the
 -- cut" (or "Chance not estimated"), or "WAIT  <the
 -- app's advice>". tone: UI.PostTone of the item.
-UI.DECISION_COLOR = { SELL = "|cff4dff4d", WAIT = "|cffff8c1a" }
+-- 10G.2 design system (report 31, Style.advice): SELL in `ok` green, WAIT in
+-- `warning` orange, always as the word, never the [!] mark.
+UI.DECISION_COLOR = { SELL = "|cff" .. ns.Style.hex[ns.Style.advice.SELL.color],
+                      WAIT = "|cff" .. ns.Style.hex[ns.Style.advice.WAIT.color] }
 
 -- waitEstimate: the wait of the suggestion (Data.Suggest's 3rd value: the
 -- floor or the crafting cost above the cheapest auction), or nil. live: the
@@ -1641,12 +1644,12 @@ function UI.Decision(entry, price, quantity, settings, market, tone, timingHours
                 text = ns.Data.WaitHeadline(est) .. ": the floor is above the cheapest auction"
             end
         end
-        return "WAIT", UI.DECISION_COLOR.WAIT .. "WAIT|r  " .. text
+        return "WAIT", ns.Style.AdviceText("WAIT") .. "  " .. text
     end
     if not price or not quantity or quantity <= 0 then
         return nil, entry and "Type a price to post." or "The app has no price for this item: type one."
     end
-    local parts = { string.format("%sSELL|r %d at %s", UI.DECISION_COLOR.SELL, quantity, ns.MoneyString(price)) }
+    local parts = { string.format("%s %d at %s", ns.Style.AdviceText("SELL"), quantity, ns.MoneyString(price)) }
     -- PR 4: only a chance the app estimated for this price, quantity and
     -- listing time, with what it rests on; else "Chance not estimated".
     local listingHours = ns.Data.HOURS_OF_INDEX[ns.Data.DurationIndex(settings, entry)]

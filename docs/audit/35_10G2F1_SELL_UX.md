@@ -155,7 +155,7 @@ Expected: the decision line had to move to the suggested values without changing
 * Nothing tested in the game: fonts, real widths at the player's UI scale and the auction-house error texts are unverified.
 * The test strip (`TestUI.StripLine`) is not drawn in the Sell tab: the Test Center panel docks outside the frame, so the Sell layout needs no room for it. If the PO wants the strip inside, it is one line above the recommendation box.
 * "Refused" is shown only for an error within 30 s of a post of this tab, the same narrow attribution as the journal; other failures stay silent.
-* Colours still use the existing literal values in `UI.lua`; moving them to `ns.Style` tokens is cosmetic and left for the release pass to avoid churn while Style.lua is under review.
+* Advice colours come from `ns.Style.advice` (coordinator af688ec, cherry-picked): the SELL/WAIT words via `Style.AdviceText`, the Post tint and the bag-list WAIT price via `Style.color`. Other literal colours in `UI.lua` (scanner fallback line, muted greys) are not yet tokens; cosmetic, left for the release pass.
 
 ### 12.14 In-game acceptance plan
 §9, after merge and deployment, in this order: (1) open the auction house at real scale, check no text overflows and no Blizzard/other-addon tab is covered; (2) J1 sell a queued commodity at the suggestion; (3) J2 WAIT item: type a price and post, check the journal records the override; (4) J3 change Sell within and Duration from the chips; (5) J4 search the bags; (6) watch the status line through dialog → sent → listed, and one refused post (not enough gold) if it happens naturally; (7) Scanner line: Scan now / Send to the app from the footer; (8) TC-04 with the Test Center panel open. Count clicks against `f1_08_clicks`.

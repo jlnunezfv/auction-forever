@@ -368,7 +368,7 @@ class DataTest(BrokerTestCase):
         # a price, but the app says wait: orange
         text, note = ui.BagPriceText(self.lua.eval("{ p8 = 1000, when = 'later', at = 1000 + 7200 }"),
                                      settings, 1000)
-        self.assertTrue(text.startswith("|cffff8c1a"))
+        self.assertTrue(text.startswith("|cfff0a030"))
         self.assertIn("Wait 2 h", note)
         text, _ = ui.BagPriceText(None, settings, 1000)
         self.assertIn("no price", text)

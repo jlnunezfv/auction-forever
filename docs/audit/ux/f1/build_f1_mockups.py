@@ -13,7 +13,7 @@ CSS = r"""
 :root{
   --bg:#0b0906; --panel:#15110b; --panel2:#1d1810; --inset:#0f0c08; --edge:#5a4a2a; --line:#2c2619;
   --gold:#ffd100; --text:#e9e3d3; --muted:#9a917e; --dim:#6f6858;
-  --sell:#4dff4d; --wait:#ff8c1a; --own:#b99bff; --none:#9d9d9d; --info:#4fc3f7; --err:#ff6060; --warn:#ffb347;
+  --sell:#4fd16a; --wait:#f0a030; --own:#b99bff; --none:#9d9d9d; --info:#4fc3f7; --err:#ff6060; --warn:#ffb347;
   --q1:#ffffff; --q2:#1eff00; --q3:#0070dd; --q4:#a335ee;
 }
 *{box-sizing:border-box}
