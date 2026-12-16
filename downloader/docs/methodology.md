@@ -383,14 +383,18 @@ same item by the same character within 60 of each other are one
 flip. Its units are followed first in, first out with the mailbox results of the item after
 the purchase: a sale takes units of the oldest open flip and brings its money after the cut
 (per unit); an expired or cancelled auction charges its lost deposit to the oldest open
-flip (expired ones are counted). Purchases from the Crafting section of the Broker Buy list
+flip (expired ones are counted). The game's expired and cancelled mails do not carry the
+deposit: it is taken from the post that came back (Price Broker posts: same character and
+item, expiry at post time + listing time), in proportion to the units that came back; with no
+such post, the median deposit per unit of that item's posts. Purchases from the Crafting section of the Broker Buy list
 are not flips and are left out; the Bought from column says the section (Flips, Buy list,
 or Not recorded for purchases imported before the app kept it, section 27).
 
 ```
-result = sales after the cut + value of the units left - cost - lost deposits
-value of the units left = liquidation value of the units left x unsold value  (failed only)
+result (Profit / loss) = sales after the cut - cost - lost deposits
 return = result / cost
+stock value = liquidation value of the units left x unsold value
+if stock sells = result + stock value
 ```
 
 - **Succeeded**: every unit sold and return above 0 %.
@@ -398,8 +402,9 @@ return = result / cost
 - **Sold at a loss**: every unit sold, return at or below it.
 
 - **Unsold (failed)**: units left 7 days after the purchase, or after
-3 expired auctions (0 = only the days count); the units left are
-valued at 100 % of their liquidation value (section 11). When an item
+3 expired auctions (0 = only the days count). Its result is the money
+really in and out (a negative one while the units are not sold); the units left are shown
+apart as stock value, at 100 % of their liquidation value (section 11). When an item
 has several modifiers, each modifier is followed apart.
 
 - **Pending**: anything else; not counted in the money and the rates.

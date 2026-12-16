@@ -353,18 +353,23 @@ same item by the same character within {v("myflip_group_minutes")} of each other
 flip. Its units are followed first in, first out with the mailbox results of the item after
 the purchase: a sale takes units of the oldest open flip and brings its money after the cut
 (per unit); an expired or cancelled auction charges its lost deposit to the oldest open
-flip (expired ones are counted). Purchases from the Crafting section of the Broker Buy list
+flip (expired ones are counted). The game's expired and cancelled mails do not carry the
+deposit: it is taken from the post that came back (Price Broker posts: same character and
+item, expiry at post time + listing time), in proportion to the units that came back; with no
+such post, the median deposit per unit of that item's posts. Purchases from the Crafting section of the Broker Buy list
 are not flips and are left out; the Bought from column says the section (Flips, Buy list,
 or Not recorded for purchases imported before the app kept it, section 27).</p>
-{f("result = sales after the cut + value of the units left - cost - lost deposits\n"
-   "value of the units left = liquidation value of the units left x unsold value  (failed only)\n"
-   "return = result / cost")}
+{f("result (Profit / loss) = sales after the cut - cost - lost deposits\n"
+   "return = result / cost\n"
+   "stock value = liquidation value of the units left x unsold value\n"
+   "if stock sells = result + stock value")}
 <ul>
 <li><b>Succeeded</b>: every unit sold and return above {v("myflip_min_roi")}.</li>
 <li><b>Sold at a loss</b>: every unit sold, return at or below it.</li>
 <li><b>Unsold (failed)</b>: units left {v("myflip_fail_days")} after the purchase, or after
-{v("myflip_max_expiries")} expired auctions (0 = only the days count); the units left are
-valued at {v("myflip_unsold_value")} of their liquidation value (section 11). When an item
+{v("myflip_max_expiries")} expired auctions (0 = only the days count). Its result is the money
+really in and out (a negative one while the units are not sold); the units left are shown
+apart as stock value, at {v("myflip_unsold_value")} of their liquidation value (section 11). When an item
 has several modifiers, each modifier is followed apart.</li>
 <li><b>Pending</b>: anything else; not counted in the money and the rates.</li>
 </ul>

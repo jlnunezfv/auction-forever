@@ -37,7 +37,48 @@ def test_follow_and_classify_outcomes():
     fr.classify(second, 2 * DAY, 80)
     assert second["status"] == "pending" and second["result"] is None
     fr.classify(second, DAY + 8 * DAY, 80)
-    assert second["status"] == "unsold" and second["result"] == 50 + 80 - 200
+    # the result is money really in and out; the stock left is shown apart
+    assert second["status"] == "unsold" and second["result"] == 50 - 200
+    assert second["held_value"] == 80 and second["estimate"] == 50 + 80 - 200
+
+
+def test_expired_mails_take_their_deposit_from_the_post():
+    """Black Pearl, 2026-12-16: 6 expired mails with no deposit showed 0c lost
+    deposits and a +58 % return (stock value counted as profit)."""
+    H = 3600
+    posts = [{"character": "Me", "item_id": 10, "posted_at": 100, "quantity": 192,
+              "duration_h": 2, "deposit": 9600},
+             {"character": "Me", "item_id": 10, "posted_at": 10 * H, "quantity": 140,
+              "duration_h": 2, "deposit": 7000},
+             {"character": "Me", "item_id": 10, "posted_at": 20 * H, "quantity": 52,
+              "duration_h": 24, "deposit": 31200}]
+    results = [
+        {"character": "Me", "item_id": 10, "received_at": 100 + 2 * H + 30,
+         "outcome": "expired", "quantity": 192, "deposit": None},
+        {"character": "Me", "item_id": 10, "received_at": 11 * H, "outcome": "sold",
+         "quantity": 12, "net": 3600, "deposit": 600},
+        {"character": "Me", "item_id": 10, "received_at": 12 * H + 60, "outcome": "expired",
+         "quantity": 128, "deposit": None},
+        {"character": "Me", "item_id": 10, "received_at": 44 * H, "outcome": "expired",
+         "quantity": 52, "deposit": None},
+        # no post behind it: median deposit per unit of the item's posts (50c)
+        {"character": "Me", "item_id": 10, "received_at": 90 * H, "outcome": "cancelled",
+         "quantity": 10, "deposit": None},
+        {"character": "Me", "item_id": 99, "received_at": 90 * H, "outcome": "expired",
+         "quantity": 1, "deposit": None},
+    ]
+    fr.fill_deposits(results, posts)
+    assert [r.get("deposit") for r in results] == [9600, 600, 6400, 31200, 500, 0]
+    assert [r.get("deposit_basis") for r in results] == [
+        "post", None, "post", "post", "median", "unknown"]
+    flips = fr.group_buys([buy(0, 192, 1186)], 60)
+    fr.follow(flips, results[:4])
+    f = flips[0]
+    assert (f["deposits"], f["expiries"], f["sold"]) == (9600 + 6400 + 31200, 3, 12)
+    fr.classify(f, 8 * DAY, 2000)
+    assert f["status"] == "unsold"
+    assert f["result"] == 3600 - 192 * 1186 - 47200 < 0 and f["roi"] < 0
+    assert f["estimate"] == f["result"] + 180 * 2000
 
 
 def test_failed_after_expiries_and_loss(monkeypatch):
