@@ -1023,9 +1023,19 @@ class CaptureCompletenessTest(TestCenterCase):
             local ns = select(2, ...) or nil
         """) if False else None
         cap = self.tc.capability
-        cap.merchant = self.lua.table_from({"total": 3, "ok": 0, "missing": self.lua.table_from([])})
+        cap.merchant = self.lua.table_from({"total": 3, "ok": 1, "missing": self.lua.table_from(
+            ["MERCHANT_CLOSED", "MERCHANT_UPDATE"])})
         run = self.start_j14()
         on = [r["payload"].split(",") for r in self.records() if r["kind"] == "capture_on"][0]
+        self.assertEqual(on[2], "merchant:partial")
+        # which names are missing is recorded (found by 10G.2-C)
+        self.assertEqual(testcenter.decode_values(",".join(on))[0][3],
+                         "merchant:MERCHANT_CLOSED merchant:MERCHANT_UPDATE")
+        cap.merchant.ok = 0
+        run.cov = ""
+        self.tc.Pause(run)
+        self.tc.Resume(run)
+        on = [r["payload"].split(",") for r in self.records() if r["kind"] == "capture_on"][-1]
         self.assertEqual(on[2], "merchant:none")
         self.assertEqual(run.cov, "merchant:none")
         self.assertIn("cannot capture merchant:none", self.ui.PanelText(run)[3])
@@ -1214,13 +1224,41 @@ class ShellExtensionTest(TestCenterCase):
         self.assertFalse(r(reg, t({"key": "bad3", "label": "n", "kind": "toggle", "level": "expert"})))
         self.assertTrue(reg.Set("tcNum", 3.3))
         self.assertEqual(self.ns.settings["tcNum"], 3.5)
-        self.assertFalse(reg.Set("tcNum", 11))
+        self.assertFalse(self.two(reg.Set("tcNum", 11))[0])
         self.assertTrue(r(reg, self.lua.eval("{ key = 'tcRead', label = 'r', kind = 'readonly',"
                                              " get = function() return 'v1' end }")))
-        self.assertFalse(reg.Set("tcRead", "x"))
+        self.assertEqual(self.two(reg.Set("tcRead", "x")), (False, "This value is shown here only."))
         self.assertEqual(reg.Text(reg.byKey["tcRead"]), "v1")
         old = reg.byKey["tabLabels"]
-        self.assertEqual((old.kind, old.level, old.scope), ("choice", "basic", "character"))   # defaults
+        self.assertEqual((old.kind, old.level, old.scope), ("choice", "basic", "account"))   # defaults
+        self.assertTrue(r(reg, t({"key": "market", "label": "m", "kind": "toggle"})))
+        self.assertEqual(reg.byKey["market"].scope, "character")       # an ns.PER_CHARACTER key
+
+    def test_registry_owner_get_set_dynamic_choices_and_reasons(self):
+        reg = self.ns.SettingsRegistry
+        ok = self.lua.eval("""function(reg)
+            Mock.store = "a"
+            return reg.Register({ key = "tcOwned", label = "o", kind = "choice",
+                choices = function() return { { value = "a", text = "A" }, { value = "b", text = "B" } } end,
+                get = function() return Mock.store end,
+                set = function(def, v) if v == "b" and Mock.refuse then return false, "Busy." end
+                    Mock.store = v; return true end })
+        end""")(reg)
+        self.assertTrue(ok)
+        self.assertEqual(reg.Get("tcOwned"), "a")
+        self.assertEqual(reg.Text(reg.byKey["tcOwned"]), "A")
+        self.assertEqual(self.two(reg.Set("tcOwned", "c")), (False, "Not one of the choices."))
+        self.lua.execute("Mock.refuse = true")
+        self.assertEqual(self.two(reg.Set("tcOwned", "b")), (False, "Busy."))
+        self.lua.execute("Mock.refuse = false")
+        self.assertTrue(self.two(reg.Set("tcOwned", "b"))[0])
+        self.assertEqual(self.lua.globals().Mock.store, "b")
+        self.assertIsNone(self.ns.settings["tcOwned"])                 # the owner keeps the value
+        self.assertEqual(self.two(reg.Set("nope", 1)), (False, "Unknown setting."))
+        r = self.lua.eval("function(reg, d) return reg.Register(d) end")
+        r(reg, self.lua.table_from({"key": "tcN", "label": "n", "kind": "number", "min": 1, "max": 50}))
+        self.assertEqual(self.two(reg.Set("tcN", 51)), (False, "At most 50."))
+        self.assertEqual(self.two(reg.Set("tcN", "x")), (False, "Not a number."))
 
     def test_strip_line_for_host_layouts(self):
         self.assertIsNone(self.ui.StripLine())
