@@ -7,14 +7,14 @@
 | Workstream | 10G.2-F3 Scanner UX redesign |
 | Branch | `claude/10g2f3-scanner-ux` |
 | Baseline | `main` 44b8eb9 (PR 126 merged) |
-| Status | **Awaiting Product Owner design feedback** (audit and design done; no Lua changed) |
-| Scope completed | Current-state audit, problem definition, hypotheses, 10 required states mocked (+ before), contracts agreed with F1, D, E |
-| Remaining | PO feedback → lock layout → implementation (Scanner `UI.lua`, `API.lua`, small state additions in `Scanner.lua`) → tests → in-game acceptance |
-| Dependencies | Design system doc 31 / `Style.lua` tokens (coordinator; the Scanner gets its own copy). No hard dependency on any other workstream. |
-| Shared-file changes | None. All F3 files are `addon/AuctionForeverScanner/*` and `docs/audit/ux/f3/*`. |
+| Status | **Awaiting independent review** (design approved by the PO 16-12; implemented and tested in the mock; not tried in game) |
+| Scope completed | Audit, design, mockups, PO decisions (§6), implementation (§12), 26 new tests, report |
+| Remaining | Independent review; release PR 38 assigns the Scanner version; in-game acceptance (§9) |
+| Dependencies | Design system: cherry-picked the coordinator's shell commits 40b862f, 9c9fc12, a2549f5, 4821686 (PR 129; identical, so they merge cleanly whichever lands first). No dependency on F1/D/E code: they code against the API v2 contract. |
+| Shared-file changes | None outside `addon/AuctionForeverScanner/*`, `addon/tests/test_scanner_ux.py`, the four Scanner window tests in `addon/tests/test_addon.py` (updated to the new window) and docs. The cherry-picked commits are the coordinator's. |
 | Decisions requiring coordination | Contracts in §5 (agreed with F1, D, E on 16-12) |
-| CI | docs only |
-| Operational acceptance | Not started (nothing to test in game yet) |
+| CI | Addon tests 473 OK locally (436 at baseline + coordinator's shell tests + 26 F3) |
+| Operational acceptance | Not started |
 
 Mockups: `docs/audit/ux/f3/f3_scanner_mockups.html` rendered to `f3_00…f3_10*.png`. They are **prototypes, not game screenshots**; values are illustrative and frame sizes approximate.
 
@@ -97,11 +97,11 @@ Sync labels (agreed with D, identical on both sides, always "as of the last relo
 
 A caller that finds no Scanner, or `apiVersion < 2`, keeps its current behaviour.
 
-## 6. Questions for the Product Owner
+## 6. Product Owner decisions (16-12-2026, [message](#cmsg_01E4tuuNyf1FK3jDDgwceAGZVSdkVJV8zbnnUeNsqD275o))
 
-* **Q1** Layout: compact by default with expandable history (recommended), or always the full window?
-* **Q2** "Stop asking" while waiting for the server: new behaviour (ends the scan as aborted, "stopped by you", before any data arrived). Add it, or keep today's behaviour (wait up to 16 min or close the AH)? Default: not added.
-* **Q3** Time estimate while reading ("about 1:30 left", display only): keep or drop?
+* **Q1** Compact by default with expandable history: **yes**.
+* **Q2** "Stop asking" while waiting for the server: **no** (not added; behaviour unchanged).
+* **Q3** Time estimate while reading: **yes** (display only, labelled "estimate").
 
 ## 7. Acceptance criteria
 
@@ -140,3 +140,28 @@ A caller that finds no Scanner, or `apiVersion < 2`, keeps its current behaviour
 ## 11. What does not change
 
 Scan requests and rate handling, reuse rules, file format 2 and its chunking, history and row retention, the Imported pruning, mail reading, the app import and every economic use of scan data, the `/afs`, `/afs scan`, `/afs scan force`, `/afs diag` commands, the one-line load message. No protected action is started without a click.
+
+## 12. Implementation (after the PO decisions)
+
+| File | Change |
+|---|---|
+| `Style.lua` | The coordinator's shared tokens (identical copy, first TOC line). |
+| `Status.lua` (new) | `Status:Model()` — the one source of the status line (state, Style kind, word, text, detail, progress, action, secondary); `Sync`/`SyncText` (exact scan id in the app's note, `rowsImported`, 30-day and trimmed-scan limits → unknown); `Result` for the history; `Issues`; `GetSettings`/`SetSetting` (only house and keepFullScans 1..3); `Run`. Reads only. |
+| `UI.lua` | Rewritten: compact 340×172 (title, house chip with `[!] … set by you` when manual, status dot + `[mark] word · text`, detail, progress bar only when known, primary + secondary button), expanded 580×512 (Recent scans with Result and App columns, Details = `/afs diag` lines, Copy report box, house button for players without Price Broker). Clamped to the screen; expanded choice in `db.ui.expanded`. |
+| `API.lua` | `apiVersion = 2`: `StripLine`, `Run`, `SyncState`, `GetSettings`, `SetSetting`, `DiagLines`, `Issues` (with `checkedAt`), `OpenDetails`. Version 1 functions unchanged. |
+| `Scanner.lua` | Read accessor `Scanner:Progress()` (phase, waited, asks, read/total, time-left estimate); `readStartedAt`; `ns.lastResult` (this session's result, cleared when a scan starts); `ns.sessionScans` marks complete scans of this session. No change to requests, timings, reading, `Finish` statuses or storage. |
+| `Mail.lua` | One line: counts mail results recorded this session (`ns.unsentMail`). |
+| `Core.lua` | `ns.DEFAULTS`, session tables, `db.ui`; `/afs diag` lists unsaved scans and mail results and the last scan's app state; `/afs house auto|alliance|horde|neutral`. |
+| `.toc` | `Style.lua` first (coordinator), `Status.lua` before `UI.lua`. Version not changed (release PR 38). |
+
+**Differences from the mockups (deliberate).**
+* Marks are the design system's ASCII marks (`[OK]`, `[...]`, `[!]`, `[X]`, `[?]`, `[-]`) plus the dot textures, not the Unicode glyphs drawn in the prototypes: the game font has no dependable symbol glyphs (doc 31 §3.4).
+* "Not sent" is a warning (`[!]`, orange) as the design system reserves gold for the primary action.
+* A disabled button cannot receive a Shift-click in WoW, so the cooldown hint says `/afs scan force: ask anyway` instead of "Shift-click". The force path itself is unchanged.
+* The house switch stays reachable without Price Broker: a "House: …" button in the expanded Details and `/afs house`. With Price Broker it is in Settings (E) through `SetSetting`.
+
+**Tests** (`addon/tests/test_scanner_ux.py`, 26): every state of §5.2 from real scanner runs in the mock (ready, AH closed, waiting, reading with progress and estimate, not sent, gaps never shown complete, stopped with the spent 15 minutes, failed → Try again, a new scan replaces a failure, mail-only, reuse offer, cooldown after reload); sync states (memory, unknown without note, saved, imported with note time, newer note → unknown, rowsImported, older than 30 days → unknown, aborted → nothing to import); API v2 (StripLine plain text equals the window's line, Run refuses Send during a scan, settings validation, Issues, DiagLines); window (compact default, expanded remembered, Scan disabled in cooldown with its hint, house chip warning, Copy report); **golden**: the scan record's fields and the settings keys are exactly as before, the only new saved key is `ui`. Four old window tests were updated to the new window (same facts: count, Complete/Failed, Send button name).
+
+**Performance (mock, lupa on a PC — not the game):** compact refresh 0.008 ms, expanded with 100 scans 0.38 ms, at most once a second while the window is shown; about 1 KB of garbage per refresh. Nothing runs while the window is hidden except what ran before. Saved file growth: one small `ui` table.
+
+**What still needs the game (§9):** layout at the real UI scale, text fit in 340 px, the dot textures, the Copy box, and a real scan → reload → app import → reload round trip.

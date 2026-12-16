@@ -54,6 +54,34 @@ local function SetMessage(text, kind)
     Notify()
 end
 
+-- What the running scan is doing, for the status line (reads only).
+-- phase: idle, waiting, settling, reading or resolving.
+function Scanner:Progress()
+    local info = { phase = self.state }
+    if self.state == "waiting" then
+        info.waited = Now() - (self.requestedAt or Now())
+        info.asks = self.askCount or 0
+    elseif self.state == "settling" then
+        info.count = self.lastCount or 0
+    elseif self.state == "reading" then
+        info.read = self.nextIndex or 0
+        info.total = self.total or 0
+        info.fraction = info.total > 0 and info.read / info.total or 0
+        -- Time left from the reading speed so far, once there is enough of it.
+        local elapsed = Now() - (self.readStartedAt or Now())
+        if info.total > 0 and info.read >= info.total / 100 and elapsed > 0 then
+            info.secondsLeft = elapsed / info.read * (info.total - info.read)
+        end
+    elseif self.state == "resolving" then
+        info.missing = self.missing and #self.missing or 0
+        info.fraction = 1
+    end
+    if self.scan then
+        info.reuse = self.scan.dataSource == "other addon"
+    end
+    return info
+end
+
 function Scanner:IsBusy()
     return self.state ~= "idle"
 end
@@ -129,6 +157,8 @@ function Scanner:Start(force, trigger)
     }
     self.rows = {}
     self.missing = {}
+    -- A new scan replaces the result of the previous one on the status line.
+    ns.lastResult = nil
     driver:Show()
 
     if reuseAt then
@@ -327,6 +357,7 @@ function Scanner:OnUpdate()
             self.replicateCount = count
             self.nextIndex = 0
             self.nextProgressPercent = 10
+            self.readStartedAt = Now()
             self.state = "reading"
             ns.Print(string.format("Received %d auctions from the server. Reading them...", count))
         end
@@ -372,6 +403,12 @@ function Scanner:Finish(status, reason)
     self.scan, self.rows, self.missing, self.total = nil, nil, nil, nil
 
     self:Store(scan)
+    -- This session's result (shown until the next scan starts); a complete
+    -- scan stays "in game memory" until the game writes the file.
+    ns.lastResult = scan
+    if status == "complete" then
+        ns.sessionScans[scan.id] = true
+    end
 
     if status == "complete" then
         ns.unsent = true

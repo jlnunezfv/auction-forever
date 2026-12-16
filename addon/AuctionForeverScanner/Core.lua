@@ -44,6 +44,14 @@ local DEFAULTS = {
     houseOverride = "auto",
 }
 
+ns.DEFAULTS = DEFAULTS
+
+-- Scans finished this session (id -> true) and mail results recorded this
+-- session: they are in game memory until the game writes the file (reload,
+-- logout or exit). Never saved.
+ns.sessionScans = {}
+ns.unsentMail = 0
+
 local REGIONS = { [1] = "us", [2] = "kr", [3] = "eu", [4] = "tw", [5] = "cn" }
 
 local function IsSecret(value)
@@ -108,6 +116,8 @@ function ns.InitDB()
         end
     end
     db.mailResults = db.mailResults or {}
+    -- Window preferences (10G.2-F3): compact unless the player expands it.
+    db.ui = db.ui or {}
     db.lastRequestAt = db.lastRequestAt or 0
     ns.db = db
 end
@@ -292,11 +302,23 @@ function ns.DiagLines()
     end
     add("Saved: %d scans (%d with every auction, limit %d), %d mail results (limit %d).",
         #db.scans, ns.FullScanCount(), s.keepFullScans, #db.mailResults, ns.Mail and ns.Mail.KEEP_RESULTS or 0)
-    add("Not yet written to disk: %s.", ns.unsent and "a scan (type /reload to send it to the app)" or "nothing")
+    local unsavedScans, unsavedMail = 0, ns.unsentMail or 0
+    for _ in pairs(ns.sessionScans) do
+        unsavedScans = unsavedScans + 1
+    end
+    if unsavedScans + unsavedMail > 0 then
+        add("Not yet written to disk: %d scans, %d mail results (type /reload to send them to the app).", unsavedScans, unsavedMail)
+    else
+        add("Not yet written to disk: nothing.")
+    end
+    if last and ns.Status then
+        add("Last scan and the app: %s.", (ns.Status:SyncText(last)))
+    end
     return lines
 end
 
--- Slash command: /afs (toggle window), /afs scan, /afs scan force, /afs diag
+-- Slash command: /afs (toggle window), /afs scan, /afs scan force, /afs diag,
+-- /afs house auto|alliance|horde|neutral
 SLASH_AUCTIONFOREVERSCANNER1 = "/afs"
 SlashCmdList.AUCTIONFOREVERSCANNER = function(message)
     local command, argument = strsplit(" ", (message or ""):lower(), 2)
@@ -307,6 +329,9 @@ SlashCmdList.AUCTIONFOREVERSCANNER = function(message)
         end
     elseif command == "scan" then
         ns.Scanner:Start(argument == "force", "the /afs scan command")
+    elseif command == "house" then
+        local ok, why = ns.Status:SetSetting("houseOverride", argument or "")
+        ns.Print(ok and ("Auction house: " .. ns.db.settings.houseOverride .. ".") or why)
     elseif ns.UI then
         ns.UI:Toggle()
     end
