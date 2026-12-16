@@ -2126,15 +2126,23 @@ or after h: it is not counted as a failure but kept with bounds 0 and 1 (assumed
 are only a sensitivity). A cancellation known to be before h is left out and counted, and an
 unclear mail-to-post link is never an outcome.</p>
 <p><b>When it can be scored.</b> The design is fixed in advance, frozen by its hash and read
-only under an approval file that sets the start and reading dates, the allowed versions and the
-proof that the Decision Journal was accepted as working. Each decision must pass strict checks:
+only under an approval file that sets the start and reading dates, the allowed versions (listed
+one by one: an empty list allows none) and the proof that the Decision Journal was accepted as
+working. That proof is a document whose fingerprint (SHA-256) is checked, not just named, and
+the whole approval file must be recorded as approved in a reviewed change; a file that is only
+well formed authorises nothing. The data-time checks must pass, or nothing is read. Before
+scoring, every recorded chance goes to one group: exploratory (before the start), outside the
+window, not compatible, or confirmatory; only the last is scored and every group is counted, so
+old records never block a valid new group. One decision can carry several horizons, but each
+chance (decision, horizon, kind) counts once. Each decision must pass strict checks:
 a journal version that records the chance's source and stack size, every data time present and
 in order, the post executed and linked explicitly, the same character, market, item, price,
 quantity and duration, no conflict, known import times. Then, per horizon, at least 385
 decisions times the effect of repeated items and days, 20 items, 14 days, at least 20 sales and
 20 non-sales and few uncertain sale times. The Brier score (with its exact bounds over the
-uncertain outcomes), the calibration and the discrimination get intervals that resample whole
-items and days. Otherwise the answer is "not evaluable" with its reasons. No correction is
+uncertain outcomes, shown apart from the score on the known outcomes), the calibration (whose
+bounds follow those of the sale rate) and the discrimination get intervals that resample whole
+items and days. Counting cancellations before h as failures is a sensitivity. Otherwise the answer is "not evaluable" with its reasons. No correction is
 chosen on the data that scores it.</p>
 <p><b>Today.</b> The Decision Journal exists since Price Broker 2.8.0 (2.10.0 widened it), but
 no version yet records the chance's source and stack size, so no decision can be confirmatory

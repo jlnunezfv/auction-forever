@@ -47,7 +47,7 @@ from . import pitbacktest
 from . import selectionbias as sb
 from . import validationbaseline as vb
 
-READINESS_VERSION = 2
+READINESS_VERSION = 3
 SEMANTICS_VERSION = "10g-semantics-v2"
 REGION = "eu"
 HORIZONS = (2, 8, 24)
@@ -309,7 +309,7 @@ def reconfigure_review() -> dict:
 
 # -- the preregistered design (frozen by its hash; changed only with a new version) ------------
 PREREGISTRATION: dict = {
-    "version": 2,
+    "version": 3,
     "semantics_version": SEMANTICS_VERSION,
     "objective": "do recorded probabilities correspond to the events they claim, per horizon"
                  " and family, on a valid population; no correction is chosen on the"
@@ -324,7 +324,17 @@ PREREGISTRATION: dict = {
         "separate": "recommendation_terms_override forecasts: their own population, never"
                     " pooled with the primary one",
         "exploratory": "every decision before the start, the legacy rec_journal forecasts, and"
-                       " every backup examined in PRs 10A-10F"},
+                       " every backup examined in PRs 10A-10F",
+        "cohorts": "before any scoring every observation is put in exactly one cohort:"
+                   " exploratory (before the start), out_of_window (at or after the reading"
+                   " date, immature, or without a horizon), incompatible (fails a"
+                   " confirmatory eligibility check) or confirmatory; each count is reported"
+                   " against the original denominator; only the confirmatory cohort is"
+                   " scored, so old incompatible records never block a valid cohort, and an"
+                   " invalid observation passed to the evaluation explicitly fails it",
+        "forecast_identity": "decision | horizon | kind; one decision may carry several"
+                             " horizons, but a forecast identity, or one post within one"
+                             " stratum, appears at most once"},
     "outcome_rules": OUTCOME_RULES,
     "minimum_sample": {
         "per_stratum": 385,
@@ -334,9 +344,13 @@ PREREGISTRATION: dict = {
         "items": 20, "days": 14, "max_item_share": 0.10,
         "max_timing_uncertain_share": 0.10, "events": 20, "non_events": 20},
     "metrics": {
-        "primary": "Brier score of the recorded forecast on the identified outcomes, with"
-                   " its per-observation bounds over the timing-uncertain ones",
-        "secondary": ["calibration-in-the-large (mean forecast - event rate) and its bounds",
+        "primary": "Brier score of the recorded forecast on the identified outcomes"
+                   " (brier_identified), reported apart from its full-population bounds"
+                   " (brier_bounds_full: per-observation bounds over the timing-uncertain"
+                   " ones)",
+        "secondary": ["calibration-in-the-large: citl_identified on identified outcomes;"
+                      " citl_bounds_full = mean forecast - event_rate_bounds_full (upper and"
+                      " lower swapped), so it is consistent with the event-rate bounds",
                       "reliability table on equal-count bins (at most 10, at least 30 per"
                       " bin)", "ECE on those bins, reported only with at least 5 bins",
                       "AUC (discrimination), only with at least 20 events and 20 non-events",
@@ -345,8 +359,15 @@ PREREGISTRATION: dict = {
                      " draws, seed fixed), reported only with at least 95 % valid draws;"
                      " item-only and day-only intervals as sensitivities",
         "bounds": "per observation: the smaller and the larger feasible squared error of an"
-                  " unidentified outcome, then averaged; censored cancellations scored as"
-                  " failures in a sensitivity; 'any unit' semantics; conditional lags"},
+                  " unidentified outcome, then averaged; 'any unit' semantics; conditional"
+                  " lags (state counts)",
+        "cancellation_as_failure": "sensitivity on the compatible censored population: the"
+                                   " primary population plus the censored cancellations"
+                                   " (and censorings with uncertain timing) of the same"
+                                   " stratum, every censored one scored as a non-event;"
+                                   " Brier, event-rate and CITL bounds",
+        "outputs": "PROTOCOL_OUTPUTS lists each preregistered output as implemented,"
+                   " restricted, partial or not implemented"},
     "holdout": {
         "temporal": "confirmatory = decisions at or after the approved start and before the"
                     " reading date; the start is never before PREREG_NOT_BEFORE",
@@ -361,8 +382,28 @@ PREREGISTRATION: dict = {
     "comparison_power": "paired Brier difference: (z 0.975 + z 0.8) x sd(differences) x"
                         " sqrt(deff / n); sd from exploratory data at the challenger's"
                         " preregistration, never assumed from the 385 precision reference",
+    "approval": {
+        "levels": "draft (approved false) / structurally_valid (every field and the pinned"
+                  " hash correct) / independently_approved (structurally valid, its"
+                  " acceptance document verified against its sha256 in the evidence folder,"
+                  " and its manifest identity recorded in APPROVED_MANIFESTS by a reviewed"
+                  " commit); only the last is evaluable",
+        "identity": "sha256 of the complete canonical manifest (dates, versions, strata,"
+                    " acceptance evidence); reported in every evaluation output",
+        "model_versions": "allowed_model_versions must list explicit versions; an empty list"
+                          " authorizes nothing",
+        "caller_claims": "a name, hash or boolean supplied by a caller is never evidence"},
+    "preflight": "blocking: the production temporal preflight must be ok and the evidence"
+                 " must be available at or after the outcome event cutoff; a missing or"
+                 " refused preflight makes the evaluation not evaluable",
     "not_evaluable_when": [
         "the approval manifest is missing, not approved, or its pinned hash differs",
+        "the manifest identity is not recorded in APPROVED_MANIFESTS",
+        "the acceptance document is missing, outside the evidence folder, or does not"
+        " match its recorded sha256",
+        "allowed_model_versions is empty",
+        "the temporal preflight is missing or refused",
+        "a forecast identity is missing or duplicated",
         "the operational acceptance evidence is missing or later than the start",
         "a stratum is below its minimum sample, items, days or class counts",
         "the design effect cannot be estimated (fewer than 2 clusters with variation)",
@@ -389,8 +430,8 @@ def prereg_sha256() -> str:
 
 # Pinned independently of the design above: a change to the design without a
 # new version and a new pin fails the tests and every evaluation.
-PREREG_DESIGN_SHA256 = "0b37cd5cc9a9f38dea7010df3b1909b27d1471da452e6172fbfda3ec4dbeaaf2"
-MANIFEST_FILE = "10g_preregistration_v2.json"     # docs/audit/evidence
+PREREG_DESIGN_SHA256 = "c6f9b443aad15d93d444386a3f15e589f32d8eb7f6b707ccf5dd8025f4d56d51"
+MANIFEST_FILE = "10g_preregistration_v3.json"     # docs/audit/evidence
 
 
 # -- outcome identification (review P0-87) -----------------------------------------------------
@@ -568,6 +609,9 @@ H_STEPS = ("post_decisions", "forecast_recorded", "horizon_and_probability_valid
            "action_compatible", "execution_not_contradicted", "one_consistent_post",
            "no_conflict", "target_b_listing", "mature", "outcome_identified_or_bounded",
            "outcome_identified_unconditionally")
+PRIMARY_STATES = ("event", "non_event", "timing_uncertain")
+CENSORED_STATES = ("censored_cancellation", "censoring_timing_uncertain")
+SCORABLE_STATES = PRIMARY_STATES + CENSORED_STATES
 CONFIRMATORY_CHECKS = (
     "instrument", "horizon_supported", "probability_finite", "model_version",
     "provenance_strict", "forecast_kind", "execution_confirmed", "execution_unambiguous",
@@ -715,7 +759,7 @@ def journal_funnel(conn, region: str, times: dict, gear: set | None = None) -> d
         res = None
         if p is not None and h in HORIZONS and listing_ok and mature:
             res = outcome_record(observation(book, p), h)
-            if res["state"] not in ("event", "non_event", "timing_uncertain"):
+            if res["state"] not in SCORABLE_STATES:
                 why.append("outcome_identifiable:" + res["state"])
         hsteps += [("outcome_identified_or_bounded", res is not None and res["state"] in (
                        "event", "non_event", "timing_uncertain")),
@@ -734,25 +778,29 @@ def journal_funnel(conn, region: str, times: dict, gear: set | None = None) -> d
             first[key][min((_check_of(w) for w in why), key=CONFIRMATORY_CHECKS.index)] += 1
         else:
             eligible[key] += 1
-        if res is not None and res["state"] in ("event", "non_event", "timing_uncertain"):
-            obs.append({"key": key, "horizon": h, "family": "general_full_stack",
-                        "forecast_kind": kind, "gear_item": is_gear,
-                        "forecast": float(r["shown_chance"]), "value": res["value"],
-                        "lo": res["lo"], "hi": res["hi"], "state": res["state"],
-                        "any_unit": res["any_unit"],
-                        "semantics_disagree": res["semantics_disagree"],
-                        "by_lag": res["by_lag"], "item": r["item_id"],
-                        "variant": f"{r['item_id']}:{r.get('suffix') or ''}",
-                        "day": _day(r["at"]), "at": r["at"],
-                        "holdout": vb.holdout(r["item_id"], r.get("suffix") or ""),
-                        "recorded": True, "decision": r["decision_id"],
-                        "post": p.key if p else None,
-                        "addon_version": r.get("addon_version"),
-                        "model_versions": r.get("model_versions"),
-                        "journal_version": r.get("journal_version"),
-                        "historically_compatible": hist_ok,
-                        "confirmatory_eligible": not why,
-                        "confirmatory_reasons": sorted(set(why))})
+        state = res["state"] if res is not None else None
+        obs.append({"key": key, "horizon": h, "family": "general_full_stack",
+                    "forecast_kind": kind, "gear_item": is_gear,
+                    "forecast_id": f"{r['decision_id']}|{h}|{kind}",
+                    "forecast": float(r["shown_chance"]) if finite else None,
+                    "value": res["value"] if res else None,
+                    "lo": res["lo"] if res else None, "hi": res["hi"] if res else None,
+                    "state": state,
+                    "any_unit": res["any_unit"] if res else None,
+                    "semantics_disagree": bool(res and res["semantics_disagree"]),
+                    "by_lag": res["by_lag"] if res else {}, "item": r["item_id"],
+                    "variant": f"{r['item_id']}:{r.get('suffix') or ''}",
+                    "day": _day(r["at"]), "at": r["at"],
+                    "holdout": vb.holdout(r["item_id"], r.get("suffix") or ""),
+                    "recorded": True, "decision": r["decision_id"],
+                    "post": p.key if p else None,
+                    "addon_version": r.get("addon_version"),
+                    "model_versions": r.get("model_versions"),
+                    "journal_version": r.get("journal_version"),
+                    "historically_compatible": hist_ok,
+                    "scorable": state in SCORABLE_STATES,
+                    "confirmatory_eligible": not why,
+                    "confirmatory_reasons": sorted(set(why))})
     for h in HORIZONS:          # Track D: never recorded, by construction
         funnel[f"{h}h|gear_variant"]
     keys = sorted(funnel)
@@ -767,7 +815,8 @@ def journal_funnel(conn, region: str, times: dict, gear: set | None = None) -> d
             "record_versions": dict(sorted(instruments.items())),
             "post_decisions_without_forecast": no_forecast,
             "post_decisions": len(rows),
-            "clusters": clusters(obs), "_obs": obs}
+            "clusters": clusters([x for x in obs if x["state"] in PRIMARY_STATES]),
+            "_obs": obs}
 
 
 def _check_of(reason: str) -> str:
@@ -889,9 +938,10 @@ def legacy_funnel(conn, region: str, times: dict, gear: set | None = None) -> di
         states[res["state"]] += 1
         for lag, st in res["by_lag"].items():
             lag_states[lag][st] += 1
-        if res["state"] not in ("event", "non_event", "timing_uncertain"):
+        if res["state"] not in SCORABLE_STATES:
             continue
-        f["outcome_identified_or_bounded"] += 1
+        if res["state"] in PRIMARY_STATES:
+            f["outcome_identified_or_bounded"] += 1
         if res["value"] is not None:
             f["outcome_identified_unconditionally"] += 1
         is_gear = p.item_id in gear or bool(p.suffix)
@@ -915,7 +965,8 @@ def legacy_funnel(conn, region: str, times: dict, gear: set | None = None) -> di
                                                   for k, v in sorted(lag_states.items())},
             "forecast_age_h": {"median": ages[len(ages) // 2] if ages else None,
                                "max": ages[-1] if ages else None},
-            "clusters": clusters(obs), "_obs": obs}
+            "clusters": clusters([x for x in obs if x["state"] in PRIMARY_STATES]),
+            "_obs": obs}
 
 
 # -- metrics (review P0-88, P1-90) -------------------------------------------------------------
@@ -1041,44 +1092,76 @@ def bootstrap(xs: list, stat, mode: str = "two_way", draws: int = BOOTSTRAP,
             "coverage": round(coverage, 4), "draws": draws, "seed": seed, "mode": mode}
 
 
+def citl_bounds(xs: list) -> list | None:
+    """Calibration-in-the-large over the whole primary population, bounded
+    consistently with the event-rate bounds: mean forecast minus the upper
+    and the lower event rate."""
+    rb = rate_bounds(xs)
+    if rb is None:
+        return None
+    mf = sum(x["forecast"] for x in xs) / len(xs)
+    return [round(mf - rb[1], 6), round(mf - rb[0], 6)]
+
+
 def metrics(xs: list, descriptive: bool = False) -> dict:
-    """The preregistered metrics of one stratum. descriptive: counts, point
-    values and bounds only (no interval, no reliability, no AUC): a small or
-    exploratory sample is never read as evidence."""
-    ident = [x for x in xs if x["value"] is not None]
+    """The preregistered metrics of one stratum. The primary population is
+    the event / non-event / timing-uncertain observations: '_identified'
+    scores use the identified ones only, '_bounds_full' the exact range
+    over the whole primary population. Censored cancellations are outside
+    it and enter only the cancellation-as-failure sensitivity (scored 0).
+    descriptive: counts, point values and bounds only (no interval, no
+    reliability, no AUC): a small or exploratory sample is never evidence."""
+    prim = [x for x in xs if x["state"] in PRIMARY_STATES]
+    cens = [x for x in xs if x["state"] in CENSORED_STATES]
+    ident = [x for x in prim if x["value"] is not None]
     pairs = [(x["forecast"], x["value"]) for x in ident]
-    out: dict = {"n": len(xs), "identified": len(ident),
-                 "timing_uncertain": len(xs) - len(ident),
-                 "descriptive_only": descriptive}
-    if not xs:
+    out: dict = {"n": len(prim), "identified": len(ident),
+                 "timing_uncertain": len(prim) - len(ident),
+                 "censored": len(cens), "descriptive_only": descriptive}
+    if not prim:
         return out
     events = sum(int(e) for _, e in pairs)
     b = brier(pairs)
-    any_unit = [(x["forecast"], x["any_unit"]) for x in xs if x["any_unit"] is not None]
+    any_unit = [(x["forecast"], x["any_unit"]) for x in prim if x["any_unit"] is not None]
     b_any = brier(any_unit)
+    as_fail = prim + [dict(x, value=0.0) for x in cens]
     out.update({
         "events": events, "non_events": len(pairs) - events,
-        "mean_forecast": round(sum(x["forecast"] for x in xs) / len(xs), 4),
+        "mean_forecast": round(sum(x["forecast"] for x in prim) / len(prim), 4),
         "event_rate_identified": round(events / len(pairs), 4) if pairs else None,
-        "event_rate_bounds": rate_bounds(xs),
+        "event_rate_bounds_full": rate_bounds(prim),
         "brier_identified": round(b, 4) if b is not None else None,
-        "brier_bounds": brier_bounds(xs),
+        "brier_bounds_full": brier_bounds(prim),
+        "citl_identified": round(_wcitl([(1, c, e) for c, e in pairs]), 4) if pairs else None,
+        "citl_bounds_full": citl_bounds(prim),
+        "cancellation_as_failure": {
+            "population": "primary + censored cancellations (both kinds) scored 0",
+            "n": len(as_fail), "brier_bounds_full": brier_bounds(as_fail),
+            "event_rate_bounds_full": rate_bounds(as_fail),
+            "citl_bounds_full": citl_bounds(as_fail)},
         "brier_any_unit": round(b_any, 4) if b_any is not None else None,
-        "semantics_disagree": sum(1 for x in xs if x["semantics_disagree"]),
+        "semantics_disagree": sum(1 for x in prim if x["semantics_disagree"]),
         "states_by_conditional_lag": {
-            f"{lag:g}h": dict(sorted(_count(x["by_lag"][f"{lag:g}h"] for x in xs).items()))
+            f"{lag:g}h": dict(sorted(_count(x["by_lag"].get(f"{lag:g}h") for x in prim)
+                                     .items()))
             for lag in LAGS_H}})
     if descriptive or not pairs:
         return out
     area = auc(pairs)
+    hold = {}
+    for flag in (0, 1):
+        hp = [(x["forecast"], x["value"]) for x in ident if x.get("holdout", 0) == flag]
+        hb = brier(hp)
+        hold["holdout_items" if flag else "other_items"] = {
+            "identified": len(hp), "brier_identified": round(hb, 4) if hb is not None else None}
     out.update({
-        "calibration_in_the_large": round(_wcitl([(1, c, e) for c, e in pairs]), 4),
-        "brier_ci_two_way": bootstrap(xs, _wbrier),
-        "brier_ci_item": bootstrap(xs, _wbrier, "item"),
-        "brier_ci_day": bootstrap(xs, _wbrier, "day", min_items=0),
-        "citl_ci_two_way": bootstrap(xs, _wcitl),
+        "brier_ci_two_way": bootstrap(prim, _wbrier),
+        "brier_ci_item": bootstrap(prim, _wbrier, "item"),
+        "brier_ci_day": bootstrap(prim, _wbrier, "day", min_items=0),
+        "citl_ci_two_way": bootstrap(prim, _wcitl),
         "reliability": reliability(pairs),
-        "auc": round(area, 4) if area is not None else None})
+        "auc": round(area, 4) if area is not None else None,
+        "item_holdout_secondary": hold})
     return out
 
 
@@ -1234,11 +1317,17 @@ def planning_projection(conn, region: str) -> dict:
                     " the design effect"}
 
 
-# -- the approval manifest and the fail-closed evaluation (review P0-89) -----------------------
+# -- the approval manifest and the fail-closed evaluation (reviews P0-89, P0-89b, P0-89c) -----
 MANIFEST_FIELDS = ("design_sha256", "design", "approval")
 APPROVAL_FIELDS = ("status", "approved_by", "approved_at", "confirmatory_start",
                    "reading_date", "allowed_addon_versions", "allowed_record_versions",
                    "allowed_model_versions", "strata", "operational_acceptance")
+# The identity (sha256 of the canonical JSON) of every independently approved
+# manifest, each added by a reviewed commit with its approval record. A
+# manifest that is structurally valid but not listed here authorises nothing.
+APPROVED_MANIFESTS: dict[str, dict] = {}
+MANIFEST_LEVELS = ("invalid", "draft", "structurally_invalid", "structurally_valid",
+                   "independently_approved")
 
 
 def draft_manifest() -> dict:
@@ -1254,8 +1343,15 @@ def draft_manifest() -> dict:
                          "operational_acceptance": None}}
 
 
+def manifest_identity(manifest) -> str | None:
+    """The complete manifest's identity: dates, versions, strata and the
+    acceptance evidence all included."""
+    return sha256(canonical(manifest)) if isinstance(manifest, dict) else None
+
+
 def manifest_problems(manifest: dict | None, cutoff: int) -> list[str]:
-    """Every reason the manifest cannot authorise a confirmatory reading."""
+    """Every structural reason the manifest cannot authorise a reading
+    (approval identity and evidence verification: manifest_status)."""
     if not isinstance(manifest, dict):
         return ["no approval manifest"]
     bad = [f"manifest field missing: {k}" for k in MANIFEST_FIELDS if k not in manifest]
@@ -1283,8 +1379,9 @@ def manifest_problems(manifest: dict | None, cutoff: int) -> list[str]:
         bad.append("no valid reading date after the start")
     elif cutoff < reading + (max(HORIZONS) + oc.MATURE_H) * 3600:
         bad.append("evidence cutoff before the reading date plus maturity")
-    for k in ("allowed_addon_versions", "allowed_record_versions", "strata"):
-        if not a[k]:
+    for k in ("allowed_addon_versions", "allowed_record_versions", "allowed_model_versions",
+              "strata"):
+        if not a[k]:          # an empty list never means "every one"
             bad.append(f"no {k.replace('_', ' ')}")
     oa = a["operational_acceptance"]
     if not isinstance(oa, dict) or not oa.get("accepted_at") or not oa.get("evidence") \
@@ -1296,46 +1393,171 @@ def manifest_problems(manifest: dict | None, cutoff: int) -> list[str]:
     return bad
 
 
+def verify_acceptance(manifest: dict | None, evidence_root: Path | None) -> list[str]:
+    """The operational acceptance document is read and its SHA-256 compared
+    with the recorded one. A name and a hash string alone verify nothing."""
+    oa = (((manifest or {}).get("approval") or {}).get("operational_acceptance") or {})
+    ev = oa.get("evidence") or {} if isinstance(oa, dict) else {}
+    doc, want = ev.get("document"), ev.get("sha256")
+    if not doc or not want:
+        return ["operational acceptance document not given"]
+    if evidence_root is None:
+        return ["operational acceptance document not verified (no evidence folder)"]
+    root = Path(evidence_root).resolve()
+    path = (root / doc).resolve()
+    if root != path and root not in path.parents:
+        return ["operational acceptance document outside the evidence folder"]
+    if not path.is_file():
+        return ["operational acceptance document not found"]
+    if ci.file_sha256(path) != want:
+        return ["operational acceptance document does not match its recorded sha256"]
+    return []
+
+
+def manifest_status(manifest: dict | None, cutoff: int,
+                    evidence_root: Path | None = None) -> dict:
+    """draft / structurally invalid / structurally valid / independently
+    approved (structurally valid, its acceptance document verified and its
+    identity recorded in APPROVED_MANIFESTS), with every problem."""
+    ident = manifest_identity(manifest)
+    structural = manifest_problems(manifest, cutoff)
+    if not isinstance(manifest, dict):
+        return {"identity": None, "level": "invalid", "problems": structural}
+    status = ((manifest.get("approval") or {}).get("status"))
+    evidence = verify_acceptance(manifest, evidence_root)
+    pinned = ident in APPROVED_MANIFESTS
+    problems = structural + evidence + ([] if pinned else [
+        "manifest identity not recorded in APPROVED_MANIFESTS"])
+    if status == "draft":
+        level = "draft"
+    elif structural:
+        level = "structurally_invalid"
+    elif evidence or not pinned:
+        level = "structurally_valid"
+    else:
+        level = "independently_approved"
+    return {"identity": ident, "level": level, "problems": problems,
+            "acceptance_document_verified": not evidence, "identity_recorded": pinned}
+
+
+def preflight_problems(preflight: dict | None) -> list[str]:
+    """The prospective preflight (review P1-90b), blocking: the production
+    temporal preflight must be 'ok' (no input after the statistics time, one
+    vintage), and the evidence availability must reach the event cutoff
+    (evidence of events up to the cutoff had time to be imported)."""
+    if not isinstance(preflight, dict):
+        return ["no preflight"]
+    bad = []
+    prod = (preflight.get("production") or {}).get("preflight") or {}
+    if prod.get("status") != "ok":
+        bad.append("production temporal preflight refused or missing")
+    times = preflight.get("times") or {}
+    cut, avail = times.get("outcome_event_cutoff"), times.get("evidence_available_by")
+    if not isinstance(cut, int) or not isinstance(avail, int) or avail < cut:
+        bad.append("evidence availability before the event cutoff")
+    return bad
+
+
+COHORTS = ("exploratory", "out_of_window", "incompatible", "confirmatory")
+
+
+def cohorts(obs: list, manifest: dict | None, cutoff: int) -> dict:
+    """Every journal forecast observation in exactly one cohort, before any
+    scoring: exploratory (no approved window, or before its start),
+    out_of_window (at or after the reading date, or immature), incompatible
+    (in the window but not confirmatory-eligible), confirmatory. The
+    original denominator is kept per stratum."""
+    a = ((manifest or {}).get("approval") or {}) if isinstance(manifest, dict) else {}
+    start, reading = a.get("confirmatory_start"), a.get("reading_date")
+    window = isinstance(start, int) and isinstance(reading, int)
+    out: dict = {c: [] for c in COHORTS}
+    counts: dict = defaultdict(lambda: {"all": 0, **{c: 0 for c in COHORTS}})
+    for x in obs:
+        if not window or x["at"] < start:
+            c = "exploratory"
+        elif x["at"] >= reading or x["horizon"] is None \
+                or x["at"] + (x["horizon"] + oc.MATURE_H) * 3600 > cutoff:
+            c = "out_of_window"
+        elif not x.get("confirmatory_eligible"):
+            c = "incompatible"
+        else:
+            c = "confirmatory"
+        out[c].append(x)
+        counts[x["key"]]["all"] += 1
+        counts[x["key"]][c] += 1
+    return {"window": {"start": start, "reading_date": reading} if window else None,
+            "counts": {k: counts[k] for k in sorted(counts)},
+            "total": len(obs), **out}
+
+
 def _observation_problems(x: dict, a: dict, cutoff: int) -> list[str]:
     bad = []
     if not x.get("recorded"):
         bad.append("reconstructed forecast")
     if not x.get("confirmatory_eligible"):
         bad.append("not confirmatory-eligible")
+    if x.get("state") not in SCORABLE_STATES:
+        bad.append("outcome not scorable")
     if x["key"] not in a["strata"]:
         bad.append("undeclared stratum")
     if x["at"] < a["confirmatory_start"] or x["at"] >= a["reading_date"]:
         bad.append("outside the confirmatory window")
-    if x["at"] + (x["horizon"] + oc.MATURE_H) * 3600 > cutoff:
+    if x["horizon"] is None or x["at"] + (x["horizon"] + oc.MATURE_H) * 3600 > cutoff:
         bad.append("immature")
     if str(x.get("addon_version")) not in map(str, a["allowed_addon_versions"]):
         bad.append("addon version not allowed")
     if str(x.get("journal_version")) not in map(str, a["allowed_record_versions"]):
         bad.append("record version not allowed")
-    if a["allowed_model_versions"] and x.get("model_versions") not in \
-            a["allowed_model_versions"]:
+    if x.get("model_versions") not in a["allowed_model_versions"]:
         bad.append("model version not allowed")
     return bad
 
 
+PROTOCOL_OUTPUTS = {
+    "brier_identified_and_full_bounds": "implemented",
+    "calibration_in_the_large_identified_and_full_bounds": "implemented",
+    "event_rate_bounds": "implemented",
+    "cancellation_as_failure_sensitivity": "implemented (bounds)",
+    "any_unit_semantics_sensitivity": "implemented (Brier point value)",
+    "two_way_item_day_intervals": "implemented (Brier, calibration-in-the-large)",
+    "item_and_day_interval_sensitivities": "implemented (Brier)",
+    "reliability_and_ece": "implemented on identified outcomes only (no bounds over"
+                           " timing-uncertain outcomes)",
+    "auc": "implemented on identified outcomes only",
+    "brier_skill_vs_exploratory_base_rate": "implemented",
+    "item_holdout_secondary_check": "implemented (Brier on identified outcomes)",
+    "conditional_lag_sensitivities": "partial: outcome states per assumed lag; no metrics"
+                                     " recomputed per lag",
+    "override_population_evaluation": "not implemented: declared as a separate population,"
+                                      " not yet scored",
+    "paired_challenger_comparison_and_power": "not implemented: no challenger (10H)",
+}
+
+
 def evaluate(obs: list, manifest: dict | None, cutoff: int,
-             reference: list | None = None) -> dict:
-    """Score recorded forecasts per declared stratum, only when the approved
-    manifest and every preregistered condition hold; otherwise
-    'not_evaluable' with every reason. Every declared stratum is reported,
-    with zero observations too. reference: exploratory observations for the
-    base rate (embargoed, never in the window). Project readiness = every
-    declared stratum evaluated."""
-    reasons_all = manifest_problems(manifest, cutoff)
-    a = (manifest or {}).get("approval") or {}
+             reference: list | None = None, *, preflight: dict | None = None,
+             evidence_root: Path | None = None) -> dict:
+    """Score the CONFIRMATORY cohort (cohorts()) per declared stratum, only
+    when the manifest is independently approved, its acceptance document
+    verified, the preflight passes and every preregistered condition holds;
+    otherwise 'not_evaluable' with every reason. An invalid observation
+    explicitly included makes its stratum fail. Every declared stratum is
+    reported, with zero observations too. reference: exploratory
+    observations for the base rate (embargoed, never in the window).
+    Project readiness = every declared stratum evaluated."""
+    mstat = manifest_status(manifest, cutoff, evidence_root)
+    reasons_all = list(mstat["problems"]) + preflight_problems(preflight)
+    a = (manifest or {}).get("approval") or {} if isinstance(manifest, dict) else {}
     declared = list(a.get("strata") or [])
     for x in obs:
         if x["key"] not in declared:
             declared.append(x["key"])
-    dup_d = [d for d, n in _count(x.get("decision") for x in obs).items() if d and n > 1]
-    dup_p = [p for p, n in _count(x.get("post") for x in obs).items() if p and n > 1]
-    if dup_d or dup_p or any(not x.get("decision") for x in obs):
-        reasons_all.append("observation identity not unique or missing")
+    ids = _count(x.get("forecast_id") for x in obs)
+    posts = _count((x.get("post"), x["key"]) for x in obs)
+    if any(not x.get("forecast_id") for x in obs) or any(n > 1 for n in ids.values()) \
+            or any(p[0] and n > 1 for p, n in posts.items()):
+        reasons_all.append("forecast identity not unique or missing (decision, horizon, kind;"
+                           " post per stratum)")
     m = PREREGISTRATION["minimum_sample"]
     by: dict = defaultdict(list)
     for x in obs:
@@ -1354,41 +1576,43 @@ def evaluate(obs: list, manifest: dict | None, cutoff: int,
             for x in xs:
                 reasons += [f"observation: {w}" for w in _observation_problems(x, a, cutoff)]
         reasons = sorted(set(reasons), key=reasons.index)
-        clus = clusters(xs).get(key, {})
+        prim = [x for x in xs if x.get("state") in PRIMARY_STATES]
+        clus = clusters(prim).get(key, {}) if prim else {}
         d = (clus.get("dependence") or {}).get("two_way_design_effect")
         if d is None:
             reasons.append("design effect unidentified")
         need = math.ceil(m["per_stratum"] * max(1.0, d or 1.0))
-        if len(xs) < need:
-            reasons.append(f"{len(xs)} observations < {need}")
+        if len(prim) < need:
+            reasons.append(f"{len(prim)} observations < {need}")
         if clus.get("items", 0) < m["items"]:
             reasons.append(f"{clus.get('items', 0)} items < {m['items']}")
         if clus.get("days", 0) < m["days"]:
             reasons.append(f"{clus.get('days', 0)} days < {m['days']}")
         if (clus.get("largest_item_share") or 0) > m["max_item_share"]:
             reasons.append("one item above the maximum share")
-        unc = sum(1 for x in xs if x["value"] is None) / len(xs)
+        unc = sum(1 for x in prim if x["value"] is None) / len(prim) if prim else 1.0
         if unc > m["max_timing_uncertain_share"]:
             reasons.append(f"timing-uncertain share {unc:.2f} above"
                            f" {m['max_timing_uncertain_share']}")
-        ev = sum(int(x["value"]) for x in xs if x["value"] is not None)
-        nev = sum(1 for x in xs if x["value"] == 0)
+        ev = sum(int(x["value"]) for x in prim if x["value"] is not None)
+        nev = sum(1 for x in prim if x["value"] == 0)
         if ev < m["events"] or nev < m["non_events"]:
             reasons.append("too few events or non-events")
         res = metrics(xs) if not reasons else None
         if res is not None and ((res["brier_ci_two_way"] or {}).get("interval") is None):
             reasons.append("two-way bootstrap interval not valid")
         if reasons:
-            strata[key] = {"status": "not_evaluable", "reasons": reasons, "n": len(xs)}
+            strata[key] = {"status": "not_evaluable", "reasons": reasons, "n": len(prim)}
             continue
         assert res is not None
         start = a["confirmatory_start"]
         ref = [y for y in (reference or []) if y["key"] == key and y["value"] is not None
-               and y.get("recorded") and y["at"] + (y["horizon"] + oc.MATURE_H) * 3600 < start
-               and y.get("decision") not in {x.get("decision") for x in xs}]
+               and y.get("state") in PRIMARY_STATES and y.get("recorded")
+               and y["at"] + (y["horizon"] + oc.MATURE_H) * 3600 < start
+               and y.get("forecast_id") not in ids]
         if ref:
             base = sum(y["value"] for y in ref) / len(ref)
-            ident = [(x["forecast"], x["value"]) for x in xs if x["value"] is not None]
+            ident = [(x["forecast"], x["value"]) for x in prim if x["value"] is not None]
             bref = brier([(base, e) for _c, e in ident]) or 0
             res["brier_skill_vs_exploratory_base_rate"] = (
                 round(1 - (res["brier_identified"] or 0) / bref, 4) if bref else None)
@@ -1396,10 +1620,11 @@ def evaluate(obs: list, manifest: dict | None, cutoff: int,
         strata[key] = {"status": "evaluated", "metrics": res}
     evaluated = [k for k, s in strata.items() if s["status"] == "evaluated"]
     return {"design_sha256": prereg_sha256(), "pinned_sha256": PREREG_DESIGN_SHA256,
-            "strata": strata, "global_reasons": reasons_all,
+            "manifest": mstat, "strata": strata, "global_reasons": reasons_all,
             "strata_evaluated": evaluated,
             "project_status": "evaluated" if strata and len(evaluated) == len(strata)
             else "not_evaluable",
+            "protocol_outputs": PROTOCOL_OUTPUTS,
             "note": "readiness per stratum is not readiness of the project; no correction is"
                     " chosen on these observations"}
 
@@ -1415,7 +1640,7 @@ def track_status(jf: dict, evaluation: dict, review: dict) -> dict:
               " pictures; D1 neutral, D4 off (reports 25, 25A)"},
         "C": {"status": evaluation["project_status"], "confirmatory_eligible": eligible,
               "why": "no record version provides the forecast source and quantity basis;"
-                     " see the funnels and the evaluation reasons"},
+                     " see the funnels, cohorts and evaluation reasons"},
         "D": {"status": "not_evaluable", "why": "gear variant chances are never recorded per"
               " decision (Data.ChanceFor); a recorded gear forecast is needed first"},
         "E": {"status": "not_evaluable", "why": "economic champion (the approved baseline"
@@ -1424,7 +1649,7 @@ def track_status(jf: dict, evaluation: dict, review: dict) -> dict:
 
 
 def compute(conn, region: str, times: dict, provenance: dict | None = None,
-            manifest: dict | None = None) -> dict:
+            manifest: dict | None = None, evidence_root: Path | None = None) -> dict:
     gear = _gear(conn)
     cut = times["outcome_event_cutoff"]
     jf = journal_funnel(conn, region, times, gear)
@@ -1449,7 +1674,11 @@ def compute(conn, region: str, times: dict, provenance: dict | None = None,
     for x in lobs:
         lby[x["key"]].append(x)
     review = reconfigure_review()
-    evaluation = evaluate(jobs, manifest if manifest is not None else draft_manifest(), cut)
+    man = manifest if manifest is not None else draft_manifest()
+    coh = cohorts(jobs, man, cut)
+    preflight = {"production": (provenance or {}).get("temporal_preflight"), "times": times}
+    evaluation = evaluate(coh["confirmatory"], man, cut, reference=coh["exploratory"],
+                          preflight=preflight, evidence_root=evidence_root)
     report: dict = {
         "header": {"readiness_version": READINESS_VERSION, "semantics_version": SEMANTICS_VERSION,
                    "region": region, "times": times,
@@ -1460,6 +1689,9 @@ def compute(conn, region: str, times: dict, provenance: dict | None = None,
         "track_status": track_status(jf, evaluation, review),
         "reconfigure_review": review,
         "journal": jf,
+        "cohorts": {"window": coh["window"], "counts": coh["counts"], "total": coh["total"],
+                    "note": "every journal forecast observation is in exactly one cohort;"
+                            " only the confirmatory one is scored"},
         "legacy_exploratory": {**lf, "metrics": {k: metrics(v, descriptive=True)
                                                  for k, v in sorted(lby.items())}},
         "prospective": pro, "horizon_usage": horizon_usage(conn, region),
@@ -1469,8 +1701,8 @@ def compute(conn, region: str, times: dict, provenance: dict | None = None,
         "gate": {"project_ready": evaluation["project_status"] == "evaluated",
                  "strata_ready": evaluation["strata_evaluated"],
                  "fitting": "pending: no model is fitted, no correction chosen",
-                 "confirmatory_evaluation": "pending until the manifest is approved and a"
-                                            " stratum is evaluable"}}
+                 "confirmatory_evaluation": "pending until an independently approved manifest"
+                                            " opens a window and a stratum is evaluable"}}
     report["header"]["report_sha256"] = sha256(canonical(report))
     return report
 
@@ -1521,7 +1753,8 @@ def run(folder: Path, stamp: str, work: Path, out: Path, settings: dict | None =
                     "schema_after_migration": ci.schema_of(conn),
                     "times_note": "the evidence event cutoff, the import availability and"
                                   " the statistics computation time are kept apart"}
-            rep = compute(conn, REGION, times, prov, manifest)
+            rep = compute(conn, REGION, times, prov, manifest,
+                          Path(manifest_path).resolve().parent if manifest_path else None)
         finally:
             conn.close()
     finally:

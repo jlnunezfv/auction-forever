@@ -6,6 +6,7 @@ evaluation, two-way dependence and the Track A review of the Reconfigure
 rules."""
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 
@@ -321,7 +322,8 @@ def test_the_legacy_funnel_is_exploratory_and_descriptive(db):
     assert "never confirmatory" in lf["status"]
     m = rg.metrics(lf["_obs"], descriptive=True)
     assert m["descriptive_only"] and "brier_ci_two_way" not in m
-    assert m["timing_uncertain"] == 1 and m["brier_bounds"][0] < m["brier_bounds"][1]
+    assert m["timing_uncertain"] == 1
+    assert m["brier_bounds_full"][0] < m["brier_bounds_full"][1]
 
 
 # -- metrics, dependence and power (review P1-90) -----------------------------------------------
@@ -351,7 +353,8 @@ def synthetic(n=900, items=60, days=20, start=None, uncertain=0, key="8h|general
                "by_lag": {f"{lag:g}h": "event" for lag in rg.LAGS_H},
                "item": i % items, "variant": f"{i % items}:", "day": i % days,
                "at": start + (i % days) * 86400 + i, "recorded": True,
-               "decision": f"d{i}", "post": f"p{i}", "addon_version": "2.11.0",
+               "decision": f"d{i}", "post": f"p{i}", "forecast_id": f"d{i}|8|general",
+               "addon_version": "2.11.0",
                "journal_version": 3, "model_versions": "m",
                "confirmatory_eligible": True}
         rec.update(over)
@@ -386,7 +389,14 @@ def test_paired_power_is_not_the_precision_reference():
     assert "not computable" in r["comparison_power"]
 
 
-# -- the fail-closed evaluation (review P0-89) --------------------------------------------------
+# -- the fail-closed evaluation (reviews P0-89, P0-89b, P0-89c, P1-90b) ------------------------
+ACCEPT_TEXT = b"operational acceptance record\n"
+ACCEPT_SHA = hashlib.sha256(ACCEPT_TEXT).hexdigest()
+READ = rg.PREREG_NOT_BEFORE + 40 * 86400
+PREFLIGHT_OK = {"production": {"preflight": {"status": "ok"}},
+                "times": {"outcome_event_cutoff": READ, "evidence_available_by": READ}}
+
+
 def approved(**over):
     m = rg.draft_manifest()
     a = m["approval"]
@@ -395,24 +405,52 @@ def approved(**over):
               "confirmatory_start": rg.PREREG_NOT_BEFORE,
               "reading_date": rg.PREREG_NOT_BEFORE + 30 * 86400,
               "allowed_addon_versions": ["2.11.0"], "allowed_record_versions": [3],
-              "allowed_model_versions": [],
+              "allowed_model_versions": ["m"],
               "strata": ["8h|general_full_stack"],
               "operational_acceptance": {"accepted_at": rg.PREREG_NOT_BEFORE - 3600,
                                          "evidence": {"document": "acceptance.md",
-                                                      "sha256": "ab" * 32}}})
+                                                      "sha256": ACCEPT_SHA}}})
     a.update(over)
     return json.loads(json.dumps(m))
 
 
-READ = rg.PREREG_NOT_BEFORE + 40 * 86400
+def renamed(xs, prefix):
+    return [dict(y, decision=prefix + y["decision"], post=prefix + y["post"],
+                 forecast_id=prefix + y["forecast_id"]) for y in xs]
 
 
-def test_evaluation_runs_only_with_an_approved_manifest_and_a_valid_cohort():
-    ok = rg.evaluate(synthetic(), approved(), READ)
+@pytest.fixture
+def ev(tmp_path, monkeypatch):
+    """evaluate() with a real acceptance document in an evidence folder, the
+    manifest's identity recorded (record=False: not recorded) and a passing
+    preflight, unless the test overrides them."""
+    (tmp_path / "acceptance.md").write_bytes(ACCEPT_TEXT)
+    registry: dict = {}
+    monkeypatch.setattr(rg, "APPROVED_MANIFESTS", registry)
+
+    def run(obs, manifest, cutoff=READ, record=True, **kw):
+        if record and isinstance(manifest, dict):
+            registry[rg.manifest_identity(manifest)] = {"approved_by": "test"}
+        kw.setdefault("preflight", PREFLIGHT_OK)
+        kw.setdefault("evidence_root", tmp_path)
+        return rg.evaluate(obs, manifest, cutoff, **kw)
+    run.root = tmp_path
+    return run
+
+
+def test_evaluation_runs_only_with_an_approved_manifest_and_a_valid_cohort(ev):
+    m = approved()
+    ok = ev(synthetic(), m)
     assert ok["project_status"] == "evaluated", ok["strata"]
-    m = ok["strata"]["8h|general_full_stack"]["metrics"]
-    assert m["n"] == 900 and m["brier_ci_two_way"]["interval"]
-    assert m["brier_bounds"][0] == m["brier_bounds"][1]
+    assert ok["manifest"]["level"] == "independently_approved"
+    assert ok["manifest"]["identity"] == rg.manifest_identity(m)
+    assert ok["manifest"]["acceptance_document_verified"]
+    assert set(ok["protocol_outputs"]) >= {"override_population_evaluation",
+                                            "paired_challenger_comparison_and_power"}
+    r = ok["strata"]["8h|general_full_stack"]["metrics"]
+    assert r["n"] == 900 and r["brier_ci_two_way"]["interval"]
+    assert r["brier_bounds_full"][0] == r["brier_bounds_full"][1]
+    assert r["brier_bounds_full"][0] == pytest.approx(r["brier_identified"], abs=1e-4)
 
 
 @pytest.mark.parametrize("manifest, reason", [
@@ -422,24 +460,87 @@ def test_evaluation_runs_only_with_an_approved_manifest_and_a_valid_cohort():
     (approved(reading_date=rg.PREREG_NOT_BEFORE), "reading date"),
     (approved(operational_acceptance=None), "operational acceptance evidence missing"),
     (approved(operational_acceptance={"accepted_at": rg.PREREG_NOT_BEFORE + 1,
-                                      "evidence": {"document": "a", "sha256": "b"}}),
+                                      "evidence": {"document": "acceptance.md",
+                                                   "sha256": ACCEPT_SHA}}),
      "later than the confirmatory start"),
     (approved(allowed_addon_versions=[]), "no allowed addon versions"),
+    (approved(allowed_model_versions=[]), "no allowed model versions"),
     ({**approved(), "design_sha256": "x"}, "pinned"),
 ])
-def test_evaluation_fails_closed_on_the_manifest(manifest, reason):
-    r = rg.evaluate(synthetic(), manifest, READ)
+def test_evaluation_fails_closed_on_the_manifest(ev, manifest, reason):
+    r = ev(synthetic(), manifest)
     assert r["project_status"] == "not_evaluable"
     assert any(reason in w for w in r["global_reasons"]), r["global_reasons"]
 
 
-def test_a_caller_boolean_cannot_accept_the_journal():
+def test_an_empty_model_version_list_authorises_no_version(ev):
+    r = ev(synthetic(), approved(allowed_model_versions=[]))
+    assert r["manifest"]["level"] == "structurally_invalid"
+    assert r["project_status"] == "not_evaluable"
+    bad = approved(allowed_model_versions=["other"])
+    s = ev(synthetic(), bad)["strata"]["8h|general_full_stack"]
+    assert "observation: model version not allowed" in s["reasons"]
+
+
+@pytest.mark.parametrize("change, reason", [
+    (lambda root: (root / "acceptance.md").write_bytes(b"edited"),
+     "does not match its recorded sha256"),
+    (lambda root: (root / "acceptance.md").unlink(), "not found"),
+])
+def test_the_acceptance_document_is_verified_against_its_hash(ev, change, reason):
+    change(ev.root)
+    r = ev(synthetic(), approved())
+    assert r["manifest"]["level"] == "structurally_valid"
+    assert not r["manifest"]["acceptance_document_verified"]
+    assert any(reason in w for w in r["global_reasons"]), r["global_reasons"]
+    assert r["project_status"] == "not_evaluable"
+
+
+def test_a_caller_supplied_name_and_hash_are_not_evidence(ev):
+    r = ev(synthetic(), approved(), evidence_root=None)
+    assert any("no evidence folder" in w for w in r["global_reasons"])
+    out = approved(operational_acceptance={
+        "accepted_at": rg.PREREG_NOT_BEFORE - 3600,
+        "evidence": {"document": "../outside.md", "sha256": ACCEPT_SHA}})
+    (ev.root.parent / "outside.md").write_bytes(ACCEPT_TEXT)
+    r2 = ev(synthetic(), out)
+    assert any("outside the evidence folder" in w for w in r2["global_reasons"])
     with pytest.raises(TypeError):
         rg.evaluate(synthetic(), approved(), READ, operationally_accepted=True)
 
 
-def test_the_cutoff_must_cover_the_reading_date():
-    r = rg.evaluate(synthetic(), approved(), rg.PREREG_NOT_BEFORE + 31 * 86400)
+def test_a_valid_manifest_must_be_recorded_as_approved(ev):
+    r = ev(synthetic(), approved(), record=False)
+    assert r["manifest"]["level"] == "structurally_valid"
+    assert r["manifest"]["acceptance_document_verified"]
+    assert "manifest identity not recorded in APPROVED_MANIFESTS" in r["global_reasons"]
+    assert r["project_status"] == "not_evaluable"
+    # the identity binds the whole manifest: a changed date is a different manifest
+    m = approved()
+    ev(synthetic(), m)
+    later = approved(reading_date=m["approval"]["reading_date"] + 86400)
+    assert rg.manifest_identity(later) != rg.manifest_identity(m)
+    assert rg.manifest_status(later, READ, ev.root)["level"] == "structurally_valid"
+    assert rg.manifest_status(rg.draft_manifest(), READ, ev.root)["level"] == "draft"
+    assert rg.manifest_status(None, READ)["level"] == "invalid"
+
+
+@pytest.mark.parametrize("preflight, reason", [
+    (None, "no preflight"),
+    ({**PREFLIGHT_OK, "production": {"preflight": {"status": "refused"}}},
+     "temporal preflight refused"),
+    ({**PREFLIGHT_OK, "times": {"outcome_event_cutoff": READ,
+                                "evidence_available_by": READ - 1}},
+     "evidence availability before the event cutoff"),
+])
+def test_a_refused_preflight_blocks_the_evaluation(ev, preflight, reason):
+    r = ev(synthetic(), approved(), preflight=preflight)
+    assert r["project_status"] == "not_evaluable"
+    assert any(reason in w for w in r["global_reasons"]), r["global_reasons"]
+
+
+def test_the_cutoff_must_cover_the_reading_date(ev):
+    r = ev(synthetic(), approved(), rg.PREREG_NOT_BEFORE + 31 * 86400)
     assert any("reading date plus maturity" in w for w in r["global_reasons"])
 
 
@@ -453,49 +554,114 @@ def test_the_cutoff_must_cover_the_reading_date():
     (synthetic(start=rg.PREREG_NOT_BEFORE - 86400 * 3), "outside the confirmatory window"),
     (synthetic(addon_version="2.10.1"), "addon version not allowed"),
     (synthetic(journal_version=2), "record version not allowed"),
+    (synthetic(state="ambiguous_identity"), "outcome not scorable"),
 ])
-def test_evaluation_fails_closed_per_stratum(data, reason):
-    r = rg.evaluate(data, approved(), READ)
+def test_an_invalid_observation_included_explicitly_fails_its_stratum(ev, data, reason):
+    r = ev(data, approved())
     s = r["strata"]["8h|general_full_stack"]
     assert s["status"] == "not_evaluable"
     assert any(reason in w for w in s["reasons"]), s["reasons"]
 
 
-def test_duplicates_and_undeclared_strata_are_refused():
-    xs = synthetic()
-    xs[1]["decision"] = xs[0]["decision"]
-    r = rg.evaluate(xs, approved(), READ)
-    assert any("not unique" in w for w in r["global_reasons"])
-    other = synthetic(key="24h|general_full_stack")
-    r2 = rg.evaluate(synthetic() + [dict(o, decision="z" + o["decision"],
-                                         post="z" + o["post"]) for o in other],
-                     approved(), READ)
+def test_cohorts_keep_history_out_of_a_valid_prospective_cohort(ev):
+    m = approved()
+    old = renamed(synthetic(start=rg.PREREG_NOT_BEFORE - 60 * 86400, journal_version=1,
+                            confirmatory_eligible=False), "old")
+    bad = renamed(synthetic(n=40, confirmatory_eligible=False), "bad")
+    late = renamed(synthetic(n=10, start=m["approval"]["reading_date"]), "late")
+    good = synthetic()
+    c = rg.cohorts(old + bad + late + good, m, READ)
+    k = c["counts"]["8h|general_full_stack"]
+    assert (k["all"], k["exploratory"], k["incompatible"], k["out_of_window"],
+            k["confirmatory"]) == (900 + 40 + 10 + 900, 900, 40, 10, 900)
+    assert c["total"] == sum(k[x] for x in rg.COHORTS)
+    r = ev(c["confirmatory"], m, reference=c["exploratory"])
+    assert r["project_status"] == "evaluated", r["strata"]
+    # without an approved window everything is exploratory: nothing is scored
+    d = rg.cohorts(good, rg.draft_manifest(), READ)
+    assert len(d["exploratory"]) == 900 and d["confirmatory"] == [] and d["window"] is None
+
+
+def test_one_decision_may_carry_several_horizons_but_no_duplicate(ev):
+    m = approved(strata=["8h|general_full_stack", "24h|general_full_stack"])
+    eight = synthetic()
+    day = [dict(o, key="24h|general_full_stack", horizon=24,
+                forecast_id=o["decision"] + "|24|general") for o in synthetic(key="x")]
+    r = ev(eight + day, m, READ + 86400)
+    assert "forecast identity" not in " ".join(r["global_reasons"])
+    assert r["project_status"] == "evaluated", r["strata"]
+    dup = synthetic()
+    dup[1]["forecast_id"] = dup[0]["forecast_id"]
+    assert any("not unique" in w for w in ev(dup, approved())["global_reasons"])
+    same_post = synthetic()
+    same_post[1]["post"] = same_post[0]["post"]
+    assert any("not unique" in w for w in ev(same_post, approved())["global_reasons"])
+    missing = synthetic()
+    missing[0]["forecast_id"] = None
+    assert any("missing" in w for w in ev(missing, approved())["global_reasons"])
+
+
+def test_undeclared_strata_are_refused(ev):
+    other = renamed(synthetic(key="24h|general_full_stack"), "z")
+    r2 = ev(synthetic() + other, approved())
     assert r2["strata"]["8h|general_full_stack"]["status"] == "evaluated"
     assert "undeclared" in " ".join(r2["strata"]["24h|general_full_stack"]["reasons"])
     assert r2["project_status"] == "not_evaluable"
 
 
-def test_declared_strata_without_observations_are_reported():
+def test_declared_strata_without_observations_are_reported(ev):
     m = approved(strata=["8h|general_full_stack", "2h|general_full_stack", "8h|gear_variant"])
-    r = rg.evaluate(synthetic(), m, READ)
+    r = ev(synthetic(), m)
     assert r["strata"]["2h|general_full_stack"]["reasons"] == ["no observations"]
     assert "never recorded" in " ".join(r["strata"]["8h|gear_variant"]["reasons"])
     assert r["strata_evaluated"] == ["8h|general_full_stack"]
     assert r["project_status"] == "not_evaluable"
 
 
-def test_the_base_rate_reference_is_embargoed():
-    ref = synthetic(start=rg.PREREG_NOT_BEFORE - 60 * 86400, confirmatory_eligible=False)
-    ref = [dict(y, decision="r" + y["decision"]) for y in ref]
-    late = [dict(y, decision="l" + y["decision"], value=1.0)
-            for y in synthetic(n=30, start=rg.PREREG_NOT_BEFORE - 86400)]
-    a = rg.evaluate(synthetic(), approved(), READ, reference=ref)
-    b = rg.evaluate(synthetic(), approved(), READ, reference=ref + late)
+def test_the_base_rate_reference_is_embargoed(ev):
+    ref = renamed(synthetic(start=rg.PREREG_NOT_BEFORE - 60 * 86400,
+                            confirmatory_eligible=False), "r")
+    late = [dict(y, value=1.0) for y in
+            renamed(synthetic(n=30, start=rg.PREREG_NOT_BEFORE - 86400), "l")]
+    a = ev(synthetic(), approved(), reference=ref)
+    b = ev(synthetic(), approved(), reference=ref + late)
     ma = a["strata"]["8h|general_full_stack"]["metrics"]
     mb = b["strata"]["8h|general_full_stack"]["metrics"]
     assert ma["brier_skill_vs_exploratory_base_rate"] is not None
     assert ma["brier_skill_vs_exploratory_base_rate"] == \
         mb["brier_skill_vs_exploratory_base_rate"] and ma["reference_n"] == mb["reference_n"]
+
+
+# -- metric definitions (review P1-90b) ---------------------------------------------------------
+def test_citl_bounds_follow_the_event_rate_bounds():
+    xs = synthetic(n=100, uncertain=20)
+    lo, hi = rg.rate_bounds(xs)
+    mean_f = sum(x["forecast"] for x in xs) / len(xs)
+    c = rg.citl_bounds(xs)
+    assert c[0] == pytest.approx(mean_f - hi, abs=1e-6)
+    assert c[1] == pytest.approx(mean_f - lo, abs=1e-6)
+    m = rg.metrics(xs, descriptive=True)
+    assert m["event_rate_bounds_full"] == [lo, hi] and m["citl_bounds_full"] == c
+    ident = [x for x in xs if x["value"] is not None]
+    assert m["identified"] == 80 and m["citl_identified"] == pytest.approx(
+        sum(x["forecast"] for x in ident) / 80 - sum(x["value"] for x in ident) / 80,
+        abs=1e-4)
+
+
+def test_cancellation_as_failure_scores_the_censored_population():
+    prim = synthetic(n=60)
+    cens = [dict(o, state="censored_cancellation", value=None, lo=None, hi=None)
+            for o in renamed(synthetic(n=20), "c")]
+    m = rg.metrics(prim + cens, descriptive=True)
+    assert m["n"] == 60 and m["censored"] == 20
+    caf = m["cancellation_as_failure"]
+    assert caf["n"] == 80
+    e = sum(x["value"] for x in prim)
+    assert caf["event_rate_bounds_full"] == [round(e / 80, 6)] * 2
+    assert m["event_rate_bounds_full"] == [round(e / 60, 6)] * 2
+    expect = (sum((x["forecast"] - x["value"]) ** 2 for x in prim)
+              + sum(x["forecast"] ** 2 for x in cens)) / 80
+    assert caf["brier_bounds_full"][0] == pytest.approx(expect, abs=1e-5)
 
 
 # -- readiness on a database --------------------------------------------------------------------

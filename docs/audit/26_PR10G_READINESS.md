@@ -2,7 +2,7 @@
 
 Phase 0, after PR 10F (report 25) and the D1 safety change (report 25A).
 
-**Status:** version 2, after the independent review of 16-12-2026 (§12). The review approved the NOT READY conclusion and the decision not to recalibrate; the merge is not yet authorised. Nothing is fitted, recalibrated, activated or deployed. Sections 1-11 describe version 1; where §12 changes them, §12 prevails.
+**Status:** version 3, after the final independent review of 16-12-2026 (§13), which authorised the merge once its three corrections, the regression tests, a repeated real analysis and green CI were in place. The review approved the NOT READY conclusion and the decision not to recalibrate. Merge is not operational acceptance, activation or deployment. Nothing is fitted, recalibrated, activated or deployed. Sections 1-11 describe version 1, §12 version 2 and §13 version 3; a later section prevails.
 
 **Objective.** Find out whether the probabilities the app recorded match the events they claim. Valid prospective evidence is needed before anyone decides whether recalibration is necessary. This PR builds the gate and the preregistered evaluation. It does not fit a model to complete the roadmap.
 
@@ -354,3 +354,80 @@ The app-price proxy is the post's recorded "Sell within" price, which equals the
 | A closed gate need not block unrelated engineering | The gate is an offline report; nothing in the app depends on it |
 
 **Not done here (as asked):** no fitting, recalibration, economic change or activation. PR 10G.2 (forecast coverage and Decision Journal design) waits until these corrections are accepted.
+
+## 13. Final independent review of 16-12-2026 (version 3)
+
+The review approved the scientific conclusion, the methodological corrections of §12 and the architecture, and authorised the merge after three localised corrections. Version 3 changes the evaluation design, so the preregistration is now **version 3**, pinned as `PREREG_DESIGN_SHA256 = c6f9b443…`, with the draft manifest `docs/audit/evidence/10g_preregistration_v3.json`. The v2 file is kept unchanged. No confirmatory window has started: the manifest is a draft, and `APPROVED_MANIFESTS` is empty.
+
+### 13.1 P0-89b: approval and evidence integrity — Confirmed, corrected
+
+- **The acceptance document is verified.** `verify_acceptance` reads it relative to the evidence folder (the folder of the manifest given with `--manifest`) and compares its SHA-256 with the one recorded in the manifest. It refuses in four cases: no evidence folder, a path outside that folder, a missing file, or a hash that does not match. A document name and a hash string supplied by a caller verify nothing.
+- **Model versions are explicit.** An empty `allowed_model_versions` is a structural problem. The check is a plain membership test, with no "empty means every version" shortcut.
+- **Approval identity.** `manifest_identity` = SHA-256 of the complete canonical manifest: design, dates, versions, strata and acceptance evidence. A manifest authorises a reading only when this identity is listed in `APPROVED_MANIFESTS`, added by a reviewed commit with its approval record. Changing any field, such as the reading date, gives a different identity.
+- **Three levels, kept apart.** `manifest_status` returns `draft`, `structurally_invalid`, `structurally_valid` (every field and the pin correct) or `independently_approved` (structurally valid, document verified and identity recorded). Only the last level is evaluable. Every evaluation output records the identity, the level, `acceptance_document_verified`, `identity_recorded` and every problem.
+- **Tests.** Edited document, missing document, no evidence folder, path outside the folder, empty model versions, a structurally valid manifest that is not recorded, the draft level, a changed date giving a new identity, and the caller boolean still refused.
+
+### 13.2 P0-89c: cohort separation — Confirmed, corrected
+
+- **Cohorts before scoring.** `cohorts()` puts every journal forecast observation into exactly one cohort before anything is scored:
+  - exploratory: no approved window, or before its start;
+  - out_of_window: at or after the reading date, immature, or without a horizon;
+  - incompatible: in the window but not confirmatory-eligible;
+  - confirmatory.
+- **Denominators.** Each count is reported per stratum against the original denominator (`all`), together with the total.
+- **Only the confirmatory cohort is evaluated.** The exploratory cohort is the embargoed reference. Old incompatible records therefore cannot block a valid cohort. A test puts 900 old record-v1 observations, 40 incompatible and 10 late ones next to a valid cohort, and the valid cohort is still evaluated.
+- **Explicitly included invalid observations fail.** `evaluate` stays fail-closed when an invalid observation is passed to it explicitly: reconstructed, not eligible, outside the window, version not allowed, or outcome not scorable. Every reason is reported.
+- **Forecast identity.** Every journal forecast now carries `forecast_id = decision | horizon | kind`. Uniqueness is checked on that identity and on (post, stratum). One decision may carry 2 h, 8 h and 24 h forecasts (tested). A duplicated or missing identity is refused. The new journal format is not implemented.
+
+### 13.3 P1-90b: protocol and metric consistency — Confirmed, corrected
+
+- **Blocking preflight.** `preflight_problems` defines the prospective preflight. The production temporal preflight must be `ok`, and evidence must be available at or after the outcome event cutoff. A missing or refused preflight makes the evaluation `not_evaluable`. `compute` passes the run's own preflight, which is `ok` on the real backup.
+- **Identified scores and full-population bounds, named apart:**
+  - on identified outcomes: `brier_identified`, `citl_identified`, `event_rate_identified`;
+  - over the full population: `brier_bounds_full`, `event_rate_bounds_full`, `citl_bounds_full`.
+- **CITL bounds** = mean forecast − event-rate bounds, upper and lower swapped. They are consistent with the event-rate bounds by construction (tested).
+- **Cancellation as failure.** This sensitivity is computed on the compatible censored population: the primary population of the stratum plus its censored cancellations (both kinds), each scored as a non-event. It gives Brier, event-rate and CITL bounds. The journal funnel now keeps censored observations for this purpose, and they no longer fail eligibility. Ambiguous and incomplete outcomes stay out.
+- **Preregistered outputs not implemented** (`PROTOCOL_OUTPUTS`, reported in every evaluation):
+  - the override population (declared, not scored);
+  - the paired challenger comparison and its power (no challenger before 10H);
+  - partial: conditional-lag sensitivities (state counts only, no metrics recomputed per lag);
+  - restricted: reliability, ECE and AUC are computed on identified outcomes only, with no bounds.
+
+### 13.4 Real readiness analysis repeated
+
+Backup 20261213-130333, run twice; both `readiness.json` files are byte-identical (report sha256 `241af731…`). Outputs are in `/mnt/project-files/phase0/pr10g/real-20261213-v3/`.
+
+- **Verdict: NOT READY.** No stratum is ready.
+- **Manifest.** The draft manifest is at level `draft` (identity `7853895c…`). It is refused for: not approved, no start, no reading date, no allowed versions, no acceptance evidence, and identity not recorded.
+- **Preflight passes.** The refusal comes from the manifest, not from the data times.
+- **Cohorts.** 0 journal observations, so every cohort is empty and the window is none.
+- **Legacy, exploratory and descriptive.** The funnel is unchanged from v2: 430 → 87 → 41 → 13 → 10 → 10 → 9 identified unconditionally. At 8 h, for the 8 non-gear posts:
+  - `brier_identified` 0.224; `brier_bounds_full` [0.222, 0.232];
+  - event rate [0.625, 0.75]; CITL bounds [−0.268, −0.143];
+  - no censored cancellation, so the cancellation-as-failure sensitivity equals the primary bounds.
+- **Planning projections** are unchanged (§12.7).
+
+### 13.5 Expected discoveries, checked
+
+| Expected | Found |
+|---|---|
+| Historical data cannot contaminate a valid prospective cohort | Confirmed by construction and by test: history goes to the exploratory or incompatible cohort, counted, never scored |
+| An unverified acceptance document cannot authorise evaluation | Confirmed: an edited, missing or out-of-folder document, or no evidence folder, leaves the manifest `structurally_valid` and the evaluation `not_evaluable` |
+| Metrics match their definitions | CITL bounds equal mean forecast − event-rate bounds; identified scores and full bounds are named apart; cancellation-as-failure uses the censored population |
+| The 13-12 backup verdict stays NOT READY | Confirmed, twice identical |
+
+### 13.6 Roadmap amendment
+
+The 10G sequence is now:
+
+- 10G.1 Readiness Gate (this PR)
+- 10G.2 Addon UX Redesign and Operational Validation Experience
+- 10G.3 Forecast Coverage and Decision Journal expansion
+- 10G.4 Operational Acceptance
+- 10G.5 Prospective Forecast Validation
+- 10H Champion–Challenger Economics
+
+The forecast-coverage proposals of §12 (journal record v3: forecast source, all horizons, quantity basis, gear chance) belong to 10G.3. They are not started under 10G.2, whose UX design brief follows separately after this PR merges.
+
+**Not done here (as asked):** no fitting, recalibration, production activation or economic policy change; no new journal format.
+
