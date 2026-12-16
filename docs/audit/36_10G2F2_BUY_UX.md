@@ -1,0 +1,145 @@
+# 36 — 10G.2-F2 Buy UX redesign (Price Broker Forever, Buy tab)
+
+## Status (brief §63)
+
+| Field | Value |
+|---|---|
+| Workstream | 10G.2-F2 Buy UX redesign |
+| Branch | `claude/10g2f2-buy-ux` |
+| Baseline commit | `44b8eb9` (main after PR 126) |
+| Current status | **Awaiting Product Owner design feedback** (audit and mockups done; no Lua changed) |
+| Scope completed | Current-state audit (§2), hypotheses (§3), findings (§4), 14 mockups + layout alternatives (§5), safeguard matrix (§6), implementation and test plan (§7–8), in-game plan (§9) |
+| Remaining | PO feedback → lock layout → `BuyUI.lua` implementation → golden + safety regression tests → independent review |
+| Dependencies | F1 `Style.lua` tokens and `Card.lua` (F1 owns, F2 only consumes); E Diagnostics UNKNOWN control (shares `ns.BuyUI.RESOLVE` / `CanResolve`); programme doc 31 design system |
+| Shared-file changes | None yet. Planned: one TOC line (`BuyUI.lua`) |
+| Tests executed | None new (docs only). Baseline suite from PR 126: addon 436, app 1,208 |
+| CI | n/a until the PR has code |
+| PR | draft, stays unmerged until independent review and explicit PO approval |
+| Operational acceptance | Not started (needs the in-game session §9) |
+
+**Prototype notice.** The images in `docs/audit/ux/f2/` are HTML prototypes drawn at the real Forever auction house size (800 × 538 at UI scale 1.0). They are not game screenshots and prove nothing about usability.
+
+## 1. Strategic objective
+
+Make opportunity selection → decision context → quote → explicit confirmation → result easier to read, without removing a single purchase safeguard and without touching selection or execution logic. Safety takes precedence over click reduction.
+
+## 2. Current-state audit (Buy.lua at 44b8eb9)
+
+Layout today (`BuyUI:Build`): list 300 px on the left; on the right a budget line, item name, a "Pay at most … · up to N units · resell at …" line, a market line, `Units [n] [Buy]`, then `[Confirm …] [Cancel]`, one message line, the 440 px info card (`Buy.InfoBlocks`, about 230 px tall) and a help paragraph at the bottom.
+
+Flow and states, as coded:
+
+| Step | Code | What the player sees today |
+|---|---|---|
+| Select | `Buy:Select` (direct search 4 s, by name 8 s) | "Searching the auction house…", then the market line |
+| Quote (commodity) | `Buy:Start` → `StartCommoditiesPurchase`; `COMMODITY_PRICE_UPDATED` | Confirm button "Confirm N for T", one line "X each. If they sell at the resale price: about …" |
+| Pick (gear) | `Buy:Start` → `CheapestItemAuction` | Confirm button "Buy out N for T" |
+| Confirm | `Buy:Confirm`: limit (unit and total), quote age ≤ 30 s (commodity only), still wanted | "Buying…" |
+| In flight | `Buy.inflight`, `INFLIGHT_WAIT 60` | "Buying N x item: waiting for the game's answer." |
+| Success | `COMMODITY_PURCHASE_SUCCEEDED` / `AUCTION_HOUSE_PURCHASE_COMPLETED` | message, then `AfterPurchase` may open the next item |
+| Failure | `COMMODITY_PURCHASE_FAILED` / `AUCTION_HOUSE_SHOW_ERROR` | message, then `Refresh` |
+| UNKNOWN | `Buy.Unknown`: timeout or foreign auction call | orange line asking to type `/pbf buy bought` or `/pbf buy failed` |
+| Resolve | `Buy.Resolve` (slash only) | message |
+
+## 3. Research questions and falsifiable hypotheses
+
+| # | Hypothesis (brief §45) | How it could be false | Result |
+|---|---|---|---|
+| H1 | Quote/confirm can be clearer without weakening safety | A clearer layout needs a logic change (e.g. a new check) | **Supported on paper**: every proposal is display only (§6) |
+| H2 | Some technical info is better as actionable warnings | The messages are already actionable | **Partly**: messages are actionable but appear only after a refused click and are overwritten by the next refresh |
+| H3 | Pending and UNKNOWN need distinct treatments | They are already distinct | **Supported**: both are one plain/orange line in the same spot |
+| H4 | Costs and constraints together help understanding | The four numbers already sit together | **Supported**: limit, still wanted, listed ≤ limit and cheapest are spread over two lines plus the card |
+| H5 | Some clicks are essential barriers | All clicks can be merged | **Supported**: Ask price and Confirm are separate protected calls (quote, then purchase); the game requires a hardware event for each; merging would remove the quote check |
+
+## 4. Findings (including contrary ones)
+
+1. **Budget is not a guard.** `Buy.Budget` is display only; `Buy:Confirm` never reads it. An earlier F draft showed it as a ✓ check. Showing it as a check would claim a protection that does not exist. Mockups now tag it "info, not a limit". Whether the budget *should* block purchases is a PO decision outside F2 (it changes purchase behaviour).
+2. **Stale quote costs a refused click.** After 30 s Confirm is still enabled; clicking it is refused and cancels the quote; the player then needs Buy and Confirm again. Proposal: disable Confirm at 30 s (display only; the check inside `Buy:Confirm` stays).
+3. **Gear has no quote and no expiry.** The listing comes from the last search; its age is never shown. Proposal: show "searched HH:MM:SS · N s ago".
+4. **The quote's unit price is an average.** The guards ensure total ≤ limit × units and total ≤ the search's cost, not that each unit is ≤ the limit (review of PR 2, finding 4). Mockups say "average of the N".
+5. **Messages are volatile.** One `Buy.lastMessage` line; `AfterPurchase` and `Refresh` replace it ("Searching…"), so a success or failure can disappear before it is read. Proposal: a result banner that stays until the next action.
+6. **Cap reached is discovered by a refusal.** At 0 still wanted, Buy stays enabled for commodities and `Buy:Start` refuses. Proposal: DONE decision and Ask price dimmed with the reason.
+7. **UNKNOWN needs a slash command.** Proposal: two-step buttons calling `Buy.Resolve`, hidden while the purchase is still "buying". Same wording as the Diagnostics control (E).
+8. **"Cancel" while buying reads as an undo.** It only asks the game to stop (`CancelCommoditiesPurchase`); the units stay counted. Proposal: label "Ask the game to stop".
+9. **Contrary finding:** the current list sections (your list / craft / flips) already separate the sources well; they are kept as is.
+10. **Contrary finding:** the pre-purchase bag count and the gold at send time are not recorded, so the UNKNOWN screen cannot show "before" values; it says "not recorded" rather than inventing them.
+11. **Space:** the Buy panel is 786 × 480. The info card alone takes about half the right side; it must be closed by default for the action box to stay visible without scrolling.
+
+## 5. Proposed design (mockups `docs/audit/ux/f2/`)
+
+Layout A, recommended (alternatives B guided queue and C inline table in `balt.png`; C rejected for safety).
+
+| Mockup | Brief §43 |
+|---|---|
+| `b01.png` | 1 Opportunity list |
+| `b02.png` | 2 Opportunity detail (flip: why, estimated profit tagged) |
+| `b03.png` | 3 Quantity selection (limits explained before the click) |
+| `b04.png` | 4 Valid quote (guards as ✓ rows; budget/resale apart) |
+| `b05.png` | 5 Explicit confirmation (gear buy-out, search age) |
+| `b06.png` | 6 Stale quote |
+| `b07.png` | 7 Requote |
+| `b08.png` | 8 Successful purchase |
+| `b09.png` | 9 Failed purchase |
+| `b10.png` | 10 Pending purchase |
+| `b11.png` | 11 UNKNOWN resolution (two steps) |
+| `b12.png` | 12 Purchase cap reached |
+| `b13.png` | 13 No valid opportunities |
+| `b14.png` | 14 Buy with the Test Center panel |
+
+Right side reads top-down: **decision** (BUY / CONFIRM? / CHECK / EXPIRED / BUYING / UNKNOWN / DONE / NOT NOW, each a word plus a symbol) → **four binding terms** (pay at most, still wanted, listed ≤ limit, cheapest) → **action box** (the only place with protected buttons) → **Market evidence** (closed). Visual tokens follow F1 and doc 31; orange always carries "!", status is never colour alone.
+
+## 6. Safeguard preservation matrix
+
+Every safeguard stays in `Buy.lua`, which F2 does not change outside the UI block. Each has an existing test; F2 adds golden tests that drive the new UI and assert the same calls and traces.
+
+| Safeguard | Code | Existing test | UI change |
+|---|---|---|---|
+| Quote over limit refused and cancelled | `COMMODITY_PRICE_UPDATED` | `test_quote_over_the_limit_is_cancelled` | banner only |
+| Quote dearer than the search refused | same | `test_quote_dearer_than_the_search_is_refused_even_under_the_limit` | banner only |
+| New price must be confirmed again | same (`p.at` reset) | `test_new_price_after_the_quote_must_be_confirmed_again` | old total struck through |
+| Quote ≤ 30 s at Confirm | `Buy:Confirm` | `test_stale_quote_is_not_confirmed` | Confirm dimmed at 30 s (extra, not instead) |
+| Requote over limit while buying cancels | price event | `test_requote_over_the_limit_while_buying_is_cancelled` | none |
+| Units ≤ still wanted / ≤ listed ≤ limit | `Buy:Start`, `Buy:Confirm` | `test_quantity_above_units_under_the_limit_is_refused` | explained while typing |
+| Unit cap per entry, counted at Confirm | `Buy.Count`, `Buy.Counter` | `test_unit_cap_outlives_the_purchase_log`, `test_unit_counter_lifecycle` | DONE state |
+| One purchase in flight | `Buy:Start` | `test_timeout_is_unknown_and_blocks_the_next_purchase` | lock banner in the list |
+| 60 s → UNKNOWN, never "failed" | `Buy.Unknown` | same | distinct red state |
+| Foreign auction call → UNKNOWN | `Buy.HookForeign` | `test_purchase_by_the_blizzard_tab_makes_the_answer_ambiguous` | none |
+| Own cancel not foreign | `Buy.ownCall` | `test_own_cancel_does_not_make_the_answer_ambiguous` | renamed label |
+| Cancel while buying keeps it counted | `Buy:Cancel` | `test_cancel_while_buying_does_not_assume_nothing_was_bought` | renamed label |
+| Late answers matched to the sent purchase | `Answered`, `Settled` | `test_delayed_failure_of_an_unknown_purchase_gives_the_units_back` | "late answer" shown |
+| Open purchase survives reload / AH close | `ns.db.buyOpen` | `test_unknown_purchase_survives_closing_the_auction_house_and_reload` | "opened before a reload" |
+| Resolve refused while buying | `Buy.Resolve` | (new golden test) | buttons hidden while buying |
+| Purchase logging and trace | `Buy.Log`, `Buy.Trace` | `test_buy_search_results_are_logged`, journal tests | none |
+
+## 7. Implementation plan (after PO feedback)
+
+* New `BuyUI.lua` (F2): the `BuyUI` table moves out of `Buy.lua` unchanged in name and frame names (`PriceBrokerForeverBuyPanel`, `PriceBrokerForeverBuyTab`), then gets the new layout. `Buy.lua` logic is not edited; the diff of `Buy.lua` must show only the removed UI block.
+* Display-only helpers in `BuyUI.lua`: `BuyUI.State()` (the decision verb from `Buy.current`, `Buy.pending`, `Buy.inflight`, `Buy.OpenPurchase()`), `BuyUI.QuoteRows(p)`, `BuyUI.QuoteAge(p)`, a 1 s `C_Timer` ticker only while a quote or purchase is open.
+* For E: `ns.BuyUI.RESOLVE` (texts) and `ns.BuyUI.CanResolve()`; both controls call only `ns.Buy.Resolve`.
+* Consumes F1's `ns.Style`; never edits `UI.lua` or `Card.lua`. One TOC line. No version bump (release PR 38).
+
+## 8. Tests planned
+
+* Golden behaviour: scripted sessions (select → Ask price → quote → Confirm → success/failure/timeout/foreign/reload/resolve) run through the **new buttons**; assert the exact sequence of `C_AuctionHouse` calls, `buyTrace` events, `buyLog`, `buyCount` and `buyOpen` equal those of the same session driven through `Buy:Start`/`Buy:Confirm` directly.
+* Safety regression: every row of §6 driven from the UI, plus: Confirm dimmed ⇒ no call; a forced click at 31 s still refused; resolve buttons absent while buying; Ask price off while an UNKNOWN is open.
+* Layout: `addon/tests/layout.py` overlap check of the new panel at 786 × 480.
+
+## 9. In-game validation plan (operational, by the PO)
+
+Short session at a quiet auction house, cheap commodity (≤ 1g total), after TC-01/TC-04:
+1. Buy 1–5 units of a list item; time from selecting to the result banner (active time only).
+2. Let a quote expire (35 s); confirm Confirm is dimmed and "Ask price again" works.
+3. Buy one gear item at or under its limit.
+4. Try to buy beyond "still wanted": check the explanation and that nothing is sent.
+5. UNKNOWN cannot be produced on purpose safely; check its screen only via the existing reload path if it occurs, or from the Test Center's simulated state if C/B provide one.
+Record clicks, refused actions and confusion points. Usability is only claimed from this session.
+
+## 10. Decisions for the Product Owner
+
+1. Layout A (list + decision detail) as the direction.
+2. Budget stays informational (as today) or becomes a block (separate proposal, not F2).
+3. Dim Confirm at 30 s (recommended) vs keep it clickable.
+
+## 11. What does not change
+
+Opportunity selection, flip and craft lists, prices and limits from the app, `Buy:Start`, `Buy:Confirm`, every event handler, counters, the purchase log and trace, journal semantics, `/pbf buy bought|failed`, the Test Center, and any economic rule. No autonomous purchase.
