@@ -1,8 +1,8 @@
-# 31 — 10G.2-E Diagnostics and Settings: audit and design (draft)
+# 34 — 10G.2-E Diagnostics and Settings: audit and design (draft)
 
 **Status:** audit and design, 16-12-2026. Awaiting Product Owner design feedback on the mockups (`ux/e/`). No Lua written yet.
 **Branch:** `claude/10g2e-settings`, baseline `44b8eb9` (PR 126 merged).
-**Report number:** 31 is a draft number until the programme coordinator assigns one (doc 29).
+**Report number:** 34, assigned by the programme coordinator (doc 29). Design system: report 31.
 **Brief:** programme brief Part IV (§24–§30), doc 27 §17.9 (Diagnostics approved with changes; Settings mockups required), doc 29 §2 (E owns `DiagUI.lua`, `SettingsUI.lua`).
 
 What this delivery does not do: it changes no price, no default, no economic rule, no posting or buying behaviour, no journal semantics; D1 stays neutral, D4 disabled, experimental corrections inactive. It moves existing settings and diagnostics from slash commands into the Auction Forever window.

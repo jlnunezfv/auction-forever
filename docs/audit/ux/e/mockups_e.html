@@ -35,7 +35,8 @@
   .chip.ev { border-color: #5a6a8a; }
   .chip.ts { border-color: #3a6a8a; }
   .btn { display: inline-block; background: #2a241a; border: 1px solid #4a3e28; color: var(--text); border-radius: 3px; padding: 2px 10px; white-space: nowrap; }
-  .btn.act { background: linear-gradient(#5a3510, #3a2008); border-color: var(--change); color: #ffd9a8; }
+  .btn.act { background: #2a241a; border-color: var(--gold); color: #fff; }
+  .btn.act::after { content: " ⚙"; color: var(--gold); font-size: 10px; }
   .btn.red { background: linear-gradient(#7a1a12, #4a0d08); border-color: #a3402e; color: #ffd27a; font-weight: 600; }
   .grp { border: 1px solid #3a3122; border-radius: 5px; margin-bottom: 8px; background: var(--panel2); }
   .grp > .h { padding: 4px 10px; color: var(--gold); font-size: 11px; letter-spacing: .06em; border-bottom: 1px solid #2c2619; background: #120f0a; display: flex; gap: 8px; align-items: center; }
@@ -50,7 +51,7 @@
   .tog.on { background: #2f7a3a; } .tog.on::after { left: 20px; background: #fff; }
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
   .g { background: var(--green); } .o { background: var(--orange); } .r { background: var(--red); } .gr { background: #777; } .b { background: var(--blue); }
-  .banner { border: 1px solid var(--change); background: #2a1a08; border-radius: 5px; padding: 6px 10px; margin-bottom: 8px; display: flex; gap: 10px; align-items: center; }
+  .banner { border: 1px solid var(--orange); background: #2a1a08; border-radius: 5px; padding: 6px 10px; margin-bottom: 8px; display: flex; gap: 10px; align-items: center; }
   .issue { border: 1px solid #3a3122; border-left: 4px solid var(--orange); border-radius: 4px; background: var(--panel2); padding: 6px 10px; margin-bottom: 6px; }
   .issue.red { border-left-color: var(--red); } .issue.info { border-left-color: #777; }
   .issue .t { display: flex; gap: 8px; align-items: center; }
@@ -62,13 +63,13 @@
   .card { border: 1px solid #3a3122; border-radius: 5px; padding: 6px 10px; margin-bottom: 6px; background: var(--panel2); }
   .card h4 { margin: 0 0 3px; color: #9cc7ff; font-size: 12.5px; display: flex; gap: 6px; align-items: center; }
   .card h4 .grow { flex: 1; }
-  .ctlbox { border: 2px solid var(--change); border-radius: 6px; padding: 6px 10px; background: #1f1408; }
-  .ctlbox > .h { color: var(--change); font-weight: 700; margin-bottom: 4px; }
+  .ctlbox { border: 2px solid var(--gold); border-radius: 6px; padding: 6px 10px; background: #1a160d; }
+  .ctlbox > .h { color: var(--gold); font-weight: 700; margin-bottom: 4px; }
   .ctlrow { display: grid; grid-template-columns: 220px 1fr auto; gap: 8px; padding: 4px 0; border-bottom: 1px solid #3a2a14; align-items: center; }
   .ctlrow:last-child { border-bottom: none; }
   .ro { border: 1px dashed #4a4a4a; border-radius: 6px; padding: 6px 10px; }
   .ro > .h { color: #ccc; font-weight: 700; margin-bottom: 4px; }
-  .dialog { position: absolute; background: #14100b; border: 2px solid var(--change); border-radius: 6px; box-shadow: 0 10px 40px #000; padding: 10px 14px; }
+  .dialog { position: absolute; background: #14100b; border: 2px solid var(--gold); border-radius: 6px; box-shadow: 0 10px 40px #000; padding: 10px 14px; }
   .dialog h3 { margin: 0 0 6px; color: #fff; font-size: 14px; }
   .shade { position: absolute; inset: 28px 0 0 0; background: #0009; border-radius: 0 0 6px 6px; }
   .legend { margin-top: 8px; color: #bbb; font-size: 11.5px; }
@@ -202,7 +203,7 @@
 
 <!-- ============================================================ E3 DIAGNOSTICS -->
 <div class="shot" id="e3">
-<p class="note">E3 · Diagnostics: <b>issues first</b> (what happened, why it matters, what it affects, what to do, when it was checked), then status cards that only read, then the <b>controls that change something</b>, kept apart in an orange box.</p>
+<p class="note">E3 · Diagnostics: <b>issues first</b> (what happened, why it matters, what it affects, what to do, when it was checked), then status cards that only read, then the <b>controls that change something</b>, kept apart in a gold box; each of their buttons carries ⚙ ("changes behaviour").</p>
 <div class="frame">
   <div class="titlebar">Auction Forever - Diagnostics <span class="x">✕</span></div>
   <div class="win">
@@ -211,17 +212,17 @@
       <div class="toprow"><b style="color:#fff">3 things need attention</b> <span class="muted">· checked 21:46:10 (every time this page opens, and every 5 s while open)</span><span class="grow"></span><span class="btn">Copy report</span></div>
 
       <div class="issue red">
-        <div class="t"><span class="dot r"></span><b>A purchase has no known outcome: 20 × Stag Meat for 1g 40s.</b><span class="chip tr">trading</span><span class="chip ev">evidence</span><span class="grow"></span><span class="muted small">since 21:31</span></div>
+        <div class="t"><span class="dot r"></span><b>✖ CRITICAL · A purchase has no known outcome: 20 × Stag Meat for 1g 40s.</b><span class="chip tr">trading</span><span class="chip ev">evidence</span><span class="grow"></span><span class="muted small">since 21:31</span></div>
         <div class="why">Why it matters: the game did not answer (another auction call was made meanwhile). Buy stays off and the 20 units stay counted until you say what happened.</div>
         <div class="do">What to do: check your bags and mail, then <span class="btn act">Resolve…</span></div>
       </div>
       <div class="issue">
-        <div class="t"><span class="dot o"></span><b>5 journal records are waiting for the app since 20:12.</b><span class="chip ev">evidence</span><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">app's last answer 19:58</span></div>
+        <div class="t"><span class="dot o"></span><b>! 5 journal records are waiting for the app since 20:12.</b><span class="chip ev">evidence</span><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">app's last answer 19:58</span></div>
         <div class="why">Why it matters: the game writes them to disk only at a reload or logout; until then a crash would lose them.</div>
         <div class="do">What to do: <span class="btn act">Save and send to the app (reload)</span> <span class="muted small">the app imports within about 5 min and answers at the next reload</span></div>
       </div>
       <div class="issue">
-        <div class="t"><span class="dot o"></span><b>Event trace was turned on by test B-03 and not put back.</b><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">checked now</span></div>
+        <div class="t"><span class="dot o"></span><b>! Event trace was turned on by test B-03 and not put back.</b><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">checked now</span></div>
         <div class="why">Why it matters: the trace fills its 300 rows in minutes and drops the oldest; it is meant to be on only during a test step.</div>
         <div class="do">What to do: <span class="btn act">Restore Off</span></div>
       </div>
@@ -246,7 +247,7 @@
               <span class="btn">Dry run of Post</span> <span class="btn">Last 15 events</span> <span class="btn">Last purchase steps</span></div>
           </div>
           <div class="ctlbox">
-            <div class="h">Controls that change something</div>
+            <div class="h">Controls that change something <span class="chip" style="font-weight:400">⚙ changes behaviour</span></div>
             <div class="ctlrow"><span>Event trace</span><span class="muted small">On (changed by test B-03)</span><span class="btn act">Turn off</span></div>
             <div class="ctlrow"><span>Decision journal</span><span class="muted small">recording</span><span class="btn act">Turn off…</span></div>
             <div class="ctlrow"><span>Purchase with no known outcome</span><span class="muted small">20 × Stag Meat</span><span class="btn act">Resolve…</span></div>
@@ -257,7 +258,7 @@
     </div>
   </div>
 </div>
-<p class="legend">Green = nothing to do · orange = action advised · red = trading is blocked or evidence at risk · grey = cannot be checked here (said so, never shown as OK). "Checked" says when the value was read; values only known at load (receipt, versions) say "at load". The page is never called read-only: the orange box is where state changes, and every orange button is also a slash command.</p>
+<p class="legend">Green = nothing to do · orange = action advised · red = trading is blocked or evidence at risk · grey = cannot be checked here (said so, never shown as OK). "Checked" says when the value was read; values only known at load (receipt, versions) say "at load". Orange is reserved for warnings (design system, report 31). The page is never called read-only: the gold box is where state changes; every ⚙ button is also a slash command.</p>
 </div>
 
 <!-- ============================================================ E4 DIAGNOSTICS ACTIONS -->
@@ -268,8 +269,8 @@
   <div class="win" style="min-height:640px">
     <div class="nav"><div>Overview</div><div>Tests</div><div class="on">Diagnostics</div><div>Settings</div></div>
     <div class="page">
-      <div class="issue red"><div class="t"><span class="dot r"></span><b>A purchase has no known outcome: 20 × Stag Meat for 1g 40s.</b></div></div>
-      <div class="issue"><div class="t"><span class="dot o"></span><b>5 journal records are waiting for the app since 20:12.</b></div></div>
+      <div class="issue red"><div class="t"><span class="dot r"></span><b>✖ CRITICAL · A purchase has no known outcome: 20 × Stag Meat for 1g 40s.</b></div></div>
+      <div class="issue"><div class="t"><span class="dot o"></span><b>! 5 journal records are waiting for the app since 20:12.</b></div></div>
     </div>
   </div>
   <div class="shade"></div>
@@ -303,7 +304,7 @@
     <div class="page">
       <div class="toprow"><b style="color:#fff">1 thing needs attention</b><span class="muted">· checked 14:05:40</span><span class="grow"></span><span class="btn">Copy report</span></div>
       <div class="issue">
-        <div class="t"><span class="dot o"></span><b>The last scan is incomplete: 58,930 of 61,204 rows (2,274 unreadable).</b><span class="chip tr">trading</span><span class="grow"></span><span class="muted small">scan 14:02</span></div>
+        <div class="t"><span class="dot o"></span><b>! The last scan is incomplete: 58,930 of 61,204 rows (2,274 unreadable).</b><span class="chip tr">trading</span><span class="grow"></span><span class="muted small">scan 14:02</span></div>
         <div class="why">Why it matters: the app gets fewer auctions than the house holds, so its prices for this hour may miss cheap listings. The scan is saved and marked incomplete; nothing is filled in.</div>
         <div class="do">What to do: scan again when the server allows it: <span class="chip">in 12 min (14:17)</span> <span class="muted small">— the Scanner's own Scan button; this page never asks the server for anything.</span></div>
       </div>
@@ -347,7 +348,7 @@ settings changed from default: craftFloor=false
     <div class="nav"><div>Overview</div><div>Tests</div><div class="on">Diagnostics</div><div>Settings</div></div>
     <div class="page">
       <div class="toprow"><span class="btn">‹ All issues</span><b style="color:#fff">Decision journal</b><span class="chip">warning</span><span class="chip ev">evidence</span><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">checked 21:46:10</span></div>
-      <div class="issue"><div class="t"><span class="dot o"></span><b>5 journal records are waiting for the app since 20:12.</b></div>
+      <div class="issue"><div class="t"><span class="dot o"></span><b>! 5 journal records are waiting for the app since 20:12.</b></div>
         <div class="why">The game writes saved data only at a reload or logout. Until then these 5 records exist only in memory: a crash or Alt+F4 would lose them, and the app cannot check the advice of those posts.</div>
         <div class="do">What to do: <span class="btn act">Save and send to the app (reload)</span> <span class="muted small">Then the app imports within about 5 min; its answer (receipt) arrives at the following reload.</span></div></div>
       <div class="cols">
@@ -384,12 +385,12 @@ settings changed from default: craftFloor=false
     <div class="page">
       <div class="toprow"><b style="color:#fff">2 problems block trading or put evidence at risk</b><span class="grow"></span><span class="muted small">checked 09:12:03</span></div>
       <div class="issue red">
-        <div class="t"><span class="dot r"></span><b>CRITICAL · No app prices: the data file is missing or could not be read.</b><span class="chip tr">trading</span><span class="grow"></span><span class="muted small">at load 09:05</span></div>
+        <div class="t"><span class="dot r"></span><b>✖ CRITICAL · No app prices: the data file is missing or could not be read.</b><span class="chip tr">trading</span><span class="grow"></span><span class="muted small">at load 09:05</span></div>
         <div class="why">Why it matters: the Sell tab cannot suggest any price and Buy has no list. Nothing is posted or bought by itself, so nothing is lost, but there is nothing to act on.</div>
         <div class="do">What to do: open the Auction Forever app on Windows, let it finish (green dot), then <span class="btn act">Reload to read the new file</span> <span class="muted small">· file expected: AddOns\PriceBrokerForever_Data\Data.lua</span></div>
       </div>
       <div class="issue red">
-        <div class="t"><span class="dot r"></span><b>CRITICAL · Test evidence buffer is full: capture of new detail stopped.</b><span class="chip ev">evidence</span><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">since 09:10</span></div>
+        <div class="t"><span class="dot r"></span><b>✖ CRITICAL · Test evidence buffer is full: capture of new detail stopped.</b><span class="chip ev">evidence</span><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">since 09:10</span></div>
         <div class="why">Why it matters: 2,000 of 2,000 records are waiting for the app. Nothing is deleted, but run r14 is now marked incomplete until they are saved and acknowledged.</div>
         <div class="do">What to do: <span class="btn act">Save and send to the app (reload)</span>, wait for the app's import, reload once more. <span class="muted small">Then resume the run from the Tests page.</span></div>
       </div>
