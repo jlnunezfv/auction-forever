@@ -122,7 +122,7 @@ A daily budget or any figure that is not enforced is shown as information, never
 
 ### 4.4 Buttons
 
-- **One primary button per view**, in gold: the next action, such as Post, Get quote, Confirm purchase or Start scan. Its label is a verb.
+- **One primary button per view**, in gold (the Post button takes the advice colour, §6): the next action, such as Post, Ask price, Confirm purchase or Start scan. Its label is a verb.
 - Secondary buttons use the standard template.
 - **Danger actions** (cannot be undone, or change behaviour persistently) are never primary. They always go through a confirmation (§4.7), and their label says the consequence ("Stop recording the journal").
 - Protected game actions (posting, buying, the scan query) run only from the player's own click on the addon's button. Nothing is automated. A layout change must not change which click sends what.
