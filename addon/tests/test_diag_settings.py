@@ -148,6 +148,38 @@ class SlashOnlySettingsTest(ECase):
         self.assertEqual(changed, [])
 
 
+class ScannerSettingsTest(ECase):
+    FAKE_API = """AuctionForeverScanner_API = { apiVersion = 2,
+        store = { houseOverride = "auto", keepFullScans = 3 },
+        GetSettings = function()
+            local s = AuctionForeverScanner_API.store
+            return { { key = "houseOverride", label = "House", value = s.houseOverride, default = "auto", editable = true },
+                     { key = "keepFullScans", label = "Full scans", value = s.keepFullScans, default = 3, editable = true },
+                     { key = "cooldownSeconds", label = "Cooldown", value = 900, default = 900, editable = false } }
+        end,
+        SetSetting = function(k, v)
+            if k == "keepFullScans" and (v < 1 or v > 3) then return false, "Must be a whole number from 1 to 3." end
+            if k ~= "houseOverride" and k ~= "keepFullScans" then return false, "This value is shown only." end
+            AuctionForeverScanner_API.store[k] = v
+            return true
+        end }"""
+
+    def test_without_the_scanner_nothing_breaks(self):
+        ok, why = self.set("scannerHouse", "Horde")
+        self.assertFalse(ok)
+        self.assertIn("not loaded", why)
+        self.assertEqual(self.reg.Text(self.reg.byKey.scannerTiming), "Scanner not loaded")
+
+    def test_scanner_settings_go_through_its_api(self):
+        self.lua.execute(self.FAKE_API)
+        self.assertTrue(self.set("scannerHouse", "Blackwater")[0])
+        self.assertEqual(self.lua.globals().AuctionForeverScanner_API.store.houseOverride, "Blackwater")
+        self.assertEqual(self.reg.Text(self.reg.byKey.scannerHouse), "Neutral")
+        self.assertIn("Cooldown 900", self.reg.Text(self.reg.byKey.scannerTiming))
+        self.assertTrue(self.sui.IsChanged(self.reg.byKey.scannerHouse))
+        self.assertFalse(self.set("scannerKeepFull", 5)[0])           # the registry's own range
+
+
 class ResetTest(ECase):
     def test_reset_includes_this_characters_own_settings(self):
         """PO decision 16-12-2026: Reset also resets the four per-character settings."""
