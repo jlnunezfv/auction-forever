@@ -2051,6 +2051,52 @@ called robust only across the assumptions tested. An exported chance is not a fo
 shown, and a changed decision field is not a decision you made. None of these rules is used by
 the app.</p>
 """),
+        ("demandfactors", "38. Why is all demand multiplied by one number? (Phase 0, PR 10F)", """
+<p>Every market's sales per hour can be multiplied by one global number: the sale check
+(on by default) times the hidden flow (off by default). The sale check takes your Price Broker
+posts whose game auction id is an ended API auction and divides your true sales by the auctions
+the app counted as sold; it is used once at least 30 posts qualify, clamped between 0.5 and 2.
+The hidden flow adds the units of in-game listings no API picture held within 2 hours, times an
+assumed sold share of 0.5, per scan, over the units sold per hour.</p>
+<p>An offline check (python -m auction_forever.demandfactors, on copies of a backup, nothing in
+the app changes) reproduces both stored numbers and splits them. On the backup of 13-12-2026 the
+stored sale check (1.33) came from auction ids guessed for quick consecutive posts; with only
+sure ids, as the app requires since PR 4, three posts qualify and no factor is applied. It comes
+back by itself once 30 posts with sure ids fall in the window. Its denominator leaves out the
+auctions with an unknown ending, which the statistics already count by their sale chance, and
+most of its size comes from true sales the relist rule labelled cancelled: with a strict relist
+rule it is 1.03, with the unknown weights in its denominator 0.95 (95 % interval 0.81 to 1.11).
+It only sees auctions the hourly pictures saw, so it cannot measure sales they missed; a sale
+reaches it less often than an expiry. It differs by kind (commodities more than gear) and its
+posts barely cover large commodity stacks. The hidden flow's stored 1.18 comes from per-scan
+counts kept from older data; recounted it is 1.11, and since the sold share cannot be measured
+it is a range from 1.00 to 1.22. The check also recomputes the statistics with each factor mode
+through the unchanged engine and reports the direct change in sales per hour apart from
+everything derived from it. None of this changes a factor or a setting of the app.</p>
+<p>Version 2 (after review). The check counts accepted joins between a recorded id and an API
+auction, not confirmed identities: nothing compares item, suffix, quantity, price or timing, so
+reaching 30 sure ids would switch the factor back on without 30 confirmed observations. The
+analysis now grades every recorded id against the API (searched in every house of the region),
+shows that the identity rule does not change the mail pairing on this backup, and recomputes
+each auction's contribution with the statistics' own rule (kpis unit query: the exact clock
+weight, the 2-hour gap rule, unclamped), keeping auction counts apart from unit volumes: the
+weighted ratio is 0.93 in counts and 1.06 in units on the same auctions, and 7 of the 189
+checked auctions are never counted by the statistics. The hidden-flow counts are listings seen
+in scans, not sales: 11 % were already in the previous scan, the scans are 0.3 to 8 hours apart
+although the formula reads each as one hour, and 1.00 to 1.22 is only what the formula gives
+for sold shares 0 to 1. Every engine run sets both factors explicitly, adds the C2 labels with
+both factors neutral and the hidden flow with recounted scans, and the main runs are repeated
+adding up only summary days of known completeness. A separate, minimal change that keeps the
+applied sale factor at 1 while still computing it is proposed, not made.</p>
+<p>Version 3 (final review). The check now reads only the houses of your market (server type and
+faction), as the statistics do, instead of every house of the region; the identity search stays
+wider on purpose. The engine comparison with the earlier label baseline first proves where that
+baseline came from (its content hash, scenario, inputs and settings) and compares rows in both
+directions; only a proven, identical baseline counts as a match. Changes that reach prices,
+chances or durations are called indirect effects of the engine, not refits, since the comparison
+does not show how they arise. A factor of 1 is the reference for experiments, not a proven best
+value.</p>
+"""),
     ]
 
 
