@@ -10,7 +10,7 @@
 | Status | **Implemented, awaiting independent review** (PR unmerged; nothing tested in game) |
 | Scope done | audit, 3 layouts, recommended layout, 12 state mockups, click counts; PO decisions 16-12 applied; layout B built in `UI.lua`; golden behaviour test; Scanner API v2 line with fallback |
 | Remaining | independent review; PO approval; in-game usability session (§9) after merge and deployment |
-| Dependencies | design system `Style.lua` (coordinator, cherry-picked e7b451a, cdc901b, bc456a8, bae28e9: the same commits as the shell PR, so they merge cleanly in either order); F3 Scanner API v2 (PR #127, used when present, fallback otherwise); TestUI.StripLine (not used: the test panel docks outside the frame, §12.13) |
+| Dependencies | design system `Style.lua` and the shell (PR 129, merged to main c518144; main merged into this branch 5832ca0, so the PR diff is F1 only); F3 Scanner API v2 (PR #127, used when present, fallback otherwise); TestUI.StripLine (not used: the test panel docks outside the frame, §12.13) |
 | Shared files | `UI.lua` (owned by F1). `broker_mock.lua`: +2 lines (LockHighlight/UnlockHighlight state). No change to `Core.lua`, `.toc`, `Data.lua`, `Post.lua`, `Queue.lua`, journal |
 | PR | see the PR on this branch (unmerged) |
 | CI | addon suite 449 tests green locally (`python -m unittest discover -s addon/tests`) |
