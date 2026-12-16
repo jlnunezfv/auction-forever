@@ -1,5 +1,7 @@
 # 29 — 10G.2 coordinated branch plan (B to F)
 
+**Revision 2 (16-12-2026): the parallel programme.** B is merged (`44b8eb9`). The Product Owner's programme brief splits the rest of 10G.2 into six parallel workstreams. §5 to §9 below prevail over §1 to §4 where they differ.
+
 **Status:** proposal, 16-12-2026, for the Product Owner. It follows the roadmap in `27_10G2_UX_DESIGN.md` §17.11.
 
 **Goal.** Delivery B starts now. The plan lets Diagnostics & Settings (E) and the Player UX (F) move forward alongside Assertions & Verdicts (C) and Synchronization (D), without conflicting Lua changes. The Product Owner also gets the redesigned interfaces as early as possible.
@@ -66,3 +68,97 @@ B1 shell + Sell/Buy + AF window ──► (review, merge, release 2.11.0, check 
 ## 4. Decision
 
 Claude recommended splitting B into two PRs (B1 shell, B2 Test Center). On 2026-12-16 the Product Owner chose **one PR for all of B**. B1 and B2 are therefore delivered together on one branch (`claude/10g2b-test-center`) and reviewed as one PR (report 30). E and F start after B merges; the file ownership in §2 still applies, so they need no Lua changes in B's files.
+
+## 5. Workstreams (revision 2)
+
+| Workstream | Scope | Branch | Report | Mockups |
+|---|---|---|---|---|
+| Coordination | programme, ownership, shared shell, design system, releases, consolidated visual review | `claude/project-thread-dsxrnd` | 31 | `docs/audit/ux/31_*` |
+| C | assertions, verdicts, evidence packages, contamination, preregistration v4 | `claude/10g2c-verdicts` | 32 | `docs/audit/ux/c/` |
+| D | synchronization and system health | `claude/10g2d-sync` | 33 | `docs/audit/ux/d/` |
+| E | diagnostics and settings | `claude/10g2e-settings` | 34 | `docs/audit/ux/e/` |
+| F1 | Sell UX | `claude/10g2f1-sell-ux` (the thread can push only to `claude/project-thread-wo3pv9`, which stands in for it) | 35 | `docs/audit/ux/f1/` |
+| F2 | Buy UX | `claude/10g2f2-buy-ux` | 36 | `docs/audit/ux/f2/` |
+| F3 | Scanner UX | `claude/10g2f3-scanner-ux` | 37 | `docs/audit/ux/f3/` |
+| Release | integrated release candidate(s) | `claude/project-thread-dsxrnd` (later) | 38 | – |
+
+Each workstream is a separate Claude thread with its own container and git checkout. That is the isolation the brief asks for: no two workstreams share a working tree. Each has one branch and one PR. Each PR stays open until independent review, green CI and the Product Owner's explicit merge approval. Each report opens with the status block of brief §63.
+
+## 6. Ownership matrix (one accountable owner per shared component)
+
+| Component | Owner | Others may |
+|---|---|---|
+| `Style.lua` (both addons, identical copies) | Coordination | ask for a token; never add local colours |
+| `AFWindow.lua` (shell, section registry, SettingsRegistry, DataExt, `/af`) | Coordination | use the contracts of report 31 §2; ask for a new extension point; no wrappers |
+| `TestCenter.lua`, `TestUI.lua` (Test Center, test panel, `TestUI.StripLine()`) | Coordination | read; report defects (C and D did) |
+| `UI.lua`, `Card.lua` (Sell, the shared item card) | F1 | F2 asks F1 for shared card changes and keeps Buy presentation in `Buy.lua` / new `Buy*.lua` |
+| `Buy.lua`, new `BuyUI.lua` / `Buy*.lua` | F2 | E reads `ns.BuyUI.RESOLVE` / `CanResolve()` (agreed) |
+| `AuctionForeverScanner/*` | F3 | D and E use F3's published API (`StripLine()`, `GetSettings` / `SetSetting` / `DiagLines` / `Issues`, API version 2); F1 shows `StripLine()` when the Scanner is installed |
+| `DiagUI.lua`, `SettingsUI.lua` | E | – |
+| `Diag.lua` | E (reads; semantics unchanged) | – |
+| `SyncUI.lua`, `synchealth.py`, `gui/page_synchealth.py` | D | E shows D's `ns.Sync.Issues()` / `Summary()` as a card with a link |
+| `TestVerdicts.lua`, assertion / verdict / package modules, `gui/page_validation.py` buttons | C | – |
+| `docs/audit/tests/catalog.json` (test catalog) | C | other workstreams send their in-game acceptance tests to C |
+| Preregistration (`readiness10g.py` PREREGISTRATION, `docs/audit/evidence/10g_preregistration_v*.json`) | C | – |
+| `testcenter.py`, `testcatalog.py` (B's import, receipt protocol v2) | Coordination | D extends without replacing; C reads `run_evidence()` |
+| `validationcenter.py` | Coordination | C and D add append-only section functions, announced |
+| `broker_export.py` (Data.lua writer) | Coordination | C (`verdicts`) and D (`sync`) add append-only fields; golden test: Data.lua byte-identical without them |
+| `ownresults.py` import loop | Coordination | D adds one `synchealth.record_import` call per branch, guarded |
+| `Core.lua`, `.toc` files, `Data.lua` (addon) | Coordination | one-line, append-only additions (a TOC line, a registration) |
+| `schema.py`, `migrations.py` | Coordination (numbers) | migration 29 = C, 30 = D; E and F ask first |
+| Addon and app version numbers | Coordination (release PR) | no bump in feature PRs |
+| `methodology.py` | each workstream its own section | new section numbers assigned at merge |
+
+## 7. Frozen contracts
+
+These contracts are frozen. A change needs coordination and is announced to every workstream:
+
+- The record and run layouts of B: tev records `install|session|seq|run|kind|at|t|payload`, run layout 2 with 30 fields.
+  - The only addition so far is a 4th value of `capture_on`, carrying the missing names.
+  - No other format change.
+- Receipt v2 (`receipt` in Data.lua): extended only by new optional fields.
+- The shell contracts of report 31 §2.
+- `TestUI.StripLine()`.
+- Style version 1.
+- Scanner API version 2 (F3).
+- Every economic, posting, buying, scanning and journal behaviour: no workstream changes them (brief §61). Golden behaviour-equivalence tests guard Sell (F1) and Buy (F2).
+
+## 8. Integration and release
+
+- **Merge order** follows approvals, not a fixed sequence.
+- **After each merge:**
+  - the coordinator records the new baseline in §9;
+  - the coordinator asks open workstreams to rebase;
+  - migration and methodology numbers are re-checked.
+- **Integration test:** the full addon and app suites run on the rebased combination of the approved PRs, plus the golden Data.lua and behaviour-equivalence tests.
+- **Release candidates** gather approved merges into one install. A release candidate states:
+  - the versions;
+  - the PRs and commits;
+  - the migrations;
+  - changed interfaces and settings;
+  - the deployment and rollback steps;
+  - the in-game checklist (brief §59; report 38).
+- Merge approval, deployment acceptance and operational acceptance stay three different things.
+
+**Corrections to B found by the workstreams.** They are made by the coordinator, on the coordination branch, as separate commits. Workstreams that need them cherry-pick them.
+
+| Commit | Correction | Found by |
+|---|---|---|
+| `c1733bf` | An empty `tc.defs` table was rejected as a malformed section. | D |
+| `a2549f5` | `capture_on` did not name the functions the game lacks, so "no post sent" could not be decided. | C |
+
+## 9. Programme dashboard (16-12-2026, 18:50 UTC)
+
+Grounded in the branches and messages of the workstreams at that time; statuses use the taxonomy of brief §63.
+
+| Workstream | Status | Branch | PR | CI | Dependencies | Next decision |
+|---|---|---|---|---|---|---|
+| Coordination | Audit and design | `claude/project-thread-dsxrnd` | opened with this revision | pending | – | PO: design system (report 31) in the consolidated visual review |
+| C — Assertions | Implementation | `claude/10g2c-verdicts` (local commit, not pushed yet) | not yet | – | B (merged); `a2549f5`, `c1733bf` | PO later: J-14 v4, preregistration v4 |
+| D — Synchronization | Implementation | `claude/10g2d-sync` | not yet | – | shell `40b862f`; `c1733bf` | – |
+| E — Diagnostics | Implementation | `claude/10g2e-settings` (295ffbc) | not yet | – | shell `40b862f` + `9c9fc12` | PO: settings classification and mockups |
+| F1 — Sell UX | Awaiting PO design feedback | `claude/project-thread-wo3pv9` (ad4e3be) | not yet | – | Style.lua; `TestUI.StripLine()`; F3 `StripLine()` | PO: layout B "order ticket" |
+| F2 — Buy UX | Awaiting PO design feedback | `claude/10g2f2-buy-ux` (acd77b1) | #128 (draft, docs only) | – | Style.lua | PO: layout A; budget stays informational; dim Confirm at 30 s |
+| F3 — Scanner UX | Awaiting PO design feedback | `claude/10g2f3-scanner-ux` | #127 (draft, docs only) | – | Style.lua | PO: compact default, "Stop asking", reading time estimate |
+
+No workstream is operationally validated. The Test Center itself (B) waits for the in-game session TC-01, TC-04, TC-02, TC-03, TC-05.
