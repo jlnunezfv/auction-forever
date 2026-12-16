@@ -228,15 +228,50 @@ def claim_work(work: Path, folder: Path) -> None:
 
 
 def _alive(pid: int) -> bool:
+    """Whether a process with this id runs on this computer.
+
+    Never os.kill(pid, 0) on Windows: there signal 0 is CTRL_C_EVENT, which
+    sends Ctrl+C to the whole console group (it stopped the Windows test run
+    and so the exe build)."""
+    if sys.platform == "win32":                    # pragma: no cover - Windows only
+        return _alive_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:      # pragma: no cover - another user's process
         return True
-    except OSError:              # pragma: no cover - e.g. Windows: assume alive
+    except OSError:              # pragma: no cover
         return True
     return True
+
+
+def _alive_windows(pid: int) -> bool:             # pragma: no cover - Windows only
+    if sys.platform != "win32":                    # mypy checks the rest on Windows only
+        return True
+    else:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE,
+                                                ctypes.POINTER(wintypes.DWORD)]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        process_query_limited_information = 0x1000
+        still_active = 259
+        error_access_denied = 5
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+        if not handle:
+            # access denied: the process exists but belongs to someone else
+            return ctypes.get_last_error() == error_access_denied
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == still_active
+        finally:
+            kernel32.CloseHandle(handle)
 
 
 COPY_MARKER = ".correctionimpact-copy"   # a copy folder made by this tool
