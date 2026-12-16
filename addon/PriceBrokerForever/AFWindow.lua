@@ -88,9 +88,21 @@ ns.SettingsRegistry = Registry
 -- them the owner of the value reads and writes it (event trace, journal,
 -- the Scanner). A successful change fires SETTINGS_CHANGED with the key.
 -- A readonly entry can never be set.
+--
+-- Reading keeps three cases apart (P1-102): a value (false is a value),
+-- no value ("missing") and a getter that failed ("error"). Setting is
+-- strict: a toggle takes only true or false, a number must be finite, in
+-- range and on its step (never rounded or clamped), a choice must be one
+-- of the choices offered now. A refused change leaves everything as it was.
 Registry.KINDS = { toggle = true, choice = true, number = true, readonly = true }
 Registry.LEVELS = { basic = true, advanced = true }
 Registry.SCOPES = { character = true, account = true, scanner = true, app = true }
+
+local function finite(x)
+    return type(x) == "number" and x == x and x ~= math.huge and x ~= -math.huge
+end
+Registry.Finite = finite
+
 function Registry.Register(def)
     if type(def) ~= "table" or type(def.key) ~= "string" or Registry.byKey[def.key] then
         return false
@@ -101,8 +113,15 @@ function Registry.Register(def)
     if not (Registry.KINDS[def.kind] and Registry.LEVELS[def.level] and Registry.SCOPES[def.scope]) then
         return false
     end
-    if def.kind == "number" and not (type(def.min) == "number" and type(def.max) == "number"
-            and def.min <= def.max) then
+    if def.kind == "number" then
+        if not (finite(def.min) and finite(def.max) and def.min <= def.max) then
+            return false
+        end
+        if def.step ~= nil and not (finite(def.step) and def.step > 0) then
+            return false
+        end
+    end
+    if (def.get ~= nil and type(def.get) ~= "function") or (def.set ~= nil and type(def.set) ~= "function") then
         return false
     end
     Registry.list[#Registry.list + 1] = def
@@ -110,27 +129,45 @@ function Registry.Register(def)
     return true
 end
 
--- The choices of a choice entry (a list, or what its function returns).
+-- The choices of a choice entry (a list, or what its function returns), and
+-- the reason when a choices function failed.
 function Registry.Choices(def)
     local c = def.choices
     if type(c) == "function" then
         local ok, list = pcall(c, def)
-        c = ok and list or nil
+        if not ok then
+            return {}, "The choices could not be read: " .. tostring(list)
+        end
+        c = list
     end
     return type(c) == "table" and c or {}
 end
 
--- The current value (def.get when the entry has one).
+-- The current value: value, state, why. state is "ok" (value may be false),
+-- "missing" (no value and no default) or "error" (the owner's getter failed;
+-- why says how). Unknown keys are "missing".
 function Registry.Get(key)
     local def = Registry.byKey[key]
     if not def then
-        return nil
+        return nil, "missing", "Unknown setting."
     end
+    local v
     if def.get then
-        local ok, v = pcall(def.get, def)
-        return ok and v or nil
+        local ok, got = pcall(def.get, def)
+        if not ok then
+            return nil, "error", "Could not read it: " .. tostring(got)
+        end
+        v = got
+    else
+        v = ns.settings and ns.settings[key]
+        if v == nil and ns.DEFAULTS then
+            v = ns.DEFAULTS[key]
+        end
     end
-    return ns.settings and ns.settings[key]
+    if v == nil then
+        return nil, "missing", "No value."
+    end
+    return v, "ok"
 end
 
 -- Sets a value: true, or false and a short reason for the player.
@@ -142,34 +179,46 @@ function Registry.Set(key, value)
     if def.kind == "readonly" then
         return false, "This value is shown here only."
     elseif def.kind == "choice" then
+        local choices, why = Registry.Choices(def)
+        if why then
+            return false, why
+        end
         local ok = false
-        for _, c in ipairs(Registry.Choices(def)) do
-            ok = ok or c.value == value
+        for _, c in ipairs(choices) do
+            ok = ok or (value ~= nil and c.value == value)
         end
         if not ok then
             return false, "Not one of the choices."
         end
     elseif def.kind == "toggle" then
-        value = value and true or false
+        if type(value) ~= "boolean" then
+            return false, "Must be On or Off."
+        end
     elseif def.kind == "number" then
-        value = tonumber(value)
-        if not value then
+        if type(value) == "string" then
+            value = tonumber(value)
+        end
+        if type(value) ~= "number" then
             return false, "Not a number."
+        elseif not finite(value) then
+            return false, "Not a usable number."
         elseif value < def.min then
             return false, "At least " .. tostring(def.min) .. "."
         elseif value > def.max then
             return false, "At most " .. tostring(def.max) .. "."
         end
-        if def.step and def.step > 0 then
-            value = def.min + math.floor((value - def.min) / def.step + 0.5) * def.step
-            value = math.min(def.max, value)
+        if def.step then
+            local n = (value - def.min) / def.step
+            if math.abs(n - math.floor(n + 0.5)) > 1e-9 then
+                return false, "Must be in steps of " .. tostring(def.step) .. "."
+            end
         end
     end
     if def.set then
         local ok, done, why = pcall(def.set, def, value)
         if not ok then
             return false, "Could not change it: " .. tostring(done)
-        elseif not done then
+        elseif done ~= true then
             return false, why or "Could not change it."
         end
         if ns.Fire then
@@ -181,15 +230,27 @@ function Registry.Set(key, value)
     return true
 end
 
+-- What the Settings page shows. A failed or missing read is never shown as
+-- Off or as a choice.
 function Registry.Text(def)
-    local value = Registry.Get(def.key)
+    local value, state, why = Registry.Get(def.key)
+    if state == "error" then
+        return "Unavailable"
+    elseif state == "missing" then
+        return "Not set"
+    end
     if def.kind == "readonly" then
         return tostring(value)
     end
     if def.kind == "toggle" then
-        return value and "On" or "Off"
+        if value == true then
+            return "On"
+        elseif value == false then
+            return "Off"
+        end
+        return "Unknown (" .. tostring(value) .. ")"
     end
-    for _, c in ipairs(Registry.Choices(def)) do
+    for _, c in ipairs((Registry.Choices(def))) do
         if c.value == value then
             return c.text
         end
@@ -580,18 +641,27 @@ AF.RegisterSection("settings", "Settings", 40, function(page)
         end
         label:SetText(def.label)
         local button = AF.Button(page, Registry.Text(def), 150, function()
+            local current, state = Registry.Get(def.key)
+            local ok, why = true, nil
             if def.kind == "toggle" then
-                Registry.Set(def.key, not Registry.Get(def.key))
+                if state == "ok" and type(current) == "boolean" then
+                    ok, why = Registry.Set(def.key, not current)
+                else
+                    ok, why = false, "The current value could not be read; nothing was changed."
+                end
             elseif def.kind == "choice" then
                 local choices, at = Registry.Choices(def), 1
                 for i, c in ipairs(choices) do
-                    if c.value == Registry.Get(def.key) then
+                    if c.value == current then
                         at = i
                     end
                 end
                 if #choices > 0 then
-                    Registry.Set(def.key, choices[at % #choices + 1].value)
+                    ok, why = Registry.Set(def.key, choices[at % #choices + 1].value)
                 end
+            end
+            if not ok and why then
+                print("|cffff6464" .. def.label .. ": " .. why .. "|r")
             end
         end)
         button:SetPoint("LEFT", label, "RIGHT", 8, 0)
