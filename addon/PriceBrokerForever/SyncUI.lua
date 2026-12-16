@@ -21,7 +21,10 @@
 --                           affects = { "trading"|"testing"|"evidence", ... },
 --                           action, checkedAt }, ... }
 --   ns.Sync.Summary() -> { state = "ok"|"waiting"|"attention"|"blocked"|"unknown", line,
---                           appDataAt, receiptAt }
+--                           appDataAt, receiptAt, next }
+--   ns.Sync.NextAction() -> the action of the most severe issue
+--   ns.Sync.Stages()  -> the seven stages { n, name, kind = "observed"|"inferred"|
+--                           "unknown"|"unavailable", text }
 --   ns.Sync.Show()    opens this section of the Auction Forever window
 local _, ns = ...
 
@@ -335,11 +338,13 @@ function Sync.Issues()
         if TC.full then
             Issue(list, "buffer_full", "error", "The test evidence buffer is full: detail capture stopped",
                 string.format("%d records wait for the app", TC.Waiting()), { "testing", "evidence" },
-                "Press Save evidence (Reload UI), let the app import and write its next price update, then /reload.")
+                "Press Save evidence (Reload UI) once so these records are saved. Reload again only after the app has"
+                .. " published a new receipt (its next price update; the app's Sync & health page shows when).")
         elseif s.state == "ok" and TC.Waiting() >= s.limits.bufferWarn * TC.CAP then
             Issue(list, "buffer_filling", "warning", string.format("The test evidence buffer is %d%% full",
                 math.floor(100 * TC.Waiting() / TC.CAP)), "when it is full, detail capture stops",
-                { "testing", "evidence" }, "Let the app import and answer, then /reload.")
+                { "testing", "evidence" }, "Nothing to do now. Reload only after the app has published a new receipt"
+                .. " (its next price update; the app's Sync & health page shows when).")
         end
         local r = Sync.Records()
         if r.missing > 0 then
@@ -359,8 +364,9 @@ function Sync.Issues()
             Issue(list, "records_waiting", "info", string.format("%d saved record(s) wait for the app", r.waiting),
                 after and "the app wrote this data after you saved them, before it imported them"
                 or "the app data you loaded was written before they were saved", { "testing", "evidence" },
-                "The app imports your saved file within about 5 minutes and answers with its next price update; then /reload."
-                .. " A reload before that does not help.")
+                "Nothing to do in the game now. The app imports your saved file within about 5 minutes and publishes a"
+                .. " receipt with its next price update; reload only after that (the app's Sync & health page shows"
+                .. " when). A reload before that does not help.")
         end
     end
     local order = { error = 1, warning = 2, info = 3 }
@@ -385,6 +391,7 @@ function Sync.Summary()
         end
     end
     local r = Sync.Records()
+    out.next = Sync.NextAction()
     if worst then
         out.state, out.line = worst.severity == "error" and "blocked" or "attention", worst.what .. "."
     elseif Sync.data.state ~= "ok" then
@@ -400,6 +407,73 @@ function Sync.Summary()
     return out
 end
 
+-- The one thing to do next: the action of the most severe issue, or nothing.
+function Sync.NextAction()
+    local first = Sync.Issues()[1]   -- sorted: errors, warnings, info
+    return first and first.action or "Nothing to do now."
+end
+
+-- The seven stages of UX-21 as this load can know them. kind says how:
+-- observed (seen by the game, or reported by the app in this Data.lua with
+-- the time the app saw it), inferred, unknown (the app's details are absent
+-- or unreadable) or unavailable (only the app can see it). Nothing here is
+-- live: the app's part is as of the Data.lua loaded now.
+Sync.STAGES = { "Recorded in game memory", "Saved to disk", "Waiting for import", "Imported by the app",
+                "Integrity checks performed", "Receipt published", "Receipt loaded by the addon" }
+
+function Sync.Stages()
+    local TC = ns.TestCenter
+    local app = ns.Data:App()
+    local s = Sync.data
+    local r = Sync.Records()
+    local e = s.state == "ok" and TC and s.installs[TC.install]
+    local receipt = TC and TC.receipt and TC.receipt.state == "ok" and TC.receipt.installs[TC.install]
+    local out = {}
+    local function Add(kind, text)
+        out[#out + 1] = { n = #out + 1, name = Sync.STAGES[#out + 1], kind = kind, text = text }
+    end
+    Add("observed", string.format("%d record(s) of this session", r.memory))
+    Add("inferred", string.format("%d record(s) of earlier sessions are presumed saved (the game saves at a reload or"
+        .. " logout; the addon cannot read its own file)", r.total - r.memory))
+    Add("unavailable", r.waiting > 0 and string.format("only the app sees its file; %d saved record(s) are not in the"
+        .. " app data loaded now", r.waiting) or "only the app sees its file (its Sync & health page)")
+    if e then
+        Add("observed", "the app reported its newest import of your file at " .. When(e.importedAt)
+            .. " (file written " .. When(e.fileAt) .. ")")
+    elseif s.state == "ok" then
+        Add("observed", "the app reported no import of this installation's evidence")
+    else
+        Add("unknown", "the app's sync details are " .. s.state)
+    end
+    if e then
+        local ok, bad = 0, 0
+        for _, a in pairs(e.runs) do
+            if a.ok then ok = ok + 1 else bad = bad + 1 end
+        end
+        Add("observed", string.format("%d run(s) with no problem detected, %d with problems; integrity checks are not"
+            .. " test acceptance", ok, bad))
+    else
+        Add(s.state == "ok" and "observed" or "unknown", s.state == "ok" and "no run checked by the app"
+            or "the app's sync details are " .. s.state)
+    end
+    if receipt then
+        Add("observed", "in the app data written " .. When(app and app.generatedAt))
+    elseif app then
+        Add("observed", "the app data loaded now has no receipt for this installation")
+    else
+        Add("unknown", "no app data loaded")
+    end
+    if receipt then
+        Add("observed", "at this load (" .. When(Sync.loadedAt) .. "); a newer receipt is seen only after the next"
+            .. " price update and a reload")
+    else
+        Add(app and "observed" or "unknown", "no receipt for this installation loaded")
+    end
+    return out
+end
+
+Sync.KIND_WORD = { observed = "observed", inferred = "inferred", unknown = "unknown", unavailable = "not visible in game" }
+
 -- -- the section --------------------------------------------------------------------------
 
 function Sync.Lines()
@@ -409,8 +483,15 @@ function Sync.Lines()
     local TC = ns.TestCenter
     local sum = Sync.Summary()
     lines[#lines + 1] = Sync.Mark(sum.state) .. " " .. sum.line
-    lines[#lines + 1] = "|cff9a917eNothing is real time: the game saves at a reload or logout, the app imports within"
-        .. " about 5 minutes and answers with its next price update, seen after the next /reload.|r"
+    lines[#lines + 1] = "|cffffd200Next:|r " .. sum.next
+    lines[#lines + 1] = "|cff9a917eAs of this load, not real time: the game saves at a reload or logout, the app"
+        .. " imports within about 5 minutes and publishes a receipt with its next price update; a reload helps only"
+        .. " after that.|r"
+    lines[#lines + 1] = " "
+    lines[#lines + 1] = "|cffffd200The seven stages|r"
+    for _, st in ipairs(Sync.Stages()) do
+        lines[#lines + 1] = string.format("%d %s: [%s] %s.", st.n, st.name, Sync.KIND_WORD[st.kind], st.text)
+    end
     lines[#lines + 1] = " "
     lines[#lines + 1] = "|cffffd200Where your records are|r"
     local r = Sync.Records()
@@ -507,7 +588,8 @@ if ns.AF then
     if AF.AddOverviewLines then
         AF.AddOverviewLines("sync", function()
             local sum = Sync.Summary()
-            return { " ", Sync.Mark(sum.state) .. " |cffffd200Sync & health|r " .. sum.line .. " (details: /af sync)" }
+            return { " ", Sync.Mark(sum.state) .. " |cffffd200Sync & health|r " .. sum.line,
+                     "  Next: " .. sum.next .. " (details: /af sync)" }
         end)
     end
     if AF.RegisterCommand then

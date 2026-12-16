@@ -237,3 +237,21 @@ def test_the_broker_file_check_writes_the_history(tmp_path):
     rows = db.conn.execute("SELECT outcome, new, installs FROM sync_import_log").fetchall()
     assert rows == [("ok", 2, '["i1"]')]
     db.close()
+
+
+def test_seven_stages_say_how_the_app_knows_each(tmp_path):
+    """PO 19:04: observed / inferred / unknown / unavailable kept apart;
+    integrity checks are never test acceptance."""
+    db = make_db(tmp_path)
+    r = synchealth.report(db.conn, [], None, now=NOW)
+    st = r["stages"]
+    assert [s["name"] for s in st] == list(synchealth.STAGES)
+    assert [s["kind"] for s in st][:3] == ["unavailable", "unavailable", "unknown"]
+    assert st[6]["kind"] == "unknown"
+    _import(db, _raw([rec(1, "run_start")], [_run()]))
+    _publish(db, tmp_path, NOW + 100)
+    st = synchealth.report(db.conn, [], None, now=NOW + 200)["stages"]
+    assert st[3]["kind"] == st[4]["kind"] == st[5]["kind"] == "observed"
+    assert "not test acceptance" in st[4]["text"]
+    html = synchealth.render_html(synchealth.report(db.conn, [], None, now=NOW + 200))
+    assert "Integrity checks performed" in html and "not visible to the app" in html

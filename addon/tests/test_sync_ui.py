@@ -77,7 +77,8 @@ class NoSyncFieldTest(SyncCase):
         self.ns.AF.Show("sync")
         self.assertEqual(self.ns.AF.current, "sync")
         text = "\n".join(self.sync.Lines().values())
-        self.assertIn("Nothing is real time", text)
+        self.assertIn("not real time", text)
+        self.assertIn("The seven stages", text)
         self.assertIn("Where your records are", text)
         overview = "\n".join(self.ns.AF.OverviewLines().values())
         self.assertIn("Sync & health", overview)
@@ -234,6 +235,58 @@ class HealthTest(SyncCase):
         self.assertIn("changed since the app's import", self.sync.RunLine(run))
         text = "\n".join(self.sync.Lines().values())
         self.assertIn(run.id, text)
+
+
+class StagesTest(SyncCase):
+    """PO 19:04: the seven stages, observed / inferred / unknown / unavailable kept
+    apart, integrity checks never acceptance, the next action first, and no
+    reload advice while no new receipt exists."""
+
+    def kinds(self):
+        st = self.sync.Stages()
+        return [st[i].kind for i in range(1, 8)]
+
+    def test_without_the_app_details_the_app_stages_are_unknown(self):
+        k = self.kinds()
+        self.assertEqual(k[0], "observed")
+        self.assertEqual(k[1], "inferred")
+        self.assertEqual(k[2], "unavailable")
+        self.assertEqual(k[3], "unknown")
+        self.assertEqual(k[4], "unknown")
+
+    def test_with_the_app_details_and_integrity_is_not_acceptance(self):
+        self.make_run()
+        run = self.tc.runs[1]
+        self.reload(sync_lua({self.tc.install: {"importedAt": GEN, "fileAt": GEN, "fileSha": "x", "seen": {},
+                                                "runs": {run.id: "1:ok"}}}))
+        st = self.sync.Stages()
+        self.assertEqual([st[i].kind for i in range(4, 6)], ["observed", "observed"])
+        self.assertEqual(st[5].name, "Integrity checks performed")
+        self.assertIn("not test acceptance", st[5].text)
+        self.assertNotIn("passed", st[5].text.lower())
+        text = "\n".join(self.sync.Lines().values())
+        for name in ("Recorded in game memory", "Saved to disk", "Waiting for import", "Imported by the app",
+                     "Integrity checks performed", "Receipt published", "Receipt loaded by the addon"):
+            self.assertIn(name, text)
+        self.assertIn("[inferred]", text)
+        self.assertIn("[not visible in game]", text)
+
+    def test_next_action_comes_first(self):
+        self.make_run()
+        self.reload()
+        lines = self.sync.Lines()
+        self.assertTrue(lines[2].startswith("|cffffd200Next:|r"))
+        self.assertEqual(self.sync.Summary().next, self.sync.Issues()[1].action)
+        overview = "\n".join(self.ns.AF.OverviewLines().values())
+        self.assertIn("Next:", overview)
+
+    def test_no_reload_advice_while_no_new_receipt_exists(self):
+        self.make_run()
+        self.reload()
+        a = self.issues()["records_waiting"].action
+        self.assertTrue(a.startswith("Nothing to do in the game now"))
+        self.assertIn("reload only after", a)
+        self.assertNotIn("then /reload", a)
 
 
 class SafetyTest(SyncCase):

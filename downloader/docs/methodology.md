@@ -2691,8 +2691,9 @@ succeeded
 time differs from the one last imported
 4Importedappthe import history: each attempt, new,
 duplicate, conflicting and unreadable records
-5Evidence checkedappthe run's detected evidence problems
-(section 41); "no problem detected" is not completeness
+5Integrity checks performedappthe run's detected evidence
+problems (section 41); "no problem detected" is not completeness, and integrity checks are never
+test acceptance
 6Receipt publishedappa Data.lua whose receipt listed the
 run's current revision (publication history). Data.lua is written after a download's
 statistics (or Send to addon), so imported evidence waits for the next price update
@@ -2707,6 +2708,12 @@ acknowledge (a conflict: kept, never removed) and records missing from a newer i
 read a file written after they were saved that did not hold them). The sync field
 acknowledges nothing: only the receipt lets a record leave the game, and its contract is
 unchanged.
+
+Both views label each stage observed (seen, with the time), inferred,
+unknown (the details are absent or unreadable) or not visible on that side. The
+game's part of the app is only as new as the Data.lua it loaded. The game view puts the next
+action first; it never advises a reload while the app has not published a new receipt, since a
+reload before the next price update changes nothing.
 
 **Warnings and what to do.** Each problem says what happened, why it matters, whether
 it affects trading, testing or evidence, what to do, and when it was checked. A saved file

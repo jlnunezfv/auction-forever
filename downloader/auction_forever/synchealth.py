@@ -9,8 +9,9 @@ in different places, and each is shown only where it is observed:
   2 Written to disk            game only, inferred after a reload or logout
   3 Waiting for the app import app: the saved file changed after its last import
   4 Import completed           app: sync_import_log / tc_run_rev
-  5 Evidence checked           app: testcenter.run_evidence (problems detected or
-                               not; never "complete", which is 10G.2-C)
+  5 Integrity checks performed app: testcenter.run_evidence (problems detected or
+                               not; never "complete" and never test acceptance,
+                               which is 10G.2-C and the reviewers)
   6 Receipt published          app: sync_publish_log (a Data.lua that listed it)
   7 Receipt loaded by the game app, LATE: the addon's "receipt" record of a later
                                load, seen only after the next save and import
@@ -506,6 +507,7 @@ def report(conn: sqlite3.Connection, files: list[Path] | None = None,
                              " Decision Journal.", now))
     order = {s: i for i, s in enumerate(SEVERITIES)}
     issues.sort(key=lambda i: order[i["severity"]])
+    stages = _stages(fstates, runs, last_pub, loaded)
     newest_loaded = max((h for hs in loaded.values() for h in hs if h["state"] == "ok"),
                         key=lambda h: (h["generated_at"] or 0), default=None)
     return {"available": True, "generated_at": now, "files": fstates, "runs": runs,
@@ -513,7 +515,7 @@ def report(conn: sqlite3.Connection, files: list[Path] | None = None,
             "last_import_at": last_import, "newest_loaded": newest_loaded,
             "compatibility": compat, "issues": issues, "scanner": scanner,
             "journal": journal, "conflicts": conflicts,
-            "rejected": rejected,
+            "rejected": rejected, "stages": stages,
             "note": "Each step is shown with the time the app observed it. States 1 and 2"
                     " (recorded, saved) are seen only in the game; state 7 (the game loaded the"
                     " receipt) is seen only after the game's next save and import. Nothing is"
@@ -614,6 +616,48 @@ def sync_lua(s: dict) -> list[str]:
     return lines
 
 
+STAGES = ("Recorded in game memory", "Saved to disk", "Waiting for import",
+          "Imported by the app", "Integrity checks performed", "Receipt published",
+          "Receipt loaded by the addon")
+KIND_WORD = {"observed": "observed", "inferred": "inferred", "unknown": "unknown",
+             "unavailable": "not visible to the app"}
+
+
+def _stages(files: list, runs: list, last_pub: dict | None, loaded: dict) -> list[dict]:
+    """The seven stages of UX-21 as the app can know them, each with how it
+    knows (observed, inferred, unknown, unavailable) and the time it observed
+    it. Integrity checks (5) are never test acceptance."""
+    waiting = [f for f in files if f["waiting_for_import"]]
+    unseen = [f for f in files if f["found"] is None]
+    out = [("unavailable", "only the game sees its memory"),
+           ("unavailable", "the game saves at a reload or logout; the app sees the file"
+                           " only when it changes (stage 3)")]
+    if waiting:
+        out.append(("observed", f"{len(waiting)} saved file(s) changed after their last import"))
+    elif unseen or not files:
+        out.append(("unknown", "no saved file checked yet"))
+    else:
+        out.append(("observed", "no saved file waiting"))
+    imported = [r for r in runs if r["imported_at"]]
+    out.append(("observed", f"{len(imported)} run(s) imported, newest"
+                f" {_t(max((r['imported_at'] for r in imported), default=None))}")
+               if imported else ("observed", "no run imported yet"))
+    bad = sum(1 for r in runs if r["checked"] == "problems_found")
+    out.append(("observed", f"{len(runs) - bad} run(s) with no problem detected, {bad} with"
+                " problems; integrity checks are not test acceptance") if runs else
+               ("observed", "no run checked yet"))
+    out.append(("observed", f"last Data.lua with a receipt written {_t(last_pub['generated_at'])}")
+               if last_pub else ("observed", "no receipt written yet"))
+    hits = [h for hs in loaded.values() for h in hs if h["state"] == "ok"]
+    out.append(("observed", "the game reported loading the data of"
+                f" {_t(max(h['generated_at'] or 0 for h in hits))}, seen late (after its next"
+                " save and import)") if hits else
+               ("unknown", "the game has not reported loading a receipt yet (seen only after"
+                           " its next save and import)"))
+    return [{"n": i + 1, "name": STAGES[i], "kind": k, "text": t}
+            for i, (k, t) in enumerate(out)]
+
+
 # ---- the app page ------------------------------------------------------------------
 
 STATE_TEXT = {"no_problem_detected": "no problem detected (not proof of completeness)",
@@ -630,6 +674,11 @@ def render_html(r: dict) -> str:
         return ("<p>Sync & health is not available: this database is from an older version"
                 " (it comes with the next database update).</p>")
     out = [f"<p><i>{e(r['note'])}</i></p>", "<h3>What needs you</h3>"]
+    stages = ["<h3>The seven stages (as the app knows them)</h3><table cellpadding='3'>"]
+    for st in r.get("stages") or []:
+        stages.append("<tr>" + "".join(f"<td>{e(str(v))}</td>" for v in (
+            st["n"], st["name"], KIND_WORD[st["kind"]], st["text"])) + "</tr>")
+    stages.append("</table>")
     issues = r.get("issues") or []
     if not issues:
         out.append("<p>No problem detected (this is not proof that every record arrived).</p>")
@@ -638,6 +687,7 @@ def render_html(r: dict) -> str:
                    f"Why: {e(str(i['why']))}. Affects: {e(', '.join(i['affects']))}."
                    f" <b>Do:</b> {e(i['action'])} <span style='color:#777'>(checked"
                    f" {e(_t(i['checked_at']))})</span></p>")
+    out.extend(stages)
     out.append("<h3>Saved files (state 3: waiting for the app import)</h3>")
     for f in r.get("files") or []:
         found = {True: "found", False: "NOT FOUND", None: "not checked"}[f["found"]]
@@ -667,7 +717,7 @@ def render_html(r: dict) -> str:
     runs = r.get("runs") or []
     if runs:
         out.append("<table cellpadding='3'><tr><th>Test</th><th>Run</th><th>Rev.</th>"
-                   "<th>Imported (4)</th><th>Checked (5)</th><th>Receipt published (6)</th>"
+                   "<th>Imported (4)</th><th>Integrity checks (5)</th><th>Receipt published (6)</th>"
                    "<th>Loaded by the game (7)</th></tr>")
         for x in runs:
             loaded = (f"data of {_t(x['loaded']['generated_at'])} (seen {_t(x['loaded']['at'])})"

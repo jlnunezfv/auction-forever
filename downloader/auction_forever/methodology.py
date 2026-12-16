@@ -2295,8 +2295,9 @@ succeeded</td></tr>
 time differs from the one last imported</td></tr>
 <tr><td>4</td><td>Imported</td><td>app</td><td>the import history: each attempt, new,
 duplicate, conflicting and unreadable records</td></tr>
-<tr><td>5</td><td>Evidence checked</td><td>app</td><td>the run's detected evidence problems
-(section 41); "no problem detected" is not completeness</td></tr>
+<tr><td>5</td><td>Integrity checks performed</td><td>app</td><td>the run's detected evidence
+problems (section 41); "no problem detected" is not completeness, and integrity checks are never
+test acceptance</td></tr>
 <tr><td>6</td><td>Receipt published</td><td>app</td><td>a Data.lua whose receipt listed the
 run's current revision (publication history). Data.lua is written after a download's
 statistics (or Send to addon), so imported evidence waits for the next price update</td></tr>
@@ -2311,6 +2312,11 @@ acknowledge (a conflict: kept, never removed) and records missing from a newer i
 read a file written after they were saved that did not hold them). The <code>sync</code> field
 acknowledges nothing: only the receipt lets a record leave the game, and its contract is
 unchanged.</p>
+<p>Both views label each stage <i>observed</i> (seen, with the time), <i>inferred</i>,
+<i>unknown</i> (the details are absent or unreadable) or <i>not visible</i> on that side. The
+game's part of the app is only as new as the Data.lua it loaded. The game view puts the next
+action first; it never advises a reload while the app has not published a new receipt, since a
+reload before the next price update changes nothing.</p>
 <p><b>Warnings and what to do.</b> Each problem says what happened, why it matters, whether
 it affects trading, testing or evidence, what to do, and when it was checked. A saved file
 waiting for import longer than {v("sync_import_wait_minutes")} minutes; imported records with no

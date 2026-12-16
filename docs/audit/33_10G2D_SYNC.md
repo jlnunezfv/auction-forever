@@ -22,6 +22,21 @@
 | Known limitations | §13 |
 | Operational acceptance status | **Not started.** Nothing has been run in WoW Forever. |
 
+## PO decisions (16-12 19:04, PR 129 review §1 "D": approved)
+
+Recorded as approved: Sync & health stays in both the game and the app, and the seven stages are kept (recorded in game memory, saved to disk, waiting for import, imported by the app, integrity checks performed, receipt published, receipt loaded by the addon). How PR 131 meets each requirement:
+
+| Requirement | Where |
+|---|---|
+| Observed, inferred, unknown and unavailable are kept apart | `Sync.Stages()` (game) and `synchealth._stages` (app) label each stage. The game marks 2 *inferred* and 3 *not visible in game*. The app marks 1 and 2 *not visible to the app* and 7 *unknown* until the game reports it. |
+| Integrity checks never equal test acceptance | Stage 5 is named "Integrity checks performed". Both views say "integrity checks are not test acceptance". Verdicts are C's. |
+| Game view puts the next action first | `Sync.Lines()` line 2 is "Next: …" (the action of the most severe issue). The Overview adds a "Next:" line. |
+| Desktop view shows detailed history | App page: stages table, import and publication history. |
+| No real-time claim from an older Data.lua | "As of this load, not real time". The app's part carries the time the app observed it. |
+| No reload advice while no new receipt exists | `records_waiting`, `buffer_filling` and `buffer_full` say to reload only after the app has published a new receipt. Tested by `StagesTest.test_no_reload_advice_while_no_new_receipt_exists`. |
+
+The mockups 08a–08c predate the stages block and the "Next:" line. The implementation follows the decisions above.
+
 ## 0. Scientific front matter (§8)
 
 **Current-state audit.** Before this delivery:
@@ -80,7 +95,7 @@ Who can observe each state (the core finding):
 | 2 | Saved to disk | **inferred only** | no (indistinguishable from 3) | The client saves on reload/logout/exit. The addon cannot read the file. A record is presumed saved once a later session started. |
 | 3 | Waiting for import | no | yes | File mtime newer than the last import |
 | 4 | Imported by the app | via `sync.installs.seen` (next Data.lua) | yes | import log |
-| 5 | Evidence checked | via `runs` `ok`/`pN` | yes | "No problem detected" is not completeness (B P0-100b) |
+| 5 | Integrity checks performed | via `runs` `ok`/`pN` | yes | "No problem detected" is not completeness (B P0-100b); never test acceptance |
 | 6 | Receipt published | yes, when loaded | yes | publication log lists run revisions |
 | 7 | Receipt loaded by the addon | yes (now) | **late**: only from the addon's next saved `receipt` record | bound to `generatedAt` |
 
