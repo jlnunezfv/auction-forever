@@ -54,9 +54,18 @@ from . import correctionimpact as ci
 from . import kpis
 from . import labelintegrity as li
 
-DEMANDFACTORS_VERSION = 2
+DEMANDFACTORS_VERSION = 3
 LABEL_BASELINE = {"labelintegrity": li.LABELINTEGRITY_VERSION, "labelimpact": 3,
-                  "results_sha256": "0b0f2b7187fc8bab6ae6fe14b5df3e44978a9adc5d4e0eef5d63b6ba82b95281"}
+                  "results_sha256": "0b0f2b7187fc8bab6ae6fe14b5df3e44978a9adc5d4e0eef5d63b6ba82b95281",
+                  # the 10E S0r run as listed in that report's run manifest (review P1-81b)
+                  "s0r_content_sha256":
+                      "5645cfd5c0473d270143ca79a5b07f66cb520c08d7b5541fb6feee063dd74418"}
+# Baseline comparison states (review P1-81b): only the first two are a verified
+# comparison; only "verified_identical" can count as acceptance evidence.
+BASELINE_STATES = ("verified_identical", "verified_different", "not_supplied", "unverifiable")
+# Inputs that differ between the 10E and 10F run sets by design (different
+# engine trees, each verified by its own execution identity).
+BASELINE_INPUTS_IGNORED = ("code_sha256", "stored_code")
 REGION = "eu"
 SCOPE = "pve_horde"
 IDENTITY_MODES = ("trusted", "historical")   # PR 4 rule / every recorded id (before PR 4)
@@ -866,15 +875,45 @@ def hidden_semantics(conn, region: str, houses: tuple, now: int) -> dict:
 
 # -- 5. the analysis on copies ---------------------------------------------------------------
 def _houses(conn, region: str) -> tuple:
-    return tuple(h for (h,) in conn.execute(
-        "SELECT DISTINCT house_id FROM snapshots WHERE region = ? ORDER BY 1", (region,)))
+    """The houses production passes to checks.sale_check / hidden_flow for
+    SCOPE: kpis groups the houses with snapshots by market key (server type +
+    faction, markets.MARKET_SQL) and gives market_v2 those of one market
+    (review P1-82; version 2 took every house with snapshots in the region)."""
+    from . import pitbacktest
+    return tuple(pitbacktest.market_houses(conn, region).get(SCOPE, ()))
+
+
+def market_scope(conn, region: str) -> dict:
+    """The house populations this analysis uses, against the production
+    consumer's (review P1-82): the market's houses (the check and the factor,
+    as production computes them), every house with snapshots in the region
+    (what version 2 used), and the wider search of the identity audit (every
+    house with auctions in the region, on purpose: cross-house ambiguity can
+    only be seen there). Production also leaves out a market house whose
+    statistics cannot be read (kpis: house_market None); that is not
+    reproduced here."""
+    from . import pitbacktest
+    by_market = pitbacktest.market_houses(conn, region)
+    market = sorted(by_market.get(SCOPE, ()))
+    snap = sorted(h for hs in by_market.values() for h in hs)
+    search = [h for (h,) in conn.execute(
+        "SELECT DISTINCT house_id FROM auctions WHERE region = ? ORDER BY 1", (region,))]
+    return {"scope": SCOPE, "production_market_houses": market,
+            "markets_with_snapshots": {k: sorted(v) for k, v in sorted(by_market.items())},
+            "region_snapshot_houses": snap,
+            "version_2_houses_differ": snap != market,
+            "outside_market_in_version_2": [h for h in snap if h not in market],
+            "identity_search_houses": search,
+            "identity_search_wider_on_purpose": [h for h in search if h not in market],
+            "not_reproduced": "a market house whose statistics production cannot read"
+                              " (kpis house_market None) is dropped there, not here"}
 
 
 def analyse_copy(conn, region: str, run: dict, stored_hidden: dict | None) -> dict:
     """Everything that reads the unrepaired copy."""
     now = run["now"]
     houses = _houses(conn, region)
-    out: dict = {"houses": list(houses)}
+    out: dict = {"houses": list(houses), "market_scope": market_scope(conn, region)}
     with ci.settings_in_effect(run), ci.frozen_clock(now):
         samples = {m: sample(conn, region, houses, now, m) for m in IDENTITY_MODES}
         out["sample"] = {}
@@ -1245,12 +1284,20 @@ FACTOR_PAIRS = (("F1", "FH", "historical D1 against none"),
                 ("F1", "FC2W", "C2 and weighted D1 against none"))
 RETENTION_FACTOR_PAIRS = (("RF1", "RFH", "F1", "FH"), ("RF1", "RFW", "F1", "FW"),
                           ("RF1", "RFC2N", "F1", "FC2N"))
-# Field groups for the decomposition (review P0-80): the direct multiplier, then
-# what the engine's refits move (prices, chances, durations, decision fields).
+# Field groups for the decomposition (review P0-80, P1-82). "multiplier": the
+# fields analysis.market_v2 scales deterministically by the factor (miss_rate,
+# velocity_per_hour, the demand series via _scaled); "derived": arithmetic on
+# them (days_of_supply = listed / velocity); together the direct effect. The
+# other groups are indirect engine effects: downstream fields that changed.
+# The comparison does not show whether a downstream change came from a
+# deterministic derivation or from a re-estimated parameter, so no group is
+# called a refit (actual parameter refits are not measured here).
+DIRECT_GROUPS = ("multiplier", "derived")
 FIELD_GROUPS = {
-    "direct": ("velocity_per_hour", "days_of_supply", "miss_rate", "demand_2h_p10",
-               "demand_2h_p50", "demand_2h_p90", "demand_8h_p10", "demand_8h_p50",
-               "demand_8h_p90", "demand_24h_p10", "demand_24h_p50", "demand_24h_p90"),
+    "multiplier": ("velocity_per_hour", "miss_rate", "demand_2h_p10",
+                   "demand_2h_p50", "demand_2h_p90", "demand_8h_p10", "demand_8h_p50",
+                   "demand_8h_p90", "demand_24h_p10", "demand_24h_p50", "demand_24h_p90"),
+    "derived": ("days_of_supply",),
     "price": ("rec_price", "max_price", "sell_floor", "reserve_price", "price_2h_80",
               "price_8h_80", "price_24h_80", "gear_price", "evh_price", "flip_max_buy",
               "flip_resell"),
@@ -1295,11 +1342,12 @@ def _velocity_ratio(a: dict, b: dict) -> dict:
 def _groups(a: dict, b: dict) -> dict:
     """Market rows with a changed statistic, per field group (any field of
     the group changed), and the rows whose only changed statistics are
-    direct fields (the multiplier and nothing the refits move)."""
+    direct fields (multiplier and derived, no indirect engine effect)."""
     from . import labelimpact as lm
     out: dict = {g: 0 for g in FIELD_GROUPS}
-    other = only_direct = changed = 0
+    other = only_direct = direct_and_indirect = only_indirect = changed = 0
     known = {c for cols in FIELD_GROUPS.values() for c in cols}
+    direct = {c for g in DIRECT_GROUPS for c in FIELD_GROUPS[g]}
     for k in set(a["kpis"]) | set(b["kpis"]):
         if not lm._is_market(k):
             continue
@@ -1316,23 +1364,113 @@ def _groups(a: dict, b: dict) -> dict:
                 out[g] += 1
         if fields - known:
             other += 1
-        if fields <= set(FIELD_GROUPS["direct"]):
+        if fields <= direct:
             only_direct += 1
+        elif fields & direct:
+            direct_and_indirect += 1
+        else:
+            only_indirect += 1
     return {"market_rows_changed": changed, "rows_changed_by_group": out,
             "rows_with_other_fields_changed": other,
-            "rows_changed_only_in_direct_fields": only_direct}
+            "rows_changed_only_in_direct_fields": only_direct,
+            "rows_with_direct_and_indirect_engine_effects": direct_and_indirect,
+            "rows_with_indirect_engine_effects_only": only_indirect,
+            "actual_parameter_refits": "not measured: the comparison shows downstream"
+                                       " field changes only"}
+
+
+def _row_universe(a: dict, b: dict) -> dict:
+    """Both directions of a row-by-row comparison: rows only in a, only in b,
+    identical and different among the shared ones."""
+    ka, kb = set(a), set(b)
+    shared = ka & kb
+    same = sum(1 for k in shared if a[k] == b[k])
+    return {"rows_a": len(ka), "rows_b": len(kb), "only_in_a": len(ka - kb),
+            "only_in_b": len(kb - ka), "shared": len(shared), "identical": same,
+            "different": len(shared) - same,
+            "examples_only_in_a": sorted(ka - kb)[:5], "examples_only_in_b": sorted(kb - ka)[:5]}
+
+
+def _as_rows(x) -> dict:
+    if isinstance(x, dict):
+        return x
+    if isinstance(x, list):
+        return {json.dumps(e, sort_keys=True, default=str): e for e in x}
+    return {"value": x}
+
+
+def baseline_provenance(a: dict, b: dict) -> list[str]:
+    """What fails in the provenance of the baseline run b against the run a it
+    is compared with (review P1-81b): its content hash recomputed, the hash
+    listed in the verified 10E report's manifest, the scenario (S0r: no label
+    flag, full rebuild), and the inputs and effective settings of both runs
+    (the engine trees excepted, each verified by its own identity)."""
+    fails = []
+    stored = b.get("content_sha256")
+    try:
+        recomputed = ci.content_sha256(b)
+    except (TypeError, ValueError) as e:
+        return [f"content hash not computable: {e}"]
+    if not stored or recomputed != stored:
+        fails.append("content hash does not match the file's own")
+    if recomputed != LABEL_BASELINE["s0r_content_sha256"]:
+        fails.append("content hash is not the S0r listed in the verified 10E report")
+    if b.get("name") != "S0r":
+        fails.append(f"scenario name {b.get('name')!r}, not S0r")
+    if b.get("flags") != []:
+        fails.append("label flags set")
+    if b.get("retention") is not None or b.get("rollups_rebuilt") is not True:
+        fails.append("not a full-rebuild run")
+    ia, ib = a.get("inputs") or {}, b.get("inputs") or {}
+    if not ib:
+        fails.append("no inputs recorded")
+    for k in sorted(set(ia) | set(ib)):
+        if k not in BASELINE_INPUTS_IGNORED and ia.get(k) != ib.get(k):
+            fails.append(f"input {k} differs")
+    sa, sb = a.get("settings_effective"), b.get("settings_effective")
+    if sb is None:
+        fails.append("no effective settings recorded")
+    elif sa != sb:
+        fails.append("effective settings differ: "
+                     + ", ".join(sorted(k for k in set(sa or {}) | set(sb)
+                                        if (sa or {}).get(k) != sb.get(k)))[:400])
+    return fails
 
 
 def _baseline_run(a: dict, path: Path | None) -> dict:
-    """F1 against the 10E S0r run (review P1-81: the baseline checked, not
-    assumed)."""
+    """F1 against the 10E S0r run (review P1-81 / P1-81b): one of
+    BASELINE_STATES. Not supplied and unverifiable are never a comparison;
+    verified_different reports the rows and export entries that differ, in
+    both directions."""
     if path is None:
-        return {"compared": False}
-    b = json.loads(Path(path).read_text(encoding="utf-8"))
-    same_rows = sum(1 for k, r in a["kpis"].items() if b["kpis"].get(k) == r)
-    return {"compared": True, "rows": len(a["kpis"]), "identical_rows": same_rows,
-            "export_identical": a["export"] == b["export"],
-            "s0r_content_sha256": b.get("content_sha256")}
+        return {"status": "not_supplied", "acceptance": False}
+    try:
+        b = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return {"status": "unverifiable", "acceptance": False,
+                "why": [f"not readable: {type(e).__name__}"]}
+    if not isinstance(b, dict) or not isinstance(b.get("kpis"), dict):
+        return {"status": "unverifiable", "acceptance": False, "why": ["not a run file"]}
+    fails = baseline_provenance(a, b)
+    if fails:
+        return {"status": "unverifiable", "acceptance": False, "why": fails,
+                "file_content_sha256": b.get("content_sha256")}
+    rows = _row_universe(a["kpis"], b["kpis"])
+    export = _row_universe(_as_rows(a.get("export")), _as_rows(b.get("export")))
+    same = all(u["only_in_a"] == u["only_in_b"] == u["different"] == 0 for u in (rows, export))
+    status = "verified_identical" if same else "verified_different"
+    return {"status": status, "acceptance": same,
+            "provenance": {"s0r_content_sha256": b["content_sha256"],
+                           "listed_in_10e_report": LABEL_BASELINE["results_sha256"],
+                           "scenario": {"name": b["name"], "flags": b["flags"],
+                                        "full_rebuild": True},
+                           "inputs_compared_except": list(BASELINE_INPUTS_IGNORED),
+                           "settings_effective": "equal",
+                           "factor_semantics": "S0r ran the production D1 (dormant under the"
+                                               " PR 4 identity rule: 3 accepted joins < 30)"
+                                               " and D4 off; F1 sets both off explicitly; the"
+                                               " two agree only while D1 stays dormant"},
+            "rows": rows, "export": export}
 
 
 def impact_report(folder: Path, stamp: str, work: Path, region: str = REGION,
@@ -1342,8 +1480,8 @@ def impact_report(folder: Path, stamp: str, work: Path, region: str = REGION,
     """The factor runs compared pairwise (FACTOR_PAIRS) through the PR 7B
     comparison, each run read under its verified execution identity; per
     pair the direct effect (velocity ratio, with the rows that are not a
-    ratio counted) apart from the field groups the engine's refits move and
-    the total; the retention-safe runs against their full-rebuild twins.
+    ratio counted) apart from the indirect engine effects (downstream field
+    groups) and the total; the retention-safe runs against their full-rebuild twins.
     One run pair in memory at a time."""
     from . import codeidentity as cid
     from . import labelimpact as lm

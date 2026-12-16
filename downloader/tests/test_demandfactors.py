@@ -292,3 +292,141 @@ def test_engine_row_is_the_engine_sql_restricted_to_one_auction():
     assert sum(e["genuine"] + e["unk_sold"] for e in per[:4]) == pytest.approx(total)
     assert per[1]["genuine"] == 1 and per[1]["cancelled"] == 2
     assert df.engine_row(conn, "eu", 114, 99) == {"excluded": "no_row"}
+
+
+# -- review P1-81b: baseline provenance and equality ------------------------------------------
+def _run(name="S0r", kpis=None, export=None, **kw):
+    from auction_forever import correctionimpact as ci
+    r = {"name": name, "flags": [], "retention": None, "rollups_rebuilt": True,
+         "inputs": {"stamp": "s", "now": 1, "code_sha256": name},
+         "settings_effective": {"x": 1},
+         "kpis": kpis if kpis is not None else {"114|1": {"v": 1}, "114|2": {"v": 2}},
+         "export": export if export is not None else {"1": {"p": 1}}, "seconds": 1.0}
+    r.update(kw)
+    r["content_sha256"] = ci.content_sha256(r)
+    return r
+
+
+def _baseline(monkeypatch, tmp_path, a, b):
+    import json
+    monkeypatch.setitem(df.LABEL_BASELINE, "s0r_content_sha256", b["content_sha256"])
+    p = tmp_path / "S0r.json"
+    p.write_text(json.dumps(b), encoding="utf-8")
+    return df._baseline_run(a, p)
+
+
+def test_baseline_not_supplied_is_not_acceptance():
+    r = df._baseline_run(_run("F1"), None)
+    assert r == {"status": "not_supplied", "acceptance": False}
+
+
+def test_baseline_verified_identical(monkeypatch, tmp_path):
+    r = _baseline(monkeypatch, tmp_path, _run("F1"), _run())
+    assert r["status"] == "verified_identical" and r["acceptance"]
+    assert r["rows"]["identical"] == 2 and r["rows"]["only_in_a"] == r["rows"]["only_in_b"] == 0
+
+
+def test_baseline_verified_different_counts_both_directions(monkeypatch, tmp_path):
+    a = _run("F1", kpis={"114|1": {"v": 1}, "114|2": {"v": 3}, "114|9": {"v": 9}})
+    b = _run(kpis={"114|1": {"v": 1}, "114|2": {"v": 2}, "114|8": {"v": 8}},
+             export={"1": {"p": 2}, "2": {"p": 2}})
+    r = _baseline(monkeypatch, tmp_path, a, b)
+    assert r["status"] == "verified_different" and not r["acceptance"]
+    assert (r["rows"]["only_in_a"], r["rows"]["only_in_b"], r["rows"]["different"],
+            r["rows"]["identical"]) == (1, 1, 1, 1)
+    assert r["export"]["only_in_b"] == 1 and r["export"]["different"] == 1
+
+
+def test_baseline_missing_rows_alone_make_it_different(monkeypatch, tmp_path):
+    a = _run("F1", kpis={"114|1": {"v": 1}})
+    r = _baseline(monkeypatch, tmp_path, a, _run())
+    assert r["status"] == "verified_different"
+    assert r["rows"]["only_in_b"] == 1 and r["rows"]["different"] == 0
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"content_sha256": "0" * 64}, "own"),
+    ({"flags": ["relist"]}, "flags"),
+    ({"name": "S0"}, "name"),
+    ({"rollups_rebuilt": False}, "full-rebuild"),
+    ({"settings_effective": {"x": 2}}, "settings"),
+    ({"inputs": {"stamp": "other", "now": 1, "code_sha256": "S0r"}}, "input stamp")])
+def test_baseline_provenance_failures_are_unverifiable(monkeypatch, tmp_path, change, why):
+    import json
+    from auction_forever import correctionimpact as ci
+    b = _run()
+    monkeypatch.setitem(df.LABEL_BASELINE, "s0r_content_sha256", b["content_sha256"])
+    b.update(change)
+    if "content_sha256" not in change:
+        b["content_sha256"] = ci.content_sha256(b)
+    p = tmp_path / "S0r.json"
+    p.write_text(json.dumps(b), encoding="utf-8")
+    r = df._baseline_run(_run("F1"), p)
+    assert r["status"] == "unverifiable" and not r["acceptance"]
+    assert any(why in w for w in r["why"])
+
+
+def test_baseline_not_listed_in_10e_report_is_unverifiable(tmp_path):
+    import json
+    p = tmp_path / "S0r.json"
+    p.write_text(json.dumps(_run()), encoding="utf-8")
+    r = df._baseline_run(_run("F1"), p)
+    assert r["status"] == "unverifiable"
+    assert any("10E report" in w for w in r["why"])
+
+
+def test_baseline_unreadable_is_unverifiable(tmp_path):
+    p = tmp_path / "S0r.json"
+    p.write_text("{not json", encoding="utf-8")
+    assert df._baseline_run(_run("F1"), p)["status"] == "unverifiable"
+    assert df._baseline_run(_run("F1"), tmp_path / "missing.json")["status"] == "unverifiable"
+
+
+def test_engine_trees_may_differ_between_baseline_and_run(monkeypatch, tmp_path):
+    a = _run("F1")
+    assert a["inputs"]["code_sha256"] != _run()["inputs"]["code_sha256"]
+    assert _baseline(monkeypatch, tmp_path, a, _run())["status"] == "verified_identical"
+
+
+# -- review P1-82: market scope and attribution -------------------------------------------------
+def _scope_db():
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE snapshots (region TEXT, house_id INT, taken_at INT)")
+    c.execute("CREATE TABLE houses (region TEXT, house_id INT, server_type TEXT, faction TEXT)")
+    c.execute("CREATE TABLE auctions (region TEXT, house_id INT, auction_id INT)")
+    c.executemany("INSERT INTO snapshots VALUES ('eu', ?, 1)", [(114,), (115,), (110,)])
+    c.executemany("INSERT INTO houses VALUES ('eu', ?, ?, ?)",
+                  [(114, "pve", "horde"), (115, "pve", "horde"), (110, "pve", "alliance"),
+                   (113, "other", "horde")])
+    c.executemany("INSERT INTO auctions VALUES ('eu', ?, 1)", [(114,), (110,), (113,)])
+    return c
+
+
+def test_houses_are_the_production_market_houses():
+    c = _scope_db()
+    assert df._houses(c, "eu") == (114, 115)
+
+
+def test_market_scope_reports_the_differences():
+    s = df.market_scope(_scope_db(), "eu")
+    assert s["production_market_houses"] == [114, 115]
+    assert s["region_snapshot_houses"] == [110, 114, 115]
+    assert s["version_2_houses_differ"] and s["outside_market_in_version_2"] == [110]
+    assert s["identity_search_houses"] == [110, 113, 114]
+    assert s["identity_search_wider_on_purpose"] == [110, 113]
+
+
+def test_field_groups_separate_direct_derived_and_indirect():
+    def run(**fields):
+        return {"kpis": {"pve_horde|1|0": dict(fields)}}
+    base = dict(velocity_per_hour=1.0, days_of_supply=2.0, rec_price=10)
+    only_mult = df._groups(run(**base), run(**{**base, "velocity_per_hour": 2.0}))
+    assert only_mult["rows_changed_only_in_direct_fields"] == 1
+    both = df._groups(run(**base), run(**{**base, "days_of_supply": 1.0, "rec_price": 9}))
+    assert both["rows_with_direct_and_indirect_engine_effects"] == 1
+    assert both["rows_changed_by_group"]["derived"] == 1
+    ind = df._groups(run(**base), run(**{**base, "rec_price": 9}))
+    assert ind["rows_with_indirect_engine_effects_only"] == 1
+    assert "refit" not in " ".join(df.FIELD_GROUPS)
+    assert ind["actual_parameter_refits"].startswith("not measured")
