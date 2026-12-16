@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>10G.2 UX mockups (layout proposals, not game screenshots)</title>
+<style>
+  :root {
+    --bg: #0d0b08; --panel: #16130e; --panel2: #1e1a13; --edge: #5a4a2a; --gold: #f2c55c;
+    --text: #e8e2d4; --muted: #9a917e; --green: #4fd16a; --orange: #f0a030; --red: #ff6464;
+    --blue: #6aa8ff; --chip: #2a241a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #222; font: 13px/1.35 "Segoe UI", Arial, sans-serif; color: var(--text); }
+  .shot { width: 1180px; padding: 18px; background: #2b2b2b; }
+  .note { color: #bbb; font-size: 12px; margin: 0 0 8px; }
+  .frame { background: var(--bg); border: 2px solid var(--edge); border-radius: 6px; box-shadow: 0 6px 24px #000a; }
+  .tabs { display: flex; gap: 2px; padding: 0 10px; background: #000; border-bottom: 1px solid var(--edge); }
+  .tab { padding: 6px 16px; color: var(--muted); border: 1px solid #333; border-bottom: none; border-radius: 6px 6px 0 0; background: #111; }
+  .tab.on { color: var(--gold); background: var(--panel); border-color: var(--edge); }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel2); border-bottom: 1px solid #2c2619; }
+  .chip { background: var(--chip); border: 1px solid #3d3423; border-radius: 10px; padding: 1px 9px; color: var(--text); }
+  .grow { flex: 1; }
+  .muted { color: var(--muted); }
+  .btn { background: linear-gradient(#7a1a12, #4a0d08); border: 1px solid #a3402e; color: #ffd27a; border-radius: 3px; padding: 3px 12px; font-weight: 600; }
+  .btn.ghost { background: #2a241a; border-color: #4a3e28; color: var(--text); font-weight: 400; }
+  .btn.big { padding: 6px 28px; font-size: 14px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  .g { background: var(--green); } .o { background: var(--orange); } .r { background: var(--red); } .gr { background: #666; }
+  .body { display: flex; min-height: 430px; }
+  .list { width: 270px; border-right: 1px solid #2c2619; background: var(--panel); }
+  .sec { padding: 5px 10px; color: var(--gold); font-size: 11px; letter-spacing: .06em; border-bottom: 1px solid #2a2418; background: #120f0a; }
+  .row { display: flex; padding: 3px 10px; border-bottom: 1px solid #1c1810; }
+  .row.sel { background: #3a2f17; }
+  .row .n { flex: 1; } .q1 { color: #fff; } .q2 { color: #1eff00; } .q3 { color: #0070dd; }
+  .detail { flex: 1; padding: 10px 14px; background: var(--panel); }
+  h3 { margin: 0 0 6px; font-size: 16px; color: #fff; }
+  .decision { display: flex; align-items: center; gap: 12px; border: 1px solid #2f6b3a; background: #10261a; border-radius: 5px; padding: 8px 12px; margin-bottom: 8px; }
+  .decision .verb { font-size: 20px; font-weight: 800; color: var(--green); }
+  .decision.wait { border-color: #7a5620; background: #2a1d0b; } .decision.wait .verb { color: var(--orange); }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { padding: 3px 6px; border-bottom: 1px solid #221d14; text-align: left; }
+  th { color: var(--muted); font-weight: 400; font-size: 11px; }
+  .post { margin-top: 10px; border: 1px solid #3a3122; border-radius: 4px; padding: 8px; display: flex; gap: 10px; align-items: center; background: var(--panel2); }
+  .input { background: #000; border: 1px solid #555; padding: 2px 8px; border-radius: 2px; }
+  .details { margin: 6px 0; color: var(--blue); }
+  .teststrip { display: flex; align-items: center; gap: 10px; background: #0c2340; border-bottom: 2px solid var(--blue); padding: 5px 10px; }
+  .teststrip b { color: #9cc7ff; }
+  .side { width: 300px; background: var(--panel); border: 2px solid var(--blue); border-radius: 6px; padding: 10px; }
+  .side h4, .card h4 { margin: 0 0 6px; color: #9cc7ff; font-size: 13px; }
+  .ok { color: var(--green); } .bad { color: var(--red); } .warn { color: var(--orange); } .todo { color: var(--muted); }
+  .k { display: inline-block; min-width: 18px; }
+  .pill { border-radius: 9px; padding: 0 8px; font-size: 11px; border: 1px solid; }
+  .pill.pass { color: var(--green); border-color: var(--green); }
+  .pill.fail { color: var(--red); border-color: var(--red); }
+  .pill.inc { color: var(--orange); border-color: var(--orange); }
+  .pill.wait { color: var(--blue); border-color: var(--blue); }
+  .pill.nr { color: var(--muted); border-color: #555; }
+  .pill.acc { color: #000; background: var(--green); border-color: var(--green); }
+  .win { width: 1000px; }
+  .two { display: flex; }
+  .col { padding: 10px; }
+  .card { border: 1px solid #3a3122; border-radius: 5px; padding: 8px 10px; margin-bottom: 8px; background: var(--panel2); }
+  .meter { height: 8px; background: #2a241a; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  .meter > i { display: block; height: 100%; background: var(--green); }
+  /* desktop app */
+  .app { width: 100%; background: #f4f5f7; color: #1d2330; font: 13px/1.4 "Segoe UI", Arial, sans-serif; border-radius: 6px; overflow: hidden; }
+  .app .top { background: #1f2633; color: #fff; padding: 8px 14px; display: flex; gap: 12px; align-items: center; }
+  .app .side2 { width: 200px; background: #262f3f; color: #c9d1de; padding: 10px 0; }
+  .app .side2 div { padding: 6px 16px; } .app .side2 .on { background: #34405a; color: #fff; border-left: 3px solid #6aa8ff; }
+  .app .main { flex: 1; padding: 14px 18px; }
+  .app .sumbar { display: flex; gap: 10px; margin-bottom: 12px; }
+  .app .tile { flex: 1; background: #fff; border: 1px solid #dde1e7; border-radius: 6px; padding: 10px 12px; }
+  .app .tile .v { font-size: 18px; font-weight: 700; }
+  .app .nav2 { width: 190px; border-right: 1px solid #dde1e7; padding-right: 10px; }
+  .app .nav2 div { padding: 5px 8px; border-radius: 4px; } .app .nav2 .on { background: #e3ecfb; color: #1a4fa0; font-weight: 600; }
+  .app table td, .app table th { border-bottom: 1px solid #e6e9ee; }
+  .app th { color: #6b7385; }
+  .app .p { border-radius: 9px; padding: 0 8px; font-size: 11px; border: 1px solid; }
+  .app .p.pass { color: #18803a; border-color: #18803a; } .app .p.fail { color: #c0392b; border-color: #c0392b; }
+  .app .p.inc { color: #b9770e; border-color: #b9770e; } .app .p.nr { color: #888; border-color: #bbb; }
+  .app .p.wait { color: #1a5fc0; border-color: #1a5fc0; } .app .p.acc { background: #18803a; color: #fff; border-color: #18803a; }
+  .app .p.na { color: #555; border-color: #999; background: #eee; }
+  .app .box { background: #fff; border: 1px solid #dde1e7; border-radius: 6px; padding: 10px 12px; }
+  .app .btn2 { border: 1px solid #1a5fc0; color: #1a5fc0; background: #fff; border-radius: 4px; padding: 3px 10px; }
+  .app .btn2.fill { background: #1a5fc0; color: #fff; }
+</style>
+</head>
+<body>
+
+<!-- 1. Sell tab, Player -->
+<div class="shot" id="s1">
+  <p class="note">01 · Sell tab (was "Price Broker"), Player. Layout proposal drawn in HTML, not a game screenshot. Prices and items are illustrative.</p>
+  <div class="frame">
+    <div class="tabs"><div class="tab">Browse</div><div class="tab">Auctions</div><div class="tab on">Sell</div><div class="tab">Buy</div></div>
+    <div class="bar"><span class="chip">Smart</span><span class="chip">Sell within 8 h</span><span class="chip">Duration Auto</span><span class="chip">PvE Horde</span><span class="grow"></span><span class="muted"><span class="dot g"></span>prices 2 h old</span><span class="btn ghost">⚙ Settings</span><span class="btn ghost">Auction Forever</span></div>
+    <div class="bar"><span class="muted">Scanner:</span> last scan 14:02 complete (Horde) · next full scan in 6 min · <span class="warn">1 scan not yet sent</span><span class="grow"></span><span class="btn ghost">Scan now</span><span class="btn ghost">Send to the app (reload)</span></div>
+    <div class="body">
+      <div class="list">
+        <div class="sec">SELL QUEUE (3)</div>
+        <div class="row sel"><span class="n q1">Linen Cloth ×60</span><span class="ok">21c</span></div>
+        <div class="row"><span class="n q1">Sungrass ×1</span><span>1s 4c</span></div>
+        <div class="row"><span class="n q2">Gloves of the Bandit</span><span>1g 5s</span></div>
+        <div class="sec">TRADE GOODS</div>
+        <div class="row"><span class="n q1">Wildvine ×15</span><span class="warn">WAIT</span></div>
+        <div class="row"><span class="n q1">Red Power Crystal ×12</span><span class="warn">WAIT</span></div>
+        <div class="row"><span class="n q1">Green Power Crystal ×9</span><span class="warn">WAIT</span></div>
+        <div class="sec">CONSUMABLES</div>
+        <div class="row"><span class="n q1">Superior Healing Potion ×5</span><span>48s</span></div>
+        <div class="row"><span class="n q1">Frost Oil</span><span class="muted">no price</span></div>
+      </div>
+      <div class="detail">
+        <h3>Linen Cloth <span class="muted" style="font-size:12px">60 in bags · 0 listed by you</span></h3>
+        <div class="decision"><span class="verb">SELL</span><div><b>21c each · 8 h auction</b><br><span class="muted">Why: the app's price for 8 h (chance estimated 81 %), cheapest other auction 22c.</span></div></div>
+        <div class="details">▸ Details: app prices, chances, floor and max, your auction history</div>
+        <table>
+          <tr><th>Unit price</th><th>Quantity</th><th>Seller</th><th>Time left</th></tr>
+          <tr><td>22c</td><td>200</td><td class="muted">other</td><td>&gt; 12 h</td></tr>
+          <tr><td>22c</td><td>40</td><td class="muted">other</td><td>2 - 12 h</td></tr>
+          <tr><td>24c</td><td>120</td><td class="muted">other</td><td>&gt; 12 h</td></tr>
+          <tr><td>25c</td><td>20</td><td class="ok">yours</td><td>&gt; 12 h</td></tr>
+          <tr><td>27c</td><td>400</td><td class="muted">other</td><td>&gt; 12 h</td></tr>
+        </table>
+        <div class="post">Qty <span class="input">20</span> Price <span class="input">0g 0s 21c</span> Duration <span class="input">8 h (Auto)</span><span class="muted">Deposit 3c</span><span class="grow"></span><span class="btn big">Post</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 2. Sell tab with testing layer -->
+<div class="shot" id="s2">
+  <p class="note">02 · Same tab with the Testing layer on: a test strip above the content and the Test Center docked on the right. The Sell content is unchanged.</p>
+  <div style="display:flex; gap:10px; align-items:flex-start">
+    <div class="frame" style="flex:1">
+      <div class="tabs"><div class="tab">Browse</div><div class="tab">Auctions</div><div class="tab on">Sell</div><div class="tab">Buy</div></div>
+      <div class="teststrip"><b>▣ TEST J-12</b> Vendor sale is recorded · step 2 of 3 · trace on · 01:42<span class="grow"></span><span class="btn ghost">Screenshot</span><span class="btn">Stop test</span></div>
+      <div class="bar"><span class="chip">Smart</span><span class="chip">Sell within 8 h</span><span class="chip">Duration Auto</span><span class="chip">PvE Horde</span><span class="grow"></span><span class="muted"><span class="dot g"></span>prices 2 h old</span></div>
+      <div class="body" style="min-height:380px">
+        <div class="list" style="width:230px">
+          <div class="sec">MEAT</div>
+          <div class="row sel"><span class="n q1">Stag Meat ×7</span><span>30c</span></div>
+          <div class="row"><span class="n q1">Coal ×2</span><span class="muted">no price</span></div>
+        </div>
+        <div class="detail">
+          <h3>Stag Meat <span class="muted" style="font-size:12px">7 in bags</span></h3>
+          <div class="decision wait"><span class="verb">WAIT</span><div><b>Cheapest other auction is below your floor</b><br><span class="muted">Why: floor 34c, cheapest 28c.</span></div></div>
+          <div class="details">▸ Details</div>
+          <div class="post">Qty <span class="input">7</span> Price <span class="input">—</span><span class="grow"></span><span class="btn big" style="opacity:.45">Post</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="side">
+      <h4>Test Center · Session A (16-12)</h4>
+      <div class="muted" style="margin-bottom:6px">Prepared by the app 13:02 · catalog v1 · 4 tests</div>
+      <div><span class="pill wait">running</span> <b>J-12</b> Vendor sale is recorded</div>
+      <div style="margin:8px 0 4px; color:var(--gold)">Before you start</div>
+      <div><span class="k ok">✓</span>Price Broker 2.11.0, journal on</div>
+      <div><span class="k ok">✓</span>Stag Meat ×7 in bags</div>
+      <div><span class="k ok">✓</span>Looked at in the Sell tab today</div>
+      <div><span class="k todo">☐</span>Merchant window open <span class="muted">(you confirm)</span></div>
+      <div style="margin:8px 0 4px; color:var(--gold)">Steps</div>
+      <div><span class="k ok">✓</span>1. Select Stag Meat in the Sell tab</div>
+      <div><span class="k" style="color:#9cc7ff">▶</span>2. Sell all 7 to the vendor</div>
+      <div><span class="k todo">○</span>3. Press "Send to the app"</div>
+      <div style="margin:8px 0 4px; color:var(--gold)">The app will check</div>
+      <div class="muted">· one VENDOR record, confirmed<br>· gold change exact (ledger)<br>· bags 7 → 0</div>
+      <div style="margin:8px 0 4px; color:var(--gold)">Next in this session</div>
+      <div><span class="pill nr">not run</span> J-14 Never-seen item</div>
+      <div><span class="pill nr">not run</span> S-10 Wait recorded</div>
+      <div><span class="pill inc">blocked</span> B-05 <span class="muted">needs a 2nd player</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- 3. Test Center window -->
+<div class="shot" id="s3">
+  <p class="note">03 · Auction Forever window › Tests. The addon shows "Evidence captured" and later the app's result; it never shows Passed on its own. Values are illustrative.</p>
+  <div class="frame win">
+    <div class="tabs"><div class="tab">Overview</div><div class="tab on">Tests</div><div class="tab">Diagnostics</div><div class="tab">Settings</div></div>
+    <div class="two">
+      <div class="col" style="width:470px; border-right:1px solid #2c2619">
+        <div class="sec" style="margin:-10px -10px 8px">SESSION A · 16-12 · prepared by the app 13:02</div>
+        <table>
+          <tr><th>Test</th><th>What</th><th>Status</th></tr>
+          <tr><td>J-12</td><td>Vendor sale is recorded</td><td><span class="pill wait">captured · waiting for the app</span></td></tr>
+          <tr><td>J-14</td><td>Never-seen item: no record</td><td><span class="pill pass">technical pass</span></td></tr>
+          <tr><td>S-10</td><td>Wait is recorded</td><td><span class="pill inc">inconclusive</span></td></tr>
+          <tr><td>S-16</td><td>Sell queue: next item not posted</td><td><span class="pill nr">not run</span></td></tr>
+          <tr><td>B-05</td><td>Price change after quote</td><td><span class="pill inc">blocked</span></td></tr>
+        </table>
+        <div class="sec" style="margin:12px -10px 8px">HISTORY</div>
+        <table>
+          <tr><td>B-15</td><td>Stale quote refused</td><td><span class="pill acc">passed · accepted 13-12</span></td></tr>
+          <tr><td>J-13</td><td>Vendor + buyback reversed</td><td><span class="pill acc">passed · accepted 14-12</span></td></tr>
+          <tr><td>S-12</td><td>Posted item = selected</td><td><span class="pill nr">N/A · no dialog in Forever</span></td></tr>
+        </table>
+        <div style="margin-top:10px"><span class="btn ghost">Ad-hoc run (can never pass)</span></div>
+      </div>
+      <div class="col" style="flex:1">
+        <h3>S-10 · Wait is recorded <span class="pill inc">inconclusive</span></h3>
+        <div class="card"><h4>Why inconclusive (from the app, import 14:10)</h4>
+          <div class="warn">The run was interrupted by a /reload during step 2; no stop marker.</div>
+          <div class="muted">Do it again: press Start test, then follow the steps without reloading.</div></div>
+        <div class="card"><h4>Evidence</h4>
+          <div>Run 6b2c..-4-r2 · catalog v1 (sha 3f9a…) · Jhul · PvE Horde</div>
+          <div>Start 21:41:03 · Stop — · trace on · 1 reload during the run</div>
+          <div>Your answer: "The tab said Wait" — <b>Yes</b></div></div>
+        <div class="card"><h4>The app checked</h4>
+          <div><span class="ok">✓</span> WAIT recorded for Red Power Crystal</div>
+          <div><span class="warn">?</span> opportunity closed inside the run window — cannot tell</div>
+          <div><span class="todo">–</span> acceptance by the reviewer — not yet</div></div>
+        <span class="btn">Start test again</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 4. Diagnostics -->
+<div class="shot" id="s4">
+  <p class="note">04 · Auction Forever window › Diagnostics: the worst problem first, then one section per area. Everything here only reads. Values are illustrative.</p>
+  <div class="frame win">
+    <div class="tabs"><div class="tab">Overview</div><div class="tab">Tests</div><div class="tab on">Diagnostics</div><div class="tab">Settings</div></div>
+    <div class="col">
+      <div class="card" style="border-color:#7a5620"><span class="dot o"></span><b>3 journal records waiting for the app since 14-12 21:40.</b> <span class="muted">The app has not imported them yet.</span><span style="float:right" class="btn ghost">Send to the app (reload)</span></div>
+      <div class="card"><span class="dot g"></span>Data.lua 2 h old · format 1 · 4,812 items · loaded without errors · market PvE Horde (auto)</div>
+      <div class="card"><span class="dot g"></span>Versions: Price Broker 2.11.0 · Scanner 1.10.0 · app data 2026.12.16.1302 · compatible</div>
+      <div class="two" style="gap:10px">
+        <div style="flex:1">
+          <div class="card"><h4>Identity</h4>Jhul · realm (empty in Forever) · Horde · PvE · install 2b77…</div>
+          <div class="card"><h4>Decision Journal</h4>on · 3 waiting of 2000 · 0 overflow · 27 open (max 400)<br>0 errors · interrupted 0 · VENDOR / DISENCHANT: <span class="warn">operationally unvalidated</span></div>
+          <div class="card"><h4>Pending</h4>Post: none · Buy: none · Search: idle</div>
+          <div class="card"><h4>Sync with the app</h4>Last import seen by the app: 16-12 13:01 (records 1–41 acknowledged)<br>Test runs seen: 2 of 3</div>
+        </div>
+        <div style="flex:1">
+          <div class="card"><h4>Scanner</h4>Last scan 14:02 complete · 61,204 expected / 61,204 saved · 0 holes<br>Not yet written to disk: <span class="warn">1 scan</span> · cooldown 6 min</div>
+          <div class="card"><h4>Storage (estimate at last save)</h4>PriceBrokerForever.lua ≈ 1.7 MB · ≈ 15,100 constants of the 150,000 project limit
+            <div class="meter"><i style="width:10%"></i></div></div>
+          <div class="card"><h4>Event trace</h4>off · 300 rows kept · last 21:44 COMMODITY_PRICE_UPDATED<br><span class="btn ghost">Turn on</span> <span class="btn ghost">Show last 15</span> <span class="btn ghost">Dry run of Post</span></div>
+          <div class="card"><span class="btn ghost">Copy report</span> <span class="muted">opens a text box: press Ctrl+C (addons cannot write the clipboard)</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 5. Desktop Validation Center -->
+<div class="shot" id="s5">
+  <p class="note">05 · Desktop app › Data &amp; health › Validation Center. Each figure would come from an existing engine (readiness gate, journal coverage, outcomes, data quality). All values shown are illustrative, not real results.</p>
+  <div class="app">
+    <div class="top"><b>Auction Forever 2.0</b><span style="opacity:.7">Data &amp; health › Validation Center</span><span style="flex:1"></span><span style="opacity:.8">● Data 4 min old</span></div>
+    <div style="display:flex">
+      <div class="side2"><div>⌂ Today</div><div>$ Sell</div><div>+ Buy</div><div>◎ Results</div><div>▦ Explore</div><div style="margin-top:14px">≡ Data &amp; health</div><div class="on">&nbsp;&nbsp;Validation Center</div><div>&nbsp;&nbsp;Downloads</div><div>&nbsp;&nbsp;In-game scans</div><div>&nbsp;&nbsp;Log</div><div>⚙ Settings</div></div>
+      <div class="main">
+        <div class="sumbar">
+          <div class="tile"><div style="color:#6b7385">Readiness gate</div><div class="v" style="color:#c0392b">NOT READY</div><div style="color:#6b7385">0 confirmatory observations · manifest: draft</div></div>
+          <div class="tile"><div style="color:#6b7385">Operational acceptance</div><div class="v" style="color:#b9770e">Not passed</div><div style="color:#6b7385">3 of 6 criteria met</div></div>
+          <div class="tile"><div style="color:#6b7385">In-game tests</div><div class="v">14 / 31</div><div style="color:#6b7385">passed + accepted · 4 pending · 2 inconclusive</div></div>
+          <div class="tile"><div style="color:#6b7385">Journal coverage (7 d)</div><div class="v">96 %</div><div style="color:#6b7385">linked · 0 unexplained gaps</div></div>
+        </div>
+        <div style="display:flex; gap:14px">
+          <div class="nav2"><div>Summary</div><div class="on">In-game tests</div><div>Operational acceptance</div><div>Journal coverage</div><div>Forecast coverage</div><div>Readiness gate</div><div>Outcomes</div><div>Experiment progress</div><div>Guardrails</div><div>Versions</div></div>
+          <div style="flex:1">
+            <div style="display:flex; gap:8px; margin-bottom:8px"><span class="btn2 fill">Prepare session</span><span class="btn2">Build evidence package</span><span class="btn2">Record review</span><span style="flex:1"></span><span style="color:#6b7385">catalog v1 · sha 3f9a…</span></div>
+            <div class="box">
+              <table>
+                <tr><th>Test</th><th>Title</th><th>Technical</th><th>Player</th><th>Acceptance</th><th>Status</th><th>Last run</th></tr>
+                <tr><td>B-15</td><td>Stale quote refused</td><td><span class="p pass">pass 3/3</span></td><td>ok</td><td>José-Luis 13-12</td><td><span class="p acc">Passed</span></td><td>13-12 14:21</td></tr>
+                <tr><td>J-12</td><td>Vendor sale recorded</td><td><span class="p pass">pass 3/3</span></td><td>ok</td><td>—</td><td><span class="p wait">Awaiting review</span></td><td>16-12 21:43</td></tr>
+                <tr><td>S-10</td><td>Wait recorded</td><td><span class="p inc">1 unknown</span></td><td>ok</td><td>—</td><td><span class="p inc">Inconclusive</span></td><td>16-12 21:41</td></tr>
+                <tr><td>J-14</td><td>Never-seen item</td><td><span class="p pass">pass 2/2</span></td><td>ok</td><td>—</td><td><span class="p wait">Awaiting review</span></td><td>16-12 21:38</td></tr>
+                <tr><td>B-05</td><td>Price change after quote</td><td>—</td><td>—</td><td>—</td><td><span class="p nr">Blocked</span></td><td>—</td></tr>
+                <tr><td>S-12</td><td>Posted item = selected</td><td>—</td><td>no dialog</td><td>José-Luis 13-12</td><td><span class="p na">N/A</span></td><td>13-12 13:42</td></tr>
+                <tr><td>J-15</td><td>Disenchant confirmed</td><td>—</td><td>—</td><td>—</td><td><span class="p nr">Not run</span></td><td>—</td></tr>
+              </table>
+            </div>
+            <div class="box" style="margin-top:10px">
+              <b>J-12 · assertions</b> <span style="color:#6b7385">(evidence: run 6b2c…-4-r1, SavedVariables sha 91c0…, imported 16-12 21:47)</span>
+              <div>✓ exactly one VENDOR record for key Jhul|pve_horde|Stag Meat, exec confirmed (ledger_exact)</div>
+              <div>✓ ledger merchant income 2s 10c at 21:43:20, inside the run window</div>
+              <div>✓ opportunity units 7 → 0, no other closure in the window</div>
+              <div style="color:#6b7385">Decisions inside this run window: 1 · tagged in_test_window · excluded from confirmatory cohorts</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 6. Sell states -->
+<div class="shot" id="s6">
+  <p class="note">06 · Sell detail, six states. The recommendation (top box) is shown apart from what Post will actually send (bottom box). Values are illustrative.</p>
+  <style>
+    .grid6 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+    .st { background: var(--panel); border: 1px solid var(--edge); border-radius: 5px; padding: 8px; }
+    .st .lbl { color: var(--gold); font-size: 11px; letter-spacing: .06em; margin-bottom: 4px; }
+    .terms { border: 1px solid #3a3122; background: var(--panel2); border-radius: 4px; padding: 6px 8px; margin-top: 6px; }
+    .terms div { display: flex; justify-content: space-between; }
+    .decision.over { border-color: #6a4aa8; background: #1c1430; } .decision.over .verb { color: #b99bff; }
+    .decision.none { border-color: #555; background: #1a1a1a; } .decision.none .verb { color: #aaa; }
+    .warnline { color: var(--orange); margin-top: 4px; }
+  </style>
+  <div class="grid6">
+    <div class="st"><div class="lbl">SELL (FOLLOWS THE APP)</div>
+      <div class="decision"><span class="verb">SELL</span><div><b>21c each · 8 h</b><br><span class="muted">app price for 8 h · chance 81 % for 20 at 21c (estimated)</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>20 × 21c = 4s 20c</b></div><div><span>Duration · deposit</span><span>8 h · 3c</span></div><div><span>After AH cut (5 %)</span><span>3s 99c</span></div></div>
+      <div style="text-align:right;margin-top:6px"><span class="btn">Post</span></div></div>
+    <div class="st"><div class="lbl">WAIT</div>
+      <div class="decision wait"><span class="verb">WAIT</span><div><b>Cheapest other auction is below your floor</b><br><span class="muted">floor 34c · cheapest 28c</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>nothing (no price)</b></div><div class="muted"><span>Type a price to post anyway (recorded as your choice)</span></div></div>
+      <div style="text-align:right;margin-top:6px"><span class="btn" style="opacity:.45">Post</span></div></div>
+    <div class="st"><div class="lbl">OVERRIDE (YOUR PRICE)</div>
+      <div class="decision over"><span class="verb">YOUR PRICE</span><div><b>App said 21c · you typed 25c</b><br><span class="muted">no chance estimated at 25c</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>20 × 25c = 5s</b></div><div><span>Duration · deposit</span><span>8 h · 3c</span></div></div>
+      <div class="warnline">▲ 4c above the cheapest other auction</div>
+      <div style="text-align:right;margin-top:6px"><span class="btn">Post</span></div></div>
+    <div class="st"><div class="lbl">NO APP DATA FOR THIS ITEM</div>
+      <div class="decision none"><span class="verb">NO PRICE</span><div><b>The app has no price for Frost Oil</b><br><span class="muted">cheapest other auction 1s 2c (live)</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>what you type</b></div><div class="muted">no chance shown: none estimated</div></div>
+      <div style="text-align:right;margin-top:6px"><span class="btn" style="opacity:.45">Post</span></div></div>
+    <div class="st"><div class="lbl">STALE DATA</div>
+      <div class="decision"><span class="verb">SELL</span><div><b>21c each · 8 h</b><br><span class="warn">prices 31 h old: may be out of date</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>20 × 21c = 4s 20c</b></div><div><span>Duration · deposit</span><span>8 h · 3c</span></div></div>
+      <div class="warnline">▲ Open the app and press Download API / Import in-game</div>
+      <div style="text-align:right;margin-top:6px"><span class="btn">Post</span></div></div>
+    <div class="st"><div class="lbl">CHANCE FOR ANOTHER QUANTITY / HORIZON</div>
+      <div class="decision"><span class="verb">SELL</span><div><b>21c each · 24 h</b><br><span class="warn">chance 81 % was estimated for 5 units in 8 h, not for 60 in 24 h</span></div></div>
+      <div class="terms"><div><span>Post will send</span><b>60 × 21c = 12s 60c</b></div><div><span>Duration · deposit</span><span>24 h · 12c</span></div></div>
+      <div class="muted" style="margin-top:4px">Gear: "sold in its history" is shown instead, never as a chance at this price</div>
+      <div style="text-align:right;margin-top:6px"><span class="btn">Post</span></div></div>
+  </div>
+</div>
+
+<!-- 7. Compact / detached test panel -->
+<div class="shot" id="s7">
+  <p class="note">07 · Test panel, compact forms: collapsed strip in the AH, detached panel at a vendor (AH closed), and a paused multi-session run after a reload. The panel never covers Post, Buy or Confirm. Values are illustrative.</p>
+  <div style="display:flex; gap:12px; align-items:flex-start">
+    <div style="width:380px">
+      <div class="muted" style="margin-bottom:4px">A · collapsed (one line, inside the AH frame top)</div>
+      <div class="teststrip" style="border-radius:4px"><b>▣ J-12</b> step 2/3 · capture on<span class="grow"></span><span class="btn ghost">▾</span><span class="btn">Stop</span></div>
+      <div class="muted" style="margin:14px 0 4px">C · paused run after a planned reload</div>
+      <div class="side" style="width:380px">
+        <h4>Resume: J-15 Disenchant is recorded</h4>
+        <div><span class="pill wait">paused · checkpoint 2 of 4</span></div>
+        <div style="margin-top:6px">Resume when: <b>logged in as Gorlan</b> <span class="bad">✗ you are Jhul</span></div>
+        <div>Mail with the two greens arrived <span class="ok">✓ checked now</span></div>
+        <div class="muted" style="margin-top:6px">Capture is off while paused. The reload at step 2 was planned: the run is not interrupted.</div>
+        <div style="margin-top:8px"><span class="btn ghost">Show steps</span> <span class="btn ghost">Abandon</span> <span class="btn" style="opacity:.45">Resume</span></div>
+      </div>
+    </div>
+    <div style="flex:1">
+      <div class="muted" style="margin-bottom:4px">B · detached panel, moved by the player, AH closed (at a vendor)</div>
+      <div style="background:#1b2a1b; border-radius:6px; padding:14px; height:360px; position:relative">
+        <div style="position:absolute; left:20px; top:20px; width:300px; height:300px; background:#2b2318; border:2px solid var(--edge); border-radius:6px; padding:8px">
+          <div style="color:var(--gold)">Merchant (Blizzard window)</div>
+          <div class="muted" style="margin-top:8px">Stag Meat ×7 · sell</div>
+        </div>
+        <div class="side" style="position:absolute; right:20px; top:20px; width:330px">
+          <h4>J-12 · step 2 of 3 <span style="float:right" class="muted">⇲ dock · — collapse</span></h4>
+          <div><span class="k" style="color:#9cc7ff">▶</span>Sell all 7 Stag Meat to this vendor</div>
+          <div class="muted" style="margin:4px 0 8px">Capture on: merchant and bag events only</div>
+          <div><span class="k ok">✓</span>Merchant window open <span class="muted">(checked now)</span></div>
+          <div><span class="k ok">✓</span>Stag Meat ×7 in bags <span class="muted">(checked now)</span></div>
+          <div style="margin-top:8px">Evidence: <span class="warn">Recorded — not saved yet</span></div>
+          <div style="margin-top:8px"><span class="btn ghost">Step done</span> <span class="btn ghost">Pause</span> <span class="btn">Stop</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
