@@ -1231,8 +1231,9 @@ class ShellExtensionTest(TestCenterCase):
         self.assertEqual(reg.Text(reg.byKey["tcRead"]), "v1")
         old = reg.byKey["tabLabels"]
         self.assertEqual((old.kind, old.level, old.scope), ("choice", "basic", "account"))   # defaults
-        self.assertTrue(r(reg, t({"key": "market", "label": "m", "kind": "toggle"})))
-        self.assertEqual(reg.byKey["market"].scope, "character")       # an ns.PER_CHARACTER key
+        self.ns.PER_CHARACTER["tcChar"] = True                          # not a real key: no clash with E
+        self.assertTrue(r(reg, t({"key": "tcChar", "label": "c", "kind": "toggle"})))
+        self.assertEqual(reg.byKey["tcChar"].scope, "character")       # an ns.PER_CHARACTER key
 
     def test_registry_owner_get_set_dynamic_choices_and_reasons(self):
         reg = self.ns.SettingsRegistry
