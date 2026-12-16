@@ -2115,6 +2115,48 @@ hidden listings were bought is not known). A sale check row written before this 
 nothing about whether its factor was applied then, and is shown that way. When the check cannot
 read its evidence it says so, instead of reporting an empty sample.</p>
 """),
+        ("readiness10g", "39. Can the chances to sell be checked yet? (Phase 0, PR 10G)", """
+<p>Before any correction of the chances, the app must be able to check that the chances it
+showed came true as often as they said. This is an offline check, run on a copy of a backup;
+it changes nothing in the app.</p>
+<p><b>What a chance claims.</b> The chance shown in Price Broker for a decision is the chance
+that a listing at the recommended price, of the usual stack, at least h hours long, sells every
+unit within h hours. Price Broker records it only when you post at that price, quantity and
+duration, and only for your "Sell within" hours. Gear chances (the history of an item and
+suffix) are never recorded as a decision chance, and the source of a chance is not recorded.</p>
+<p><b>How an outcome is decided.</b> Only listings of at least h hours count. Every unit must
+sell within h. A sale happened after the posting, no later than its mail and never after its
+listing ended; no sale time is made up. A sale whose mail came after h may have happened before
+or after h: it is not counted as a failure but kept with bounds 0 and 1 (assumed mail delays
+are only a sensitivity). A cancellation known to be before h is left out and counted, and an
+unclear mail-to-post link is never an outcome.</p>
+<p><b>When it can be scored.</b> The design is fixed in advance, frozen by its hash and read
+only under an approval file that sets the start and reading dates, the allowed versions (listed
+one by one: an empty list allows none) and the proof that the Decision Journal was accepted as
+working. That proof is a document whose fingerprint (SHA-256) is checked, not just named, and
+the whole approval file must be recorded as approved in a reviewed change; a file that is only
+well formed authorises nothing. The data-time checks must pass, or nothing is read. Before
+scoring, every recorded chance goes to one group: exploratory (before the start), outside the
+window, not compatible, or confirmatory; only the last is scored and every group is counted, so
+old records never block a valid new group. One decision can carry several horizons, but each
+chance (decision, horizon, kind) counts once. Each decision must pass strict checks:
+a journal version that records the chance's source and stack size, every data time present and
+in order, the post executed and linked explicitly, the same character, market, item, price,
+quantity and duration, no conflict, known import times. Then, per horizon, at least 385
+decisions times the effect of repeated items and days, 20 items, 14 days, at least 20 sales and
+20 non-sales and few uncertain sale times. The Brier score (with its exact bounds over the
+uncertain outcomes, shown apart from the score on the known outcomes), the calibration (whose
+bounds follow those of the sale rate) and the discrimination get intervals that resample whole
+items and days. Counting cancellations before h as failures is a sensitivity. Otherwise the answer is "not evaluable" with its reasons. No correction is
+chosen on the data that scores it.</p>
+<p><b>Today.</b> The Decision Journal exists since Price Broker 2.8.0 (2.10.0 widened it), but
+no version yet records the chance's source and stack size, so no decision can be confirmatory
+evidence, and the last backup has no journal decision at all. Gear chances are never recorded.
+At the current posting pace even an extended journal would need months of decisions per
+horizon (conditional estimates). The Reconfigure advice of the backtest, holdout, tiers and
+promised checks rests on evidence this check does not yet accept; the intrahour timing advice
+is an operational setting, reviewed apart (audit report 26).</p>
+"""),
     ]
 
 
