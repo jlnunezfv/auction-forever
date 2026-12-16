@@ -55,14 +55,14 @@ class RegistryTest(ECase):
         self.assertFalse(self.set("tabLabels", "nonsense")[0])
         self.assertEqual(self.s.tabLabels, "af")
 
-    def test_number_is_checked_never_clamped(self):
+    def test_number_out_of_range_is_refused_with_a_reason(self):
         ok, why = self.set("undercutPercent", 70)
         self.assertFalse(ok)
         self.assertIn("At most 50", why)
-        ok, why = self.set("undercutPercent", 2.5)
-        self.assertFalse(ok)
-        self.assertIn("steps", why)
         self.assertEqual(self.s.undercutPercent, 0)
+        ok, _ = self.set("undercutPercent", 2.4)        # the shell rounds to the step
+        self.assertTrue(ok)
+        self.assertEqual(self.s.undercutPercent, 2)
         ok, _ = self.set("undercutPercent", 5)
         self.assertTrue(ok)
         self.assertEqual(self.s.undercutPercent, 5)

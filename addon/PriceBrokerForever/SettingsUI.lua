@@ -113,6 +113,7 @@ SettingsUI.DEFS = {
           if ns.Journal and ns.Journal.CaptureChanged then
               ns.Journal.CaptureChanged(value)
           end
+          return true
       end,
       confirmOff = "New posts will not be recorded, so the app cannot check its advice for them. The records"
           .. " already waiting are kept and still imported. A test run that needs the journal will mark its"
@@ -157,7 +158,7 @@ SettingsUI.DEFS = {
     -- Advanced: records and evidence
     { key = "eventTrace", group = "Records and evidence", level = "advanced", label = "Event trace",
       kind = "toggle", get = function() return ns.Diag and ns.Diag.On() or false end,
-      set = function(_, value) ns.Diag.SetTrace(value) end,
+      set = function(_, value) ns.Diag.SetTrace(value) return true end,
       confirmOn = "Every auction house event is recorded in a ring of 300 rows; it fills in minutes and drops"
           .. " the oldest. Meant for a test step or a bug hunt.",
       help = "Was /pbf trace on|off. Last 300 events, kept across reloads." },
