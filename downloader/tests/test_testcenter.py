@@ -394,20 +394,164 @@ def test_run_evidence_names_every_known_gap(tmp_path):
                  "1 conflicting tev record(s)", "2 record(s) after the run ended",
                  "the definition the run started with is not stored"):
         assert part in text, part
-    assert ev["coverage_established"] is False
+    assert ev["no_capture_problem_detected"] is False
+    assert ev["assertion_coverage"] == "not_evaluated"
+    assert "coverage_established" not in ev
+
+
+def _tc02():
+    c = testcatalog.load()
+    text = testcatalog.pack(next(t for t in c["tests"] if t["id"] == "TC-02"), {}, NOW)
+    return text, testcenter.content_hash(text)
+
+
+def _full_tc02_records(window_step1=True, step_done2=True):
+    recs = [rec(1, "run_start"), rec(2, "step", payload="1,browse,not_allowed,running,0")]
+    if window_step1:
+        recs.append(rec(3, "capture_on", payload="1,ah%20calls,"))
+    recs += [rec(4), rec(5, "step_done", payload="1,browse,player_done,30"),
+             rec(6, "step", payload="2,save,expected,running,0")]
+    if step_done2:
+        recs.append(rec(7, "step_done", payload="2,save,reload_observed,10"))
+    recs += [rec(8, "step", payload="3,after,allowed,running,0"),
+             rec(9, "capture_on", payload="3,ah,"),
+             rec(10, "step_done", payload="3,after,player_done,5"), rec(11, "stop")]
+    # renumber so a missing record leaves no seq gap
+    return [r.replace(f"|{r.split('|')[2]}|", f"|{i}|", 1) for i, r in enumerate(recs, 1)]
 
 
 def test_clean_run_is_only_no_problem_detected(tmp_path):
+    # review P0-100b: a finished run without detected problems is still not
+    # evidence coverage; assertion coverage is not evaluated in 10G.2-B
     db = _db(tmp_path)
-    c = testcatalog.load()
-    text = testcatalog.pack(next(t for t in c["tests"] if t["id"] == "TC-02"), {}, NOW)
-    h = testcenter.content_hash(text)
-    _import(db, _raw([rec(1, "run_start"), rec(2), rec(3, "stop")],
-                     [run_text(rev=3, state="done", step=4, tsha=h, ans="1=a%2C2=u")], {h: text}))
+    text, h = _tc02()
+    _import(db, _raw(_full_tc02_records(),
+                     [run_text(rev=3, state="done", step=4, tsha=h, ans="1=a")], {h: text}))
     ev = testcenter.run_evidence(db.conn, "i1:s1:r1")
-    assert ev["problems"] == [] and ev["coverage_established"] is True
-    assert "not proof" in ev["note"]
+    assert ev["problems"] == [], ev["problems"]
+    assert ev["no_capture_problem_detected"] is True
+    assert ev["assertion_coverage"] == "not_evaluated"
+    assert "delivery C" in ev["assertion_coverage_note"]
+    assert "not coverage" in ev["note"] and "not sufficient" in ev["note"]
     assert ev["answers_missing"] == 0
+    run = testcenter.runs(db.conn)[0]
+    assert run["assertion_coverage"] == "not_evaluated" and "coverage_established" not in run
+
+
+def test_finished_run_with_too_few_records_is_not_clean(tmp_path):
+    # the old indicator ("no problem and finished") accepted this run
+    db = _db(tmp_path)
+    text, h = _tc02()
+    _import(db, _raw([rec(1, "run_start"), rec(2), rec(3, "stop")],
+                     [run_text(rev=3, state="done", step=4, tsha=h, ans="1=a")], {h: text}))
+    ev = testcenter.run_evidence(db.conn, "i1:s1:r1")
+    assert ev["no_capture_problem_detected"] is False
+    assert ev["classes"]["missing_control_records"] == [
+        "step 1: no step record", "step 2: no step record", "step 3: no step record"]
+
+
+def test_missing_windows_and_control_records_are_told_apart(tmp_path):
+    db = _db(tmp_path)
+    text, h = _tc02()
+    _import(db, _raw(_full_tc02_records(window_step1=False, step_done2=False),
+                     [run_text(rev=3, state="done", step=4, tsha=h, ans="1=a")], {h: text}))
+    c = testcenter.run_evidence(db.conn, "i1:s1:r1")["classes"]
+    assert c["missing_capture_windows"] == [
+        "step 1: should capture ah,calls, no capture window recorded"]
+    assert c["missing_control_records"] == ["step 2: no step_done record"]
+    assert c["missing_records"] == []
+
+
+def test_abandoned_and_expired_runs_are_never_clean(tmp_path):
+    for state, end in (("abandoned", "abandoned"), ("expired", "expired")):
+        db = _db(tmp_path / state)
+        text, h = _tc02()
+        recs = _full_tc02_records()[:-1] + [rec(11, end)]
+        _import(db, _raw(recs, [run_text(rev=3, state=state, step=4, tsha=h, ans="1=a")],
+                         {h: text}))
+        ev = testcenter.run_evidence(db.conn, "i1:s1:r1")
+        assert ev["classes"]["run_end"] == [f"the run ended {state}, not completed"]
+        assert ev["no_capture_problem_detected"] is False
+
+
+def test_unavailable_values_keep_their_flags(tmp_path):
+    db = _db(tmp_path)
+    text, h = _tc02()
+    recs = _full_tc02_records()
+    recs[3] = recs[3].rsplit("|", 1)[0] + "|abc%T,%Utable,%Ufunction,%M2"
+    _import(db, _raw(recs, [run_text(rev=3, state="done", step=4, tsha=h, ans="1=a")],
+                     {h: text}))
+    ev = testcenter.run_evidence(db.conn, "i1:s1:r1")
+    assert ev["values_unavailable"] == {"records_with_flags": 1, "truncated": 1,
+                                        "unsupported": 2, "dropped": 2}
+    assert ev["no_capture_problem_detected"] is False
+    flags = json.loads(db.conn.execute("SELECT flags_json FROM tc_event WHERE seq=4").fetchone()[0])
+    assert flags == {"truncated": [0], "unsupported": {"1": "table", "2": "function"},
+                     "dropped": 2}
+
+
+# ---- review P1-101b: conflicts reach every affected run ----------------------------------
+
+def _conflict_runs(db, part=None):
+    q = "SELECT DISTINCT run_id FROM tc_conflict" + (" WHERE part=?" if part else "")
+    return sorted(r for (r,) in db.conn.execute(q, (part,) if part else ()))
+
+
+def test_conflicting_event_reaches_both_runs_in_either_order(tmp_path):
+    a = _raw([rec(1, "run_start"), rec(2)], [run_text(rev=1)])
+    b = _raw([rec(1, "run_start", run="i1:s1:r2"), rec(2, run="i1:s1:r2", payload="Y")],
+             [run_text(rev=1, rid="i1:s1:r2")])
+    for order, name in (((a, b), "ab"), ((b, a), "ba")):
+        db = _db(tmp_path / name)
+        _import(db, order[0])
+        _import(db, order[1], data=b"two", mtime="2")
+        assert _conflict_runs(db, "tev") == ["i1:s1:r1", "i1:s1:r2"], name
+        for rid in ("i1:s1:r1", "i1:s1:r2"):
+            ev = testcenter.run_evidence(db.conn, rid)
+            assert "2 conflicting tev record(s)" in ev["problems"], (name, rid, ev["problems"])
+        # the canonical record and the alternative are both kept
+        assert db.conn.execute("SELECT COUNT(*) FROM tc_event").fetchone()[0] == 2
+        assert db.conn.execute("SELECT COUNT(DISTINCT other_raw) FROM tc_conflict").fetchone()[0] == 2
+        assert testcenter.summary(db.conn)["conflicts"] == 2
+        # never acknowledged, whichever file is the newest
+        assert not testcenter.receipt(db.conn, NOW).get("installs", {}).get("i1", {}).get("tev")
+
+
+def test_definition_conflict_reaches_every_run_using_it(tmp_path):
+    text, h = _tc02()
+    forged = text.replace("TC-02", "TC-02", 1) + "\nO\tanother question"
+    db = _db(tmp_path)
+    _import(db, _raw([], [run_text(rev=1, tsha=h)], {h: text}))
+    # same (non-cryptographic) hash, other text: forced through the parser
+    real = testcenter.content_hash
+    testcenter.content_hash = lambda s: h if s == forged else real(s)
+    try:
+        _import(db, _raw([], [run_text(rev=1, rid="i1:s1:r3", tsha=h)], {h: forged}),
+                data=b"two", mtime="2")
+    finally:
+        testcenter.content_hash = real
+    _import(db, _raw([], [run_text(rev=1, rid="i1:s1:r4", tsha=h)]), data=b"three", mtime="3")
+    assert db.conn.execute("SELECT raw FROM tc_def WHERE test_sha=?", (h,)).fetchone()[0] == text
+    for rid in ("i1:s1:r1", "i1:s1:r3", "i1:s1:r4"):      # before, with and after the conflict
+        ev = testcenter.run_evidence(db.conn, rid)
+        assert any("share this run's definition hash" in p for p in ev["classes"]["contradictions"]), rid
+
+
+def test_repeated_positions_make_no_duplicate_ack_ranges(tmp_path):
+    h1, h2 = testcenter.content_hash(rec(1)), testcenter.content_hash(rec(2))
+    assert testcenter._acks([(1, h1), (1, h1), (2, h2)]) == f"1-2:{h1}{h2}"
+    assert testcenter._acks([(1, h1), (1, "ffffffff"), (2, h2)]) == f"2-2:{h2}"
+    db = _db(tmp_path)
+    _import(db, _raw([rec(1), rec(1), rec(2)]))           # the same record twice in one file
+    tev = testcenter.receipt(db.conn, NOW)["installs"]["i1"]["tev"]
+    assert tev == {"s1": f"1-2:{h1}{h2}"}
+
+
+def test_same_file_with_two_contents_for_one_identity_is_not_acknowledged(tmp_path):
+    db = _db(tmp_path)
+    _import(db, _raw([rec(1), rec(1, payload="OTHER"), rec(2)]))
+    tev = testcenter.receipt(db.conn, NOW)["installs"]["i1"]["tev"]
+    assert tev == {"s1": f"2-2:{testcenter.content_hash(rec(2))}"}
 
 
 def test_read_failure_and_missing_file_are_recorded(tmp_path):

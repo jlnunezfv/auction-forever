@@ -70,14 +70,18 @@ class TestCenterCase(BrokerTestCase):
 
     # -- helpers -----------------------------------------------------------------------
 
-    def reload(self, receipt_lua=None, minutes=1):
+    def reload(self, receipt_lua=None, minutes=1, enter="reload", mock=""):
+        """Save, load again, and (unless enter is None) enter the world as
+        the game says: "reload", "login" or "unknown"."""
         self.saved = ("PriceBrokerForeverDB = " + serialize(self.lua)(self.lua.globals().PriceBrokerForeverDB))
         now = self.mock.now + minutes * 60
         base = tests_lua(self.plan) if self.plan else ""
         self.app_extra = base + "\n" + (receipt_lua or "")
         self._keep_extra = True
-        self.extra_mock = EXTRA_MOCK + f"\nMock.now = {now}"
+        self.extra_mock = EXTRA_MOCK + f"\nMock.now = {now}\n" + mock
         self.setUp()
+        if enter:
+            self.tc.OnEnterWorld(enter == "login", enter == "reload")
 
     def records(self):
         tev = self.lua.globals().PriceBrokerForeverDB.tc.tev
@@ -111,6 +115,16 @@ class TestCenterCase(BrokerTestCase):
         self.assertEqual(len(self.mock.posts), 0)
         self.assertEqual(len(self.mock.confirms), 0)
         self.assertEqual(len(self.mock.purchases), 0)
+
+
+class RecordKindsContractTest(unittest.TestCase):
+    def test_every_kind_the_addon_writes_is_one_the_app_accepts(self):
+        import re
+        src = (HERE.parent / "PriceBrokerForever" / "TestCenter.lua").read_text(encoding="utf-8")
+        written = set(re.findall(r'TC\.Record\([^,]+,\s*"([a-z_]+)"', src))
+        written |= {"deviation", "stop", "expired", "abandoned", "said", "prereq", "prereq_check"}
+        self.assertTrue({"continuation", "load_kind", "step_done"} <= written)
+        self.assertEqual(sorted(written - set(testcenter.KINDS)), [])
 
 
 class CatalogAndIdentityTest(TestCenterCase):
@@ -634,16 +648,131 @@ class LifecycleRulesTest(TestCenterCase):
         run = self.start("TC-02")
         self.tc.StepDone(run)
         rid = run.id
-        self.reload()
-        self.tc.OnEnterWorld(True, False)
+        self.reload(enter="login")
         self.assertEqual(self.deviations(rid), ["logout_instead_of_reload"])
+        done = [r["payload"].split(",") for r in self.records() if r["run"] == rid and r["kind"] == "step_done"]
+        self.assertEqual(done[-1][2], "login_observed")
         self.assertIn("load_kind", self.kinds(rid))
+
+    # -- review P0-98b: the automatic continuation after a load ---------------------------
+
+    def at_reload_step(self):
+        self.open_ah()
+        run = self.start("TC-02")
+        self.tc.StepDone(run)
+        self.assertEqual(run.step, 2)
+        return run.id
+
+    def step_done_bases(self, rid):
+        return [r["payload"].split(",")[2] for r in self.records() if r["run"] == rid and r["kind"] == "step_done"]
+
+    def test_continuation_waits_for_the_world_entry(self):
+        rid = self.at_reload_step()
+        self.reload(enter=None)
+        run = self.tc.Run(rid)
+        self.assertEqual((run.state, run.step, run.cont), ("running", 2, "expected"))
+        ok, why = self.two(self.tc.StepDone(run))
+        self.assertFalse(ok)
+        self.assertIn("checking after the reload", why)
+        self.assertNotIn("reload_observed", self.step_done_bases(rid))
+        self.tc.CheckExpiry()                       # the ticker: nothing before the world entry
+        self.assertEqual(run.step, 2)
+        self.tc.OnEnterWorld(False, True)
+        self.assertEqual((run.step, run.cont), (3, None))
+        self.assertEqual(self.step_done_bases(rid)[-1], "reload_observed")
+
+    def test_unknown_load_kind_is_never_a_confirmed_reload(self):
+        rid = self.at_reload_step()
+        self.reload(enter="unknown")
+        run = self.tc.Run(rid)
+        self.assertEqual((run.state, run.step), ("paused", 2))
+        self.assertNotIn("reload_observed", self.step_done_bases(rid))
+        self.assertEqual(self.deviations(rid), ["load_kind_unknown"])
+        self.assertIn("did not say whether", self.ui.PanelText(run)[2])
+        ok, why = self.two(self.tc.Resume(run))       # the manual way: reload again
+        self.assertTrue(ok, why)
+        self.assertEqual((run.state, run.step), ("running", 2))
+        self.reload()
+        self.assertEqual(self.tc.Run(rid).step, 3)
+
+    def test_character_change_during_the_reload_interrupts(self):
+        rid = self.at_reload_step()
+        self.reload(mock='Mock.realm = "OtherRealm"')
+        run = self.tc.Run(rid)
+        self.assertEqual((run.state, run.step), ("interrupted", 2))
+        self.assertEqual(self.deviations(rid), ["other_character"])
+        self.assertNotIn("reload_observed", self.step_done_bases(rid))
+        self.assertIn("character_change", self.kinds(rid))
+
+    def test_market_change_during_the_reload_interrupts(self):
+        rid = self.at_reload_step()
+        self.reload(enter=None)
+        self.ns.settings.market = "other_market_x"
+        self.tc.OnEnterWorld(False, True)
+        run = self.tc.Run(rid)
+        self.assertEqual(run.state, "interrupted")
+        self.assertEqual(self.deviations(rid), ["other_market"])
+
+    def test_tests_across_characters_may_change_character(self):
+        rid = self.at_reload_step()
+        run = self.tc.Run(rid)
+        across = self.lua.eval('{ type = "across_characters" }')
+        self.lua.execute('Mock.realm = "OtherRealm"')
+        self.assertIsNone(self.tc.ContextChange(run, across))
+        self.assertEqual(self.tc.ContextChange(run, self.catalog_test("TC-02"))[0], "other_character")
+
+    def test_standing_prerequisite_failing_after_the_reload_interrupts(self):
+        rid = self.at_reload_step()
+        self.reload(enter=None)
+        self.tc.CHECKS.app_data = self.lua.eval('function() return false, "no app data", "verified" end')
+        self.tc.OnEnterWorld(False, True)
+        run = self.tc.Run(rid)
+        self.assertEqual((run.state, run.step), ("interrupted", 2))
+        self.assertEqual(self.deviations(rid), ["prerequisite_failed_after_reload"])
+        checks = [r["payload"].split(",") for r in self.records() if r["run"] == rid and r["kind"] == "prereq_check"]
+        self.assertEqual((checks[-1][0], checks[-1][2], checks[-1][5]), ("data", "not ok", "reload"))
+        ok, why = self.two(self.tc.Resume(run))       # a manual resume is refused the same way
+        self.assertFalse(ok)
+        self.assertIn("no app data", why)
+
+    def test_unverifiable_prerequisite_holds_the_continuation(self):
+        rid = self.at_reload_step()
+        self.reload(enter=None)
+        real = self.tc.CHECKS.app_data
+        self.tc.CHECKS.app_data = self.lua.eval('function() return nil, "not loaded yet", "unknown" end')
+        self.tc.OnEnterWorld(False, True)
+        run = self.tc.Run(rid)
+        self.assertEqual((run.state, run.step, run.cont), ("running", 2, "expected"))
+        self.assertIn("waiting until this can be checked", self.two(self.tc.StepDone(run))[1])
+        self.tc.CheckExpiry()
+        self.tc.CheckExpiry()
+        held = [r for r in self.records() if r["run"] == rid and r["kind"] == "continuation"]
+        self.assertEqual([h["payload"].split(",")[1] for h in held], ["held"])   # once, not per tick
+        self.tc.CHECKS.app_data = real
+        self.tc.CheckExpiry()                          # the ticker continues it
+        self.assertEqual((run.step, run.cont, run.why), (3, None, ""))
+        self.assertEqual(self.step_done_bases(rid)[-1], "reload_observed")
+        self.assertEqual(self.deviations(rid), [])
+
+    def test_pause_drops_a_held_continuation(self):
+        rid = self.at_reload_step()
+        self.reload(enter=None)
+        run = self.tc.Run(rid)
+        self.assertTrue(self.tc.Pause(run))
+        self.assertIsNone(run.cont)
+        self.tc.OnEnterWorld(False, True)
+        self.assertEqual((run.state, run.step), ("paused", 2))
+
+    def test_continuation_never_posts_or_buys(self):
+        rid = self.at_reload_step()
+        self.reload()
+        self.assertEqual(self.tc.Run(rid).step, 3)
+        self.no_game_action()
 
     def test_interruption_and_resume_stay_distinguishable(self):
         run = self.start("TC-03")
         rid = run.id
         self.reload()
-        self.tc.OnEnterWorld(False, True)
         run = self.tc.Run(rid)
         self.assertEqual(run.state, "interrupted")
         self.assertEqual(self.deviations(rid), ["reload_not_allowed"])

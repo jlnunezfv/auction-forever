@@ -6,6 +6,8 @@ Delivery B of 10G.2 (design: report 27 §8 and §17, which prevails; branch plan
 
 **Revision 2 (16-12-2026):** the independent review of PR 126 (findings P0-96 to P1-101) is answered in §13. The sections below describe revision 2; where §13 and an earlier wording differ, §13 prevails.
 
+**Revision 3 (16-12-2026):** the final review (P0-100b, P1-101b, P0-98b) is answered in §14, which prevails over §13 and earlier sections where they differ. In particular the app no longer has a `coverage_established` indicator.
+
 ## 1. What was asked and where it is
 
 | Priority (Product Owner, 16-12) | Where |
@@ -402,7 +404,7 @@ The review (commit bc48be8, report 30, branch plan 29, the Lua and Python code, 
   * A failing callback is counted on the capturing run (`cerr`) and recorded (`capture_error`, with the error text) and so survives a reload.
   * `ns.RegisterEvent` returns whether the game accepted the event (Core.lua, one line); the Test Center records per family how many events or functions are available; `capture_on` and the run (`cov`) carry `family:none|partial|unknown`, shown in the panel.
   * Explicit value markers `%Z`, `%U<type>`, `%M<n>`, `%T`; the app stores them as flags per record.
-  * App `run_evidence()`: per run, every known reason the evidence may be incomplete or contradictory: overflow, lost, capture errors, capability, gaps inside the run's own records per session, conflicts of its records or revisions, records after its end, missing start or end record, missing definition, deviations not stored. `coverage_established` is true only for a finished run with none of these; the text says "no capture problem detected (not proof that everything was captured)". This is the condition delivery C must require for a negative assertion.
+  * App `run_evidence()`: per run, every known reason the evidence may be incomplete or contradictory: overflow, lost, capture errors, capability, gaps inside the run's own records per session, conflicts of its records or revisions, records after its end, missing start or end record, missing definition, deviations not stored. Revision 2 had a `coverage_established` indicator (no problem and finished); it was removed in revision 3 (§14.1): it is not the coverage a negative assertion needs.
 * **Tests.** Game: one content per revision during overflow; a callback failure persisted on the run across a reload; a family without capability recorded and shown; every family's capability known; overflow kept across a reload. App: a run with overflow, error, capability gap, a gap inside its records, a conflicting record after it finished, records after its end and no definition lists all seven problems; a clean run is only "no problem detected".
 * **Limits.** A crash before the game writes the file loses records without a gap the app can see (report 30 §9). Memory, CPU and file size stay bounded by the same caps (§6).
 
@@ -433,3 +435,58 @@ The review (commit bc48be8, report 30, branch plan 29, the Lua and Python code, 
 * Budget repeated (§6): 2,147 constants worst case; real file plus worst case 14,805 constants.
 * Catalog 2026.12.16-2 (schema 2: `minHours`, `assist`): TC-05 v2, S-10 v3, J-10 v3, J-14 v3.
 * Methodology section 41 updated. PR 126 stays open until independent review and explicit merge approval.
+
+## 14. Final review of PR 126 (16-12-2026): the three final adjustments
+
+The Product Owner's final review accepted the six corrections of §13 and made the merge conditional on three localized adjustments. The content hash stays a non-cryptographic check for accidental mismatch in the local-use threat model: no cryptographic integrity or collision-free identity is claimed. The limitation on restoring the app database after an acknowledgement was already applied (§9) is unchanged.
+
+### 14.1 P0-100b — Capture coverage is not the absence of detected problems: confirmed
+
+* **Evidence.** `run_evidence()` set `coverage_established = not problems and state in TERMINAL`: an abandoned or expired run counted; a run whose file kept only its start, one detail record and its stop (no step records, no capture window, no step completions) counted as established, because nothing checked which records and windows the run's own definition requires; values cut or of unsupported type were counted in one number and did not affect the indicator.
+* **Reproduction.** `test_finished_run_with_too_few_records_is_not_clean`: the old indicator accepted that run.
+* **Correction.**
+  * `coverage_established` is removed. `no_capture_problem_detected` says only that no known problem was found; the note says "not coverage, not sufficient evidence; assertion coverage not evaluated".
+  * `assertion_coverage` is always `not_evaluated` in 10G.2-B, with the reason: each negative assertion in delivery C must establish its own required records, capture windows and values and may not rely on any field of B.
+  * Problems by class: `missing_capture_windows` (a step entered running whose definition captures families and that has no `capture_on`; detail records not captured; callback errors; families the game could not capture), `missing_control_records` (start, a step record for each step reached, `step_done` for each step passed, end, deviation records; control records lost), `missing_records` (seqs missing inside the run's span, kind unknown), `values_unavailable` (records with flags, and counts of truncated, unsupported and dropped values; the per-record flags stay stored), `contradictions` (conflicts, a definition hash shared by other text, records after the end), `run_end` (abandoned or expired: never a completed run).
+  * The Validation Center shows "assertion coverage: not evaluated (10G.2-C)" on every run.
+* **Tests.** App: a complete clean TC-02 run is only "no problem detected" with assertion coverage not evaluated; a finished run with too few records is not clean; a missing window and a missing step completion are told apart; abandoned and expired runs are flagged; value flags counted per kind.
+* **Contract for C.** The verdict engine must define, per assertion, the steps and families whose windows must exist, the control records, and the argument values that must be present and not cut; it must treat deviations, contradictions and `run_end` explicitly. Nothing in B authorizes a negative assertion.
+
+### 14.2 P1-101b — Conflicts reach every affected run: confirmed
+
+* **Evidence.** `_conflict()` stored one row with one `run_id` (`rec.run_id or stored_run`), so when two payloads with the same identity named different runs only the incoming payload's run saw the conflict, and which one depended on the import order. A definition conflict was stored with no run. A file holding the same record twice produced `5-5:h;5-5:h` in the receipt.
+* **Correction.**
+  * `tc_conflict` has one row per affected run (key `part, key, other_sha256, run_id`, '' when none is known); a tev conflict links both the stored record's run and the other payload's run.
+  * A definition conflict is linked to the runs that name the definition at that time, and `run_evidence()` looks definition conflicts up by the run's definition hash, so runs imported later see it too. The stored definition is never replaced; the other text is kept in the conflict.
+  * Counts in the summary count distinct conflicts, not rows.
+  * `_acks()` lists each seq once; a seq present with two different contents is left out of the receipt (never acknowledged), and conflicting identities stay out as before.
+* **Tests.** Two runs whose records share an identity, imported in both orders: both runs show the conflict, both contents are kept, nothing is acknowledged; a definition conflict is shown on a run imported before, with and after it; repeated identical positions make one range; one file with two contents for one identity acknowledges neither.
+
+### 14.3 P0-98b — Context changes during the automatic continuation after a reload: confirmed
+
+* **Evidence.** `AfterLoad()` (called at `ADDON_LOADED`) completed an expected-reload step at once: before the load kind was known, without checking character or market, and without the standing prerequisites that a manual resume checks. `OnEnterWorld()` only added a deviation afterwards for a login; an unknown load kind (the game saying neither) was treated as the expected reload.
+* **Correction.**
+  * At load, a running run on a reload step is only marked for continuation (`run.cont`, kept in memory) and Done is blocked ("checking after the reload"); an allowed reload still gets its checkpoint; a not-allowed reload still interrupts at once.
+  * At `PLAYER_ENTERING_WORLD` the load kind is recorded (`reload`, `login`, `unknown`) and `TC.ContinueAfterLoad` decides, with a `continuation` record (`continued`, `held`, `paused` or `interrupted`, the load kind and the reason):
+    * unknown load kind on an expected-reload step: never a confirmed reload; the run is paused with the deviation `load_kind_unknown`; resume and reload again;
+    * another character or market (except tests across characters): interrupted with `other_character` or `other_market`; a deliberate manual resume continues and records the deviation, as before;
+    * a standing prerequisite that fails: interrupted with `prerequisite_failed_after_reload` and the checks recorded (moment `reload`); a manual resume is refused the same way;
+    * a standing prerequisite the game cannot answer yet: the continuation is held (recorded once), Done stays blocked, and the 60-second ticker and every panel refresh try again until it can be checked (for an assisted one, the player's confirmation on the Tests page completes it);
+    * otherwise the step is completed with basis `reload_observed`, or `login_observed` plus the deviation `logout_instead_of_reload`.
+  * Pausing drops a held continuation (the step needs its reload again); a deadline still expires the run.
+  * The manual resume now also records `other_market`.
+  * A contract test checks that every record kind TestCenter.lua writes is one the app accepts (`continuation` added).
+* **Tests.** `LifecycleRulesTest` (+9): no continuation before the world entry; unknown load kind pauses and a later reload continues; character change interrupts; market change interrupts; tests across characters may change character; a failing standing prerequisite interrupts and blocks the manual resume too; an unverifiable one holds (recorded once) and the ticker continues it; pause drops a held continuation; the continuation never posts or buys.
+* **Limits.** The continuation state lives in memory for the session: if the game is reloaded again while a continuation is held, the next load starts the same checks again. Whether Forever always passes `isInitialLogin` / `isReloadingUi` is checked in the game (TC-02). No change to economic strategies, posting, buying or the Decision Journal contract.
+
+### 14.4 Expected discoveries (final review §5), as found off-line
+
+* A finished run without detected errors is not necessarily sufficient evidence: yes, a finished TC-02 run with only start, one record and stop was accepted by the old indicator.
+* All runs affected by conflicting evidence are identified the same way in both import orders: yes, after the change; before it, only one run saw the conflict.
+* The automatic continuation now has the same procedural checks as a manual resume, plus the load kind.
+* No posting, buying, pricing or ordinary gameplay change: the addon's full suite passes unchanged outside the Test Center, and the continuation test checks no post, confirm or purchase happens.
+* Contradictory evidence: none found besides the three defects above.
+
+### 14.5 Tests of revision 3
+
+Addon: **436** tests pass (10 new). App: **1,208** pass (8 new, 2 adapted), ruff and mypy clean. Record and run layouts are unchanged (the new record kind is small), so the storage budget of §13.8 stands.

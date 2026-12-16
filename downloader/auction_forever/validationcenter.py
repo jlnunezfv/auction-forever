@@ -450,8 +450,8 @@ def _test_center_html(tc: dict) -> list[str]:
         for r in runs:
             name = r["test_id"] + (f" ({r['title']})" if r["adhoc"] and r["title"] else "")
             problems = "; ".join(r["evidence_problems"]) or ("no capture problem detected (not"
-                                                             " proof of completeness, not a"
-                                                             " verdict)")
+                                                             " coverage, not a verdict)")
+            problems += "; assertion coverage: not evaluated (10G.2-C)"
             if r.get("deviations"):
                 problems += "; deviations: " + ", ".join(r["deviations"])
             if r.get("answers_missing"):

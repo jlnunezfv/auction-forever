@@ -54,7 +54,7 @@ END_KINDS = ("stop", "expired", "abandoned")
 KINDS = ("run_start", "prereq", "said", "prereq_check", "step", "step_done", "checkpoint",
          "capture_on", "capture_off", "ev", "call", "buy", "mark", "screenshot", "observation",
          "observing", "answers_missing", "pause", "resume", "save_requested", "reload_seen",
-         "session", "load_kind", "character_change", "interrupted", "deviation", "expired",
+         "session", "load_kind", "continuation", "character_change", "interrupted", "deviation", "expired",
          "abandoned", "stop", "overflow", "trace_on", "restored", "restore_conflict",
          "capture_error", "error", "receipt", "run_unreadable")
 
@@ -259,11 +259,16 @@ def _reject(conn, file_sha, path, part, pos, raw, why, now) -> None:
                  (file_sha, path, part, pos, str(raw)[:2000], why, now))
 
 
-def _conflict(conn, part, key, run_id, stored, other, raw, file_sha, now) -> None:
-    conn.execute("INSERT OR IGNORE INTO tc_conflict (part, key, run_id, stored_sha256,"
-                 " other_sha256, other_raw, file_sha256, found_at) VALUES"
-                 " (?, ?, ?, ?, ?, ?, ?, ?)", (part, key, run_id, stored, other, raw, file_sha,
-                                               now))
+def _conflict(conn, part, key, run_ids, stored, other, raw, file_sha, now) -> None:
+    """One conflict, linked to every run it concerns (review P1-101b): one
+    row per affected run ('' when none is known), so each of them shows it
+    whatever the import order."""
+    ids = sorted({r for r in run_ids if r}) or [""]
+    for rid in ids:
+        conn.execute("INSERT OR IGNORE INTO tc_conflict (part, key, run_id, stored_sha256,"
+                     " other_sha256, other_raw, file_sha256, found_at) VALUES"
+                     " (?, ?, ?, ?, ?, ?, ?, ?)", (part, key, rid, stored, other, raw, file_sha,
+                                                   now))
 
 
 def import_file(conn: sqlite3.Connection, raw: dict, file_sha: str, now: int,
@@ -317,8 +322,9 @@ def import_file(conn: sqlite3.Connection, raw: dict, file_sha: str, now: int,
             stored_run = conn.execute("SELECT run_id FROM tc_event WHERE install=? AND"
                                       " session=? AND seq=?", (rec["install"], rec["session"],
                                                                rec["seq"])).fetchone()[0]
+            # both the stored record's run and the other payload's run
             _conflict(conn, "tev", f"{rec['install']}|{rec['session']}|{rec['seq']}",
-                      rec["run_id"] or stored_run, have[0], rec["raw_sha256"], text, file_sha,
+                      (rec["run_id"], stored_run), have[0], rec["raw_sha256"], text, file_sha,
                       now)
     for sha, text in sorted(defs.items(), key=lambda kv: str(kv[0])):
         test = None
@@ -338,7 +344,11 @@ def import_file(conn: sqlite3.Connection, raw: dict, file_sha: str, now: int,
             conn.execute("INSERT INTO tc_def VALUES (?, ?, ?, ?, ?, ?)",
                          (sha, test[0], test[1], text, file_sha, now))
         elif have[0] != text:   # a hash collision: kept apart, never replaced
-            _conflict(conn, "def", sha, None, hashlib.sha256(have[0].encode()).hexdigest(),
+            # every run that names this definition shows it (run_evidence
+            # looks the definition up by key, so runs imported later too)
+            users = [r for (r,) in conn.execute("SELECT run_id FROM tc_run WHERE test_sha=?",
+                                                (sha,))]
+            _conflict(conn, "def", sha, users, hashlib.sha256(have[0].encode()).hexdigest(),
                       hashlib.sha256(text.encode()).hexdigest(), text, file_sha, now)
     for pos, text in enumerate(runs_raw, 1):
         run, why = parse_run(text)
@@ -358,7 +368,7 @@ def _store_run(conn, run: dict, text: str, file_sha: str, now: int, out: dict) -
                         (run["id"], run["rev"])).fetchone()
     if have is not None and have[0] != run["raw_sha256"]:
         out["run_conflicts"] += 1
-        _conflict(conn, "run", f"{run['id']}|{run['rev']}", run["id"], have[0],
+        _conflict(conn, "run", f"{run['id']}|{run['rev']}", (run["id"],), have[0],
                   run["raw_sha256"], text, file_sha, now)
         return
     # immutable metadata: compared with the first revision stored
@@ -369,7 +379,7 @@ def _store_run(conn, run: dict, text: str, file_sha: str, now: int, out: dict) -
         changed = [k for k in IMMUTABLE if base and base[k] != run[k]]
         if changed:
             out["meta_conflicts"] += 1
-            _conflict(conn, "run_meta", f"{run['id']}|{run['rev']}", run["id"],
+            _conflict(conn, "run_meta", f"{run['id']}|{run['rev']}", (run["id"],),
                       content_hash(first[0]), run["chash"],
                       json.dumps({"changed": changed, "raw": text}), file_sha, now)
             return
@@ -446,15 +456,21 @@ def import_saved_file(conn: sqlite3.Connection, path: Path, mtime_ns: str, data:
 # ---- receipt (27 §17.6, review P0-97) -------------------------------------------------------
 
 def _acks(pairs: list[tuple[int, str]]) -> str:
-    """seq -> hash pairs as "first-last:hashes;..." (ranges of consecutive seqs)."""
+    """seq -> hash pairs as "first-last:hashes;..." (ranges of consecutive
+    seqs). A seq listed twice with the same hash counts once; one listed
+    with two different hashes is left out (review P1-101b): never a
+    duplicate or overlapping range."""
+    seen: dict[int, set[str]] = {}
+    for seq, h in pairs:
+        seen.setdefault(int(seq), set()).add(h)
+    clean = sorted((seq, next(iter(hs))) for seq, hs in seen.items() if len(hs) == 1)
     out = []
-    pairs = sorted(pairs)
     i = 0
-    while i < len(pairs):
+    while i < len(clean):
         j = i
-        while j + 1 < len(pairs) and pairs[j + 1][0] == pairs[j][0] + 1:
+        while j + 1 < len(clean) and clean[j + 1][0] == clean[j][0] + 1:
             j += 1
-        out.append(f"{pairs[i][0]}-{pairs[j][0]}:" + "".join(h for _s, h in pairs[i:j + 1]))
+        out.append(f"{clean[i][0]}-{clean[j][0]}:" + "".join(h for _s, h in clean[i:j + 1]))
         i = j + 1
     return ";".join(out)
 
@@ -483,7 +499,7 @@ def receipt(conn: sqlite3.Connection, now: int | None = None) -> dict:
     conflicted = {k for (k,) in conn.execute("SELECT key FROM tc_conflict WHERE part='tev'")}
     bad_runs = {r for (r,) in conn.execute(
         "SELECT DISTINCT run_id FROM tc_conflict WHERE part IN ('run', 'run_meta')"
-        " AND run_id IS NOT NULL")}
+        " AND run_id <> ''")}
     out: dict = {}
     for inst, (present, at, sha) in sorted(newest.items(), key=lambda kv: -kv[1][1])[
             :RECEIPT_MAX_INSTALLS]:
@@ -641,45 +657,94 @@ def gaps(conn: sqlite3.Connection) -> list[dict]:
     return out
 
 
+ASSERTION_COVERAGE_NOTE = (
+    "not evaluated: which records, capture windows and argument values a negative assertion"
+    " needs is defined per assertion in delivery C (10G.2-C); a run without detected capture"
+    " problems is not thereby sufficient evidence")
+
+
+def _definition_steps(raw: str) -> list[dict]:
+    steps = []
+    for line in raw.split("\n"):
+        f = line.split("\t")
+        if f[0] == "S" and len(f) >= 8:
+            steps.append({"id": f[1], "reload": f[2], "capture": [c for c in f[3].split(",") if c],
+                          "wait": f[5]})
+    return steps
+
+
 def run_evidence(conn: sqlite3.Connection, run_id: str) -> dict:
-    """What can and cannot be said about the completeness of one run's
-    evidence (review P0-100). ``problems`` lists every known reason the
-    evidence may be incomplete or contradictory; an empty list means only
-    that none was detected, never that the capture is complete: delivery C
-    may base a negative assertion only on a run with established coverage
-    (``coverage_established``), and even then only on the families captured."""
+    """What can and cannot be said about one run's evidence (reviews P0-100,
+    P0-100b). Every known reason the evidence may be incomplete or
+    contradictory is listed, by class:
+
+      missing_capture_windows   a step that should have captured and has no
+                                capture window, detail records not captured
+                                (buffer full), callback errors, families the
+                                game could not capture;
+      missing_control_records   start, step, step_done, end or deviation
+                                records that should exist and are not stored,
+                                control records lost (buffer full);
+      missing_records           seqs missing inside the run's span (kind
+                                unknown);
+      values_unavailable        argument values cut, of unsupported type or
+                                dropped (counted per flag, never hidden);
+      contradictions            conflicting records, revisions, metadata or
+                                definitions, records after the end;
+      run_end                   abandoned or expired: not a completed run.
+
+    ``no_capture_problem_detected`` is only the absence of those; it is not
+    coverage. ``assertion_coverage`` stays "not_evaluated" in 10G.2-B: a
+    negative assertion in delivery C must establish its own required
+    coverage (records, windows, values) and may not rely on this field."""
     row = conn.execute(
         "SELECT state, overflow, lost, capture_errors, deviations, coverage, answers, test_sha,"
-        " checkpoints_dropped FROM tc_run WHERE run_id=?", (run_id,)).fetchone()
-    problems: list[str] = []
+        " checkpoints_dropped, step FROM tc_run WHERE run_id=?", (run_id,)).fetchone()
+    classes: dict[str, list[str]] = {k: [] for k in (
+        "missing_capture_windows", "missing_control_records", "missing_records",
+        "contradictions", "run_end", "other")}
+    values = {"records_with_flags": 0, "truncated": 0, "unsupported": 0, "dropped": 0}
     deviations: list[str] = []
+    base = {"deviations": deviations, "values_unavailable": values,
+            "assertion_coverage": "not_evaluated",
+            "assertion_coverage_note": ASSERTION_COVERAGE_NOTE}
     if row is None:
-        return {"problems": ["run not stored"], "coverage_established": False,
-                "deviations": deviations}
-    state, overflow, lost, cerr, dev, cov, answers, tsha, cpdrop = row
+        return {**base, "problems": ["run not stored"], "classes": classes,
+                "no_capture_problem_detected": False, "answers_missing": None,
+                "values_cut_or_unsupported": 0, "state": None,
+                "note": "evidence incomplete or contradictory"}
+    state, overflow, lost, cerr, dev, cov, answers, tsha, cpdrop, run_step = row
     if overflow:
-        problems.append(f"{overflow} detail record(s) not captured (buffer full)")
-    if lost:
-        problems.append(f"{lost} control record(s) lost (buffer full)")
+        classes["missing_capture_windows"].append(
+            f"{overflow} detail record(s) not captured (buffer full)")
     if cerr:
-        problems.append(f"{cerr} capture callback error(s)")
+        classes["missing_capture_windows"].append(f"{cerr} capture callback error(s)")
     if cov:
-        problems.append(f"the game could not capture: {cov}")
-    # gaps inside the span of the run's own records, per session
+        classes["missing_capture_windows"].append(f"the game could not capture: {cov}")
+    if lost:
+        classes["missing_control_records"].append(f"{lost} control record(s) lost (buffer full)")
+    install = run_id.split(":", 1)[0]
     for session, lo, hi in conn.execute(
             "SELECT session, MIN(seq), MAX(seq) FROM tc_event WHERE run_id=? GROUP BY session",
             (run_id,)):
-        install = run_id.split(":", 1)[0]
         stored = conn.execute("SELECT COUNT(*) FROM tc_event WHERE install=? AND session=? AND"
                               " seq BETWEEN ? AND ?", (install, session, lo, hi)).fetchone()[0]
         if stored < hi - lo + 1:
-            problems.append(f"{hi - lo + 1 - stored} record(s) missing inside this run's records"
-                            f" of session {session}")
-    conflicts = conn.execute("SELECT part, COUNT(*) FROM tc_conflict WHERE run_id=? GROUP BY"
-                             " part", (run_id,)).fetchall()
-    for part, n in conflicts:
-        problems.append(f"{n} conflicting {part} record(s)")
-    # records after the run ended (same session: later seq; later sessions: later time)
+            classes["missing_records"].append(
+                f"{hi - lo + 1 - stored} record(s) missing inside this run's records of session"
+                f" {session}")
+    # conflicts linked to this run, and conflicts of the definition it names
+    for part, n in conn.execute(
+            "SELECT part, COUNT(DISTINCT key || '|' || other_sha256) FROM tc_conflict"
+            " WHERE run_id=? AND part <> 'def' GROUP BY part", (run_id,)):
+        classes["contradictions"].append(f"{n} conflicting {part} record(s)")
+    if tsha:
+        n = conn.execute("SELECT COUNT(DISTINCT other_sha256) FROM tc_conflict WHERE part='def'"
+                         " AND key=?", (tsha,)).fetchone()[0]
+        if n:
+            classes["contradictions"].append(
+                f"{n} other definition text(s) share this run's definition hash {tsha}: which"
+                " one the run followed is unknown")
     end = conn.execute("SELECT session, seq, at FROM tc_event WHERE run_id=? AND kind IN"
                        f" ({','.join('?' * len(END_KINDS))}) ORDER BY at, seq LIMIT 1",
                        (run_id, *END_KINDS)).fetchone()
@@ -688,39 +753,85 @@ def run_evidence(conn: sqlite3.Connection, run_id: str) -> dict:
             "SELECT COUNT(*) FROM tc_event WHERE run_id=? AND ((session=? AND seq>?) OR"
             " (session<>? AND at>?))", (run_id, end[0], end[1], end[0], end[2])).fetchone()[0]
         if late:
-            problems.append(f"{late} record(s) after the run ended")
+            classes["contradictions"].append(f"{late} record(s) after the run ended")
     elif state in TERMINAL:
-        problems.append("the run's end record is not stored")
+        classes["missing_control_records"].append("the run's end record is not stored")
+    if state in ("abandoned", "expired"):
+        classes["run_end"].append(f"the run ended {state}, not completed")
     if cpdrop:
-        problems.append(f"{cpdrop} older checkpoint(s) not kept on the run (the records keep them)")
-    for (values,) in conn.execute("SELECT values_json FROM tc_event WHERE run_id=? AND"
-                                  " kind='deviation' ORDER BY at, seq", (run_id,)):
-        v = json.loads(values)
+        classes["other"].append(
+            f"{cpdrop} older checkpoint(s) not kept on the run (the records keep them)")
+    for (vals,) in conn.execute("SELECT values_json FROM tc_event WHERE run_id=? AND"
+                                " kind='deviation' ORDER BY at, seq", (run_id,)):
+        v = json.loads(vals)
         deviations.append(str(v[0]) if v else "?")
     if dev and len(deviations) < dev:
-        problems.append(f"{dev - len(deviations)} deviation record(s) not stored")
-    starts = conn.execute("SELECT COUNT(*) FROM tc_event WHERE run_id=? AND kind='run_start'",
-                          (run_id,)).fetchone()[0]
-    if not starts:
-        problems.append("the run's start record is not stored")
-    flags = conn.execute("SELECT COUNT(*) FROM tc_event WHERE run_id=? AND flags_json <>"
-                         " '{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}'",
-                         (run_id,)).fetchone()[0]
+        classes["missing_control_records"].append(
+            f"{dev - len(deviations)} deviation record(s) not stored")
+    kinds = {k: n for k, n in conn.execute(
+        "SELECT kind, COUNT(*) FROM tc_event WHERE run_id=? GROUP BY kind", (run_id,))}
+    if not kinds.get("run_start"):
+        classes["missing_control_records"].append("the run's start record is not stored")
+    for (flags,) in conn.execute("SELECT flags_json FROM tc_event WHERE run_id=?", (run_id,)):
+        f = json.loads(flags or "{}")
+        t, u, d = len(f.get("truncated") or []), len(f.get("unsupported") or {}), \
+            int(f.get("dropped") or 0)
+        if t or u or d:
+            values["records_with_flags"] += 1
+            values["truncated"] += t
+            values["unsupported"] += u
+            values["dropped"] += d
     missing_answers = None
     if tsha:
         d = conn.execute("SELECT raw FROM tc_def WHERE test_sha=?", (tsha,)).fetchone()
         if d is None:
-            problems.append("the definition the run started with is not stored")
+            classes["missing_control_records"].append(
+                "the definition the run started with is not stored")
         else:
             questions = sum(1 for line in d[0].split("\n") if line.startswith("O\t"))
             given = len(answers.split(",")) if answers else 0
             missing_answers = max(questions - given, 0)
-    established = not problems and state in TERMINAL
-    return {"problems": problems, "deviations": deviations,
-            "coverage_established": established,
-            "values_cut_or_unsupported": flags, "answers_missing": missing_answers,
-            "note": "no capture problem detected (not proof that everything was captured)"
-                    if not problems else "evidence incomplete or contradictory"}
+            steps = _definition_steps(d[0])
+            reached = min(int(run_step or 1), len(steps) + 1)
+            step_recs: dict[int, list] = {}
+            for (vals,) in conn.execute("SELECT values_json FROM tc_event WHERE run_id=? AND"
+                                        " kind='step'", (run_id,)):
+                v = json.loads(vals)
+                if v and str(v[0]).isdigit():
+                    step_recs.setdefault(int(v[0]), []).append(v)
+            done = {int(json.loads(v)[0]) for (v,) in conn.execute(
+                "SELECT values_json FROM tc_event WHERE run_id=? AND kind='step_done'",
+                (run_id,)) if json.loads(v) and str(json.loads(v)[0]).isdigit()}
+            windows = {int(json.loads(v)[0]) for (v,) in conn.execute(
+                "SELECT values_json FROM tc_event WHERE run_id=? AND kind='capture_on'",
+                (run_id,)) if json.loads(v) and str(json.loads(v)[0]).isdigit()}
+            for n in range(1, reached + 1):
+                if n > len(steps):
+                    break
+                if n not in step_recs:
+                    classes["missing_control_records"].append(f"step {n}: no step record")
+                    continue
+                if n < reached and n not in done:
+                    classes["missing_control_records"].append(f"step {n}: no step_done record")
+                entered_running = any(len(v) > 3 and v[3] == "running" for v in step_recs[n])
+                if steps[n - 1]["capture"] and entered_running and n not in windows:
+                    classes["missing_capture_windows"].append(
+                        f"step {n}: should capture {','.join(steps[n - 1]['capture'])}, no"
+                        " capture window recorded")
+    capture_classes = ("missing_capture_windows", "missing_control_records", "missing_records",
+                       "contradictions", "run_end", "other")
+    problems = [p for k in capture_classes for p in classes[k]]
+    if values["records_with_flags"]:
+        problems.append(f"{values['records_with_flags']} record(s) with values cut, unsupported or"
+                        " dropped")
+    clean = not problems
+    return {**base, "problems": problems, "classes": classes, "state": state,
+            "no_capture_problem_detected": clean,
+            "values_cut_or_unsupported": values["records_with_flags"],
+            "answers_missing": missing_answers,
+            "note": "no capture problem detected (not coverage, not sufficient evidence; "
+                    "assertion coverage not evaluated)" if clean
+                    else "evidence incomplete or contradictory"}
 
 
 def runs(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
@@ -743,7 +854,8 @@ def runs(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
                     "checkpoints": len(json.loads(cps or "[]")), "adhoc": bool(adhoc),
                     "why": why, "title": title, "evidence_problems": problems,
                     "deviations": ev["deviations"],
-                    "coverage_established": ev["coverage_established"],
+                    "no_capture_problem_detected": ev["no_capture_problem_detected"],
+                    "assertion_coverage": ev["assertion_coverage"],
                     "answers_missing": ev["answers_missing"]})
     return out
 
@@ -760,7 +872,8 @@ def summary(conn: sqlite3.Connection) -> dict:
              for r in conn.execute("SELECT path, status, attempts, error, section, read_error,"
                                    " last_ok_at, installs FROM tc_file_state ORDER BY path")]
     counts = dict(conn.execute("SELECT kind, COUNT(*) FROM tc_event GROUP BY kind").fetchall())
-    conflicts = conn.execute("SELECT COUNT(*) FROM tc_conflict").fetchone()[0]
+    conflicts = conn.execute("SELECT COUNT(*) FROM (SELECT DISTINCT part, key, other_sha256"
+                             " FROM tc_conflict)").fetchone()[0]
     rejected = conn.execute("SELECT COUNT(*) FROM tc_rejected").fetchone()[0]
     try:
         cat = testcatalog.load()

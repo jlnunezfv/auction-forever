@@ -2623,8 +2623,14 @@ newest 8, without loss). A step that ends with a reload is finished only by the 
 for time only after its hours by the game's clock; a wait for an event by the player saying it
 happened (recorded as a statement). A reload during a step that does not allow it makes the
 run interrupted; a new login where a reload was expected, a resume after an interruption and a
-resume on another character are recorded as deviations and shown. Resume rechecks the standing
-prerequisites and the conflicts with other open runs. Answers survive reloads; an unanswered
+resume on another character or market are recorded as deviations and shown. Resume rechecks the
+standing prerequisites and the conflicts with other open runs. After a load, a running run
+continues only once the world is entered and the same checks pass: the game must say it was a
+reload (a new login completes the step with a deviation; an unknown load kind never completes
+it and pauses the run), the character and market must be the run's own (except in tests across
+characters; otherwise the run is interrupted), and the standing prerequisites must hold (one
+that fails interrupts the run; one the game cannot answer yet holds the continuation, and Done
+waits, until it can be checked). Answers survive reloads; an unanswered
 question is recorded as missing. Runs expire at their deadline at any time. Pause and
 waiting stop the capture. The event trace is switched on only for steps that ask for it and is
 put back afterwards (or recorded as a conflict if the player changed it meanwhile).
@@ -2639,7 +2645,10 @@ function the game does not offer, are recorded on the run. At
 most 2,000 records wait for the app; when that many wait, the capture of event details stops
 (the run's evidence becomes incomplete and says how many were not captured) and no record the
 app has not stored is ever removed. The app imports the records with their exact identity:
-the same identity with other contents is a conflict, kept apart and never acknowledged.
+the same identity with other contents is a conflict, kept apart and never acknowledged, and
+shown on every run it concerns (the stored record's run and the other content's run, in either
+import order; a definition conflict on every run that names the definition). A record listed
+twice is acknowledged once; one listed with two contents is not acknowledged.
 
 **The receipt** (receipt in Data.lua) lists, per installation and from the
 newest file that held it, each record the app stored with exactly the same content (its seq
@@ -2650,12 +2659,16 @@ malformed receipt removes nothing. The game shows
 each record as recorded (not saved yet), saved (waiting for the app) or received by the
 app.
 
-**Evidence coverage per run.** The Validation Center lists, for each run, every known
-reason its evidence may be incomplete or contradictory (records not captured or lost, capture
-errors, events the game could not capture, gaps inside the run's records, conflicts, records
-after its end, a missing definition). "No capture problem detected" never means complete; a
-negative technical check (10G.2-C) may only use a finished run with none of these, and only for
-the families captured.
+**Capture problems are not coverage.** The Validation Center lists, for each run, every
+known reason its evidence may be incomplete or contradictory, by class: missing capture windows
+(a step that should have captured and has no capture window, records not captured, capture
+errors, events the game could not capture), missing control records (start, step, step done,
+end or deviation records, control records lost), records missing inside the run, values cut,
+of unsupported type or dropped (counted per kind), contradictions (conflicts, records after the
+end) and runs that ended abandoned or expired. "No capture problem detected" only means none of
+these was found: it is not coverage and not sufficient evidence. Assertion coverage is not
+evaluated in 10G.2-B; each negative technical check of 10G.2-C must establish the records,
+capture windows and values it needs itself.
 
 **Doing the steps never passes a test.** The technical checks, the player's
 observation, the independent review and the Product Owner's acceptance are separate

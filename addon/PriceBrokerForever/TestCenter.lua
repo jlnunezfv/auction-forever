@@ -1151,6 +1151,7 @@ function TC.Start(test)
 end
 
 local function Finish(run, state, why)
+    run.cont = nil
     run.state = state
     run.why = why or ""
     TC.UpdateCapture()
@@ -1168,9 +1169,13 @@ function TC.CheckExpiry(now)
     local any = false
     for _, run in ipairs(TC.OpenRuns()) do
         if now > (run.deadline or 0) then
+            run.cont = nil
             Finish(run, "expired", "the deadline of the test passed")
             any = true
         end
+    end
+    if TC.loadKind then
+        TC.ContinuePending()
     end
     return any
 end
@@ -1179,6 +1184,9 @@ end
 function TC.DoneBlocked(run, test)
     if TC.TERMINAL[run.state] or run.state == "interrupted" or run.state == "paused" then
         return "the run is " .. (TC.STATE_LABEL[run.state] or run.state)
+    end
+    if run.cont then
+        return run.why ~= "" and run.why or "checking after the reload"
     end
     local step = test.steps[run.step]
     if not step then
@@ -1286,6 +1294,10 @@ function TC.Pause(run)
         return false
     end
     run.state = "paused"
+    if run.cont then          -- a held continuation is dropped: the step needs its reload again
+        run.cont = nil
+        run.why = ""
+    end
     TC.Record(run.id, "pause", Payload(run.step))
     SaveRun(run)
     TC.UpdateCapture()
@@ -1345,8 +1357,9 @@ function TC.Resume(run)
     if was == "interrupted" then
         TC.Deviation(run, "resumed_after_interruption", "")
     end
-    if ns.CharKey() ~= run.char and test.type ~= "across_characters" then
-        TC.Deviation(run, "other_character", ns.CharKey())
+    local code, detail = TC.ContextChange(run, test)
+    if code then
+        TC.Deviation(run, code, detail)
     end
     SaveRun(run)
     TC.UpdateCapture()
@@ -1409,12 +1422,15 @@ end
 -- -- load: reloads, expiry, acknowledgement ---------------------------------------------
 
 -- What a reload or a logout means for each open run (27 §17.3): expected
--- = checkpoint and the step is done (by the reload, the only way); allowed
--- = checkpoint; not allowed = interrupted (a deviation). Waiting and
--- paused runs only note it. Whether it was a reload or a new login is
--- known later, at PLAYER_ENTERING_WORLD (TC.OnEnterWorld).
+-- = the step ends with the reload; allowed = checkpoint; not allowed =
+-- interrupted (a deviation). Waiting and paused runs only note it.
+-- A running run is not continued here (review P0-98b): whether this was a
+-- reload, a new login or unknown, the character and market, and the
+-- standing prerequisites are only known once the world is entered, so the
+-- continuation waits for TC.OnEnterWorld (TC.ContinueAfterLoad).
 local function AfterLoad(now)
     TC.loadRuns = {}
+    TC.loadKind = nil
     for _, run in ipairs(TC.runs) do
         if not run.broken and not TC.TERMINAL[run.state] then
             TC.loadRuns[#TC.loadRuns + 1] = run
@@ -1438,20 +1454,13 @@ local function AfterLoad(now)
                 end
             elseif run.state == "running" and step then
                 TC.Record(run.id, "reload_seen", Payload(run.step, step.reload, run.pending == 1 and "saved" or "typed"))
-                if step.reload == "expected" then
-                    Checkpoint(run, "expected_reload")
-                    TC.Record(run.id, "step_done", Payload(run.step, step.id, "reload_observed", now - (run.stepAt or now)))
-                    run.advancedByReload = true
-                    run.step = run.step + 1
-                    run.pending = 0
-                    if test.steps[run.step] then
-                        EnterStep(run, test)
-                    else
-                        TC.Record(run.id, "observing", Payload(#test.observations))
+                if step.reload == "expected" or step.reload == "allowed" then
+                    if step.reload == "allowed" then
+                        Checkpoint(run, "reload")
                     end
-                elseif step.reload == "allowed" then
-                    Checkpoint(run, "reload")
                     run.pending = 0
+                    run.cont = step.reload        -- decided at TC.OnEnterWorld
+                    run.why = "checking after the reload"
                 else
                     run.state = "interrupted"
                     run.why = "a reload or logout during a step that does not allow it"
@@ -1469,23 +1478,144 @@ local function AfterLoad(now)
     end
 end
 
--- At PLAYER_ENTERING_WORLD of a load: a reload or a new login. A step
--- that expected a reload but saw a new login is a deviation (the step is
--- still done: the game was saved).
+-- Is the run's context (character, market) the one it started in? Tests
+-- across characters may change character (and so market) by design.
+local function ContextChange(run, test)
+    if test.type == "across_characters" then
+        return nil
+    end
+    if ns.CharKey() ~= run.char then
+        return "other_character", ns.CharKey()
+    end
+    local market = tostring(ns.Data:CurrentMarket() or "")
+    if run.market ~= "" and market ~= run.market then
+        return "other_market", market
+    end
+    return nil
+end
+TC.ContextChange = ContextChange
+
+local function Interrupt(run, why, code, detail)
+    run.state = "interrupted"
+    run.why = why
+    TC.Record(run.id, "interrupted", Payload(run.step) .. "," .. Desc(why))
+    TC.Deviation(run, code, detail or "")
+    RestoreTrace(run)
+end
+
+-- The continuation of one running run after a load (review P0-98b), with
+-- the same checks as a manual resume: the load kind, the context and the
+-- standing prerequisites. A prerequisite the game cannot answer yet holds
+-- the continuation (the run waits, Done is blocked) until it can be
+-- checked; one that fails interrupts the run. Only a confirmed reload
+-- completes a step that expects one; a new login completes it with a
+-- deviation; an unknown load kind never does (the run is paused).
+function TC.ContinueAfterLoad(run)
+    if not run.cont or run.state ~= "running" or not TC.loadKind then
+        return false
+    end
+    local test = TC.TestOf(run)
+    local step = test and test.steps[run.step]
+    if not step then
+        run.cont = nil
+        return false
+    end
+    local kind = TC.loadKind
+    if kind == "unknown" and run.cont == "expected" then
+        run.cont = nil
+        run.state = "paused"
+        run.why = "the game did not say whether this load was a reload: resume and reload again"
+        TC.Record(run.id, "continuation", Payload(run.step, "paused", kind))
+        TC.Deviation(run, "load_kind_unknown", step.id)
+        RestoreTrace(run)
+        return true
+    end
+    local code, detail = ContextChange(run, test)
+    if code then
+        run.cont = nil
+        TC.Record(run.id, "continuation", Payload(run.step, "interrupted", kind, code))
+        Interrupt(run, code == "other_character" and "the character changed during the reload: resume to continue on purpose"
+            or "the market changed during the reload: resume to continue on purpose", code, detail)
+        return true
+    end
+    local unknown = {}
+    for _, p in ipairs(test.prereqs) do
+        if p.required and p.origin == "game" and TC.STANDING[p.check] then
+            local r = TC.CheckPrereq(test, p)
+            if r.ok == false then
+                run.cont = nil
+                RecordPrereqs(run, test, "reload", "standing")
+                TC.Record(run.id, "continuation", Payload(run.step, "interrupted", kind, p.id))
+                Interrupt(run, "after the reload: " .. p.text .. ": " .. tostring(r.why or "not satisfied"),
+                    "prerequisite_failed_after_reload", p.id)
+                return true
+            elseif r.ok ~= true then
+                unknown[#unknown + 1] = p
+            end
+        end
+    end
+    if #unknown > 0 then
+        local why = "after the reload, waiting until this can be checked: " .. unknown[1].text
+        if run.why ~= why then        -- recorded once per reason, not at every tick
+            run.why = why
+            TC.Record(run.id, "continuation", Payload(run.step, "held", kind, unknown[1].id))
+        end
+        return false
+    end
+    RecordPrereqs(run, test, "reload", "standing")
+    local cont = run.cont
+    run.cont = nil
+    run.why = ""
+    TC.Record(run.id, "continuation", Payload(run.step, "continued", kind))
+    if cont == "expected" then
+        Checkpoint(run, "expected_reload")
+        TC.Record(run.id, "step_done", Payload(run.step, step.id, kind == "reload" and "reload_observed"
+            or "login_observed", Now() - (run.stepAt or Now())))
+        if kind == "login" then
+            TC.Deviation(run, "logout_instead_of_reload", step.id)
+        end
+        run.step = run.step + 1
+        if test.steps[run.step] then
+            EnterStep(run, test)
+        else
+            TC.Record(run.id, "observing", Payload(#test.observations))
+        end
+    end
+    return true
+end
+
+-- Every held continuation, again (at the world entry, on the ticker and
+-- at UI updates).
+function TC.ContinuePending()
+    local any = false
+    for _, run in ipairs(TC.OpenRuns()) do
+        if run.cont and TC.ContinueAfterLoad(run) then
+            SaveRun(run)
+            any = true
+        end
+    end
+    if any then
+        TC.UpdateCapture()
+        ns.Fire("TESTS_CHANGED")
+    end
+    return any
+end
+
+-- At PLAYER_ENTERING_WORLD of a load: a confirmed reload, a new login, or
+-- unknown (the game said neither). Then the held continuations.
 function TC.OnEnterWorld(isInitialLogin, isReloadingUi)
     if TC.enteredWorld then
         return
     end
     TC.enteredWorld = true
     local kind = isInitialLogin and "login" or (isReloadingUi and "reload" or "unknown")
+    TC.loadKind = kind
     for _, run in ipairs(TC.loadRuns or {}) do
         if not run.broken then
             TC.Record(run.id, "load_kind", Payload(kind))
-            if run.advancedByReload and kind == "login" then
-                TC.Deviation(run, "logout_instead_of_reload", "")
-            end
         end
     end
+    TC.ContinuePending()
 end
 
 -- At load: identities, the receipt, acknowledged records removed, runs read.

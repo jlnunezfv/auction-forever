@@ -580,7 +580,12 @@ function UIx.PanelText(run)
         local rules = { expected = "A reload is part of this step.", allowed = "A reload is allowed.",
                         not_allowed = "Do not reload or log out during this step." }
         rule = (TC.STATE_LABEL[run.state] or run.state) .. ". " .. (step and rules[step.reload] or "")
-        if run.state == "interrupted" then
+        if run.cont then
+            rule = "|cffffd100" .. tostring(run.why) .. ".|r The step continues once the reload, the character,"
+                .. " the market and the standing prerequisites are checked (a confirmation goes on the Tests page)."
+        elseif run.state == "paused" and (run.why or "") ~= "" then
+            rule = "Paused: " .. tostring(run.why) .. "."
+        elseif run.state == "interrupted" then
             rule = "|cffff9020Interrupted: " .. tostring(run.why) .. " (recorded as a deviation).|r Resume continues"
                 .. " this step; the evidence keeps the interruption."
         elseif run.state == "waiting_event" then

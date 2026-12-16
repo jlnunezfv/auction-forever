@@ -969,13 +969,13 @@ CREATE TABLE IF NOT EXISTS tc_def (
 CREATE TABLE IF NOT EXISTS tc_conflict (
     part          TEXT NOT NULL,      -- tev / run / run_meta / def
     key           TEXT NOT NULL,      -- install|session|seq, run_id|rev, run_id or test_sha
-    run_id        TEXT,               -- the run it concerns, when known
+    run_id        TEXT NOT NULL DEFAULT '',  -- one row per run it concerns ('' none known)
     stored_sha256 TEXT NOT NULL,
     other_sha256  TEXT NOT NULL,
     other_raw     TEXT NOT NULL,
     file_sha256   TEXT NOT NULL,
     found_at      INTEGER NOT NULL,
-    PRIMARY KEY (part, key, other_sha256)
+    PRIMARY KEY (part, key, other_sha256, run_id)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS tc_rejected (
     file_sha256  TEXT NOT NULL,
