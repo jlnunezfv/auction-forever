@@ -25,3 +25,5 @@ Diag.lua
 AFWindow.lua
 TestCenter.lua
 TestUI.lua
+SettingsUI.lua
+DiagUI.lua
