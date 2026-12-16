@@ -79,12 +79,15 @@ local Registry = { list = {}, byKey = {} }
 ns.SettingsRegistry = Registry
 
 -- def = { key, label, kind = "toggle" | "choice" | "number" | "readonly",
--- choices = { { value, text } }, min, max, step (number), help, section,
--- level = "basic" | "advanced" (default basic), scope = "character" |
--- "account" | "scanner" | "app" (default character), get = function()
--- (readonly: the value shown) }. The value lives in ns.settings[key]
--- (ns.DEFAULTS gives its default); changing it fires SETTINGS_CHANGED with
--- the key. A readonly entry can never be set.
+-- choices = { { value, text } } or a function returning that list, min,
+-- max, step (number), help, section, level = "basic" | "advanced" (default
+-- basic), scope = "character" | "account" | "scanner" | "app" (default:
+-- character for ns.PER_CHARACTER keys, else account), get = function(def)
+-- -> value, set = function(def, value) -> ok, why }. Without get/set the
+-- value lives in ns.settings[key] (ns.DEFAULTS gives its default); with
+-- them the owner of the value reads and writes it (event trace, journal,
+-- the Scanner). A successful change fires SETTINGS_CHANGED with the key.
+-- A readonly entry can never be set.
 Registry.KINDS = { toggle = true, choice = true, number = true, readonly = true }
 Registry.LEVELS = { basic = true, advanced = true }
 Registry.SCOPES = { character = true, account = true, scanner = true, app = true }
@@ -94,7 +97,7 @@ function Registry.Register(def)
     end
     def.kind = def.kind or "choice"
     def.level = def.level or "basic"
-    def.scope = def.scope or "character"
+    def.scope = def.scope or ((ns.PER_CHARACTER and ns.PER_CHARACTER[def.key]) and "character" or "account")
     if not (Registry.KINDS[def.kind] and Registry.LEVELS[def.level] and Registry.SCOPES[def.scope]) then
         return false
     end
@@ -107,47 +110,86 @@ function Registry.Register(def)
     return true
 end
 
+-- The choices of a choice entry (a list, or what its function returns).
+function Registry.Choices(def)
+    local c = def.choices
+    if type(c) == "function" then
+        local ok, list = pcall(c, def)
+        c = ok and list or nil
+    end
+    return type(c) == "table" and c or {}
+end
+
+-- The current value (def.get when the entry has one).
+function Registry.Get(key)
+    local def = Registry.byKey[key]
+    if not def then
+        return nil
+    end
+    if def.get then
+        local ok, v = pcall(def.get, def)
+        return ok and v or nil
+    end
+    return ns.settings and ns.settings[key]
+end
+
+-- Sets a value: true, or false and a short reason for the player.
 function Registry.Set(key, value)
     local def = Registry.byKey[key]
     if not def then
-        return false
+        return false, "Unknown setting."
     end
-    if def.kind == "choice" then
+    if def.kind == "readonly" then
+        return false, "This value is shown here only."
+    elseif def.kind == "choice" then
         local ok = false
-        for _, c in ipairs(def.choices or {}) do
+        for _, c in ipairs(Registry.Choices(def)) do
             ok = ok or c.value == value
         end
         if not ok then
-            return false
+            return false, "Not one of the choices."
         end
     elseif def.kind == "toggle" then
         value = value and true or false
     elseif def.kind == "number" then
         value = tonumber(value)
-        if not value or value < def.min or value > def.max then
-            return false
+        if not value then
+            return false, "Not a number."
+        elseif value < def.min then
+            return false, "At least " .. tostring(def.min) .. "."
+        elseif value > def.max then
+            return false, "At most " .. tostring(def.max) .. "."
         end
         if def.step and def.step > 0 then
             value = def.min + math.floor((value - def.min) / def.step + 0.5) * def.step
             value = math.min(def.max, value)
         end
-    elseif def.kind == "readonly" then
-        return false
+    end
+    if def.set then
+        local ok, done, why = pcall(def.set, def, value)
+        if not ok then
+            return false, "Could not change it: " .. tostring(done)
+        elseif not done then
+            return false, why or "Could not change it."
+        end
+        if ns.Fire then
+            ns.Fire("SETTINGS_CHANGED", key)
+        end
+        return true
     end
     ns.SetSetting(key, value)
     return true
 end
 
 function Registry.Text(def)
-    local value = ns.settings and ns.settings[def.key]
+    local value = Registry.Get(def.key)
     if def.kind == "readonly" then
-        local ok, v = pcall(def.get or function() return value end)
-        return ok and tostring(v) or "?"
+        return tostring(value)
     end
     if def.kind == "toggle" then
         return value and "On" or "Off"
     end
-    for _, c in ipairs(def.choices or {}) do
+    for _, c in ipairs(Registry.Choices(def)) do
         if c.value == value then
             return c.text
         end
@@ -539,15 +581,17 @@ AF.RegisterSection("settings", "Settings", 40, function(page)
         label:SetText(def.label)
         local button = AF.Button(page, Registry.Text(def), 150, function()
             if def.kind == "toggle" then
-                Registry.Set(def.key, not ns.settings[def.key])
-            else
-                local choices, at = def.choices, 1
+                Registry.Set(def.key, not Registry.Get(def.key))
+            elseif def.kind == "choice" then
+                local choices, at = Registry.Choices(def), 1
                 for i, c in ipairs(choices) do
-                    if c.value == ns.settings[def.key] then
+                    if c.value == Registry.Get(def.key) then
                         at = i
                     end
                 end
-                Registry.Set(def.key, choices[at % #choices + 1].value)
+                if #choices > 0 then
+                    Registry.Set(def.key, choices[at % #choices + 1].value)
+                end
             end
         end)
         button:SetPoint("LEFT", label, "RIGHT", 8, 0)
