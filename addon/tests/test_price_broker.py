@@ -1077,7 +1077,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.lua.execute("Mock.now = Mock.now + 31")
         ok, msg = self.buy.Confirm(self.buy)
         self.assertFalse(ok)
-        self.assertIn("click Buy again", msg)
+        self.assertIn("click Ask price again", msg)
         steps = [self.mock.purchases[i].step for i in range(1, len(self.mock.purchases) + 1)]
         self.assertEqual(steps, ["start", "cancel"])
 

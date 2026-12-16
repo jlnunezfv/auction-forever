@@ -7,13 +7,13 @@
 | Workstream | 10G.2-F2 Buy UX redesign |
 | Branch | `claude/10g2f2-buy-ux` |
 | Baseline commit | `44b8eb9` (main after PR 126) |
-| Current status | **Awaiting Product Owner design feedback** (audit and mockups done; no Lua changed) |
-| Scope completed | Current-state audit (§2), hypotheses (§3), findings (§4), 14 mockups + layout alternatives (§5), safeguard matrix (§6), implementation and test plan (§7–8), in-game plan (§9) |
-| Remaining | PO feedback → lock layout → `BuyUI.lua` implementation → golden + safety regression tests → independent review |
+| Current status | **Awaiting independent review** (PO approved the design 16-12; implemented, tests green locally) |
+| Scope completed | Audit (§2–4), 14 mockups + alternatives (§5), safeguard matrix (§6), PO decisions (§10), implementation `BuyUI.lua` (§12), golden + safety + layout tests (§13) |
+| Remaining | Independent review → explicit PO merge approval → release PR 38 (version) → in-game session §9 |
 | Dependencies | F1 `Style.lua` tokens and `Card.lua` (F1 owns, F2 only consumes); E Diagnostics UNKNOWN control (shares `ns.BuyUI.RESOLVE` / `CanResolve`); programme doc 31 design system |
-| Shared-file changes | None yet. Planned: one TOC line (`BuyUI.lua`) |
-| Tests executed | None new (docs only). Baseline suite from PR 126: addon 436, app 1,208 |
-| CI | n/a until the PR has code |
+| Shared-file changes | One TOC line (`BuyUI.lua`). Cherry-picked the coordinator's shell commits 40b862f, 9c9fc12, a2549f5, 4821686 (Style.lua, `TestUI.StripLine`) as instructed; they will drop out on rebase once PR 129 merges |
+| Tests executed | Addon suite 465 OK (436 baseline + 11 from the cherry-picked shell + 18 new in `test_buy_ui.py`); app suite untouched (no Python app change) |
+| CI | PR #128 runs the addon workflow on the pull request |
 | PR | draft, stays unmerged until independent review and explicit PO approval |
 | Operational acceptance | Not started (needs the in-game session §9) |
 
@@ -134,12 +134,34 @@ Short session at a quiet auction house, cheap commodity (≤ 1g total), after TC
 5. UNKNOWN cannot be produced on purpose safely; check its screen only via the existing reload path if it occurs, or from the Test Center's simulated state if C/B provide one.
 Record clicks, refused actions and confusion points. Usability is only claimed from this session.
 
-## 10. Decisions for the Product Owner
+## 10. Product Owner decisions (16-12-2026, 18:46)
 
-1. Layout A (list + decision detail) as the direction.
-2. Budget stays informational (as today) or becomes a block (separate proposal, not F2).
-3. Dim Confirm at 30 s (recommended) vs keep it clickable.
+1. Layout A, three columns like Sell: **yes**.
+2. Budget stays informational: **yes** (a blocking budget would be a separate proposal, outside F2).
+3. Dim Confirm at 30 s: **yes**.
 
 ## 11. What does not change
 
 Opportunity selection, flip and craft lists, prices and limits from the app, `Buy:Start`, `Buy:Confirm`, every event handler, counters, the purchase log and trace, journal semantics, `/pbf buy bought|failed`, the Test Center, and any economic rule. No autonomous purchase.
+
+## 12. Implementation (after the PO decisions)
+
+* `BuyUI.lua` (new, 10G.2-F2): the Buy tab's whole screen. `Buy.lua` lost its UI block (≈300 lines moved) and otherwise changed only text: "Click Ask price first.", "click Ask price again", and the UNKNOWN messages now name the buttons (the `/pbf buy bought|failed` alias is still named and still works). No line of purchase logic changed (`git diff` of `Buy.lua` = the removed block + 6 string/comment lines).
+* Field names kept (`d.buy`, `d.confirm`, `d.cancel`, `d.qty`, `d.market`, `d.message`, `d.budget`, `d.info`) so every older test drives the new screen unchanged; the frame names stay (`PriceBrokerForeverBuyPanel`, `PriceBrokerForeverBuyTab`).
+* Display-only helpers, each tested: `QuoteAge`, `QuoteExpired` (same rule as `Buy:Confirm`: age > `QUOTE_MAX_AGE`), `CanConfirm`, `CanResolve`, `QtyProblem` (the refusals of `Buy:Start`), `Decision`, `QuoteRows`, `UnknownRows`, `WhyText`, `Today`, `ItemPurchases`.
+* For 10G.2-E: `ns.BuyUI.RESOLVE` (texts) and `ns.BuyUI.CanResolve()`. The answer is two clicks ("It arrived" → "Yes, it arrived"); the confirmation is shown in the purchase column, not a floating dialog (same two steps as mockup B-11, no frame over the protected buttons).
+* "Ask price again" = `Buy:Cancel()` then `Buy:Start(units)`: the game drops the old quote first, exactly as the existing Cancel button did.
+* "Ask the game to stop" (while buying, commodities only) = today's `Buy:Cancel()`; the purchase stays counted and open.
+* A 1 s redraw runs only while a commodity quote or a purchase is open and stops by itself; it reads state and never changes it (test `test_ticker_only_redraws`).
+* Tokens from `ns.Style` (doc 31). Marks are ASCII (`[OK]`, `[!]`, `[X]`, `[...]`, `[?]`) because the game fonts have no dependable ✓/✖ glyphs; the mockups' symbols are therefore drawn as these marks in game.
+* Test strip: `ns.TestUI.StripLine()` in the top bar.
+* Differences from the mockups: the gear search age is measured from when the tab saw the search finish (the search itself stores no time); bag count and gold "before sending" say "not recorded" (not stored today); the listings show no seller names (the addon does not keep them).
+
+## 13. Tests added (`addon/tests/test_buy_ui.py`, 18)
+
+* **Golden (5):** commodity purchase, failed purchase, stale quote + Ask price again, UNKNOWN resolved both ways, gear buy-out. Each runs once through the buttons and once through `Buy:Start`/`Buy:Confirm`/`Buy:Cancel`/`Buy.Resolve`; the game calls, `buyTrace` (minus times), `buyLog`, `buyCount` and `buyOpen` must be equal.
+* **Safety (11):** Confirm enabled at 30 s and dimmed at 31 s (the code's boundary), a forced click at 31 s still refused and traced; quote rows list the checks and keep the budget under "not checked"; a budget far below the purchase never blocks it; quantity problems dim Ask price with `Buy:Start`'s words and typing sends nothing; cap reached = DONE + Ask price off; pending purchase locks, resolve hidden, stop request keeps it open and counted; UNKNOWN needs two clicks and Cancel records nothing; a pre-reload purchase can be answered at once; the 1 s redraw changes no state; `RESOLVE`/`CanResolve` API; messages name the new buttons.
+* **Layout (2):** 15 states (nothing selected, detail, each evidence tab, quantity problem, asking, quote, requote, expired, buying, UNKNOWN, UNKNOWN confirmation, resolved, gear searching/detail/buy-out) laid out at 786 × 480 with `layout.py`: no anchor problem, no overlap. `BUY_UI_PREVIEW=<folder>` draws each state.
+* All 41 earlier Buy tests (including every row of §6) pass unchanged except one string (`click Ask price again`).
+
+Not measured yet: in-game frame time and memory of the new screen (needs the client; part of the §9 session). Usability is not claimed.

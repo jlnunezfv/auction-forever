@@ -22,6 +22,7 @@ Ledger.lua
 TSM.lua
 UI.lua
 Buy.lua
+BuyUI.lua
 Diag.lua
 AFWindow.lua
 TestCenter.lua

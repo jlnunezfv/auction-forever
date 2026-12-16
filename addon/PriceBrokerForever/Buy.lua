@@ -4,13 +4,13 @@
 --   +------------------+---------------------------------------------+
 --   | the buy list of  | the selected item: most to pay, resale,     |
 --   | this market      | units listed at or under the most to pay,   |
---   |                  | Buy (quote) -> Confirm (the real price)     |
+--   |                  | Ask price (quote) -> Confirm (the real price)|
 --   +------------------+---------------------------------------------+
 --
--- Buying is in two clicks. Commodities (stackable goods): "Buy" asks the
+-- The tab itself is drawn by BuyUI.lua (10G.2-F2). Buying is in two clicks. Commodities (stackable goods): "Ask price" asks the
 -- game for the price of the units (StartCommoditiesPurchase), "Confirm" buys
 -- them only when the price the game quotes is at most the price limit. Other
--- items (gear, recipes...): "Buy" picks the cheapest listing at or under the
+-- items (gear, recipes...): "Ask price" picks the cheapest listing at or under the
 -- limit and "Confirm" buys it out (PlaceBid with its buyout). Purchases are
 -- logged in PriceBrokerForeverDB.buyLog for the app (cost of your holdings,
 -- profit).
@@ -504,7 +504,7 @@ function Buy:Start(quantity)
             return false, "The last purchase is still waiting for the game's answer."
         end
         return false, string.format("The purchase of %d x %s is UNKNOWN: check your bags and mail,"
-            .. " then type /pbf buy bought or /pbf buy failed.", o and o.quantity or 0, o and o.name or "?")
+            .. " then answer It arrived / It did not arrive in the Buy tab (or type /pbf buy bought or /pbf buy failed).", o and o.quantity or 0, o and o.name or "?")
     end
     if s.state ~= "done" then
         return false, "Still searching the auction house."
@@ -548,13 +548,13 @@ end
 function Buy:Confirm()
     local p = self.pending
     if not (p and p.state == "quoted") then
-        return false, "Click Buy first."
+        return false, "Click Ask price first."
     end
     local why
     if p.unitPrice > p.entry.maxPrice or p.total > p.entry.maxPrice * p.quantity then
         why = "The price went over your limit."
     elseif p.kind ~= "item" and time() - (p.at or 0) > Buy.QUOTE_MAX_AGE then
-        why = string.format("The price was asked more than %d s ago: click Buy again.", Buy.QUOTE_MAX_AGE)
+        why = string.format("The price was asked more than %d s ago: click Ask price again.", Buy.QUOTE_MAX_AGE)
     else
         local remaining = Buy.Remaining(p.entry)
         if remaining and p.quantity > remaining then
@@ -617,8 +617,8 @@ function Buy.Unknown(p, why)
         ns.db.buyOpen.unknown = why
     end
     Buy.Trace("unknown", TraceOf(p, { why = why }))
-    Buy.lastMessage = string.format("The purchase of %d x %s is UNKNOWN (%s). It stays counted and Buy"
-        .. " stays off: check your bags and mail, then type /pbf buy bought or /pbf buy failed.",
+    Buy.lastMessage = string.format("The purchase of %d x %s is UNKNOWN (%s). It stays counted and Ask price"
+        .. " stays off: check your bags and mail, then answer It arrived / It did not arrive in the Buy tab (or type /pbf buy bought or /pbf buy failed).",
         p.quantity, Buy.Name(p.entry), why)
     ns.Print(Buy.lastMessage)
     ns.Fire("BUY_UPDATED")
@@ -1302,305 +1302,8 @@ ns.On("DB_READY", function()
     local o = Buy.OpenPurchase()
     if o then  -- from before a /reload: no answer can come now
         ns.Print(string.format("|cffff6060A Broker Buy purchase has no known outcome: %d x %s. Check your"
-            .. " bags and mail, then type /pbf buy bought or /pbf buy failed.|r", o.quantity or 0, o.name or "?"))
+            .. " bags and mail, then answer It arrived / It did not arrive in the Buy tab (or type /pbf buy bought or /pbf buy failed).|r", o.quantity or 0, o.name or "?"))
     end
 end)
 
--- The tab ------------------------------------------------------------------------------
-
-local W = function() return ns.Widgets end
-local BuyUI = {}
-Buy.UI = BuyUI
-
-function BuyUI:Build()
-    if self.panel or not AuctionHouseFrame or not ns.UI.tab then
-        return
-    end
-    local w = W()
-    local ah = AuctionHouseFrame
-    local panel = CreateFrame("Frame", "PriceBrokerForeverBuyPanel", ah)
-    panel:SetPoint("TOPLEFT", ah, "TOPLEFT", 8, -28)
-    panel:SetPoint("BOTTOMRIGHT", ah, "BOTTOMRIGHT", -6, 30)
-    ns.UI.MakeSolid(panel)
-    panel:Hide()
-    self.panel = panel
-
-    local left = CreateFrame("Frame", nil, panel)
-    left:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0)
-    left:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 0, 0)
-    left:SetWidth(300)
-    w.Background(left)
-    self.title = w.Label(left, "Buy list", "GameFontNormal")
-    self.title:SetPoint("TOPLEFT", left, "TOPLEFT", 6, -6)
-    local list = w.ScrollList(left, 20, function(parent)
-        local row = CreateFrame("Button", nil, parent)
-        row:RegisterForClicks("LeftButtonUp")
-        row.highlight = row:CreateTexture(nil, "HIGHLIGHT")
-        row.highlight:SetAllPoints()
-        row.highlight:SetColorTexture(1, 1, 1, 0.08)
-        row.selected = row:CreateTexture(nil, "BACKGROUND")
-        row.selected:SetAllPoints()
-        row.selected:SetColorTexture(0.2, 0.5, 1, 0.25)
-        row.name = w.Label(row, "", "GameFontHighlightSmall")
-        row.name:SetPoint("LEFT", row, "LEFT", 4, 0)
-        row.name:SetWidth(170)
-        row.name:SetWordWrap(false)
-        row.price = w.Label(row, "", "GameFontHighlightSmall")
-        row.price:SetPoint("RIGHT", row, "RIGHT", -2, 0)
-        row.price:SetJustifyH("RIGHT")
-        row.line = row:CreateTexture(nil, "ARTWORK")
-        row.line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 2, 1)
-        row.line:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -2, 1)
-        row.line:SetHeight(1)
-        row.line:SetColorTexture(1, 0.82, 0, 0.6)
-        row:SetScript("OnClick", function(self)
-            if not self.entry.header then
-                Buy:Select(self.entry)
-            end
-        end)
-        return row
-    end, function(row, e)
-        row.entry = e
-        row.line:SetShown(e.header == true)
-        if e.header then
-            -- a section title with a line under it
-            row.name:SetText("|cffffd100" .. e.text .. "|r")
-            row.price:SetText("|cffffd100" .. e.count .. "|r")
-            row.selected:Hide()
-            return
-        end
-        row.name:SetText("  " .. Buy.Name(e) ..
-            (e.suffix and e.suffix ~= "" and (" " .. e.suffix) or ""))
-        row.price:SetText(Buy.Status(e) or ("<= " .. ns.MoneyString(e.maxPrice)))
-        row.selected:SetShown(Buy.current ~= nil and Buy.current.entry == e)
-    end)
-    list:SetPoint("TOPLEFT", left, "TOPLEFT", 2, -26)
-    list:SetPoint("BOTTOMRIGHT", left, "BOTTOMRIGHT", -2, 4)
-    self.list = list
-    self.empty = w.Label(left, "", "GameFontDisableSmall")
-    self.empty:SetPoint("TOPLEFT", left, "TOPLEFT", 8, -30)
-    self.empty:SetWidth(284)
-
-    local right = CreateFrame("Frame", nil, panel)
-    right:SetPoint("TOPLEFT", left, "TOPRIGHT", 6, 0)
-    right:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, 0)
-    w.Background(right)
-    local d = {}
-    d.refresh = w.Button(right, "Refresh", 70, function() Buy:Refresh() end)
-    d.refresh:SetPoint("TOPRIGHT", right, "TOPRIGHT", -6, -6)
-    -- The budget left today and the profit still to make (2.0.0).
-    d.budget = w.Line(right, "", "GameFontHighlightSmall")
-    d.budget:SetPoint("TOPLEFT", right, "TOPLEFT", 10, -10)
-    d.budget:SetPoint("TOPRIGHT", d.refresh, "TOPLEFT", -8, -4)
-    d.name = w.Line(right, "Choose an item of the buy list.", "GameFontNormalLarge")
-    d.name:SetPoint("TOPLEFT", right, "TOPLEFT", 10, -32)
-    d.name:SetPoint("TOPRIGHT", right, "TOPRIGHT", -8, -32)
-    d.limits = w.Label(right, "", "GameFontHighlight")
-    d.limits:SetPoint("TOPLEFT", d.name, "BOTTOMLEFT", 0, -8)
-    d.market = w.Label(right, "", "GameFontHighlight")
-    d.market:SetPoint("TOPLEFT", d.limits, "BOTTOMLEFT", 0, -6)
-    d.qtyLabel = w.Label(right, "Units", "GameFontNormal")
-    d.qtyLabel:SetPoint("TOPLEFT", d.market, "BOTTOMLEFT", 0, -16)
-    d.qty = w.NumberBox(right, 60)
-    d.qty:SetPoint("LEFT", d.qtyLabel, "RIGHT", 10, 0)
-    d.buy = w.Button(right, "Buy", 80, function() BuyUI:Say(Buy:Start(d.qty:GetText())) end)
-    d.buy:SetPoint("LEFT", d.qty, "RIGHT", 10, 0)
-    d.confirm = w.Button(right, "Confirm", 220, function() BuyUI:Say(Buy:Confirm()) end)
-    d.confirm:SetPoint("TOPLEFT", d.qtyLabel, "BOTTOMLEFT", 0, -14)
-    d.cancel = w.Button(right, "Cancel", 70, function() Buy:Cancel() end)
-    d.cancel:SetPoint("LEFT", d.confirm, "RIGHT", 6, 0)
-    d.message = w.Label(right, "", "GameFontHighlight")
-    d.message:SetPoint("TOPLEFT", d.confirm, "BOTTOMLEFT", 0, -12)
-    d.message:SetWidth(420)
-    -- What the app knows about the item (Buy.InfoBlocks), as a card.
-    d.info = ns.Card.New(right, 440)
-    -- A top corner and a fixed width: with a "RIGHT" point too, the game
-    -- would take its height from both and ignore what the card draws.
-    d.info:SetPoint("TOPLEFT", d.message, "BOTTOMLEFT", 0, -14)
-    d.info:SetWidth(440)
-    d.help = w.Label(right, "Buy asks the game for the real price (stackable goods) or picks the"
-        .. " cheapest listing (gear and other items); Confirm buys only at or under the price limit."
-        .. " The app records the purchase (Portfolio) after /reload or logout.", "GameFontDisableSmall")
-    d.help:SetPoint("BOTTOMLEFT", right, "BOTTOMLEFT", 10, 10)
-    d.help:SetWidth(420)
-    self.d = d
-
-    local holder = CreateFrame("Frame", nil, ah)
-    local tab = CreateFrame("Button", "PriceBrokerForeverBuyTab", holder, "AuctionHouseFrameTabTemplate")
-    tab:SetText(ns.TabLabel("buy"))
-    tab:SetScript("OnClick", function()
-        if PlaySound and SOUNDKIT then
-            PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
-        end
-        BuyUI:ShowTab()
-    end)
-    if PanelTemplates_TabResize then
-        PanelTemplates_TabResize(tab, 20, nil, 70)
-    end
-    if PanelTemplates_DeselectTab then
-        PanelTemplates_DeselectTab(tab)
-    end
-    self.tab = tab
-    ns.UI:PlaceTabs()
-    hooksecurefunc(ah, "SetDisplayMode", function(_, displayMode)
-        if displayMode ~= Buy.DISPLAY_MODE then
-            BuyUI:HideTab()
-        end
-    end)
-end
-
-function BuyUI:Say(ok, message)
-    Buy.lastMessage = message
-    self:Refresh()
-end
-
-function BuyUI:ShowTab()
-    local ah = AuctionHouseFrame
-    ah:SetDisplayMode(Buy.DISPLAY_MODE)
-    if PanelTemplates_SetTab then
-        PanelTemplates_SetTab(ah, 0)
-    end
-    if PanelTemplates_SelectTab then
-        PanelTemplates_SelectTab(self.tab)
-    end
-    ns.UI:PlaceTabs()
-    ns.UI.RaiseOver(self.panel)
-    self.panel:Show()
-    self:Refresh()
-end
-
-function BuyUI:HideTab()
-    if not self.panel then
-        return
-    end
-    self.panel:Hide()
-    if PanelTemplates_DeselectTab then
-        PanelTemplates_DeselectTab(self.tab)
-    end
-end
-
-function BuyUI:IsShown()
-    return self.panel ~= nil and self.panel:IsShown()
-end
-
-function BuyUI:Refresh()
-    if not self.panel then
-        return
-    end
-    local market = ns.Data:CurrentMarket()
-    local rows = Buy.Rows(market)
-    local entries = 0
-    for _, r in ipairs(rows) do
-        entries = entries + (r.header and 0 or 1)
-    end
-    self.title:SetText(string.format("Buy list: %s (%d)", ns.Data.MarketName(market), entries))
-    self.list:SetData(rows)
-    rows = Buy.List(market)
-    self.empty:SetText(#rows == 0 and ("Nothing to buy in this auction house. Add items in the"
-        .. " app (Opportunities, right-click) or wait for a clear flip, then /reload.") or "")
-    local d, s, p = self.d, Buy.current, Buy.pending
-    d.budget:SetText(Buy.BudgetText(Buy.Budget(market)))
-    d.confirm:Hide()
-    d.cancel:Hide()
-    if not s then
-        d.name:SetText("Choose an item of the buy list.")
-        d.limits:SetText("")
-        d.market:SetText("")
-        d.buy:Disable()
-        d.message:SetText(Buy.lastMessage or "")
-        d.info:Clear()
-        return
-    end
-    local e = s.entry
-    d.info:Render(Buy.InfoBlocks(e))
-    d.name:SetText(Buy.Name(e) ..
-        (e.suffix and e.suffix ~= "" and (" " .. e.suffix) or ""))
-    local resell = e.resell and ("  ·  resell at " .. ns.MoneyString(e.resell)) or ""
-    d.limits:SetText("Pay at most " .. ns.MoneyString(e.maxPrice) .. " each" ..
-        (e.units and ("  ·  up to " .. Buy.Remaining(e) .. " units") or "") .. resell)
-    if s.state ~= "done" then
-        d.market:SetText(s.step == "direct" and "Searching the auction house..."
-            or ("Searching the auction house by name (" .. (s.browseName or "?") .. ")..."))
-    elseif #s.auctions == 0 then
-        d.market:SetText(s.noAnswer and "|cffff8040The auction house did not answer. Click Refresh to try again.|r"
-            or (s.others and e.suffix and e.suffix ~= "" and ("|cffff8040No \"" .. e.suffix
-                .. "\" listed right now (other variants of this item are): nothing to buy.|r"))
-            or "|cffff8040Not listed in this auction house right now: nothing to buy.|r")
-    else
-        local units, cost = Buy.UnderLimit(s.auctions, e.maxPrice)
-        local cheapest = s.auctions[1] and s.auctions[1].unitPrice
-        d.market:SetText(string.format("Listed at or under the limit: %d units (%s)  ·  cheapest %s",
-            units, ns.MoneyString(cost), cheapest and ns.MoneyString(cheapest) or "-"))
-        local left = e.units and Buy.Remaining(e)
-        if s.isCommodity ~= false and (d.qty:GetText() == "" or self.qtyFor ~= e or self.qtyLeft ~= left) then
-            local want = left and math.min(left, units) or units
-            d.qty:SetText(tostring(want))
-            self.qtyFor, self.qtyLeft = e, left
-        end
-    end
-    local itemAuction = s.state == "done" and s.isCommodity == false and Buy.CheapestItemAuction(s) or nil
-    if s.isCommodity == false then
-        d.qtyLabel:Hide()
-        d.qty:Hide()
-    else
-        d.qtyLabel:Show()
-        d.qty:Show()
-    end
-    d.buy:SetEnabled(s.state == "done" and not p and not Buy.inflight and not Buy.OpenPurchase() and
-        ((s.isCommodity == true and #s.auctions > 0) or itemAuction ~= nil))
-    if p and p.state == "quoted" then
-        if p.kind == "item" then
-            d.confirm:SetText(string.format("Buy out %d for %s", p.quantity, ns.MoneyText(p.total)))
-        else
-            d.confirm:SetText(string.format("Confirm %d for %s", p.quantity, ns.MoneyText(p.total)))
-        end
-        d.confirm:Show()
-        d.cancel:Show()
-        local keep = 1 - ns.Data.Cut(e.market)   -- after the auction house cut
-        local profit = e.resell and math.floor(p.quantity * e.resell * keep - p.total) or nil
-        d.message:SetText(string.format("%s each.%s", ns.MoneyText(p.unitPrice),
-            profit and ("  If they sell at the resale price: about " .. ns.MoneyText(math.max(profit, 0))
-                .. (profit < 0 and " LOSS" or "") .. " after the cut.") or ""))
-    elseif Buy.inflight and Buy.inflight.state == "buying" then
-        d.message:SetText(string.format("Buying %d x %s: waiting for the game's answer.",
-            Buy.inflight.quantity, Buy.Name(Buy.inflight.entry)))
-    elseif Buy.OpenPurchase() then
-        local o = Buy.OpenPurchase()
-        d.message:SetText(string.format("|cffff8040The purchase of %d x %s is UNKNOWN: check your bags and"
-            .. " mail, then type /pbf buy bought or /pbf buy failed.|r", o.quantity or 0, o.name or "?"))
-    elseif Buy.lastMessage then
-        d.message:SetText(Buy.lastMessage)
-    elseif s.state == "done" and e.units and Buy.Remaining(e) == 0 then
-        d.message:SetText("You already bought the units the app asked for.")
-    elseif s.state == "done" and #s.auctions > 0 and not d.buy:IsEnabled() then
-        d.message:SetText("Every listing costs more than your limit: Buy stays off. Refresh later.")
-    elseif s.state == "done" and s.isCommodity == false and itemAuction then
-        d.message:SetText(string.format("Buy picks the cheapest listing at or under your limit (%d for %s).",
-            itemAuction.quantity, ns.MoneyText(itemAuction.buyout)))
-    else
-        d.message:SetText("")
-    end
-end
-
-ns.On("AH_UI_LOADED", function()
-    ns.UI:Build()
-    BuyUI:Build()
-end)
-ns.On("AH_SHOW", function()
-    ns.UI:Build()
-    BuyUI:Build()
-    Buy.lastMessage = nil
-end)
-ns.On("AH_CLOSED", function()
-    BuyUI:HideTab()
-end)
-ns.On("BUY_UPDATED", function()
-    if BuyUI:IsShown() then
-        BuyUI:Refresh()
-    end
-end)
-ns.On("SETTINGS_CHANGED", function(key)
-    if (key == "market" or key == nil) and BuyUI:IsShown() then
-        Buy:Select(nil)
-    end
-end)
+-- The tab is drawn by BuyUI.lua (10G.2-F2).
