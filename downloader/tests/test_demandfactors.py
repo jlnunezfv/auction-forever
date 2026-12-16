@@ -309,7 +309,7 @@ def _run(name="S0r", kpis=None, export=None, **kw):
 
 def _baseline(monkeypatch, tmp_path, a, b):
     import json
-    monkeypatch.setitem(df.LABEL_BASELINE, "s0r_content_sha256", b["content_sha256"])
+    monkeypatch.setattr(df, "S0R_CONTENT_SHA256", b["content_sha256"])
     p = tmp_path / "S0r.json"
     p.write_text(json.dumps(b), encoding="utf-8")
     return df._baseline_run(a, p)
@@ -355,7 +355,7 @@ def test_baseline_provenance_failures_are_unverifiable(monkeypatch, tmp_path, ch
     import json
     from auction_forever import correctionimpact as ci
     b = _run()
-    monkeypatch.setitem(df.LABEL_BASELINE, "s0r_content_sha256", b["content_sha256"])
+    monkeypatch.setattr(df, "S0R_CONTENT_SHA256", b["content_sha256"])
     b.update(change)
     if "content_sha256" not in change:
         b["content_sha256"] = ci.content_sha256(b)
@@ -428,5 +428,5 @@ def test_field_groups_separate_direct_derived_and_indirect():
     assert both["rows_changed_by_group"]["derived"] == 1
     ind = df._groups(run(**base), run(**{**base, "rec_price": 9}))
     assert ind["rows_with_indirect_engine_effects_only"] == 1
-    assert "refit" not in " ".join(df.FIELD_GROUPS)
+    assert "refit" not in " ".join(df.REPORT_FIELD_GROUPS)
     assert ind["actual_parameter_refits"].startswith("not measured")

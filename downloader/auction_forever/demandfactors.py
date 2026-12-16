@@ -54,12 +54,16 @@ from . import correctionimpact as ci
 from . import kpis
 from . import labelintegrity as li
 
-DEMANDFACTORS_VERSION = 3
+DEMANDFACTORS_VERSION = 2   # the engine runs' version (part of their execution identity)
+# Version 3 (final review 16-12-2026) changes the analysis and the report only.
+# Module-level names of this module count as scenario generation for the
+# engine runs (codeidentity), so the names those runs saw are kept as they
+# were and the report-only additions below are new inert constants.
+DEMANDFACTORS_REPORT_VERSION = 3
 LABEL_BASELINE = {"labelintegrity": li.LABELINTEGRITY_VERSION, "labelimpact": 3,
-                  "results_sha256": "0b0f2b7187fc8bab6ae6fe14b5df3e44978a9adc5d4e0eef5d63b6ba82b95281",
-                  # the 10E S0r run as listed in that report's run manifest (review P1-81b)
-                  "s0r_content_sha256":
-                      "5645cfd5c0473d270143ca79a5b07f66cb520c08d7b5541fb6feee063dd74418"}
+                  "results_sha256": "0b0f2b7187fc8bab6ae6fe14b5df3e44978a9adc5d4e0eef5d63b6ba82b95281"}
+# The 10E S0r run as listed in that report's run manifest (review P1-81b).
+S0R_CONTENT_SHA256 = "5645cfd5c0473d270143ca79a5b07f66cb520c08d7b5541fb6feee063dd74418"
 # Baseline comparison states (review P1-81b): only the first two are a verified
 # comparison; only "verified_identical" can count as acceptance evidence.
 BASELINE_STATES = ("verified_identical", "verified_different", "not_supplied", "unverifiable")
@@ -1120,7 +1124,7 @@ def run(folder: Path, stamp: str, work: Path, out: Path, settings: dict | None,
                   lambda c: analyse_engine_labels(c, REGION, run_, li.C2))
     if ci.source_files(folder, stamp) != files:
         raise DemandFactorError("the backup changed while it was read")
-    results = {"version": DEMANDFACTORS_VERSION, "label_baseline": LABEL_BASELINE,
+    results = {"version": DEMANDFACTORS_VERSION, "report_version": DEMANDFACTORS_REPORT_VERSION, "label_baseline": LABEL_BASELINE,
                "inventory": inventory(), "stored": st, "main": main, "a201_actual": repaired,
                "c2_engine": c2}
     rep = {"header": {"stamp": stamp, "now": run_["now"], "settings_basis": run_["basis"],
@@ -1284,6 +1288,25 @@ FACTOR_PAIRS = (("F1", "FH", "historical D1 against none"),
                 ("F1", "FC2W", "C2 and weighted D1 against none"))
 RETENTION_FACTOR_PAIRS = (("RF1", "RFH", "F1", "FH"), ("RF1", "RFW", "F1", "FW"),
                           ("RF1", "RFC2N", "F1", "FC2N"))
+# Version 2 field groups, kept unchanged for the engine runs' identity (see
+# DEMANDFACTORS_REPORT_VERSION); the report uses REPORT_FIELD_GROUPS.
+FIELD_GROUPS = {
+    "direct": ("velocity_per_hour", "days_of_supply", "miss_rate", "demand_2h_p10",
+               "demand_2h_p50", "demand_2h_p90", "demand_8h_p10", "demand_8h_p50",
+               "demand_8h_p90", "demand_24h_p10", "demand_24h_p50", "demand_24h_p90"),
+    "price": ("rec_price", "max_price", "sell_floor", "reserve_price", "price_2h_80",
+              "price_8h_80", "price_24h_80", "gear_price", "evh_price", "flip_max_buy",
+              "flip_resell"),
+    "probability": ("rec_prob_2h", "rec_prob_8h", "rec_prob_24h", "prob_2h", "prob_8h",
+                    "prob_24h", "model_prob_2h", "model_prob_8h", "model_prob_24h",
+                    "sell_prob_24h", "gear_chance_2h", "gear_chance_8h", "gear_chance_24h",
+                    "evh_prob", "flip_prob", "meas_prob_2h", "meas_prob_8h", "meas_prob_24h"),
+    "duration": ("eta_2h", "eta_8h", "eta_24h", "rec_listing", "listing_2h", "listing_8h",
+                 "listing_24h", "median_hours_to_sell", "half_life_h", "flip_exit_h",
+                 "dp_wait_h"),
+    "decision": ("flip_ok", "queue_top_2h", "queue_top_8h", "queue_top_24h", "low_chance_2h",
+                 "low_chance_8h", "low_chance_24h", "followed_up", "flip_units", "flip_kelly")}
+
 # Field groups for the decomposition (review P0-80, P1-82). "multiplier": the
 # fields analysis.market_v2 scales deterministically by the factor (miss_rate,
 # velocity_per_hour, the demand series via _scaled); "derived": arithmetic on
@@ -1293,7 +1316,7 @@ RETENTION_FACTOR_PAIRS = (("RF1", "RFH", "F1", "FH"), ("RF1", "RFW", "F1", "FW")
 # deterministic derivation or from a re-estimated parameter, so no group is
 # called a refit (actual parameter refits are not measured here).
 DIRECT_GROUPS = ("multiplier", "derived")
-FIELD_GROUPS = {
+REPORT_FIELD_GROUPS = {
     "multiplier": ("velocity_per_hour", "miss_rate", "demand_2h_p10",
                    "demand_2h_p50", "demand_2h_p90", "demand_8h_p10", "demand_8h_p50",
                    "demand_8h_p90", "demand_24h_p10", "demand_24h_p50", "demand_24h_p90"),
@@ -1344,10 +1367,10 @@ def _groups(a: dict, b: dict) -> dict:
     the group changed), and the rows whose only changed statistics are
     direct fields (multiplier and derived, no indirect engine effect)."""
     from . import labelimpact as lm
-    out: dict = {g: 0 for g in FIELD_GROUPS}
+    out: dict = {g: 0 for g in REPORT_FIELD_GROUPS}
     other = only_direct = direct_and_indirect = only_indirect = changed = 0
-    known = {c for cols in FIELD_GROUPS.values() for c in cols}
-    direct = {c for g in DIRECT_GROUPS for c in FIELD_GROUPS[g]}
+    known = {c for cols in REPORT_FIELD_GROUPS.values() for c in cols}
+    direct = {c for g in DIRECT_GROUPS for c in REPORT_FIELD_GROUPS[g]}
     for k in set(a["kpis"]) | set(b["kpis"]):
         if not lm._is_market(k):
             continue
@@ -1359,7 +1382,7 @@ def _groups(a: dict, b: dict) -> dict:
             other += 1
             continue
         fields = {c for c in set(ra) | set(rb) if ra.get(c) != rb.get(c)}
-        for g, cols in FIELD_GROUPS.items():
+        for g, cols in REPORT_FIELD_GROUPS.items():
             if fields & set(cols):
                 out[g] += 1
         if fields - known:
@@ -1413,7 +1436,7 @@ def baseline_provenance(a: dict, b: dict) -> list[str]:
         return [f"content hash not computable: {e}"]
     if not stored or recomputed != stored:
         fails.append("content hash does not match the file's own")
-    if recomputed != LABEL_BASELINE["s0r_content_sha256"]:
+    if recomputed != S0R_CONTENT_SHA256:
         fails.append("content hash is not the S0r listed in the verified 10E report")
     if b.get("name") != "S0r":
         fails.append(f"scenario name {b.get('name')!r}, not S0r")
