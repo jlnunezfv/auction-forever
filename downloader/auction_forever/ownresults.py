@@ -613,6 +613,13 @@ def _import_test_center(db, f, mtime, raw, data, read_error=None) -> dict | None
             return None
         result = testcenter.import_saved_file(db.conn, f, mtime, data, raw, read_error)
         db.conn.commit()
+        try:   # 10G.2-D: the history of the 7 sync states (states 3 and 4)
+            from . import synchealth
+            synchealth.record_import(db.conn, f, result, mtime, data)
+            db.conn.commit()
+        except Exception as exc:  # the history must never stop an import
+            log.warning("%s: sync history not recorded: %s", f.name, exc)
+            db.conn.rollback()
     except Exception as exc:  # an older database or a locked one: tried at the next check
         log.warning("%s: Test Center evidence not imported: %s", f.name, exc)
         db.conn.rollback()
@@ -652,6 +659,12 @@ def _note_missing_files(db, files) -> None:
         if path not in present:
             testcenter.record_read_failure(db.conn, Path(path), "the file was not found at the"
                                            " last check")
+            try:   # 10G.2-D: one history row per change of failure, not per check
+                from . import synchealth
+                synchealth.record_import(db.conn, path, None,
+                                         error="the file was not found at the last check")
+            except Exception as exc:  # never stops the check
+                log.warning("Sync history not recorded for %s: %s", path, exc)
     db.conn.commit()
 
 
@@ -694,6 +707,8 @@ def check(addons_path: str, saved_path: str, db_path: Path, region: str) -> str:
                     evidence.record_read_failure(db.conn, f, str(exc))
                     from . import testcenter
                     testcenter.record_read_failure(db.conn, f, str(exc))
+                    from . import synchealth
+                    synchealth.record_import(db.conn, f, None, error=str(exc))
                     db.conn.commit()
                 except Exception as err:  # evidence state must never stop the check
                     log.warning("Could not record the read failure of %s: %s", f, err)

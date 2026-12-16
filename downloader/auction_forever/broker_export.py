@@ -33,7 +33,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import decisionjournal, luacheck, markets, selltiming, testcenter
+from . import decisionjournal, luacheck, markets, selltiming, synchealth, testcenter
 from . import sellmodel as sm
 from .suffixes import BONUS_SUFFIXES
 
@@ -293,6 +293,7 @@ def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
 def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
             now: float | None = None, budget: int = 0) -> dict:
     """Everything Data.lua holds, as a dict."""
+    now = int(now or time.time())   # one data generation (generatedAt, sync.gen)
     cols = ", ".join(c for _, c in FIELDS)
     by_market: dict[str, dict] = {}
     try:
@@ -355,6 +356,9 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         # of the Test Center evidence this database has stored
         "tests": _test_part(lambda c: testcenter.plan_for_game(c), conn),
         "receipt": _test_part(lambda c: testcenter.receipt(c, now), conn),
+        # 10G.2-D (synchealth.py): what the game's Sync & health section shows;
+        # it acknowledges nothing (only the receipt does)
+        "sync": _test_part(lambda c: synchealth.for_game(c, now, region), conn),
     }
 
 
@@ -560,6 +564,7 @@ def to_lua(data: dict) -> str:
         lines.append("  },")
     lines.extend(testcenter.plan_lua(data.get("tests") or {}))
     lines.extend(testcenter.receipt_lua(data.get("receipt") or {}))
+    lines.extend(synchealth.sync_lua(data.get("sync") or {}))
     ledger = data.get("ledger") or {}
     if ledger:
         lines.append("  ledger = { " + ", ".join(f"{k} = {int(v)}" for k, v in sorted(
@@ -623,7 +628,12 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
                           " download, or while the status bar says \"Preparing the database\")."
                           " The prices are sent by themselves once they are ready; the"
                           " previous prices, if any, are kept.")
-    constants = write(folder, data)
+    try:
+        constants = write(folder, data)
+    except (ExportError, OSError) as exc:
+        synchealth.record_publication(conn, data, str(exc) or type(exc).__name__)
+        raise
+    synchealth.record_publication(conn, data)   # 10G.2-D: state 6 is observed here
     if JOURNAL:
         try:
             journal(conn, region, now)

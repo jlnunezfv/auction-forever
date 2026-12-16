@@ -71,6 +71,7 @@ SCREEN_INPUTS: dict[str, tuple[str, ...]] = {
     "ingame": ("addon", "download"),
     "downloads": ("download",),
     "validation": ("addon", "stats"),
+    "synchealth": ("addon", "stats"),
     "item": ("stats", "download", "addon"),
     "checks": ("stats",),
     "tools": (),
