@@ -1327,4 +1327,28 @@ def test_validation_center_shows_historical_tests_and_readiness(window):
         if page.ready is not None:
             break
     assert page.ready and page.ready["computed"]
+    for _ in range(200):
+        settle(window)
+        if "Track C" in page.body.toPlainText():
+            break
     assert "Track C" in page.body.toPlainText()
+    assert page.ready_button.isEnabled()
+
+
+def test_validation_center_readiness_failure_restores_the_button(window, monkeypatch):
+    from auction_forever import validationcenter
+
+    def boom(*_a, **_k):
+        raise RuntimeError("readiness exploded")
+    monkeypatch.setattr(validationcenter, "readiness", boom)
+    window.go("validation")
+    page = window.pages["validation"]
+    settle(window)
+    page.compute_readiness()
+    assert not page.ready_button.isEnabled()
+    for _ in range(200):
+        settle(window)
+        if page.ready is not None:
+            break
+    assert page.ready_button.isEnabled()
+    assert page.ready.get("error") and "failed" in page.body.toPlainText()

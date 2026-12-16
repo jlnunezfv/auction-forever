@@ -14,6 +14,7 @@ The first view answers, as far as 10G.2-A can (the Test Center comes in
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import time
 from collections import Counter
@@ -27,16 +28,38 @@ SECTIONS = ("Summary", "In-game tests", "Evidence", "Journal coverage", "Readine
             "Versions")
 
 
-def tests_section(conn: sqlite3.Connection) -> dict:
+def tests_section(conn: sqlite3.Connection, installed: str | None = None) -> dict:
+    """The historical results per test, every attempt kept (P1-94): the
+    latest attempt never hides an earlier conclusive result, and no result is
+    an acceptance. `installed`: the installed Price Broker version, when known."""
     rows = testhistory.rows(conn)
-    latest: dict = {}
-    for r in rows:  # oldest first: the last one wins per test id
-        latest[r["test_id"]] = r
-    by_result = Counter(r["result"] for r in latest.values())
-    return {"historical": rows, "latest_by_test": latest, "latest_counts": dict(by_result),
-            "note": "historical results recorded before the Test Center: no run id, no"
-                    " evidence package, no independent review or acceptance recorded by the"
-                    " app (testhistory.py)"}
+    by_test: dict = {}
+    for r in rows:  # oldest first
+        by_test.setdefault(r["test_id"], {"attempts": []})["attempts"].append(r)
+    for t in by_test.values():
+        att = t["attempts"]
+        t["latest_attempt"] = att[-1]
+        conclusive = [r for r in att if r["result"] in testhistory.CONCLUSIVE]
+        t["latest_conclusive"] = conclusive[-1] if conclusive else None
+        why = []
+        if t["latest_conclusive"] is None:
+            why.append(f"no conclusive result (latest: {att[-1]['result']})")
+        for r in att:
+            if r.get("coverage") not in (None, "full"):
+                why.append(f"{r['session']}: coverage {r['coverage']}")
+            if r.get("followup"):
+                why.append(f"{r['session']}: {r['followup']}")
+        if installed and not any(installed in (r.get("addon_version") or "") for r in att):
+            why.append(f"no result recorded for the installed Price Broker {installed}")
+        t["needs_verification"] = list(dict.fromkeys(why))
+        t["current_acceptance"] = None  # recorded only by delivery C, never here
+    counts = Counter(t["latest_attempt"]["result"] for t in by_test.values())
+    return {"historical": rows, "by_test": by_test, "latest_counts": dict(counts),
+            "installed_version": installed,
+            "note": "project reference data recorded before the Test Center, the same in every"
+                    " database: not tests run on this installation; no run id, no evidence"
+                    " package; no independent review or acceptance is recorded by the app,"
+                    " and a historical pass or N/A is not a current acceptance"}
 
 
 def journal_section(conn: sqlite3.Connection, region: str, now: int) -> dict:
@@ -60,16 +83,79 @@ def versions_section(addons_path: str) -> dict:
     return out
 
 
+def evidence_state(ev: dict) -> str:
+    """unavailable (no tables), not_imported (no saved file processed yet),
+    failed (a file's evidence import failed or gave up) or imported."""
+    if not ev.get("available"):
+        return "unavailable"
+    files = ev.get("files") or []
+    if not files:
+        return "not_imported"
+    if any(f["status"] != "ok" for f in files):
+        return "failed"
+    return "imported"
+
+
+def evidence_problems(ev: dict) -> list[str]:
+    out = []
+    for f in ev.get("files") or []:
+        if f["status"] != "ok":
+            out.append(f"Evidence import {f['status']} for {f['path']} (attempt {f['attempts']}):"
+                       f" {f['error']}")
+    for i in ev.get("imports") or []:
+        for key, what in (("malformed", "malformed row(s)"),
+                          ("collisions", "possible content collision(s)"),
+                          ("holes", "missing array position(s)"),
+                          ("imports_with_possible_loss", "observation(s) with a possible loss"),
+                          ("imports_ring_unavailable", "file(s) without a readable ring")):
+            if i.get(key):
+                out.append(f"Trace {i['ring']} ({i['source']}): {i[key]} {what}")
+    for p in (ev.get("problems") or [])[:5]:
+        out.append(f"Trace {p['ring']} ({p['source']}) {_t(p['imported_at'])}: {p['continuity']}"
+                   f" ({p['detail']})" + (f"; {'; '.join(p['anomalies'])}" if p['anomalies']
+                                          else ""))
+    return out
+
+
+def data_stamp(conn: sqlite3.Connection, region: str) -> str:
+    """A cheap fingerprint of the data the readiness gate and this page read:
+    row counts and last row ids of their tables, and the import status. A
+    readiness result whose stamp differs from the current one is stale. It
+    sees new and removed rows; an edit in place that keeps the counts may not
+    be seen (the result always shows when it was computed)."""
+    parts = [region]
+    for table in ("my_posts", "dj_decision", "dj_execution", "my_auction_results", "rec_journal",
+                  "snapshots", "ev_trace_import", "ev_file_state", "test_result_hist"):
+        try:
+            parts.append(str(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()))
+        except sqlite3.Error:
+            parts.append("-")
+        try:
+            parts.append(str(conn.execute(f"SELECT MAX(rowid) FROM {table}").fetchone()))
+        except sqlite3.Error:
+            parts.append("-")
+    try:
+        parts.append(str(conn.execute("SELECT value FROM meta WHERE key IN"
+                                      " ('broker_file_status', 'kpis_v2_computed_at')"
+                                      " ORDER BY key").fetchall()))
+    except sqlite3.Error:
+        parts.append("-")
+    return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()[:16]
+
+
 def summary(conn: sqlite3.Connection, region: str, addons_path: str = "",
             now: int | None = None) -> dict:
     """Everything the page shows except the readiness gate (on demand)."""
     now = int(time.time() if now is None else now)
-    tests = tests_section(conn)
+    versions = versions_section(addons_path)
+    tests = tests_section(conn, versions.get("PriceBrokerForever"))
     ev = evidence.summary(conn)
-    journal = journal_section(conn, region, now)
-    problems = []
-    for lo in ev.get("losses", [])[:5]:
-        problems.append(f"Trace {lo['ring']} ({lo['source']}): {lo['loss']}: {lo['detail']}")
+    state = evidence_state(ev)
+    try:
+        journal = journal_section(conn, region, now)
+    except Exception as exc:  # shown as unavailable, never as zero
+        journal = {"error": str(exc), "last_7_days": None}
+    problems = evidence_problems(ev)
     cov = journal.get("last_7_days") or {}
     if cov.get("unexplained_gaps"):
         problems.append(f"Decision Journal: {cov['unexplained_gaps']} unexplained gap(s) in"
@@ -77,11 +163,13 @@ def summary(conn: sqlite3.Connection, region: str, addons_path: str = "",
     if cov.get("conflicts_unresolved"):
         problems.append(f"Decision Journal: {cov['conflicts_unresolved']} unresolved"
                         " conflict(s)")
-    pending = sorted(t for t, r in tests["latest_by_test"].items()
-                     if r["result"] not in ("pass", "n/a"))
-    return {"generated_at": now, "region": region, "problems": problems,
-            "tests_needing_action": pending, "tests": tests, "evidence": ev,
-            "journal": journal, "versions": versions_section(addons_path),
+    if journal.get("error"):
+        problems.append(f"Decision Journal coverage unavailable: {journal['error']}")
+    pending = sorted(t for t, r in tests["by_test"].items() if r["needs_verification"])
+    return {"generated_at": now, "region": region, "data_stamp": data_stamp(conn, region),
+            "evidence_state": state, "problems": problems,
+            "tests_needing_verification": pending, "tests": tests, "evidence": ev,
+            "journal": journal, "versions": versions,
             "readiness": {"computed": False,
                           "note": "computed on demand (about 15 s on a copy of the real data)"}}
 
@@ -95,8 +183,9 @@ def readiness(conn: sqlite3.Connection, region: str, now: int | None = None) -> 
     now = int(time.time() if now is None else now)
     times = validationbaseline.times_of(now)
     prov = {"source": "live database (display only, not the reproducible backup run)"}
+    stamp = data_stamp(conn, region)
     rep = readiness10g.compute(conn, region, times, prov)
-    return {"computed": True, "computed_at": now,
+    return {"computed": True, "computed_at": now, "region": region, "data_stamp": stamp,
             "track_status": rep["track_status"],
             "cohorts": rep["cohorts"],
             "project_status": rep["evaluation"].get("project_status"),
@@ -111,75 +200,141 @@ def _t(ts) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else "-"
 
 
+def readiness_state(s: dict) -> str:
+    """not_computed, failed, other_region, stale (the data changed since) or
+    current."""
+    r = s.get("readiness") or {}
+    if r.get("error"):
+        return "failed"
+    if not r.get("computed"):
+        return "not_computed"
+    if r.get("region") != s.get("region"):
+        return "other_region"
+    if r.get("data_stamp") != s.get("data_stamp"):
+        return "stale"
+    return "current"
+
+
+EVIDENCE_STATE_TEXT = {
+    "unavailable": "Evidence unavailable: this database has no evidence tables (older"
+                   " version).",
+    "not_imported": "No evidence imported yet: no Price Broker saved file has been processed"
+                    " by this version (after a /reload or logout it is).",
+    "failed": "The evidence import failed for at least one saved file (see below).",
+    "imported": "Evidence imported from every saved file found.",
+}
+
+
 def render_html(s: dict) -> str:
     """The page body as simple HTML (one section per area, never one score)."""
     from html import escape as e
 
-    out = [f"<p><i>Read-only view. Generated {e(_t(s.get('generated_at')))}. Readiness,"
-           " operational acceptance and experiment progress are shown apart, never as one"
-           " percentage.</i></p>", "<h3>Summary</h3>"]
+    state = s.get("evidence_state", "unavailable")
+    out = [f"<p><i>Read-only view of region {e(str(s.get('region')))}, generated"
+           f" {e(_t(s.get('generated_at')))}. Readiness, operational acceptance and experiment"
+           " progress are shown apart, never as one percentage.</i></p>", "<h3>Summary</h3>",
+           f"<p>{e(EVIDENCE_STATE_TEXT.get(state, state))}</p>"]
     if s.get("problems"):
         out.append("<ul>" + "".join(f"<li>{e(p)}</li>" for p in s["problems"]) + "</ul>")
-    else:
-        out.append("<p>No evidence problem found by the import.</p>")
-    need = s.get("tests_needing_action") or []
-    out.append(f"<p>Tests whose latest recorded result is not pass or N/A: {len(need)}"
-               + (f" ({e(', '.join(need))})" if need else "") + ".</p>")
+    elif state == "imported":
+        out.append("<p>No evidence problem found by the import. This does not mean the"
+                   " evidence is complete.</p>")
+    need = s.get("tests_needing_verification") or []
+    out.append(f"<p>Tests that still need operational verification: {len(need)}"
+               + (f" ({e(', '.join(need))})" if need else "") + ". No test has a current"
+               " acceptance recorded (that comes with the verdicts of delivery C).</p>")
     tests = s.get("tests") or {}
-    out.append("<h3>In-game tests (historical, before the Test Center)</h3>"
+    out.append("<h3>In-game tests: project reference data (not run on this installation)</h3>"
                f"<p><i>{e(tests.get('note', ''))}</i></p>")
-    rows = tests.get("historical") or []
-    if rows:
+    by_test = tests.get("by_test") or {}
+    if by_test:
         out.append("<table border='0' cellspacing='0' cellpadding='3'><tr><th>Test</th>"
-                   "<th>Session</th><th>Date</th><th>Version</th><th>Result</th>"
-                   "<th>Provenance</th><th>Evidence</th></tr>")
-        for r in rows:
-            out.append("<tr>" + "".join(f"<td>{e(str(r[k]))}</td>" for k in (
-                "test_id", "session", "recorded_on", "addon_version", "result", "provenance",
-                "evidence")) + "</tr>")
-        out.append("</table>")
+                   "<th>Session</th><th>Date</th><th>Version</th><th>Recorded result</th>"
+                   "<th>Coverage</th><th>Provenance</th><th>Evidence</th></tr>")
+        for r in tests.get("historical") or []:
+            out.append("<tr>" + "".join(f"<td>{e(str(r.get(k) or '-'))}</td>" for k in (
+                "test_id", "session", "recorded_on", "addon_version", "result", "coverage",
+                "provenance", "evidence")) + "</tr>")
+        out.append("</table><p>Still to verify:</p><ul>")
+        for tid, t in by_test.items():
+            if t["needs_verification"]:
+                out.append(f"<li><b>{e(tid)}</b>: {e('; '.join(t['needs_verification']))}</li>")
+        out.append("</ul>")
     else:
-        out.append("<p>None recorded.</p>")
+        out.append("<p>No data (database from an older version).</p>")
     ev = s.get("evidence") or {}
     out.append("<h3>Evidence imported from the addon's traces</h3>")
     if not ev.get("available"):
         out.append("<p>Not available (database from an older version).</p>")
     else:
         out.append(f"<p><i>{e(ev['note'])}</i></p>")
-        if not ev["rings"]:
-            out.append("<p>No trace row imported yet. They are imported from the next saved"
-                       " file of Price Broker Forever (after a /reload or logout).</p>")
+        for f in ev["files"]:
+            out.append(f"<p>File {e(f['path'])} ({e(f['source'])}): {e(f['status'])}"
+                       + (f", completed {e(_t(f['completed_at']))}" if f["completed_at"] else
+                          f", attempt {f['attempts']}: {e(str(f['error']))}") + "</p>")
+        if not ev["files"]:
+            out.append("<p>No saved file processed yet: no observation, which is not the same"
+                       " as zero rows.</p>")
         for r in ev["rings"]:
-            out.append(f"<p>{e(r['source'])} / {e(r['ring'])}: {r['rows']} row(s),"
+            out.append(f"<p>{e(r['source'])} / {e(r['ring'])}: {r['rows']} distinct row(s),"
                        f" {e(_t(r['oldest_at']))} to {e(_t(r['newest_at']))}</p>")
+        for h in ev.get("heads") or []:
+            out.append(f"<p>Latest accepted observation {e(h['source'])} / {e(h['ring'])}:"
+                       f" {h['positions']} position(s), {e(h['continuity'])}</p>")
         for i in ev["imports"]:
-            out.append(f"<p>{e(i['source'])} / {e(i['ring'])}: {i['imports']} import(s), last"
-                       f" {e(_t(i['last_import_at']))}; ring full in"
+            out.append(f"<p>{e(i['source'])} / {e(i['ring'])}: {i['imports']} observation(s),"
+                       f" last {e(_t(i['last_import_at']))}; ring full in"
                        f" {i['imports_with_ring_full']}, possible loss in"
-                       f" {i['imports_with_loss']}, conflicts {i['conflicts']}, malformed"
-                       f" {i['malformed']}, merged identical rows {i['merged_rows']}</p>")
-        if ev["marks"]:
-            out.append("<p>Latest test markers (/pbf mark):</p><ul>" + "".join(
-                f"<li>{e(_t(m['at']))} {e(m['ring'])}: {e(str(m['payload']))}</li>"
-                for m in ev["marks"][:10]) + "</ul>")
-    j = (s.get("journal") or {}).get("last_7_days") or {}
+                       f" {i['imports_with_possible_loss']}, anomalies in"
+                       f" {i['imports_with_anomalies']}, ring unavailable in"
+                       f" {i['imports_ring_unavailable']}; malformed {i['malformed']},"
+                       f" holes {i['holes']}, possible content collisions {i['collisions']},"
+                       f" repeated positions {i['duplicate_positions']}</p>")
+        mk = ev.get("marks") or {}
+        out.append(f"<p>Test markers (/pbf mark): {mk.get('count', 0)} in {e(str(mk.get('ring')))}"
+                   f" ({mk.get('copies_other_ring', 0)} copies in the other ring, kept, not"
+                   f" paired). <i>{e(mk.get('note', ''))}</i></p>")
+        if mk.get("latest"):
+            out.append("<ul>" + "".join(
+                f"<li>{e(_t(m['at']))} {e(str(m['payload']))}</li>"
+                for m in mk["latest"][:10]) + "</ul>")
+        st = ev.get("storage") or {}
+        out.append("<p><i>Stored: " + ", ".join(f"{e(k)} {v}" for k, v in st.items())
+                   + " rows. Nothing is deleted automatically.</i></p>")
+    jr = s.get("journal") or {}
+    j = jr.get("last_7_days")
     out.append("<h3>Decision Journal coverage (last 7 days)</h3>"
-               f"<p><i>{e((s.get('journal') or {}).get('criterion', ''))}</i></p>")
-    if j:
+               f"<p><i>{e(jr.get('criterion', ''))}</i></p>")
+    if jr.get("error"):
+        out.append(f"<p>Unavailable: {e(jr['error'])}</p>")
+    elif j and j.get("eligible_posts"):
         share = j.get("linked_share")
         out.append(f"<p>Eligible posts {j.get('eligible_posts')}, linked {j.get('linked_posts')}"
                    f" ({'-' if share is None else f'{share:.0%}'}); unexplained gaps"
                    f" {j.get('unexplained_gaps')}; unresolved conflicts"
                    f" {j.get('conflicts_unresolved')}; overflow records"
                    f" {j.get('overflow_records')}.</p>")
+    elif j:
+        out.append("<p>No eligible post in the last 7 days (zero observations, not a"
+                   " coverage).</p>")
     else:
         out.append("<p>No journal data.</p>")
     r = s.get("readiness") or {}
+    rstate = readiness_state(s)
     out.append("<h3>Readiness gate</h3>")
-    if not r.get("computed"):
+    if rstate == "failed":
+        out.append(f"<p>The last computation failed: {e(str(r.get('error')))}</p>")
+    elif rstate == "not_computed":
         out.append(f"<p>{e(r.get('note', ''))}. Press <b>Compute readiness</b>.</p>")
     else:
-        out.append(f"<p><i>{e(r['note'])}; report {e(r['report_sha256'][:12])}</i></p>"
+        if rstate == "other_region":
+            out.append(f"<p><b>Computed for region {e(str(r.get('region')))}, not for this one."
+                       " Press Compute readiness again.</b></p>")
+        elif rstate == "stale":
+            out.append("<p><b>Stale: the data changed after this result was computed. Press"
+                       " Compute readiness again.</b></p>")
+        out.append(f"<p><i>{e(r['note'])}; computed {e(_t(r.get('computed_at')))} for region"
+                   f" {e(str(r.get('region')))}; report {e(r['report_sha256'][:12])}</i></p>"
                    f"<p>Project status: <b>{e(str(r['project_status']))}</b>; manifest:"
                    f" {e(str(r.get('manifest_level')))}</p><ul>")
         for k, v in (r.get("track_status") or {}).items():

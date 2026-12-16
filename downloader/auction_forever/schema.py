@@ -786,15 +786,17 @@ CREATE TABLE IF NOT EXISTS dj_gap (
     resolved_at INTEGER,             -- unknown gaps filled by a later import
     PRIMARY KEY (region, install, session, seq_from, cause)
 ) WITHOUT ROWID;
--- 10G.2-A (docs/audit/27 §17.2): rows of the addon's diagnostic rings
--- (PriceBrokerForeverDB.eventTrace and buyTrace), imported as evidence. Those
--- rows carry no install, session or sequence id: their identity is a content
--- fingerprint (provenance 'legacy_ring'), never an exact event identity.
+-- 10G.2-A (docs/audit/28, evidence.py): rows of Price Broker's diagnostic rings
+-- (eventTrace, buyTrace). Legacy rows carry no install, session or sequence id:
+-- identity is a content fingerprint (provenance legacy_ring), never an exact
+-- event identity. One row per distinct content; which files held it, where and
+-- how often is in ev_trace_members.
 CREATE TABLE IF NOT EXISTS ev_trace (
     fingerprint    TEXT PRIMARY KEY,  -- sha256 of source, ring, at, t, ev, payload
-    source         TEXT NOT NULL,     -- the WTF account folder of the saved file
+    id             INTEGER NOT NULL UNIQUE, -- short local number of the content (members)
+    source         TEXT NOT NULL,     -- source key (evidence.source_of): account folder or unknown:<sha>
     ring           TEXT NOT NULL,     -- eventTrace / buyTrace
-    at             INTEGER NOT NULL,  -- wall time of the row (seconds)
+    at             INTEGER NOT NULL,  -- wall time of the row (whole seconds)
     t              REAL,              -- GetTime() of the client (restarts with it)
     ev             TEXT NOT NULL,
     payload        TEXT NOT NULL,     -- canonical JSON of the other fields
@@ -805,30 +807,62 @@ CREATE TABLE IF NOT EXISTS ev_trace (
     first_seen_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ev_trace_at ON ev_trace(source, ring, at);
--- One row per (saved file content, ring): what an import found. A file
--- imported again with the same content adds nothing (idempotent).
+-- One row per (source, ring, saved file content): one observation of a ring.
+-- The same content imported again adds nothing (idempotent).
 CREATE TABLE IF NOT EXISTS ev_trace_import (
     import_id      TEXT PRIMARY KEY,  -- sha256 of source, ring and the file's sha256
     source         TEXT NOT NULL,
+    source_kind    TEXT NOT NULL,     -- wtf_account / unknown
     ring           TEXT NOT NULL,
     file_sha256    TEXT NOT NULL,
+    file_path      TEXT,
+    file_mtime_ns  TEXT,
     imported_at    INTEGER NOT NULL,
     import_version TEXT NOT NULL,
-    rows           INTEGER NOT NULL,  -- rows in the ring of this file
-    new_rows       INTEGER NOT NULL,
-    repeated_rows  INTEGER NOT NULL,  -- already stored by an earlier import
-    merged_rows    INTEGER NOT NULL,  -- identical rows inside this file (one kept)
+    ring_state     TEXT NOT NULL,     -- absent / malformed / empty / rows
+    positions      INTEGER NOT NULL,  -- array positions seen (valid + malformed)
+    valid_rows     INTEGER NOT NULL,
+    new_rows       INTEGER NOT NULL,  -- contents stored for the first time
+    repeated_any   INTEGER NOT NULL,  -- contents already stored by any earlier import
+    overlap_head   INTEGER NOT NULL,  -- positions shared in order with the head observation
+    duplicate_positions INTEGER NOT NULL, -- same content at several positions of this file
     malformed      INTEGER NOT NULL,
-    conflicts      INTEGER NOT NULL,
-    order_anomalies INTEGER NOT NULL, -- a row older than the row before it
+    holes          INTEGER NOT NULL,  -- missing positions of the Lua array
+    collisions     INTEGER NOT NULL,  -- possible content collisions (same at, t, ev)
+    order_anomalies INTEGER NOT NULL, -- a row with a wall time older than the row before it
     oldest_at      INTEGER,
     newest_at      INTEGER,
-    ring_full      INTEGER NOT NULL,  -- rows >= the ring's cap: the game evicts the oldest
-    loss           TEXT,              -- NULL, gap, before_first_import, older_file, inconsistent
+    ring_full      INTEGER NOT NULL,  -- positions >= the ring's cap: the game evicts the oldest
+    membership_sha TEXT NOT NULL,     -- sha256 of the ordered membership
+    same_membership_as TEXT,          -- import whose ev_trace_members row this one shares
+    head_before    TEXT,              -- the head observation compared with
+    became_head    INTEGER NOT NULL,  -- 1: now the newest accepted observation of the ring
+    continuity     TEXT NOT NULL,     -- evidence.CONTINUITY
+    possible_loss  INTEGER NOT NULL,  -- rows may be missing (never a count)
+    anomalies      TEXT NOT NULL,     -- JSON list of structural anomalies
     detail         TEXT
 );
--- Two rows with the same source, ring, at, t and event but different values.
-CREATE TABLE IF NOT EXISTS ev_trace_conflict (
+CREATE INDEX IF NOT EXISTS ev_trace_import_ring ON ev_trace_import(source, ring);
+-- Membership: which content sat at which position of one observation, as two
+-- JSON arrays (Lua positions, ev_trace ids; null id = rejected row). Stored
+-- once per membership_sha and shared by the observations with the same one.
+CREATE TABLE IF NOT EXISTS ev_trace_members (
+    import_id      TEXT PRIMARY KEY,
+    positions      TEXT NOT NULL,
+    ids            TEXT NOT NULL
+) WITHOUT ROWID;
+-- Rejected (malformed) rows of an observation: why, and a bounded text.
+CREATE TABLE IF NOT EXISTS ev_trace_rejected (
+    import_id      TEXT NOT NULL,
+    pos            INTEGER NOT NULL,  -- the Lua array index (1-based)
+    problem        TEXT NOT NULL,
+    raw            TEXT NOT NULL,
+    PRIMARY KEY (import_id, pos)
+) WITHOUT ROWID;
+-- Two contents with the same source, ring, at, t and event but different
+-- values. Legacy rows have no exact identity, so this is a POSSIBLE content
+-- collision (two events, or one event changed), never a confirmed conflict.
+CREATE TABLE IF NOT EXISTS ev_trace_collision (
     fingerprint_a  TEXT NOT NULL,
     fingerprint_b  TEXT NOT NULL,
     source         TEXT NOT NULL,
@@ -836,10 +870,27 @@ CREATE TABLE IF NOT EXISTS ev_trace_conflict (
     at             INTEGER NOT NULL,
     ev             TEXT NOT NULL,
     found_at       INTEGER NOT NULL,
+    kind           TEXT NOT NULL,     -- possible_content_collision
     PRIMARY KEY (fingerprint_a, fingerprint_b)
 ) WITHOUT ROWID;
+-- Processing state of the evidence import per saved file, independent of the
+-- other imports of that file (PR 125 review P0-91): an evidence import that
+-- failed is tried again on the same file.
+CREATE TABLE IF NOT EXISTS ev_file_state (
+    path           TEXT PRIMARY KEY,
+    source         TEXT,
+    mtime_ns       TEXT NOT NULL,
+    file_sha256    TEXT,
+    import_version TEXT NOT NULL,
+    status         TEXT NOT NULL,     -- ok / error / gave_up
+    attempts       INTEGER NOT NULL,  -- failed attempts for this mtime and version
+    error          TEXT,
+    last_attempt_at INTEGER NOT NULL,
+    completed_at   INTEGER            -- the ok attempt (written in its own transaction)
+) WITHOUT ROWID;
 -- In-game test results recorded before the Test Center (testhistory.py):
--- historical evidence with its original source and limits, never upgraded.
+-- project reference data (not tests run on this installation) with their
+-- original source and limits, never upgraded, never an acceptance.
 CREATE TABLE IF NOT EXISTS test_result_hist (
     test_id        TEXT NOT NULL,
     session        TEXT NOT NULL,     -- the session as the source names it
@@ -850,6 +901,9 @@ CREATE TABLE IF NOT EXISTS test_result_hist (
     source         TEXT NOT NULL,     -- the document it was recorded in
     provenance     TEXT NOT NULL,     -- hand_recorded / sv_copy_checked_by_claude
     limits         TEXT NOT NULL,
+    scope          TEXT NOT NULL,     -- project_reference (seeded, not run here)
+    coverage       TEXT NOT NULL,     -- full / partial / none
+    followup       TEXT,              -- what still needs operational verification
     PRIMARY KEY (test_id, session)
 ) WITHOUT ROWID;
 -- What your characters carry (bags, bank, mail), saved by Price Broker Forever.

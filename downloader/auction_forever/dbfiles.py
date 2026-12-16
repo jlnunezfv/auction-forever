@@ -63,8 +63,9 @@ ADDON_TABLES = (
     "gold_ledger", "gold_characters", "craft_buyers", "recipe_trainer", "my_mail_skipped",
     "my_sell_queue", "my_post_collisions", "dj_install", "dj_opportunity", "dj_decision",
     "dj_execution", "dj_conflict", "dj_outcome", "dj_gap", "mail_reconciliation",
-    "post_outcome", "outcome_runs", "ev_trace", "ev_trace_import", "ev_trace_conflict",
-    "test_result_hist")
+    "post_outcome", "outcome_runs", "ev_trace", "ev_trace_import", "ev_trace_members",
+    "ev_trace_rejected",
+    "ev_trace_collision", "ev_file_state", "test_result_hist")
 
 
 @dataclass(frozen=True)

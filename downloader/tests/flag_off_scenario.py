@@ -23,8 +23,9 @@ TIMES = ("SHORT", "MEDIUM", "LONG", "VERY_LONG")
 # 10G.2-A adds evidence tables (ev_trace*, test_result_hist seeded with the
 # earlier in-game results): additive, read by no statistic or export.
 SKIP_TABLES = ("meta", "kpi_rollup_state", "auction_reopenings", "lifecycle_baseline",
-               "sqlite_sequence", "ev_trace", "ev_trace_import", "ev_trace_conflict",
-               "test_result_hist")
+               "sqlite_sequence", "ev_trace", "ev_trace_import", "ev_trace_members",
+               "ev_trace_rejected",
+               "ev_trace_collision", "ev_file_state", "test_result_hist")
 SKIP_COLUMNS = ("computed_at", "download_seconds", "changed_at", "started_at", "published_at",
                 "available_at")
 

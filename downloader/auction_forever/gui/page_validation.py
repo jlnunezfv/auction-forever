@@ -54,21 +54,31 @@ class ValidationPage(Page):
     def show_summary(self, result) -> None:
         self.result = dict(result or {})
         if self.ready is not None:
+            # shown with its own region and data stamp: render_html marks it
+            # stale or for another region instead of presenting it as current
             self.result["readiness"] = self.ready
         self.body.setHtml(validationcenter.render_html(self.result) if self.result
                           else "<p>No database yet.</p>")
 
     def compute_readiness(self) -> None:
         self.ready_button.setEnabled(False)
+        region = self.data.region
 
         def load(region):
             conn = self.data._connect()
-            return validationcenter.readiness(conn, region) if conn is not None else None
+            if conn is None:
+                raise RuntimeError("no database yet")
+            return validationcenter.readiness(conn, region)
 
         def done(rep):
             self.ready_button.setEnabled(True)
             self.ready = rep
+            self.refresh()  # a fresh summary: its data stamp says if the result is current
+
+        def failed(message):
+            self.ready_button.setEnabled(True)
+            self.ready = {"computed": False, "error": str(message), "region": region}
             if self.result:
                 self.show_summary(self.result)
 
-        self.load_async(self.data.region, load, done, "readiness", channel="readiness")
+        self.load_async(region, load, done, "readiness", channel="readiness", on_error=failed)

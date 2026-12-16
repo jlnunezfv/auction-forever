@@ -2160,36 +2160,47 @@ is an operational setting, reviewed apart (audit report 26).</p>
         ("evidencecenter", "40. Test evidence and the Validation Center (10G.2-A)", """
 <p>Price Broker Forever keeps two small diagnostic rings in its saved file: the buy trace (every
 step of a Broker Buy purchase, and the <code>/pbf mark</code> markers) and the event trace
-(auction house events while <code>/pbf trace on</code> is set). Each holds at most 300 rows and
-drops the oldest row, without telling anyone, when it is full. The app now imports both rings
-each time it reads the saved file, so the evidence of an in-game test no longer needs a manual
-copy of that file.</p>
-<p><b>What a row is, and what it is not.</b> A row has its time (seconds), the game's
-<code>GetTime()</code> (which restarts with the game) and an event name with its values. It has
-no install, session or sequence number, so the app gives each row a <b>content
-fingerprint</b>: the SHA-256 of the account folder, the ring, the two times, the event and its
-values. This is not an exact event identity: two identical events in the same second with the
-same values become one row, and the import counts them. No identity is made up.</p>
-<p><b>Imports are idempotent.</b> The same file content is imported once; a row seen again in a
-later file is counted as repeated, never stored twice. Two rows with the same times and event but
-different values are both kept and reported as a conflict.</p>
-<p><b>Losses are reported, never repaired.</b> When a ring is full the game is dropping rows: a
-first import of a full ring cannot know the rows before it; a full ring with nothing in common
-with the previous import may have lost the rows in between (a gap); a file older than the
-previous one, or a ring that is not full yet shares nothing with the previous import, is
-flagged. Rows written after the game last saved its file (a crash, a power loss) cannot be
-seen at all.</p>
-<p><b>Earlier test results.</b> The results of the in-game tests recorded before the Test Center
-(Phase 0 and the Decision Journal sessions) are stored as historical evidence, with the
-document they come from and how they were checked (the player's report, or Claude's reading of
-a copy of the saved file). They keep the word they were recorded with and are never upgraded:
-they have no run id, no evidence package, no independent review and no acceptance recorded by
-the app.</p>
+(auction house events while <code>/pbf trace on</code> is set, and the markers again). Each
+holds at most 300 rows and drops the oldest row, without telling anyone, when it is full. The
+app imports both rings from each saved file, so the evidence of an in-game test no longer needs
+a manual copy of that file.</p>
+<p><b>What a row is, and what it is not.</b> A row has its time (whole seconds), the game's
+<code>GetTime()</code> (which restarts with the game) and an event with its values. It has no
+install, session or sequence number, so the app gives it a <b>content fingerprint</b>: the
+SHA-256 of the account folder, the ring, the two times, the event and its values. That is not
+an exact event identity: two identical events in the same second have one fingerprint, and
+how many times it appears is kept as positions, never as made-up identities. Two rows with the
+same times and event but different values are both kept as a <i>possible</i> collision. A
+row with a fractional or impossible time, or values that are not plain numbers and text, is
+rejected with its reason and a short copy; the other rows of the file are kept.</p>
+<p><b>One saved file = one observation.</b> For each ring of each file the app keeps which
+rows sat at which position (so what a file contained can be rebuilt) and compares that list,
+in order, with the newest accepted observation of the ring (its <i>head</i>). The head's rows
+followed by new rows, possibly minus rows evicted from the front of a full ring, is consistent
+with no loss between the two files. A full ring the first time, a full ring with nothing in
+common with the head, a ring that emptied or a ring with nothing in common with its head is a
+<b>possible loss</b>: a flag, never a number of lost events. An older or restored file, or a
+file that shares rows with the head out of order, never becomes the head. No possible loss
+found does not mean the evidence is complete, and rows written after the game last saved its
+file (a crash, a power loss) cannot be seen.</p>
+<p><b>Its own processing state.</b> Each saved file has an evidence state (ok, error, gave up)
+apart from the app's other imports. A failure is tried again on the same file, without a new
+/reload in game, up to 3 times; a new import version imports again files an older app already
+read. The rows and the state are committed together. Accounts and installations are kept
+apart; a copy found outside a WTF account folder is an unknown source, never merged with
+another. Nothing is deleted automatically.</p>
+<p><b>Earlier test results</b> (Phase 0 and the Decision Journal sessions) are stored as
+<b>project reference data</b>, the same in every database: not tests run on this
+installation. Each keeps the word it was recorded with, its document, how it was checked, how
+much of the case it covered and what still needs operational verification. A historical pass
+or N/A is not a current acceptance, and a later incomplete attempt never hides an earlier
+result. Acceptance comes later, with the verdicts of the Test Center.</p>
 <p><b>The Validation Center</b> (Data &amp; health) shows these results, the imported evidence
-and what may have been lost, the Decision Journal coverage of the last 7 days, the versions,
-and, on request, the readiness gate computed on the current data (display only: the
-reproducible run is done on a backup). It reads only. Readiness, operational acceptance and
-experiment progress are always shown apart, never as one percentage.</p>
+(or that it is unavailable, not imported yet or failed), possible losses and anomalies, the
+Decision Journal coverage of the last 7 days, the versions and, on request, the readiness gate
+on the current data (display only; a result computed for another region or before the data
+changed is marked as such). It reads only. Readiness, operational acceptance and experiment
+progress are always shown apart, never as one percentage.</p>
 """),
     ]
 
