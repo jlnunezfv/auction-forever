@@ -893,6 +893,102 @@ CREATE TABLE IF NOT EXISTS ev_file_state (
     last_ok_sha256 TEXT,
     last_ok_version TEXT
 ) WITHOUT ROWID;
+-- 10G.2-B (testcenter.py, docs/audit/30): the guided Test Center's evidence.
+-- tev records keep their exact identity (install, session, seq): the same
+-- identity with other contents is a conflict (tc_conflict), never replaced.
+CREATE TABLE IF NOT EXISTS tc_event (
+    install      TEXT NOT NULL,
+    session      TEXT NOT NULL,
+    seq          INTEGER NOT NULL,   -- one per record within the session, from 1
+    run_id       TEXT NOT NULL,      -- install:session:r<n> of the run ('' if none)
+    kind         TEXT NOT NULL,      -- run_start, step, ev, checkpoint, ... (testcenter.KINDS)
+    at           INTEGER NOT NULL,   -- wall time in the game
+    t            TEXT,               -- GetTime() (restarts with the client)
+    payload      TEXT NOT NULL,      -- as recorded (percent-encoded values)
+    values_json  TEXT NOT NULL,      -- the decoded values
+    raw_sha256   TEXT NOT NULL,      -- of the whole record string
+    file_sha256  TEXT NOT NULL,      -- the saved file it was first read from
+    imported_at  INTEGER NOT NULL,
+    PRIMARY KEY (install, session, seq)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS tc_event_run ON tc_event(run_id);
+-- The latest revision of each run, and every revision seen.
+CREATE TABLE IF NOT EXISTS tc_run (
+    run_id        TEXT PRIMARY KEY,
+    install       TEXT NOT NULL,
+    test_id       TEXT NOT NULL,
+    test_version  INTEGER NOT NULL,
+    catalog_sha   TEXT,
+    state         TEXT NOT NULL,      -- running, paused, waiting_*, interrupted, done, expired, abandoned
+    step          INTEGER NOT NULL,
+    rev           INTEGER NOT NULL,
+    started_at    INTEGER,
+    updated_at    INTEGER,
+    character     TEXT,
+    market        TEXT,
+    data_generated_at INTEGER,        -- the Data.lua loaded when the run started
+    trace         TEXT,
+    reloads       INTEGER,
+    overflow      INTEGER,            -- detail records not captured (buffer full)
+    lost          INTEGER,            -- control records not kept (buffer full)
+    deadline      INTEGER,
+    adhoc         INTEGER,
+    why           TEXT,
+    title         TEXT,
+    checkpoints   TEXT,               -- JSON list "step:at:session:seq:kind"
+    file_sha256   TEXT,
+    imported_at   INTEGER
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS tc_run_rev (
+    run_id       TEXT NOT NULL,
+    rev          INTEGER NOT NULL,
+    raw          TEXT NOT NULL,
+    raw_sha256   TEXT NOT NULL,
+    file_sha256  TEXT NOT NULL,
+    imported_at  INTEGER NOT NULL,
+    PRIMARY KEY (run_id, rev)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS tc_conflict (
+    part          TEXT NOT NULL,      -- tev / run
+    key           TEXT NOT NULL,      -- install|session|seq or run_id|rev
+    stored_sha256 TEXT NOT NULL,
+    other_sha256  TEXT NOT NULL,
+    other_raw     TEXT NOT NULL,
+    file_sha256   TEXT NOT NULL,
+    found_at      INTEGER NOT NULL,
+    PRIMARY KEY (part, key, other_sha256)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS tc_rejected (
+    file_sha256  TEXT NOT NULL,
+    part         TEXT NOT NULL,       -- tev / runs
+    position     INTEGER NOT NULL,
+    raw          TEXT NOT NULL,
+    reason       TEXT NOT NULL,
+    found_at     INTEGER NOT NULL,
+    PRIMARY KEY (file_sha256, part, position)
+) WITHOUT ROWID;
+-- Processing state of the Test Center import per saved file (as ev_file_state).
+CREATE TABLE IF NOT EXISTS tc_file_state (
+    path            TEXT PRIMARY KEY,
+    mtime_ns        TEXT NOT NULL,
+    file_sha256     TEXT,
+    import_version  TEXT NOT NULL,
+    status          TEXT NOT NULL,    -- ok / error / gave_up
+    attempts        INTEGER NOT NULL,
+    error           TEXT,
+    last_attempt_at INTEGER NOT NULL,
+    last_ok_at      INTEGER,
+    last_ok_sha256  TEXT,
+    installs        TEXT              -- JSON list of the installs in the file
+) WITHOUT ROWID;
+-- Test sessions prepared in the Validation Center (newest = sent to the game).
+CREATE TABLE IF NOT EXISTS tc_plan (
+    prepared_at     INTEGER PRIMARY KEY,
+    catalog_version TEXT NOT NULL,
+    catalog_sha     TEXT NOT NULL,
+    test_ids        TEXT NOT NULL,    -- JSON list, in order
+    planning        TEXT NOT NULL     -- JSON: test id -> prerequisite id -> ok/fail/unknown
+);
 -- In-game test results recorded before the Test Center (testhistory.py):
 -- project reference data (not tests run on this installation) with their
 -- original source and limits, never upgraded, never an acceptance.

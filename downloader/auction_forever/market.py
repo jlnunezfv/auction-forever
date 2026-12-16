@@ -747,6 +747,12 @@ class WatchlistStore:
         from . import sellqueue
         self._write(sellqueue.REMOVE_SQL, (region, market, int(item_id), suffix or ""))
 
+    def save_test_plan(self, row: tuple) -> None:
+        """10G.2-B: a test session prepared in the Validation Center
+        (testcenter.prepare); the newest one is sent to the game."""
+        from . import testcenter
+        self._write(testcenter.PLAN_SQL, row)
+
     def clear_sell_queue(self, region: str, market: str | None = None) -> None:
         """Empty the sell queue (of one market, or of every market)."""
         from . import sellqueue

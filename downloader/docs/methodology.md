@@ -2592,3 +2592,48 @@ Decision Journal coverage of the last 7 days, the versions and, on request, the 
 on the current data (display only; a result computed for another region or before the data
 changed is marked as such). It reads only. Readiness, operational acceptance and experiment
 progress are always shown apart, never as one percentage.
+
+## 41. The guided Test Center (10G.2-B)
+
+**The test catalog** (docs/audit/tests/catalog.json, embedded in the app) describes each
+in-game test: its execution type (immediate, multi-step, across an expected reload, across a
+logout or characters, waiting for an event or for time, desktop only, with another player,
+visual), its prerequisites with their origin, its steps with the reload rule of each
+(expected, allowed, not allowed) and the events it needs to capture, the questions for the
+player and the names of the technical checks. The app refuses a catalog with an unknown type,
+check, capture family or field.
+
+**Preparing a session** (Validation Center, Prepare test session) picks the tests the
+game offers next. Tests that conflict (for example one that switches the decision journal
+off) never share a session. The app's planning checks (for example: the item was in the bags
+at the last import) are frozen with the time of preparation and shown in the game as
+"at planning"; they never block a start. The session reaches the game with the next price file
+(tests in Data.lua), one packed text per test.
+
+**In the game** (Auction Forever window, /af), every required prerequisite is checked
+again when Start is pressed ("checked now"); a player confirmation is recorded as a statement
+("you said"); what cannot be checked is shown as "not verifiable", never as satisfied. A run
+has an identity install:session:r<n> that survives reloads. At each finished step and each
+expected reload it writes a checkpoint. A reload during a step that does not allow it makes
+the run interrupted; a reload where it is expected moves the run to its next step. Pause and
+waiting stop the capture. The event trace is switched on only for steps that ask for it and is
+put back afterwards (or recorded as a conflict if the player changed it meanwhile).
+
+**Evidence** is a buffer of its own (PriceBrokerForeverDB.tc.tev), apart from
+the diagnostic rings: one text per record, install|session|seq|run|kind|at|t|payload,
+with seq growing by one per record within a session, so a missing record is a visible gap. At
+most 2,000 records wait for the app; when that many wait, the capture of event details stops
+(the run's evidence becomes incomplete and says how many were not captured) and no record the
+app has not stored is ever removed. The app imports the records with their exact identity:
+the same identity with other contents is a conflict, kept apart and never acknowledged.
+
+**The receipt** (receipt in Data.lua) lists, for one installation, the
+exact seq ranges stored per session and the latest stored revision of each run, with the hash
+and time of the import. The addon removes a record only when its exact identity is listed. A
+receipt of another installation, or an older one, acknowledges nothing new. The game shows
+each record as recorded (not saved yet), saved (waiting for the app) or received by the
+app.
+
+**Doing the steps never passes a test.** The technical checks, the player's
+observation, the independent review and the Product Owner's acceptance are separate
+dimensions (delivery 10G.2-C).

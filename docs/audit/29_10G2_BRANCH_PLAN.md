@@ -20,23 +20,23 @@ Price Broker Forever is 16 Lua files. Every delivery touches the addon, so witho
 | `UI.lua` (Sell tab, 2,000 lines) | B (tab label), F (layout) |
 | `Buy.lua` (Buy tab, 1,600 lines) | B (tab label), F (layout) |
 | `Diag.lua` (diagnostics) | E |
-| `Data.lua` (reads the app's Data.lua) | B (test plan, receipt), C (verdict mirror), D (sync details) |
+| `Data.lua` (reads the app's Data.lua) | nobody in B (B reads its fields itself); C and D through `ns.DataExt` |
 | `.toc` and the version string | every release |
 
 ## 2. Rule: a shared shell first, then each delivery owns its own files
 
 **B1 (first PR of B) ships the shell that the others plug into.**
 
-1. **`AFWindow.lua`**, the Auction Forever window (`/af`, a button on the Sell tab, the Options › AddOns entry). It has a **section registry**: `ns.AF.RegisterSection(id, title, order, buildFn, refreshFn)`. Overview, Tests, Diagnostics and Settings are sections. A later delivery adds its own section from its own file, so it never edits another delivery's file.
-2. **`ns.Settings` registry** (in `AFWindow.lua`): `ns.Settings.Register{ key, label, kind, default, help, section }`. E moves every slash-only setting into the UI by registering it from `SettingsUI.lua`, and `Core.lua` keeps its defaults table.
-3. **`ns.DataExt` reader** (in `Data.lua`, one small hook): optional top-level fields of the app's Data.lua (`tests`, `receipt`, later `verdicts`, `sync`) are handed to whoever registered for them with `ns.DataExt.On(field, fn)`. C and D add fields without editing `Data.lua` again.
+1. **`AFWindow.lua`**, the Auction Forever window (`/af`, an AF button on the auction house window, the Options › AddOns entry). It has a **section registry**: `ns.AF.RegisterSection(id, title, order, buildFn, refreshFn)`. Overview, Tests, Diagnostics and Settings are sections. A later delivery adds its own section from its own file, so it never edits another delivery's file.
+2. **`ns.SettingsRegistry`** (in `AFWindow.lua`): `ns.SettingsRegistry.Register{ key, label, kind, default, help, section }`. E moves every slash-only setting into the UI by registering it from `SettingsUI.lua`, and `Core.lua` keeps its defaults table.
+3. **`ns.DataExt` reader** (in `AFWindow.lua`, so `Data.lua` is not edited): optional top-level fields of the app's Data.lua (`tests`, `receipt`, later `verdicts`, `sync`) are handed to whoever registered for them with `ns.DataExt.On(field, fn)`. C and D add fields without editing `Data.lua` again.
 4. **Visible changes:** the tabs become **Sell** and **Buy**, with an **AF Sell / AF Buy** fallback (`/af tabs short|af` and in Settings). Only the label lines in `UI.lua` and `Buy.lua` change; the internal frame names stay. The window shows Overview (versions, data age, journal state) at once.
 
 **Then each delivery owns its files:**
 
 | Delivery | Owns (new files) | Touches in shared files | Can start |
 |---|---|---|---|
-| **B2 Guided Test Center** | `TestCenter.lua` (runs, checkpoints, `tev`, `truns`), `TestUI.lua` (strip, panel, Tests section) | one `DataExt.On("tests")` / `On("receipt")` line; `/af test` alias | after B1 |
+| **B2 Guided Test Center** | `TestCenter.lua` (runs, checkpoints, `tev`, `runs`), `TestUI.lua` (strip, panel, Tests section) | reads Data.lua `tests` and `receipt` itself; `/af tests`, `/af test status` | after B1 |
 | **C Assertions & verdicts** | app side (assertions, verdicts, packages, preregistration); `TestVerdicts.lua` (verdict mirror in the Tests section) | `DataExt.On("verdicts")` | after B2 is reviewed (its run/evidence ids are its input) |
 | **D Synchronization** | app side (receipt history, freshness); `SyncUI.lua` (Overview sync block) | `DataExt.On("sync")` | after B2 (it extends B2's minimum receipt) |
 | **E Diagnostics & Settings** | `DiagUI.lua`, `SettingsUI.lua` (sections) | reads `Diag.lua` functions; registers settings | **right after B1**, alongside B2 |
@@ -65,4 +65,4 @@ B1 shell + Sell/Buy + AF window ──► (review, merge, release 2.11.0, check 
 
 ## 4. Decision
 
-Claude recommended splitting B into two PRs (B1 shell, B2 Test Center). On 2026-12-16 the Product Owner chose **one PR for all of B**. B1 and B2 therefore stay as separate commits on the same branch (`claude/10g2b-test-center`), reviewed together. E and F start after B merges; the file ownership in §2 still applies, so they need no Lua changes in B's files.
+Claude recommended splitting B into two PRs (B1 shell, B2 Test Center). On 2026-12-16 the Product Owner chose **one PR for all of B**. B1 and B2 are therefore delivered together on one branch (`claude/10g2b-test-center`) and reviewed as one PR (report 30). E and F start after B merges; the file ownership in §2 still applies, so they need no Lua changes in B's files.
