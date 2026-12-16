@@ -69,8 +69,8 @@ local function ScannerSet(def, value)
     return api.SetSetting(def.scannerKey, value)
 end
 
--- `confirm` = the consequence shown before a consequential change applies
--- (mockup E8): what changes, what does not, what is recorded.
+-- `consequence` = what a change of a safety limit does (shown with its help;
+-- no dialog: PO rule E4). confirmOn / confirmOff = text of a confirmation.
 SettingsUI.DEFS = {
     -- Basic: selling (the same keys as the Sell tab's Settings button)
     { key = "sellWithin", group = "Selling", label = "Sell within", kind = "choice",
@@ -123,25 +123,25 @@ SettingsUI.DEFS = {
     -- Advanced: safety limits of the suggested price
     { key = "neverBelowCheapest", group = "Safety limits of the suggested price", level = "advanced",
       label = "Never below the cheapest auction", kind = "toggle",
-      confirm = "Changes the price the Sell tab suggests when cheaper units sold since the app's download.",
+      consequence = "Changes the price the Sell tab suggests when cheaper units sold since the app's download.",
       help = "When cheaper units sold since the app's download, undercut the cheapest one instead." },
     { key = "maxRaisePercent", group = "Safety limits of the suggested price", level = "advanced",
       label = "... raising the price by at most", kind = "number", min = 0, max = 100, step = 1, unit = "%",
-      confirm = "Changes how far above the app's price the Sell tab may suggest.",
+      consequence = "Changes how far above the app's price the Sell tab may suggest.",
       help = "Cap of that raise." },
     { key = "respectFloor", group = "Safety limits of the suggested price", level = "advanced",
       label = "Respect the app's floor price", kind = "toggle",
-      confirm = "Off lets the Sell tab suggest prices below the lowest price the app thinks worth posting at.",
+      consequence = "Off lets the Sell tab suggest prices below the lowest price the app thinks worth posting at.",
       help = "Never suggest less than the lowest price worth posting at." },
     { key = "waitAboveCheapest", group = "Safety limits of the suggested price", level = "advanced",
       label = "Floor above the cheapest auction", kind = "choice",
       choices = { { value = true, text = "Wait" }, { value = false, text = "Post at floor" } },
-      confirm = "When the app's floor is above the cheapest other auction, the Sell tab suggests either no"
+      consequence = "When the app's floor is above the cheapest other auction, the Sell tab suggests either no"
           .. " price (Wait) or the floor price, behind cheaper units that usually sell first.",
       help = "Was /pbf floorwait. Wait = suggest no price rather than post behind cheaper units." },
     { key = "craftFloor", group = "Safety limits of the suggested price", level = "advanced",
       label = "Never sell crafts below their cost", kind = "toggle",
-      confirm = "Off lets the Sell tab suggest prices below what your crafts cost to make.",
+      consequence = "Off lets the Sell tab suggest prices below what your crafts cost to make.",
       help = "Was /pbf craftfloor. The cost rules come from the app (Settings > Crafting)." },
     { key = "flipPriceDays", group = "Safety limits of the suggested price", level = "advanced",
       label = "Flip resale price offered for", kind = "number", min = 1, max = 60, step = 1, unit = "days",
@@ -229,7 +229,10 @@ function SettingsUI.IsChanged(def)
     if default == nil or def.kind == "readonly" then
         return false
     end
-    local value = Registry.Get(def.key)
+    local value, state = Registry.Get(def.key)
+    if state ~= "ok" then      -- a failed read is never reported as "changed" (P1-102)
+        return false
+    end
     if def.kind == "toggle" then
         return (value and true or false) ~= (default and true or false)
     end
@@ -248,56 +251,127 @@ function SettingsUI.Rows(level, group)
     return rows
 end
 
--- The consequence to confirm before `value` applies, or nil (mockup E8).
+-- The confirmation needed before `value` applies, or nil. PO rule E4
+-- (16-12-2026): confirm only disabling the journal, manually enabling the
+-- event trace, and disabling it while a running test depends on it (plus
+-- Reset and UNKNOWN purchases, elsewhere). Visual preferences, re-enabling
+-- the journal and other settings apply at once; their consequence is in
+-- their help text. Returns { title, what, howLong, undo, confirmText }.
+function SettingsUI.TraceTestRun()
+    local TC = ns.TestCenter
+    local run = TC and TC.Active and TC.Active()
+    if run and run.trace == "set" then
+        return run
+    end
+    return nil
+end
+
 function SettingsUI.Confirmation(def, value)
-    if def.kind == "toggle" then
-        if value and def.confirmOn then
-            return def.confirmOn
-        elseif not value and def.confirmOff then
-            return def.confirmOff
+    if def.key == "journalCapture" and value == false then
+        return { title = "Stop recording the decision journal?",
+                 what = def.confirmOff,
+                 howLong = "Until you turn it on again (here or /pbf journal on).",
+                 undo = "Turn it on. Posts made while it was off stay unrecorded.",
+                 confirmText = "Stop recording the journal" }
+    elseif def.key == "eventTrace" and value == true then
+        return { title = "Turn on the event trace?",
+                 what = def.confirmOn,
+                 howLong = "Until you turn it off. A test run turns it on and off by itself; this is a manual switch.",
+                 undo = "Turn it off. Rows already recorded stay in the ring until newer ones push them out.",
+                 confirmText = "Turn on the event trace" }
+    elseif def.key == "eventTrace" and value == false then
+        local run = SettingsUI.TraceTestRun()
+        if run then
+            return { title = "Turn off the event trace during a test?",
+                     what = "Test run " .. tostring(run.id) .. " turned it on for its current step; its evidence"
+                         .. " will be incomplete from now on.",
+                     howLong = "Until the run's next step turns it on again.",
+                     undo = "Turn it on again; the gap stays recorded in the run.",
+                     confirmText = "Turn off during the test" }
         end
     end
-    return def.confirm
+    return nil
 end
 
 -- -- reset -----------------------------------------------------------------------------
 
--- What Reset puts back (docs/audit/34 F-E1): the shared settings and the
--- current character's own ones (PO decision 16-12-2026: Reset means
--- everything for the character in use; before, /pbf reset kept the
--- character's four). Never touched: other characters, the Scanner, test
--- runs, the journal, logs. `withCharacter` = false keeps the old meaning
--- for tests and comparison only.
-function SettingsUI.ResetText(withCharacter)
-    if withCharacter == nil then
-        withCharacter = true
+-- Reset puts settings back to their defaults (PO decisions 16-12-2026):
+--  * "basic" resets the Basic settings, "all" every setting of this addon;
+--  * the current character's own settings are included (F-E1); other
+--    characters keep theirs;
+--  * never touched: the journal switch and the event trace (their own
+--    controls and tests depend on them), the test panel's place, the
+--    Scanner's settings, and every record: evidence, journal, purchase
+--    history, counters, the open purchase, logs;
+--  * refused while a test run is running, so no setting changes under a
+--    test without the player seeing it.
+SettingsUI.RESET_KEEP = { journalCapture = true, eventTrace = true, testPanel = true }
+
+local function Copy(v)
+    if type(v) ~= "table" then
+        return v
     end
+    local out = {}
+    for k, w in pairs(v) do
+        out[k] = Copy(w)
+    end
+    return out
+end
+
+-- The keys a reset of `level` puts back, sorted.
+function SettingsUI.ResetKeys(level)
+    local keys = {}
+    for key in pairs(ns.DEFAULTS) do
+        local def = Registry.byKey[key]
+        if not SettingsUI.RESET_KEEP[key] and (level == "all" or (def and (def.level or "basic") == "basic")) then
+            keys[#keys + 1] = key
+        end
+    end
+    table.sort(keys)
+    return keys
+end
+
+function SettingsUI.ResetBlocked()
+    local TC = ns.TestCenter
+    local run = TC and TC.Active and TC.Active()
+    if run then
+        return "Test run " .. tostring(run.id) .. " is running. Pause or finish it first."
+    end
+    return nil
+end
+
+function SettingsUI.ResetText(level)
+    level = level or "all"
     local own = {}
     for key in pairs(ns.PER_CHARACTER) do
         own[#own + 1] = key
     end
     table.sort(own)
-    return withCharacter
-        and ("Resets the shared settings and this character's own (" .. table.concat(own, ", ")
-            .. "). Other characters keep theirs. Scanner settings, test runs, journal and logs are not touched.")
-        or ("Resets the shared settings. This character's own (" .. table.concat(own, ", ")
-            .. ") are kept. Scanner settings, test runs, journal and logs are not touched.")
+    return string.format("Puts %d %s setting(s) back to their defaults, this character's own included (%s)."
+        .. " Other characters keep theirs. Not touched: the decision journal switch, the event trace,"
+        .. " Scanner settings, and every record (evidence, journal, purchases, counters, logs).",
+        #SettingsUI.ResetKeys(level), level == "basic" and "Basic" or "", table.concat(own, ", "))
 end
 
-function SettingsUI.Reset(withCharacter)
-    if withCharacter == nil then
-        withCharacter = true
+function SettingsUI.Reset(level)
+    level = level or "all"
+    local why = SettingsUI.ResetBlocked()
+    if why then
+        return false, why
     end
-    local db = ns.db
-    local keepTrace = db.settings.eventTrace
-    db.settings = {}
-    if withCharacter and db.charSettings then
-        db.charSettings[ns.CharKey()] = nil
+    local keys = SettingsUI.ResetKeys(level)
+    local mine = ns.db.charSettings and ns.db.charSettings[ns.CharKey()]
+    for _, key in ipairs(keys) do
+        ns.settings[key] = Copy(ns.DEFAULTS[key])
+        if mine then
+            mine[key] = nil
+        end
     end
-    ns.InitDB()
-    ns.db.settings.eventTrace = keepTrace   -- the trace has its own control
+    if mine and next(mine) == nil then
+        ns.db.charSettings[ns.CharKey()] = nil
+    end
     ns.Fire("SETTINGS_CHANGED")
-    return true
+    return true, #keys
 end
 
 -- /pbf reset follows the same rule (no edit of Core.lua: the command is
@@ -305,9 +379,412 @@ end
 local coreSlash = SlashCmdList.PRICEBROKERFOREVER
 SlashCmdList.PRICEBROKERFOREVER = function(text)
     if ((text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")) == "reset" then
-        SettingsUI.Reset(true)
-        ns.Print("Settings reset, this character's own included. " .. "Other characters keep theirs.")
+        local ok, n = SettingsUI.Reset("all")
+        ns.Print(ok and ("Settings reset (" .. n .. "), this character's own included. Other characters keep"
+            .. " theirs; the journal switch, the event trace and all records are unchanged.") or n)
         return
     end
     return coreSlash(text)
 end
+
+-- -- the confirmation dialog (shared with DiagUI.lua) -----------------------------------
+
+-- A modal box over the Auction Forever window. spec = { title, what,
+-- howLong, undo, confirmText, cancelText, onConfirm, extra = { lines } }.
+-- The confirm button names the action, never "OK" (design system §4.7).
+local Dialog = {}
+SettingsUI.Dialog = Dialog
+
+function Dialog.Build()
+    if Dialog.frame then
+        return Dialog.frame
+    end
+    local parent = (ns.AF and ns.AF.frame) or UIParent
+    local f = CreateFrame("Frame", "AuctionForeverDialog", parent)
+    f:SetSize(460, 220)
+    f:SetPoint("CENTER", parent, "CENTER", 0, 0)
+    f:SetFrameStrata("FULLSCREEN_DIALOG")
+    f:EnableMouse(true)
+    f:SetClampedToScreen(true)
+    local bg = f:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    local S = ns.Style
+    if S then
+        bg:SetColorTexture(S.RGB("panel"))
+    else
+        bg:SetColorTexture(0.09, 0.07, 0.05, 1)
+    end
+    local edge = f:CreateTexture(nil, "BORDER")
+    edge:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+    edge:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
+    edge:SetHeight(2)
+    if S then
+        edge:SetColorTexture(S.RGB("gold"))
+    end
+    f.title = ns.AF.Label(f, S and S.font.heading or "GameFontNormal")
+    f.title:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -12)
+    f.title:SetWidth(436)
+    f.body = ns.AF.Label(f, S and S.font.small or "GameFontHighlightSmall")
+    f.body:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -8)
+    f.body:SetWidth(436)
+    f.confirm = ns.AF.Button(f, "", 200, function()
+        local spec = Dialog.spec
+        Dialog.Hide()
+        if spec and spec.onConfirm then
+            spec.onConfirm()
+        end
+    end)
+    f.confirm:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 12)
+    f.cancel = ns.AF.Button(f, "Cancel", 120, function()
+        local spec = Dialog.spec
+        Dialog.Hide()
+        if spec and spec.onCancel then
+            spec.onCancel()
+        end
+    end)
+    f.cancel:SetPoint("LEFT", f.confirm, "RIGHT", 8, 0)
+    f:Hide()
+    Dialog.frame = f
+    return f
+end
+
+function Dialog.Lines(spec)
+    local lines = {}
+    if spec.what then
+        lines[#lines + 1] = "What changes: " .. spec.what
+    end
+    if spec.howLong then
+        lines[#lines + 1] = "For how long: " .. spec.howLong
+    end
+    if spec.undo then
+        lines[#lines + 1] = "How to undo: " .. spec.undo
+    end
+    for _, line in ipairs(spec.extra or {}) do
+        lines[#lines + 1] = line
+    end
+    return lines
+end
+
+function Dialog.Show(spec)
+    local f = Dialog.Build()
+    Dialog.spec = spec
+    f.title:SetText(spec.title or "")
+    f.body:SetText(table.concat(Dialog.Lines(spec), "\n\n"))
+    f.confirm:SetText(spec.confirmText or "Confirm")
+    f.cancel:SetText(spec.cancelText or "Cancel")
+    f:Show()
+    return f
+end
+
+function Dialog.Hide()
+    if Dialog.frame then
+        Dialog.frame:Hide()
+    end
+    Dialog.spec = nil
+end
+
+function Dialog.IsShown()
+    return Dialog.frame ~= nil and Dialog.frame:IsShown() and Dialog.spec ~= nil
+end
+
+-- -- changing a value from the page ----------------------------------------------------
+
+-- Applies `value` to `def`, after a confirmation when one is needed. The
+-- page shows `why` when the value is refused; a refused change leaves the
+-- effective value as it was (the registry checks before it writes).
+function SettingsUI.Request(def, value, page)
+    local function apply()
+        local ok, why = Registry.Set(def.key, value)
+        SettingsUI.lastResult = { key = def.key, ok = ok and true or false, why = why }
+        if page and page.status then
+            page.status:SetText(ok and "" or ((ns.Style and ns.Style.StatusText("error", "Refused") or "Refused")
+                .. " " .. tostring(def.label) .. ": " .. tostring(why or "")))
+        end
+        if ok and def.reload then
+            SettingsUI.reloadNeeded = true
+        end
+        if ns.AF then
+            ns.AF.Refresh()
+        end
+        return ok, why
+    end
+    local spec = SettingsUI.Confirmation(def, value)
+    if spec then
+        spec.onConfirm = apply
+        Dialog.Show(spec)
+        return nil, "confirm"
+    end
+    return apply()
+end
+
+-- The next value of a toggle or choice when its button is clicked.
+-- nil when the current value cannot be read: nothing is changed then.
+function SettingsUI.NextValue(def)
+    local value, state = Registry.Get(def.key)
+    if state ~= "ok" then
+        return nil
+    end
+    if def.kind == "toggle" then
+        return not value
+    end
+    local choices = Registry.Choices(def)
+    local at = 0
+    for i, c in ipairs(choices) do
+        if c.value == value then
+            at = i
+        end
+    end
+    return choices[at % math.max(1, #choices) + 1] and choices[at % #choices + 1].value
+end
+
+-- The tags of a row: scope, reload, changed (words, never colour alone).
+function SettingsUI.Tags(def)
+    local tags = {}
+    if def.scope == "character" then
+        tags[#tags + 1] = "this character"
+    elseif def.scope == "scanner" then
+        tags[#tags + 1] = "Scanner"
+    elseif def.scope == "app" then
+        tags[#tags + 1] = "set in the app"
+    else
+        tags[#tags + 1] = "all characters"
+    end
+    if def.reload then
+        tags[#tags + 1] = "needs /reload"
+    end
+    if def.experimental then
+        tags[#tags + 1] = "experimental, fixed"
+    end
+    if SettingsUI.IsChanged(def) then
+        tags[#tags + 1] = "changed from default"
+    end
+    if def.key == "eventTrace" and SettingsUI.TraceTestRun() then
+        tags[#tags + 1] = "managed by a test"
+    end
+    return tags
+end
+
+-- -- the page ----------------------------------------------------------------------------
+
+SettingsUI.ROW_HEIGHT = 40
+SettingsUI.WIDTH = 540
+
+local function Font(role)
+    return ns.Style and ns.Style.font[role] or "GameFontHighlightSmall"
+end
+
+function SettingsUI.Build(page)
+    page.settingsLevel = "basic"
+    page.onlyChanged = false
+    page.basicButton = ns.AF.Button(page, "Basic", 80, function() page.settingsLevel = "basic"; SettingsUI.Refresh(page) end)
+    page.basicButton:SetPoint("TOPLEFT", page, "TOPLEFT", 4, -4)
+    page.advancedButton = ns.AF.Button(page, "Advanced", 90, function()
+        page.settingsLevel = "advanced"
+        SettingsUI.Refresh(page)
+    end)
+    page.advancedButton:SetPoint("LEFT", page.basicButton, "RIGHT", 4, 0)
+    page.changedButton = ns.AF.Button(page, "Show only changed", 140, function()
+        page.onlyChanged = not page.onlyChanged
+        SettingsUI.Refresh(page)
+    end)
+    page.changedButton:SetPoint("LEFT", page.advancedButton, "RIGHT", 12, 0)
+    page.summary = ns.AF.Label(page, Font("muted"))
+    page.summary:SetPoint("LEFT", page.changedButton, "RIGHT", 10, 0)
+    page.summary:SetWidth(180)
+    page.status = ns.AF.Label(page, Font("small"))
+    page.status:SetPoint("TOPLEFT", page.basicButton, "BOTTOMLEFT", 0, -6)
+    page.status:SetWidth(SettingsUI.WIDTH)
+
+    local scroll = CreateFrame("ScrollFrame", nil, page, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", page, "TOPLEFT", 4, -48)
+    scroll:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -26, 34)
+    local child = CreateFrame("Frame", nil, scroll)
+    child:SetSize(SettingsUI.WIDTH, 10)
+    scroll:SetScrollChild(child)
+    page.scroll, page.child = scroll, child
+    page.rows, page.headers = {}, {}
+
+    page.reset = ns.AF.Button(page, "Reset Basic...", 130, function() SettingsUI.AskReset(page) end)
+    page.reset:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -4, 6)
+    page.reload = ns.AF.Button(page, "Reload now", 100, function() ReloadUI() end)
+    page.reload:SetPoint("RIGHT", page.reset, "LEFT", -8, 0)
+    page.note = ns.AF.Label(page, Font("muted"))
+    page.note:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", 4, 10)
+    page.note:SetWidth(280)
+end
+
+-- A row, reused between refreshes.
+local function Row(page, i)
+    local row = page.rows[i]
+    if row then
+        return row
+    end
+    local child = page.child
+    row = CreateFrame("Frame", nil, child)
+    row:SetSize(SettingsUI.WIDTH, SettingsUI.ROW_HEIGHT)
+    row.label = ns.AF.Label(row, Font("body"))
+    row.label:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+    row.label:SetWidth(200)
+    row.button = ns.AF.Button(row, "", 140, function()
+        SettingsUI.Request(row.def, SettingsUI.NextValue(row.def), page)
+    end)
+    row.button:SetPoint("TOPLEFT", row, "TOPLEFT", 206, 2)
+    row.edit = CreateFrame("EditBox", nil, row, "InputBoxTemplate")
+    row.edit:SetSize(60, 20)
+    row.edit:SetAutoFocus(false)
+    row.edit:SetPoint("TOPLEFT", row, "TOPLEFT", 212, 2)
+    row.edit:SetScript("OnEnterPressed", function(self)
+        self:ClearFocus()
+        local value = tonumber(self:GetText())
+        local ok = SettingsUI.Request(row.def, value, page)
+        if ok == false then
+            self:SetText(tostring(Registry.Get(row.def.key) or ""))
+        end
+    end)
+    row.edit:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+        self:SetText(tostring(Registry.Get(row.def.key) or ""))
+    end)
+    row.unit = ns.AF.Label(row, Font("small"))
+    row.unit:SetPoint("LEFT", row.edit, "RIGHT", 6, 0)
+    row.value = ns.AF.Label(row, Font("small"))
+    row.value:SetPoint("TOPLEFT", row, "TOPLEFT", 206, 0)
+    row.value:SetWidth(334)
+    row.tags = ns.AF.Label(row, Font("muted"))
+    row.tags:SetPoint("TOPLEFT", row, "TOPLEFT", 352, 0)
+    row.tags:SetWidth(188)
+    row.help = ns.AF.Label(row, Font("muted"))
+    row.help:SetPoint("TOPLEFT", row.label, "BOTTOMLEFT", 0, -3)
+    row.help:SetWidth(SettingsUI.WIDTH)
+    page.rows[i] = row
+    return row
+end
+
+local function Header(page, i)
+    local h = page.headers[i]
+    if not h then
+        h = ns.AF.Label(page.child, Font("heading"))
+        h:SetWidth(SettingsUI.WIDTH)
+        page.headers[i] = h
+    end
+    return h
+end
+
+function SettingsUI.FillRow(row, def)
+    row.def = def
+    row.label:SetText(def.label)
+    local readonly = def.kind == "readonly"
+    local number = def.kind == "number"
+    row.button:SetShown(not readonly and not number)
+    row.edit:SetShown(number)
+    row.unit:SetShown(number)
+    row.value:SetShown(readonly)
+    if readonly then
+        row.value:SetText(Registry.Text(def))
+    elseif number then
+        if not (row.edit.HasFocus and row.edit:HasFocus()) then
+            local v = Registry.Get(def.key)
+            row.edit:SetText(v == nil and "" or tostring(v))
+        end
+        row.unit:SetText(def.unit or "")
+    else
+        row.button:SetText(Registry.Text(def))
+    end
+    row.tags:SetShown(not readonly)
+    row.tags:SetText(table.concat(SettingsUI.Tags(def), " · "))
+    local help = def.help or ""
+    if def.consequence then
+        help = help .. " " .. def.consequence
+    end
+    row.help:SetText(help)
+end
+
+function SettingsUI.Refresh(page)
+    if not page.child then
+        return
+    end
+    local level = page.settingsLevel
+    if level == "basic" then
+        page.basicButton:LockHighlight()
+        page.advancedButton:UnlockHighlight()
+    else
+        page.advancedButton:LockHighlight()
+        page.basicButton:UnlockHighlight()
+    end
+    page.changedButton:SetText(page.onlyChanged and "Show all" or "Show only changed")
+    local changed = 0
+    for _, def in ipairs(Registry.list) do
+        if SettingsUI.IsChanged(def) then
+            changed = changed + 1
+        end
+    end
+    page.summary:SetText(string.format("%d setting(s) differ from their default", changed))
+    for _, r in ipairs(page.rows) do
+        r:Hide()
+    end
+    for _, h in ipairs(page.headers) do
+        h:Hide()
+    end
+    local y, n, nh = 0, 0, 0
+    page.shown, page.rowByKey = {}, {}
+    for _, group in ipairs(SettingsUI.GROUPS[level]) do
+        local defs = {}
+        for _, def in ipairs(SettingsUI.Rows(level, group)) do
+            if not page.onlyChanged or SettingsUI.IsChanged(def) then
+                defs[#defs + 1] = def
+            end
+        end
+        if #defs > 0 then
+            nh = nh + 1
+            local h = Header(page, nh)
+            h:ClearAllPoints()
+            h:SetPoint("TOPLEFT", page.child, "TOPLEFT", 0, -y)
+            h:SetText(group)
+            h:Show()
+            y = y + 22
+            for _, def in ipairs(defs) do
+                n = n + 1
+                local row = Row(page, n)
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", page.child, "TOPLEFT", 0, -y)
+                SettingsUI.FillRow(row, def)
+                row:Show()
+                page.shown[#page.shown + 1] = def.key
+                page.rowByKey[def.key] = row
+                y = y + SettingsUI.ROW_HEIGHT
+            end
+            y = y + 8
+        end
+    end
+    page.child:SetHeight(math.max(10, y))
+    page.reset:SetText(level == "basic" and "Reset Basic..." or "Reset all...")
+    page.reload:SetShown(SettingsUI.reloadNeeded == true)
+    page.note:SetText(SettingsUI.reloadNeeded and "A changed setting needs /reload to take effect."
+        or "Slash commands keep working (/pbf floorwait, /pbf tsm ...).")
+end
+
+function SettingsUI.AskReset(page)
+    local level = page.settingsLevel == "basic" and "basic" or "all"
+    local blocked = SettingsUI.ResetBlocked()
+    if blocked then
+        page.status:SetText((ns.Style and ns.Style.StatusText("error", "Refused") or "Refused") .. " " .. blocked)
+        return false
+    end
+    Dialog.Show({
+        title = level == "basic" and "Reset the Basic settings?" or "Reset all settings?",
+        what = SettingsUI.ResetText(level),
+        howLong = "At once.",
+        undo = "There is no undo: set the values again by hand.",
+        confirmText = level == "basic" and "Reset Basic settings" or "Reset all settings",
+        onConfirm = function()
+            local ok, why = SettingsUI.Reset(level)
+            if not ok then
+                page.status:SetText((ns.Style and ns.Style.StatusText("error", "Refused") or "Refused") .. " " .. why)
+            end
+            SettingsUI.Refresh(page)
+        end,
+    })
+    return true
+end
+
+ns.AF.ReplaceSection("settings", "Settings", 40, SettingsUI.Build, SettingsUI.Refresh)

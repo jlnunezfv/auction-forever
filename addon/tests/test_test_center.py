@@ -1082,7 +1082,8 @@ class WindowTest(TestCenterCase):
         self.assertEqual(self.lua.globals().PriceBrokerForeverTab.text, "AF Sell")   # frame name kept
         self.ns.AF.Show(self.ns.AF, "settings") if False else self.ns.AF.Show("settings")
         page = self.lua.globals().AuctionForeverFrame.pages["settings"]
-        page.rows[1].button.Click(page.rows[1].button)
+        row = page.rowByKey.tabLabels          # 10G.2-E Settings page: rows by key
+        row.button.Click(row.button)
         self.assertEqual(self.ns.UI.tab.text, "Sell")
 
     def test_af_button_on_the_auction_house(self):

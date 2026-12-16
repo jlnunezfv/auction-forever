@@ -61,9 +61,10 @@ class RegistryTest(ECase):
         self.assertFalse(ok)
         self.assertIn("At most 50", why)
         self.assertEqual(self.s.undercutPercent, 0)
-        ok, _ = self.set("undercutPercent", 2.4)        # the shell rounds to the step
-        self.assertTrue(ok)
-        self.assertEqual(self.s.undercutPercent, 2)
+        ok, why = self.set("undercutPercent", 2.4)      # off-step: refused, value kept (P1-102)
+        self.assertFalse(ok)
+        self.assertIn("steps of", why)
+        self.assertEqual(self.s.undercutPercent, 0)
         ok, _ = self.set("undercutPercent", 5)
         self.assertTrue(ok)
         self.assertEqual(self.s.undercutPercent, 5)
@@ -133,14 +134,22 @@ class SlashOnlySettingsTest(ECase):
         self.slash("trace off")
         self.assertEqual(self.reg.Text(self.reg.byKey.eventTrace), "Off")
 
-    def test_consequential_changes_have_a_confirmation(self):
+    def test_confirmations_follow_the_po_rules(self):
+        """PO 16-12 (E4): confirm turning the journal off and turning the
+        event trace on by hand; not re-enabling the journal, not visual or
+        safety-limit preferences (they show their consequence inline), not
+        turning the trace off unless a running test set it."""
         by = self.reg.byKey
-        for key in ("neverBelowCheapest", "maxRaisePercent", "respectFloor", "waitAboveCheapest", "craftFloor"):
-            self.assertTrue(self.sui.Confirmation(by[key], False), key)
-        self.assertTrue(self.sui.Confirmation(by.journalCapture, False))
+        for key in ("neverBelowCheapest", "maxRaisePercent", "respectFloor", "waitAboveCheapest", "craftFloor",
+                    "autoNext", "showDetails", "hideNoData"):
+            self.assertIsNone(self.sui.Confirmation(by[key], False), key)
+            self.assertTrue(by[key].consequence or by[key].level == "basic", key)
+        off = self.sui.Confirmation(by.journalCapture, False)
+        self.assertTrue(off.what and off.howLong and off.undo)
+        self.assertNotEqual(off.confirmText, "OK")
         self.assertIsNone(self.sui.Confirmation(by.journalCapture, True))
         self.assertTrue(self.sui.Confirmation(by.eventTrace, True))
-        self.assertIsNone(self.sui.Confirmation(by.autoNext, False))
+        self.assertIsNone(self.sui.Confirmation(by.eventTrace, False))
 
     def test_every_default_is_unchanged(self):
         """The page reports nothing as changed on a fresh install: it uses
