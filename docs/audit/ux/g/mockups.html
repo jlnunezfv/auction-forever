@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>10G.2-G App Accuracy 2.0 — mockups (PROTOTYPE)</title>
+<style>
+:root{--win:#17191e;--base:#1f2228;--alt:#24282f;--text:#e6e8eb;--muted:#9aa1ac;--border:#363b45;--accent:#e0a93b;
+--side:#111317;--sidetext:#c9cdd4;--sidesel:#2a2f39;--card:#22262d;--green:#5cc77a;--orange:#f0a03c;--red:#f27066;--blue:#7aa7ff}
+*{box-sizing:border-box}body{margin:0;background:#0b0c0f;font:13px/1.4 "Segoe UI",Arial,sans-serif;color:var(--text)}
+.frame{width:1280px;height:820px;display:flex;background:var(--win);margin:0 0 24px 0;position:relative;overflow:hidden}
+.proto{position:absolute;right:10px;bottom:8px;font-size:11px;color:var(--muted);border:1px dashed var(--muted);padding:2px 6px;border-radius:4px}
+.side{width:190px;background:var(--side);color:var(--sidetext);padding:14px 0;flex:none}
+.side .logo{padding:0 16px 14px;font-weight:700;color:var(--accent)}
+.side .d{padding:6px 16px;font-weight:600}.side .s{padding:4px 16px 4px 32px;color:var(--muted)}
+.side .s.sel{background:var(--sidesel);color:var(--text);border-left:3px solid var(--accent);padding-left:29px}
+.main{flex:1;padding:18px 22px;overflow:hidden}
+h1{font-size:20px;margin:0}.sub{color:var(--muted);margin:2px 0 10px}
+.strip{display:flex;gap:18px;flex-wrap:wrap;background:var(--alt);border:1px solid var(--border);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:12px}
+.strip b{color:var(--text)}.strip span{color:var(--muted)}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin-bottom:12px}
+.tab{padding:7px 14px;color:var(--muted);border:1px solid transparent;border-bottom:none;border-radius:6px 6px 0 0}
+.tab.on{color:var(--text);background:var(--card);border-color:var(--border);font-weight:600}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 12px}
+.card h3{margin:0;font-size:14px;display:flex;align-items:center;gap:8px}
+.badge{font-size:10px;font-weight:700;letter-spacing:.5px;border:1px solid var(--muted);color:var(--muted);border-radius:10px;padding:1px 7px;margin-left:auto}
+.i{width:18px;height:18px;border:1px solid var(--muted);border-radius:50%;font-size:11px;display:inline-flex;align-items:center;justify-content:center;color:var(--muted)}
+.q{font-style:italic;color:var(--muted);margin:3px 0 5px}
+.st{font-weight:600;margin:2px 0}.ok{color:var(--green)}.warn{color:var(--orange)}.err{color:var(--red)}.inf{color:var(--blue)}.mut{color:var(--muted)}
+.mean{margin:2px 0}.vint{font-size:11px;color:var(--muted);margin-top:4px}
+.exp{margin-top:6px;font-size:12px;color:var(--blue)}.exp span{margin-right:14px}
+table{border-collapse:collapse;width:100%;font-size:12px;margin-top:6px}th,td{padding:3px 6px;border-bottom:1px solid var(--border);text-align:left}
+th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
+.note{font-size:11px;color:var(--muted);margin-top:8px}
+.win{position:absolute;left:330px;top:90px;width:700px;background:var(--base);border:1px solid var(--accent);border-radius:8px;box-shadow:0 10px 40px #000a;padding:14px 18px}
+.win h2{margin:0 0 6px;font-size:16px}.sec{margin:10px 0 2px;font-weight:700;color:var(--accent);font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+.btn{display:inline-block;border:1px solid var(--border);background:#2a2e36;border-radius:5px;padding:4px 12px;margin-top:10px}
+.dim{opacity:.35}
+</style></head><body>
+
+<!-- shared sidebar -->
+<template id="side"></template>
+
+<!-- G01 overview / market data -->
+<div class="frame" id="g01">
+ <div class="side"><div class="logo">Auction Forever</div>
+  <div class="d">⌂ Today</div><div class="d">$ Sell</div><div class="d">+ Buy</div><div class="d">◎ Results</div>
+  <div class="s">Profit</div><div class="s">Gold</div><div class="s">My flips</div><div class="s sel">App accuracy</div>
+  <div class="d">▦ Explore</div><div class="d" style="margin-top:300px">≡ Data &amp; health</div><div class="s">Validation Center</div></div>
+ <div class="main">
+  <h1>App accuracy</h1>
+  <div class="sub">How right the app is about your market, its chances, its rules and your results. Read-only: nothing here changes a price or a setting.</div>
+  <div class="strip"><span>Market <b>Horde (114)</b></span><span>Statistics <b>16-12 14:02</b></span><span>Data cutoff <b>16-12 14:00</b></span>
+   <span>Recorded forecasts <b class="mut">[?] 0 in the journal</b></span><span>Confirmatory evaluations <b class="mut">none yet</b></span>
+   <span>Readiness <b class="warn">[!] NOT READY</b> · earliest 8 h evaluation ≥ 21 weeks</span><span class="inf">Validation Center ›</span></div>
+  <div class="tabs"><div class="tab on">Market data</div><div class="tab">Forecasts</div><div class="tab">Strategy</div><div class="tab">Economic performance</div><div class="tab">Model Lab</div><div class="tab" style="margin-left:auto">Learn</div></div>
+  <div class="grid">
+   <div class="card"><h3>Data completeness &amp; labels <span class="badge">MONITORING</span><span class="i">i</span></h3>
+    <div class="q">Does the app see every hour, and how sure is it about each ending?</div>
+    <div class="st ok">[OK] Measured · 711 of 720 hourly pictures (98.8 %)</div>
+    <div class="mean">Endings: L1 mailbox 0.4 % · L2 seen 61 % · L3 inferred 34 % · L4 unknown 4.6 %</div>
+    <div class="vint">Computed 16-12 03:10 on backup 20261216-030000 · window 30 days · dataquality.py</div>
+    <div class="exp"><span>▸ Details</span><span>▸ Source</span></div></div>
+   <div class="card"><h3>Sale check (D1) <span class="badge">DIAGNOSTIC</span><span class="i">i</span></h3>
+    <div class="q">Does the app guess right whether an auction sold?</div>
+    <div class="st inf">[i] Estimated · 64 % right on 41 auctions · ratio 1.13 (95 % 0.86 – 1.41)</div>
+    <div class="mean">Never applied: the demand factor used is 1 (D1 neutral). Only 3 ids confirmed; sold posts reach the check less often than expired ones.</div>
+    <div class="vint">Computed 16-12 14:02 · window 30 days · checks.py + demandfactors study (15-12)</div>
+    <div class="exp"><span>▸ Details</span><span>▸ What would settle this?</span><span>▸ Source</span></div></div>
+   <div class="card"><h3>Hidden flow (D4) <span class="badge">DIAGNOSTIC</span><span class="i">i</span></h3>
+    <div class="q">How many sales happen between two API pictures?</div>
+    <div class="st mut">[-] Off · cached estimate 1.18 (recount 1.11, sensitivity 1.00 – 1.22)</div>
+    <div class="mean">The share of unseen listings that were bought is not identified. D4 stays off.</div>
+    <div class="vint">Cached 13-12 (48 of 108 scans) · window 30 days · checks.py</div>
+    <div class="exp"><span>▸ Details</span><span>▸ What would settle this?</span></div></div>
+   <div class="card"><h3>In-game timing &amp; API delay <span class="badge">OPERATIONAL</span><span class="i">i</span></h3>
+    <div class="q">How old are the API pictures, and how much do your scans sharpen the clock?</div>
+    <div class="st ok">[OK] Measured · API delay about 3 min (median of 10 scans)</div>
+    <div class="mean">12 new scans used in the last pass · 2 waiting for their next API picture.</div>
+    <div class="vint">Computed 16-12 14:02 · intrahour.py · used by the statistics</div>
+    <div class="exp"><span>▸ Details</span><span>▸ Settings (operational)</span></div></div>
+   <div class="card"><h3>Studies on this data <span class="badge">EXPLORATORY</span><span class="i">i</span></h3>
+    <div class="q">Offline studies run on a backup copy; shown as run, never re-scored.</div>
+    <table><tr><th>Study</th><th>Backup</th><th>Result</th><th>Identity</th></tr>
+     <tr><td>10B Reappearing auctions</td><td>20261213</td><td>fix off; 29,751 re-opened</td><td class="ok">[OK] hash</td></tr>
+     <tr><td>10C Truth set</td><td>20261213</td><td>430 posts graded</td><td class="ok">[OK] hash</td></tr>
+     <tr><td>10E Label integrity</td><td>20261213</td><td>relist evidence weak</td><td class="ok">[OK] hash</td></tr>
+     <tr><td>10F Demand factors</td><td>20261213</td><td>D1 0.95 (0.81 – 1.11)</td><td class="ok">[OK] hash</td></tr></table>
+    <div class="exp"><span>▸ Import a study report…</span></div></div>
+   <div class="card"><h3>Reappearing auctions <span class="badge">EXPLORATORY</span><span class="i">i</span></h3>
+    <div class="q">Auctions the API showed again after the app ended them.</div>
+    <div class="st mut">[?] Not computed in the app · see study 10B</div>
+    <div class="mean">Becomes Monitoring when the count is written by the statistics (not planned in G).</div></div>
+  </div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+
+<!-- G02 forecasts -->
+<div class="frame" id="g02">
+ <div class="side"><div class="logo">Auction Forever</div><div class="d">◎ Results</div><div class="s sel">App accuracy</div></div>
+ <div class="main">
+  <h1>App accuracy</h1><div class="sub">Forecasts: are the chances to sell right?</div>
+  <div class="tabs"><div class="tab">Market data</div><div class="tab on">Forecasts</div><div class="tab">Strategy</div><div class="tab">Economic performance</div><div class="tab">Model Lab</div></div>
+  <div class="card" style="margin-bottom:10px"><h3>Chances you were shown (recorded forecasts) <span class="badge">CONFIRMATORY · NOT YET</span><span class="i">i</span></h3>
+   <div class="q">When the app showed you 80 % in 8 h at the recommended price, did about 80 of 100 sell? (target B, full stack)</div>
+   <div class="st mut">[?] Not measurable yet</div>
+   <div class="mean">The journal has 0 eligible decisions after 17-12-2026. Journal v1/v2 records do not say which model made the chance (needs journal v3, 10G.3).</div>
+   <table><tr><th>Horizon</th><th class="r">Decisions</th><th class="r">Eligible</th><th class="r">Needed</th><th>Earliest evaluation</th></tr>
+    <tr><td>2 h</td><td class="r">0</td><td class="r">0</td><td class="r">385 × deff</td><td class="mut">never at today's use (Sell within 2 h: 0 %)</td></tr>
+    <tr><td>8 h</td><td class="r">0</td><td class="r">0</td><td class="r">385 × deff</td><td>≥ 21 weeks</td></tr>
+    <tr><td>24 h</td><td class="r">0</td><td class="r">0</td><td class="r">385 × deff</td><td>≥ 55 weeks</td></tr></table>
+   <div class="vint">readiness10g v3 · preregistration design c6f9b443… · approved manifests: none · computed on demand 16-12 15:30</div></div>
+  <div class="grid">
+   <div class="card"><h3>Market replay scores <span class="badge">EXPLORATORY</span><span class="i">i</span></h3>
+    <div class="q">Reconstructed chances on market auctions kept aside (not the chances you saw).</div>
+    <table><tr><th>Method</th><th class="r">Cases</th><th class="r">Brier</th><th class="r">ECE</th></tr>
+     <tr><td>raw</td><td class="r">2,140</td><td class="r">0.199</td><td class="r">9.1</td></tr>
+     <tr><td>platt</td><td class="r">2,140</td><td class="r">0.165</td><td class="r">4.2</td></tr>
+     <tr><td>survival (in use)</td><td class="r">2,140</td><td class="r">0.151</td><td class="r">3.8</td></tr></table>
+    <div class="mean">Labels are the app's own inferred endings (10E) and short listings enter only as sales (10D): read as a smoke test.</div>
+    <div class="vint">Computed 16-12 04:00 · daily replay · holdout.py · no interval computed</div></div>
+   <div class="card"><h3>Promised vs achieved (your posts) <span class="badge">MONITORING</span><span class="i">i</span></h3>
+    <div class="q">On your own auctions: the chance at posting vs the share that sold in time.</div>
+    <table><tr><th>Horizon</th><th class="r">Posts</th><th class="r">Promised</th><th class="r">Sold in time</th><th class="r">95 %</th></tr>
+     <tr><td>8 h</td><td class="r">297</td><td class="r">41 %</td><td class="r">49 %</td><td class="r">43 – 55</td></tr>
+     <tr><td>24 h</td><td class="r">118</td><td class="r">69 %</td><td class="r">89 %</td><td class="r">82 – 94</td></tr></table>
+    <div class="mean">Target C (production): includes posts listed shorter than the horizon; most of the 24 h gap is that selection (study 10D), not the model.</div>
+    <div class="vint">Computed 16-12 14:02 · 8 weeks · ownresults.promised</div></div>
+   <div class="card"><h3>Grades by liquidity <span class="badge">EXPLORATORY</span><span class="i">i</span></h3>
+    <div class="st inf">[i] Estimated · A×1 B×2 C×1</div>
+    <div class="mean">Grade C on “under 1 a day”: 25 cases, too few to grade. More cases cannot fix a label problem.</div></div>
+   <div class="card"><h3>Selection bias of own results <span class="badge">EXPLORATORY</span><span class="i">i</span></h3>
+    <div class="mean">Study 10D (backup 20261213): 8 h target B 53.2 % vs production 55.2 %; 24 h gap −19.4 pt from gear listed &lt; 24 h.</div>
+    <div class="exp"><span>▸ Open study</span></div></div>
+  </div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+
+<!-- G03 strategy -->
+<div class="frame" id="g03">
+ <div class="side"><div class="logo">Auction Forever</div><div class="d">◎ Results</div><div class="s sel">App accuracy</div></div>
+ <div class="main">
+  <h1>App accuracy</h1><div class="sub">Strategy: would other rules have done better? Replays and pilots suggest questions; none of them settles one.</div>
+  <div class="tabs"><div class="tab">Market data</div><div class="tab">Forecasts</div><div class="tab on">Strategy</div><div class="tab">Economic performance</div><div class="tab">Model Lab</div></div>
+  <div class="grid">
+   <div class="card"><h3>Settings replay (T5) <span class="badge">EXPLORATORY · SMOKE TEST</span><span class="i">i</span></h3>
+    <div class="st inf">[i] Estimated · best variant “chance 90 %” +7 % gold per moment, today only</div>
+    <div class="mean">Best of 9 variants on one day, replayed with today's inputs by the Python engine, not the Lua rules. Not evidence that a setting earns more.</div>
+    <div class="vint">Computed 16-12 04:00 · 200 moments · backtest.py</div>
+    <div class="exp"><span>▸ Details</span><span>▸ What would settle this?</span></div></div>
+   <div class="card"><h3>Point-in-time replay (7A) <span class="badge">EXPLORATORY</span><span class="i">i</span></h3>
+    <div class="mean">Observed vs champion (cheapest − 1c) vs app recommendation on your own posts, priced with only what was known then. Declares no winner.</div>
+    <div class="vint">Study report · backup 20261213 · run twice identical</div><div class="exp"><span>▸ Open study</span></div></div>
+   <div class="card"><h3>New sell rules A/B <span class="badge">PILOT</span><span class="i">i</span></h3>
+    <table><tr><th>Arm</th><th class="r">Posts</th><th class="r">Items</th><th class="r">Sold (95 %)</th><th class="r">Net per post (95 %)</th></tr>
+     <tr><td>old · materials</td><td class="r">41</td><td class="r">9</td><td class="r">61 % (46 – 74)</td><td class="r">1g 20s (0g 40s – 2g 10s)</td></tr>
+     <tr><td>new · materials</td><td class="r">44</td><td class="r">11</td><td class="r">57 % (42 – 70)</td><td class="r">1g 35s (0g 30s – 2g 40s)</td></tr></table>
+    <div class="mean">Descriptive pilot, about a tenth of the sample needed; ends ≈ 27-12. Intervals not adjusted for item clustering.</div></div>
+   <div class="card"><h3>Objective A/B (arm B 20 %) <span class="badge">PILOT</span><span class="i">i</span></h3>
+    <div class="st warn">[!] Attention · the audit recommends stopping this test</div>
+    <div class="mean">In Smart mode both arms post the same price (no treatment), and reading it at every look gives about 28 % false winners. Stopping it changes prices: a separate decision.</div></div>
+  </div>
+  <div class="card" style="margin-top:10px"><h3>Reconfigure review <span class="badge">TRACK A</span><span class="i">i</span></h3>
+   <table><tr><th>Rule</th><th>Used to propose</th><th>Kind</th><th>Now</th><th>Evidence needed before any change</th></tr>
+    <tr><td>Sale check</td><td class="mut">nothing</td><td>informational</td><td class="mut">[i] observations only</td><td>truth set of market events; demand error (Tracks A/B)</td></tr>
+    <tr><td>Hidden flow</td><td class="mut">nothing</td><td>informational</td><td class="mut">[i] observations only</td><td>identified hidden sales (Track B)</td></tr>
+    <tr><td>Settings replay</td><td>variant settings</td><td>economic policy</td><td class="mut">[-] no proposal</td><td>preregistered paired comparison, CI excluding 0 (Track E)</td></tr>
+    <tr><td>Market replay</td><td>calibration method, hazard model, cases</td><td>calibration</td><td class="mut">[-] no proposal</td><td>miscalibration on recorded forecasts (Track C)</td></tr>
+    <tr><td>Grades</td><td>cases</td><td>calibration</td><td class="mut">[-] no proposal</td><td>Track C per tier with n and CI</td></tr>
+    <tr><td>Promised vs achieved</td><td>own weight, recalibrate, target, objective</td><td>calibration + economic</td><td class="mut">[-] no proposal</td><td>Track C on target B + Track E</td></tr>
+    <tr><td>In-game timing</td><td>use scans, scans for the delay</td><td>operational</td><td class="ok">[OK] proposals kept</td><td>repeated odd delay readings</td></tr></table>
+   <div class="note">Source: readiness10g.RECONFIGURE_REVIEW (report 26). Validated by recorded evidence: none.</div></div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+
+<!-- G04 economic -->
+<div class="frame" id="g04">
+ <div class="side"><div class="logo">Auction Forever</div><div class="d">◎ Results</div><div class="s sel">App accuracy</div></div>
+ <div class="main">
+  <h1>App accuracy</h1><div class="sub">Economic performance: what your trading produced. Known, estimated and unknown are kept apart and never added together.</div>
+  <div class="tabs"><div class="tab">Market data</div><div class="tab">Forecasts</div><div class="tab">Strategy</div><div class="tab on">Economic performance</div><div class="tab">Model Lab</div></div>
+  <div class="grid">
+   <div class="card"><h3>Cash flow at the auction house <span class="badge">MEASURED</span><span class="i">i</span></h3>
+    <table><tr><th>Source (ledger, 10-12 → 16-12)</th><th class="r">Gold</th></tr>
+     <tr><td>Sales</td><td class="r ok">+69g 70s</td></tr><tr><td>Auction house cut</td><td class="r">−3g 50s</td></tr>
+     <tr><td>Deposits paid / returned</td><td class="r">−18g 20s / +8g 10s</td></tr><tr><td>Purchases</td><td class="r">−41g 00s</td></tr>
+     <tr><td><b>Net cash</b></td><td class="r"><b>+15g 10s</b></td></tr><tr><td class="mut">Untracked (addon off)</td><td class="r mut">[?] not income, not cost</td></tr></table>
+    <div class="vint">accounting.py · ledger time · transfers between your characters excluded</div></div>
+   <div class="card"><h3>Realized result of your posts <span class="badge">MEASURED + UNKNOWN</span><span class="i">i</span></h3>
+    <table><tr><th>Layer (posts 10-12 → 16-12, cutoff 16-12 14:00)</th><th class="r">Gold</th></tr>
+     <tr><td>Gross proceeds</td><td class="r">71g 40s</td></tr><tr><td>After known cut</td><td class="r">67g 80s</td></tr>
+     <tr><td>AH contribution (after deposits lost)</td><td class="r">57g 60s</td></tr>
+     <tr><td>Realized profit (cost known)</td><td class="r mut">[?] cost unknown for 61 % of units</td></tr></table>
+    <div class="vint">outcomes.reconcile · 430 posts · 14 unresolved</div></div>
+   <div class="card"><h3>Net AH cash per logged-in hour <span class="badge">ESTIMATED · PROXY</span><span class="i">i</span></h3>
+    <div class="st inf">[i] Estimated · 0.35 g/h (15.1 g over 43.6 h)</div>
+    <div class="mean">Not what the app earned you: session hours under-counted, purchases include crafting materials, logged-in time includes questing.</div></div>
+   <div class="card"><h3>Gold earned because of the app (INGPAH) <span class="badge">NEEDS INSTRUMENTATION</span><span class="i">i</span></h3>
+    <div class="st mut">[?] Not measurable yet</div>
+    <div class="mean">Needs: the baseline candidate per decision (journal), auction-house open time, the cost of goods per lot. No “gold earned by the app” figure is shown until then.</div></div>
+   <div class="card" style="grid-column:1 / 3"><h3>Guardrails <span class="badge">MONITORING</span><span class="i">i</span></h3>
+    <table><tr><th>Guardrail (7-day rolling)</th><th class="r">Now</th><th class="r">Previous 7 days</th><th>State</th></tr>
+     <tr><td>Deposits lost per day</td><td class="r">1g 45s</td><td class="r">1g 10s</td><td class="mut">[i] no bound registered</td></tr>
+     <tr><td>Unsold inventory held &gt; 7 days</td><td class="r">[?]</td><td class="r">[?]</td><td class="mut">[?] needs daily inventory snapshots</td></tr>
+     <tr><td>Median time to sell (commodities)</td><td class="r">6.2 h</td><td class="r">7.0 h</td><td class="mut">[i] estimated from mail time</td></tr>
+     <tr><td>Decisions shown on data &gt; 24 h old</td><td class="r">2 %</td><td class="r">5 %</td><td class="ok">[OK] measured</td></tr></table></div>
+  </div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+
+<!-- G05 model lab -->
+<div class="frame" id="g05">
+ <div class="side"><div class="logo">Auction Forever</div><div class="d">◎ Results</div><div class="s sel">App accuracy</div></div>
+ <div class="main">
+  <h1>App accuracy</h1><div class="sub">Model Lab: the policy in production, the ideas that challenge it, and what evidence would decide. Read-only: nothing is promoted from here.</div>
+  <div class="tabs"><div class="tab">Market data</div><div class="tab">Forecasts</div><div class="tab">Strategy</div><div class="tab">Economic performance</div><div class="tab on">Model Lab</div></div>
+  <div class="grid">
+   <div class="card"><h3>Champion (in production) <span class="badge">CHAMPION</span></h3>
+    <table><tr><td>App</td><td>2.x · statistics run 16-12 14:02</td></tr><tr><td>Settings hash</td><td>9f3a… (kpisnapshot run)</td></tr>
+     <tr><td>Chance model</td><td>survival when better, Platt correction</td></tr><tr><td>Demand factors</td><td>D1 neutral (1) · D4 off</td></tr>
+     <tr><td>Sell rules</td><td>wall (materials), post-or-not EV (gear), craft floor</td></tr></table></div>
+   <div class="card"><h3>Preregistration <span class="badge">TRACK C</span></h3>
+    <div class="st mut">[...] Design pinned, not approved</div>
+    <table><tr><td>Design</td><td>v3 · c6f9b443…</td></tr><tr><td>Approved manifests</td><td class="mut">none</td></tr>
+     <tr><td>First eligible decision</td><td>after 17-12-2026 00:00 UTC</td></tr><tr><td>Journal acceptance</td><td class="mut">[...] operational acceptance pending</td></tr></table></div>
+   <div class="card" style="grid-column:1 / 3"><h3>Challengers</h3>
+    <table><tr><th>Challenger</th><th>Track</th><th>State</th><th>Evidence so far</th><th>Blocked by</th></tr>
+     <tr><td>A2-01 reappearance fix</td><td>A</td><td>exploratory</td><td>study 7B / 10B</td><td>truth set of market events</td></tr>
+     <tr><td>Label integrity changes (10E)</td><td>A</td><td>exploratory</td><td>study 10E</td><td>truth set; target B labels</td></tr>
+     <tr><td>D1 demand factor</td><td>B</td><td>diagnostic only</td><td>study 10F: 0.95 (0.81 – 1.11)</td><td>identified sales</td></tr>
+     <tr><td>D4 hidden flow</td><td>B</td><td>off</td><td>sensitivity 1.00 – 1.22</td><td>bought share not identified</td></tr>
+     <tr><td>New sell rules</td><td>E</td><td>pilot running</td><td>rules A/B to ≈ 27-12</td><td>power (≈ 1/10 of sample)</td></tr>
+     <tr><td>Gear plan chance</td><td>D</td><td>not recorded</td><td>none</td><td>journal v3 (10G.3)</td></tr></table></div>
+   <div class="card" style="grid-column:1 / 3"><h3>Tracks</h3>
+    <table><tr><th>Track</th><th>Question</th><th>Metric</th><th>State</th></tr>
+     <tr><td>A</td><td>Are market endings classified right?</td><td>confusion tables with evidence grades</td><td class="mut">[?] no independent truth set</td></tr>
+     <tr><td>B</td><td>Is demand right?</td><td>relative error of units per day</td><td class="mut">[?] hidden sales not identified</td></tr>
+     <tr><td>C</td><td>Are the shown chances right? (target B)</td><td>Brier, CITL, reliability, AUC</td><td class="mut">[?] 0 decisions</td></tr>
+     <tr><td>D</td><td>Are gear chances right?</td><td>as C, own population</td><td class="mut">[?] never recorded</td></tr>
+     <tr><td>E</td><td>Do the rules earn more than the champion?</td><td>paired gold differences with CI</td><td class="mut">[?] needs champion per decision</td></tr></table></div>
+  </div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+
+<!-- G06 settle window -->
+<div class="frame" id="g06">
+ <div class="side"><div class="logo">Auction Forever</div><div class="d">◎ Results</div><div class="s sel">App accuracy</div></div>
+ <div class="main dim"><h1>App accuracy</h1><div class="sub">Strategy</div>
+  <div class="tabs"><div class="tab">Market data</div><div class="tab">Forecasts</div><div class="tab on">Strategy</div></div>
+  <div class="grid"><div class="card" style="height:200px"><h3>Settings replay (T5)</h3></div><div class="card" style="height:200px"></div></div></div>
+ <div class="win"><h2>What would settle this? — Settings replay</h2>
+  <div class="mut">Replaces the Reconfigure window for this check. It proposes no setting.</div>
+  <div class="sec">What was observed</div>
+  <div>Today the variant “chance 90 %” earned 7 % more gold per moment than your settings, on 200 replayed moments of the market.</div>
+  <div class="sec">Why that is not enough</div>
+  <ul style="margin:2px 0 0 18px;padding:0"><li>It is the best of 9 variants on one day: the best of several often wins by luck.</li>
+   <li>The replay uses today's prices and demand for past moments, and the Python engine instead of Price Broker's rules.</li>
+   <li>No interval is computed, and the variant was chosen on the same data that scores it.</li></ul>
+  <div class="sec">What would settle it (Track E)</div>
+  <div>A preregistered paired comparison of the two policies on later decisions, with a 95 % interval that excludes 0, after the journal is operationally accepted.</div>
+  <div class="sec">Where that evidence stands</div>
+  <div><span class="mut">[?]</span> Recorded decisions with a champion candidate: 0 · Preregistration: not approved</div>
+  <div class="sec">Your settings</div>
+  <div>Unchanged. If you want to try a setting anyway, it is in Settings › Pricing; the app will not count that as evidence.</div>
+  <div class="btn">Close</div></div>
+ <div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+
+<!-- G07 card states -->
+<div class="frame" id="g07">
+ <div class="main" style="padding:22px 30px">
+  <h1>Card states</h1><div class="sub">Every card draws one of these. Word + mark + colour; no data is never green.</div>
+  <div class="grid" style="grid-template-columns:1fr 1fr 1fr">
+   <div class="card"><h3>Measured <span class="badge">MONITORING</span></h3><div class="st ok">[OK] Measured · 49 % sold in 8 h (43 – 55), n 297</div><div class="vint">Computed 16-12 14:02 · 8 weeks</div></div>
+   <div class="card"><h3>Estimated <span class="badge">EXPLORATORY</span></h3><div class="st inf">[i] Estimated · Brier 0.151 (replay)</div><div class="vint">No interval computed</div></div>
+   <div class="card"><h3>Collecting <span class="badge">PILOT</span></h3><div class="st inf">[...] Collecting · 85 of ≈ 800 posts needed</div><div class="vint">Ends ≈ 27-12</div></div>
+   <div class="card"><h3>Stale <span class="badge">MONITORING</span></h3><div class="st warn">[!] Stale · computed 3 days ago</div><div class="mean">Statistics have not run since 13-12. Shown as it was then.</div></div>
+   <div class="card"><h3>Not measurable yet <span class="badge">CONFIRMATORY · NOT YET</span></h3><div class="st mut">[?] Not measurable yet</div><div class="mean">Needs 385 × deff recorded decisions; earliest ≥ 21 weeks.</div></div>
+   <div class="card"><h3>Off <span class="badge">DIAGNOSTIC</span></h3><div class="st mut">[-] Off · D4 is not used</div><div class="mean">Shown for information only.</div></div>
+   <div class="card"><h3>Failed <span class="badge">MONITORING</span></h3><div class="st err">[X] Failed · the check could not read its evidence</div><div class="mean">Table my_posts missing in this copy. Nothing is applied either way.</div></div>
+   <div class="card"><h3>Unavailable <span class="badge">NEEDS INSTRUMENTATION</span></h3><div class="st mut">[?] Unknown · not zero</div><div class="mean">AH open time is not recorded.</div></div>
+   <div class="card"><h3>Study <span class="badge">EXPLORATORY</span></h3><div class="st inf">[i] Study report · backup 20261213</div><div class="vint">Report hash 7bd4c644 ✓ · code 027a961 · run twice identical</div></div>
+  </div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+</body></html>
