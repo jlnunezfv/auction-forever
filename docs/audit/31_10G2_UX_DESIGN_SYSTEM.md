@@ -6,7 +6,7 @@ Programme brief: the Product Owner's "10G.2 Parallel Development Programme" (16-
 
 ## 1. Why one design system
 
-Today the two addons use 16 ad-hoc colour escapes (`|cffff6060` alone appears 18 times), six game font templates chosen file by file, and three meanings for orange: warning, the WAIT advice, and "controls that change state" (E's first draft). The workstreams F1 (Sell), F2 (Buy), F3 (Scanner), E (Diagnostics & Settings), D (Synchronization) and C (Verdicts) are drawing their interfaces at the same time. Without one vocabulary they would drift apart in the first week.
+Today the two addons use 16 ad-hoc colour escapes (`|cffff6060` alone appears 18 times), six game font templates chosen file by file, and three meanings for orange: warning, the WAIT advice, and "controls that change state" (E's first draft). The PO kept the first two (§6) and the third is dropped. The workstreams F1 (Sell), F2 (Buy), F3 (Scanner), E (Diagnostics & Settings), D (Synchronization) and C (Verdicts) are drawing their interfaces at the same time. Without one vocabulary they would drift apart in the first week.
 
 The system below is a set of rules and tokens, not a widget library. Each addon owns its own frames. They share only a copy of the tokens (`Style.lua`), so neither addon needs the other installed (brief §7).
 
@@ -19,7 +19,7 @@ Report 29 §2 made the Auction Forever window the shell that later deliveries pl
 | `AF.ReplaceSection(id, title, order, build, refresh)` | E (Diagnostics, Settings pages) | Takes over a page. A page that was already built is dropped and built again; the shown page is rebuilt at once. Returns true. `RegisterSection` still refuses duplicate ids. |
 | `AF.AddOverviewLines(id, fn)` | D (one sync line), later others | `fn()` returns a list of lines, added after the built-in Overview lines in registration order. A failing provider is counted in `AF.errors` and skipped. One provider per id. |
 | `AF.RegisterCommand(word, fn, help)` | D (`/af sync`), E, others | Adds an `/af` word (case-insensitive). Built-in words cannot be taken. The help text is listed with the built-in commands. |
-| `SettingsRegistry`: kinds `number` (`min`, `max`, optional `step`) and `readonly`; optional `level` (`basic` / `advanced`, default `basic`) and `scope` (`character` / `account` / `scanner` / `app`; default `character` for per-character keys, else `account`); optional `get(def)` and `set(def, value) -> ok, why` for any kind (the owner of the value, such as the event trace, the journal or the Scanner, reads and writes it); `choices` may be a function; `Registry.Get(key)`, `Registry.Choices(def)` | E | `Register` refuses unknown kinds, levels or scopes, and a number without a range. `Set` returns `false, why` with a short player-facing reason (out of range, not a choice, shown only, the owner's refusal), rounds numbers to the step, and fires `SETTINGS_CHANGED` after an owner's successful `set`. Existing entries behave as before. |
+| `SettingsRegistry`: kinds `number` (`min`, `max`, optional `step`) and `readonly`; optional `level` (`basic` / `advanced`, default `basic`) and `scope` (`character` / `account` / `scanner` / `app`; default `character` for per-character keys, else `account`); optional `get(def)` and `set(def, value) -> ok, why` for any kind (the owner of the value, such as the event trace, the journal or the Scanner, reads and writes it); `choices` may be a function; `Registry.Get(key) -> value, state, why`, `Registry.Choices(def) -> list, why` | E | `Register` refuses unknown kinds, levels or scopes, a number whose `min`, `max` or `step` is not finite (or `step` ≤ 0), and a non-function `get`/`set`. `Get` keeps `false` as a value and tells apart `ok`, `missing` and `error` (getter failed); the page shows a failed read as "Unavailable" and a missing one as "Not set", never as Off. `Set` is strict (P1-102): a toggle takes only `true`/`false`; a number must be finite, in range and on its step (refused, never rounded or clamped); a choice must be one of the choices offered now (a failing choices function refuses with its reason); an owner's `set` must answer exactly `true`. Any refusal returns `false, why` and leaves the value as it was. `SETTINGS_CHANGED` fires after an owner's successful `set`. |
 
 Workstreams that need these before this PR merges cherry-pick its shell commit; git applies the identical change cleanly when the PRs meet. Wrapping `AF.OverviewLines`, `AF.Slash` or `SlashCmdList.AUCTIONFOREVERWINDOW` is not allowed: two wrappers from two branches break each other silently.
 
@@ -42,9 +42,9 @@ The same file is `addon/PriceBrokerForever/Style.lua` and `addon/AuctionForeverS
 | `muted` | 9a917e | Labels, secondary values, help | yes |
 | `disabled` | 6b6457 | Disabled controls only (never the only cue) | no |
 | `ok` | 4fd16a | Done, received, within limits, the SELL advice | yes |
-| `warning` | f0a030 | Needs attention; the player can go on | yes |
+| `warning` | f0a030 | Needs attention; the player can go on. Also the WAIT advice (PO decision, §6) | yes |
 | `error` | ff6464 | Blocked, failed, refused, an UNKNOWN purchase | yes |
-| `info` | 6aa8ff | Information, pending work, the WAIT advice, links to details | yes |
+| `info` | 6aa8ff | Information, pending work, links to details | yes |
 
 ### 3.3 Contrast
 
@@ -107,9 +107,11 @@ This keeps the approved decision-first architecture of report 27. It does not re
 
 ### 4.2 Advice and warnings are different things
 
-- **Advice** (SELL, WAIT, BUY, SKIP) is a recommendation. SELL is `ok`. WAIT is `info`, because it is not a problem.
-- The orange `warning` colour is for conditions that need attention: stale data, missing estimate, own competing auction, a quote about to expire. A warning line starts with `[!]` and says what to do: "[!] Prices are 3 h old — the app has not written new ones. Import in the app, then /reload."
-- **Advice never tints a button.** The primary button looks the same whether the advice is SELL or WAIT. The player decides (from F1's conventions, adopted).
+`Style.advice` and `Style.AdviceText(advice)` carry this rule in code: SELL in `ok`, WAIT in `warning` orange, as a word, never with the `[!]` mark.
+
+- **Advice** (SELL, WAIT, BUY, SKIP) is a recommendation. SELL is `ok`. WAIT is orange (`warning` colour), as today: Product Owner decision of 16-12-2026 18:48 UTC. Because WAIT and warnings share a colour, they never share a mark: WAIT is always the word WAIT (with its reason), a warning line always starts with `[!]`. Colour is never the only cue.
+- Apart from WAIT, the orange `warning` colour is for conditions that need attention: stale data, missing estimate, own competing auction, a quote about to expire. A warning line starts with `[!]` and says what to do: "[!] Prices are 3 h old — the app has not written new ones. Import in the app, then /reload."
+- **The Post button follows the advice colour** (green for SELL, orange for WAIT): Product Owner decision of 16-12-2026 18:48 UTC. The button label never changes and it is never disabled by the advice: the player still decides. Other primary buttons (Buy, Confirm, Scan) keep the neutral gold style.
 
 ### 4.3 Estimates are labelled
 
@@ -122,7 +124,7 @@ A daily budget or any figure that is not enforced is shown as information, never
 
 ### 4.4 Buttons
 
-- **One primary button per view**, in gold: the next action, such as Post, Get quote, Confirm purchase or Start scan. Its label is a verb.
+- **One primary button per view**, in gold (the Post button takes the advice colour, §6): the next action, such as Post, Ask price, Confirm purchase or Start scan. Its label is a verb.
 - Secondary buttons use the standard template.
 - **Danger actions** (cannot be undone, or change behaviour persistently) are never primary. They always go through a confirmation (§4.7), and their label says the consequence ("Stop recording the journal").
 - Protected game actions (posting, buying, the scan query) run only from the player's own click on the addon's button. Nothing is automated. A layout change must not change which click sends what.
@@ -200,10 +202,10 @@ The player switches between them with one control, and the choice is remembered.
 
 `docs/audit/ux/31_design_system.html` shows the tokens, status marks, buttons, the three layers on a sell card (compact and expanded), the states of §4.5 and a confirmation dialog. It is drawn inside a 800 × 538 auction house frame at scale 1. It is labelled **PROTOTYPE — not an in-game screenshot**.
 
-## 6. Decisions taken by the coordinator (can be overruled by the Product Owner)
+## 6. Decisions (coordinator, overruled where the Product Owner decided)
 
-1. WAIT advice is `info` (blue), not orange. Orange is reserved for warnings (F1 asked; the PO was also asked by F1).
-2. Advice never tints the primary button (F1's proposal, adopted).
+1. **WAIT advice is orange** (PO, 16-12-2026 18:48 UTC, answering F1's question). This overrules the coordinator's first choice (blue `info`). Orange therefore means "WAIT" or "needs attention"; the two are told apart by the word WAIT versus the `[!]` mark.
+2. **The Post button takes the advice colour** (PO, same message: "different colours"). This overrules F1's proposal of one neutral colour. The advice never disables or relabels the button.
 3. Orange does not mark controls that change behaviour (E's first draft). Those controls carry the text tag "changes behaviour" and, if consequential, a confirmation.
 4. The test panel stays TestUI's (owner: coordinator). F1 and F2 may show the current run as an 18-unit line inside their own layout through `TestUI.StripLine()` (text without colour escapes, plus a `ns.Style` status kind; nil when no run is open) and open the panel with `TestUI.ShowPanel(true)` on click. They never reparent or edit the panel.
 5. The Scanner never requires Price Broker, and Price Broker never requires the Scanner; each shows the other's status only when present.
@@ -213,6 +215,11 @@ The player switches between them with one control, and the choice is remembered.
 Workstreams found two defects in B's code (owner: the coordinator). They are fixed here as separate commits that other branches cherry-pick:
 - `c1733bf`, found by D: the saved-file reader gives an empty Lua table as a list, so a file whose `tc.defs` was empty (only ad-hoc runs, or only the per-load records) was rejected whole as a malformed section and nothing in it was imported. An empty list is now an empty definitions table; a non-empty list stays malformed. Regression test in `test_testcenter.py`.
 - `a2549f5`, found by C: `capture_on` said `calls:partial` without naming the missing functions, so a negative assertion such as "no post was sent" could not be decided even when all posting functions were hooked. It now carries a 4th value with the missing names (`family:NAME ...`, empty when every name is offered). Record layout unchanged otherwise.
+
+### 7.1 Review corrections (PR 129 review, 16-12-2026 19:04)
+
+- **P1-102 SettingsRegistry contract.** `Registry.Get` used `return ok and v or nil`, which turned a getter's legitimate `false` into `nil` and hid getter failures. Now `Get` returns `value, state, why` (`ok` / `missing` / `error`); `Text` shows "Unavailable" or "Not set" instead of Off; the Settings page refuses to toggle a value it could not read and prints the reason. `Set` rejects non-boolean toggles (no truthy coercion), NaN and infinite numbers (also typed as text), off-step numbers (no rounding) and values outside the choices; owner refusals and failing choices functions return their reason; nothing changes on refusal. `Register` rejects non-finite ranges and steps and non-function owners. `Get` falls back to `ns.DEFAULTS` so the effective value is shown.
+- **P1-103 design consistency.** The PR description, this report, the prototype, `Style.lua` (`Style.advice`, button comment) and the workstream instructions now all say: WAIT is orange and is told apart from warnings by its word; the Post button takes the advice colour but the colour never changes its label or whether it can be pressed; other primary buttons keep the gold style. No other visual decision was added.
 
 ## 8. Tests of this delivery
 
@@ -229,8 +236,9 @@ Workstreams found two defects in B's code (owner: the coordinator). They are fix
   - registry kinds, levels and scopes, and the defaults of existing entries;
   - `TestUI.StripLine()` for host layouts.
 - `ShellExtensionTest` also covers owner `get`/`set`, dynamic choices and refusal reasons; `test_missing_capability_is_recorded_not_silence` covers the missing names; `test_empty_definitions_table_is_not_malformed` covers the defs correction.
-- Addon suite: 447 tests pass. App suite: see the PR (one module changed, `testcenter.py`).
+- P1-102: `test_registry_false_missing_and_failed_reads`, `test_registry_strict_numbers_and_definitions`, `test_registry_choices_failure_and_owner_refusal_keep_value`; P1-103: `AdviceTest`.
+- Addon suite: 451 tests pass. App suite: see the PR (one module changed, `testcenter.py`).
 
 ## 9. Limits
 
-The tokens and rules are proposals until the Product Owner reviews the consolidated visual review (brief §55). Contrast and fit are computed, not seen in the game. The dot textures are standard client files expected in Forever (build 71427); if one is missing, the word and mark still carry the state.
+The Product Owner approved the design system and the mockup decisions (16-12-2026 18:46, 18:48, 19:04); they are still not validated in the game. Contrast and fit are computed, not seen in the game. The dot textures are standard client files expected in Forever (build 71427); if one is missing, the word and mark still carry the state.
