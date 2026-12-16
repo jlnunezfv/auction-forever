@@ -658,6 +658,32 @@ function UIx.RefreshPanel()
 end
 
 -- Shows the panel (force: also when the player closed it this session).
+-- One line about the current run, for a host layout (report 31 §4.8):
+-- F1 and F2 may draw it as an 18-unit line in their own frames and call
+-- UIx.ShowPanel(true) when it is clicked. Returns text and a status kind
+-- of ns.Style ("info" running, "pending" waiting or paused, "warning"
+-- interrupted or with problems), or nil when there is no open run. The
+-- panel itself stays TestUI's.
+function UIx.StripLine()
+    local run = UIx.Current()
+    if not run then
+        return nil
+    end
+    local title, _text, _rule, sync = UIx.PanelText(run)
+    local test = TC.TestOf(run)
+    local steps = test and #test.steps or 0
+    local kind = "info"
+    if run.state == "interrupted" or (run.dev or 0) > 0 or (run.cerr or 0) > 0
+            or (run.overflow or 0) + (run.lost or 0) > 0 then
+        kind = "warning"
+    elseif run.state ~= "running" then
+        kind = "pending"
+    end
+    local stepText = run.step > steps and "questions" or string.format("step %d/%d", run.step, steps)
+    return string.format("Test %s, %s, %s. %s", title, stepText, TC.STATE_LABEL[run.state] or run.state,
+        (sync or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")), kind
+end
+
 function UIx.ShowPanel(force)
     if force then
         UIx.hidden = false
