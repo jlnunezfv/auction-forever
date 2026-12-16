@@ -2462,3 +2462,12 @@ for sold shares 0 to 1. Every engine run sets both factors explicitly, adds the 
 both factors neutral and the hidden flow with recounted scans, and the main runs are repeated
 adding up only summary days of known completeness. A separate, minimal change that keeps the
 applied sale factor at 1 while still computing it is proposed, not made.
+
+Version 3 (final review). The check now reads only the houses of your market (server type and
+faction), as the statistics do, instead of every house of the region; the identity search stays
+wider on purpose. The engine comparison with the earlier label baseline first proves where that
+baseline came from (its content hash, scenario, inputs and settings) and compares rows in both
+directions; only a proven, identical baseline counts as a match. Changes that reach prices,
+chances or durations are called indirect effects of the engine, not refits, since the comparison
+does not show how they arise. A factor of 1 is the reference for experiments, not a proven best
+value.

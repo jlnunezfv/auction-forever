@@ -10,7 +10,7 @@ Everything here runs offline, on throwaway copies of a backup:
 
 Nothing in the app changes. The live databases, statistics, export, pricing and settings are untouched. No factor is activated, frozen, recalibrated or replaced, no consumer is migrated and no model is fitted.
 
-**Status:** version 2, after the independent review of 15-12-2026 (§13–§16). **Unmerged until independent review and explicit approval.**
+**Status:** version 3, after the final review of 16-12-2026 (§17), which authorised the merge after the two corrections of §17. Factor 1 is the experimental reference, not a statistically proven optimal factor. Nothing is activated.
 
 **Baseline.** The 10E results are used as an explicitly versioned exploratory baseline: labelintegrity v2, labelimpact v3, results `0b0f2b71…`. They are recorded in the output header and are not approved rules.
 
@@ -540,7 +540,7 @@ The retention-safe runs add up only the summary days of known completeness and k
 **Decomposition** (54,667 market rows):
 
 - **Direct:** the velocity ratio per row. Rows that are not a ratio are counted apart: 231 rows have zero velocity in the base (234 under C2), 3 go to zero under C2, and none are missing or undefined.
-- **Refits:** the market rows whose change reaches prices, chances, durations or decision fields. For every factor-only pair, 8,962 market rows change only in direct fields; all the others also move through the engine's refits.
+- **Indirect engine effects:** the market rows whose change reaches prices, chances, durations or decision fields. For every factor-only pair, 8,962 market rows change only in direct fields; all the others also change downstream fields. The comparison shows downstream changes, not whether they come from a deterministic derivation or a re-estimated parameter (§17.2). (Version 2 called these refits.)
 - **Total:** the market rows whose export changes above threshold.
 
 | Pair | Direct (median) | Price rows | Probability rows | Duration rows | Decision rows | Above export threshold |
@@ -588,7 +588,7 @@ The factor effects are untouched by completeness: a multiplier does not depend o
 - **Question 8 (is C2 dominant with both factors neutral?).** Yes: C2 with both factors neutral moves 83.0 % of market rows above threshold, more than any factor alone (17.1–44.8 %). Probabilities move on 54,515 rows.
 - **Question 9 (robust to completeness limits?).** Yes for these runs: the factor pairs are identical with retention-safe rollups, and C2 agrees at Jaccard 0.996.
 
-**Engine refits.** Most of a factor's total effect is not the multiplier itself. Only 8,962 market rows change in direct fields alone; chances move on about 44,400 rows through the sell-time model's demand series. No replacement multiplier is fitted.
+**Indirect engine effects.** Most of a factor's total effect is not the multiplier itself. Only 8,962 market rows change in direct fields alone; chances change on about 44,400 rows. The sell-time model reads the scaled demand series, which is the likely path, but the comparison itself only shows that the fields changed. No replacement multiplier is fitted.
 
 
 ### 13.6 P1-81 — Reproducibility and scientific claims: **Partially confirmed**
@@ -598,7 +598,7 @@ The factor effects are untouched by completeness: a multiplier does not depend o
 - **Preflight.** `analyse` now runs `correctionimpact.preflight` (no row after the stored run, one vintage), as the engine runs already did.
 - **Evidence vintage** is covered by the same preflight (posts, mails, scans and API rows after the run time refuse the backup).
 - **Binding.** The output header records the source fingerprints, the effective settings (`tuning.clean`), the preflight counts and the code hash. Each engine run records its factor settings as they stood inside the factor context.
-- **10E baseline.** Verified from its file (`--baseline`): the results hash is recomputed and compared with the recorded hash and the constant. F1 is compared row by row with the 10E S0r run (`--baseline-run`).
+- **10E baseline.** Verified from its file (`--baseline`): the results hash is recomputed and compared with the recorded hash and the constant. F1 is compared row by row with the 10E S0r run (`--baseline-run`); version 3 verifies that run's provenance first (§17.1).
 - **Identities.** Scenario execution identity and report aggregation identity are kept apart (`codeidentity`, as in 10E). The engine runs are made from a `git archive` of 27ce8b1.
 - **No overwrite.** `analyse` and `impact` refuse an existing output file.
 - **Intervals.** An interval is reported only with at least 95 % valid draws and 20 item clusters; otherwise it is marked not reported, with the reason. Segments with fewer than 30 auctions or 10 items are marked unsupported (stack 20+, snapshot gap ≤ 1 h and > 2 h here).
@@ -688,3 +688,92 @@ A backup taken after 20 December does not by itself make recalibration possible.
 - Historical identity does **not** change the mail pairing on this backup.
 - API-compatible ids reproduce almost all of the historical sample (184 of 189). LIFO guesses are mostly consistent with the API evidence available, even though they are not confirmed.
 
+
+## 17. Final review of 16-12-2026 (version 3)
+
+The final review approved the architecture, the scientific analysis, the reproduction of the historical factor, the additional scenarios and the retention-safe sensitivity. It authorised the merge after two localised corrections. **Factor 1 is approved as the experimental reference, not as a statistically proven optimal factor.** No evidence here establishes an optimal non-neutral global factor.
+
+**Reproduction.** Code 924a5aa, frozen with `git archive`:
+
+- **Analysis:** run twice on fresh copies, identical, `results_sha256` 7bd4c644…. Every number of §13 is unchanged; the only addition is the market scope of §17.2.
+- **Impact report:** run twice, identical, `results_sha256` 1c963c69….
+- **Engine runs:** the twelve runs of §13.5 are read as they are, not repeated. Execution identity against 27ce8b1 is compatible with nothing changed in the closure. The names the runs saw (`DEMANDFACTORS_VERSION`, `LABEL_BASELINE`, `FIELD_GROUPS`) are kept; the report-only additions are new inert constants (`DEMANDFACTORS_REPORT_VERSION` 3, `S0R_CONTENT_SHA256`, `REPORT_FIELD_GROUPS`, …).
+
+### 17.1 P1-81b — Baseline provenance and equality: **Confirmed**
+
+**Finding.** Version 2 compared F1 with any file given as `--baseline-run`. It checked neither the file's provenance nor rows present on one side only (it counted F1's rows found identical in the baseline). An unverified comparison could therefore read as an acceptance success.
+
+**Correction.** The comparison now has exactly one of four states:
+
+| State | Meaning | Acceptance evidence |
+|---|---|---|
+| `verified_identical` | provenance verified; rows and export identical in both directions | yes |
+| `verified_different` | provenance verified; some row or export entry missing, added or different | no |
+| `not_supplied` | no baseline run given | no |
+| `unverifiable` | unreadable, not a run file, or a provenance check failed (listed) | no |
+
+**Provenance checks:**
+
+- the content hash recomputed from the file equals the file's own;
+- it equals the S0r hash listed in the run manifest of the verified 10E report (5645cfd5…, pinned as `S0R_CONTENT_SHA256`);
+- scenario identity: name S0r, no label flag, full rebuild;
+- inputs equal to F1's except the engine trees (`code_sha256`, `stored_code`), each verified by its own execution identity;
+- effective settings equal.
+
+**Equality** is compared in both directions for the statistics rows and the export entries: only in F1, only in the baseline, shared identical, shared different.
+
+**Real backup:** `verified_identical`. 109,334 rows and 54,436 export entries on each side, none only on one side, none different.
+
+**Factor semantics.** S0r ran the production D1, dormant under the PR 4 identity rule (3 accepted joins, fewer than 30), and D4 off. F1 sets both off explicitly. The two agree only while D1 stays dormant.
+
+**Tests:** not supplied; verified identical; verified different with rows missing on each side, an extra row and a changed export entry; missing rows alone make it different; unverifiable for a wrong own hash, label flags, another scenario name, a retention run, other settings, another backup stamp, a hash not listed in the 10E report, an unreadable or missing file; different engine trees allowed.
+
+**Residual limitation:** the 10E report's run manifest is in its header, which its results hash does not cover. The S0r hash is therefore pinned in the code as well.
+
+### 17.2 P1-82 — Market scope and attribution: **Confirmed (no numerical change on this backup)**
+
+**Finding.** Version 2 passed every house with snapshots in the region to the check, while the scope written is `pve_horde`. Production (`kpis` → `analysis.market_v2`) passes only the houses of one market: houses with snapshots grouped by server type and faction (`markets.MARKET_SQL`).
+
+**Correction.** The check now uses the production market houses of `pve_horde` (`pitbacktest.market_houses`). `market_scope` reports each population apart:
+
+| Population | Houses (real backup) | Use |
+|---|---|---|
+| Production market houses (`pve_horde`) | 114 | the check, the factor, the reproduction |
+| Every house with snapshots (version 2) | 114 | none now; reported for comparison |
+| Identity search (every house with auctions) | 114, 116, 117, 119, 121, 125 | the identity audit only, wider on purpose: cross-house ambiguity is only visible there |
+
+On this backup the region has snapshots for house 114 only, so the historical reproduction and every figure are unchanged. On a database with more houses, version 2 would have mixed markets.
+
+**Not reproduced:** production also drops a market house whose statistics it cannot read (`house_market` None). That is not reproduced here.
+
+**Attribution.** "Refit" is no longer used for what the comparison shows. The field groups are now:
+
+- **multiplier:** the fields `market_v2` scales deterministically by the factor (`miss_rate`, `velocity_per_hour`, the demand series via `_scaled`);
+- **derived:** arithmetic on them (`days_of_supply` = listed units / velocity);
+- **indirect engine effects:** price, probability, duration and decision fields that changed downstream.
+
+The comparison shows that downstream fields changed. It does not show whether through a deterministic derivation or a re-estimated parameter. **Actual parameter refits are not measured.**
+
+| Pair | Direct only | Direct and indirect | Indirect only | Market rows changed |
+|---|---|---|---|---|
+| Factor-only pairs (F1 → FH, FW, FD4, FD4R; FW → FH; FD4R → FD4) | 8,962 | 45,705 | 0 | 54,667 |
+| Factor pairs under C2 (FC2N → FC2H, FC2W) | 9,177 | 45,490 | 0 | 54,667 |
+| F1 → FC2N (labels, factors neutral) | 0 | 38,356 | 16,161 | 54,517 |
+| FH → FC2H | 0 | 38,444 | 16,073 | 54,517 |
+
+A factor never reaches a downstream field without changing a direct field, as expected of a multiplier. The label rules change downstream fields on 16,161 rows whose direct fields stay the same.
+
+**Tests:** the check's houses are the market houses; `market_scope` reports the version-2 population and the wider identity search apart; field groups separate multiplier, derived and indirect, with no group called a refit.
+
+### 17.3 Findings preserved
+
+- Historical D1 1.3333 reproduced; the 189 historical observations remain exploratory.
+- 184 API-compatible, 182 engine-included, 177 both.
+- 3 reliable client ids compatible with API evidence, but no confirmed client-to-API identity.
+- No change in mail pairing on this backup under the historical identity rule.
+- Engine-exact weighted ratio 0.928 and units ratio 1.061; API-compatible units ratio 0.951.
+- C2 remains dominant with neutral factors.
+- D4 measures inventory observations, not identified hidden sales. Irregular scan intervals rule out a simple per-scan to per-hour reading.
+- Retention-safe effects agree closely with the full rebuild.
+
+**Next:** a separate, minimal D1 safety PR (neutral applied D1, diagnostics kept), then PR 10G's readiness gate. Nothing is activated.
