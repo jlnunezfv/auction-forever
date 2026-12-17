@@ -181,8 +181,9 @@ only drops `resolveAsk` when it redraws the "resolve" branch, and `BUY_UPDATED` 
 elsewhere (`/pbf buy bought`, or the Diagnostics control of E) while the tab is hidden; purchase B is sent and
 becomes UNKNOWN. Back on the Buy tab the pending choice is still "failed", so step 2 shows B's terms under a
 choice made while looking at A, and one click records B as not arrived (its units given back). The same
-happens when a click races the redraw. Test `test_answer_chosen_for_a_purchase_resolved_elsewhere_does_not_apply_to_the_next`
-reproduced it on the old code path (the stale click resolved B).
+happens when a click races the redraw. (Reproduced by reading the code path; the new test
+`test_answer_chosen_for_a_purchase_resolved_elsewhere_does_not_apply_to_the_next` uses APIs added by the fix, so it
+was not run against the old code.)
 
 **Minimal correction.**
 
