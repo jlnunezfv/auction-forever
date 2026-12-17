@@ -277,9 +277,9 @@ class ScannerStripTest(SellTabCase):
         self.assertTrue(s.scan.enabled)
         s.scan.Click(s.scan)
         s.send.Click(s.send)
-        house = self.ui.controls.house
-        house.Click(house)
-        self.assertEqual(list(self.lua.globals().Mock.scannerCalls.values()), ["scan", "send", "house"])
+        # the Scanner's auction house is set on the Settings page (10G.2-E), not in Sell
+        self.assertIsNone(self.ui.controls.house)
+        self.assertEqual(list(self.lua.globals().Mock.scannerCalls.values()), ["scan", "send"])
         self.lua.execute("Mock.scanner.busy = true; Mock.scanner.message = 'Scan progress: 40%'")
         self.ui.RefreshScanner(self.ui)
         self.assertIn("Scanning:|r Scan progress: 40%", s.text.text)
