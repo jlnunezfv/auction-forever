@@ -1,0 +1,12 @@
+T	TC-02	1	reload_expected	test_center	P0	4	0	0	1	1	24		Guided run across an expected reload
+P	data	game	app_data		1	-	0	-	The app's data file is loaded
+P	ah	game	ah_open		1	-	0	-	The auction house is open
+S	browse	not_allowed	ah,calls	0	-	0	In the Sell tab, click any item in your bags and wait until its auctions are shown. Do not post it.
+S	save	expected		0	-	0	Press Save evidence (Reload UI) in this panel. The run continues after the reload.
+S	after	allowed	ah	0	-	0	After the reload, open the auction house again and click the Sell tab.
+O	After the reload, did the panel show the run at its third step without asking you to start again?
+A	tc.run_record_complete
+A	tc.checkpoint_at_expected_reload
+A	tc.no_seq_gap
+A	tc.no_post_sent
+R	none: nothing is posted or bought

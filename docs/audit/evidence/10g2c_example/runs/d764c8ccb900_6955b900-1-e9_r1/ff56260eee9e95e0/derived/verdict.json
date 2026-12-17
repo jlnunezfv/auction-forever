@@ -1,0 +1,47 @@
+{
+ "definition_sha": "862da4d4",
+ "evidence": {
+  "gaps": [],
+  "note": "complete for the run's required assertions",
+  "value": "complete"
+ },
+ "execution": {
+  "note": "steps done (not a verdict)",
+  "state": "done",
+  "value": "done"
+ },
+ "observation": {
+  "answers": {
+   "1": "a"
+  },
+  "invalid": [],
+  "missing": [],
+  "note": "1 of 1 required answer(s) valid",
+  "required": 1,
+  "value": "as_expected"
+ },
+ "review_required": false,
+ "run_id": "d764c8ccb900:6955b900-1-e9:r1",
+ "run_rev": 8,
+ "technical": {
+  "deliberate_deviations": [],
+  "reasons": [],
+  "unexpected_deviations": [],
+  "value": "pass"
+ },
+ "test_id": "TC-02",
+ "test_version": 1,
+ "versions": {
+  "addon": "test",
+  "assertions": {
+   "tc.checkpoint_at_expected_reload": 1,
+   "tc.no_post_sent": 1,
+   "tc.no_seq_gap": 1,
+   "tc.run_record_complete": 1
+  },
+  "data_generated_at": 1767218400,
+  "engine": "10g2c-2",
+  "scope": "the installed release is not known: the run was made on Price Broker test",
+  "verdict": "10g2c-1"
+ }
+}

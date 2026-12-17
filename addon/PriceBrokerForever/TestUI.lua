@@ -245,7 +245,7 @@ function UIx.RefreshTestsPage(page)
     page.header:SetText(head .. "\nEvidence: " .. TC.SyncLabel(nil) .. ". " .. TC.ReceiptLine())
     local nextTest = TC.NextCompatible()
     page.nextButton:SetEnabled(nextTest ~= nil)
-    local canSave, saveWhy = TC.CanSave()
+    local canSave, saveWhy = TC.ReloadCheck()
     page.saveButton:SetEnabled(canSave)
     page.saveButton.why = saveWhy
     local entries = ListEntries()
@@ -652,7 +652,7 @@ function UIx.RefreshPanel()
     p.mark:SetEnabled(run ~= nil)
     p.shot:SetEnabled(run ~= nil and Screenshot ~= nil)
     p.stop:SetEnabled(run ~= nil)
-    local canSave, why = TC.CanSave()
+    local canSave, why = TC.ReloadCheck()
     p.save:SetEnabled(canSave)
     p.save.why = why
 end

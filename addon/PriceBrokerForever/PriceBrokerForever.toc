@@ -26,3 +26,4 @@ Diag.lua
 AFWindow.lua
 TestCenter.lua
 TestUI.lua
+TestVerdicts.lua

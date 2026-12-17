@@ -93,6 +93,29 @@ def test_versions_are_unique_and_above_the_baseline():
         migrations.step(migrations.BASELINE, "too low")(lambda conn: None)
 
 
+def test_the_steps_have_no_gap():
+    # 10G.2 consolidated review: a build with step 30 but not 29 would stamp
+    # v30 and later skip 29 for ever. Steps must be contiguous.
+    assert migrations.gaps() == []
+
+
+def test_a_build_with_a_missing_step_refuses_to_update(tmp_path, monkeypatch):
+    path = tmp_path / "history.db"
+    _version_13(path)
+    ran = []
+    first = migrations.STEPS[0]
+    monkeypatch.setattr(migrations, "STEPS", [
+        migrations.Step(first.version, first.text, lambda conn: (ran.append(14), first.run(conn))),
+        migrations.Step(first.version + 2, "after a gap", lambda conn: ran.append(16))])
+    assert migrations.gaps() == [first.version + 1]
+    with pytest.raises(RuntimeError, match="missing"):
+        HistoryDB(path)
+    assert ran == []                                        # nothing ran, nothing stamped
+    conn = dbfiles.connect(path)
+    assert conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "13"
+    conn.close()
+
+
 # -- realm-house cache ------------------------------------------------------------------
 def _db(path):
     db = HistoryDB(path)
