@@ -52,6 +52,65 @@ FAMILY_EVENTS = {
 STEP_ENDS = ("interrupted", "pause", "stop", "expired", "abandoned")
 
 
+class Result(list):
+    """Rows of one query, as a cursor would give them."""
+    cols: list = []
+
+    def fetchone(self):
+        return self[0] if self else None
+
+    def fetchall(self):
+        return list(self)
+
+
+def _key(sql: str, args) -> str:
+    return json.dumps([" ".join(sql.split()), list(args)], ensure_ascii=False, default=str)
+
+
+class Source:
+    """Every database read of the engine goes through a Source (review
+    P0-106): the live one reads the database and keeps each query with its
+    exact rows (the package's ``raw/inputs.json``: provenance and scope are
+    the query itself); a replay Source answers from such a log, so a package
+    can be evaluated again without the database."""
+
+    def __init__(self, conn: sqlite3.Connection | None = None, log: dict | None = None):
+        self.conn = conn
+        self.replay = log is not None
+        self.log: dict = dict(log or {})
+
+    def execute(self, sql: str, args=()) -> Result:
+        key = _key(sql, args)
+        if self.replay:
+            if key not in self.log:
+                raise LookupError("this query is not in the package's inputs")
+            got = self.log[key]
+        else:
+            assert self.conn is not None
+            try:
+                cur = self.conn.execute(sql, tuple(args))
+                got = {"cols": [d[0] for d in cur.description or []],
+                       "rows": [list(r) for r in cur.fetchall()]}
+            except sqlite3.OperationalError as exc:
+                got = {"error": str(exc)}
+            self.log[key] = got
+        if "error" in got:
+            raise sqlite3.OperationalError(got["error"])
+        out = Result(tuple(r) for r in got["rows"])
+        out.cols = list(got["cols"])
+        return out
+
+    def value(self, name: str, fn: Callable[[], object]):
+        key = _key(name, ())
+        if self.replay:
+            if key not in self.log:
+                raise LookupError(f"{name} is not in the package's inputs")
+            return self.log[key]["value"]
+        val = json.loads(json.dumps(fn(), default=str))
+        self.log[key] = {"value": val}
+        return val
+
+
 @dataclass
 class Rec:
     session: str
@@ -77,7 +136,7 @@ class Rec:
 
 @dataclass
 class Ctx:
-    conn: sqlite3.Connection
+    conn: sqlite3.Connection | None
     region: str
     run_id: str
     install: str
@@ -89,13 +148,14 @@ class Ctx:
     observations: list[str]
     evidence: dict
     sessions: list[str] = field(default_factory=list)
+    src: Source = field(default_factory=Source)
 
     def of(self, kind: str, step: int | None = None) -> list[Rec]:
         return [r for r in self.records if r.kind == kind
                 and (step is None or r.v(0) == str(step))]
 
     def stored(self, session: str, lo: int, hi: int) -> int:
-        return self.conn.execute("SELECT COUNT(*) FROM tc_event WHERE install=? AND session=?"
+        return self.src.execute("SELECT COUNT(*) FROM tc_event WHERE install=? AND session=?"
                                  " AND seq BETWEEN ? AND ?",
                                  (self.install, session, lo, hi)).fetchone()[0]
 
@@ -145,28 +205,34 @@ def parse_definition(raw: str) -> dict:
     return out
 
 
-def context(conn: sqlite3.Connection, region: str, run_id: str) -> Ctx | None:
-    row = conn.execute("SELECT * FROM tc_run WHERE run_id=?", (run_id,)).fetchone()
-    if row is None:
+def context(conn: sqlite3.Connection | None, region: str, run_id: str,
+            src: Source | None = None) -> Ctx | None:
+    """The run's evidence, read through ``src`` (a live Source on ``conn``
+    by default, or a replay of a package's inputs)."""
+    src = src or Source(conn)
+    res = src.execute("SELECT * FROM tc_run WHERE run_id=?", (run_id,))
+    if not res:
         return None
-    cols = [d[0] for d in conn.execute("SELECT * FROM tc_run LIMIT 0").description]
-    run = dict(zip(cols, row))
+    run = dict(zip(res.cols, res[0]))
     recs = [Rec(s, q, k, a, json.loads(v or "[]"), json.loads(f or "{}"), rid)
-            for s, q, k, a, v, f, rid in conn.execute(
+            for s, q, k, a, v, f, rid in src.execute(
                 "SELECT session, seq, kind, at, values_json, flags_json, run_id FROM tc_event"
-                " WHERE run_id=?", (run_id,))]
+                " WHERE run_id=? ORDER BY session, seq", (run_id,))]
     first: dict[str, tuple] = {}
     for r in recs:
         first[r.session] = min(first.get(r.session, (r.at, r.seq)), (r.at, r.seq))
     sessions = sorted(first, key=lambda s: first[s])
     recs.sort(key=lambda r: (sessions.index(r.session), r.seq))
-    d = conn.execute("SELECT raw FROM tc_def WHERE test_sha=?",
-                     (run["test_sha"] or "",)).fetchone()
+    d = src.execute("SELECT raw FROM tc_def WHERE test_sha=?",
+                    (run["test_sha"] or "",)).fetchone()
     definition = parse_definition(d[0]) if d else {"steps": [], "prereqs": [],
                                                    "observations": [], "assertions": []}
+    ev = src.value(f"testcenter.run_evidence {run_id}",
+                   lambda: testcenter.run_evidence(conn, run_id) if conn is not None else {})
+    assert isinstance(ev, dict)
     return Ctx(conn, region, run_id, run["install"], run, recs, definition["steps"],
                definition["prereqs"], definition["assertions"], definition["observations"],
-               testcenter.run_evidence(conn, run_id), sessions)
+               ev, sessions, src)
 
 
 def required_assertions(ctx: Ctx) -> list[str]:
@@ -286,7 +352,7 @@ def capture_intervals(ctx: Ctx, family: str, needs: tuple[str, ...] = ()) -> lis
 
         for r in recs:
             k = r.kind
-            n = int(r.v(0)) if (r.v(0) or "").isdigit() else None
+            n = int(r.v(0) or 0) if (r.v(0) or "").isdigit() else None
             if k == "step":
                 close(r)
                 if r.v(3) == "running" and n in captures:
@@ -459,7 +525,7 @@ def a_no_seq_gap(ctx: Ctx) -> dict:
         missing.append("the run's end record is not stored (run not finished)")
     if ctx.run.get("lost"):
         missing.append(f"{ctx.run['lost']} control record(s) lost (buffer full)")
-    rejected = ctx.conn.execute(
+    rejected = ctx.src.execute(
         "SELECT COUNT(*) FROM tc_rejected r JOIN tc_file_state f ON f.last_ok_sha256 ="
         " r.file_sha256 WHERE r.part='tev' AND f.installs LIKE ?",
         (f'%"{ctx.install}"%',)).fetchone()[0]
@@ -499,7 +565,7 @@ def a_no_post_sent(ctx: Ctx) -> dict:
     logged: list = []
     unrelated = 0
     try:
-        rows = ctx.conn.execute(
+        rows = ctx.src.execute(
             "SELECT posted_at, item_id, quantity, market FROM my_posts WHERE region=? AND"
             " character=? AND posted_at BETWEEN ? AND ?",
             (ctx.region, ctx.run.get("character") or "", *(_span(ctx) or (0, -1)))).fetchall()
@@ -617,7 +683,7 @@ def _receipts_after(ctx: Ctx, rec: Rec) -> list[Rec]:
     """Receipt records (written without a run) of the run's install in
     sessions after the one of ``rec``."""
     t0 = rec.at
-    rows = ctx.conn.execute("SELECT session, seq, kind, at, values_json, flags_json, run_id FROM"
+    rows = ctx.src.execute("SELECT session, seq, kind, at, values_json, flags_json, run_id FROM"
                             " tc_event WHERE install=? AND kind='receipt' AND at>=? AND"
                             " session<>? ORDER BY at, seq", (ctx.install, t0, rec.session))
     return [Rec(s, q, k, a, json.loads(v), json.loads(f), rid) for s, q, k, a, v, f, rid in rows]
@@ -631,9 +697,9 @@ def a_receipt_matches_install(ctx: Ctx) -> dict:
     if not rs:
         return result("inconclusive", ["no receipt record of a later load of this install is"
                                        " stored yet"])
-    files = {f for (f,) in ctx.conn.execute("SELECT DISTINCT file_sha256 FROM tc_event WHERE"
+    files = {f for (f,) in ctx.src.execute("SELECT DISTINCT file_sha256 FROM tc_event WHERE"
                                             " install=?", (ctx.install,))}
-    files |= {f for (f,) in ctx.conn.execute("SELECT last_ok_sha256 FROM tc_file_state WHERE"
+    files |= {f for (f,) in ctx.src.execute("SELECT last_ok_sha256 FROM tc_file_state WHERE"
                                              " installs LIKE ?", (f'%"{ctx.install}"%',)) if f}
     for r in rs:
         state, sha, mism = r.v(0), r.v(2) or "", r.v(6) or "0"
@@ -669,7 +735,7 @@ def a_acked_records_removed(ctx: Ctx) -> dict:
     before = [x for x in ctx.records if ctx.sessions.index(x.session)
               < (ctx.sessions.index(r.session) if r.session in ctx.sessions
                  else len(ctx.sessions))]
-    newest = ctx.conn.execute("SELECT present FROM tc_file_state WHERE installs LIKE ? AND"
+    newest = ctx.src.execute("SELECT present FROM tc_file_state WHERE installs LIKE ? AND"
                               " last_ok_at IS NOT NULL ORDER BY last_ok_at DESC LIMIT 1",
                               (f'%"{ctx.install}"%',)).fetchone()
     if not newest or not newest[0]:
@@ -721,7 +787,7 @@ def _journal_coverage(ctx: Ctx, lo: int, hi: int, need_on: bool) -> dict:
     asked) a recorded check that the journal was recording."""
     missing: list[str] = []
     try:
-        row = ctx.conn.execute("SELECT activated_at, last_imported_at FROM dj_install WHERE"
+        row = ctx.src.execute("SELECT activated_at, last_imported_at FROM dj_install WHERE"
                                " region=? AND install=?", (ctx.region, ctx.install)).fetchone()
     except sqlite3.OperationalError:
         row = None
@@ -733,7 +799,7 @@ def _journal_coverage(ctx: Ctx, lo: int, hi: int, need_on: bool) -> dict:
         if row[1] is None or row[1] < hi:
             missing.append("the journal was not imported after the window")
     try:
-        gaps = ctx.conn.execute(
+        gaps = ctx.src.execute(
             "SELECT COUNT(*) FROM dj_gap WHERE region=? AND install=? AND resolved_at IS NULL"
             f" AND session IN ({','.join('?' * len(ctx.sessions))})",
             (ctx.region, ctx.install, *ctx.sessions)).fetchone()[0] if ctx.sessions else 0
@@ -759,7 +825,7 @@ def a_dj_no_record_for_key(ctx: Ctx) -> dict:
         return result("inconclusive", ["the run is not finished"])
     char = ctx.run.get("character") or ""
     try:
-        found = ctx.conn.execute(
+        found = ctx.src.execute(
             "SELECT 'decision', decision_id FROM dj_decision WHERE region=? AND character=? AND"
             " item_id=? AND at BETWEEN ? AND ? UNION ALL SELECT 'opportunity', opportunity_id"
             " FROM dj_opportunity WHERE region=? AND character=? AND item_id=? AND"
@@ -787,11 +853,11 @@ def a_ledger_vendor_sale_recorded(ctx: Ctx) -> dict:
                                        else "the run is not finished"])
     char = ctx.run.get("character") or ""
     try:
-        rows = ctx.conn.execute(
+        rows = ctx.src.execute(
             "SELECT at, amount, count FROM gold_ledger WHERE region=? AND character=? AND"
             " source='vendor_sell' AND item_id=? AND at BETWEEN ? AND ?",
             (ctx.region, char, int(item), span[0], span[1] + 60)).fetchall()
-        seen = ctx.conn.execute("SELECT updated_at FROM gold_characters WHERE region=? AND"
+        seen = ctx.src.execute("SELECT updated_at FROM gold_characters WHERE region=? AND"
                                 " character=?", (ctx.region, char)).fetchone()
     except sqlite3.OperationalError:
         rows, seen = [], None
@@ -811,7 +877,7 @@ def a_dj_no_new_record_while_off(ctx: Ctx) -> dict:
     if start is None or end is None or end.kind != "step_done":
         return result("inconclusive", ["step 1 (journal off) was not completed"])
     try:
-        found = ctx.conn.execute(
+        found = ctx.src.execute(
             "SELECT decision_id FROM dj_decision WHERE region=? AND install=? AND session=? AND"
             " at BETWEEN ? AND ?", (ctx.region, ctx.install, start.session, start.at,
                                     end.at)).fetchall()
@@ -924,11 +990,23 @@ def evaluate(ctx: Ctx, aid: str) -> dict:
             "kind": a.kind if a else "unknown", **out}
 
 
+def evaluate_ctx(ctx: Ctx) -> list[dict]:
+    return [evaluate(ctx, a) for a in required_assertions(ctx)]
+
+
 def evaluate_run(conn: sqlite3.Connection, region: str, run_id: str) -> dict:
     """Every required assertion of the run, evaluated now."""
     ctx = context(conn, region, run_id)
     if ctx is None:
         return {"run_id": run_id, "available": False, "results": []}
     return {"run_id": run_id, "available": True, "engine": ENGINE_VERSION,
-            "definition_stored": bool(ctx.steps),
-            "results": [evaluate(ctx, a) for a in required_assertions(ctx)]}
+            "definition_stored": bool(ctx.steps), "results": evaluate_ctx(ctx),
+            "inputs": ctx.src.log}
+
+
+def replay(inputs: dict, region: str, run_id: str) -> list[dict]:
+    """The assertions evaluated again from a package's recorded inputs only."""
+    ctx = context(None, region, run_id, Source(log=inputs))
+    if ctx is None:
+        raise ValueError("the run is not in the inputs")
+    return evaluate_ctx(ctx)

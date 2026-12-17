@@ -231,7 +231,7 @@ def test_a_technical_fail_is_never_accepted_as_passed(tmp_path):
     rid = _tc02(case, post=True)
     db = _db(tmp_path)
     _import(case, at, db)
-    pkg = evidencepkg.build(db.conn, "eu", rid, tmp_path / "ev", "", NOW)
+    pkg = evidencepkg.build(db.conn, "eu", rid, tmp_path / "evidence", "", NOW)
     db.conn.execute(evidencepkg.PACKAGE_SQL, pkg["row"])
     with pytest.raises(ValueError, match="cannot be accepted"):
         verdicts.acceptance_args(db.conn, pkg["package_sha"], "accepted")
@@ -330,7 +330,7 @@ def test_visual_test_is_never_a_technical_pass(tmp_path):
     v = verdicts.run_verdict(db.conn, "eu", run.id)
     assert v["technical"]["value"] == "not_applicable"
     assert v["label"] == "Visual test: as expected — evidence package to build"
-    pkg = evidencepkg.build(db.conn, "eu", run.id, tmp_path / "ev", "", NOW)
+    pkg = evidencepkg.build(db.conn, "eu", run.id, tmp_path / "evidence", "", NOW)
     db.conn.execute(evidencepkg.PACKAGE_SQL, pkg["row"])
     db.conn.execute(verdicts.REVIEW_SQL, verdicts.review_args(
         db.conn, pkg["package_sha"], "ChatGPT", "src", "approved", now=NOW + 1))
@@ -421,7 +421,7 @@ def test_package_contents_are_minimal_and_verifiable(tmp_path):
     assert "ACC1" not in blob and "WTF" not in blob       # no account folder
     assert (folder / "summary.md").read_text(encoding="utf-8").startswith("# Evidence package")
     (folder / "derived" / "assertions.json").write_text("[]", encoding="utf-8")
-    assert any("sha256 differs" in p for p in evidencepkg.verify(folder))
+    assert any("differs from its sha256" in p for p in evidencepkg.verify(folder))
 
 
 def test_data_lua_carries_verdicts_and_still_parses(tmp_path):
@@ -756,3 +756,79 @@ def test_paused_and_resumed_capture_is_covered_and_the_pause_is_outside_the_scop
     r = _post(db, rid, None)
     assert r["status"] == "inconclusive"
     assert any("no capture window naming calls" in m for m in r["coverage"]["missing"])
+
+
+# ---- review P0-106: reproducible packages, integrity before Passed -----------------------
+
+def _accepted(tmp_path):
+    db, rid = _tc02_db(tmp_path)
+    root = tmp_path / "evidence"
+    pkg = evidencepkg.build(db.conn, "eu", rid, root, "", NOW)
+    db.conn.execute(evidencepkg.PACKAGE_SQL, pkg["row"])
+    db.conn.execute(verdicts.REVIEW_SQL, verdicts.review_args(
+        db.conn, pkg["package_sha"], "ChatGPT", "src", "approved", now=NOW + 1))
+    db.conn.execute(verdicts.ACCEPTANCE_SQL, verdicts.acceptance_args(
+        db.conn, pkg["package_sha"], "accepted", now=NOW + 2))
+    return db, rid, root, pkg
+
+
+def test_package_is_reproduced_from_its_inputs_alone(tmp_path):
+    db, rid, root, pkg = _accepted(tmp_path)
+    folder = root / pkg["folder"]
+    assert pkg["problems"] == [] and evidencepkg.reproduce(folder) == []
+    inputs = json.loads((folder / "raw" / "inputs.json").read_text(encoding="utf-8"))
+    assert any("my_posts" in k for k in inputs)          # the external post log and its scope
+    assert any("tc_event" in k for k in inputs)
+    # a changed input is detected by the hashes; a changed derivation by the replay
+    out = json.loads((folder / "derived" / "assertions.json").read_text(encoding="utf-8"))
+    out[0]["status"] = "fail"
+    (folder / "derived" / "assertions.json").write_text(json.dumps(out), encoding="utf-8")
+    assert evidencepkg.reproduce(folder)
+
+
+def test_a_damaged_or_missing_package_is_never_passed(tmp_path):
+    import shutil
+    db, rid, root, pkg = _accepted(tmp_path)
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert v["passed"] and v["package"]["integrity"] == "verified"
+    folder = root / pkg["folder"]
+    (folder / "summary.md").write_text("edited", encoding="utf-8")
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert not v["passed"] and v["package"]["integrity"] == "damaged"
+    assert v["label"].startswith("Acceptance recorded, but the evidence package is damaged")
+    # building again with the same evidence reports the damage, never hides it
+    again = evidencepkg.build(db.conn, "eu", rid, root, "", NOW + 5)
+    assert not again["new"] and any("summary.md" in p for p in again["problems"])
+    shutil.rmtree(folder)
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert not v["passed"] and any("missing" in p for p in v["package"]["integrity_problems"])
+
+
+def test_verify_refuses_unsafe_paths_and_unlisted_files(tmp_path):
+    db, rid, root, pkg = _accepted(tmp_path)
+    folder = root / pkg["folder"]
+    (folder / "extra.txt").write_text("x", encoding="utf-8")
+    assert any("not listed" in p for p in evidencepkg.verify(folder))
+    (folder / "extra.txt").unlink()
+    m = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    m["files"]["../outside.json"] = "0" * 64
+    (folder / "manifest.json").write_bytes(evidencepkg._dump(m))
+    problems = evidencepkg.verify(folder, pkg["package_sha"])
+    assert any("unsafe path" in p for p in problems)
+    assert any("identity differs" in p for p in problems)
+
+
+def test_an_external_evidence_change_withdraws_passed_without_changing_the_label(tmp_path):
+    # expected discovery: the evidential basis can change while the short
+    # technical result stays the same
+    db, rid, _root, _pkg = _accepted(tmp_path)
+    assert verdicts.run_verdict(db.conn, "eu", rid)["passed"]
+    start, char = db.conn.execute("SELECT started_at, character FROM tc_run WHERE run_id=?",
+                                  (rid,)).fetchone()
+    db.conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, quantity,"
+                    " unit_price, market, imported_at) VALUES ('eu', ?, ?, 1, 1, 1,"
+                    " 'pve_horde', ?)", (char, start + 30, NOW))   # outside the intervals
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert v["technical"]["value"] == "pass"
+    assert not v["passed"] and not v["package"]["matches_evidence"]
+    assert v["earlier_decisions"] and v["earlier_decisions"][0]["acceptances"] == 1

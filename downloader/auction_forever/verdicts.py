@@ -30,6 +30,7 @@ import hashlib
 import json
 import sqlite3
 import time
+from pathlib import Path
 
 from . import assertions, testhistory
 
@@ -60,13 +61,19 @@ def canonical(obj) -> str:
                       default=str)
 
 
-def evidence_fingerprint(conn: sqlite3.Connection, run_id: str, results: list[dict]) -> str:
-    """Identity of what a package of this run would contain: the run's
-    records and revisions (raw hashes), its definition, its conflicts, the
-    engine and the assertion results. Changes when late evidence arrives, a
-    record is re-imported with another content, or the engine changes."""
+def evidence_fingerprint(conn: sqlite3.Connection, run_id: str, results: list[dict],
+                         inputs: dict | None = None) -> str:
+    """Identity of what a package of this run would contain (review P0-106):
+    every input the assertion engine read (each query with its exact rows:
+    the run's records, its definition, journal, ledger, post log, receipt
+    and file state rows), the run's revisions and conflicts, the engine and
+    verdict versions and the COMPLETE assertion output (coverage and
+    evidence references included). Any material change makes a new
+    package, and a review or an acceptance of an earlier one is not carried
+    over."""
     h = hashlib.sha256()
     for part in (
+            inputs or {},
             conn.execute("SELECT install, session, seq, raw_sha256 FROM tc_event WHERE run_id=?"
                          " ORDER BY session, seq", (run_id,)).fetchall(),
             conn.execute("SELECT rev, raw_sha256 FROM tc_run_rev WHERE run_id=? ORDER BY rev",
@@ -76,9 +83,18 @@ def evidence_fingerprint(conn: sqlite3.Connection, run_id: str, results: list[di
             conn.execute("SELECT part, key, other_sha256 FROM tc_conflict WHERE run_id=? ORDER"
                          " BY 1, 2, 3", (run_id,)).fetchall(),
             [assertions.ENGINE_VERSION, VERDICT_VERSION],
-            [(r["id"], r["version"], r["status"], r["reasons"]) for r in results]):
+            results):
         h.update(canonical(part).encode("utf-8"))
     return h.hexdigest()
+
+
+def evidence_root(conn: sqlite3.Connection) -> Path | None:
+    """Where the app keeps evidence packages: ``evidence`` next to the main
+    database file (None for an in-memory database)."""
+    for _seq, name, path in conn.execute("PRAGMA database_list"):
+        if name == "main":
+            return Path(path).parent / "evidence" if path else None
+    return None
 
 
 def _execution(state: str | None) -> str:
@@ -180,12 +196,12 @@ def _decisions(conn, table: str, cols: str, package_sha: str) -> list[tuple]:
 def run_verdict(conn: sqlite3.Connection, region: str, run_id: str,
                 installed_version: str | None = None) -> dict:
     """The six dimensions of one run, its versions and its derived label."""
-    ev = assertions.evaluate_run(conn, region, run_id)
     ctx = assertions.context(conn, region, run_id)
     if ctx is None:
         return {"run_id": run_id, "available": False}
     run = ctx.run
-    results = ev["results"]
+    results = assertions.evaluate_ctx(ctx)
+    inputs = ctx.src.log
     execution = _execution(run["state"])
     deviations = list(ctx.evidence.get("deviations") or [])
     starts = ctx.of("run_start")
@@ -196,11 +212,25 @@ def run_verdict(conn: sqlite3.Connection, region: str, run_id: str,
     technical = _technical(test_type, results, execution, deviations, ctx.required)
     evidence = _evidence(ctx.evidence, results, int(run.get("lost") or 0))
     observation = _observation(run.get("answers") or "", len(ctx.observations))
-    fp = evidence_fingerprint(conn, run_id, results)
+    fp = evidence_fingerprint(conn, run_id, results, inputs)
     pkgs = packages(conn, run_id)
     current = pkgs[-1] if pkgs else None
     current_ok = bool(current and json.loads(current["manifest"]).get("evidence_fingerprint")
                       == fp)
+    # review P0-106: a recorded acceptance stands on a package whose folder
+    # is verified now; a missing, damaged or unverifiable folder is not
+    integrity = "none"
+    integrity_problems: list[str] = []
+    if current is not None:
+        root = evidence_root(conn)
+        if root is None:
+            integrity = "not_verified"
+            integrity_problems = ["the evidence folder is not known (database in memory)"]
+        else:
+            from . import evidencepkg
+            integrity_problems = evidencepkg.verify(root / current["folder"],
+                                                    current["package_sha"])
+            integrity = "damaged" if integrity_problems else "verified"
     review: dict = {"value": "none"}
     acceptance: dict = {"value": "none"}
     earlier: list[dict] = []
@@ -227,7 +257,8 @@ def run_verdict(conn: sqlite3.Connection, region: str, run_id: str,
     review_required = (tv == "fail" and ov == "as_expected") or (
         tv == "pass" and ov == "not_as_expected")
     visual = tv == "not_applicable" and (test_type in VISUAL or not ctx.required)
-    passed = (current_ok and review["value"] == "approved" and acceptance["value"] == "accepted"
+    passed = (current_ok and integrity == "verified" and review["value"] == "approved"
+              and acceptance["value"] == "accepted"
               and evidence["value"] == "complete" and execution == "done"
               and (tv == "pass" or (visual and ov == "as_expected")) and not review_required)
     scope = "current"
@@ -238,7 +269,7 @@ def run_verdict(conn: sqlite3.Connection, region: str, run_id: str,
         if _has(conn, "test_result_hist") else []
     label = summary_label(execution, tv, ov, evidence["value"], review["value"],
                           acceptance["value"], passed, visual, current, current_ok,
-                          review_required)
+                          review_required, integrity)
     return {
         "run_id": run_id, "available": True, "test_id": run["test_id"],
         "test_version": run["test_version"], "definition_sha": run["test_sha"],
@@ -252,8 +283,10 @@ def run_verdict(conn: sqlite3.Connection, region: str, run_id: str,
         "evidence": evidence, "technical": {**technical, "assertions": results},
         "observation": observation, "review": review, "acceptance": acceptance,
         "earlier_decisions": earlier, "review_required": review_required,
+        "inputs": inputs,
         "package": {"current": current["package_sha"] if current else None,
                     "matches_evidence": current_ok, "evidence_fingerprint": fp,
+                    "integrity": integrity, "integrity_problems": integrity_problems,
                     "count": len(pkgs)},
         "historical": [{"session": r["session"], "result": r["result"],
                         "provenance": r["provenance"], "addon_version": r["addon_version"]}
@@ -270,10 +303,13 @@ def _has(conn, table: str) -> bool:
 
 
 def summary_label(execution, tv, ov, evidence, review, acceptance, passed, visual, current,
-                  current_ok, review_required) -> str:
+                  current_ok, review_required, integrity="verified") -> str:
     """Display only (27 §17.7): never stored as a result."""
     if passed:
         return "Passed"
+    if current_ok and integrity != "verified" and acceptance != "none":
+        return (f"Acceptance recorded, but the evidence package is {integrity.replace('_', ' ')}:"
+                " not Passed")
     if acceptance == "accepted_with_known_failure" and current_ok:
         return "Accepted with known failure (technical fail)"
     if review_required:

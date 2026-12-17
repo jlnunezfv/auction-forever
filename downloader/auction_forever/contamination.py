@@ -164,7 +164,7 @@ def session_states(conn: sqlite3.Connection) -> dict[tuple, dict]:
         st = out.get((inst, sess))
         if st:
             st["problems"].append("the Test Center buffer was full in the session")
-    rejected = defaultdict(int)
+    rejected: dict[str, int] = defaultdict(int)
     for installs, n in conn.execute(
             "SELECT f.installs, COUNT(*) FROM tc_rejected r JOIN tc_file_state f ON"
             " f.last_ok_sha256 = r.file_sha256 WHERE r.part IN ('tev', 'tc') GROUP BY"

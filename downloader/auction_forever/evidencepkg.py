@@ -13,6 +13,11 @@ A package is one folder ``<evidence root>/runs/<run>/<package sha 16>/``:
   raw/conflicts.json      conflicting records, revisions or definitions
   raw/sources.json        fingerprints of the saved files used (file name and
                           sha256 only: no account folder, no other content)
+  raw/inputs.json         every database read of the assertion engine, each
+                          query (its scope) with its exact rows: journal,
+                          ledger, post log, receipts, file states, the run's
+                          own records (review P0-106). ``reproduce()``
+                          evaluates the assertions again from it alone
   derived/assertions.json the assertion results (engine and versions)
   derived/verdict.json    execution, evidence, technical and observation
                           dimensions (the review and the acceptance refer to
@@ -75,6 +80,10 @@ def contents(conn: sqlite3.Connection, region: str, run_id: str,
     """The manifest (without its own identity) and the files of the package
     the current evidence of the run would make."""
     v = verdicts.run_verdict(conn, region, run_id)
+    return _contents(conn, region, run_id, app_version, v)
+
+
+def _contents(conn, region, run_id, app_version, v) -> tuple[dict, dict[str, bytes]]:
     if not v.get("available"):
         raise ValueError("run not stored")
     run = _rows(conn, "SELECT * FROM tc_run WHERE run_id=?", (run_id,))[0]
@@ -105,7 +114,7 @@ def contents(conn: sqlite3.Connection, region: str, run_id: str,
                                          "observation", "review_required")}
     derived_verdict["technical"] = {k: x for k, x in v["technical"].items()
                                     if k != "assertions"}
-    ev = assertions.context(conn, region, run_id)
+    ev = assertions.context(conn, region, run_id, assertions.Source(log=v["inputs"]))
     assert ev is not None
     questions = ev.observations
     files: dict[str, bytes] = {
@@ -115,6 +124,7 @@ def contents(conn: sqlite3.Connection, region: str, run_id: str,
         "raw/receipts.json": _dump(receipts),
         "raw/conflicts.json": _dump(conflicts),
         "raw/sources.json": _dump(sources),
+        "raw/inputs.json": _dump(v["inputs"]),
         "derived/assertions.json": _dump(results),
         "derived/verdict.json": _dump(derived_verdict),
         "derived/evidence.json": _dump(ev.evidence),
@@ -148,6 +158,10 @@ def contents(conn: sqlite3.Connection, region: str, run_id: str,
         "known_gaps": v["evidence"]["gaps"],
         "conflicts": len(conflicts),
         "evidence_fingerprint": v["package"]["evidence_fingerprint"],
+        "reproduction": "assertions.replay(raw/inputs.json) gives derived/assertions.json"
+                        " (evidencepkg.reproduce); hashes show the files were not changed"
+                        " after the package was built, not that the game's records are"
+                        " authentic",
         "supersedes": prev[-1]["package_sha"] if prev else None,
         "review_and_acceptance": "recorded apart against this package's identity (tc_review,"
                                  " tc_acceptance); none is part of the package",
@@ -200,28 +214,51 @@ def summary_md(m: dict, v: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+class _Snapshot:
+    """One read transaction around the evaluation and the package contents,
+    so both come from the same state of the database (review P0-106)."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+        self.mine = False
+
+    def __enter__(self):
+        if not self.conn.in_transaction:
+            self.conn.execute("BEGIN")
+            self.mine = True
+        return self
+
+    def __exit__(self, *exc):
+        if self.mine and self.conn.in_transaction:
+            self.conn.execute("ROLLBACK")      # read only: nothing to keep
+
+
 def build(conn: sqlite3.Connection, region: str, run_id: str, root: Path,
           app_version: str = "", now: int | None = None) -> dict:
-    """Writes the package (once) and returns {package_sha, folder, new, row}:
-    ``row`` are the PACKAGE_SQL arguments the caller stores. When the newest
-    package of the run already has this evidence, it is returned unchanged."""
+    """Writes the package (once) and returns {package_sha, folder, new, row,
+    problems}: ``row`` are the PACKAGE_SQL arguments the caller stores. When
+    the newest package of the run already has this evidence, its folder is
+    verified and returned unchanged; a damaged one is reported, never used
+    silently."""
     now = int(time.time() if now is None else now)
-    manifest, files = contents(conn, region, run_id, app_version)
-    prev = verdicts.packages(conn, run_id)
+    with _Snapshot(conn):
+        manifest, files = contents(conn, region, run_id, app_version)
+        prev = verdicts.packages(conn, run_id)
     if prev and json.loads(prev[-1]["manifest"]).get("evidence_fingerprint") \
             == manifest["evidence_fingerprint"]:
         p = prev[-1]
+        problems = verify(Path(root) / p["folder"], p["package_sha"])
         return {"package_sha": p["package_sha"], "folder": p["folder"], "new": False,
-                "row": None}
+                "row": None, "problems": problems}
     sha = identity(manifest)
     rel = f"runs/{safe(run_id)}/{sha[:16]}"
     target = Path(root) / rel
     data = _dump(manifest)
     if target.exists():
-        have = (target / "manifest.json").read_bytes() if (target / "manifest.json").exists() \
-            else b""
-        if have != data:
-            raise ValueError(f"{target} exists with other contents: never overwritten")
+        problems = verify(target, sha)
+        if problems:
+            raise ValueError(f"{target} exists and does not verify: never overwritten ("
+                             + "; ".join(problems) + ")")
     else:
         tmp = target.with_name(target.name + f".tmp{os.getpid()}")
         if tmp.exists():
@@ -234,28 +271,71 @@ def build(conn: sqlite3.Connection, region: str, run_id: str, root: Path,
         tmp.rename(target)
     row = (sha, run_id, int(manifest["run"]["revision"]), now, rel, assertions.ENGINE_VERSION,
            manifest["supersedes"], manifest["results"]["technical"], verdicts.canonical(manifest))
-    return {"package_sha": sha, "folder": rel, "new": True, "row": row}
+    return {"package_sha": sha, "folder": rel, "new": True, "row": row,
+            "problems": verify(target, sha)}
 
 
-def verify(folder: Path) -> list[str]:
-    """Problems of a package folder: every file listed with its sha256, no
-    file unlisted, the identity matches the folder name."""
+def _safe_rel(name: str) -> bool:
+    p = Path(name)
+    return bool(name) and "\\" not in name and not p.is_absolute() and ".." not in p.parts \
+        and not name.startswith("/")
+
+
+def verify(folder: Path, package_sha: str | None = None) -> list[str]:
+    """Problems of a package folder (empty: verified): the folder and its
+    manifest exist; the manifest's identity is the package's (and the
+    folder's name); every listed file has a safe relative path, exists and
+    has its sha256; no file is unlisted."""
     folder = Path(folder)
-    problems = []
+    if not folder.is_dir():
+        return [f"the package folder {folder.name} is missing"]
+    mpath = folder / "manifest.json"
     try:
-        manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        raw = mpath.read_bytes()
+        manifest = json.loads(raw)
     except (OSError, ValueError) as exc:
-        return [f"manifest unreadable: {exc}"]
-    for name, h in manifest.get("files", {}).items():
+        return [f"manifest.json cannot be read: {exc}"]
+    problems = []
+    sha = identity(manifest)
+    if raw != _dump(manifest):
+        problems.append("manifest.json is not in its canonical form")
+    if package_sha and sha != package_sha:
+        problems.append("the manifest's identity differs from the recorded package")
+    if not folder.name.startswith(sha[:16]):
+        problems.append("the folder name differs from the manifest's identity")
+    listed = manifest.get("files") or {}
+    for name, want in listed.items():
+        if not _safe_rel(name):
+            problems.append(f"unsafe path in the manifest: {name!r}")
+            continue
         f = folder / name
-        if not f.exists():
-            problems.append(f"{name}: missing")
-        elif _sha(f.read_bytes()) != h:
-            problems.append(f"{name}: sha256 differs")
-    listed = set(manifest.get("files", {})) | {"manifest.json"}
+        if not f.is_file():
+            problems.append(f"{name} is missing")
+        elif _sha(f.read_bytes()) != want:
+            problems.append(f"{name} differs from its sha256")
     for f in folder.rglob("*"):
-        if f.is_file() and f.relative_to(folder).as_posix() not in listed:
-            problems.append(f"{f.relative_to(folder).as_posix()}: not in the manifest")
-    if not identity(manifest).startswith(folder.name):
-        problems.append("the folder name is not the manifest's identity")
+        rel = f.relative_to(folder).as_posix()
+        if f.is_file() and rel != "manifest.json" and rel not in listed:
+            problems.append(f"{rel} is not listed in the manifest")
     return problems
+
+
+def reproduce(folder: Path, region: str = "eu") -> list[str]:
+    """Evaluates the assertions again from the package's raw/inputs.json
+    alone and compares them with derived/assertions.json (empty: same)."""
+    folder = Path(folder)
+    problems = verify(folder)
+    if problems:
+        return problems
+    manifest = json.loads((folder / "manifest.json").read_bytes())
+    inputs = json.loads((folder / "raw/inputs.json").read_bytes())
+    want = json.loads((folder / "derived/assertions.json").read_bytes())
+    if manifest["versions"]["engine"] != assertions.ENGINE_VERSION:
+        return [f"built by engine {manifest['versions']['engine']}, this app has"
+                f" {assertions.ENGINE_VERSION}"]
+    got = json.loads(json.dumps(assertions.replay(inputs, region, manifest["run"]["id"]),
+                                default=str))
+    if got != want:
+        diff = [g["id"] for g, w in zip(got, want) if g != w] or ["the list of assertions"]
+        return [f"reproduction differs: {', '.join(diff)}"]
+    return []
