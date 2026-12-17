@@ -554,18 +554,8 @@ function UI:CreateSettingsBar(panel)
     controls.cheapest = cheapest
 
 
-    -- The scanner's auction house (it finds it by itself): only here.
-    local house = Button(box, "", 150, function()
-        local api = UI.ScannerAPI()
-        if api and api.CycleHouse then
-            api.CycleHouse()
-        end
-        UI:RefreshScanner()
-    end)
-    house:SetPoint("TOPRIGHT", box, "TOPRIGHT", -6, -5)
-    Tooltip(house, "Scanner auction house", "The scanner finds the auction house by itself (Auto)."
-        .. " Click to set it by hand: Alliance, Horde, Blackwater, then Auto again.")
-    controls.house = house
+    -- The Scanner's auction house is set on the Settings page (10G.2-E,
+    -- key scannerHouse), no longer here.
 
     self.controls = controls
 end
@@ -757,8 +747,6 @@ function UI:RefreshScanner()
         self.stripActions = { primary = primary, secondary = secondary }
         ShowStripAction(self.strip.send, primary)
         ShowStripAction(self.strip.scan, secondary)
-        local ok, status = pcall(api.Status)
-        self:RefreshScannerHouse(ok and status or nil)
         return
     end
     self.stripActions = nil
@@ -782,17 +770,6 @@ function UI:RefreshScanner()
         self.strip.send:LockHighlight()
     else
         self.strip.send:UnlockHighlight()
-    end
-    self:RefreshScannerHouse(status)
-end
-
--- The Scanner house switch in the settings box (until E's Settings page
--- takes it over).
-function UI:RefreshScannerHouse(status)
-    local house = self.controls and self.controls.house
-    if house then
-        house:SetShown(status ~= nil)
-        house:SetText("Scanner: " .. ((status and status.houseSource == "manual" and status.house) or "Auto"))
     end
 end
 
