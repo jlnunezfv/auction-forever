@@ -95,12 +95,12 @@
    "primary": "journal POST decisions (recommendation_as_executed) that pass every confirmatory eligibility check (CONFIRMATORY_CHECKS), made between the approved start and the reading date",
    "separate": "recommendation_terms_override forecasts: their own population, never pooled with the primary one",
    "strata": "horizon (2 / 8 / 24) x family; gear items with a general chance apart; every stratum declared in the approval manifest is reported, also with zero observations; never pooled",
-   "test_contamination": "10G.2-C (contamination.py, 10g2c-contamination-1): before any cohort, every journal decision is ordinary, test, possibly_contaminated or unknown; identity (install, session) before time; only ordinary decisions can be confirmatory (check test_contamination; reasons test_activity, possible_test_contamination, test_attribution_unknown); a waiting, paused or interrupted run has no active step; decisions of addons without the Test Center (before 2.11.0) are unknown; the classification is derived, versioned and frozen with the reading's snapshot, never written into the journal; journal v3 (10G.3) adds an explicit test context"
+   "test_contamination": "10G.2-C (contamination.py, 10g2c-contamination-2): before any cohort, every journal decision is ordinary, test, possibly_contaminated or unknown; identity (install, session) before time; only ordinary decisions can be confirmatory (check test_contamination; reasons test_activity, possible_test_contamination, test_attribution_unknown); ordinary means ESTABLISHED ordinary play: the decision's session is in the stored Test Center evidence, closed by a later stored session of the install, with no missing, unreadable, conflicting or dropped record and no run with lost control records; otherwise unknown; items named by a run or bought in a test stay possibly contaminated (no carry period); settings that differ from those before a run until they return, and open runs that can change the game state without naming an item, make decisions possibly contaminated; decisions of addons without the Test Center (before 2.11.0) are unknown; counts per class and per reason against the original denominator; the classification is derived, versioned and frozen with the reading's snapshot, never written into the journal; journal v3 (10G.3) adds an explicit test context"
   },
   "predictive_champion": "the recorded production forecast, as shown",
   "preflight": "blocking: the production temporal preflight must be ok and the evidence must be available at or after the outcome event cutoff; a missing or refused preflight makes the evaluation not evaluable",
   "semantics_version": "10g-semantics-v2",
   "version": 4
  },
- "design_sha256": "38f5d31eeba07a08c238f416f4cbf93a255596a3786139b875b5074b367888f4"
+ "design_sha256": "39814c84b9a7f85515a9a3f9b1c4103aab82ca9c111790cb1e1f0b407d889ce5"
 }

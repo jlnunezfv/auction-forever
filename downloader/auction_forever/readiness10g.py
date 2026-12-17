@@ -332,17 +332,27 @@ PREREGISTRATION: dict = {
                    " against the original denominator; only the confirmatory cohort is"
                    " scored, so old incompatible records never block a valid cohort, and an"
                    " invalid observation passed to the evaluation explicitly fails it",
-        "test_contamination": "10G.2-C (contamination.py, 10g2c-contamination-1): before"
+        "test_contamination": "10G.2-C (contamination.py, 10g2c-contamination-2): before"
                               " any cohort, every journal decision is ordinary, test,"
                               " possibly_contaminated or unknown; identity (install, session)"
                               " before time; only ordinary decisions can be confirmatory"
                               " (check test_contamination; reasons test_activity,"
-                              " possible_test_contamination, test_attribution_unknown); a"
-                              " waiting, paused or interrupted run has no active step;"
-                              " decisions of addons without the Test Center (before 2.11.0)"
-                              " are unknown; the classification is derived, versioned and"
-                              " frozen with the reading's snapshot, never written into the"
-                              " journal; journal v3 (10G.3) adds an explicit test context",
+                              " possible_test_contamination, test_attribution_unknown);"
+                              " ordinary means ESTABLISHED ordinary play: the decision's"
+                              " session is in the stored Test Center evidence, closed by a"
+                              " later stored session of the install, with no missing,"
+                              " unreadable, conflicting or dropped record and no run with"
+                              " lost control records; otherwise unknown; items named by a"
+                              " run or bought in a test stay possibly contaminated (no carry"
+                              " period); settings that differ from those before a run until"
+                              " they return, and open runs that can change the game state"
+                              " without naming an item, make decisions possibly"
+                              " contaminated; decisions of addons without the Test Center"
+                              " (before 2.11.0) are unknown; counts per class and per reason"
+                              " against the original denominator; the classification is"
+                              " derived, versioned and frozen with the reading's snapshot,"
+                              " never written into the journal; journal v3 (10G.3) adds an"
+                              " explicit test context",
         "forecast_identity": "decision | horizon | kind; one decision may carry several"
                              " horizons, but a forecast identity, or one post within one"
                              " stratum, appears at most once"},
@@ -441,7 +451,7 @@ def prereg_sha256() -> str:
 
 # Pinned independently of the design above: a change to the design without a
 # new version and a new pin fails the tests and every evaluation.
-PREREG_DESIGN_SHA256 = "38f5d31eeba07a08c238f416f4cbf93a255596a3786139b875b5074b367888f4"
+PREREG_DESIGN_SHA256 = "39814c84b9a7f85515a9a3f9b1c4103aab82ca9c111790cb1e1f0b407d889ce5"
 MANIFEST_FILE = "10g_preregistration_v4.json"     # docs/audit/evidence
 
 
@@ -834,7 +844,10 @@ def journal_funnel(conn, region: str, times: dict, gear: set | None = None) -> d
             "post_decisions": len(rows),
             "contamination": {"version": contam["version"],
                               "evidence_as_of": contam["evidence_as_of"],
-                              "counts": contam["counts"]},
+                              "imported_at": contam.get("imported_at"),
+                              "decisions": contam.get("decisions"),
+                              "counts": contam["counts"],
+                              "reason_counts": contam.get("reason_counts", {})},
             "clusters": clusters([x for x in obs if x["state"] in PRIMARY_STATES]),
             "_obs": obs}
 

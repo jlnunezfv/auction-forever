@@ -483,6 +483,9 @@ def test_contamination_classes(tmp_path):
     rid = _tc02(case)
     run05 = case.start("TC-05")
     case.tc.StepDone(run05)                  # waiting for an event: no active step
+    wait_at = int(case.mock.now) + 1
+    case.tc.SaveEvidence()
+    case.reload(mock=FULL)                   # a later session closes the waiting one
     db = _db(tmp_path)
     _import(case, at, db)
     rows = db.conn.execute("SELECT session, MIN(at), MAX(at) FROM tc_event WHERE run_id=?"
@@ -490,38 +493,111 @@ def test_contamination_classes(tmp_path):
     inst = rid.split(":")[0]
     s1, t1_lo, _t1_hi = rows[0]
     s2 = rows[-1][0]
+    s3 = db.conn.execute("SELECT session FROM tc_event WHERE install=? ORDER BY at DESC, seq"
+                         " DESC LIMIT 1", (inst,)).fetchone()[0]
+    assert s3 not in (s1, s2)
     _decision(db, "d-test", inst, s1, t1_lo)                      # inside step 1
     _decision(db, "d-old", inst, s1, t1_lo, version="2.10.1")    # no Test Center: but in step
     _decision(db, "d-old2", inst, "other", t1_lo, version="2.10.1")
-    _decision(db, "d-wait", inst, s2, int(case.mock.now) + 1)    # while TC-05 waits
-    _decision(db, "d-late", inst, s2, NOW * 2)                    # after the last import
+    _decision(db, "d-wait", inst, s2, wait_at)                    # while TC-05 waits
+    _decision(db, "d-open", inst, s3, NOW * 2)                    # newest session: not closed
+    _decision(db, "d-nosess", inst, "unseen", NOW)                # session not in the evidence
     c = contamination.classify(db.conn, "eu")
     cls = {k: v["class"] for k, v in c["by_decision"].items()}
     assert cls["d-test"] == "test" and cls["d-old"] == "test"
     assert cls["d-old2"] == "unknown"
     assert cls["d-wait"] == "ordinary", c["by_decision"]["d-wait"]
-    assert cls["d-late"] == "unknown"
+    assert cls["d-open"] == "unknown"
+    assert "not closed by a later stored session" in c["by_decision"]["d-open"]["reasons"][0]
+    assert cls["d-nosess"] == "unknown"
     assert c["version"] == contamination.CONTAMINATION_VERSION
+    # the original denominator and the reasons are kept
+    assert c["decisions"] == 6 and sum(c["counts"].values()) == 6
+    assert any(k.startswith("unknown: ") for k in c["reason_counts"])
+    assert c["evidence_as_of"] is not None and "not the import time" in c["evidence_as_of_note"]
+    # a newer import of an older copy of the file closes nothing
+    old = db.conn.execute("SELECT COUNT(*) FROM tc_event").fetchone()[0]
+    _import(case, at, db, now=NOW * 3)
+    assert db.conn.execute("SELECT COUNT(*) FROM tc_event").fetchone()[0] == old
+    assert contamination.classify(db.conn, "eu")["by_decision"]["d-open"]["class"] == "unknown"
+    # a gap or a dropped record in a session: ordinary is no longer established
+    db.conn.execute("DELETE FROM tc_event WHERE install=? AND session=? AND seq=1", (inst, s2))
+    c = contamination.classify(db.conn, "eu")["by_decision"]["d-wait"]
+    assert c["class"] == "unknown" and any("missing in the session" in r for r in c["reasons"])
+
+
+def _closed_j14(case):
+    """J-14 started (follows item 2459) and paused, then a reload: the
+    session of the run is closed by a later stored session."""
+    case.bag(0, 1, 2459, 2)
+    case.tc.confirmed["J-14"] = case.lua.table_from({"ahclosed": True, "unseen_said": True})
+    run = case.start("J-14")
+    case.tc.Pause(run)
+    t = int(case.mock.now) + 5           # after the pause (same second counts as the step)
+    case.tc.SaveEvidence()
+    case.reload(mock=FULL)
+    return run, t
 
 
 def test_followed_item_and_test_purchase_are_possibly_contaminated(tmp_path):
     case, at = _game(("J-14",))
-    case.bag(0, 1, 2459, 2)
-    case.tc.confirmed["J-14"] = case.lua.table_from({"ahclosed": True, "unseen_said": True})
-    run = case.start("J-14")                 # follows item 2459; still open
-    case.tc.Pause(run)
+    run, t = _closed_j14(case)
     db = _db(tmp_path)
     _import(case, at, db)
     inst, sess = run.id.split(":")[0], run.id.split(":")[1]
-    t = int(case.mock.now) + 5          # after the pause (same second counts as the step)
     _decision(db, "d-item", inst, sess, t, item=2459, char=run.char)
     _decision(db, "d-other", inst, sess, t, item=2589, char=run.char)
     cls = {k: v["class"] for k, v in contamination.classify(db.conn, "eu")["by_decision"].items()}
     assert cls == {"d-item": "possibly_contaminated", "d-other": "ordinary"}
+    # a purchase captured in a test follows its item with no carry period
+    db.conn.execute("INSERT INTO tc_event (install, session, seq, run_id, kind, at, t, payload,"
+                    " values_json, flags_json, raw_sha256, chash, file_sha256, imported_at)"
+                    " VALUES (?, ?, (SELECT MAX(seq) + 1 FROM tc_event WHERE install=? AND"
+                    " session=?), ?, 'buy', ?, '0', '', ?, '{}', '', '', '', ?)",
+                    (inst, sess, inst, sess, run.id, t - 1,
+                     json.dumps(["bought", "item=2589"]), NOW))
+    _decision(db, "d-later", inst, sess, t + 40 * 86400, item=2589, char=run.char)
+    c = contamination.classify(db.conn, "eu")["by_decision"]
+    assert c["d-later"]["class"] in ("possibly_contaminated", "unknown")
+    assert any("bought during a test" in r for r in c["d-other"]["reasons"] + c["d-later"][
+        "reasons"])
+
+
+def test_opportunity_settings_and_open_risky_runs(tmp_path):
+    case, at = _game(("J-14",))
+    run, t = _closed_j14(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    inst, sess = run.id.split(":")[0], run.id.split(":")[1]
+    start = db.conn.execute("SELECT started_at FROM tc_run WHERE run_id=?",
+                            (run.id,)).fetchone()[0]
+    # an opportunity opened during the active step, decided later
+    db.conn.execute("INSERT INTO dj_opportunity (region, opportunity_id, install, character,"
+                    " item_id, opened_at) VALUES ('eu', 'o1', ?, ?, 2589, ?)",
+                    (inst, run.char, start))
+    _decision(db, "d-opp", inst, sess, t, item=2589, char=run.char, opp="o1")
+    # pricing settings changed after the run started and never returned
+    _decision(db, "d-pre", inst, sess, start - 10, item=2590, char=run.char)
+    _decision(db, "d-set", inst, sess, t, item=2591, char=run.char)
+    db.conn.execute("UPDATE dj_decision SET settings_hash='A' WHERE decision_id='d-pre'")
+    db.conn.execute("UPDATE dj_decision SET settings_hash='B' WHERE decision_id='d-set'")
+    c = contamination.classify(db.conn, "eu")["by_decision"]
+    assert c["d-opp"]["class"] == "possibly_contaminated"
+    assert any("opportunity was opened" in r for r in c["d-opp"]["reasons"])
+    assert c["d-set"]["class"] == "possibly_contaminated"
+    assert any("pricing settings differ" in r for r in c["d-set"]["reasons"])
+    # an open run whose test can change the game state and names no item
+    for check in contamination.ITEM_CHECKS:
+        db.conn.execute("UPDATE tc_def SET raw=replace(raw, ?, '\tconfirm\t')",
+                        (f"\t{check}\t",))
+    c = contamination.classify(db.conn, "eu")["by_decision"]
+    assert any("can change the game state" in r for r in c["d-set"]["reasons"]), c["d-set"]
 
 
 def test_contamination_is_a_confirmatory_check_of_preregistration_v4():
     assert readiness10g.PREREGISTRATION["version"] == 4
+    # review P0-105: v4 is a draft; no manifest is approved, so no confirmatory window opens
+    assert readiness10g.APPROVED_MANIFESTS == {} or not readiness10g.APPROVED_MANIFESTS
     assert "test_contamination" in readiness10g.CONFIRMATORY_CHECKS
     assert "test_contamination" in readiness10g.PREREGISTRATION["populations"]
     for r in ("test_activity", "possible_test_contamination", "test_attribution_unknown"):
