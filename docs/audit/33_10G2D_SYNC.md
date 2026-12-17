@@ -7,7 +7,7 @@
 | Workstream | 10G.2-D Synchronization and System Health |
 | Branch | `claude/10g2d-sync` |
 | Baseline | main `44b8eb9` (PR 126 merged) + shared shell of PR 129 (head `10b9c02`: `c1733bf`, `40b862f`, `9c9fc12`, `a2549f5`, `4821686`) |
-| Current status | **Awaiting independent review** (mockups also awaiting Product Owner design feedback, §55) |
+| Current status | **Awaiting independent review** of the corrections to the 17-12 review (P0-108, P1-109; §R below). Design approved by the PO 16-12 19:04. |
 | Scope completed | App history of imports and publications (migration 30), seven-state run view, `sync` field in Data.lua, app page *Sync & health*, addon section *Sync & health* (`SyncUI.lua`), mockups (normal + 9 exceptional states), methodology section 42, tests, overhead measurement |
 | Remaining work | Independent review; consolidated PO design review; rebase after PR 129 and C (migration 29) merge; in-game acceptance (§14) |
 | Dependencies | PR 129 (shell: `AF.AddOverviewLines`, `AF.RegisterCommand`, `ns.Style`). F3 for the Scanner's own sync wording. E reads `ns.Sync.Issues()/Summary()/Show()`. |
@@ -16,11 +16,71 @@
 | Findings | §3, §12. Main finding: of the seven states the game can see only 1 and 7; 2 is inferred; 3–6 are only visible in the app. The empty `tc.defs` bug (found here, fixed by the coordinator in `c1733bf`) was a real failure that looked like corruption. |
 | Expected discoveries tested | All five, §12 |
 | Contrary findings | §12: "better feedback reduces reloads" is not testable off-line; "pending vs failure" was confirmed but one apparent corruption was a real bug |
-| Tests executed | Addon 466 OK; app 1,225 passed (GUI included); ruff clean; mypy clean (53 files) |
+| Tests executed | At the review corrections: addon 478 OK; app 1,239 passed, 0 skipped (GUI included; was 1,226 before the 13 new review tests); ruff and mypy clean. Local C+D merge: app 1,266 passed. |
 | CI status | See PR |
 | PR link | See PR |
 | Known limitations | §13 |
 | Operational acceptance status | **Not started.** Nothing has been run in WoW Forever. |
+
+## R. Independent review 17-12 (inspected head `6a91221`): response
+
+### P0-108 Exact receipt publication and load identity: **Confirmed**
+
+**Evidence.** At `6a91221`, `run_states()` set state 7 from any loaded `receipt` record of the run's installation with `generated_at >= published` (`synchealth.py`, the `hits = [... (x["generated_at"] or 0) >= published]` line). A later Data.lua that no longer listed the run, or another publication written in the same second with a different receipt, was therefore taken as proof. `receipt_digest()` also kept only the run revision, not its content hash, so state 6 did not prove which content was listed.
+
+**Reproduction.** `test_a_newer_data_lua_without_the_receipt_is_not_state_7`: publish at +100, write a +200 Data.lua whose entry lists no run, and have the game load +200. The old code reported state 7. The new code reports "not established: the receipts the game loaded later did not list this revision".
+
+**Minimal correction.** The receipt v2 contract is unchanged. All of the following are app-side checks on existing data:
+- `receipt_digest` now keeps each run's revision and content hash (`{"rev", "hash"}`).
+- State 6 is the first publication listing the run's current revision and the content hash stored in `tc_run_rev`.
+- `receipt_load_identity()` maps a game `receipt` record to exactly one publication. Its generation must be in the history. Every publication of that generation must carry the same entry for this installation (several may share a second). That entry's `fileSha` and `importedAt` must equal the values the game reports. A malformed receipt, a rejected entry, or a receipt with no entry for this installation is never acknowledgement.
+- State 7 is `established` only when that publication lists the run's revision and hash. Otherwise it is `not_established` with the reason, or `not_published`.
+- Receipt loaded is kept apart from records acknowledged. The page shows the game's own counts for that load (`received`, `kept`, `mismatch`) and never claims which records left.
+
+**Regression tests** (`test_synchealth.py`): a newer Data.lua without the receipt; same-second publications with different receipts (not established); with the same receipt (established); another installation; malformed, rejected and absent entries; contents that differ from the published receipt; a revision with other content (not state 6).
+
+**Residual limitation.** The game reports `fileSha` and `importedAt` of the entry it loaded, not a hash of the whole receipt. Two publications in the same second with identical entries for this installation are indistinguishable, and are treated as the same receipt. That is sufficient for this run's acknowledgement.
+
+### P1-109 Truthful synchronization diagnostics: **Confirmed**
+
+**Evidence.**
+1. `_write_publication()` ended with `conn.commit()`, and `record_publication()` called `conn.rollback()` on failure. Both act on the caller's connection, so logging could commit or roll back unrelated work of `broker_export.export`'s caller.
+2. `record_import()` relied on the caller to commit.
+3. A failed history write left no trace, and the page then said "not published" as if nothing had happened.
+4. Truncated or unsupported argument values (`run_evidence()["values_unavailable"]`) were not in the stage-5 summary.
+5. Times were mixed: one "seen" time for state 7.
+
+**Minimal correction.**
+- History rows are written in a `SAVEPOINT` of their own (`_own_rows`). This never commits or rolls back the caller's transaction. With no transaction open, the release commits only these rows.
+- Both writers never raise. A failure is counted and written as a `history_gap` row at the next successful write.
+- `history_state()` reports where the history starts, recorded gaps, successful imports the history lacks (`tc_file_state.last_ok_at` without a matching row), and whether the Data.lua in AddOns is a publication the history knows. When any of these is missing, the page shows `history_incomplete` ("a missing row is not proof that nothing happened").
+- Stage 5 counts records with values cut or unsupported, in the app and in the game (`sync` runs `rev:ok|pN` + optional `vM`).
+- The run table shows three kinds of time: the data generation and write time (6), the game's event time, and the app's observation time (7).
+- Reload advice in the game respects the shared reload check (`TC.ReloadCheck`, PR 135; `TC.CanSave` until it lands). When a reload is not safe, the advice ends with "Not now: <why>". The check fails closed.
+- Economic and export equivalence: the golden test (Data.lua without `sync` is byte-identical) still passes. Logging is outside the export's data.
+
+**Regression tests:** logging does not commit the caller's work (publication and import); a failed write keeps the caller's work and shows as a gap; an unknown Data.lua and a missing import row make the history incomplete; values cut appear in the integrity summary and the `sync` field; `ReloadGuardTest` (unsafe, failing check, safe).
+
+**Residual limitations.** A history row written inside a caller's transaction that the caller later rolls back is lost. It then shows as an incomplete history, not silently. The failure counter lives in the process that failed and is written at its next successful write. If that process ends first, the gap is found only through the structural checks.
+
+### Migration 30 vs 29 (Part VII): **Confirmed**
+
+**Evidence.** `migrations.apply()` runs only the steps newer than the stamped version. A database stamped 30 by a build without 29 never runs C's step 29.
+
+**Reproduction** (`/tmp` script, three builds: main `c518144` = v28, C `dae2dd2` = v29, D = v30, and C+D merged locally):
+
+| Path | Result |
+|---|---|
+| v28 → C+D, restart, then the v28 backup restored and upgraded again | v30, all C and D tables, rows kept, second start runs nothing |
+| v28 → C (v29) → C+D | v29, then v30, rows kept |
+| v28 → **D alone** (v30) → C+D | v30 stamped without 29. C's tables still appear, because the schema's `CREATE TABLE IF NOT EXISTS` runs at every open and C's step only checks them. A step that changed data would have been skipped silently. |
+
+**Correction.** D is not renumbered. The coordinator's gap guard (PR 135) makes a build with 30 and without 29 refuse to migrate. D therefore merges after C, and D's migration tests are expected to fail on main with the guard until C is in. On the local C+D merge (conflicts in the TOC, migration lists, `ADDON_TABLES`, `SKIP_TABLES`, `broker_export` and methodology resolved by keeping both, with D's section renumbered 43), the full suites pass: addon OK, app 1,266 passed.
+
+**Expected discoveries (D), 17-12:**
+- "A later Data.lua generation will not always establish receipt identity": **confirmed** (above).
+- "Some states can only be inferred conservatively": **confirmed**. Game stage 2 is inferred. App stages 1 and 2 are not visible. Stage 7 is late and is established only by exact identity.
+- "Better provenance prevents unnecessary reloads and wrong claims": **partly**. Wrong claims are now prevented in code (tests). Fewer reloads can only be measured in game.
 
 ## PO decisions (16-12 19:04, PR 129 review §1 "D": approved)
 
@@ -134,7 +194,7 @@ Other findings:
 ## 6. Data-contract changes
 
 - **Migration 30** (additive): `sync_import_log`, `sync_publish_log`, both in `ADDON_TABLES` (addon.db). C holds 29. Lists in `test_auction_ids.py` and `test_mail_results.py` jump 28 → 30 and will need 29 added when C lands (mechanical).
-- **Data.lua**: new field `sync = { v = 1, gen, app, compat{addonMin, tcLayout, receipt}, limits{dataOldHours, bufferWarn}, installs{<install>: {importedAt, fileSha (16 hex), fileAt, seen{<session>: maxSeq}, runs{<id>: "rev:ok|pN"}}}, scanner{<house>: {scanAt, status, count, stored, importedAt}}, journal{<install>: lastImport} }`. It is appended after `receipt`. `gen` must equal `generatedAt`, or the field is ignored. The number of runs and sessions is capped (60 and 12).
+- **Data.lua**: new field `sync = { v = 1, gen, app, compat{addonMin, tcLayout, receipt}, limits{dataOldHours, bufferWarn}, installs{<install>: {importedAt, fileSha (16 hex), fileAt, seen{<session>: maxSeq}, runs{<id>: "rev:ok|pN" + optional "vM"}}}, scanner{<house>: {scanAt, status, count, stored, importedAt}}, journal{<install>: lastImport} }`. It is appended after `receipt`. `gen` must equal `generatedAt`, or the field is ignored. The number of runs and sessions is capped (60 and 12).
 - **Receipt v2: unchanged.** `seen` is information only. It never removes a record, and only the receipt's exact-seq + hash acknowledgement does.
 - Settings (group *work*): `sync_import_wait_minutes` (15), `sync_receipt_wait_hours` (3), `sync_data_old_hours` (24), `sync_buffer_warn_share` (75 %). They are display thresholds only.
 

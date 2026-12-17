@@ -298,6 +298,32 @@ class StagesTest(SyncCase):
         self.assertNotIn("then /reload", a)
 
 
+class ReloadGuardTest(SyncCase):
+    """Review P1-109 / PR 135: reload advice respects the shared reload check."""
+
+    def test_reload_advice_says_not_now_when_a_reload_is_unsafe(self):
+        self.make_run()
+        self.reload()
+        tc = self.tc
+        tc.ReloadCheck = self.lua.eval("function() return false, 'a post is waiting for the game dialog' end")
+        i = self.issues()["records_waiting"]
+        self.assertIn("Not now: a post is waiting for the game dialog", i.action)
+        self.assertEqual(i.reloadBlocked, "a post is waiting for the game dialog")
+        self.assertIn("Not now", self.sync.Summary().next)
+
+    def test_a_failing_check_fails_closed(self):
+        self.make_run()
+        self.reload()
+        self.tc.ReloadCheck = self.lua.eval("function() error('boom') end")
+        self.assertIn("Not now: the reload check failed", self.issues()["records_waiting"].action)
+
+    def test_safe_reload_leaves_the_advice(self):
+        self.make_run()
+        self.reload()
+        self.tc.ReloadCheck = self.lua.eval("function() return true end")
+        self.assertNotIn("Not now", self.issues()["records_waiting"].action)
+
+
 class SafetyTest(SyncCase):
     def test_no_game_action_and_no_setting_change(self):
         def scalars():

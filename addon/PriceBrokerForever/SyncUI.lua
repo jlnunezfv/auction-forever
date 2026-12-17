@@ -376,6 +376,23 @@ function Sync.Issues()
                 .. " when). A reload before that does not help.")
         end
     end
+    -- no reload advice while a reload is not safe (review P1-109): the shared
+    -- check of the Test Center (PR 135: a step that forbids it, a post waiting
+    -- for the game's dialog, a purchase without an answer); without it, the
+    -- Test Center's own save rule
+    local check = TC and (TC.ReloadCheck or TC.CanSave)
+    if check then
+        local called, ok, why = pcall(check)
+        if not called or not ok then
+            why = called and why or "the reload check failed"
+            for _, i in ipairs(list) do
+                if i.action:lower():find("reload", 1, true) then
+                    i.action = i.action .. " Not now: " .. tostring(why or "a reload is not safe") .. "."
+                    i.reloadBlocked = tostring(why or "")
+                end
+            end
+        end
+    end
     local order = { error = 1, warning = 2, info = 3 }
     table.sort(list, function(a, b)
         if order[a.severity] ~= order[b.severity] then
