@@ -47,10 +47,10 @@ Files read for this audit (no file outside `docs/` is modified):
 | `abr` | `kpi_checks` kind `abr` | new rules A/B pilot (`rulesab.py`, 14 days) | own posts |
 | `holdout` | `holdout.report` | daily replay of market auctions, newest 30 % kept aside | `kpi_calib_cases` |
 | `intrahour` | `intrahour.stats` | in-game scans vs API pictures | all time + last pass |
-| `promised` | `ownresults.promised` | own posts, promised vs sold in time | 8 weeks |
+| `promised` | `ownresults.promised` | own posts, promised vs sold in time | all own posts per horizon; the weekly rows cover the last 8 weeks |
 | `by_mode` | `sellresults.by_mode` | own posts per Price Broker price button | all |
 
-**Layout.** At a glance (11 tiles, ● ▲ ■ ○) → *Before you read: six ideas* → five groups of blocks (*How much really sells?*, *What if other settings had been used?*, *Can you trust the chances?*, *The only real experiment*, *The game clock and the kept promise*) → *What to do: decision guide* (13 rows, ▶ when a rule applies) → *Weekly routine* → *Glossary*. Each block has (i) with a long explanation and, when the verdict is orange or red and the check has a builder, a **Reconfigure** button that opens a non-modal window with proposed Settings changes (`reconfigure.plan`).
+**Layout.** At a glance (10 tiles, ● ▲ ■ ○) → *Before you read: six ideas* → five groups of blocks (*How much really sells?*, *What if other settings had been used?*, *Can you trust the chances?*, *The only real experiment*, *The game clock and the kept promise*) → *What to do: decision guide* (13 rows, ▶ when a rule applies) → *Weekly routine* → *Glossary*. Each block has (i) with a long explanation and, when the verdict is orange or red and the check has a builder, a **Reconfigure** button that opens a non-modal window with proposed Settings changes (`reconfigure.plan`).
 
 **Strengths worth keeping.** The explanations are excellent teaching material (worked examples, the weather-forecaster idea, censoring, Brier, Platt). Every block already says what it cannot tell in its (i). The D1 safety change (25A) is already reflected in the sale-check block and its Reconfigure plan. The (i) dialogs, the tile grid and the "no data yet" state are honest about missing data.
 
@@ -68,8 +68,8 @@ Classes: **OB** obsolete (contradicts a later recorded decision), **US** insuffi
 | G-02 | P0 | OB | `DECISIONS` `hidden_high`; `BLOCKS["hidden_flow"]` (i) "What to do" | Both say turning the hidden flow on "makes sense" / "consider turning it on". Reports 25 and 25A, `reconfigure._hidden_flow` (INVESTIGATE_ONLY) and `readiness10g.RECONFIGURE_REVIEW["hidden_flow"]` all say the bought share is not identified and **D4 stays off**. The guide contradicts the Reconfigure window opened from the same block. |
 | G-03 | P1 | US | `checks_guide.sale_check` tones | A diagnostic that is never applied is drawn **red** with "the app counts phantom sales, its chances are inflated", or orange with "its prices lean prudent". Report 25 found the factor depends on identity rules (3 sure ids today), selection (sold 28 % vs expired 72 % reach the check) and weighting (weighted 0.946, CI 0.81 – 1.11). A red tile asserts a consequence the evidence does not identify. Neutral "diagnostic" status and the interval belong here; red/green does not. |
 | G-04 | P0 | US | `reconfigure._backtest`, `DECISIONS` `bt_variant` | Proposes the best variant's Settings at once, from **one day's** replay, best of **nine** variants (winner's curse, no interval, no multiple-comparison control, scored on the data that chose it). The caution text asks for "several days" but nothing counts days. Remaining limits A3-15 (look-ahead: today's P50 and demand scale), A3-16 (circular labels), A3-17 (Python engine, not the deployed Lua policy: wall, gear plan, craft floor), A3-18 (survivors), A3-19 (arbitrary wait/unsold constants). A3-14 was fixed in PR 5. Report 04: "until fixed, the backtest is a smoke test, not evidence". `RECONFIGURE_REVIEW["backtest"]` already requires Track E (preregistered paired comparison, CI excluding 0) before any change. |
-| G-05 | P0 | US | `reconfigure._holdout`, `_tiers` | Proposes `calib_method`, `survival_mode`, `calibration_cases` (calibration changes) from Brier/ECE of **reconstructed** chances on market replays with production labels (10E), short-listing selection (10D) and ECE binning limits. A worse score does not say which setting helps. Calibration changes are outside the current programme. `RECONFIGURE_REVIEW` requires Track C on recorded forecasts first. |
-| G-06 | P0 | US | `reconfigure._promised`, `DECISIONS` `promise_red` | Proposes `own_weight` ×2, `recalibrate_on_own_results`, `sell_target` +5 points and `objective` (calibration **and** economic policy) from promised vs achieved, which scores the 8 h `rec` chance rather than the chance shown (A3-27), uses target C (production) mixing short listings (10D: the 24 h gap is mostly selection) and mail-time outcomes. On the 13-12 backup the app **under-promised** by 2 – 20 points (report 04 §5), so the red branch has never been the observed situation. `sell_target` and `objective` change prices. |
+| G-05 | P0 | US | `reconfigure._holdout`, `_tiers` | Proposes `calib_method`, `survival_mode`, `calibration_cases` (calibration changes) from Brier/ECE of **reconstructed** chances on market replays with production labels (10E), short-listing selection (10D) and ECE binning limits. A worse score does not say which setting helps. The 10G programme fits and recalibrates nothing before its tracks are evaluable (report 26). `RECONFIGURE_REVIEW` requires Track C on recorded forecasts first. |
+| G-06 | P0 | US | `reconfigure._promised`, `DECISIONS` `promise_red` | Proposes `own_weight` ×2, `recalibrate_on_own_results`, `sell_target` +5 points and `objective` (calibration **and** economic policy) from promised vs achieved, which scores the 8 h `rec` chance rather than the chance shown (A3-27), uses target C (production) mixing short listings (10D: the 24 h gap is mostly selection) and mail-time outcomes. On the 13-12 backup the app **under-promised** by 2 – 20 points (report 04 §5), so the red branch was not the situation observed on that backup (one backup only). The proposals are conditional in the code: `own_weight` and `recalibrate_on_own_results` on orange or red, `sell_target` only on red, `objective` only when it is 1. `sell_target` and `objective` change prices. |
 | G-07 | P1 | US | `DECISIONS` `ab_clear`; block `ab` | "Make it the target in Settings" when |z| > 2. Report 04 §3: the old objective A/B has a treatment contrast of about 0 in Smart mode (A1-24), its "gold per hour" omits deposits (A3-12), and green at any look gives about 28 % false positives by simulation (A3-11). Audit recommendation: stop it. The block calls it "the only real experiment". |
 | G-08 | P1 | US | `ROUTINE`, decision guide header | "Change a setting only when two signals point the same way for several days" is an unregistered stopping rule applied to diagnostics that are not independent (backtest, holdout and promised share labels and demand). It invites the forking-paths problem the preregistration (26) was built to avoid. |
 | G-09 | P2 | US | `checks_guide.holdout` green text | "the chances can be trusted" on a market-replay score. What is shown is the reconstructed chance on market auctions, not the chance the player saw. |
@@ -87,19 +87,19 @@ Per Reconfigure rule (all seven in `reconfigure.BUILDERS`):
 | promised | own_weight, recalibrate, sell_target, objective | calibration + economic | Track C (target B) + Track E | **Informational only**. |
 | intrahour | ingame_timing, lag_scans | data / operational | repeated odd lag readings | Keep, labelled *operational*. |
 
-Making a rule informational only changes what the window **proposes**; it changes no setting and no default. The Reconfigure window remains, renamed *What would settle this?*, and lists: what was observed, why it is not enough, which track and which evidence would settle it, and the current state of that evidence (from `readiness10g`). The first implementation PR (G1, §9) does this; it needs Product Owner approval because it removes advice the player sees today (decision Q1, §10).
+Making a rule informational only changes what the window **proposes**; it changes no setting and no default. The Reconfigure window remains, renamed *What would settle this?*, and lists: what was observed, why it is not enough, which track and which evidence would settle it, and the current state of that evidence (from `readiness10g`). The first implementation PR (G1, §9) does this; (roadmap §8) it needed Product Owner approval because it removes advice the player sees today: given as Q1, §10.
 
 ### 3.2 Evidence status is not shown
 
 | # | Sev | Class | Finding |
 |---|---|---|---|
 | G-11 | P0 | EX | The page mixes five different kinds of evidence in one visual language (● ▲ ■ ○): an applied production input (intrahour lag), never-applied diagnostics (D1, D4), market replays (backtest, holdout, tiers), descriptive own-post summaries (promised, by_mode), and two A/B designs of very different quality (`ab`, `abr`). Nothing on the tile says which is which. Report 07 §5 requires every number to show its status (Measured / Estimated / Needs instrumentation) and evidence level. |
-| G-12 | P1 | EX | Only the rules A/B (`abr`) shows n and an interval. Report 07 §5: "every rate shows n and a 95 % interval". Holdout, tiers, promised, by_mode and the sale check show point values only. |
+| G-12 | P1 | EX | Only the rules A/B (`abr`) shows n and an interval. Report 07 §5: "every rate shows n and a 95 % interval". Holdout, tiers, promised, by_mode and the sale check show n but no interval. |
 | G-13 | P1 | UX | Vintage is not shown: only the backtest prints `computed_at`. Windows differ silently (30 days, 8 weeks, all time, daily replay). A stale row and a fresh row look the same. |
 | G-14 | P1 | UX | Green means "fine" on a diagnostic. On a never-applied diagnostic there is no "fine": the question is whether it is measured, and how precisely. |
 | G-15 | P2 | UX | Names: sidebar *App accuracy*, page *Checks of the method*, help text "the app's report card". |
-| G-16 | P2 | UX | One scroll page of 11 blocks + guide + glossary; the six ideas sit before the checks every visit. Teaching content and live status compete. |
-| G-17 | P1 | EX | D4: the page shows the stored `hidden_flow` row. Report 25 found the stored 1.177 came from a stale `hidden_scan` cache (48 of 108 scans); the recount gave 1.108, sensitivity 1.00 – 1.22. The stale-cache fix is a separate design (25 §16); until then the page should say the value is a cached estimate. |
+| G-16 | P2 | UX | One scroll page of 10 blocks + guide + glossary; the six ideas sit before the checks every visit. Teaching content and live status compete. |
+| G-17 | P1 | EX | D4: the page shows the stored `hidden_flow` row. Report 25 found the stored 1.177 came from a stale `hidden_scan` cache (48 of 108 scans); the recount gave 1.108, sensitivity 1.00 – 1.22. The stale-cache fix is a separate design (25 §13.3, §11 item 2); until then the page should say the value is a cached estimate. |
 
 ### 3.3 Overlap with the Validation Center
 
@@ -109,7 +109,7 @@ The Validation Center (`validationcenter.py`, 10G.2-A) already shows the **readi
 
 ## 4. Scientific capabilities that exist but are not exposed
 
-Every module below is offline: it runs from the command line on a **throwaway copy of a backup**, never on the live databases, and writes a JSON report with input hashes and code identity. None is reachable from the app today except `readiness10g` (Validation Center, on demand) and `kpisnapshot` (written daily, never shown).
+Most modules below are offline: they run from the command line on a **throwaway copy of a backup**, never on the live databases, and write a JSON report with input hashes and code identity. Three exceptions run inside the app today: `outcomes.plan` / `outcomes.write` run in the addon import job on the live history database (`addonjob.py`, PR 9), while the Results pages still read the older pairings; `readiness10g.compute` runs on the live database from the Validation Center, on demand, labelled display-only (`validationcenter.py`); `decisionjournal.coverage` is shown in the Validation Center. `kpisnapshot` is written daily and never shown.
 
 | Module (PR, report) | What it answers | Run cost (real backup) | Exposure today | Area | Reuse proposal |
 |---|---|---|---|---|---|
@@ -131,7 +131,7 @@ Every module below is offline: it runs from the command line on a **throwaway co
 **Principle: the app never re-implements an engine.** Two reuse paths:
 
 1. **In-app, read-only, fast** (`dataquality`, `outcomes`/`accounting`, `kpisnapshot`, `readiness10g` summary, existing `kpi_checks` rows): called through the existing `load_async` worker on a consistent copy (the daily backup) or with the read-only queries they already use.
-2. **Study viewer** for heavy offline engines: the player (or Claude) runs the module from the command line on a backup, as today; the app imports the JSON report it wrote and shows it as an **Exploratory study** card with its identity: module, report version, backup name, `now`, window, input hashes, code identity (`codeidentity`), report hash, and "run twice identical" when the report says so. The viewer refuses a report whose recorded hash does not match its bytes, and never re-scores anything. No migration is needed if reports are kept as files in `<data>/studies/`; a small index table would need migration approval (§8).
+2. **Study viewer** for heavy offline engines: the player (or Claude) runs the module from the command line on a backup, as today; the app imports the JSON report it wrote and shows it as an **Exploratory study** card with its identity: module, report version, backup name, `now`, window, input hashes, code identity (`codeidentity`), report hash, and "run twice identical" when the report says so. A hash recorded inside a report cannot vouch for the report itself. Per Q4 the viewer checks the report's SHA-256 against an **independent reference** of the verified bytes, kept outside the report (for example the hash written in the reviewed evidence manifest under `docs/audit/evidence/`, or in the PR that published the run), shows which reference matched, refuses altered reports and unsupported report versions, and never re-scores anything. No migration is needed if reports are kept as files in `<data>/studies/`; a small index table would need migration approval (§8).
 
 ---
 
@@ -224,8 +224,9 @@ Colours: the app's existing `theme.py` tokens (green, orange, red, blue, muted),
 | `g06_settle.png` | *What would settle this?* window replacing Reconfigure for the backtest rule |
 | `g07_card_states.png` | One card in each state: measured, estimated, collecting, stale, not measurable, off, failed |
 
-Every number in the mockups is invented to show layout and states, and each frame carries the label "PROTOTYPE · illustrative values" (Q2).
 | `mockups.html` | Source of all of the above |
+
+Every number in the mockups is illustrative: it shows layout and states, and each frame carries the label "PROTOTYPE · illustrative values" (Q2). Some illustrative numbers are taken from reports 04, 23, 25 and 26 (backup 20261213); none is a current reading. Revision 2 of the mockups (17-12) applies the independent review: the strip says "Confirmatory evaluations: none", the *What would settle this?* window no longer invites a Settings change, operational timing is shown neutral rather than green, and Promised vs achieved shows "no interval computed" (the engine computes none).
 
 ---
 
@@ -249,7 +250,7 @@ Every number in the mockups is invented to show layout and states, and each fram
 | 10G.4 operational acceptance of the journal | any confirmatory class | "Confirmatory evaluations: none" |
 | 10G.5 prospective validation (preregistration v3 approved) | first Confirmatory card | prereg state in Model Lab |
 | 10H champion–challenger economics (Track E, INGPAH instrumentation) | Economic incremental claims, Strategy decisions | Estimated proxy only, clearly labelled |
-| D4 stale-cache fix (25 §16) | an honest current D4 value | "cached estimate" label |
+| D4 stale-cache fix (25 §13.3, §11 item 2) | an honest current D4 value | "cached estimate" label |
 | Old objective A/B stop decision (04 §3) | — | Pilot badge + audit note (stopping it changes prices: separate PO decision, not this workstream) |
 
 ### 7.3 Files
@@ -276,9 +277,9 @@ Each step is a separate PR on its own branch from `main`, independently reviewab
 
 | PR | Content | Changes advice the player sees? | Tests |
 |---|---|---|---|
-| **G1 — Honest advice** | Fix G-01, G-02, G-03, G-07, G-08, G-09 texts; backtest, holdout, tiers and promised Reconfigure → *What would settle this?* driven by `RECONFIGURE_REVIEW` (no Settings proposal); intrahour labelled operational; test that every rule with `kind` economic/calibration proposes no change; test that `RECONFIGURE_REVIEW` covers `BUILDERS` (exists) and that DECISIONS never names a control that does not exist | **Yes** (removes advice) → needs Q1 | unit tests on plans; golden texts |
+| **G1 — Honest advice** (scope set by the PO, §10.1) | Fix the D1 and D4 advice (G-01, G-02) and the weekly routine (G-08); backtest, holdout, tiers and promised Reconfigure → *What would settle this?* driven by `RECONFIGURE_REVIEW` (no Settings proposal, G-04..G-06); intrahour labelled operational (G-10). G-03, G-07 and G-09 are later PRs; test that every rule with `kind` economic/calibration proposes no change; test that `RECONFIGURE_REVIEW` covers `BUILDERS` (exists) and that DECISIONS never names a control that does not exist | **Yes** (removes advice) → needs Q1 | unit tests on plans; golden texts |
 | **G2 — Dashboard shell** | Status strip, five tabs, card anatomy, evidence-class badge, vintage line, Learn section; existing `kpi_checks` data only; every card's class and freshness from one registry (`accuracy.py`) | layout only | registry tests (every card has class, source, freshness rule; no-data never green); Qt smoke test |
-| **G3 — Market data + studies** | `dataquality` in app (read-only, on backup copy); study viewer for 7A/7B/10A–10F reports (hash-checked, read-only) | adds information | report-identity tests (tampered report refused), dataquality on fixture |
+| **G3 — Market data + studies** | `dataquality` in app (read-only, on backup copy); study viewer for 7A/7B/10A–10F reports (SHA-256 checked against an independent reference of the verified bytes, read-only) | adds information | report-identity tests (tampered report, missing reference and unsupported version refused), dataquality on fixture |
 | **G4 — Economic performance** | `accounting` / `outcomes` read-only views; proxy north star labelled Estimated; guardrails; INGPAH `[?]` | adds information | numbers equal the engines' own outputs on fixtures |
 | **G5 — Model Lab** | Champion card from `kpisnapshot` runs; challenger registry (static data in repo, reviewed like code); tracks A–E and preregistration status from `readiness10g`; Q3 move if approved | adds information | registry/consistency tests |
 | G6 (after 10G.5) | First confirmatory results on the Forecasts tab | — | per preregistration |
@@ -317,6 +318,12 @@ The questions below were put to the Product Owner in the first version of this r
 | Q6 | Weekly routine | **Approved.** The "two signals for several days" rule is replaced by a record of the values, their date, window, sample size and source where they exist. The routine leads to the Model Lab to see which evidence is missing and which evaluation would decide. Every instruction to change Settings because signals accumulate is removed. |
 
 Not decided here (other owners): stopping the old objective A/B (changes prices: an economic decision), the D4 cache fix, journal v3. G1 leaves them out.
+
+Readings recorded with the decisions (independent review of a90783b, `/mnt/project-files/phase0/pr10g2g/REVIEW_39_independent.md`):
+
+- **Q1, operational timing.** "Keep the operational timing notices" is read as: the in-game timing plan keeps its two Settings proposals (`ingame_timing` when no scan was used, `lag_scans` when the API delay looks odd), labelled *operational*. They change data inputs, not a price, a probability or a policy (`RECONFIGURE_REVIEW["intrahour"]` kind "data / operational").
+- **Q5 and the objective A/B.** After G1 the objective A/B block (`ab_clear`, `ab_few`, its reader and its (i)) would still tell the player to change Settings on pilot evidence. The PO left the objective A/B out of G1, so G1 does not touch it; the conflict with Q5 is put to the PO with the A/B decision.
+- **`RECONFIGURE_REVIEW["changes"]`.** G1 does not edit `readiness10g.py` (its constants are part of the pinned 10G design). The field keeps its meaning "what the rule proposed before G1"; G1 adds its own test that the four rules now propose nothing, and the Strategy tab shows the field as "used to propose".
 
 ### 10.1 Consequences for the roadmap (§8)
 

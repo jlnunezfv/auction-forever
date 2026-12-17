@@ -49,7 +49,7 @@ th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
   <h1>App accuracy</h1>
   <div class="sub">How right the app is about your market, its chances, its rules and your results. Read-only: nothing here changes a price or a setting.</div>
   <div class="strip"><span>Market <b>Horde (114)</b></span><span>Statistics <b>16-12 14:02</b></span><span>Data cutoff <b>16-12 14:00</b></span>
-   <span>Recorded forecasts <b class="mut">[?] 0 in the journal</b></span><span>Confirmatory evaluations <b class="mut">none yet</b></span>
+   <span>Recorded forecasts <b class="mut">[?] 0 in the journal</b></span><span>Confirmatory evaluations: <b class="mut">none</b></span>
    <span>Readiness <b class="warn">[!] NOT READY</b> · earliest 8 h evaluation ≥ 21 weeks</span><span class="inf">Validation Center ›</span></div>
   <div class="tabs"><div class="tab on">Market data</div><div class="tab">Forecasts</div><div class="tab">Strategy</div><div class="tab">Economic performance</div><div class="tab">Model Lab</div><div class="tab" style="margin-left:auto">Learn</div></div>
   <div class="grid">
@@ -61,7 +61,7 @@ th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
     <div class="exp"><span>▸ Details</span><span>▸ Source</span></div></div>
    <div class="card"><h3>Sale check (D1) <span class="badge">DIAGNOSTIC</span><span class="i">i</span></h3>
     <div class="q">Does the app guess right whether an auction sold?</div>
-    <div class="st inf">[i] Estimated · 64 % right on 41 auctions · ratio 1.13 (95 % 0.86 – 1.41)</div>
+    <div class="st inf">[i] Estimated · 64 % right on 41 auctions (3 with a confirmed id) · ratio 1.13 (95 % 0.86 – 1.41)</div>
     <div class="mean">Never applied: the demand factor used is 1 (D1 neutral). Only 3 ids confirmed; sold posts reach the check less often than expired ones.</div>
     <div class="vint">Computed 16-12 14:02 · window 30 days · checks.py + demandfactors study (15-12)</div>
     <div class="exp"><span>▸ Details</span><span>▸ What would settle this?</span><span>▸ Source</span></div></div>
@@ -90,7 +90,7 @@ th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
     <div class="st mut">[?] Not computed in the app · see study 10B</div>
     <div class="mean">Becomes Monitoring when the count is written by the statistics (not planned in G).</div></div>
   </div>
- </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39 rev 2</div></div>
 
 <!-- G02 forecasts -->
 <div class="frame" id="g02">
@@ -118,11 +118,11 @@ th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
     <div class="vint">Computed 16-12 04:00 · daily replay · holdout.py · no interval computed</div></div>
    <div class="card"><h3>Promised vs achieved (your posts) <span class="badge">MONITORING</span><span class="i">i</span></h3>
     <div class="q">On your own auctions: the chance at posting vs the share that sold in time.</div>
-    <table><tr><th>Horizon</th><th class="r">Posts</th><th class="r">Promised</th><th class="r">Sold in time</th><th class="r">95 %</th></tr>
-     <tr><td>8 h</td><td class="r">297</td><td class="r">41 %</td><td class="r">49 %</td><td class="r">43 – 55</td></tr>
-     <tr><td>24 h</td><td class="r">118</td><td class="r">69 %</td><td class="r">89 %</td><td class="r">82 – 94</td></tr></table>
+    <table><tr><th>Horizon</th><th class="r">Posts</th><th class="r">Promised</th><th class="r">Sold in time</th></tr>
+     <tr><td>8 h</td><td class="r">297</td><td class="r">41 %</td><td class="r">49 %</td></tr>
+     <tr><td>24 h</td><td class="r">118</td><td class="r">69 %</td><td class="r">89 %</td></tr></table>
     <div class="mean">Target C (production): includes posts listed shorter than the horizon; most of the 24 h gap is that selection (study 10D), not the model.</div>
-    <div class="vint">Computed 16-12 14:02 · 8 weeks · ownresults.promised</div></div>
+    <div class="vint">Computed 16-12 14:02 · all own posts per horizon · ownresults.promised · no interval computed</div></div>
    <div class="card"><h3>Grades by liquidity <span class="badge">EXPLORATORY</span><span class="i">i</span></h3>
     <div class="st inf">[i] Estimated · A×1 B×2 C×1</div>
     <div class="mean">Grade C on “under 1 a day”: 25 cases, too few to grade. More cases cannot fix a label problem.</div></div>
@@ -130,7 +130,7 @@ th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
     <div class="mean">Study 10D (backup 20261213): 8 h target B 53.2 % vs production 55.2 %; 24 h gap −19.4 pt from gear listed &lt; 24 h.</div>
     <div class="exp"><span>▸ Open study</span></div></div>
   </div>
- </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39 rev 2</div></div>
 
 <!-- G03 strategy -->
 <div class="frame" id="g03">
@@ -164,9 +164,9 @@ th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
     <tr><td>Market replay</td><td>calibration method, hazard model, cases</td><td>calibration</td><td class="mut">[-] no proposal</td><td>miscalibration on recorded forecasts (Track C)</td></tr>
     <tr><td>Grades</td><td>cases</td><td>calibration</td><td class="mut">[-] no proposal</td><td>Track C per tier with n and CI</td></tr>
     <tr><td>Promised vs achieved</td><td>own weight, recalibrate, target, objective</td><td>calibration + economic</td><td class="mut">[-] no proposal</td><td>Track C on target B + Track E</td></tr>
-    <tr><td>In-game timing</td><td>use scans, scans for the delay</td><td>operational</td><td class="ok">[OK] proposals kept</td><td>repeated odd delay readings</td></tr></table>
+    <tr><td>In-game timing</td><td>use scans, scans for the delay</td><td>operational</td><td class="mut">[i] operational proposals kept</td><td>repeated odd delay readings</td></tr></table>
    <div class="note">Source: readiness10g.RECONFIGURE_REVIEW (report 26). Validated by recorded evidence: none.</div></div>
- </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39 rev 2</div></div>
 
 <!-- G04 economic -->
 <div class="frame" id="g04">
@@ -200,7 +200,7 @@ th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
      <tr><td>Median time to sell (commodities)</td><td class="r">6.2 h</td><td class="r">7.0 h</td><td class="mut">[i] estimated from mail time</td></tr>
      <tr><td>Decisions shown on data &gt; 24 h old</td><td class="r">2 %</td><td class="r">5 %</td><td class="ok">[OK] measured</td></tr></table></div>
   </div>
- </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39 rev 2</div></div>
 
 <!-- G05 model lab -->
 <div class="frame" id="g05">
@@ -212,7 +212,7 @@ th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
    <div class="card"><h3>Champion (in production) <span class="badge">CHAMPION</span></h3>
     <table><tr><td>App</td><td>2.x · statistics run 16-12 14:02</td></tr><tr><td>Settings hash</td><td>9f3a… (kpisnapshot run)</td></tr>
      <tr><td>Chance model</td><td>survival when better, Platt correction</td></tr><tr><td>Demand factors</td><td>D1 neutral (1) · D4 off</td></tr>
-     <tr><td>Sell rules</td><td>wall (materials), post-or-not EV (gear), craft floor</td></tr></table></div>
+     <tr><td>Sell rules</td><td>during the rules A/B (to ≈ 27-12): new rules (wall, gear plan) for the “new” arm, old rule (cheapest − 1c) for the “old” arm; craft floor</td></tr></table></div>
    <div class="card"><h3>Preregistration <span class="badge">TRACK C</span></h3>
     <div class="st mut">[...] Design pinned, not approved</div>
     <table><tr><td>Design</td><td>v3 · c6f9b443…</td></tr><tr><td>Approved manifests</td><td class="mut">none</td></tr>
@@ -233,7 +233,7 @@ th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
      <tr><td>D</td><td>Are gear chances right?</td><td>as C, own population</td><td class="mut">[?] never recorded</td></tr>
      <tr><td>E</td><td>Do the rules earn more than the champion?</td><td>paired gold differences with CI</td><td class="mut">[?] needs champion per decision</td></tr></table></div>
   </div>
- </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39 rev 2</div></div>
 
 <!-- G06 settle window -->
 <div class="frame" id="g06">
@@ -254,16 +254,16 @@ th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
   <div class="sec">Where that evidence stands</div>
   <div><span class="mut">[?]</span> Recorded decisions with a champion candidate: 0 · Preregistration: not approved</div>
   <div class="sec">Your settings</div>
-  <div>Unchanged. If you want to try a setting anyway, it is in Settings › Pricing; the app will not count that as evidence.</div>
+  <div>Unchanged. This window proposes no setting and changes nothing.</div>
   <div class="btn">Close</div></div>
- <div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+ <div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39 rev 2</div></div>
 
 <!-- G07 card states -->
 <div class="frame" id="g07">
  <div class="main" style="padding:22px 30px">
   <h1>Card states</h1><div class="sub">Every card draws one of these. Word + mark + colour; no data is never green.</div>
   <div class="grid" style="grid-template-columns:1fr 1fr 1fr">
-   <div class="card"><h3>Measured <span class="badge">MONITORING</span></h3><div class="st ok">[OK] Measured · 49 % sold in 8 h (43 – 55), n 297</div><div class="vint">Computed 16-12 14:02 · 8 weeks</div></div>
+   <div class="card"><h3>Measured <span class="badge">MONITORING</span></h3><div class="st ok">[OK] Measured · 49 % sold in 8 h, n 297 · no interval computed</div><div class="vint">Computed 16-12 14:02 · 8 weeks</div></div>
    <div class="card"><h3>Estimated <span class="badge">EXPLORATORY</span></h3><div class="st inf">[i] Estimated · Brier 0.151 (replay)</div><div class="vint">No interval computed</div></div>
    <div class="card"><h3>Collecting <span class="badge">PILOT</span></h3><div class="st inf">[...] Collecting · 85 of ≈ 800 posts needed</div><div class="vint">Ends ≈ 27-12</div></div>
    <div class="card"><h3>Stale <span class="badge">MONITORING</span></h3><div class="st warn">[!] Stale · computed 3 days ago</div><div class="mean">Statistics have not run since 13-12. Shown as it was then.</div></div>
@@ -273,5 +273,5 @@ th{color:var(--muted);font-weight:600}td.r,th.r{text-align:right}
    <div class="card"><h3>Unavailable <span class="badge">NEEDS INSTRUMENTATION</span></h3><div class="st mut">[?] Unknown · not zero</div><div class="mean">AH open time is not recorded.</div></div>
    <div class="card"><h3>Study <span class="badge">EXPLORATORY</span></h3><div class="st inf">[i] Study report · backup 20261213</div><div class="vint">Report hash 7bd4c644 ✓ · code 027a961 · run twice identical</div></div>
   </div>
- </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39</div></div>
+ </div><div class="proto">PROTOTYPE · illustrative values · 10G.2-G report 39 rev 2</div></div>
 </body></html>
