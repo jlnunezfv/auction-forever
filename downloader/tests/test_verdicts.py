@@ -154,8 +154,15 @@ def test_review_and_acceptance_of_the_exact_package_reach_passed(tmp_path):
     assert v["label"] == "Technically passed — awaiting Product Owner acceptance"
     db.conn.execute(verdicts.ACCEPTANCE_SQL, verdicts.acceptance_args(
         db.conn, pkg["package_sha"], "accepted", now=NOW + 20))
+    v = verdicts.run_verdict(db.conn, "eu", rid, installed_version="test")
+    assert v["passed"] and v["passed_for_installed"] and v["label"] == "Passed"
+    assert v["next_action"] == "none"
+    # review P1-107: an acceptance is of the release the run was made on
+    v = verdicts.run_verdict(db.conn, "eu", rid, installed_version="2.12.0")
+    assert v["passed"] and not v["passed_for_installed"]
+    assert v["label"] == "Passed on Price Broker test (not the installed release 2.12.0)"
     v = verdicts.run_verdict(db.conn, "eu", rid)
-    assert v["passed"] and v["label"] == "Passed"
+    assert v["label"] == "Passed on Price Broker test (installed release not known)"
 
 
 def test_changed_evidence_needs_a_new_package_and_a_new_review(tmp_path):
@@ -832,3 +839,44 @@ def test_an_external_evidence_change_withdraws_passed_without_changing_the_label
     assert v["technical"]["value"] == "pass"
     assert not v["passed"] and not v["package"]["matches_evidence"]
     assert v["earlier_decisions"] and v["earlier_decisions"][0]["acceptances"] == 1
+
+
+# ---- review P1-107: required player observations ----------------------------------------
+
+def test_observations_are_validated_against_the_definitions_questions(tmp_path):
+    qs = ["Q one?", "Q two?"]
+    o = verdicts._observation("1=a,2=a", qs)
+    assert o["value"] == "as_expected" and o["required"] == 2
+    assert verdicts._observation("1=a", qs)["value"] == "missing"
+    assert verdicts._observation("1=a,2=u", qs)["value"] == "unsure"
+    o = verdicts._observation("1=a,1=a,3=a,2=x", qs)       # duplicate, out of range, bad code
+    assert o["value"] == "missing" and len(o["invalid"]) == 3 and o["answers"] == {}
+    assert verdicts._observation("", [])["value"] == "not_required"
+
+
+def test_a_technically_passed_run_without_its_answer_is_not_passed(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case, answer=None)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert v["technical"]["value"] == "pass" and v["observation"]["value"] == "missing"
+    assert v["label"] == "Technically passed — awaiting the player's observation (missing)"
+    assert v["next_action"] == "answer the test's questions in the game"
+    root = tmp_path / "evidence"
+    pkg = evidencepkg.build(db.conn, "eu", rid, root, "", NOW)
+    db.conn.execute(evidencepkg.PACKAGE_SQL, pkg["row"])
+    db.conn.execute(verdicts.REVIEW_SQL, verdicts.review_args(
+        db.conn, pkg["package_sha"], "ChatGPT", "src", "approved", now=NOW + 1))
+    db.conn.execute(verdicts.ACCEPTANCE_SQL, verdicts.acceptance_args(
+        db.conn, pkg["package_sha"], "accepted", now=NOW + 2))
+    assert not verdicts.run_verdict(db.conn, "eu", rid)["passed"]
+
+
+def test_an_answer_without_its_matching_observation_record_does_not_count(tmp_path):
+    db, rid = _tc02_db(tmp_path)
+    db.conn.execute("UPDATE tc_event SET values_json=? WHERE run_id=? AND kind='observation'",
+                    (json.dumps(["1", "as expected", "another question?"]), rid))
+    v = verdicts.run_verdict(db.conn, "eu", rid)
+    assert v["observation"]["value"] == "missing"
+    assert any("does not match" in x for x in v["observation"]["invalid"])

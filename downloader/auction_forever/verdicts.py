@@ -101,26 +101,60 @@ def _execution(state: str | None) -> str:
     return EXECUTION.get(state or "", "not_run")
 
 
-def _observation(answers: str, questions: int) -> dict:
-    codes = {}
+ANSWER_CODE = {"as expected": "a", "not as expected": "n", "unsure": "u"}
+
+
+def _observation(answers: str, questions: list[str], records: list | None = None) -> dict:
+    """The player's answers to the questions of the exact definition (review
+    P1-107). Every question of a definition is required (the catalog has no
+    optional question); an answer counts only when its index names one of
+    those questions, its code is a/n/u, it is given once, and the game's
+    observation record for it carries the same question text and answer.
+    A test without questions has no observation (none is manufactured)."""
+    n = len(questions)
+    if n == 0:
+        return {"value": "not_required", "note": "the test asks no question", "required": 0}
+    codes: dict[str, str] = {}
+    invalid: list[str] = []
     for part in (answers or "").split(","):
-        if "=" in part:
-            i, c = part.split("=", 1)
+        if not part:
+            continue
+        i, _, c = part.partition("=")
+        if not i.isdigit() or not 1 <= int(i) <= n or c not in ("a", "n", "u"):
+            invalid.append(f"answer {part!r} names no question of the definition")
+        elif i in codes:
+            invalid.append(f"question {i} answered twice")
+            codes.pop(i)
+        else:
             codes[i] = c
-    if questions == 0:
-        return {"value": "none", "note": "the test asks no question"}
-    if not codes:
-        return {"value": "none", "note": "no answer recorded"}
+    if records is not None:
+        for i in list(codes):
+            recs = [r for r in records if r.v(0) == i]
+            q = questions[int(i) - 1]
+            if not recs:
+                invalid.append(f"question {i}: no observation record in the evidence")
+                codes.pop(i)
+            elif recs[-1].v(2) not in (None, q) or ANSWER_CODE.get(recs[-1].v(1) or "") \
+                    != codes[i]:
+                invalid.append(f"question {i}: the observation record does not match the"
+                               " question or the answer")
+                codes.pop(i)
     vals = list(codes.values())
-    missing = max(questions - len(codes), 0)
+    missing = [str(i) for i in range(1, n + 1) if str(i) not in codes]
     if "n" in vals:
         value = "not_as_expected"
-    elif "u" in vals or missing:
+    elif not codes:
+        value = "missing"
+    elif "u" in vals:
         value = "unsure"
+    elif missing:
+        value = "missing"
     else:
         value = "as_expected"
-    note = f"{len(codes)} of {questions} answered" + (f", {missing} missing" if missing else "")
-    return {"value": value, "note": note, "answers": codes}
+    note = f"{len(codes)} of {n} required answer(s) valid" + (
+        f", missing: {', '.join(missing)}" if missing else "")
+    return {"value": value, "note": note, "answers": codes, "required": n,
+            "missing": missing, "invalid": invalid}
 
 
 def _technical(test_type: str | None, results: list[dict], execution: str,
@@ -211,7 +245,8 @@ def run_verdict(conn: sqlite3.Connection, region: str, run_id: str,
     test_type = assertions.parse_definition(definition[0]).get("type") if definition else None
     technical = _technical(test_type, results, execution, deviations, ctx.required)
     evidence = _evidence(ctx.evidence, results, int(run.get("lost") or 0))
-    observation = _observation(run.get("answers") or "", len(ctx.observations))
+    observation = _observation(run.get("answers") or "", list(ctx.observations),
+                               ctx.of("observation"))
     fp = evidence_fingerprint(conn, run_id, results, inputs)
     pkgs = packages(conn, run_id)
     current = pkgs[-1] if pkgs else None
@@ -260,11 +295,16 @@ def run_verdict(conn: sqlite3.Connection, region: str, run_id: str,
     passed = (current_ok and integrity == "verified" and review["value"] == "approved"
               and acceptance["value"] == "accepted"
               and evidence["value"] == "complete" and execution == "done"
-              and (tv == "pass" or (visual and ov == "as_expected")) and not review_required)
+              and (tv == "pass" or (visual and ov == "as_expected"))
+              and ov in ("as_expected", "not_required") and not review_required)
+    # review P1-107: an acceptance is of the release the run was made on
     scope = "current"
-    if installed_version and addon_version and installed_version not in addon_version:
-        scope = (f"historical for the installed release (run on Price Broker {addon_version},"
-                 f" installed {installed_version})")
+    if not installed_version:
+        scope = (f"the installed release is not known: the run was made on Price Broker"
+                 f" {addon_version or 'unknown'}")
+    elif not addon_version or installed_version not in addon_version:
+        scope = (f"historical for the installed release (run on Price Broker"
+                 f" {addon_version or 'unknown'}, installed {installed_version})")
     hist = [r for r in testhistory.rows(conn) if r["test_id"] == run["test_id"]] \
         if _has(conn, "test_result_hist") else []
     label = summary_label(execution, tv, ov, evidence["value"], review["value"],
@@ -291,7 +331,46 @@ def run_verdict(conn: sqlite3.Connection, region: str, run_id: str,
         "historical": [{"session": r["session"], "result": r["result"],
                         "provenance": r["provenance"], "addon_version": r["addon_version"]}
                        for r in hist],
-        "passed": passed, "label": label}
+        "passed": passed, "passed_for_installed": passed and scope == "current",
+        "label": label if not passed or scope == "current" else
+        f"Passed on Price Broker {addon_version or 'unknown'} ("
+        + ("installed release not known)" if not installed_version
+           else f"not the installed release {installed_version})"),
+        "next_action": next_action(execution, tv, ov, evidence["value"], review["value"],
+                                   acceptance["value"], passed, visual, current, current_ok,
+                                   review_required, integrity)}
+
+
+def next_action(execution, tv, ov, evidence, review, acceptance, passed, visual, current,
+                current_ok, review_required, integrity) -> str:
+    """The one thing that moves the run on (C1: the next required action)."""
+    if passed:
+        return "none"
+    if execution in ("running", "paused", "waiting"):
+        return "finish the run in the game"
+    if execution != "done":
+        return "run the test again (this run did not finish)"
+    if tv in ("fail", "inconclusive") and not (tv == "fail" and acceptance != "none"):
+        return ("fix the failure or record a decision" if tv == "fail"
+                else "complete the evidence or the procedure and run again")
+    if ov in ("missing", "unsure") and not visual:
+        return "answer the test's questions in the game"
+    if visual and ov != "as_expected":
+        return "answer the test's questions in the game" if ov in ("missing", "unsure") \
+            else "record a decision (the player saw a problem)"
+    if evidence != "complete":
+        return "complete the evidence and run again"
+    if current is None or not current_ok:
+        return "build the evidence package"
+    if integrity != "verified":
+        return "build the evidence package again (the folder does not verify)"
+    if review == "none" or review_required:
+        return "record the independent review"
+    if review != "approved":
+        return "address the review"
+    if acceptance == "none":
+        return "record the Product Owner's decision"
+    return "none (decision recorded)"
 
 
 def _has(conn, table: str) -> bool:
@@ -325,6 +404,8 @@ def summary_label(execution, tv, ov, evidence, review, acceptance, passed, visua
             return "Visual test: player observation " + ov.replace("_", " ")
         stage = "awaiting Product Owner acceptance"
     elif tv == "pass":
+        if ov in ("missing", "unsure"):
+            return f"Technically passed — awaiting the player's observation ({ov})"
         stage = "awaiting Product Owner acceptance"
     else:
         return "Not applicable"
