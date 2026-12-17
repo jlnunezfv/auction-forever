@@ -419,9 +419,14 @@ end
 
 -- /pbf reset follows the same rule (no edit of Core.lua: the command is
 -- wrapped here; every other /pbf command goes to Core.lua unchanged).
+-- /pbf reset only says what would be reset; /pbf reset confirm does it.
 local coreSlash = SlashCmdList.PRICEBROKERFOREVER
 SlashCmdList.PRICEBROKERFOREVER = function(text)
-    if ((text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")) == "reset" then
+    local word = ((text or ""):lower():gsub("^%s+", ""):gsub("%s+$", ""))
+    if word == "reset" then   -- review P1-B option: say what would change, change nothing
+        ns.Print(SettingsUI.ResetText("all") .. " Type /pbf reset confirm to do it.")
+        return
+    elseif word == "reset confirm" then
         local ok, n = SettingsUI.Reset("all")
         ns.Print(ok and ("Settings reset (" .. n .. "), this character's own included. Other characters keep"
             .. " theirs; the journal switch, the event trace and all records are unchanged.") or n)

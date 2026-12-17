@@ -196,11 +196,32 @@ class ResetTest(ECase):
         self.set("sellWithin", 24)
         self.set("priceMode", "app")
         self.set("autoNext", False)
-        self.slash("reset")
+        self.slash("reset")                                   # only says what would change
+        self.assertEqual(self.lua.globals().PriceBrokerForeverDB.settings.sellWithin, 24)
+        self.assertIn("/pbf reset confirm", "\n".join(self.mock.printed.values()))
+        self.slash("reset confirm")
         s = self.lua.globals().PriceBrokerForeverDB.settings
         self.assertEqual((s.sellWithin, s.priceMode, s.autoNext), (8, "smart", True))
         self.assertIsNone(self.lua.globals().PriceBrokerForeverDB.charSettings[self.ns.CharKey()])
         self.assertIn("this character's own", self.sui.ResetText())
+
+    def test_plain_pbf_reset_changes_nothing(self):
+        """PO decision 17-12 (review P1-B): /pbf reset only explains."""
+        self.set("sellWithin", 24)
+        self.set("autoNext", False)
+        before = self.lua.execute(NoChangeGoldenTest.DUMP)
+        self.slash("reset")
+        self.assertEqual(self.lua.execute(NoChangeGoldenTest.DUMP), before)
+        printed = "\n".join(self.mock.printed.values())
+        self.assertIn("/pbf reset confirm", printed)
+        self.assertIn("this character's own included", printed)
+
+    def test_pbf_reset_confirm_is_refused_during_a_test_run(self):
+        self.set("autoNext", False)
+        self.lua.eval("function(tc) tc.Active = function() return { id = 'i:s:r1' } end end")(self.ns.TestCenter)
+        self.slash("reset confirm")
+        self.assertFalse(self.lua.globals().PriceBrokerForeverDB.settings.autoNext)
+        self.assertIn("is running", "\n".join(self.mock.printed.values()))
 
     def test_other_characters_and_trace_are_kept(self):
         self.lua.execute('PriceBrokerForeverDB.charSettings["Other-Realm"] = { sellWithin = 2 }')
