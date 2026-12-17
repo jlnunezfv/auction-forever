@@ -32,7 +32,7 @@ Classes (brief §27): **E** everyday · **A** advanced trading · **D** diagnost
 | Scanner `houseOverride` | Sell strip button, Scanner | Scanner file | E | Basic, 4-way (via Scanner API) |
 | `journalCapture` | `/pbf journal on|off` only | account | D | Basic shows state; turning off asks (Advanced) |
 | `neverBelowCheapest` | Sell tab Settings | account | A | Advanced, toggle |
-| `maxRaisePercent` | Sell tab Settings | account | A | Advanced, number 0–200 |
+| `maxRaisePercent` | Sell tab Settings | account | A | Advanced, number 0–100 |
 | `respectFloor` | Sell tab Settings | account | A | Advanced, toggle |
 | `waitAboveCheapest` | `/pbf floorwait` only | account | A | Advanced, Wait / Post at floor |
 | `craftFloor` | `/pbf craftfloor` only | account | A | Advanced, toggle |
@@ -173,11 +173,11 @@ The confirmation explains the bounded ring (300 rows), that the oldest rows are 
 | `Diag.lua` | Post dry run uses the Sell tab's per-post duration (`UI:PostDurationIndex`), found by F1. |
 | `.toc` | `SettingsUI.lua`, `DiagUI.lua` appended. |
 
-Slash commands keep working unchanged (`/pbf trace on` stays a deliberate typed command without a dialog; the confirmation applies to the window's control). No addon version bump; no change to `Core.lua`, `UI.lua`, `Buy.lua`, `Card.lua` or Scanner files.
+Every reload button of E (Diagnostics "Save and send (reload)", Settings "Reload now") goes through the shared reload check (`TC.SaveEvidence`, else `TC.ReloadCheck`/`TC.CanSave`/`AuctionForever_ReloadCheck`; fail closed) and shows "Not now: <reason>" when refused (review P1-A). Slash commands keep working unchanged (`/pbf trace on` stays a deliberate typed command without a dialog; the confirmation applies to the window's control). No addon version bump; no change to `Core.lua`, `UI.lua`, `Buy.lua`, `Card.lua` or Scanner files.
 
 ## 13. Tests (mock client, lupa)
 
-`addon/tests/test_diag_settings.py`: registry kinds and refusals (strict P1-102 contract); slash-only settings reachable; confirmations exactly §11.2; every default unchanged; Scanner settings with and without API v2; Reset (character settings, other characters, trace and records kept, refused during a test); issue providers positive/negative incl. external Sync/Scanner mapping and a failing check; storage estimate; Post dry run duration; two-step resolution (texts, "Not now" at each step, revalidation on changed identity, refusal while the game answers); Diagnostics page (quiet install says what was checked and shows memory as not available, issue block fields, Details, trace control confirmation, read-only tools, Copy report without names/gold/colour codes); golden test: opening both pages, switching levels, filters, tools and Copy report leave `PriceBrokerForeverDB` identical and call nothing that posts, buys, bids or cancels. Full addon suite: 500 tests OK (incl. F2 OpenId pass-through).
+`addon/tests/test_diag_settings.py`: registry kinds and refusals (strict P1-102 contract); slash-only settings reachable; confirmations exactly §11.2; every default unchanged; Scanner settings with and without API v2; Reset (character settings, other characters, trace and records kept, refused during a test); issue providers positive/negative incl. external Sync/Scanner mapping and a failing check; storage estimate; Post dry run duration; two-step resolution (texts, "Not now" at each step, revalidation on changed identity, refusal while the game answers); Diagnostics page (quiet install says what was checked and shows memory as not available, issue block fields, Details, trace control confirmation, read-only tools, Copy report without names/gold/colour codes); golden test: opening both pages, switching levels, filters, tools and Copy report leave `PriceBrokerForeverDB` identical and call nothing that posts, buys, bids or cancels. Full addon suite after merging main (17-12): 636 tests OK, incl. the shared reload check cases (review P1-A).
 
 ## 14. In-game acceptance (to be done by the PO in Forever; not claimed here)
 

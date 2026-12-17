@@ -578,3 +578,103 @@ class BuyOpenIdTest(ECase):
         self.assertIsNone(snap.openId)
         ok = self.lua.eval("function(d, s) return (d.Resolve('failed', s)) end")(self.diag, snap)
         self.assertTrue(ok)
+
+
+class SafeReloadTest(ECase):
+    """Review P1-A: E's reload buttons go through the shared reload check."""
+
+    def setUp(self):
+        super().setUp()
+        self.lua.execute("Mock.reloaded = nil; ReloadUI = function() Mock.reloaded = true end")
+
+    def reloaded(self):
+        return bool(self.lua.globals().Mock.reloaded)
+
+    def diag_reload(self):
+        self.ns.AF.Show("diagnostics")
+        p = self.lua.globals().AuctionForeverFrame.pages["diagnostics"]
+        p.reloadButton.Click(p.reloadButton)
+        return p
+
+    def settings_reload(self):
+        self.ns.AF.Show("settings")
+        p = self.lua.globals().AuctionForeverFrame.pages["settings"]
+        p.reload.Click(p.reload)
+        return p
+
+    def assert_refused(self, needle):
+        p = self.diag_reload()
+        self.assertFalse(self.reloaded())
+        self.assertIn("Not now:", p.controlNote.text)
+        self.assertIn(needle, p.controlNote.text)
+        s = self.settings_reload()
+        self.assertFalse(self.reloaded())
+        self.assertIn("Not now:", s.status.text)
+        self.assertIn(needle, s.status.text)
+
+    def test_quiet_reload_goes_through(self):
+        self.diag_reload()
+        self.assertTrue(self.reloaded())
+        self.lua.execute("Mock.reloaded = nil")
+        self.settings_reload()
+        self.assertTrue(self.reloaded())
+
+    def test_purchase_in_flight_refuses(self):
+        self.lua.eval("function(b) b.inflight = { state = 'buying' } end")(self.ns.Buy)
+        self.assert_refused("purchase was sent")
+
+    def test_post_pending_refuses(self):
+        self.ns.Post.pending = self.lua.table_from({"at": 1})
+        self.assert_refused("post is waiting")
+
+    def test_forbidden_test_step_refuses(self):
+        self.lua.eval("""function(tc) tc.CanSave = function()
+            return false, "this step does not allow a reload" end end""")(self.ns.TestCenter)
+        self.assert_refused("does not allow a reload")
+
+    def test_guard_of_another_addon_refuses_and_fails_closed(self):
+        self.lua.execute('AuctionForever_AddReloadGuard("scanner", function() return false, "a scan is running" end)')
+        self.assert_refused("a scan is running")
+
+    def test_erroring_guard_refuses(self):
+        self.lua.execute('AuctionForever_AddReloadGuard("broken", function() error("boom") end)')
+        self.assert_refused("could not be checked")
+
+
+class ReviewP2Test(ECase):
+    def page(self):
+        self.ns.AF.Show("settings")
+        return self.lua.globals().AuctionForeverFrame.pages["settings"]
+
+    def test_reset_text_has_no_double_space_and_counts_shown_settings(self):
+        text = self.sui.ResetText("all")
+        self.assertNotIn("  ", text)
+        n = int(text.split()[1])
+        internal = [k for k in self.sui.ResetKeys("all").values() if self.sui.INTERNAL[k]]
+        self.assertEqual(n, len(self.sui.ResetKeys("all")) - len(internal))
+        self.assertIn("Basic setting(s)", self.sui.ResetText("basic"))
+
+    def test_hidden_keys_are_not_counted_as_changed(self):
+        self.lua.execute("PriceBrokerForeverDB.settings.collapsed = not PriceBrokerForeverDB.settings.collapsed")
+        p = self.page()
+        self.assertTrue(p.summary.text.startswith("0 setting(s)"), p.summary.text)
+
+    def test_unreadable_values_say_so(self):
+        reg = self.reg
+        self.lua.eval("""function(reg)
+            local d = reg.byKey.maxRaisePercent
+            d.get = function() error("broken") end
+            local t = reg.byKey.autoNext
+            t.get = function() error("broken") end
+        end""")(reg)
+        p = self.page()
+        p.advancedButton.Click(p.advancedButton)
+        row = p.rowByKey.maxRaisePercent
+        self.assertEqual(row.edit.text, "Unavailable")
+        p.basicButton.Click(p.basicButton)
+        before = self.s.autoNext
+        row = p.rowByKey.autoNext
+        row.button.Click(row.button)
+        self.assertIn("could not be read", p.status.text)
+        self.assertNotIn("On or Off", p.status.text)
+        self.assertEqual(self.s.autoNext, before)

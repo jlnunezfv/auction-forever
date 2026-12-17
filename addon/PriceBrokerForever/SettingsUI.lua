@@ -326,6 +326,48 @@ function SettingsUI.ResetKeys(level)
     return keys
 end
 
+-- -- reload through the shared check (review P1-A) ------------------------------------
+--
+-- Every reload button of E goes through the shared reload check of
+-- Price Broker (TestCenter: a step that forbids a reload, a post waiting
+-- for its dialog, a purchase the game has not answered, guards registered
+-- by other addons such as the Scanner's running scan). Fail closed: a check
+-- that errors refuses. Returns true (reloading) or false, why.
+function SettingsUI.SafeReload()
+    local TC = ns.TestCenter
+    local check
+    if TC and type(TC.SaveEvidence) == "function" then
+        local called, ok, why = pcall(TC.SaveEvidence)
+        if not called then
+            return false, "the reload check failed: " .. tostring(ok)
+        end
+        return ok and true or false, why
+    elseif TC and type(TC.ReloadCheck) == "function" then
+        check = TC.ReloadCheck
+    elseif TC and type(TC.CanSave) == "function" then
+        check = TC.CanSave
+    elseif type(AuctionForever_ReloadCheck) == "function" then
+        check = AuctionForever_ReloadCheck
+    end
+    if check then
+        local called, ok, why = pcall(check)
+        if not called then
+            return false, "the reload check failed: " .. tostring(ok)
+        elseif not ok then
+            return false, why
+        end
+    end
+    if ReloadUI then
+        ReloadUI()
+    end
+    return true
+end
+
+-- "Not now: <reason>" for a refused reload.
+function SettingsUI.ReloadRefusal(why)
+    return "Not now: " .. tostring(why or "a reload is not safe now") .. "."
+end
+
 function SettingsUI.ResetBlocked()
     local TC = ns.TestCenter
     local run = TC and TC.Active and TC.Active()
@@ -342,10 +384,16 @@ function SettingsUI.ResetText(level)
         own[#own + 1] = key
     end
     table.sort(own)
-    return string.format("Puts %d %s setting(s) back to their defaults, this character's own included (%s)."
+    local shown = 0
+    for _, key in ipairs(SettingsUI.ResetKeys(level)) do
+        if not SettingsUI.INTERNAL[key] then
+            shown = shown + 1
+        end
+    end
+    return string.format("Puts %d %ssetting(s) back to their defaults, this character's own included (%s)."
         .. " Other characters keep theirs. Not touched: the decision journal switch, the event trace,"
         .. " Scanner settings, and every record (evidence, journal, purchases, counters, logs).",
-        #SettingsUI.ResetKeys(level), level == "basic" and "Basic" or "", table.concat(own, ", "))
+        shown, level == "basic" and "Basic " or "", table.concat(own, ", "))
 end
 
 function SettingsUI.Reset(level)
@@ -615,7 +663,12 @@ function SettingsUI.Build(page)
 
     page.reset = ns.AF.Button(page, "Reset Basic...", 130, function() SettingsUI.AskReset(page) end)
     page.reset:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -4, 6)
-    page.reload = ns.AF.Button(page, "Reload now", 100, function() ReloadUI() end)
+    page.reload = ns.AF.Button(page, "Reload now", 100, function()
+        local ok, why = SettingsUI.SafeReload()
+        if not ok then
+            page.status:SetText(SettingsUI.ReloadRefusal(why))
+        end
+    end)
     page.reload:SetPoint("RIGHT", page.reset, "LEFT", -8, 0)
     page.note = ns.AF.Label(page, Font("muted"))
     page.note:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", 4, 10)
@@ -635,7 +688,14 @@ local function Row(page, i)
     row.label:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
     row.label:SetWidth(200)
     row.button = ns.AF.Button(row, "", 140, function()
-        SettingsUI.Request(row.def, SettingsUI.NextValue(row.def), page)
+        local value = SettingsUI.NextValue(row.def)
+        if value == nil then
+            SettingsUI.lastResult = { key = row.def.key, ok = false, why = "unreadable" }
+            page.status:SetText("Refused " .. tostring(row.def.label)
+                .. ": the current value could not be read; nothing was changed.")
+            return
+        end
+        SettingsUI.Request(row.def, value, page)
     end)
     row.button:SetPoint("TOPLEFT", row, "TOPLEFT", 206, 2)
     row.edit = CreateFrame("EditBox", nil, row, "InputBoxTemplate")
@@ -692,8 +752,8 @@ function SettingsUI.FillRow(row, def)
         row.value:SetText(Registry.Text(def))
     elseif number then
         if not (row.edit.HasFocus and row.edit:HasFocus()) then
-            local v = Registry.Get(def.key)
-            row.edit:SetText(v == nil and "" or tostring(v))
+            local v, state = Registry.Get(def.key)
+            row.edit:SetText(state == "ok" and v ~= nil and tostring(v) or Registry.Text(def))
         end
         row.unit:SetText(def.unit or "")
     else
@@ -723,7 +783,7 @@ function SettingsUI.Refresh(page)
     page.changedButton:SetText(page.onlyChanged and "Show all" or "Show only changed")
     local changed = 0
     for _, def in ipairs(Registry.list) do
-        if SettingsUI.IsChanged(def) then
+        if not SettingsUI.INTERNAL[def.key] and SettingsUI.IsChanged(def) then
             changed = changed + 1
         end
     end

@@ -667,8 +667,14 @@ function DiagUI.RunControl(control, page)
         SUI.Request(by.journalCapture, not (ns.Journal and ns.Journal.CaptureOn()), nil)
     elseif control == "trace" and by.eventTrace and SUI then
         SUI.Request(by.eventTrace, not ns.Diag.On(), nil)
-    elseif control == "reload" then
-        ReloadUI()
+    elseif control == "reload" and SUI then
+        local ok, why = SUI.SafeReload()
+        if not ok then
+            DiagUI.lastControl = SUI.ReloadRefusal(why)
+            if page then
+                DiagUI.Refresh(page)
+            end
+        end
     end
 end
 
