@@ -212,7 +212,12 @@ function Diag.PostPlan()
     local d = ui.d or {}
     local quantity = tonumber(d.qty and d.qty:GetText() or "")
     local price = d.money and d.money:Get() or nil
-    local p, why = ns.Post.Plan(item, quantity, price, ns.Data.DurationIndex(ns.settings, item.entry))
+    -- The duration Post would use: the one chosen for this post in the Sell
+    -- tab, else the Settings one (found by 10G.2-F1: the dry run ignored the
+    -- per-post choice).
+    local duration = ui.PostDurationIndex and ui:PostDurationIndex(item)
+        or ns.Data.DurationIndex(ns.settings, item.entry)
+    local p, why = ns.Post.Plan(item, quantity, price, duration)
     if not p then
         return nil, why
     end

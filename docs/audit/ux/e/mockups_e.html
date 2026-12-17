@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>10G.2-E mockups: Settings (basic, advanced) and Diagnostics (layout proposals, not game screenshots)</title>
+<style>
+  :root {
+    --bg: #0d0b08; --panel: #16130e; --panel2: #1e1a13; --edge: #5a4a2a; --gold: #f2c55c;
+    --text: #e8e2d4; --muted: #9a917e; --green: #4fd16a; --orange: #f0a030; --red: #ff6464;
+    --blue: #6aa8ff; --chip: #2a241a; --change: #d9822b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #222; font: 13px/1.35 "Segoe UI", Arial, sans-serif; color: var(--text); }
+  .shot { width: 1080px; padding: 18px; background: #2b2b2b; }
+  .note { color: #bbb; font-size: 12px; margin: 0 0 8px; }
+  .frame { position: relative; background: var(--bg); border: 2px solid var(--edge); border-radius: 6px; box-shadow: 0 6px 24px #000a; }
+  .titlebar { display: flex; align-items: center; height: 28px; padding: 0 10px; background: #1f3347; color: var(--gold); font-weight: 600; border-radius: 4px 4px 0 0; }
+  .titlebar .x { margin-left: auto; color: #ddd; font-weight: 400; }
+  .win { display: flex; min-height: 560px; }
+  .nav { width: 140px; padding: 8px 6px; border-right: 1px solid #2c2619; background: #100d09; }
+  .nav div { padding: 5px 10px; margin-bottom: 4px; border: 1px solid #3d3423; border-radius: 3px; background: #2a241a; color: var(--text); }
+  .nav div.on { background: #4a3a18; border-color: var(--gold); color: #fff; }
+  .page { flex: 1; padding: 10px 14px; background: var(--panel); }
+  .seg { display: inline-flex; border: 1px solid #4a3e28; border-radius: 4px; overflow: hidden; }
+  .seg span { white-space: nowrap; padding: 3px 12px; background: #1a160f; color: var(--muted); }
+  .seg span.on { background: #4a3a18; color: #fff; }
+  .toprow { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .grow { flex: 1; }
+  .muted { color: var(--muted); } .small { font-size: 11px; }
+  .chip { background: var(--chip); border: 1px solid #3d3423; border-radius: 10px; padding: 0 8px; font-size: 11px; color: var(--text); white-space: nowrap; }
+  .chip.pc { border-color: #3c6a9a; color: #9cc7ff; }
+  .chip.rl { border-color: #8a5a1a; color: var(--orange); }
+  .chip.mod { border-color: #6a8a3a; color: #b6e07a; }
+  .chip.tr { border-color: #6a5a3a; }
+  .chip.ev { border-color: #5a6a8a; }
+  .chip.ts { border-color: #3a6a8a; }
+  .btn { display: inline-block; background: #2a241a; border: 1px solid #4a3e28; color: var(--text); border-radius: 3px; padding: 2px 10px; white-space: nowrap; }
+  .btn.act { background: #2a241a; border-color: var(--gold); color: #fff; }
+  .btn.act::after { content: ""; }
+  .btn.red { background: linear-gradient(#7a1a12, #4a0d08); border-color: #a3402e; color: #ffd27a; font-weight: 600; }
+  .grp { border: 1px solid #3a3122; border-radius: 5px; margin-bottom: 8px; background: var(--panel2); }
+  .grp > .h { padding: 4px 10px; color: var(--gold); font-size: 11px; letter-spacing: .06em; border-bottom: 1px solid #2c2619; background: #120f0a; display: flex; gap: 8px; align-items: center; }
+  .set { display: grid; grid-template-columns: 200px 300px 1fr; gap: 8px; padding: 5px 10px; border-bottom: 1px solid #221d14; align-items: center; }
+  .set:last-child { border-bottom: none; }
+  .set .lbl { color: #fff; }
+  .set .help { color: var(--muted); font-size: 11.5px; }
+  .ctl { display: flex; gap: 6px; align-items: center; }
+  .input { background: #000; border: 1px solid #555; padding: 1px 8px; border-radius: 2px; min-width: 46px; }
+  .tog { display: inline-block; width: 34px; height: 16px; border-radius: 8px; background: #444; position: relative; vertical-align: middle; }
+  .tog::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #bbb; }
+  .tog.on { background: #2f7a3a; } .tog.on::after { left: 20px; background: #fff; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+  .g { background: var(--green); } .o { background: var(--orange); } .r { background: var(--red); } .gr { background: #777; } .b { background: var(--blue); }
+  .banner { border: 1px solid var(--orange); background: #2a1a08; border-radius: 5px; padding: 6px 10px; margin-bottom: 8px; display: flex; gap: 10px; align-items: center; }
+  .issue { border: 1px solid #3a3122; border-left: 4px solid var(--orange); border-radius: 4px; background: var(--panel2); padding: 6px 10px; margin-bottom: 6px; }
+  .issue.red { border-left-color: var(--red); } .issue.info { border-left-color: #777; }
+  .issue .t { display: flex; gap: 8px; align-items: center; }
+  .issue .t b { color: #fff; }
+  .issue .why { color: var(--muted); margin-top: 2px; }
+  .issue .do { margin-top: 3px; display: flex; gap: 8px; align-items: center; }
+  .cols { display: flex; gap: 10px; }
+  .col { flex: 1; }
+  .card { border: 1px solid #3a3122; border-radius: 5px; padding: 6px 10px; margin-bottom: 6px; background: var(--panel2); }
+  .card h4 { margin: 0 0 3px; color: #9cc7ff; font-size: 12.5px; display: flex; gap: 6px; align-items: center; }
+  .card h4 .grow { flex: 1; }
+  .ctlbox { border: 2px solid var(--gold); border-radius: 6px; padding: 6px 10px; background: #1a160d; }
+  .ctlbox > .h { color: var(--gold); font-weight: 700; margin-bottom: 4px; }
+  .ctlrow { display: grid; grid-template-columns: 220px 1fr auto; gap: 8px; padding: 4px 0; border-bottom: 1px solid #3a2a14; align-items: center; }
+  .ctlrow:last-child { border-bottom: none; }
+  .ro { border: 1px dashed #4a4a4a; border-radius: 6px; padding: 6px 10px; }
+  .ro > .h { color: #ccc; font-weight: 700; margin-bottom: 4px; }
+  .dialog { position: absolute; background: #14100b; border: 2px solid var(--gold); border-radius: 6px; box-shadow: 0 10px 40px #000; padding: 10px 14px; }
+  .dialog h3 { margin: 0 0 6px; color: #fff; font-size: 14px; }
+  .shade { position: absolute; inset: 28px 0 0 0; background: #0009; border-radius: 0 0 6px 6px; }
+  .legend { margin-top: 8px; color: #bbb; font-size: 11.5px; }
+  .meter { height: 7px; background: #2a241a; border-radius: 4px; overflow: hidden; margin-top: 3px; }
+  .meter > i { display: block; height: 100%; background: var(--green); }
+  .mono { font-family: Consolas, monospace; font-size: 11.5px; }
+  .ok { color: var(--green); } .warn { color: var(--orange); } .bad { color: var(--red); }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ E1 SETTINGS BASIC -->
+<div class="shot" id="e1">
+<p class="note">E1 · Auction Forever window › Settings, <b>Basic</b>: the settings a player changes in ordinary play, in plain words. Values are illustrative. Every value is the one in force now (the effective value) and says if it is kept per character.</p>
+<div class="frame">
+  <div class="titlebar">Auction Forever - Settings <span class="x">✕</span></div>
+  <div class="win">
+    <div class="nav"><div>Overview</div><div>Tests</div><div>Diagnostics</div><div class="on">Settings</div></div>
+    <div class="page">
+      <div class="toprow">
+        <span class="seg"><span class="on">Basic</span><span>Advanced</span></span>
+        <span class="muted">Character: <b style="color:#fff">Jhul</b> · market <b style="color:#fff">PvE Horde (auto)</b></span>
+        <span class="grow"></span>
+        <span class="chip pc">per character</span><span class="chip rl">needs /reload</span><span class="chip mod">changed from default</span>
+      </div>
+
+      <div class="grp">
+        <div class="h">SELLING <span class="muted small" style="letter-spacing:0">the same settings as the Settings button of the Sell tab: a change here shows there at once</span></div>
+        <div class="set"><span class="lbl">Sell within</span>
+          <span class="ctl"><span class="seg"><span>2 h</span><span class="on">8 h</span><span>24 h</span></span> <span class="chip pc">per character</span></span>
+          <span class="help">Which of the app's prices to suggest: the one estimated to sell within this time.</span></div>
+        <div class="set"><span class="lbl">Price mode</span>
+          <span class="ctl"><span class="seg"><span>App</span><span class="on">Smart</span><span>Undercut</span><span>Flip</span></span></span>
+          <span class="help">Smart: the app's price, but below the cheapest auction when that is cheaper (never under the floor).</span></div>
+        <div class="set"><span class="lbl">Undercut by</span>
+          <span class="ctl"><span class="input">0</span> % <span class="chip pc">per character</span></span>
+          <span class="help">0 = by the smallest coin step only.</span></div>
+        <div class="set"><span class="lbl">Auction duration</span>
+          <span class="ctl"><span class="seg"><span class="on">Auto</span><span>2 h</span><span>8 h</span><span>24 h</span></span></span>
+          <span class="help">Auto: the listing time the app advises for the price used.</span></div>
+        <div class="set"><span class="lbl">Market</span>
+          <span class="ctl"><span class="input">Automatic ▾</span> <span class="chip pc">per character</span></span>
+          <span class="help">Automatic = this realm and auction house. Choose another only to compare.</span></div>
+      </div>
+
+      <div class="grp">
+        <div class="h">EVERYDAY</div>
+        <div class="set"><span class="lbl">Open the next item after Post</span><span class="ctl"><span class="tog on"></span></span><span class="help">Sell queue: after a post, the next item of the queue opens.</span></div>
+        <div class="set"><span class="lbl">Remember my last price</span><span class="ctl"><span class="tog on"></span></span><span class="help">Offer again the price you last posted an item at.</span></div>
+        <div class="set"><span class="lbl">Hide items with no app price</span><span class="ctl"><span class="tog"></span></span><span class="help">Bag list only. Nothing is sold or hidden in your bags.</span></div>
+        <div class="set"><span class="lbl">Show item details under the decision</span><span class="ctl"><span class="tog"></span> </span><span class="help">The full market card stays one click away when off.</span></div>
+        <div class="set"><span class="lbl">Scanner: auction house</span><span class="ctl"><span class="seg"><span class="on">Auto</span><span>Alliance</span><span>Horde</span><span>Neutral</span></span></span><span class="help">Moved here from the Sell tab strip. Auto = from the auctioneer you talk to.</span></div>
+        <div class="set"><span class="lbl">Auction house tab names</span><span class="ctl"><span class="seg"><span class="on">Sell / Buy</span><span>AF Sell / AF Buy</span></span></span><span class="help">AF names if Sell / Buy are mistaken for other tabs.</span></div>
+      </div>
+
+      <div class="grp">
+        <div class="h">RECORDS <span class="muted small" style="letter-spacing:0">what the addon keeps for the app</span></div>
+        <div class="set"><span class="lbl">Decision journal</span><span class="ctl"><span class="tog on"></span> <span class="ok">recording</span></span><span class="help">Records each post so the app can check its advice. Turning it off is asked again (Advanced).</span></div>
+      </div>
+
+      <div class="toprow" style="margin-top:6px">
+        <span class="muted small">Safety limits, crafting floor, TradeSkillMaster, event trace and Scanner: <b style="color:#fff">Advanced</b>. Slash commands keep working (/pbf floorwait, /pbf tsm …).</span>
+        <span class="grow"></span><span class="btn">Reset Basic to defaults…</span>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="legend">Basic = 12 settings, 3 groups, no slider. Changes apply at once (SETTINGS_CHANGED), as the Sell tab's Settings button does today. Nothing here posts, buys or changes how a price is computed: these are the existing settings and their existing defaults.</p>
+</div>
+
+<!-- ============================================================ E2 SETTINGS ADVANCED -->
+<div class="shot" id="e2">
+<p class="note">E2 · Settings, <b>Advanced</b>: every other setting, including the five that were slash-only (floorwait, craftfloor, tsm, journal, trace). A banner appears only when a test changed a setting and did not put it back.</p>
+<div class="frame">
+  <div class="titlebar">Auction Forever - Settings <span class="x">✕</span></div>
+  <div class="win">
+    <div class="nav"><div>Overview</div><div>Tests</div><div>Diagnostics</div><div class="on">Settings</div></div>
+    <div class="page">
+      <div class="toprow">
+        <span class="seg"><span>Basic</span><span class="on">Advanced</span></span>
+        <span class="muted">3 settings differ from their default</span>
+        <span class="grow"></span>
+        <span class="btn">Show only changed</span>
+      </div>
+      <div class="banner"><span class="dot o"></span><span><b>Event trace</b> was turned on by test <b>B-03</b> (run r12) and not put back: now <b>On</b>, before the test <b>Off</b>.</span><span class="grow"></span><span class="btn act">Restore Off</span></div>
+
+      <div class="grp">
+        <div class="h">SAFETY LIMITS OF THE SUGGESTED PRICE</div>
+        <div class="set"><span class="lbl">Never below the cheapest auction</span><span class="ctl"><span class="tog on"></span></span><span class="help">When cheaper units sold since the app's download, undercut the cheapest one instead …</span></div>
+        <div class="set"><span class="lbl">… raising the price by at most</span><span class="ctl"><span class="input">50</span> %</span><span class="help">Cap of that raise.</span></div>
+        <div class="set"><span class="lbl">Respect the app's floor price</span><span class="ctl"><span class="tog on"></span></span><span class="help">Never suggest less than the lowest price worth posting at.</span></div>
+        <div class="set"><span class="lbl">Floor above the cheapest auction</span><span class="ctl"><span class="seg"><span class="on">Wait</span><span>Post at floor</span></span></span><span class="help">Was /pbf floorwait. Wait = suggest no price rather than post behind cheaper units.</span></div>
+        <div class="set"><span class="lbl">Never sell crafts below their cost</span><span class="ctl"><span class="tog on"></span></span><span class="help">Was /pbf craftfloor. Cost rules come from the app (Settings › Crafting).</span></div>
+        <div class="set"><span class="lbl">Flip resale price offered for</span><span class="ctl"><span class="input">14</span> days</span><span class="help">After buying from the buy list.</span></div>
+      </div>
+
+      <div class="cols">
+      <div class="col">
+      <div class="grp">
+        <div class="h">TRADESKILLMASTER</div>
+        <div class="set" style="grid-template-columns:150px 1fr"><span class="lbl">Give TSM the app's prices</span><span class="ctl"><span class="tog on"></span> <span class="chip rl">needs /reload</span></span></div>
+        <div class="set" style="grid-template-columns:150px 1fr"><span class="lbl">TSM market</span><span class="ctl"><span class="input">Automatic ▾</span> <span class="chip rl">needs /reload</span></span></div>
+        <div class="set" style="grid-template-columns:1fr"><span class="help">Was /pbf tsm. Bridge addon OribosExchange: <span class="ok">loaded</span>. TSM reads the prices once, at load.</span></div>
+      </div>
+      </div>
+      <div class="col">
+      <div class="grp">
+        <div class="h">RECORDS AND EVIDENCE</div>
+        <div class="set" style="grid-template-columns:130px 1fr"><span class="lbl">Decision journal</span><span class="ctl"><span class="tog on"></span> <span class="help">was /pbf journal · off asks first</span></span></div>
+        <div class="set" style="grid-template-columns:130px 1fr"><span class="lbl">Event trace</span><span class="ctl"><span class="tog on"></span>&nbsp;<span class="chip mod">changed by test</span> <span class="help">was /pbf trace · 300 rows</span></span></div>
+      </div>
+      </div>
+      </div>
+
+      <div class="grp">
+        <div class="h">AUCTION FOREVER SCANNER <span class="muted small" style="letter-spacing:0">a separate addon: shown here, kept in its own saved file</span></div>
+        <div class="set"><span class="lbl">Auction house</span><span class="ctl muted">Auto (in Basic)</span><span class="help">Same setting as Basic › Scanner: auction house.</span></div>
+        <div class="set"><span class="lbl">Full scans kept with every row</span><span class="ctl"><span class="input">3</span></span><span class="help">Older scans keep only their summary, so the file stays small.</span></div>
+        <div class="set"><span class="lbl">Server timing</span><span class="ctl muted">15 min · retry 60 s · give up 16 min · reuse 5 min</span><span class="help">Read only: set by the server's limit (one full scan per 15 min per account).</span></div>
+      </div>
+
+      <div class="toprow">
+        <span class="muted small">Every change is written to the event trace row "setting key old→new" and, during a test run, to its evidence.</span>
+        <span class="grow"></span><span class="btn">Reset all settings to defaults…</span>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="legend">Sliders are avoided: numbers are typed and checked against a range (e.g. raise 0–200 %, flip days 1–60). Out-of-range values are refused with a one-line reason; nothing is clamped silently. Scanner timing stays read only because changing it cannot make the server answer sooner.</p>
+</div>
+
+<!-- ============================================================ E3 DIAGNOSTICS -->
+<div class="shot" id="e3">
+<p class="note">E3 · Diagnostics: <b>issues first</b> (what happened, why it matters, what it affects, what to do, when it was checked), then status cards that only read, then the <b>controls that change something</b>, kept apart in a gold box; the box carries the text tag "changes behaviour".</p>
+<div class="frame">
+  <div class="titlebar">Auction Forever - Diagnostics <span class="x">✕</span></div>
+  <div class="win">
+    <div class="nav"><div>Overview</div><div>Tests</div><div class="on">Diagnostics</div><div>Settings</div></div>
+    <div class="page">
+      <div class="toprow"><b style="color:#fff">3 things need attention</b> <span class="muted">· checked 21:46:10 (every time this page opens, and every 5 s while open)</span><span class="grow"></span><span class="btn">Copy report</span></div>
+
+      <div class="issue red">
+        <div class="t"><span class="dot r"></span><b>[X] Critical · A purchase has no known outcome: 20 × Stag Meat for 1g 40s.</b><span class="chip tr">trading</span><span class="chip ev">evidence</span><span class="grow"></span><span class="muted small">since 21:31</span></div>
+        <div class="why">Why it matters: the game did not answer (another auction call was made meanwhile). Buy stays off and the 20 units stay counted until you say what happened.</div>
+        <div class="do">What to do: check your bags and mail, then <span class="btn act">Resolve…</span></div>
+      </div>
+      <div class="issue">
+        <div class="t"><span class="dot o"></span><b>[!] 5 journal records are waiting for the app since 20:12.</b><span class="chip ev">evidence</span><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">app's last answer 19:58</span></div>
+        <div class="why">Why it matters: the game writes them to disk only at a reload or logout; until then a crash would lose them.</div>
+        <div class="do">What to do: <span class="btn act">Save and send to the app (reload)</span> <span class="muted small">the app imports within about 5 min and answers at the next reload</span></div>
+      </div>
+      <div class="issue">
+        <div class="t"><span class="dot o"></span><b>[!] Event trace was turned on by test B-03 and not put back.</b><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">checked now</span></div>
+        <div class="why">Why it matters: the trace fills its 300 rows in minutes and drops the oldest; it is meant to be on only during a test step.</div>
+        <div class="do">What to do: <span class="btn act">Restore Off</span></div>
+      </div>
+
+      <div class="cols" style="margin-top:8px">
+        <div class="col ro">
+          <div class="h">Status <span class="muted small" style="font-weight:400">· read only</span></div>
+          <div class="card"><h4><span class="dot g"></span>App data<span class="grow"></span><span class="muted small">written 19:58 · checked now</span></h4>1 h 48 min old · format 1 · 4,812 items · market PvE Horde (auto)</div>
+          <div class="card"><h4><span class="dot g"></span>Versions<span class="grow"></span><span class="muted small">at load 20:10</span></h4>Price Broker 2.11.0 · Scanner 1.10.0 · data addon 2026.12.16.1958 · compatible</div>
+          <div class="card"><h4><span class="dot g"></span>Pending now</h4>Post: none · Buy quote: none · Searches: idle</div>
+          <div class="card"><h4><span class="dot o"></span>Decision journal<span class="grow"></span><span class="muted small">checked now</span></h4>recording · 5 waiting of 2,000 · 27 open (max 400) · 0 errors · 0 overflow</div>
+          <div class="card"><h4><span class="dot g"></span>Sync with the app<span class="grow"></span><span class="muted small">as of load 20:10</span></h4>App's receipt 19:58: journal 1–41, test evidence 1–212 acknowledged</div>
+        </div>
+        <div class="col">
+          <div class="ro" style="margin-bottom:8px">
+            <div class="h">Status <span class="muted small" style="font-weight:400">· read only</span></div>
+            <div class="card"><h4><span class="dot g"></span>Scanner<span class="grow"></span><span class="muted small">checked now</span></h4>Last scan 21:02 complete · 61,204 of 61,204 rows · next full scan in 6 min · 1 scan not yet on disk</div>
+            <div class="card"><h4><span class="dot g"></span>Storage<span class="grow"></span><span class="muted small">estimate now</span></h4>Saved file ≈ 1.8 MB · ≈ 16,000 constants of 150,000
+              <div class="meter"><i style="width:11%"></i></div>
+              <span class="small muted">posts 412/500 · purchases 88/500 · buy trace 300/300 (full: oldest dropped) · event trace 300/300</span></div>
+            <div class="card"><h4>Tools <span class="muted small" style="font-weight:400">· read only, nothing is sent</span></h4>
+              <span class="btn">Dry run of Post</span> <span class="btn">Last 15 events</span> <span class="btn">Last purchase steps</span></div>
+          </div>
+          <div class="ctlbox">
+            <div class="h">Controls that change something <span class="chip" style="font-weight:400">changes behaviour</span></div>
+            <div class="ctlrow"><span>Event trace</span><span class="muted small">On (changed by test B-03)</span><span class="btn act">Turn off</span></div>
+            <div class="ctlrow"><span>Decision journal</span><span class="muted small">recording</span><span class="btn act">Turn off…</span></div>
+            <div class="ctlrow"><span>Purchase with no known outcome</span><span class="muted small">20 × Stag Meat</span><span class="btn act">Resolve…</span></div>
+            <div class="ctlrow"><span>Save and send to the app</span><span class="muted small">reloads the interface</span><span class="btn act">Reload</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="legend">Green = nothing to do · orange = action advised · red = trading is blocked or evidence at risk · grey = cannot be checked here (said so, never shown as OK). "Checked" says when the value was read; values only known at load (receipt, versions) say "at load". Orange is reserved for warnings (design system, report 31). The page is never called read-only: the gold box is where state changes; every control there is also a slash command.</p>
+</div>
+
+<!-- ============================================================ E4 DIAGNOSTICS ACTIONS -->
+<div class="shot" id="e4">
+<p class="note">E4 · A control that changes something always asks first and says what will be recorded. Resolving an UNKNOWN purchase keeps today's guarantees: one open purchase, refused while the game may still answer, recorded in the buy trace, /reload advice.</p>
+<div class="frame">
+  <div class="titlebar">Auction Forever - Diagnostics <span class="x">✕</span></div>
+  <div class="win" style="min-height:640px">
+    <div class="nav"><div>Overview</div><div>Tests</div><div class="on">Diagnostics</div><div>Settings</div></div>
+    <div class="page">
+      <div class="issue red"><div class="t"><span class="dot r"></span><b>[X] Critical · A purchase has no known outcome: 20 × Stag Meat for 1g 40s.</b></div></div>
+      <div class="issue"><div class="t"><span class="dot o"></span><b>[!] 5 journal records are waiting for the app since 20:12.</b></div></div>
+    </div>
+  </div>
+  <div class="shade"></div>
+  <div class="dialog" style="left:180px; top:60px; width:560px">
+    <h3>What happened to this purchase?</h3>
+    <div>20 × <b style="color:#1eff00">Stag Meat</b> · 7s each · 1g 40s total · started 21:31 on Jhul</div>
+    <div class="muted" style="margin:4px 0">Unknown because: another auction call (PlaceBid) was made meanwhile.</div>
+    <div class="card" style="margin-top:6px">Check first: <b>bags</b> (27 Stag Meat in your bags now, read just now) and <b>mail</b>.</div>
+    <div style="display:flex; gap:10px; margin-top:8px">
+      <div class="card" style="flex:1"><b>It arrived</b><div class="muted small">Logged as bought at 1g 40s. The 20 units stay counted.</div><div style="margin-top:4px"><span class="btn act">It arrived</span> → <span class="btn act">Yes, it arrived</span></div></div>
+      <div class="card" style="flex:1"><b>It did not arrive</b><div class="muted small">Logged as failed. The 20 units are given back to the buy list.</div><div style="margin-top:4px"><span class="btn act">It did not arrive</span> → <span class="btn act">Yes, it did not arrive</span></div></div>
+    </div>
+    <div class="muted small" style="margin-top:6px">Recorded in the buy trace ("resolved bought/failed", 21:47). Then <span class="btn act">Send to the app (reload)</span>. Same as /pbf buy bought|failed. <span class="btn" style="float:right">Not now</span></div>
+  </div>
+  <div class="dialog" style="left:560px; top:430px; width:420px">
+    <h3>Turn off the decision journal?</h3>
+    <div class="muted small">New posts will not be recorded, so the app cannot check its advice for them. The 5 records already waiting are kept and still imported. A test run that needs the journal (J-01, J-04 open) will mark its evidence incomplete.</div>
+    <div class="muted small" style="margin-top:4px">For how long: until you turn it on again (here or /pbf journal on). Undo: turn it on; posts made meanwhile stay unrecorded.</div><div style="margin-top:8px"><span class="btn act">Stop recording the journal</span> <span class="btn">Keep recording</span></div>
+  </div>
+</div>
+<p class="legend">The bag count is a fact read now (labelled), never a conclusion: the player decides. The two-step choice uses the same words as the Buy tab and calls the same function as /pbf buy (ns.Buy.Resolve), so it is refused with the same message while the game may still answer; the control is hidden while the purchase is still in flight (first 60 s). No button here posts, buys, cancels or retries a purchase.</p>
+</div>
+
+<!-- ============================================================ E5 SCANNER DIAG + REPORT -->
+<div class="shot" id="e5">
+<p class="note">E5 · Diagnostics when the Scanner's last scan is incomplete and the server cooldown is running, with <b>Copy report</b> open (addons cannot write the clipboard in Forever: a selected text box, Ctrl+C).</p>
+<div class="frame">
+  <div class="titlebar">Auction Forever - Diagnostics <span class="x">✕</span></div>
+  <div class="win" style="min-height:470px">
+    <div class="nav"><div>Overview</div><div>Tests</div><div class="on">Diagnostics</div><div>Settings</div></div>
+    <div class="page">
+      <div class="toprow"><b style="color:#fff">1 thing needs attention</b><span class="muted">· checked 14:05:40</span><span class="grow"></span><span class="btn">Copy report</span></div>
+      <div class="issue">
+        <div class="t"><span class="dot o"></span><b>[!] The last scan is incomplete: 58,930 of 61,204 rows (2,274 unreadable).</b><span class="chip tr">trading</span><span class="grow"></span><span class="muted small">scan 14:02</span></div>
+        <div class="why">Why it matters: the app gets fewer auctions than the house holds, so its prices for this hour may miss cheap listings. The scan is saved and marked incomplete; nothing is filled in.</div>
+        <div class="do">What to do: scan again when the server allows it: <span class="chip">in 12 min (14:17)</span> <span class="muted small">— the Scanner's own Scan button; this page never asks the server for anything.</span></div>
+      </div>
+      <div class="issue info">
+        <div class="t"><span class="dot gr"></span><b>[?] Not available: addon memory cannot be read in this client.</b><span class="chip">info</span></div>
+        <div class="why">Shown as "not available", never as OK.</div>
+      </div>
+      <div class="cols">
+        <div class="col ro"><div class="h">Scanner <span class="muted small" style="font-weight:400">· read only</span></div>
+          <div class="card"><h4><span class="dot o"></span>Last scan<span class="grow"></span><span class="muted small">checked now</span></h4>14:02 → 14:04 · Horde house · by the Scan button · data from the server<br>61,204 expected · 58,930 saved · 2,274 unreadable · 112 without full item data</div>
+          <div class="card"><h4><span class="dot g"></span>Server cooldown</h4>next full scan in 12 min · last request 14:02 · retry every 60 s</div>
+          <div class="card"><h4><span class="dot o"></span>Not yet on disk</h4>1 scan · reload or log out to send it to the app</div>
+          <div class="card"><h4><span class="dot g"></span>Saved</h4>27 scans (3 with every row) · 140 mail results</div>
+        </div>
+        <div class="col">
+          <div class="card" style="border-color:var(--gold)"><h4>Copy report<span class="grow"></span><span class="btn">Close</span></h4>
+<pre class="mono" style="margin:0; background:#000; border:1px solid #555; padding:6px; white-space:pre-wrap; color:#ddd">Auction Forever diagnostics 2026-12-16 14:05:40
+Price Broker 2.11.0 · Scanner 1.10.0 · data 2026.12.16.1302
+[orange] scanner.incomplete  58930/61204, 2274 unreadable (14:02)
+[green ] appdata  2 h 3 min old, format 1, 4812 items
+[green ] journal  on, 0 waiting, 27 open, 0 err
+[grey  ] memory   not available in this client
+settings changed from default: craftFloor=false
+(no account name, no character list, no prices)</pre>
+            <div class="muted small" style="margin-top:4px">Text is selected: press Ctrl+C, then paste it in a message.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="legend">Scanner diagnostics are read from the Scanner's saved data (the same lines as /afs diag). If the Scanner is not installed or not loaded, the section says so in grey. The report keeps data minimal: versions, checks and changed settings only.</p>
+</div>
+
+<!-- ============================================================ E6 DIAGNOSTIC DETAILS -->
+<div class="shot" id="e6">
+<p class="note">E6 · <b>Diagnostic details</b>: clicking an issue or a status card opens its details in the same page (no new window). Facts read now, where they come from, what the addon will and will not do, and the exact slash command that does the same.</p>
+<div class="frame">
+  <div class="titlebar">Auction Forever - Diagnostics <span class="x">✕</span></div>
+  <div class="win" style="min-height:500px">
+    <div class="nav"><div>Overview</div><div>Tests</div><div class="on">Diagnostics</div><div>Settings</div></div>
+    <div class="page">
+      <div class="toprow"><span class="btn">‹ All issues</span><b style="color:#fff">Decision journal</b><span class="chip">warning</span><span class="chip ev">evidence</span><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">checked 21:46:10</span></div>
+      <div class="issue"><div class="t"><span class="dot o"></span><b>[!] 5 journal records are waiting for the app since 20:12.</b></div>
+        <div class="why">The game writes saved data only at a reload or logout. Until then these 5 records exist only in memory: a crash or Alt+F4 would lose them, and the app cannot check the advice of those posts.</div>
+        <div class="do">What to do: <span class="btn act">Save and send to the app (reload)</span> <span class="muted small">Then the app imports within about 5 min; its answer (receipt) arrives at the following reload.</span></div></div>
+      <div class="cols">
+        <div class="col card"><h4>Facts read now</h4>
+          <table style="width:100%; border-collapse:collapse">
+            <tr><td class="muted">Recording</td><td>on (since load 20:10)</td></tr>
+            <tr><td class="muted">Waiting for the app</td><td>5 of 2,000 (oldest 20:12)</td></tr>
+            <tr><td class="muted">Kept after import</td><td>36</td></tr>
+            <tr><td class="muted">Open opportunities</td><td>27 of 400</td></tr>
+            <tr><td class="muted">Overflow lines</td><td>0</td></tr>
+            <tr><td class="muted">Errors this session</td><td>0</td></tr>
+            <tr><td class="muted">Not attributable</td><td>1 (last: vendor sale during a purchase)</td></tr>
+            <tr><td class="muted">Session</td><td class="mono">7f3a…:20:10:4</td></tr>
+          </table></div>
+        <div class="col">
+          <div class="card"><h4>Where this comes from</h4><span class="small">PriceBrokerForeverDB.dj (this addon's saved file) and the app's last receipt in Data.lua (written 19:58, loaded 20:10). "Waiting" = not yet acknowledged by that receipt.</span></div>
+          <div class="card"><h4>What the addon will not do</h4><span class="small">It never deletes a waiting record to make room. If the 2,000 fill up, new records go to an overflow line that says how many were lost and why.</span></div>
+          <div class="card"><h4>Same as</h4><span class="mono">/pbf journal</span> <span class="muted small">(status)</span> · <span class="mono">/pbf journal off</span> <span class="muted small">(control, asks first here)</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="legend">Every issue has this detail view with the same four blocks: what happened and why it matters (top), facts read now with their time, where the facts come from, what the addon will not do. Technical ids appear only here, never in the issue list.</p>
+</div>
+
+<!-- ============================================================ E7 CRITICAL WARNINGS -->
+<div class="shot" id="e7">
+<p class="note">E7 · <b>Critical warnings</b>: when trading is blocked or evidence is at risk, the issue is red, first, and also shown where the player is (a one-line bar at the top of the Sell/Buy tabs is F1/F2's; the AF button on the AH window gets a red count). Two critical cases shown.</p>
+<div class="frame">
+  <div class="titlebar">Auction Forever - Diagnostics <span class="x">✕</span></div>
+  <div class="win" style="min-height:430px">
+    <div class="nav"><div>Overview</div><div>Tests</div><div class="on">Diagnostics <span class="chip" style="border-color:var(--red);color:var(--red)">2</span></div><div>Settings</div></div>
+    <div class="page">
+      <div class="toprow"><b style="color:#fff">2 problems block trading or put evidence at risk</b><span class="grow"></span><span class="muted small">checked 09:12:03</span></div>
+      <div class="issue red">
+        <div class="t"><span class="dot r"></span><b>[X] Critical · No app prices: the data file is missing or could not be read.</b><span class="chip tr">trading</span><span class="grow"></span><span class="muted small">at load 09:05</span></div>
+        <div class="why">Why it matters: the Sell tab cannot suggest any price and Buy has no list. Nothing is posted or bought by itself, so nothing is lost, but there is nothing to act on.</div>
+        <div class="do">What to do: open the Auction Forever app on Windows, let it finish (green dot), then <span class="btn act">Reload to read the new file</span> <span class="muted small">· file expected: AddOns\PriceBrokerForever_Data\Data.lua</span></div>
+      </div>
+      <div class="issue red">
+        <div class="t"><span class="dot r"></span><b>[X] Critical · Test evidence buffer is full: capture of new detail stopped.</b><span class="chip ev">evidence</span><span class="chip ts">testing</span><span class="grow"></span><span class="muted small">since 09:10</span></div>
+        <div class="why">Why it matters: 2,000 of 2,000 records are waiting for the app. Nothing is deleted, but run r14 is now marked incomplete until they are saved and acknowledged.</div>
+        <div class="do">What to do: <span class="btn act">Save and send to the app (reload)</span>, wait for the app's import, reload once more. <span class="muted small">Then resume the run from the Tests page.</span></div>
+      </div>
+      <div class="card" style="margin-top:10px"><h4>Elsewhere (not this page's files)</h4>
+        <span class="small">AH window: <span class="btn">AF <span style="color:var(--red)">● 2</span></span> · Sell / Buy tabs: one red line "No app prices — open Diagnostics" (F1/F2 decide its look) · chat at load: one line, once per session.</span></div>
+    </div>
+  </div>
+</div>
+<p class="legend">Critical = red + the mark [X] and the word Critical (never colour alone; ASCII marks because game fonts lack symbol glyphs). Shown only for: no or unreadable app data, UNKNOWN purchase (Buy blocked), evidence buffer full or journal overflow, saved file close to the constant limit, addon load error. Everything else is a warning or info. No sound, no pop-up that steals focus.</p>
+</div>
+
+<!-- ============================================================ E8 CONSEQUENTIAL CHANGE -->
+<div class="shot" id="e8">
+<p class="note">E8 · <b>Confirmation of consequential configuration changes</b>: changes that alter what the Sell tab suggests, what is recorded, or that need a reload, show their consequence before they apply. Ordinary settings (tab names, auto next) apply at once without a dialog.</p>
+<div class="frame">
+  <div class="titlebar">Auction Forever - Settings <span class="x">✕</span></div>
+  <div class="win" style="min-height:520px">
+    <div class="nav"><div>Overview</div><div>Tests</div><div>Diagnostics</div><div class="on">Settings</div></div>
+    <div class="page">
+      <div class="toprow"><span class="seg"><span>Basic</span><span class="on">Advanced</span></span></div>
+      <div class="grp"><div class="h">SAFETY LIMITS OF THE SUGGESTED PRICE</div>
+        <div class="set"><span class="lbl">Floor above the cheapest auction</span><span class="ctl"><span class="seg"><span>Wait</span><span class="on">Post at floor</span></span></span><span class="help">pending confirmation…</span></div></div>
+    </div>
+  </div>
+  <div class="shade"></div>
+  <div class="dialog" style="left:200px; top:90px; width:600px">
+    <h3>Change "Floor above the cheapest auction" to Post at floor?</h3>
+    <div class="card"><b>What changes:</b> when the app's floor price is above the cheapest other auction, the Sell tab will suggest the floor price instead of Wait. You would post behind cheaper units, which usually sell first.</div>
+    <div class="card"><b>What does not change:</b> the app's prices, the floor itself, and anything already posted. You still press Post yourself.</div>
+    <div class="card"><b>Recorded:</b> new journal records carry the new settings fingerprint, so the app can tell these posts apart.</div>
+    <div class="muted small">For how long: until you change it back. Undo: choose Wait again (the default). Same as /pbf floorwait.</div>
+    <div style="margin-top:8px"><span class="btn act">Change to Post at floor</span> <span class="btn">Keep Wait</span></div>
+  </div>
+  <div class="dialog" style="left:520px; top:420px; width:460px">
+    <h3>Reset all settings to their defaults?</h3>
+    <div class="small">Resets the 21 shared settings <b>and</b> Jhul's own 4 (sell within, price mode, undercut, market). Other characters keep theirs. Scanner settings, test runs, journal and logs are not touched. Cannot be undone.</div>
+    <div style="margin-top:6px"><span class="btn act">Reset my settings</span> <span class="btn">Cancel</span></div>
+  </div>
+</div>
+<p class="legend">Confirmed changes: safety limits (never below cheapest, max raise, respect floor, floor wait, craft floor), journal off, trace on outside a test, TSM (needs /reload, offered as a button), Reset. Reset includes the current character's own settings (PO decision 16-12-2026, F-E1); /pbf reset does the same. Every dialog says what changes, for how long and how to undo it; the confirm button names the action, never "OK".</p>
+</div>
+
+</body>
+</html>

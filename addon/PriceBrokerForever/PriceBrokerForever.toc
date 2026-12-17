@@ -29,3 +29,5 @@ TestCenter.lua
 TestUI.lua
 TestVerdicts.lua
 SyncUI.lua
+SettingsUI.lua
+DiagUI.lua
