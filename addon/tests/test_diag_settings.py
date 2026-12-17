@@ -51,10 +51,11 @@ class ECase(BrokerTestCase):
 
 class RegistryTest(ECase):
     def test_old_kinds_behave_as_before(self):
-        self.assertTrue(self.set("tabLabels", "af")[0])
-        self.assertEqual(self.s.tabLabels, "af")
-        self.assertFalse(self.set("tabLabels", "nonsense")[0])
-        self.assertEqual(self.s.tabLabels, "af")
+        # a choice of E's own (tabLabels may leave the registry: PR 136)
+        self.assertTrue(self.set("waitAboveCheapest", False)[0])
+        self.assertEqual(self.s.waitAboveCheapest, False)
+        self.assertFalse(self.set("waitAboveCheapest", "nonsense")[0])
+        self.assertEqual(self.s.waitAboveCheapest, False)
 
     def test_number_out_of_range_is_refused_with_a_reason(self):
         ok, why = self.set("undercutPercent", 70)
@@ -79,7 +80,6 @@ class RegistryTest(ECase):
         self.assertEqual((by.sellWithin.level, by.sellWithin.scope), ("basic", "character"))
         self.assertEqual((by.autoNext.level, by.autoNext.scope), ("basic", "account"))
         self.assertEqual((by.craftFloor.level, by.craftFloor.scope), ("advanced", "account"))
-        self.assertEqual(by.tabLabels.scope, "account")
         self.assertEqual(by.scannerHouse.scope, "scanner")
 
     def test_market_choices_follow_the_app_file(self):
