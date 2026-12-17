@@ -57,6 +57,16 @@ def latest() -> int:
     return max([BASELINE] + [s.version for s in STEPS])
 
 
+def gaps() -> list[int]:
+    """Versions missing between BASELINE and latest(). A database is stamped
+    with the number of the last step run, and apply() skips every step at or
+    below that number, so a build holding step 30 without step 29 would stamp
+    v30 and never run 29 later (10G.2 consolidated review: C holds 29, D 30).
+    apply() refuses to run while any version is missing."""
+    have = {s.version for s in STEPS}
+    return [v for v in range(BASELINE + 1, latest() + 1) if v not in have]
+
+
 def version(conn: sqlite3.Connection) -> int | None:
     row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
     return int(row[0]) if row else None
@@ -67,6 +77,10 @@ def apply(conn: sqlite3.Connection, progress=None) -> list[int]:
     from .history import write_tx
 
     progress = progress or (lambda *_a: None)
+    missing = gaps()
+    if missing:
+        raise RuntimeError(f"database steps {missing} are missing from this build: "
+                           "refusing to update, a later step would hide them for ever")
     current = version(conn) or 0
     done = []
     for s in STEPS:

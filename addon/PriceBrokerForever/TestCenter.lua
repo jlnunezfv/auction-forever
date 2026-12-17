@@ -1412,8 +1412,58 @@ function TC.CanSave()
     return true
 end
 
-function TC.SaveEvidence()
+-- -- reload guard (shared by Price Broker, the Scanner and D's sync advice) ------------
+
+-- Whether a /reload is safe now: true, or false and why. A reload is refused
+-- while a Test Center step forbids it, while a post waits for the game's
+-- "are you sure?" dialog, and while a purchase was sent and the game has not
+-- answered (an UNKNOWN purchase is saved and survives a reload, so it does
+-- not block). Other deliveries add guards with TC.AddReloadGuard(name, fn),
+-- fn() -> ok, why; a guard that errors refuses (fail closed). The Scanner
+-- calls the global AuctionForever_ReloadCheck() under pcall and falls back
+-- to its own active-scan guard when Price Broker is not installed.
+TC.reloadGuards = TC.reloadGuards or {}
+
+function TC.AddReloadGuard(name, fn)
+    if type(name) ~= "string" or type(fn) ~= "function" then
+        return false
+    end
+    for _, g in ipairs(TC.reloadGuards) do
+        if g.name == name then
+            return false
+        end
+    end
+    TC.reloadGuards[#TC.reloadGuards + 1] = { name = name, fn = fn }
+    return true
+end
+
+function TC.ReloadCheck()
     local ok, why = TC.CanSave()
+    if not ok then
+        return false, why
+    end
+    if ns.Post and ns.Post.pending then
+        return false, "a post is waiting for the game's confirmation dialog"
+    end
+    local buy = ns.Buy and ns.Buy.inflight
+    if buy and buy.state == "buying" then
+        return false, "a purchase was sent and the game has not answered yet"
+    end
+    for _, g in ipairs(TC.reloadGuards) do
+        local called, gok, gwhy = pcall(g.fn)
+        if not called then
+            return false, g.name .. " could not be checked: " .. tostring(gok)
+        elseif not gok then
+            return false, gwhy or g.name
+        end
+    end
+    return true
+end
+
+AuctionForever_ReloadCheck = TC.ReloadCheck
+
+function TC.SaveEvidence()
+    local ok, why = TC.ReloadCheck()
     if not ok then
         return false, why
     end
