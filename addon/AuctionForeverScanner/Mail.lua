@@ -225,6 +225,7 @@ function Mail:ScanInbox()
                     result.mailKey = result.mailKey .. "+"
                 end
                 table.insert(db.mailResults, 1, result)
+                ns.unsentMail = (ns.unsentMail or 0) + 1
                 used[result] = true
                 added[#added + 1] = result
             end

@@ -155,7 +155,7 @@ class AddonTest(AddonTestCase):
         self.assertIn(": complete, Alliance house", text)
         self.assertIn("Last scan rows: 50 expected, 50 saved, 0 unreadable, 0 without full item data.", text)
         self.assertIn("Saved: 1 scans (1 with every auction, limit 3), 0 mail results (limit 5000).", text)
-        self.assertIn("Not yet written to disk: a scan", text)
+        self.assertIn("Not yet written to disk: 1 scans, 0 mail results", text)
         self.assertEqual(self.mock.replicateCalls, calls)
         self.assertEqual(len(self.db().scans), scans)
         self.assertEqual(self.db().scans[1].expected, 50)
@@ -349,10 +349,12 @@ class AddonTest(AddonTestCase):
         self.run_scan(count=7)
         frame = self.lua.globals().AuctionForeverScannerFrame
         self.assertTrue(frame.shown)
-        self.ns.UI.Refresh(self.ns.UI)
+        # 10G.2-F3: the history is in the expanded view.
+        self.ns.UI.Show(self.ns.UI, True)
         row = frame.rows[1]
         self.assertEqual(row.cells[3].text, "7")
-        self.assertEqual(row.cells[5].text, "Complete")
+        self.assertIn("[OK] Complete", row.cells[4].text)
+        self.assertIn("[!] Not sent", row.cells[5].text)
 
     def test_window_shows_failed_scan_readably(self):
         self.open_ah()
@@ -362,10 +364,11 @@ class AddonTest(AddonTestCase):
         self.ns.Scanner.total = 0
         self.ns.Scanner.Finish(self.ns.Scanner, "failed", "The server sent no data.")
         self.assertEqual(self.ns.Scanner.messageKind, "error")
-        self.ns.UI.Show(self.ns.UI)
+        self.ns.UI.Show(self.ns.UI, True)
         frame = self.lua.globals().AuctionForeverScannerFrame
-        self.assertEqual(frame.rows[1].cells[5].text, "Failed")
-        self.assertTrue(str(frame.status.text).startswith("Scan failed"))
+        self.assertIn("[X] Failed", frame.rows[1].cells[4].text)
+        self.assertIn("Nothing to import", frame.rows[1].cells[5].text)
+        self.assertIn("[X] Failed", str(frame.status.text))
 
     def test_api_for_price_broker_strip(self):
         """2.0.0: Price Broker shows the scanner as a strip through this API."""
@@ -393,7 +396,8 @@ class AddonTest(AddonTestCase):
         self.assertTrue(self.lua.globals().AuctionForeverScannerFrame.shown)
 
     def test_send_button_is_named_for_the_app(self):
-        self.open_ah()
+        # 10G.2-F3: offered only when something waits in game memory.
+        self.run_scan(count=3)
         frame = self.lua.globals().AuctionForeverScannerFrame
         texts = self.lua.eval("""(function() local o = {}
             for _, f in ipairs(Mock.frames) do
@@ -401,7 +405,7 @@ class AddonTest(AddonTestCase):
               if type(t) == "string" then o[#o + 1] = t end
             end
             return table.concat(o, "|") end)()""").split("|")
-        self.assertIn("Send to the app (reloads the game UI)", texts)
+        self.assertIn("Send to the app", texts)
         self.assertNotIn("Write file (reload UI)", texts)
         self.assertTrue(frame.shown)
 

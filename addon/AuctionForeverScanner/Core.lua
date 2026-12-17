@@ -44,6 +44,17 @@ local DEFAULTS = {
     houseOverride = "auto",
 }
 
+ns.DEFAULTS = DEFAULTS
+
+-- Scans finished this session (id -> true) and mail results recorded this
+-- session: they are in game memory until the game writes the file (reload,
+-- logout or exit). Never saved.
+ns.sessionScans = {}
+ns.unsentMail = 0
+-- Scans whose rows the retention limit dropped this session before the app
+-- confirmed importing them: { id, at, neverSaved }.
+ns.droppedUnconfirmed = {}
+
 local REGIONS = { [1] = "us", [2] = "kr", [3] = "eu", [4] = "tw", [5] = "cn" }
 
 local function IsSecret(value)
@@ -108,6 +119,8 @@ function ns.InitDB()
         end
     end
     db.mailResults = db.mailResults or {}
+    -- Window preferences (10G.2-F3): compact unless the player expands it.
+    db.ui = db.ui or {}
     db.lastRequestAt = db.lastRequestAt or 0
     ns.db = db
 end
@@ -187,6 +200,8 @@ eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("AUCTION_HOUSE_SHOW")
 eventFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
 eventFrame:RegisterEvent("PLAYER_LOGOUT")
+-- After every addon has loaded: join Price Broker's shared reload check.
+eventFrame:RegisterEvent("PLAYER_LOGIN")
 -- Always listened to: it also tells when another addon (Auctionator, TSM...)
 -- got a full scan, which uses the account's full scan for 15 minutes.
 eventFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
@@ -207,6 +222,8 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
                 ns.Print("|cffff4040The game could not load the saved scans (the file was too big for older versions of this addon). They are lost; new scans are saved in a smaller format. Scan again at the auction house and type /reload.|r")
             end
         end
+    elseif event == "PLAYER_LOGIN" then
+        ns.RegisterReloadGuard()
     elseif event == "PLAYER_LOGOUT" then
         ns.UpdateCheck()
     elseif event == "AUCTION_HOUSE_SHOW" then
@@ -243,11 +260,46 @@ function ns.ShownByPriceBroker()
     return PriceBrokerForever_ScannerStrip == true
 end
 
+-- With Price Broker Forever installed, its shared reload check (used by its
+-- own buttons and the sync advice) also says "Not now" while a scan runs.
+-- Optional global AuctionForever_AddReloadGuard(name, fn); fn() -> ok, why.
+function ns.RegisterReloadGuard()
+    local add = AuctionForever_AddReloadGuard
+    if type(add) ~= "function" or ns.reloadGuardAdded then
+        return false
+    end
+    local called, added = pcall(add, ns.TITLE, function()
+        if ns.Scanner and ns.Scanner:IsBusy() then
+            return false, "a full scan is running (keep the auction house open until it finishes)"
+        end
+        return true
+    end)
+    ns.reloadGuardAdded = called and added and true or false
+    return ns.reloadGuardAdded
+end
+
 -- Writes the saved scans to disk by reloading the interface (the game writes
 -- SavedVariables only then, or at logout), so the app can import them.
+--
+-- Another addon (Price Broker Forever's Test Center or a pending post or
+-- purchase) may define the optional global AuctionForever_ReloadCheck():
+-- ok, why. When it says no, the reload is refused with its reason; when it
+-- errors or gives no answer, the reload is refused too (fail closed: that
+-- addon is loaded and may have a post or purchase pending). Neither addon
+-- needs the other: only when no check is defined does the scan guard alone
+-- apply.
 function ns.SendToApp()
     if ns.Scanner and ns.Scanner:IsBusy() then
         return false, "Wait until the scan finishes."
+    end
+    local check = AuctionForever_ReloadCheck
+    if type(check) == "function" then
+        local called, ok, why = pcall(check)
+        if not called or ok == nil then
+            return false, "Not now: the reload check failed."
+        elseif ok == false then
+            return false, "Not now: " .. tostring(why or "another addon asks not to reload yet") .. "."
+        end
     end
     ReloadUI()
     return true
@@ -292,11 +344,35 @@ function ns.DiagLines()
     end
     add("Saved: %d scans (%d with every auction, limit %d), %d mail results (limit %d).",
         #db.scans, ns.FullScanCount(), s.keepFullScans, #db.mailResults, ns.Mail and ns.Mail.KEEP_RESULTS or 0)
-    add("Not yet written to disk: %s.", ns.unsent and "a scan (type /reload to send it to the app)" or "nothing")
+    local unsavedScans, unsavedMail = 0, ns.unsentMail or 0
+    for _ in pairs(ns.sessionScans) do
+        unsavedScans = unsavedScans + 1
+    end
+    if unsavedScans + unsavedMail > 0 then
+        add("Not yet written to disk: %d scans, %d mail results (type /reload to send them to the app).", unsavedScans, unsavedMail)
+    else
+        add("Not yet written to disk: nothing.")
+    end
+    if last and ns.Status then
+        add("Last scan and the app: %s.", (ns.Status:SyncText(last)))
+        local dropped = ns.Status:DroppedScans()
+        if #dropped > 0 then
+            local when = {}
+            for i, scan in ipairs(dropped) do
+                if i > 5 then
+                    when[#when + 1] = string.format("and %d more", #dropped - 5)
+                    break
+                end
+                when[#when + 1] = ns.FormatTime(scan.startedAt)
+            end
+            add("Rows dropped before the app confirmed them: scans started %s.", table.concat(when, ", "))
+        end
+    end
     return lines
 end
 
--- Slash command: /afs (toggle window), /afs scan, /afs scan force, /afs diag
+-- Slash command: /afs (toggle window), /afs scan, /afs scan force, /afs diag,
+-- /afs house auto|alliance|horde|neutral
 SLASH_AUCTIONFOREVERSCANNER1 = "/afs"
 SlashCmdList.AUCTIONFOREVERSCANNER = function(message)
     local command, argument = strsplit(" ", (message or ""):lower(), 2)
@@ -307,6 +383,9 @@ SlashCmdList.AUCTIONFOREVERSCANNER = function(message)
         end
     elseif command == "scan" then
         ns.Scanner:Start(argument == "force", "the /afs scan command")
+    elseif command == "house" then
+        local ok, why = ns.Status:SetSetting("houseOverride", argument or "")
+        ns.Print(ok and ("Auction house: " .. ns.db.settings.houseOverride .. ".") or why)
     elseif ns.UI then
         ns.UI:Toggle()
     end
