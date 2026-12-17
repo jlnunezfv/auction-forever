@@ -483,7 +483,7 @@ class FlowTest(BrokerTestCase):
     def test_tab_is_added_without_touching_blizzard_tabs(self):
         ah = self.lua.globals().AuctionHouseFrame
         self.assertEqual(len(ah.Tabs), 3)
-        self.assertEqual(self.ui.tab.text, "Sell")   # 10G.2-B: was "Price Broker"
+        self.assertEqual(self.ui.tab.text, "AF-Sell")   # PO 17-12: AF- prefix (10G.2-B: "Sell")
         self.assertFalse(self.ui.panel.shown)
         self.ui.tab.Click(self.ui.tab)
         self.assertTrue(self.ui.panel.shown)
@@ -836,7 +836,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertEqual(meta["Version"], "2.11.0")
 
     def test_buy_tab_list_and_flow(self):
-        self.assertEqual(self.ui.tab.text, "Buy")   # 10G.2-B: was "Broker Buy"
+        self.assertEqual(self.ui.tab.text, "AF-Buy")   # PO 17-12: AF- prefix (10G.2-B: "Buy")
         self.ui.tab.Click(self.ui.tab)
         self.assertTrue(self.ui.panel.shown)
         self.assertFalse(self.ns.UI.panel.shown)
@@ -1559,6 +1559,98 @@ PriceBrokerForever_AppData.shopping = {
     name = "Coarse Thread", source = "craft", since = 1 },
 }
 """
+
+
+class AuctionHouseTabNamesTest(BrokerTestCase):
+    """PO 17-12-2026: every Auction Forever tab on the auction house tab row
+    reads AF-<usual name>, in full; Blizzard's and other addons' tabs keep
+    their own names."""
+
+    THIRD_PARTY = {"AuctionatorShoppingTab": "Shopping", "AuctionatorSellingTab": "Selling",
+                   "AuctionatorCancellingTab": "Cancelling", "AuctionatorConfigTab": "Auctionator",
+                   "TSMAuctionHouseTab": "TSM4"}
+
+    def setUp(self):
+        super().setUp()
+        # The game's PanelTemplates_TabResize(tab, padding, absoluteSize,
+        # minWidth, maxWidth): with no absoluteSize / maxWidth the tab is made
+        # as wide as its whole text (about 6 px a letter in the tab font).
+        self.lua.execute("""
+            Mock.tabResizes = {}
+            function PanelTemplates_TabResize(tab, padding, absoluteSize, minWidth, maxWidth)
+                table.insert(Mock.tabResizes, { name = tab:GetName(), text = tab:GetText(),
+                    absolute = absoluteSize, maxWidth = maxWidth })
+                local w = #(tab:GetText() or "") * 6 + (padding or 0) + 20
+                tab.w = absoluteSize or math.max(w, minWidth or 0)
+            end
+        """)
+        self.open_ah()
+        self.lua.execute("""
+            local blizz = { "Buy", "Sell", "Auctions" }
+            for i, tab in ipairs(AuctionHouseFrame.Tabs) do tab:SetText(blizz[i]) end
+        """)
+        lua_names = ", ".join(f'{{ "{k}", "{v}" }}' for k, v in self.THIRD_PARTY.items())
+        self.lua.execute(f"""
+            local holder = CreateFrame("Frame", nil, AuctionHouseFrame)
+            for i, nt in ipairs({{ {lua_names} }}) do
+                local t = CreateFrame("Button", nt[1], holder)
+                t:SetText(nt[2])
+                t.cx, t.cy, t.w, t.h = 250 + i * 100, 101, 96, 32
+            end
+            Mock.RunTimers()
+        """)
+
+    def test_our_tabs_read_af_prefix_and_usual_name(self):
+        self.assertEqual(self.ns.TabLabel("sell"), "AF-Sell")
+        self.assertEqual(self.ns.TabLabel("buy"), "AF-Buy")
+        g = self.lua.globals()
+        self.assertEqual(g.PriceBrokerForeverTab.GetText(g.PriceBrokerForeverTab), "AF-Sell")
+        self.assertEqual(g.PriceBrokerForeverBuyTab.GetText(g.PriceBrokerForeverBuyTab), "AF-Buy")
+
+    def test_labels_are_sized_to_their_full_text(self):
+        resizes = {r.name: r for r in self.mock.tabResizes.values()}
+        for name, label in (("PriceBrokerForeverTab", "AF-Sell"), ("PriceBrokerForeverBuyTab", "AF-Buy")):
+            r = resizes[name]
+            self.assertEqual(r.text, label)        # the text was set before the tab was sized
+            self.assertIsNone(r.absolute)          # no fixed width
+            self.assertIsNone(r.maxWidth)          # no cut: the game shows the whole name
+            tab = self.lua.globals()[name]
+            self.assertGreaterEqual(tab.w, len(label) * 6 + 20)
+
+    def test_blizzard_and_other_addon_tabs_keep_their_names(self):
+        self.ns.UI.tab.Click(self.ns.UI.tab)
+        self.ns.Buy.UI.tab.Click(self.ns.Buy.UI.tab)
+        self.ns.UI.PlaceTabs(self.ns.UI)
+        g = self.lua.globals()
+        for name, label in self.THIRD_PARTY.items():
+            self.assertEqual(g[name].GetText(g[name]), label)
+        texts = [t.GetText(t) for t in g.AuctionHouseFrame.Tabs.values()]
+        self.assertEqual(texts, ["Buy", "Sell", "Auctions"])
+        resized = {r.name for r in self.mock.tabResizes.values()}
+        self.assertEqual(resized, {"PriceBrokerForeverTab", "PriceBrokerForeverBuyTab"})   # only ours
+        # ours go after the right-most third-party tab, never over it
+        self.assertEqual(self.ns.UI.tab.points[1][2].name, "TSMAuctionHouseTab")
+
+    def test_selecting_each_tab_still_works(self):
+        sell, buy = self.ns.UI.tab, self.ns.Buy.UI.tab
+        sell.Click(sell)
+        self.assertTrue(sell.selected)
+        self.assertTrue(self.ns.UI.panel.shown)
+        buy.Click(buy)
+        self.assertTrue(buy.selected)
+        self.assertFalse(sell.selected)
+        self.assertFalse(self.ns.UI.panel.shown)
+        other = self.lua.globals().AuctionatorSellingTab
+        other.Click(other)                     # a third-party tab hides ours
+        self.assertFalse(buy.selected)
+        self.assertEqual(other.GetText(other), "Selling")
+
+    def test_full_row_moves_the_whole_labels_to_a_second_row(self):
+        self.lua.execute("AuctionHouseFrame.cx, AuctionHouseFrame.w = 400, 800")   # right edge 800
+        self.ns.UI.PlaceTabs(self.ns.UI)
+        self.assertTrue(self.ns.UI.secondRow)
+        self.assertEqual(self.ns.UI.tab.GetText(self.ns.UI.tab), "AF-Sell")
+        self.assertEqual(self.ns.Buy.UI.tab.GetText(self.ns.Buy.UI.tab), "AF-Buy")
 
 
 class CraftBuyersTest(BrokerTestCase):
