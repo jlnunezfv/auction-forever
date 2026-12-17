@@ -110,6 +110,16 @@ def test_hidden_flow_plan_never_uses_d1_as_evidence(d1):
 READ_ONLY = ("backtest", "holdout", "tiers", "promised")
 # tuning.defaults() on main c518144, before G1: G1 changes no default
 DEFAULTS_SHA256 = "f833ca1bc61c752e94d21f51a77cffecedb0c1078184d2e91be36aacccb4b3a5"
+# added by 10G.2-D (Sync & health), not economic: display thresholds of the
+# sync page, left out of the pinned digest and checked by value instead
+SYNC_KEYS = {"sync_import_wait_minutes": 15.0, "sync_receipt_wait_hours": 3.0,
+             "sync_data_old_hours": 24.0, "sync_buffer_warn_share": 0.75}
+
+
+def defaults_without_sync() -> dict:
+    d = tuning.defaults()
+    assert {k: d[k] for k in SYNC_KEYS} == SYNC_KEYS
+    return {k: v for k, v in d.items() if k not in SYNC_KEYS}
 
 
 def _results():
@@ -220,7 +230,7 @@ def test_operational_timing_still_proposes_its_settings():
 
 
 def test_defaults_values_and_demand_factors_are_unchanged():
-    d = tuning.defaults()
+    d = defaults_without_sync()
     digest = hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
     assert digest == DEFAULTS_SHA256 and len(d) == 289
     current = dict(tuning.current())

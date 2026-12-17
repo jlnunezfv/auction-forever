@@ -1052,6 +1052,36 @@ CREATE TABLE IF NOT EXISTS tc_acceptance (
     limitation    TEXT,               -- the known limitation accepted (required for a known failure)
     PRIMARY KEY (package_sha, recorded_at)
 ) WITHOUT ROWID;
+-- 10G.2-D (synchealth.py, docs/audit/33): synchronization history. One row per
+-- Test Center import attempt of a saved file and per Data.lua the app writes
+-- (or fails to write), so the app can say when each step of the 7 sync states
+-- was observed. Bounded (synchealth.prune); never evidence, never a verdict.
+CREATE TABLE IF NOT EXISTS sync_import_log (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    path            TEXT NOT NULL,
+    checked_at      INTEGER NOT NULL,
+    file_mtime      INTEGER,          -- the saved file's modification time (seconds)
+    file_sha256     TEXT,
+    outcome         TEXT NOT NULL,    -- ok / error / gave_up / read_error
+    error           TEXT,
+    records         INTEGER,          -- tev records in the file
+    new             INTEGER,
+    duplicates      INTEGER,
+    conflicts       INTEGER,          -- tev, run, run metadata conflicts
+    rejected        INTEGER,
+    runs            INTEGER,
+    installs        TEXT              -- JSON list
+);
+CREATE TABLE IF NOT EXISTS sync_publish_log (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    generated_at    INTEGER NOT NULL, -- Data.lua generatedAt (the data generation)
+    written_at      INTEGER NOT NULL,
+    outcome         TEXT NOT NULL,    -- written / failed
+    error           TEXT,
+    app_version     TEXT,
+    receipt         TEXT,             -- JSON: install -> what the receipt listed (synchealth)
+    receipt_sha256  TEXT              -- of the receipt's Data.lua lines
+);
 -- In-game test results recorded before the Test Center (testhistory.py):
 -- project reference data (not tests run on this installation) with their
 -- original source and limits, never upgraded, never an acceptance.

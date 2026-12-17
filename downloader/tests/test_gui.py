@@ -1352,3 +1352,16 @@ def test_validation_center_readiness_failure_restores_the_button(window, monkeyp
             break
     assert page.ready_button.isEnabled()
     assert page.ready.get("error") and "failed" in page.body.toPlainText()
+
+
+def test_sync_health_page_shows_states_and_what_to_do(window):
+    window.go("synchealth")
+    page = window.pages["synchealth"]
+    assert window.current_page().key == "synchealth"
+    for _ in range(200):
+        settle(window)
+        if "Nothing is real time" in page.body.toPlainText():
+            break
+    text = page.body.toPlainText()
+    assert "Nothing is real time" in text and "What needs you" in text
+    assert "Runs (states 4 to 7)" in text and "Versions" in text

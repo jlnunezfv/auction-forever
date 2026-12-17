@@ -463,6 +463,15 @@ def _v29(conn: sqlite3.Connection) -> None:
     existing row is changed."""
     conn.execute("SELECT COUNT(*) FROM tc_package").fetchone()
 
+
+@step(30, "keep the history of the evidence imports and of the receipts sent to the game")
+def _v30(conn: sqlite3.Connection) -> None:
+    """10G.2-D (docs/audit/33): additive only. sync_import_log and
+    sync_publish_log (addon.db) come with the schema and start empty. No
+    existing row is changed."""
+    conn.execute("SELECT COUNT(*) FROM sync_publish_log").fetchone()
+
+
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
                "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
                "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",

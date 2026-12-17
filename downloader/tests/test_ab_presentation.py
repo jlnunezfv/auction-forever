@@ -6,7 +6,7 @@ target, the defaults and the prices are unchanged."""
 import hashlib
 import json
 
-from auction_forever import backtest, reconfigure, tuning
+from auction_forever import backtest, reconfigure
 from auction_forever import checks_guide as guide
 from auction_forever import readiness10g as r10
 
@@ -48,7 +48,8 @@ def test_the_ab_computation_and_target_are_unchanged():
                                                       1, 2, 3, 4, 5)] == \
         ["A", "A", "A", "A", "A", "B", "A", "B", "A", "B"]
     assert abs(guide.ab_margin(0.45, 120, 0.60, 30) - 0.1) < 0.002
-    d = tuning.defaults()
+    from test_reconfigure import defaults_without_sync   # 10G.2-D keys left out
+    d = defaults_without_sync()
     digest = hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
     assert digest == "f833ca1bc61c752e94d21f51a77cffecedb0c1078184d2e91be36aacccb4b3a5"
     assert d["ab_share"] == 0.20

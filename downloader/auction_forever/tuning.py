@@ -105,6 +105,7 @@ SC = "auction_forever.saleclock"
 GL = "auction_forever.goldledger"
 SY = "auction_forever.syncstate"
 AU = "auction_forever.addonupdate"
+SH2 = "auction_forever.synchealth"
 IH = "auction_forever.intrahour"
 HO = "auction_forever.holdout"
 SV = "auction_forever.survival"
@@ -800,6 +801,23 @@ PARAMS: tuple[Param, ...] = (
           " a newer one when the app starts and this often. A button can be clicked only when"
           " an update is waiting: the click installs it into the AddOns folder.",
           ((AU, "CHECK_HOURS", 1),)),
+    Param("sync_import_wait_minutes", "work", "Sync & health: saved file waiting for import",
+          15.0, "float", 1, 1440, "Data & health > Sync & health warns when the Price Broker"
+          " saved file changed this many minutes ago and the app has not imported it yet.",
+          ((SH2, "IMPORT_WAIT_MINUTES", 1),)),
+    Param("sync_receipt_wait_hours", "work", "Sync & health: receipt not published after", 3.0,
+          "hours", 0.25, 168, "Imported test evidence reaches the game in the receipt of the"
+          " next price file (Data.lua). Sync & health warns when none was written this long"
+          " after an import (before that it only informs).",
+          ((SH2, "RECEIPT_WAIT_HOURS", 1),)),
+    Param("sync_data_old_hours", "work", "Sync & health in the game: app data old after", 24.0,
+          "hours", 1, 720, "Price Broker's Sync & health section (in the game) warns when the"
+          " app data it loaded is older than this. Sent to the game in Data.lua.",
+          ((SH2, "DATA_OLD_HOURS", 1),)),
+    Param("sync_buffer_warn_share", "work", "Sync & health: evidence buffer warning at", 0.75,
+          "pct", 0.1, 1.0, "Warn when the game's test evidence buffer (2,000 records) is this"
+          " full at a load: when it is full, detail capture stops until the app acknowledges.",
+          ((SH2, "BUFFER_WARN_SHARE", 1),)),
     Param("stats_min_gap_minutes", "work", "Pause between two statistics runs (minutes)", 0,
           "int", 0, 240, "The statistics start as soon as a download is saved. A pause"
           " saves computer time when downloads come often; downloads saved meanwhile are"
