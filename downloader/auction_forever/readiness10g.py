@@ -47,7 +47,7 @@ from . import pitbacktest
 from . import selectionbias as sb
 from . import validationbaseline as vb
 
-READINESS_VERSION = 3
+READINESS_VERSION = 4
 SEMANTICS_VERSION = "10g-semantics-v2"
 REGION = "eu"
 HORIZONS = (2, 8, 24)
@@ -309,7 +309,7 @@ def reconfigure_review() -> dict:
 
 # -- the preregistered design (frozen by its hash; changed only with a new version) ------------
 PREREGISTRATION: dict = {
-    "version": 3,
+    "version": 4,
     "semantics_version": SEMANTICS_VERSION,
     "objective": "do recorded probabilities correspond to the events they claim, per horizon"
                  " and family, on a valid population; no correction is chosen on the"
@@ -332,6 +332,27 @@ PREREGISTRATION: dict = {
                    " against the original denominator; only the confirmatory cohort is"
                    " scored, so old incompatible records never block a valid cohort, and an"
                    " invalid observation passed to the evaluation explicitly fails it",
+        "test_contamination": "10G.2-C (contamination.py, 10g2c-contamination-2): before"
+                              " any cohort, every journal decision is ordinary, test,"
+                              " possibly_contaminated or unknown; identity (install, session)"
+                              " before time; only ordinary decisions can be confirmatory"
+                              " (check test_contamination; reasons test_activity,"
+                              " possible_test_contamination, test_attribution_unknown);"
+                              " ordinary means ESTABLISHED ordinary play: the decision's"
+                              " session is in the stored Test Center evidence, closed by a"
+                              " later stored session of the install, with no missing,"
+                              " unreadable, conflicting or dropped record and no run with"
+                              " lost control records; otherwise unknown; items named by a"
+                              " run or bought in a test stay possibly contaminated (no carry"
+                              " period); settings that differ from those before a run until"
+                              " they return, and open runs that can change the game state"
+                              " without naming an item, make decisions possibly"
+                              " contaminated; decisions of addons without the Test Center"
+                              " (before 2.11.0) are unknown; counts per class and per reason"
+                              " against the original denominator; the classification is"
+                              " derived, versioned and frozen with the reading's snapshot,"
+                              " never written into the journal; journal v3 (10G.3) adds an"
+                              " explicit test context",
         "forecast_identity": "decision | horizon | kind; one decision may carry several"
                              " horizons, but a forecast identity, or one post within one"
                              " stratum, appears at most once"},
@@ -430,8 +451,8 @@ def prereg_sha256() -> str:
 
 # Pinned independently of the design above: a change to the design without a
 # new version and a new pin fails the tests and every evaluation.
-PREREG_DESIGN_SHA256 = "c6f9b443aad15d93d444386a3f15e589f32d8eb7f6b707ccf5dd8025f4d56d51"
-MANIFEST_FILE = "10g_preregistration_v3.json"     # docs/audit/evidence
+PREREG_DESIGN_SHA256 = "39814c84b9a7f85515a9a3f9b1c4103aab82ca9c111790cb1e1f0b407d889ce5"
+MANIFEST_FILE = "10g_preregistration_v4.json"     # docs/audit/evidence
 
 
 # -- outcome identification (review P0-87) -----------------------------------------------------
@@ -613,7 +634,7 @@ PRIMARY_STATES = ("event", "non_event", "timing_uncertain")
 CENSORED_STATES = ("censored_cancellation", "censoring_timing_uncertain")
 SCORABLE_STATES = PRIMARY_STATES + CENSORED_STATES
 CONFIRMATORY_CHECKS = (
-    "instrument", "horizon_supported", "probability_finite", "model_version",
+    "instrument", "test_contamination", "horizon_supported", "probability_finite", "model_version",
     "provenance_strict", "forecast_kind", "execution_confirmed", "execution_unambiguous",
     "explicit_link", "one_post", "identity", "no_journal_conflict", "no_import_collision",
     "availability_known", "target_b_listing", "mature", "outcome_identifiable")
@@ -669,6 +690,8 @@ def journal_funnel(conn, region: str, times: dict, gear: set | None = None) -> d
             post_of[q.decision_id].append(q)
     from . import decisionjournal
     conflicts = decisionjournal.decision_conflicts(conn, region)
+    from . import contamination
+    contam = contamination.classify(conn, region)
     confirmed = _executions(conn, region)
     collisions = _collisions(conn, region)
     funnel: dict = defaultdict(lambda: {k: 0 for k in H_STEPS})
@@ -693,6 +716,9 @@ def journal_funnel(conn, region: str, times: dict, gear: set | None = None) -> d
         f["post_decisions"] += 1
         f["forecast_recorded"] += 1
         why: list = [f"instrument:{g}" for g in instrument_gaps(r.get("journal_version"))]
+        cls = (contam["by_decision"].get(r["decision_id"]) or {"class": "unknown"})["class"]
+        if cls != "ordinary":
+            why.append(contamination.REASON[cls])
         if h not in HORIZONS:
             why.append("horizon_supported")
         if not finite:
@@ -797,6 +823,7 @@ def journal_funnel(conn, region: str, times: dict, gear: set | None = None) -> d
                     "addon_version": r.get("addon_version"),
                     "model_versions": r.get("model_versions"),
                     "journal_version": r.get("journal_version"),
+                    "contamination": cls,
                     "historically_compatible": hist_ok,
                     "scorable": state in SCORABLE_STATES,
                     "confirmatory_eligible": not why,
@@ -815,6 +842,12 @@ def journal_funnel(conn, region: str, times: dict, gear: set | None = None) -> d
             "record_versions": dict(sorted(instruments.items())),
             "post_decisions_without_forecast": no_forecast,
             "post_decisions": len(rows),
+            "contamination": {"version": contam["version"],
+                              "evidence_as_of": contam["evidence_as_of"],
+                              "imported_at": contam.get("imported_at"),
+                              "decisions": contam.get("decisions"),
+                              "counts": contam["counts"],
+                              "reason_counts": contam.get("reason_counts", {})},
             "clusters": clusters([x for x in obs if x["state"] in PRIMARY_STATES]),
             "_obs": obs}
 
@@ -825,6 +858,8 @@ def _check_of(reason: str) -> str:
         return "provenance_strict"
     if reason.startswith("identity_"):
         return "identity"
+    if reason in ("test_activity", "possible_test_contamination", "test_attribution_unknown"):
+        return "test_contamination"
     return reason.split(":")[0]
 
 

@@ -1013,6 +1013,45 @@ CREATE TABLE IF NOT EXISTS tc_plan (
     test_ids        TEXT NOT NULL,    -- JSON list, in order
     planning        TEXT NOT NULL     -- JSON: test id -> prerequisite id -> ok/fail/unknown
 );
+-- 10G.2-C (verdicts.py, evidencepkg.py, docs/audit/31): immutable evidence
+-- packages of runs, and the reviews and acceptances recorded against the
+-- exact package identity (manifest sha256). Append-only: a correction is a
+-- new package (supersedes) or a new decision row; nothing is updated.
+CREATE TABLE IF NOT EXISTS tc_package (
+    package_sha   TEXT PRIMARY KEY,   -- sha256 of the canonical manifest
+    run_id        TEXT NOT NULL,
+    run_rev       INTEGER NOT NULL,
+    created_at    INTEGER NOT NULL,
+    folder        TEXT NOT NULL,      -- relative to the evidence root
+    engine        TEXT NOT NULL,      -- assertions.ENGINE_VERSION
+    supersedes    TEXT,               -- the run's previous package, when any
+    technical     TEXT NOT NULL,      -- pass / fail / inconclusive / not_applicable
+    manifest      TEXT NOT NULL       -- the manifest as written (JSON)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS tc_package_run ON tc_package(run_id, created_at);
+-- Independent review (ChatGPT in this project), recorded by the Product
+-- Owner with its source; never recorded by Claude.
+CREATE TABLE IF NOT EXISTS tc_review (
+    package_sha   TEXT NOT NULL,
+    recorded_at   INTEGER NOT NULL,
+    run_id        TEXT NOT NULL,
+    reviewer      TEXT NOT NULL,      -- who reviewed (e.g. ChatGPT)
+    source        TEXT NOT NULL,      -- where the review is (link, document)
+    finding       TEXT NOT NULL,      -- approved / changes_requested / rejected
+    note          TEXT,
+    PRIMARY KEY (package_sha, recorded_at)
+) WITHOUT ROWID;
+-- Product Owner acceptance of one package.
+CREATE TABLE IF NOT EXISTS tc_acceptance (
+    package_sha   TEXT NOT NULL,
+    recorded_at   INTEGER NOT NULL,
+    run_id        TEXT NOT NULL,
+    decision      TEXT NOT NULL,      -- accepted / accepted_with_known_failure / rejected / not_applicable
+    reason        TEXT,               -- required for not_applicable and known failures
+    scope         TEXT,               -- what the decision covers (required for a known failure)
+    limitation    TEXT,               -- the known limitation accepted (required for a known failure)
+    PRIMARY KEY (package_sha, recorded_at)
+) WITHOUT ROWID;
 -- In-game test results recorded before the Test Center (testhistory.py):
 -- project reference data (not tests run on this installation) with their
 -- original source and limits, never upgraded, never an acceptance.

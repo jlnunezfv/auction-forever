@@ -1,7 +1,7 @@
 {
   "schema": 2,
-  "catalogVersion": "2026.12.16-2",
-  "note": "10G.2-B test catalog (docs/audit/27 §8.1, §17.3, §17.4). The app validates it (testcatalog.py) and sends the in-game tests of the prepared session to Price Broker Forever in Data.lua. Assertions are only named here; they are implemented in 10G.2-C. Completing the steps never passes a test.",
+  "catalogVersion": "2026.12.16-3",
+  "note": "10G.2-B test catalog (docs/audit/27 §8.1, §17.3, §17.4). The app validates it (testcatalog.py) and sends the in-game tests of the prepared session to Price Broker Forever in Data.lua. Assertions are named here and implemented with their versions in the app (assertions.py, 10G.2-C). Completing the steps never passes a test.",
   "tests": [
     {
       "id": "TC-01",
@@ -265,7 +265,7 @@
     },
     {
       "id": "J-14",
-      "version": 3,
+      "version": 4,
       "title": "Selling to a vendor an item never looked at",
       "area": "journal",
       "severity": "P1",
@@ -278,6 +278,13 @@
       "deadlineHours": 24,
       "conflicts": [],
       "prereqs": [
+        {
+          "id": "journal",
+          "origin": "game",
+          "check": "journal_capture_on",
+          "required": true,
+          "text": "The decision journal is recording (the app needs this to show that no record was made)"
+        },
         {
           "id": "item",
           "origin": "game",

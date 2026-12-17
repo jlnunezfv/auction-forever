@@ -456,6 +456,13 @@ def _v28(conn: sqlite3.Connection) -> None:
     conn.execute("SELECT COUNT(*) FROM tc_event").fetchone()
 
 
+@step(29, "keep the evidence packages of test runs and the reviews and acceptances of them")
+def _v29(conn: sqlite3.Connection) -> None:
+    """10G.2-C (docs/audit/32): additive only. tc_package, tc_review and
+    tc_acceptance (addon.db) come with the schema and start empty. No
+    existing row is changed."""
+    conn.execute("SELECT COUNT(*) FROM tc_package").fetchone()
+
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
                "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
                "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",
