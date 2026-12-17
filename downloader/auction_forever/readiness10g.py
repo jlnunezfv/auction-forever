@@ -217,6 +217,9 @@ TRACKS: dict = {
 
 
 # -- Track A: the Reconfigure rules (reconfigure.BUILDERS) under review ------------------------
+# "changes": what each rule's Reconfigure window proposed before 17-12-2026. Since
+# then (report 39 §10, G1) the economic and calibration rules propose nothing and
+# show "What would settle this?"; only the data / operational rule proposes changes.
 RECONFIGURE_REVIEW: dict = {
     "sale_check": {
         "changes": [], "kind": "informational",
@@ -232,12 +235,13 @@ RECONFIGURE_REVIEW: dict = {
         "evidence_before_any_change": "identified hidden sales (Track B), interval-normalised",
         "track": "B"},
     "backtest": {
-        "changes": ["the variant's settings (reconfigure.VARIANT_SETTINGS)"],
+        "changes": ["the winning variant's settings (chance aimed at, undercut, bait skip,"
+                    " floors)"],
         "kind": "economic policy",
         "rests_on": "one day's replay of a few hundred moments, best of several variants",
         "concern": "winner of several comparisons on one day (selection, no CI, replayed on"
-                   " the data that chose it); the caution asks for several days but the plan"
-                   " proposes the change at once",
+                   " the data that chose it), with today's inputs and the Python engine"
+                   " rather than the deployed Lua rules",
         "evidence_before_any_change": "Track E: a preregistered paired comparison over a"
                                       " later window with a CI excluding 0",
         "track": "E"},
@@ -272,10 +276,10 @@ RECONFIGURE_REVIEW: dict = {
         "rests_on": "promised vs achieved on own posts (rec_journal 2 % heuristic link,"
                     " production target C)",
         "concern": "target C mixes short listings (10D: the 24 h gap is mostly selection),"
-                   " mail-time outcomes and an unknown model version; sell_target and"
-                   " objective change prices, not the calibration",
+                   " mail-time outcomes and an unknown model version; the chance aimed at"
+                   " and the objective change prices, not the calibration",
         "evidence_before_any_change": "Track C confirmatory miscalibration on target B with a"
-                                      " CI; Track E for sell_target / objective",
+                                      " CI; Track E for the chance aimed at and the objective",
         "track": "C/E"},
 }
 
@@ -1669,8 +1673,9 @@ def track_status(jf: dict, evaluation: dict, review: dict) -> dict:
     eligible = sum(v["eligible"] for v in jf["confirmatory"].values())
     return {
         "A": {"status": "not_evaluable", "why": "no independent truth set of market events;"
-              f" {len(review['economic_or_calibration_proposals'])} Reconfigure rules propose"
-              " calibration or economic changes without evidence this gate accepts"},
+              f" {len(review['economic_or_calibration_proposals'])} Reconfigure rules that"
+              " proposed calibration or economic changes are read-only (since 17-12-2026,"
+              " report 39) until this gate accepts evidence for them"},
         "B": {"status": "not_evaluable", "why": "no identified market sales beyond the API"
               " pictures; D1 neutral, D4 off (reports 25, 25A)"},
         "C": {"status": evaluation["project_status"], "confirmatory_eligible": eligible,

@@ -1,12 +1,18 @@
 """The Reconfigure window of a check (Checks of the method page).
 
-Opened by the Reconfigure button of a check that is orange (worth a look) or
-red (a problem). It explains in plain words why, and proposes settings
-changes (reconfigure.py): for each one the value in use, the value proposed,
-what the change does, a button that opens it in Settings and one that puts
-the proposed value into the Settings form. It is not modal and stays open
-while you move around the app, so you can keep it next to Settings. Nothing
-changes until the settings are saved (here or in Settings).
+Opened by the button of a check that is orange (worth a look) or red (a
+problem). It explains in plain words what was observed and why it matters,
+then by the kind of the check's rule (reconfigure.py, report 39 §10):
+
+* informational and read-only rules: "What would settle this?": why the
+  evidence is not enough, which track and which evidence would decide, and
+  where that evidence stands. No settings change, no Settings button;
+* the operational rule (in-game timing): its settings changes, each with
+  the value in use, the value proposed, what it does, a button that opens it
+  in Settings and one that puts the value into the Settings form. Nothing
+  changes until the settings are saved (here or in Settings).
+
+It is not modal and stays open while you move around the app.
 """
 
 from __future__ import annotations
@@ -120,15 +126,17 @@ class ReconfigureWindow(QDialog):
     # -- content ---------------------------------------------------------------
     def set_plan(self, plan: reconfigure.Plan) -> None:
         self.plan = plan
-        self.setWindowTitle(f"Reconfigure: {plan.title}")
+        head = reconfigure.window_title(plan)
+        self.setWindowTitle(head)
         body = QWidget()
         lay = QVBoxLayout(body)
         lay.setSpacing(8)
-        lay.addWidget(QLabel(f"Reconfigure: {html.escape(plan.title)}", objectName="GroupHead"))
+        lay.addWidget(QLabel(html.escape(head), objectName="GroupHead"))
         tone = label(f"{TONE_ICON[plan.tone]}  {plan.headline}", wrap=True,
                      name=TONE_STYLE.get(plan.tone, "Plain"))
         lay.addWidget(tone)
-        what = {"red": "Why this is a problem", "orange": "Why this is worth a look"}.get(
+        what = "What was observed" if plan.settle else {
+            "red": "Why this is a problem", "orange": "Why this is worth a look"}.get(
             plan.tone, "What the check says")
         lay.addWidget(QLabel(f"<b>{what}</b>"))
         lay.addWidget(label(plan.problem, wrap=True))
@@ -136,8 +144,23 @@ class ReconfigureWindow(QDialog):
             lay.addWidget(QLabel("<b>Why it matters</b>"))
             lay.addWidget(label(plan.matters, wrap=True))
         self.rows = []
-        if plan.changes:
-            lay.addWidget(QLabel(f"<b>Proposed changes in Settings ({len(plan.changes)})</b>"))
+        if plan.settle:
+            st = plan.settle
+            for title, text in (
+                    ("Why that is not enough", st.insufficient),
+                    ("What would settle it", f"{'; '.join(st.track_names)}. Evidence needed"
+                                             f" before any change: {st.evidence}."),
+                    ("Where that evidence stands", st.state)):
+                lay.addWidget(QLabel(f"<b>{title}</b>"))
+                lay.addWidget(label(text, wrap=True))
+            if st.used_to_propose:
+                lay.addWidget(label("Before 17-12-2026 this window proposed: "
+                                    + "; ".join(st.used_to_propose) + ". It no longer does.",
+                                    muted=True, wrap=True))
+        elif plan.changes:
+            lay.addWidget(QLabel(f"<b>Proposed changes in Settings ({len(plan.changes)},"
+                                 " operational)</b>"))
+            lay.addWidget(label(reconfigure.OPERATIONAL_NOTE, muted=True, wrap=True))
             lay.addWidget(label(
                 "Keep this window open: \"Show in Settings\" opens the setting, \"Put in"
                 " Settings\" writes the proposed value into the form. Nothing changes until"
@@ -151,6 +174,8 @@ class ReconfigureWindow(QDialog):
         else:
             lay.addWidget(QLabel("<b>Proposed changes in Settings</b>"))
             lay.addWidget(label("None: no setting needs to change for this.", wrap=True))
+            if plan.kind == "operational":
+                lay.addWidget(label(reconfigure.OPERATIONAL_NOTE, muted=True, wrap=True))
         if plan.steps:
             lay.addWidget(QLabel("<b>Also</b>"))
             steps = label(_bullets(plan.steps), wrap=True)
@@ -164,7 +189,7 @@ class ReconfigureWindow(QDialog):
         if plan.caution:
             lay.addWidget(QLabel("<b>Careful</b>"))
             lay.addWidget(label(plan.caution, wrap=True))
-        lay.addWidget(label("How these proposals are made: Formulas & methodology, section 15"
+        lay.addWidget(label("How this window is made: Formulas & methodology, section 15"
                             " (Reconfigure).", muted=True, wrap=True))
         lay.addStretch(1)
         self.scroll.setWidget(body)
