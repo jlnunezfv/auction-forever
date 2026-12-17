@@ -2279,7 +2279,7 @@ capture windows and values it needs itself.</p>
 observation, the independent review and the Product Owner's acceptance are separate
 dimensions (delivery 10G.2-C).</p>
 """),
-        ("synchealth", "42. Synchronization and system health (10G.2-D)", f"""
+        ("synchealth", "43. Synchronization and system health (10G.2-D)", f"""
 <p>Evidence and prices travel between the game and the app in steps, and each step is seen in
 one place only. Data &amp; health &gt; Sync &amp; health (and, in the game, the Sync &amp;
 health section of the Auction Forever window, <code>/af sync</code>) shows each step with the

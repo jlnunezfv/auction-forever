@@ -2674,7 +2674,7 @@ capture windows and values it needs itself.
 observation, the independent review and the Product Owner's acceptance are separate
 dimensions (delivery 10G.2-C).
 
-## 42. Synchronization and system health (10G.2-D)
+## 43. Synchronization and system health (10G.2-D)
 
 Evidence and prices travel between the game and the app in steps, and each step is seen in
 one place only. Data & health > Sync & health (and, in the game, the Sync &

@@ -8,10 +8,10 @@
 | Branch | `claude/10g2d-sync` |
 | Baseline | main `44b8eb9` (PR 126 merged) + shared shell of PR 129 (head `10b9c02`: `c1733bf`, `40b862f`, `9c9fc12`, `a2549f5`, `4821686`) |
 | Current status | **Awaiting independent review** of the corrections to the 17-12 review (P0-108, P1-109; §R below). Design approved by the PO 16-12 19:04. |
-| Scope completed | App history of imports and publications (migration 30), seven-state run view, `sync` field in Data.lua, app page *Sync & health*, addon section *Sync & health* (`SyncUI.lua`), mockups (normal + 9 exceptional states), methodology section 42, tests, overhead measurement |
+| Scope completed | App history of imports and publications (migration 30), seven-state run view, `sync` field in Data.lua, app page *Sync & health*, addon section *Sync & health* (`SyncUI.lua`), mockups (normal + 9 exceptional states), methodology section 43, tests, overhead measurement |
 | Remaining work | Independent review; consolidated PO design review; rebase after PR 129 and C (migration 29) merge; in-game acceptance (§14) |
 | Dependencies | PR 129 (shell: `AF.AddOverviewLines`, `AF.RegisterCommand`, `ns.Style`). F3 for the Scanner's own sync wording. E reads `ns.Sync.Issues()/Summary()/Show()`. |
-| Shared-file changes | `PriceBrokerForever.toc` (+1 line, append), `broker_export.py` (sync field appended after the receipt, publication logged), `ownresults.py` (import logged), `schema.py`/`migrations.py`/`dbfiles.py` (two new tables, migration 30), `main_window.py` (+1 page), `freshness.py` (+1 entry), `tuning.py` (+4 settings), `methodology.py` (+section 42), `addon/tests/test_test_center.py` (example id `sync` → `demo`, see §5) |
+| Shared-file changes | `PriceBrokerForever.toc` (+1 line, append), `broker_export.py` (sync field appended after the receipt, publication logged), `ownresults.py` (import logged), `schema.py`/`migrations.py`/`dbfiles.py` (two new tables, migration 30), `main_window.py` (+1 page), `freshness.py` (+1 entry), `tuning.py` (+4 settings), `methodology.py` (+section 43, number assigned by the coordinator: C = 42), `addon/tests/test_test_center.py` (example id `sync` → `demo`, see §5) |
 | Decisions requiring coordination | Migration number 30 (reserved for D); test ids in the coordinator's shell tests; Data.lua writer additions (approved by the coordinator 18:43) |
 | Findings | §3, §12. Main finding: of the seven states the game can see only 1 and 7; 2 is inferred; 3–6 are only visible in the app. The empty `tc.defs` bug (found here, fixed by the coordinator in `c1733bf`) was a real failure that looked like corruption. |
 | Expected discoveries tested | All five, §12 |
@@ -300,6 +300,6 @@ Record: UI scale, other addons, times, screenshots. Nothing here is operational 
 ## Commits
 
 - `f8af135` sync and system health (app history, sync field, page, SyncUI.lua)
-- `2b3d6f5` shell hooks and Style tokens, methodology section 42, page test
+- `2b3d6f5` shell hooks and Style tokens, methodology section 43, page test
 - `47bd85a` PROTOTYPE mockups for the sync states
 - Builds on PR 129 (`c1733bf` defs fix found by D, `40b862f` shell, `9c9fc12`, `a2549f5`, `4821686`, `10b9c02`)
