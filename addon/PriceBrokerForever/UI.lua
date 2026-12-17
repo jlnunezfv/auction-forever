@@ -2224,7 +2224,8 @@ UI.POST_STATUS = {
     dialog = { "pending", "Confirm the post in the game's dialog." },
     sent = { "pending", "Sent %s: waiting for the auction house." },
     listed = { "ok", "Listed %s at %s." },
-    failed = { "error", "The auction house refused %s: nothing was listed." },
+    failed = { "error", "The auction house showed an error just after %s: it was probably not listed."
+        .. " Check the Auctions tab." },
     unknown = { "unknown", "Sent %s: not confirmed. Check the Auctions tab." },
     refused = { "error" },
 }
@@ -2281,8 +2282,11 @@ function UI.PostErrorResult(w, now)
         return nil
     end
     local e = w.entry
-    if not e or e.auctionID then
-        return e and nil or "unknown"
+    if not e then
+        return "unknown"      -- no post log entry to check against
+    end
+    if e.auctionID then
+        return nil            -- already answered by a created auction
     end
     now = now or time()
     local window = ns.Post.ID_WINDOW or 60
@@ -2330,6 +2334,7 @@ function UI:DoPost()
     -- bind the status to this post before sending: POST_SENT may come
     -- before Post:Post returns
     self.postWatch = { itemKey = item.key, name = item.name, seqBefore = ns.db.postSeq or 0, at = time() }
+    self.advanced = false          -- only this post's AfterPost may set it (review B1)
     self:SetPostStatus("sending")
     local ok, message = ns.Post:Post(item, tonumber(self.d.qty:GetText()), self.d.money:Get(),
         self:PostDurationIndex(item), self.suggested, self.journalRec)
@@ -2410,16 +2415,24 @@ function UI:AfterPost(p)
         return
     end
     local nextRow = ns.Queue.Next(self.queueRows or {}, p.item.key)
-    self.advanced = true
+    -- the status line is about the watched post only (review B1): a post
+    -- accepted later in the game's dialog moves the queue on but does not
+    -- leave a flag for the next Post
+    local watched = self.postWatch and self.postWatch.post == p
+    self.advanced = watched and self.postWatch.state == "sending"
     if nextRow then
         self:SelectItem(nextRow.item, nextRow)
-        self:SetPostStatus("sent", string.format("Sent %d x %s: waiting for the auction house. Next in the sell"
-            .. " queue: %s.", p.quantity or 0, p.item.name or "?", nextRow.item.name or "?"))
+        if watched then
+            self:SetPostStatus("sent", string.format("Sent %d x %s: waiting for the auction house. Next in the"
+                .. " sell queue: %s.", p.quantity or 0, p.item.name or "?", nextRow.item.name or "?"))
+        end
     else
         self:SelectItem(nil)
         self.d.decision:SetText(UI.DECISION_COLOR.SELL .. "Sell queue done.|r")
-        self:SetPostStatus("sent", string.format("Sent %d x %s: waiting for the auction house. Nothing left"
-            .. " to post in the queue.", p.quantity or 0, p.item.name or "?"))
+        if watched then
+            self:SetPostStatus("sent", string.format("Sent %d x %s: waiting for the auction house. Nothing left"
+                .. " to post in the queue.", p.quantity or 0, p.item.name or "?"))
+        end
     end
 end
 

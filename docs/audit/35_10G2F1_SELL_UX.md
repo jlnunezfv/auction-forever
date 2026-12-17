@@ -13,7 +13,7 @@
 | Dependencies | design system `Style.lua` and the shell (PR 129, merged to main c518144; main merged into this branch 5832ca0, so the PR diff is F1 only); F3 Scanner API v2 (PR #127, used when present, fallback otherwise); TestUI.StripLine (not used: the test panel docks outside the frame, §12.13) |
 | Shared files | `UI.lua` (owned by F1). `broker_mock.lua`: +2 lines (LockHighlight/UnlockHighlight state). No change to `Core.lua`, `.toc`, `Data.lua`, `Post.lua`, `Queue.lua`, journal |
 | PR | see the PR on this branch (unmerged) |
-| CI | addon suite 470 tests green locally (`python -m unittest discover -s addon/tests`) |
+| CI | addon suite 473 tests green locally (`python -m unittest discover -s addon/tests`) |
 | Operational acceptance | not started (needs the game) |
 
 Mockups (PROTOTYPES, not game screenshots): `docs/audit/ux/f1/` (`f1_sell_mockups.html`, built by `build_f1_mockups.py`, rendered by `render_f1.js`):
@@ -198,13 +198,19 @@ Tests: `test_sell_status.py` (5: queue units are the recommended quantity and ti
 
 ### 13.3 Golden equivalence and suite
 
-The ten-scenario golden test (`test_sell_golden.py`, recorded on 44b8eb9) passes unchanged: suggestions, filled-in price/quantity/duration and every Post call are the same. Full addon suite: 470 tests OK.
+The ten-scenario golden test (`test_sell_golden.py`, recorded on 44b8eb9) passes unchanged: suggestions, filled-in price/quantity/duration and every Post call are the same. Full addon suite: 473 tests OK (after B1–B3).
 
 ### 13.4 Expected discoveries
 
 * "The new interface improves clarity without altering economic decisions": supported by the golden test; clarity itself is unmeasured until the in-game session.
 * "Execution feedback requires stricter attribution than a generic event": confirmed (13.1). Contrary evidence looked for: none; the stricter rule shows more "not confirmed" in bursts of posts, which is the honest state.
 * "Recommendation quantity and default posting quantity are not the same concept": confirmed. The engine itself already kept them apart (the journal records a quantity only for sell-queue units); only the display merged them. Note: for commodities the wall rule reads the typed quantity (`UI.SuggestContext`), so the suggested *price* can depend on the ticket's quantity; that is pre-existing engine behaviour, left unchanged (no economic change allowed), and the box still shows the suggestion, not your price.
+
+### 13.4b Focused check of 53ca9ac: B1–B3
+
+* **B1 (P1) status left at "Sending...": Confirmed.** `AfterPost` of a sell-queue post accepted later in the game's dialog set `UI.advanced`; the next `DoPost` saw it and set no status, so a refused post showed "Sending..." and a sent, non-queued post stayed "Sending..." even once listed. Fix: `DoPost` clears `advanced` before sending; `AfterPost` sets it, and changes the status line, only for the watched post (`postWatch.post == p`). Tests `test_refused_post_after_a_dialog_post_of_the_queue_is_not_left_sending` and `test_sent_post_after_a_dialog_post_of_the_queue_is_listed`: both fail on 53ca9ac, pass now.
+* **B2 (P2) wording of an untraceable error: Confirmed.** Purchases and cancels in Blizzard's own tabs are not seen by the foreign-post hook, so "refused, nothing was listed" claimed too much. The state stays `failed` (the journal's rule), worded "The auction house showed an error just after N x Item: it was probably not listed. Check the Auctions tab."
+* **B3 (P2) `PostErrorResult` returned unknown for an answered post: Confirmed** (`e and nil or "unknown"` is always "unknown"). Fixed: no entry, unknown; entry with an auction id, nil. Test `test_error_result_without_a_log_entry_is_unknown`.
 
 ### 13.5 Residual limitations
 

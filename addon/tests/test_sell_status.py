@@ -76,7 +76,7 @@ class PostStatusTest(tpb.BrokerTestCase):
         self.error()
         self.assertEqual(self.state(), "failed")
         self.assertIn("[X]", self.status())
-        self.assertIn("refused 10 x Linen Cloth", self.status())
+        self.assertIn("error just after 10 x Linen Cloth: it was probably not listed", self.status())
 
     def test_error_during_a_purchase_is_not_attributed(self):
         self.post()
@@ -152,10 +152,13 @@ PriceBrokerForever_AppData.sellQueue = {
         tpb.BrokerTestCase.setUp(self)
         self.bag(0, 1, 2589, 20, name="Linen Cloth")
         self.bag(1, 3, 2592, 4, name="Wool Cloth")
-        self.lua.execute("Mock.commodity[2589] = true; Mock.commodity[2592] = true")
+        self.bag(2, 1, 1234, 1, name="Old Sword")
+        self.lua.execute("Mock.classes[1234] = 2; Mock.commodity[2589] = true; Mock.commodity[2592] = true")
         self.open_ah()
         self.ui = self.ns.UI
         self.ui.tab.Click(self.ui.tab)
+
+    select = tpb.FlowTest.select
 
     def test_status_stays_with_the_posted_item_when_the_queue_moves_on(self):
         self.assertEqual(self.ui.selected.name, "Wool Cloth")
@@ -166,6 +169,50 @@ PriceBrokerForever_AppData.sellQueue = {
         self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_AUCTION_CREATED", 701)')
         self.assertIn("Listed 4 x Wool Cloth", d.status.text)
         self.assertNotIn("Linen", d.status.text)
+
+    def queue_post_through_dialog(self):
+        self.mock.needsConfirmation = True
+        d = self.ui.d
+        d.postButton.Click(d.postButton)                    # Wool Cloth, waits for the game's dialog
+        self.assertEqual(self.ui.postWatch.state, "dialog")
+        self.lua.execute("StaticPopupDialogs.AUCTION_HOUSE_POST_WARNING.OnAccept()")
+        self.assertEqual(self.ui.selected.name, "Linen Cloth")     # the queue moved on
+        self.assertIn("Sent 4 x Wool Cloth", d.status.text)
+        self.mock.needsConfirmation = False
+
+    def test_refused_post_after_a_dialog_post_of_the_queue_is_not_left_sending(self):
+        """Review B1: AfterPost of a dialog post left UI.advanced set."""
+        self.queue_post_through_dialog()
+        d = self.ui.d
+        d.qty.SetText(d.qty, "0")
+        d.postButton.Click(d.postButton)
+        self.assertEqual(self.ui.postWatch.state, "refused")
+        self.assertNotIn("Sending", d.status.text)
+
+    def test_sent_post_after_a_dialog_post_of_the_queue_is_listed(self):
+        """Review B1: the next post was stuck at "Sending..." even once listed."""
+        self.queue_post_through_dialog()
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_AUCTION_CREATED", 801)')   # Wool Cloth's
+        rows = self.ui.bagList.rows
+        others = next(rows[i] for i in range(1, len(rows) + 1)
+                      if rows[i].entry and rows[i].entry.text == "Other bag items")
+        others.Click(others)                                # open the bags outside the queue
+        self.select("Old Sword")                            # not in the sell queue
+        d = self.ui.d
+        self.ui.SetPrice(self.ui, 25000, None, True)
+        d.postButton.Click(d.postButton)                    # sent at once
+        self.assertEqual(self.ui.postWatch.state, "sent")
+        self.assertIn("Sent 1 x Old Sword", d.status.text)
+        self.lua.execute('Mock.FireEvent("AUCTION_HOUSE_AUCTION_CREATED", 802)')
+        self.assertEqual(self.ui.postWatch.state, "listed")
+        self.assertIn("Listed 1 x Old Sword", d.status.text)
+
+    def test_error_result_without_a_log_entry_is_unknown(self):
+        """Review B3: no post log entry -> unknown; answered -> nil."""
+        w = self.lua.eval('{ state = "sent" }')
+        self.assertEqual(self.ui.PostErrorResult(w), "unknown")
+        w.entry = self.lua.eval("{ auctionID = 9 }")
+        self.assertIsNone(self.ui.PostErrorResult(w))
 
     def test_queue_units_are_the_recommended_quantity_and_your_terms_never_rewrite_it(self):
         """Review P1-111: the box keeps the recommendation (queue units, Settings duration)."""
