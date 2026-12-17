@@ -165,3 +165,48 @@ Scan requests and rate handling, reuse rules, file format 2 and its chunking, hi
 **Performance (mock, lupa on a PC — not the game):** compact refresh 0.008 ms, expanded with 100 scans 0.38 ms, at most once a second while the window is shown; about 1 KB of garbage per refresh. Nothing runs while the window is hidden except what ran before. Saved file growth: one small `ui` table.
 
 **What still needs the game (§9):** layout at the real UI scale, text fit in 340 px, the dot textures, the Copy box, and a real scan → reload → app import → reload round trip.
+
+## 13. Independent review response (consolidated review of 17-12-2026, head 968a9e1)
+
+### P1-113 — Last scan versus last imported scan: **Confirmed**
+
+**Evidence.** `Status.lua` `KeepsUsing()` said "The app keeps using the full scan of HH:MM" for the newest scan with status `complete` (`LastComplete()`), whatever the app's note said. `LastLine()` put the local and app views in one phrase and dropped the gap counts. `SyncText` showed the note time as `HH:MM` only, so a note from an earlier day looked current.
+
+**Reproduction.** Scan A, reload, the app's note lists A. Scan B, reload, B not yet imported. The old line for B's failure, or for a later stopped scan, said the app "keeps using B". Test: `test_p1_113_last_scan_is_not_called_the_apps_scan`.
+
+**Correction.**
+* `AppHas()` replaces `KeepsUsing()`. It names only the newest scan whose id the app's note lists (`Status:LastImported()`), with the note's date and time and "as of the last reload". When there is none it says so: "No scan listed here is confirmed imported by the app." Nothing claims what the app is using now.
+* The last complete scan is shown in two separate parts. "In game:" is the Scanner's own view (`Status:Local()`: in game memory, saved on disk with every auction, rows freed after the app's import, rows dropped, did not finish). "App:" is the note's view (`SyncText`). The newest imported scan is added when it is another scan.
+* Gaps stay in the line after the session: "with gaps (n unreadable, m without item data)".
+* Note times show the date when they are not from today (`Status.Stamp`).
+* The four scans the review names are now separate: last received (status line, `lastResult`), last complete (`LastComplete`), last saved (`Local` = saved on disk) and last imported (`LastImported`).
+
+### P1-114 — Pending evidence and retention: **Confirmed**
+
+**Evidence.**
+1. `Model()` gave a failed or stopped scan priority over an earlier scan still in game memory. Send to the app disappeared until the next scan started.
+2. `Unsaved()` counted every id in `ns.sessionScans`, also when `Scanner:Store()` had since dropped that scan's rows (more than `keepFullScans` scans between two reloads). Lost rows were counted as waiting.
+3. `Sync()` returned "unknown" for any scan with `rowsDropped`, so a loss looked like ordinary uncertainty.
+4. Lowering `keepFullScans` through `SetSetting` could drop unconfirmed rows at the next scan without a word.
+
+**Correction.** Retention policy itself is unchanged: same limit, same trimming order, same fields.
+* A failure or stop line keeps any pending scan or mail results in its detail ("Still in game memory, not saved yet: …"), and keeps Send to the app as the secondary button.
+* `Unsaved()` counts only session scans whose rows the game still holds.
+* `Store()` records each scan whose rows it drops before the app's note listed it (`ns.droppedUnconfirmed`: id, time, never written to disk or not). It prints one red chat line and removes the scan from the pending set. `Issues()` reports it as an error.
+* New sync state **dropped**, "Rows dropped before the app confirmed them". It is shown in the App column and returned by `SyncState`, and the label was sent to D. The app already detects the same loss on its side (`ingame.file_warnings`). Older history scans in that state give one warning in `Issues()`.
+* `SetSetting("keepFullScans", lower)` is refused while any full scan that the next scan would drop is not confirmed imported. The refusal says what to do. Raising the limit is always allowed.
+* Send to the app still refuses while a scan runs. It now also asks the optional global `AuctionForever_ReloadCheck()` (pcall), proposed to the programme coordinator for the Test Center's `CanSave()` and pending posts and purchases. A refusal is shown with its reason, and without that addon nothing changes.
+
+**Tests** (8 new, `test_scanner_ux.py`): last scan versus imported scan; nothing confirmed; gaps after the session; failure keeps pending scan and Send; rows dropped before saving (not counted, reported, chat line, `dropped` state); imported rows dropped are not reported lost; limit cannot be lowered over unconfirmed rows; reload check honoured. Two earlier assertions were updated to the new wording.
+
+**Expected discoveries.**
+* "The latest scan is not always the latest imported scan": **confirmed** (see the test above).
+* "A failure after a successful scan can obscure earlier pending evidence": **confirmed** for the status line. The evidence itself was never lost by a failure: `Finish("failed")` does not touch earlier scans.
+* "A clearer status model improves usability without changing scanning behaviour": the behaviour part is **confirmed** by tests (requests, timings, file fields unchanged; the golden test still passes). The usability part is **not established** until in-game use.
+* Contrary finding: the real risk of loss is retention between reloads, not failures. Four full scans in one session with the default limit of 3 lose the first one's rows before they ever reach disk. The Scanner now says so. Whether to change the limit is a separate decision, not made here.
+
+**Residual limitations.**
+* The Scanner sees the app's note only after a reload. An "imported" state is a past confirmation, and the app may have imported more since.
+* `ns.droppedUnconfirmed` lives for one session. After a reload, history scans in the dropped state are still shown, but not the moment of loss.
+* A dropped scan the app imported before its note was rewritten shows as dropped until the next note lists it.
+* `AuctionForever_ReloadCheck` only helps once Price Broker defines it. A check that errors is ignored, so a broken addon cannot block saving.

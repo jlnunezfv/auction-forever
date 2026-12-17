@@ -433,8 +433,20 @@ function Scanner:Store(scan)
         if scans[i].auctionChunks then
             full = full + 1
             if full > settings.keepFullScans then
+                -- Retention as before. What it costs is now said (10G.2-F3
+                -- P1-114): rows the app has not confirmed importing are lost.
+                local before = ns.Status and ns.Status:Sync(scans[i]) or "unknown"
                 scans[i].auctionChunks = nil
                 scans[i].rowsDropped = true
+                if before ~= "imported" then
+                    ns.droppedUnconfirmed[#ns.droppedUnconfirmed + 1] = {
+                        id = scans[i].id, at = time(), neverSaved = before == "memory" }
+                    ns.sessionScans[scans[i].id] = nil
+                    ns.Print(string.format("|cffff6464The rows of the scan of %s were dropped before the app confirmed importing them|r (the addon keeps %d scans with every auction; %s).",
+                        ns.FormatTime(scans[i].startedAt), settings.keepFullScans,
+                        before == "memory" and "it was never written to disk: send scans to the app before scanning again"
+                            or "the app may not have read it"))
+                end
             end
         end
     end

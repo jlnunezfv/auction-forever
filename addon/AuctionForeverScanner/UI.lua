@@ -14,7 +14,7 @@ ns.UI = UI
 local Style = ns.Style
 
 local COMPACT_WIDTH, WIDE_WIDTH = 340, 580
-local COMPACT_HEIGHT, EXPANDED_HEIGHT = 172, 512
+local COMPACT_HEIGHT, EXPANDED_HEIGHT = 186, 526
 local PAD = 16
 local INDENT = 34 -- text column, right of the status dot
 local ROW_HEIGHT = Style.size.row
@@ -35,6 +35,7 @@ local SYNC_SHORT = {
     imported = { "ok", "Imported" },
     none = { "disabled", "Nothing to import" },
     unknown = { "unknown", "Unknown" },
+    dropped = { "error", "Rows dropped" },
 }
 
 local frame
@@ -187,19 +188,19 @@ local function CreateWindow()
     frame.detail = Text(frame, Style.font.muted, INDENT, -74)
     frame.detail:SetWordWrap(true)
     if frame.detail.SetMaxLines then
-        frame.detail:SetMaxLines(3)
+        frame.detail:SetMaxLines(4)
     end
     frame.detail:SetSpacing(1)
 
     frame.barBack = AddFill(frame, "ARTWORK", "raised", 1)
-    frame.barBack:SetPoint("TOPLEFT", INDENT, -114)
+    frame.barBack:SetPoint("TOPLEFT", INDENT, -128)
     frame.barBack:SetHeight(6)
     frame.barFill = AddFill(frame, "OVERLAY", "info", 1)
     frame.barFill:SetPoint("TOPLEFT", frame.barBack, "TOPLEFT")
     frame.barFill:SetHeight(6)
 
     frame.primary = Button(frame, 150, function(self) RunAction(self.action) end)
-    frame.primary:SetPoint("TOPLEFT", INDENT, -126)
+    frame.primary:SetPoint("TOPLEFT", INDENT, -140)
     frame.secondary = Button(frame, 130, function(self) RunAction(self.action) end)
     frame.secondary:SetPoint("LEFT", frame.primary, "RIGHT", Style.space.s, 0)
     frame.actionHint = frame:CreateFontString(nil, "OVERLAY", Style.font.muted)
@@ -207,7 +208,7 @@ local function CreateWindow()
 
     -- Expanded part: recent scans and details.
     local more = CreateFrame("Frame", nil, frame)
-    more:SetPoint("TOPLEFT", 12, -158)
+    more:SetPoint("TOPLEFT", 12, -172)
     more:SetPoint("BOTTOMRIGHT", -12, 12)
     frame.more = more
 
@@ -317,6 +318,7 @@ local function GetRow(index)
                 ns.Status.Number(scan.expected), ns.Status.Number(scan.auctionCount), ns.Status.Number(scan.holes),
                 ns.Status.Number(scan.missingInfoCount)), 1, 1, 1, true)
         end
+        GameTooltip:AddLine("In game: " .. ns.Status:Local(scan), 1, 1, 1, true)
         GameTooltip:AddLine("App: " .. (ns.Status:SyncText(scan)), 1, 1, 1, true)
         if scan.rowsDropped or scan.rowsImported then
             GameTooltip:AddLine("Only the summary is kept in the game file.", 0.7, 0.7, 0.7, true)

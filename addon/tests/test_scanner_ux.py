@@ -119,7 +119,7 @@ class ScannerUxTest(AddonTestCase):
         self.assertEqual((m.state, m.kind), ("stopped", "error"))
         self.assertRegex(m.word, r"^Stopped at \d+ %$")
         self.assertIn("Nothing saved (Nothing to import)", m.detail)
-        self.assertIn("There is no full scan yet", m.detail)
+        self.assertIn("No scan listed here is confirmed imported by the app", m.detail)
         # The data had arrived: the server's 15 minutes are already spent.
         self.assertIn("the next one in about", m.detail)
         self.assertEqual(self.ns.Status.Sync(self.ns.Status, self.db().scans[1]), "none")
@@ -182,7 +182,7 @@ class ScannerUxTest(AddonTestCase):
         state, written = status.Sync(status, scan)
         self.assertEqual((state, written), ("imported", 1767230000))
         text, _ = status.SyncText(status, scan)
-        self.assertIn("Imported by the app (note", text)
+        self.assertIn("Imported by the app (app note", text)
         self.assertIn("as of the last reload", text)
         self.set_note([scan.id], format_version=2)
         self.assertEqual(status.Sync(status, scan), "unknown")  # newer app note
@@ -316,6 +316,107 @@ class ScannerUxTest(AddonTestCase):
         frame = self.ns.UI.Frame(self.ns.UI)
         self.lua.eval("function(f) f.copy.scripts.OnClick(f.copy) end")(frame)
         self.assertTrue(frame.copyBox.shown)
+
+    # review findings P1-113 / P1-114 ------------------------------------------
+
+    def next_scan(self, count):
+        """Lets the server limit pass, then runs another full scan."""
+        self.tick(901)
+        self.run_scan(count=count)
+
+    def test_p1_113_last_scan_is_not_called_the_apps_scan(self):
+        status = self.ns.Status
+        self.run_scan(count=5)
+        first = self.scan_id()
+        self.after_reload()
+        self.set_note([first])
+        self.next_scan(6)
+        self.after_reload()  # the app has not imported the second scan yet
+        self.tick(901)
+        m = self.model()
+        self.assertEqual(m.state, "ready")
+        self.assertIn("6 auctions. In game: saved on disk with every auction. App: Saved - waiting for the app", m.detail)
+        self.assertIn("The newest scan the app confirmed importing is", m.detail)
+        self.assertNotIn("keeps using", m.detail)
+        self.assertEqual(status.LastImported(status).id, first)
+        self.assertEqual(status.LastComplete(status).id, self.scan_id(1))
+
+    def test_p1_113_no_import_confirmed_says_so(self):
+        self.run_scan(count=5)
+        self.after_reload()
+        self.tick(901)
+        m = self.model()
+        self.assertIn("App: Import status unknown", m.detail)
+        self.assertIn("No scan listed here is confirmed imported by the app", m.detail)
+
+    def test_p1_113_gaps_stay_marked_after_the_session(self):
+        self.run_scan(count=20, missing_every=5)
+        self.after_reload()
+        self.tick(901)
+        self.assertIn("with gaps (0 unreadable, 4 without item data)", self.model().detail)
+
+    def test_p1_114_failure_keeps_pending_scan_and_send(self):
+        self.run_scan(count=5)
+        self.tick(901)
+        self.assertTrue(self.ns.Scanner.Start(self.ns.Scanner, False))
+        self.tick(61, times=17)
+        m = self.model()
+        self.assertEqual(m.state, "failed")
+        self.assertIn("Still in game memory, not saved yet: 1 scan and 0 mail results.", m.detail)
+        self.assertEqual(m.secondary.id, "send")
+        frame = self.ns.UI.Frame(self.ns.UI)
+        self.ns.UI.Refresh(self.ns.UI)
+        self.assertEqual(frame.secondary.text, "Send to the app")
+
+    def test_p1_114_rows_dropped_before_saving_are_reported_not_counted(self):
+        self.db().settings.keepFullScans = 1
+        self.run_scan(count=5)
+        first = self.scan_id()
+        self.next_scan(6)
+        status = self.ns.Status
+        self.assertEqual(status.Unsaved(status)[0], 1)  # only the scan still held
+        self.assertEqual(status.Sync(status, self.db().scans[2]), "dropped")
+        self.assertEqual(self.ns.droppedUnconfirmed[1].id, first)
+        self.assertTrue(self.ns.droppedUnconfirmed[1].neverSaved)
+        printed = "\n".join(self.mock.printed[i] for i in range(1, len(self.mock.printed) + 1))
+        self.assertIn("dropped before the app confirmed importing them", printed)
+        issues = self.api().Issues()
+        texts = [issues[i].text for i in range(1, len(issues) + 1)]
+        self.assertTrue(any("without ever being written to disk" in t for t in texts))
+        self.assertIn("Rows dropped", self.api().SyncState(first)[1])
+
+    def test_p1_114_imported_rows_dropped_are_not_lost(self):
+        self.db().settings.keepFullScans = 1
+        self.run_scan(count=5)
+        first = self.scan_id()
+        self.after_reload()
+        self.lua.execute(f'AuctionForeverScanner_Imported = {{ formatVersion = 1, writtenAt = 1, prune = false, scans = {{ "{first}" }}, mails = {{}} }}')
+        self.next_scan(6)
+        self.assertEqual(len(list(self.ns.droppedUnconfirmed.values())), 0)
+        self.assertEqual(self.ns.Status.Sync(self.ns.Status, self.db().scans[2])[0], "imported")
+
+    def test_p1_114_lowering_the_limit_cannot_drop_unconfirmed_rows(self):
+        api = self.api()
+        self.run_scan(count=5)
+        self.next_scan(6)
+        self.after_reload()
+        ok, why = api.SetSetting("keepFullScans", 2)
+        self.assertFalse(ok)
+        self.assertIn("not confirmed imported by the app yet", why)
+        self.assertEqual(self.db().settings.keepFullScans, 3)
+        self.set_note([self.scan_id(1), self.scan_id(2)])
+        self.assertTrue(api.SetSetting("keepFullScans", 2))
+        self.assertTrue(api.SetSetting("keepFullScans", 3))  # raising is always allowed
+
+    def test_reload_respects_another_addons_check(self):
+        self.lua.execute('AuctionForever_ReloadCheck = function() return false, "a test step does not allow a reload" end')
+        ok, why = self.api().SendToApp()
+        self.assertFalse(ok)
+        self.assertIn("a test step does not allow a reload", why)
+        self.assertFalse(self.mock.reloaded)
+        self.lua.execute('AuctionForever_ReloadCheck = function() return true end')
+        self.assertTrue(self.api().SendToApp())
+        self.assertTrue(self.mock.reloaded)
 
     # nothing else changes ------------------------------------------------------
 

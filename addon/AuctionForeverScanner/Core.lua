@@ -51,6 +51,9 @@ ns.DEFAULTS = DEFAULTS
 -- logout or exit). Never saved.
 ns.sessionScans = {}
 ns.unsentMail = 0
+-- Scans whose rows the retention limit dropped this session before the app
+-- confirmed importing them: { id, at, neverSaved }.
+ns.droppedUnconfirmed = {}
 
 local REGIONS = { [1] = "us", [2] = "kr", [3] = "eu", [4] = "tw", [5] = "cn" }
 
@@ -255,9 +258,21 @@ end
 
 -- Writes the saved scans to disk by reloading the interface (the game writes
 -- SavedVariables only then, or at logout), so the app can import them.
+--
+-- Another addon (Price Broker Forever's Test Center or a pending post or
+-- purchase) may define the optional global AuctionForever_ReloadCheck():
+-- ok, why. When it says no, the reload is refused with its reason. Neither
+-- addon needs the other: without it only the scan guard applies.
 function ns.SendToApp()
     if ns.Scanner and ns.Scanner:IsBusy() then
         return false, "Wait until the scan finishes."
+    end
+    local check = AuctionForever_ReloadCheck
+    if type(check) == "function" then
+        local called, ok, why = pcall(check)
+        if called and ok == false then
+            return false, "Not now: " .. tostring(why or "another addon asks not to reload yet") .. "."
+        end
     end
     ReloadUI()
     return true

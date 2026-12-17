@@ -22,6 +22,9 @@ Status.SYNC_LABEL = {
     imported = "Imported by the app",
     none = "Nothing to import",
     unknown = "Import status unknown",
+    -- 10G.2-F3 P1-114: the retention limit dropped the rows before the app's
+    -- note listed the scan; the app may never have read them.
+    dropped = "Rows dropped before the app confirmed them",
 }
 
 local function Clock(timestamp)
@@ -31,6 +34,18 @@ local function Clock(timestamp)
     return date("%H:%M", timestamp)
 end
 Status.Clock = Clock
+
+-- "14:02" today, "12-15 14:02" another day (note ages can be days).
+local function Stamp(timestamp, now)
+    if not timestamp or timestamp == 0 then
+        return "-"
+    end
+    if date("%Y-%m-%d", timestamp) == date("%Y-%m-%d", now or time()) then
+        return date("%H:%M", timestamp)
+    end
+    return date("%m-%d %H:%M", timestamp)
+end
+Status.Stamp = Stamp
 
 -- 389723 -> "389,723"
 local function Number(value)
@@ -84,30 +99,63 @@ function Status:Sync(scan, now)
         return "imported", note and note.writtenAt
     end
     if not note then
-        return "unknown"
+        return scan.rowsDropped and "dropped" or "unknown"
     end
     if NoteIds(note)[tostring(scan.id)] then
         return "imported", note.writtenAt
     end
-    -- The note lists only scans the app keeps whole, for 30 days; older or
-    -- trimmed scans cannot be confirmed either way.
+    if scan.rowsDropped then
+        return "dropped"
+    end
+    -- The note lists only scans of the last 30 days: older ones cannot be
+    -- confirmed either way.
     now = now or time()
-    if scan.rowsDropped or (scan.finishedAt or scan.startedAt or 0) < now - NOTE_DAYS * 86400 then
+    if (scan.finishedAt or scan.startedAt or 0) < now - NOTE_DAYS * 86400 then
         return "unknown"
     end
     return "saved"
 end
 
--- "Imported by the app (note 14:40, as of the last reload)" and so on.
+-- "Imported by the app (note 12-16 14:40, as of the last reload)" and so on.
+-- An import is a past confirmation in the app's note, never a live view of
+-- what the app is doing now.
 function Status:SyncText(scan, now)
     local state, writtenAt = self:Sync(scan, now)
     local label = self.SYNC_LABEL[state]
     if state == "imported" and writtenAt then
-        return label .. " (note " .. Clock(writtenAt) .. ", as of the last reload)", state
-    elseif state == "saved" or state == "imported" then
+        return label .. " (app note " .. Stamp(writtenAt, now) .. ", as of the last reload)", state
+    elseif state == "saved" or state == "imported" or state == "dropped" then
         return label .. " (as of the last reload)", state
     end
     return label, state
+end
+
+-- What the game holds of a scan (the Scanner's own, local view).
+function Status:Local(scan)
+    if not scan then
+        return "-"
+    elseif scan.status ~= "complete" then
+        return "summary only: the scan did not finish"
+    elseif ns.sessionScans[scan.id] then
+        return "in game memory, not saved yet"
+    elseif scan.auctionChunks then
+        return "saved on disk with every auction"
+    elseif scan.rowsImported then
+        return "summary only: rows freed after the app's import"
+    elseif scan.rowsDropped then
+        return "summary only: rows dropped by the limit of scans kept"
+    end
+    return "summary only"
+end
+
+-- Newest scan the app's note confirms it imported (nil when none).
+function Status:LastImported(now)
+    for _, scan in ipairs(ns.db and ns.db.scans or {}) do
+        if self:Sync(scan, now) == "imported" then
+            return scan
+        end
+    end
+    return nil
 end
 
 -- Rows the game could not read and rows saved without item data.
@@ -150,10 +198,14 @@ function Status:Result(scan)
 end
 
 -- Scans and mail results recorded this session, not yet written to disk.
+-- Only scans whose rows the game still holds count: rows dropped by the
+-- retention limit are lost, not waiting (see ns.droppedUnconfirmed).
 function Status:Unsaved()
     local scans = 0
-    for _ in pairs(ns.sessionScans) do
-        scans = scans + 1
+    for _, scan in ipairs(ns.db and ns.db.scans or {}) do
+        if ns.sessionScans[scan.id] and scan.auctionChunks then
+            scans = scans + 1
+        end
     end
     return scans, ns.unsentMail or 0
 end
@@ -176,23 +228,44 @@ end
 local SEND_ACTION = { id = "send", label = "Send to the app", enabled = true,
     tip = "Reloads the interface: the game writes saved data to disk only then (or at logout), and the app imports it a few minutes later." }
 
--- "The app keeps using the full scan of 14:02." (or that it has none).
-local function KeepsUsing()
-    local last = Status:LastComplete()
-    if last then
-        return "The app keeps using the full scan of " .. Clock(last.finishedAt or last.startedAt) .. "."
+-- What the app is known to have: only what its note confirms (P1-113).
+-- "The newest scan the app confirmed importing is 14:02 (app note 14:40,
+-- as of the last reload)." Never what the app is using now.
+local function AppHas(now)
+    local imported = Status:LastImported(now)
+    if not imported then
+        return "No scan listed here is confirmed imported by the app."
     end
-    return "There is no full scan yet."
+    local _, writtenAt = Status:Sync(imported, now)
+    return string.format("The newest scan the app confirmed importing is %s (%s).",
+        Stamp(imported.finishedAt or imported.startedAt, now),
+        writtenAt and ("app note " .. Stamp(writtenAt, now) .. ", as of the last reload") or "as of the last reload")
+end
+Status.AppHas = AppHas
+
+-- " with gaps (12 unreadable, 30 without item data)" or "".
+local function GapText(scan)
+    local holes, missing = Status:Gaps(scan)
+    if holes > 0 or missing > 0 then
+        return string.format(" with gaps (%s unreadable, %s without item data)", Number(holes), Number(missing))
+    end
+    return ""
 end
 
--- "Last full scan 14:02 · 411,902 auctions · Imported by the app (...)".
+-- Last complete scan: the game's view and the app's view, apart; and the
+-- newest imported scan when it is another one.
 local function LastLine(now)
     local last = Status:LastComplete()
     if not last then
-        return "No full scan saved yet."
+        return "No full scan saved yet. " .. AppHas(now)
     end
-    return string.format("Last full scan %s · %s auctions · %s", Clock(last.finishedAt or last.startedAt),
-        Number(last.auctionCount), (Status:SyncText(last, now)))
+    local line = string.format("Last full scan %s%s, %s auctions. In game: %s. App: %s.",
+        Stamp(last.finishedAt or last.startedAt, now), GapText(last), Number(last.auctionCount),
+        Status:Local(last), (Status:SyncText(last, now)))
+    if Status:Sync(last, now) ~= "imported" then
+        line = line .. " " .. AppHas(now)
+    end
+    return line
 end
 
 -- The status line. Returns a table:
@@ -261,12 +334,20 @@ function Status:Model(now)
                 m.word = "Stopped"
             end
             m.text = "the auction house was closed"
-            m.detail = "Nothing saved (" .. self.SYNC_LABEL.none .. "). " .. KeepsUsing() .. nextText
+            m.detail = "Nothing saved (" .. self.SYNC_LABEL.none .. "). " .. AppHas(now) .. nextText
         else
             m.state, m.word = "failed", "Failed"
             m.text = "no full scan from the server in " .. ns.FormatDuration((result.finishedAt or now) - (result.startedAt or now))
-            m.detail = "Nothing saved. " .. KeepsUsing()
+            m.detail = "Nothing saved. " .. AppHas(now)
                 .. " Another character or addon probably used this account's scan; failed requests do not start the 15 minutes."
+        end
+        -- P1-114: an earlier scan still in game memory stays visible and
+        -- its Send to the app stays one click away.
+        local scans, mails = self:Unsaved()
+        if scans > 0 or mails > 0 then
+            m.detail = string.format("Still in game memory, not saved yet: %d %s and %d mail %s. ",
+                scans, scans == 1 and "scan" or "scans", mails, mails == 1 and "result" or "results") .. m.detail
+            m.secondary = SEND_ACTION
         end
         return m
     end
@@ -362,8 +443,22 @@ function Status:Issues(now)
     local result = ns.lastResult
     if result and (result.status == "aborted" or result.status == "failed") then
         local _, word = self:Result(result)
-        add("error", string.format("Last scan (%s): %s. Nothing saved; %s", Clock(result.startedAt), word,
-            KeepsUsing():sub(1, 1):lower() .. KeepsUsing():sub(2)), "scan")
+        add("error", string.format("Last scan (%s): %s. Nothing saved. %s", Clock(result.startedAt), word,
+            AppHas(now)), "scan")
+    end
+    for _, lost in ipairs(ns.droppedUnconfirmed) do
+        add("error", string.format("The rows of scan %s were dropped %s before the app confirmed importing them (limit of scans kept with every auction).",
+            tostring(lost.id), lost.neverSaved and "without ever being written to disk" or "in game"), nil)
+    end
+    local droppedInHistory = 0
+    for _, scan in ipairs(ns.db.scans) do
+        if self:Sync(scan, now) == "dropped" then
+            droppedInHistory = droppedInHistory + 1
+        end
+    end
+    if droppedInHistory > #ns.droppedUnconfirmed then
+        add("warning", string.format("%d scans in the history lost their rows before the app's note listed them; the app may not have them.",
+            droppedInHistory), nil)
     end
     local scans, mails = self:Unsaved()
     if scans > 0 or mails > 0 then
@@ -449,6 +544,23 @@ function Status:SetSetting(key, value)
             local number = tonumber(value)
             if not number or number ~= math.floor(number) or number < def.min or number > def.max then
                 return false, string.format("Must be a whole number from %d to %d.", def.min, def.max)
+            end
+            -- P1-114: a lower limit must not silently drop rows the app has
+            -- not confirmed. The next scan keeps number - 1 older full scans.
+            if key == "keepFullScans" and number < (ns.db.settings.keepFullScans or number) then
+                local full, atRisk = 0, 0
+                for _, scan in ipairs(ns.db.scans) do
+                    if scan.auctionChunks then
+                        full = full + 1
+                        if full >= number and self:Sync(scan) ~= "imported" then
+                            atRisk = atRisk + 1
+                        end
+                    end
+                end
+                if atRisk > 0 then
+                    return false, string.format("%d %s with every auction %s not confirmed imported by the app yet; a lower limit would drop %s rows at the next scan. Send to the app, let it import, reload, then lower it.",
+                        atRisk, atRisk == 1 and "scan" or "scans", atRisk == 1 and "is" or "are", atRisk == 1 and "its" or "their")
+                end
             end
             ns.db.settings[key] = number
             if ns.UI then
