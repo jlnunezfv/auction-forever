@@ -349,6 +349,136 @@ class SafetyTest(BuyUICase):
         self.assertEqual(msg, "Click Ask price first.")
 
 
+class ResolveIdentityTest(BuyUICase):
+    """Review 10G.2, P0-112: an answer applies only to the purchase it was chosen for."""
+
+    def unknown(self, qty=10):
+        self.send_linen(qty)
+        self.lua.execute("Mock.RunTimers()")
+        self.ui.Refresh(self.ui)
+        self.assertIn("UNKNOWN", self.d.verb.text)
+
+    def test_answer_chosen_for_a_purchase_resolved_elsewhere_does_not_apply_to_the_next(self):
+        entry = self.linen("{ unitPrice = 800, quantity = 40 }")
+        self.unknown(10)
+        first = self.buy.OpenId()
+        self.click("notArrived")                               # step 1 for purchase A
+        stale = self.ui.resolveAsk
+        self.assertEqual(stale.id, first)
+        ok, _ = self.buy.Resolve("bought")                     # A resolved elsewhere (/pbf buy, Diagnostics)
+        self.assertTrue(ok)
+        self.unknown(5)                                        # purchase B, also UNKNOWN
+        second = self.buy.OpenId()
+        self.assertNotEqual(first, second)
+        # the screen drops the old choice and asks again
+        self.assertIsNone(self.ui.resolveAsk)
+        self.assertFalse(self.d.resolveYes.shown)
+        self.assertTrue(self.d.arrived.shown and self.d.notArrived.shown)
+        self.assertIn("Nothing was recorded", self.d.message.text)
+        # a click that raced the redraw records nothing either
+        self.ui.resolveAsk = stale
+        before = self.snapshot()
+        self.click("resolveYes")
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.buy.OpenId(), second)
+        self.assertEqual(self.remaining(entry), 15)            # 30 wanted - 10 bought (A) - 5 still counted (B)
+        self.assertEqual(self.evs()[-1], "unknown")
+
+    def test_buy_resolve_checks_the_identity_it_is_given(self):
+        entry = self.linen("{ unitPrice = 800, quantity = 40 }")
+        self.unknown(10)
+        ok, msg = self.buy.Resolve("failed", "1|0|other")
+        self.assertFalse(ok)
+        self.assertIn("Nothing was recorded", msg)
+        self.assertIsNotNone(self.db().buyOpen)
+        self.assertEqual(self.remaining(entry), 20)
+        ok, _ = self.buy.Resolve("failed", self.buy.OpenId())
+        self.assertTrue(ok)
+        self.assertEqual(self.remaining(entry), 30)
+
+    def test_typed_command_still_resolves_the_open_purchase(self):
+        self.linen("{ unitPrice = 800, quantity = 40 }")
+        self.unknown(10)
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("buy bought")')
+        self.assertIsNone(self.db().buyOpen)
+        self.assertEqual(len(self.db().buyLog), 1)
+
+    def test_identity_survives_a_reload_and_old_records_without_seq(self):
+        self.linen("{ unitPrice = 800, quantity = 40 }")
+        self.send_linen(10)
+        before = self.buy.OpenId()
+        self.reload()
+        self.linen("{ unitPrice = 800, quantity = 40 }")
+        self.assertEqual(self.ns.Buy.OpenId(), before)
+        self.db().buyOpen.seq = None                           # saved by an older version
+        self.ui.Refresh(self.ui)
+        self.click("arrived")
+        self.assertIsNotNone(self.ui.resolveAsk.id)
+        self.click("resolveYes")
+        self.assertIsNone(self.db().buyOpen)
+        self.assertEqual(len(self.db().buyLog), 1)
+
+    def test_begin_resolve_refuses_while_the_game_may_answer_and_bad_outcomes(self):
+        b = self.ns.BuyUI
+        self.assertIsNone(b.BeginResolve("bought"))            # nothing open
+        self.linen("{ unitPrice = 800, quantity = 40 }")
+        self.send_linen(10)
+        self.assertIsNone(b.BeginResolve("bought"))            # buying: the game may answer
+        self.lua.execute("Mock.RunTimers()")
+        self.assertIsNone(b.BeginResolve("maybe"))
+        ask = b.BeginResolve("bought")
+        self.assertTrue(b.AskValid(ask))
+        ok, _ = b.FinishResolve(ask)
+        self.assertTrue(ok)
+        self.assertFalse(b.AskValid(ask))
+        ok, msg = b.FinishResolve(ask)                         # a second click records nothing
+        self.assertFalse(ok)
+        self.assertEqual(len(self.db().buyLog), 1)
+
+    def test_resolution_never_buys(self):
+        self.linen("{ unitPrice = 800, quantity = 40 }")
+        self.unknown(10)
+        calls = len(self.mock.purchases)
+        self.click("arrived")
+        self.click("resolveYes")
+        self.assertEqual(len(self.mock.purchases), calls)
+
+
+class QuoteFidelityTest(BuyUICase):
+    """What the ticket shows is what Buy:Confirm sends."""
+
+    def test_ticket_shows_the_pending_quote_confirm_will_use(self):
+        self.linen("{ unitPrice = 800, quantity = 40 }")
+        self.d.qty.SetText(self.d.qty, "5")
+        self.click("buy")
+        self.quote(790, 5)
+        p = self.buy.pending
+        self.assertIn("Confirm 5 for", self.d.confirm.text)
+        self.assertIn(self.ns.MoneyText(p.total), self.d.confirm.text)
+        self.assertIn("5 x", self.d.rows[1].k.text)
+        self.assertEqual(self.d.rows[1].v.text, self.ns.MoneyText(p.total))
+        self.assertFalse(self.d.qty.shown)                     # the units cannot change after Ask price
+        self.quote(795, 5)                                     # the game requotes
+        self.assertIn(self.ns.MoneyText(5 * 795), self.d.confirm.text)
+        self.click("confirm")
+        last = self.mock.purchases[len(self.mock.purchases)]
+        self.assertEqual((last.step, last.quantity), ("confirm", 5))
+        self.assertEqual(self.db().buyOpen.total, 5 * 795)
+
+    def test_ask_again_uses_the_units_of_the_expired_quote(self):
+        self.linen("{ unitPrice = 800, quantity = 40 }")
+        self.d.qty.SetText(self.d.qty, "5")
+        self.click("buy")
+        self.quote(800, 5)
+        self.later(31)
+        self.ui.Refresh(self.ui)
+        self.assertFalse(self.d.confirm.enabled)
+        self.d.qty.SetText(self.d.qty, "9")                    # hidden box reset meanwhile
+        self.click("again")
+        last = self.mock.purchases[len(self.mock.purchases)]
+        self.assertEqual((last.step, last.quantity), ("start", 5))
+
+
 class LayoutTest(BuyUICase):
     def test_every_state_fits(self):
         self.ui.tab.Click(self.ui.tab)

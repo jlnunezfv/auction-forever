@@ -49,6 +49,7 @@ BuyUI.RESOLVE = {
         .. " as bought (your answer).",
     notSure = "Not sure? Cancel and check your mail first. The addon cannot change the answer afterwards.",
     reload = "Opened before a reload: the game can no longer answer it.",
+    stale = "Nothing was recorded: the purchase changed or was resolved elsewhere. Check it and answer again.",
     cancel = "Cancel",
 }
 
@@ -77,6 +78,30 @@ end
 function BuyUI.CanResolve()
     local p = Buy.inflight
     return Buy.OpenPurchase() ~= nil and not (p and p.state == "buying")
+end
+
+-- The two-step answer (review 10G.2, P0-112). Step 1 binds the chosen
+-- outcome to the identity of the purchase on screen; step 2 checks that
+-- identity again and passes it to Buy.Resolve, which refuses when the open
+-- purchase is another one. Diagnostics (10G.2-E) uses the same two calls.
+-- Nothing here buys, and nothing is inferred from bag counts.
+function BuyUI.BeginResolve(outcome)
+    if (outcome ~= "bought" and outcome ~= "failed") or not BuyUI.CanResolve() then
+        return nil
+    end
+    return { outcome = outcome, id = Buy.OpenId() }
+end
+
+-- The choice still applies: same purchase, still answerable.
+function BuyUI.AskValid(ask)
+    return ask ~= nil and ask.id ~= nil and BuyUI.CanResolve() and Buy.OpenId() == ask.id
+end
+
+function BuyUI.FinishResolve(ask)
+    if not BuyUI.AskValid(ask) then
+        return false, BuyUI.RESOLVE.stale
+    end
+    return Buy.Resolve(ask.outcome, ask.id)
 end
 
 -- Why Ask price would be refused for these units, as Buy:Start would say
@@ -528,8 +553,13 @@ function BuyUI:BuildTicket(panel)
     d.confirm:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", -8, 8)
     d.again = w.Button(t, "Ask price again", TW, function()
         BuyUI.before = nil
+        -- the units of the expired quote on screen (the hidden box may have
+        -- been reset meanwhile); Buy:Start checks them again
+        local p = Buy.pending
+        local qty = p and p.quantity and tostring(p.quantity) or d.qty:GetText()
         Buy:Cancel()                       -- the game drops the old quote first
-        BuyUI:Say(Buy:Start(d.qty:GetText()))
+        d.qty:SetText(qty)
+        BuyUI:Say(Buy:Start(qty))
     end)
     d.again:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", 8, 34)
     -- while buying: today's Cancel, renamed (it may already be bought)
@@ -537,17 +567,17 @@ function BuyUI:BuildTicket(panel)
     d.stop:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", 8, 34)
     local R = BuyUI.RESOLVE
     local half = math.floor((TW - 4) / 2)
-    d.arrived = w.Button(t, R.arrived, half, function() BuyUI.resolveAsk = "bought"; BuyUI:Refresh() end)
+    d.arrived = w.Button(t, R.arrived, half, function() BuyUI.resolveAsk = BuyUI.BeginResolve("bought"); BuyUI:Refresh() end)
     d.arrived:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", 8, 8)
-    d.notArrived = w.Button(t, R.notArrived, half, function() BuyUI.resolveAsk = "failed"; BuyUI:Refresh() end)
+    d.notArrived = w.Button(t, R.notArrived, half, function() BuyUI.resolveAsk = BuyUI.BeginResolve("failed"); BuyUI:Refresh() end)
     d.notArrived:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", -8, 8)
     d.resolveNo = w.Button(t, R.cancel, 64, function() BuyUI.resolveAsk = nil; BuyUI:Refresh() end)
     d.resolveNo:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", 8, 8)
     d.resolveYes = w.Button(t, R.arrivedYes, TW - 68, function()
-        local outcome = BuyUI.resolveAsk
+        local ask = BuyUI.resolveAsk
         BuyUI.resolveAsk = nil
-        if outcome and BuyUI.CanResolve() then
-            BuyUI:Say(Buy.Resolve(outcome))
+        if ask then
+            BuyUI:Say(BuyUI.FinishResolve(ask))
         else
             BuyUI:Refresh()
         end
@@ -780,14 +810,20 @@ function BuyUI:Refresh()
     elseif open then
         d.ticketTitle:SetText("RESOLVE THE PURCHASE")
         local R = BuyUI.RESOLVE
-        if self.resolveAsk and BuyUI.CanResolve() then
+        local ask = self.resolveAsk
+        if ask and not BuyUI.AskValid(ask) then
+            self.resolveAsk, ask = nil, nil      -- chosen for another purchase: ask again
+            Buy.lastMessage = R.stale
+            d.message:SetText(ResultText(R.stale))
+        end
+        if ask then
             Rows(d, nil)
-            local text = self.resolveAsk == "bought"
+            local text = ask.outcome == "bought"
                 and string.format(R.arrivedConfirm, open.quantity or 0, open.name or "?", ns.MoneyText(open.total or 0))
                 or string.format(R.notArrivedConfirm, open.quantity or 0, open.name or "?")
-            d.hint:SetText((self.resolveAsk == "bought" and "Record that it arrived?" or "Record that it did not arrive?")
+            d.hint:SetText((ask.outcome == "bought" and "Record that it arrived?" or "Record that it did not arrive?")
                 .. "\n\n" .. text .. "\n\n" .. C("muted", R.notSure))
-            d.resolveYes:SetText(self.resolveAsk == "bought" and R.arrivedYes or R.notArrivedYes)
+            d.resolveYes:SetText(ask.outcome == "bought" and R.arrivedYes or R.notArrivedYes)
             Show(d, { resolveYes = true, resolveNo = true, hint = true })
         else
             self.resolveAsk = nil

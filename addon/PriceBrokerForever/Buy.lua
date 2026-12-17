@@ -602,7 +602,8 @@ end
 -- /pbf buy failed after checking your bags and mail.
 function Buy.Open(p)
     local e = p.entry
-    ns.db.buyOpen = { at = time(), kind = p.kind, itemID = e.itemID, suffix = e.suffix,
+    ns.db.buyOpenSeq = (ns.db.buyOpenSeq or 0) + 1
+    ns.db.buyOpen = { seq = ns.db.buyOpenSeq, at = time(), kind = p.kind, itemID = e.itemID, suffix = e.suffix,
                       name = Buy.Name(e), resell = e.resell, source = e.source, market = e.market,
                       key = Buy.EntryKey(e), since = Buy.Since(e), quantity = p.quantity,
                       unitPrice = p.unitPrice, total = p.total, auctionID = p.auctionID }
@@ -629,13 +630,34 @@ function Buy.OpenPurchase()
     return ns.db and ns.db.buyOpen
 end
 
+-- Identity of an open purchase (review 10G.2, P0-112): a per-character
+-- sequence number given at Confirm plus the terms of the purchase. Records
+-- saved before the sequence existed have no seq; their terms still tell
+-- them apart. nil when no purchase is open.
+function Buy.OpenId(o)
+    o = o or Buy.OpenPurchase()
+    if not o then
+        return nil
+    end
+    return table.concat({ tostring(o.seq or "-"), tostring(o.at or 0), tostring(o.key or "?"),
+                          tostring(o.since or "-"), tostring(o.kind or "-"), tostring(o.quantity or 0),
+                          tostring(o.total or 0), tostring(o.auctionID or "-") }, "|")
+end
+
 -- /pbf buy bought|failed: you say what happened to an UNKNOWN purchase (or
 -- one from before a /reload). bought: logged as bought. failed: its units
--- are given back.
-function Buy.Resolve(outcome)
+-- are given back. expectedId (Buy tab and Diagnostics): the identity of
+-- the purchase the player looked at when choosing the answer; when the open
+-- purchase is no longer that one, nothing is recorded. The one resolution
+-- implementation: the Buy tab, Diagnostics and /pbf buy all call this.
+function Buy.Resolve(outcome, expectedId)
     local o = Buy.OpenPurchase()
     if not o then
         return false, "No purchase is waiting to be resolved."
+    end
+    if expectedId ~= nil and Buy.OpenId(o) ~= expectedId then
+        return false, "Nothing was recorded: the purchase waiting for an answer is not the one you answered"
+            .. " about (it was resolved or changed meanwhile). Check it and answer again."
     end
     local p = Buy.inflight
     if p and p.state == "buying" then

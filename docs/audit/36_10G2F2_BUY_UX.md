@@ -7,12 +7,12 @@
 | Workstream | 10G.2-F2 Buy UX redesign |
 | Branch | `claude/10g2f2-buy-ux` |
 | Baseline commit | `44b8eb9` (main after PR 126) |
-| Current status | **Awaiting independent review** (PO approved the design 16-12; implemented, tests green locally) |
+| Current status | **Correction of P0-112 submitted for focused independent review** (consolidated review 17-12 reviewed `b4f9e59`; design approved, merge not authorized) |
 | Scope completed | Audit (§2–4), 14 mockups + alternatives (§5), safeguard matrix (§6), PO decisions (§10), implementation `BuyUI.lua` (§12), golden + safety + layout tests (§13) |
 | Remaining | Independent review → explicit PO merge approval → release PR 38 (version) → in-game session §9 |
 | Dependencies | F1 `Style.lua` tokens and `Card.lua` (F1 owns, F2 only consumes); E Diagnostics UNKNOWN control (shares `ns.BuyUI.RESOLVE` / `CanResolve`); programme doc 31 design system |
 | Shared-file changes | One TOC line (`BuyUI.lua`). Rebased on main after PR 129 (shell, Style.lua, `TestUI.StripLine`) merged |
-| Tests executed | Addon suite OK after rebase on main (469 tests, 18 new in `test_buy_ui.py`); app suite untouched (no Python app change) |
+| Tests executed | Addon suite 477 OK (`python -m unittest discover -s addon/tests`, same command as CI), 26 in `test_buy_ui.py` (8 new for P0-112); app suite untouched (no Python app change) |
 | CI | PR #128 runs the addon workflow on the pull request |
 | PR | draft, stays unmerged until independent review and explicit PO approval |
 | Operational acceptance | Not started (needs the in-game session §9) |
@@ -165,3 +165,69 @@ Opportunity selection, flip and craft lists, prices and limits from the app, `Bu
 * All 41 earlier Buy tests (including every row of §6) pass unchanged except one string (`click Ask price again`).
 
 Not measured yet: in-game frame time and memory of the new screen (needs the client; part of the §9 session). Usability is not claimed.
+
+## 14. Consolidated independent review 17-12-2026: P0-112 UNKNOWN resolution identity
+
+Reviewed head `b4f9e59` (same F2 content as `1f0e467` after the rebase on main). Correction head: see the PR.
+
+### Verdict: Confirmed
+
+**Code evidence (before).** `BuyUI.lua` step 1 stored only the outcome: `BuyUI.resolveAsk = "bought"` / `"failed"`.
+Step 2 (`d.resolveYes`) called `Buy.Resolve(outcome)` after `BuyUI.CanResolve()`, which only checks that *some*
+purchase is open and not being bought. `Buy.Resolve(outcome)` resolves whatever `ns.db.buyOpen` holds. `Refresh`
+only drops `resolveAsk` when it redraws the "resolve" branch, and `BUY_UPDATED` redraws only while the tab is shown.
+
+**Reproduction.** Purchase A becomes UNKNOWN; the player clicks *It did not arrive* (step 1). A is then resolved
+elsewhere (`/pbf buy bought`, or the Diagnostics control of E) while the tab is hidden; purchase B is sent and
+becomes UNKNOWN. Back on the Buy tab the pending choice is still "failed", so step 2 shows B's terms under a
+choice made while looking at A, and one click records B as not arrived (its units given back). The same
+happens when a click races the redraw. Test `test_answer_chosen_for_a_purchase_resolved_elsewhere_does_not_apply_to_the_next`
+reproduced it on the old code path (the stale click resolved B).
+
+**Minimal correction.**
+
+- `Buy.Open` gives every open purchase a per-character sequence number (`buyOpen.seq`, counter
+  `PriceBrokerForeverDB.buyOpenSeq`). Nothing else in the record or in purchase execution changes.
+- `Buy.OpenId(o)`: identity = seq + time opened + entry key + count period + kind + quantity + total + auction id.
+  A record saved before `seq` existed is still identified by its terms.
+- `Buy.Resolve(outcome, expectedId)`: the one resolution implementation. With an `expectedId` it refuses, recording
+  nothing, when the open purchase is another one. Without it (`/pbf buy bought|failed`, which prints the open
+  purchase first) behaviour is unchanged.
+- `BuyUI.BeginResolve(outcome)` (step 1) returns `{outcome, id}` only when a purchase is answerable;
+  `BuyUI.AskValid(ask)` re-checks identity and state; `BuyUI.FinishResolve(ask)` (step 2) re-checks and passes the
+  id to `Buy.Resolve`. Two layers: the screen check and the check inside `Buy.Resolve`.
+- `Refresh` drops a choice whose purchase changed and says so (`RESOLVE.stale`: "Nothing was recorded: the purchase
+  changed or was resolved elsewhere. Check it and answer again."). The player then answers again from step 1.
+- Deferring stays possible (Cancel, Refresh, another row, closing the auction house). Bag counts are shown for
+  the player's own check only and never decide anything. The resolution workflow never calls a purchase function.
+
+**Coordination with E.** E's Diagnostics control (branch `claude/10g2e-settings`, `DiagUI.Resolve`) already
+snapshots its own identity and checks it before calling `ns.Buy.Resolve(outcome)`. Proposed to E: pass
+`ns.Buy.OpenId` (when present) as the second argument, or use `ns.BuyUI.BeginResolve` / `FinishResolve`, so the
+final identity check also runs inside the single implementation. Both controls stay on `Buy.Resolve`.
+
+### Quote fidelity (also asked)
+
+Checked: in the quoted state the ticket rows, the Confirm label (`Confirm N for X`) and the timer are all drawn from
+`Buy.pending`, the same object `Buy:Confirm` reads (`p.quantity`, `p.total`, `p.unitPrice`, `p.at`). The units box is
+hidden from Ask price until the quote ends, so it cannot disagree. A requote (`COMMODITY_PRICE_UPDATED`) redraws
+the label before Confirm can be clicked again. Confirm is dimmed at `age > QUOTE_MAX_AGE`, the same comparison as the
+refusal inside `Buy:Confirm`, which stays in place; the 1 s ticker can leave it lit for under a second past the
+limit, and the click is then refused by the guard.
+
+**One divergence found and fixed:** *Ask price again* re-asked with the hidden units box, which `Refresh` may reset
+when the wanted count changes. It now re-asks the units of the expired quote on screen (Buy:Start still checks them).
+
+### Regression tests (8 new, `ResolveIdentityTest`, `QuoteFidelityTest`)
+
+Stale choice after resolution elsewhere and a new UNKNOWN (screen drops it; racing click records nothing);
+`Buy.Resolve` with a wrong / right identity; `/pbf buy bought` unchanged; identity across `/reload` and for a record
+without `seq`; `BeginResolve` refuses with nothing open, while buying and for a bad outcome; a second step-2 click
+records nothing; resolving never calls a purchase function; the ticket shows the quote Confirm sends, including after
+a requote; *Ask price again* uses the expired quote's units. Golden UI-vs-API tests unchanged and passing.
+
+### Residual limitations
+
+- The identity proves which *record* is answered, not what happened in the game: the answer remains the player's.
+- `/pbf buy bought|failed` acts on the purchase open at the moment it is typed (it is a single typed step).
+- Nothing tested in game; mock/offline evidence only (in-game plan §9).
