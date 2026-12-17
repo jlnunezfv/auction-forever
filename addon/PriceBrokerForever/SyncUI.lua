@@ -149,13 +149,19 @@ function Sync.Read(value, app)
         end
         if entry then
             for run, text in pairs(e.runs) do
-                local rev, check
+                -- "rev:ok" or "rev:pN", then "vM" when M records had values cut
+                -- or unsupported (review P1-109)
+                local rev, check, cut
                 if type(text) == "string" then
                     rev, check = text:match("^(%d+):(%w+)$")
                 end
+                if check then
+                    local head, m = check:match("^(%w-)v(%d+)$")
+                    check, cut = head or check, tonumber(m or "0")
+                end
                 if type(run) == "string" and rev and (check == "ok" or check:match("^p%d+$")) then
                     entry.runs[run] = { rev = tonumber(rev), ok = check == "ok",
-                                        problems = tonumber(check:match("^p(%d+)$") or "0") }
+                                        problems = tonumber(check:match("^p(%d+)$") or "0"), cut = cut }
                 else
                     entry = nil
                     break
@@ -265,8 +271,9 @@ function Sync.RunLine(run)
     elseif a.rev < (run.rev or 0) then
         return string.format("changed since the app's import (app has revision %d)", a.rev)
     end
-    return string.format("imported (revision %d), %s", a.rev,
-        a.ok and "no problem detected" or string.format("%d problem(s) found", a.problems))
+    return string.format("imported (revision %d), %s%s", a.rev,
+        a.ok and "no problem detected" or string.format("%d problem(s) found", a.problems),
+        (a.cut or 0) > 0 and string.format(", %d record(s) with values cut or unsupported", a.cut) or "")
 end
 
 -- -- issues -----------------------------------------------------------------------------
@@ -446,12 +453,13 @@ function Sync.Stages()
         Add("unknown", "the app's sync details are " .. s.state)
     end
     if e then
-        local ok, bad = 0, 0
+        local ok, bad, cut = 0, 0, 0
         for _, a in pairs(e.runs) do
             if a.ok then ok = ok + 1 else bad = bad + 1 end
+            if (a.cut or 0) > 0 then cut = cut + 1 end
         end
-        Add("observed", string.format("%d run(s) with no problem detected, %d with problems; integrity checks are not"
-            .. " test acceptance", ok, bad))
+        Add("observed", string.format("%d run(s) with no problem detected, %d with problems, %d with values cut or"
+            .. " unsupported; integrity checks are not test acceptance", ok, bad, cut))
     else
         Add(s.state == "ok" and "observed" or "unknown", s.state == "ok" and "no run checked by the app"
             or "the app's sync details are " .. s.state)

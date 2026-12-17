@@ -43,23 +43,48 @@ def test_migration_30_is_additive(tmp_path):
         assert t in dbfiles.ADDON_TABLES
 
 
+def _published_entry(db, gen, install="i1"):
+    rc = db.conn.execute("SELECT receipt FROM sync_publish_log WHERE generated_at=? AND"
+                         " outcome='written' ORDER BY id DESC", (gen,)).fetchone()[0]
+    return json.loads(rc).get(install) or {}
+
+
+def _load(db, gen, at=NOW + 500, session="s2", install="i1", seq=1, state="ok", fsha=None,
+          imported=None, rejected=""):
+    """The addon's own "receipt" record of one load (TestCenter.lua), by
+    default naming exactly the receipt entry published at ``gen``."""
+    e = _published_entry(db, gen, install) if fsha is None else {}
+    fsha = e.get("fileSha", "") if fsha is None else fsha
+    imported = e.get("importedAt", 0) if imported is None else imported
+    return rec(seq, "receipt", run="", session=session, install=install, at=at,
+               payload=f"{state},{gen},{fsha},{imported},2,0,0,{rejected},0,")
+
+
+def _reimport(db, extra, runs=None, now=NOW + 600, data=b"two", mtime="2"):
+    _import(db, _raw([rec(1, "run_start"), rec(2, "stop"), *extra], runs or [_run()]),
+            data=data, mtime=mtime, now=now)
+
+
 def test_states_4_to_7_with_the_time_each_was_observed(tmp_path):
     db = make_db(tmp_path)
     _import(db, _raw([rec(1, "run_start"), rec(2, "stop")], [_run()]), now=NOW)
     [r] = synchealth.run_states(db.conn)
     assert r["imported_at"] == NOW and r["published_at"] is None and r["loaded"] is None
     assert r["checked"] in ("no_problem_detected", "problems_found")
+    assert r["loaded_status"] == "not_published"
     # state 6: a Data.lua with the receipt
     _publish(db, tmp_path, NOW + 100)
     [r] = synchealth.run_states(db.conn)
     assert r["published_at"] == NOW + 100 and r["loaded"] is None   # 7 not observed yet
+    assert r["published_written_at"] is not None
+    assert r["loaded_status"] == "not_established"
     # state 7: the addon's own "receipt" record of its next load, seen at the next import
-    load = rec(1, "receipt", run="", session="s2", at=NOW + 500,
-               payload=f"ok,{NOW + 100},abc,{NOW},2,0,0,,0,")
-    _import(db, _raw([rec(1, "run_start"), rec(2, "stop"), load], [_run()]), data=b"two",
-            mtime="2", now=NOW + 600)
+    _reimport(db, [_load(db, NOW + 100)])
     [r] = synchealth.run_states(db.conn)
-    assert r["loaded"] == {"generated_at": NOW + 100, "at": NOW + 500}
+    assert r["loaded_status"] == "established"
+    lo = r["loaded"]
+    # three different times: data generation, the game's event, the app's observation
+    assert (lo["generated_at"], lo["at"], lo["app_seen_at"]) == (NOW + 100, NOW + 500, NOW + 600)
 
 
 def test_a_receipt_of_an_older_generation_is_not_state_7(tmp_path):
@@ -69,6 +94,97 @@ def test_a_receipt_of_an_older_generation_is_not_state_7(tmp_path):
     old = rec(1, "receipt", run="", session="s2", at=NOW + 500, payload=f"ok,{NOW + 50},,0,0,0,0,,0,")
     _import(db, _raw([rec(1, "run_start"), old], [_run()]), data=b"two", mtime="2")
     assert synchealth.run_states(db.conn)[0]["loaded"] is None
+
+
+# ---- review P0-108: exact receipt identity ---------------------------------------------
+
+def test_a_newer_data_lua_without_the_receipt_is_not_state_7(tmp_path):
+    """Published at +100; a later Data.lua (+200) no longer lists the run (its
+    revision conflicts now); the game loads +200: nothing is established."""
+    db = make_db(tmp_path)
+    _import(db, _raw([rec(1, "run_start")], [_run()]))
+    _publish(db, tmp_path, NOW + 100)
+    # the next Data.lua carries no receipt for this run: an empty receipt entry
+    db.conn.execute("INSERT INTO sync_publish_log (generated_at, written_at, outcome, app_version,"
+                    " receipt) VALUES (?, ?, 'written', 'x', ?)",
+                    (NOW + 200, NOW + 200, json.dumps({"i1": {"fileSha": "ff", "importedAt": NOW,
+                                                              "runs": {}, "sessions": {}}})))
+    db.conn.commit()
+    _reimport(db, [_load(db, NOW + 200)])
+    [r] = synchealth.run_states(db.conn)
+    assert r["loaded"] is None and r["loaded_status"] == "not_established"
+    assert "did not list" in r["loaded_why"]
+
+
+def test_same_second_publications_with_different_receipts_establish_nothing(tmp_path):
+    db = make_db(tmp_path)
+    _import(db, _raw([rec(1, "run_start")], [_run()]))
+    _publish(db, tmp_path, NOW + 100)
+    e = _published_entry(db, NOW + 100)
+    other = dict(e, importedAt=e["importedAt"] + 1)
+    db.conn.execute("INSERT INTO sync_publish_log (generated_at, written_at, outcome, app_version,"
+                    " receipt) VALUES (?, ?, 'written', 'x', ?)",
+                    (NOW + 100, NOW + 101, json.dumps({"i1": other})))
+    db.conn.commit()
+    _reimport(db, [_load(db, NOW + 100, fsha=e["fileSha"], imported=e["importedAt"])])
+    [r] = synchealth.run_states(db.conn)
+    assert r["loaded"] is None and "share that data generation" in r["loaded_why"]
+
+
+def test_same_second_publications_with_the_same_receipt_are_fine(tmp_path):
+    db = make_db(tmp_path)
+    _import(db, _raw([rec(1, "run_start")], [_run()]))
+    _publish(db, tmp_path, NOW + 100)
+    _publish(db, tmp_path, NOW + 100)            # written twice in the same second
+    _reimport(db, [_load(db, NOW + 100)])
+    assert synchealth.run_states(db.conn)[0]["loaded_status"] == "established"
+
+
+def test_another_installations_load_is_not_this_ones(tmp_path):
+    db = make_db(tmp_path)
+    _import(db, _raw([rec(1, "run_start")], [_run()]))
+    _publish(db, tmp_path, NOW + 100)
+    e = _published_entry(db, NOW + 100)
+    # install i2 loaded the same Data.lua: it carries no entry for i2
+    _reimport(db, [_load(db, NOW + 100, install="i2", session="t1", fsha=e["fileSha"],
+                         imported=e["importedAt"])])
+    assert synchealth.run_states(db.conn)[0]["loaded"] is None
+
+
+def test_malformed_or_rejected_receipts_acknowledge_nothing(tmp_path):
+    for kw, why in (({"state": "malformed", "fsha": "", "imported": 0}, "could not read"),
+                    ({"rejected": "i1", "fsha": "", "imported": 0}, "rejected"),
+                    ({"fsha": "", "imported": 0}, "no entry")):
+        db = make_db(tmp_path / why.replace(" ", "_"))
+        _import(db, _raw([rec(1, "run_start")], [_run()]))
+        _publish(db, tmp_path / why.replace(" ", "_"), NOW + 100)
+        _reimport(db, [_load(db, NOW + 100, **kw)])
+        [r] = synchealth.run_states(db.conn)
+        assert r["loaded"] is None and why in r["loaded_why"], (kw, r["loaded_why"])
+
+
+def test_conflicting_contents_differ_from_the_published_receipt(tmp_path):
+    db = make_db(tmp_path)
+    _import(db, _raw([rec(1, "run_start")], [_run()]))
+    _publish(db, tmp_path, NOW + 100)
+    e = _published_entry(db, NOW + 100)
+    _reimport(db, [_load(db, NOW + 100, fsha="00" * 32, imported=e["importedAt"])])
+    [r] = synchealth.run_states(db.conn)
+    assert r["loaded"] is None and "differs from the one published" in r["loaded_why"]
+
+
+def test_a_revision_with_other_content_is_not_published(tmp_path):
+    """Same run, same revision number, but the receipt listed another
+    content hash: not state 6 for the stored content."""
+    db = make_db(tmp_path)
+    _import(db, _raw([rec(1, "run_start")], [_run()]))
+    db.conn.execute("INSERT INTO sync_publish_log (generated_at, written_at, outcome, app_version,"
+                    " receipt) VALUES (?, ?, 'written', 'x', ?)",
+                    (NOW + 100, NOW + 100, json.dumps({"i1": {
+                        "fileSha": "ff", "importedAt": NOW, "sessions": {},
+                        "runs": {"i1:s1:r1": {"rev": 1, "hash": "deadbeef"}}}})))
+    db.conn.commit()
+    assert synchealth.run_states(db.conn)[0]["published_at"] is None
 
 
 def test_a_later_revision_is_not_published_until_a_receipt_lists_it(tmp_path):
@@ -255,3 +371,89 @@ def test_seven_stages_say_how_the_app_knows_each(tmp_path):
     assert "not test acceptance" in st[4]["text"]
     html = synchealth.render_html(synchealth.report(db.conn, [], None, now=NOW + 200))
     assert "Integrity checks performed" in html and "not visible to the app" in html
+
+
+# ---- review P1-109: history never touches the caller's transaction; gaps show ----------
+
+def _caller_row(db):
+    db.conn.execute("INSERT OR REPLACE INTO meta VALUES ('caller_probe', 'x')")
+    assert db.conn.in_transaction
+
+
+def _probe_committed(tmp_path):
+    c = sqlite3.connect(tmp_path / "history.db")
+    try:
+        return c.execute("SELECT 1 FROM meta WHERE key='caller_probe'").fetchone() is not None
+    finally:
+        c.close()
+
+
+def test_publication_logging_does_not_commit_the_callers_work(tmp_path):
+    db = make_db(tmp_path)
+    _caller_row(db)
+    assert synchealth.record_publication(db.conn, {"generatedAt": NOW, "receipt": {}}, now=NOW)
+    assert db.conn.in_transaction and not _probe_committed(tmp_path)
+    db.conn.rollback()                          # the caller's choice, not the history's
+    assert db.conn.execute("SELECT 1 FROM meta WHERE key='caller_probe'").fetchone() is None
+
+
+def test_import_logging_does_not_commit_the_callers_work(tmp_path):
+    db = make_db(tmp_path)
+    _caller_row(db)
+    synchealth.record_import(db.conn, PATH, None, error="locked", now=NOW)
+    assert db.conn.in_transaction and not _probe_committed(tmp_path)
+
+
+def test_a_failed_history_write_keeps_the_callers_work_and_shows_as_a_gap(tmp_path, monkeypatch):
+    db = make_db(tmp_path)
+    _caller_row(db)
+
+    def boom(*a, **k):
+        db.conn.execute("INSERT INTO sync_publish_log (generated_at, written_at, outcome)"
+                        " VALUES (1, 1, 'written')")   # half done, then a failure
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(synchealth, "_write_publication", boom)
+    assert synchealth.record_publication(db.conn, {"generatedAt": NOW}, now=NOW) is False
+    assert db.conn.execute("SELECT 1 FROM meta WHERE key='caller_probe'").fetchone()
+    assert db.conn.execute("SELECT COUNT(*) FROM sync_publish_log").fetchone()[0] == 0
+    db.conn.commit()
+    monkeypatch.undo()
+    synchealth.record_import(db.conn, PATH, None, error="locked", now=NOW + 5)
+    db.conn.commit()
+    rep = synchealth.report(db.conn, now=NOW + 10)
+    assert not rep["history"]["complete"]
+    i = {x["id"]: x for x in rep["issues"]}["history_incomplete"]
+    assert "1 sync history write(s) failed" in i["why"] and "not proof" in i["why"]
+
+
+def test_a_data_lua_the_history_does_not_know_is_an_incomplete_history(tmp_path):
+    db = make_db(tmp_path)
+    _import(db, _raw([rec(1, "run_start")], [_run()]))
+    folder = tmp_path / "d"
+    folder.mkdir()
+    (folder / "Data.lua").write_text(f"PriceBrokerForever_AppData = {{\n  generatedAt = {NOW + 7},\n}}\n")
+    rep = synchealth.report(db.conn, now=NOW + 10, data_file=folder / "Data.lua")
+    assert rep["history"]["data_file_in_history"] is False
+    assert "history_incomplete" in {x["id"] for x in rep["issues"]}
+    _publish(db, tmp_path, NOW + 7)
+    rep = synchealth.report(db.conn, now=NOW + 10, data_file=folder / "Data.lua")
+    assert rep["history"]["data_file_in_history"] is True
+
+
+def test_an_import_the_history_lacks_is_an_incomplete_history(tmp_path):
+    db = make_db(tmp_path)
+    _import(db, _raw([rec(1)]), now=NOW)
+    # a later successful import whose history row is missing
+    testcenter.import_saved_file(db.conn, PATH, "2", b"two", _raw([rec(1), rec(2)]), now=NOW + 50)
+    db.conn.commit()
+    h = synchealth.report(db.conn, now=NOW + 60)["history"]
+    assert h["missing_imports"] and not h["complete"]
+
+
+def test_values_cut_are_in_the_integrity_summary(tmp_path):
+    db = make_db(tmp_path)
+    _import(db, _raw([rec(1, "run_start"), rec(2, payload="X%T,1")], [_run()]))
+    [r] = synchealth.run_states(db.conn)
+    assert r["values_unavailable"] >= 1
+    g = synchealth.for_game(db.conn, NOW + 100)
+    assert g["installs"]["i1"]["runs"]["i1:s1:r1"].endswith(f"v{r['values_unavailable']}")

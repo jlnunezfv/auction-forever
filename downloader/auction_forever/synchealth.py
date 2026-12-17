@@ -36,6 +36,7 @@ import json
 import re
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import testcatalog, testcenter
@@ -78,15 +79,60 @@ def version_key(v) -> tuple:
 
 # ---- history (migration 30) ------------------------------------------------------------
 
+# History writes that failed in this process and are not yet written down as
+# a gap (P1-109): the next successful write records them, so a failed write
+# shows as incomplete history instead of silently looking like "never".
+_failed_writes = 0
+
+
+@contextmanager
+def _own_rows(conn: sqlite3.Connection):
+    """The history rows in a SAVEPOINT of their own (review P1-109): they
+    never commit or roll back the caller's work. With no transaction open,
+    the release commits just these rows; inside the caller's transaction they
+    go with it (a caller's rollback then shows as a history gap)."""
+    conn.execute("SAVEPOINT sync_history")
+    try:
+        yield
+    except BaseException:
+        conn.execute("ROLLBACK TO sync_history")
+        conn.execute("RELEASE sync_history")
+        raise
+    conn.execute("RELEASE sync_history")
+
+
+def _note_gap(conn: sqlite3.Connection, now: int) -> None:
+    global _failed_writes
+    if _failed_writes:
+        conn.execute("INSERT INTO sync_import_log (path, checked_at, outcome, error) VALUES"
+                     " ('', ?, 'history_gap', ?)",
+                     (now, f"{_failed_writes} sync history write(s) failed before this time"))
+        _failed_writes = 0
+
+
+def _failed(exc: Exception) -> None:
+    global _failed_writes
+    _failed_writes += 1
+
 def record_import(conn: sqlite3.Connection, path: Path | str, result: dict | None,
                   mtime_ns: str | None = None, data: bytes | None = None,
                   error: str | None = None, now: int | None = None) -> None:
-    """One Test Center import attempt of a saved file (the caller commits).
+    """One Test Center import attempt of a saved file, in rows of its own
+    (``_own_rows``: the caller's transaction is neither committed nor rolled
+    back here). Never raises; a failure is counted and shows as a gap.
     ``result`` is testcenter.import_saved_file's answer; ``error`` alone is a
     read failure (the file could not be read)."""
-    if not _available(conn):
-        return
-    now = _now(now)
+    try:
+        if not _available(conn):
+            return
+        with _own_rows(conn):
+            _record_import(conn, path, result, mtime_ns, data, error, _now(now))
+    except Exception as exc:  # the history must never stop an import
+        _failed(exc)
+
+
+def _record_import(conn, path, result, mtime_ns, data, error, now) -> None:
+    _note_gap(conn, now)
     mtime = int(int(mtime_ns) / 1e9) if mtime_ns and str(mtime_ns).isdigit() else None
     sha = hashlib.sha256(data).hexdigest() if data is not None else None
     if result is None:
@@ -116,8 +162,9 @@ def record_import(conn: sqlite3.Connection, path: Path | str, result: dict | Non
 
 
 def receipt_digest(receipt: dict) -> dict:
-    """What a receipt listed, per install: the run revisions and the number
-    of records per session (kept with each publication, never the hashes)."""
+    """What a receipt listed, per install: its identity (fileSha, importedAt),
+    each run's revision and content hash, and the number of records per
+    session (kept with each publication; record hashes are not kept)."""
     out = {}
     for inst, e in (receipt.get("installs") or {}).items():
         sessions = {}
@@ -128,7 +175,10 @@ def receipt_digest(receipt: dict) -> dict:
                 if m:
                     n += int(m.group(2)) - int(m.group(1)) + 1
             sessions[session] = n
-        runs = {rid: int(str(v).split(":", 1)[0]) for rid, v in (e.get("runs") or {}).items()}
+        runs = {}
+        for rid, v in (e.get("runs") or {}).items():
+            rev, _, chash = str(v).partition(":")
+            runs[rid] = {"rev": int(rev), "hash": chash or None}
         out[inst] = {"importedAt": int(e.get("importedAt") or 0), "fileSha": e.get("fileSha"),
                      "sessions": sessions, "records": sum(sessions.values()), "runs": runs}
     return out
@@ -151,7 +201,6 @@ def _write_publication(conn: sqlite3.Connection, data: dict | None, error: str,
             (int(data["generatedAt"]), now, __version__, json.dumps(receipt_digest(rc)),
              hashlib.sha256(lines.encode("utf-8")).hexdigest() if lines else None))
     prune(conn, now)
-    conn.commit()
 
 
 def record_publication(conn: sqlite3.Connection, data: dict | None, error: str = "",
@@ -167,12 +216,13 @@ def record_publication(conn: sqlite3.Connection, data: dict | None, error: str =
         if not _available(conn):
             return False
         try:
-            _write_publication(conn, data, error, now)
+            with _own_rows(conn):
+                _note_gap(conn, now)
+                _write_publication(conn, data, error, now)
             return True
         except sqlite3.OperationalError as exc:
             if "readonly" not in str(exc).replace("-", "").lower():
                 raise
-            conn.rollback()
         path = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"),
                     None)
         if not path:
@@ -180,15 +230,16 @@ def record_publication(conn: sqlite3.Connection, data: dict | None, error: str =
         from . import dbfiles
         w = dbfiles.connect(path, timeout=30)
         try:
-            _write_publication(w, data, error, now)
+            with _own_rows(w):
+                _note_gap(w, now)
+                _write_publication(w, data, error, now)
+            if w.in_transaction:
+                w.commit()
         finally:
             w.close()
         return True
-    except sqlite3.Error:
-        try:
-            conn.rollback()
-        except sqlite3.Error:
-            pass
+    except Exception as exc:  # never raises; the caller's transaction is left as it was
+        _failed(exc)
         return False
 
 
@@ -219,9 +270,9 @@ def _receipts_loaded(conn) -> dict[str, list[dict]]:
     """install -> the addon's own "receipt" records (one per load of a
     Data.lua), newest first: what the game says it loaded (state 7)."""
     out: dict[str, list[dict]] = {}
-    for inst, session, seq, at, vals in conn.execute(
-            "SELECT install, session, seq, at, values_json FROM tc_event WHERE kind='receipt'"
-            " ORDER BY at DESC, seq DESC LIMIT 2000"):
+    for inst, session, seq, at, vals, seen_at in conn.execute(
+            "SELECT install, session, seq, at, values_json, imported_at FROM tc_event"
+            " WHERE kind='receipt' ORDER BY at DESC, seq DESC LIMIT 2000"):
         v = json.loads(vals or "[]")
 
         def num(i, v=v):
@@ -231,8 +282,11 @@ def _receipts_loaded(conn) -> dict[str, list[dict]]:
                 return None
         out.setdefault(inst, []).append({
             "session": session, "seq": seq, "at": at,
-            "state": v[0] if v else None, "generated_at": num(1), "received": num(4),
-            "kept": num(5), "mismatch": num(6)})
+            "state": v[0] if v else None, "generated_at": num(1),
+            "file_sha": v[2] if len(v) > 2 and v[2] else None, "imported_at": num(3),
+            "received": num(4), "kept": num(5), "mismatch": num(6),
+            "rejected": str(v[7] or "").split() if len(v) > 7 else [],
+            "app_seen_at": seen_at})
     return out
 
 
@@ -253,11 +307,53 @@ def _addon_versions(conn) -> dict[str, dict]:
     return out
 
 
+def _entry(p: dict, install: str) -> dict:
+    return (p.get("receipt") or {}).get(install) or {}
+
+
+def _lists(entry: dict, run_id: str, rev: int, chash: str | None) -> bool:
+    r = (entry.get("runs") or {}).get(run_id)
+    return isinstance(r, dict) and r.get("rev") == rev and chash is not None \
+        and r.get("hash") == chash
+
+
+def receipt_load_identity(pubs: list[dict], hit: dict, install: str) -> tuple[dict | None, str]:
+    """The one publication a game "receipt" record of ``install`` proves it
+    loaded (review P0-108), or None and why not. Its data generation must be a
+    publication in the history, every publication of that generation must
+    carry the same receipt entry for this installation (several may share a
+    second), and that entry's fileSha and importedAt must be the ones the game
+    reports. A later generation alone proves nothing."""
+    if hit.get("state") != "ok":
+        return None, f"the game could not read that receipt ({hit.get('state')})"
+    if install in (hit.get("rejected") or []):
+        return None, "the game rejected this installation's receipt entry"
+    if not hit.get("file_sha"):
+        return None, "the receipt the game loaded had no entry for this installation"
+    same = [p for p in pubs if p["generated_at"] == hit.get("generated_at")]
+    if not same:
+        return None, "no publication of that data generation is in the history"
+    entries = {json.dumps(_entry(p, install), sort_keys=True) for p in same}
+    if len(entries) > 1:
+        return None, (f"{len(same)} publications share that data generation with different"
+                      " receipts")
+    e = _entry(same[0], install)
+    if e.get("fileSha") != hit["file_sha"] or int(e.get("importedAt") or 0) != \
+            int(hit.get("imported_at") or -1):
+        return None, "the receipt the game reports differs from the one published"
+    return same[0], ""
+
+
 def run_states(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
     """The states 4 to 7 of each run the app has, with the time each was
     observed (None: not observed). State 5 is the list of detected evidence
-    problems (testcenter.run_evidence): no problem detected is not
-    completeness."""
+    problems (testcenter.run_evidence) and the values that were cut or
+    unsupported: no problem detected is not completeness, and never test
+    acceptance. States 6 and 7 are exact (review P0-108): 6 is the first
+    publication whose receipt listed this run's revision AND content hash; 7
+    is a game record of loading exactly such a publication (same generation,
+    same installation entry, same fileSha and importedAt). Otherwise state 7
+    is "not established", with the reason."""
     pubs = [p for p in _publications(conn) if p["outcome"] == "written"]
     loaded = _receipts_loaded(conn)
     out = []
@@ -266,24 +362,43 @@ def run_states(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
             " ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall():
         ev = testcenter.run_evidence(conn, run_id)
         problems = [p for cls, items in ev["classes"].items() for p in items]
-        published = None
-        for p in sorted(pubs, key=lambda p: p["generated_at"]):
-            r = (p["receipt"].get(install) or {}).get("runs") or {}
-            if r.get(run_id) == rev:
-                published = p["generated_at"]
-                break
-        seen = None
-        if published is not None:
-            hits = [x for x in loaded.get(install, []) if x["state"] == "ok"
-                    and (x["generated_at"] or 0) >= published]
-            if hits:
-                first = min(hits, key=lambda x: (x["generated_at"], x["at"]))
-                seen = {"generated_at": first["generated_at"], "at": first["at"]}
+        values = ev.get("values_unavailable") or {}
+        cut = int(ev.get("values_cut_or_unsupported") or 0)
+        row = conn.execute("SELECT chash FROM tc_run_rev WHERE run_id=? AND rev=?",
+                           (run_id, rev)).fetchone()
+        chash = row[0] if row else None
+        listing = sorted((p for p in pubs if _lists(_entry(p, install), run_id, rev, chash)),
+                         key=lambda p: (p["generated_at"], p["written_at"]))
+        published = listing[0] if listing else None
+        seen, why = None, ("not published yet" if not published else
+                           "the game has not reported loading it")
+        if published:
+            for hit in sorted(loaded.get(install, []), key=lambda h: (h["at"], h["seq"])):
+                if (hit.get("generated_at") or 0) < published["generated_at"]:
+                    continue
+                pub, reason = receipt_load_identity(pubs, hit, install)
+                if pub is not None and _lists(_entry(pub, install), run_id, rev, chash):
+                    seen = {"generated_at": hit["generated_at"], "at": hit["at"],
+                            "app_seen_at": hit.get("app_seen_at"), "session": hit["session"],
+                            "received": hit.get("received"), "kept": hit.get("kept"),
+                            "mismatch": hit.get("mismatch")}
+                    why = ""
+                    break
+                if reason:
+                    why = reason
+                else:
+                    why = "the receipts the game loaded later did not list this revision"
         out.append({"run_id": run_id, "install": install, "test_id": test, "rev": rev,
                     "state": state, "title": title if adhoc else "",
                     "imported_at": imported,
                     "checked": "problems_found" if problems else "no_problem_detected",
-                    "problems": problems, "published_at": published, "loaded": seen})
+                    "problems": problems, "values_unavailable": cut,
+                    "values_detail": values,
+                    "published_at": published["generated_at"] if published else None,
+                    "published_written_at": published["written_at"] if published else None,
+                    "loaded": seen, "loaded_status": "established" if seen else
+                    ("not_published" if not published else "not_established"),
+                    "loaded_why": why})
     return out
 
 
@@ -396,9 +511,56 @@ def _issue(id_, severity, what, why, affects, action, now) -> dict:
             "affects": list(affects), "action": action, "checked_at": now}
 
 
+GENERATED_AT = re.compile(rb"generatedAt\s*=\s*(\d+)")
+
+
+def data_file_generation(path: Path | None) -> int | None:
+    """The generatedAt of the Data.lua in AddOns (read from its first 64 KB),
+    or None when it cannot be read."""
+    try:
+        with open(path, "rb") as fh:   # type: ignore[arg-type]
+            m = GENERATED_AT.search(fh.read(65536))
+        return int(m.group(1)) if m else None
+    except (OSError, TypeError):
+        return None
+
+
+def history_state(conn: sqlite3.Connection, data_file: Path | None = None) -> dict:
+    """How complete the sync history is (review P1-109): when it starts,
+    recorded gaps (writes that failed), imports the file states know but the
+    history lacks, and whether the Data.lua in AddOns is a publication the
+    history has. An absent row is never proof that nothing happened."""
+    first = conn.execute("SELECT MIN(t) FROM (SELECT MIN(checked_at) t FROM sync_import_log"
+                         " UNION ALL SELECT MIN(written_at) FROM sync_publish_log)").fetchone()[0]
+    gaps = [dict(zip(("at", "what"), r)) for r in conn.execute(
+        "SELECT checked_at, error FROM sync_import_log WHERE outcome='history_gap'"
+        " ORDER BY id DESC LIMIT 10")]
+    missing_imports = []
+    for path, last_ok in conn.execute("SELECT path, last_ok_at FROM tc_file_state"
+                                      " WHERE last_ok_at IS NOT NULL"):
+        if first is None or last_ok < first:
+            continue
+        has = conn.execute("SELECT 1 FROM sync_import_log WHERE path=? AND outcome='ok' AND"
+                           " checked_at >= ?", (path, last_ok)).fetchone()
+        if not has:
+            missing_imports.append({"path": path, "at": last_ok})
+    on_disk = data_file_generation(data_file) if data_file else None
+    known = on_disk is not None and conn.execute(
+        "SELECT 1 FROM sync_publish_log WHERE generated_at=? AND outcome='written'",
+        (on_disk,)).fetchone() is not None
+    return {"starts_at": first, "gaps": gaps, "missing_imports": missing_imports,
+            "data_file": str(data_file) if data_file else None,
+            "data_file_generation": on_disk,
+            "data_file_in_history": known if on_disk is not None else None,
+            "complete": not gaps and not missing_imports
+            and (on_disk is None or known)}
+
+
 def report(conn: sqlite3.Connection, files: list[Path] | None = None,
-           installed: str | None = None, now: int | None = None, region: str = "") -> dict:
-    """The Sync & health page (read only)."""
+           installed: str | None = None, now: int | None = None, region: str = "",
+           data_file: Path | None = None) -> dict:
+    """The Sync & health page (read only). ``data_file``: the Data.lua in
+    AddOns, to check that the history knows the publication the game reads."""
     now = _now(now)
     if not _available(conn):
         return {"available": False, "generated_at": now}
@@ -449,6 +611,23 @@ def report(conn: sqlite3.Connection, files: list[Path] | None = None,
             " download's statistics)", ("testing", "evidence"),
             "Wait for the next price update, or send the prices now (Settings, Price Broker),"
             " then /reload in the game.", now))
+    history = history_state(conn, data_file)
+    if not history["complete"]:
+        parts = []
+        if history["gaps"]:
+            parts.append(history["gaps"][0]["what"])
+        if history["missing_imports"]:
+            parts.append(f"{len(history['missing_imports'])} successful import(s) not in it")
+        if history["data_file_in_history"] is False:
+            parts.append(f"the Data.lua in AddOns (data of"
+                         f" {_t(history['data_file_generation'])}) is not in it")
+        issues.append(_issue("history_incomplete", "warning",
+                             "The sync history is incomplete",
+                             "; ".join(parts) + ": a missing row is not proof that nothing"
+                             " happened", ("testing", "evidence"),
+                             "Nothing is lost from the evidence. States 6 and 7 of the runs"
+                             " affected may show as not established; the next import and"
+                             " price update are recorded again.", now))
     if last_try and last_try["outcome"] == "failed":
         issues.append(_issue("publication_failed", "error",
                              "The last Data.lua could not be written",
@@ -515,7 +694,7 @@ def report(conn: sqlite3.Connection, files: list[Path] | None = None,
             "last_import_at": last_import, "newest_loaded": newest_loaded,
             "compatibility": compat, "issues": issues, "scanner": scanner,
             "journal": journal, "conflicts": conflicts,
-            "rejected": rejected, "stages": stages,
+            "rejected": rejected, "stages": stages, "history": history,
             "note": "Each step is shown with the time the app observed it. States 1 and 2"
                     " (recorded, saved) are seen only in the game; state 7 (the game loaded the"
                     " receipt) is seen only after the game's next save and import. Nothing is"
@@ -571,7 +750,9 @@ def for_game(conn: sqlite3.Connection, generated_at: int, region: str = "") -> d
             if r["install"] == inst and len(rr) < MAX_RUNS_FOR_GAME:
                 rr[rid] = (f"{int(r['rev'])}:"
                            + ("ok" if r["checked"] == "no_problem_detected"
-                              else f"p{len(r['problems'])}"))
+                              else f"p{len(r['problems'])}")
+                           + (f"v{r['values_unavailable']}" if r["values_unavailable"]
+                              else ""))
         out["installs"][inst] = {
             "importedAt": int(at), "fileSha": str(sha or "")[:16],
             "fileAt": int(int(mtime) / 1e9) if str(mtime or "").isdigit() else 0,
@@ -643,17 +824,22 @@ def _stages(files: list, runs: list, last_pub: dict | None, loaded: dict) -> lis
                 f" {_t(max((r['imported_at'] for r in imported), default=None))}")
                if imported else ("observed", "no run imported yet"))
     bad = sum(1 for r in runs if r["checked"] == "problems_found")
+    cut = sum(1 for r in runs if r.get("values_unavailable"))
     out.append(("observed", f"{len(runs) - bad} run(s) with no problem detected, {bad} with"
-                " problems; integrity checks are not test acceptance") if runs else
+                f" problems, {cut} with argument values cut or unsupported; integrity checks"
+                " are not test acceptance") if runs else
                ("observed", "no run checked yet"))
     out.append(("observed", f"last Data.lua with a receipt written {_t(last_pub['generated_at'])}")
                if last_pub else ("observed", "no receipt written yet"))
-    hits = [h for hs in loaded.values() for h in hs if h["state"] == "ok"]
-    out.append(("observed", "the game reported loading the data of"
-                f" {_t(max(h['generated_at'] or 0 for h in hits))}, seen late (after its next"
-                " save and import)") if hits else
-               ("unknown", "the game has not reported loading a receipt yet (seen only after"
-                           " its next save and import)"))
+    est = [r for r in runs if r.get("loaded_status") == "established"]
+    pend = [r for r in runs if r.get("loaded_status") == "not_established"]
+    if est:
+        out.append(("observed", f"{len(est)} run(s) whose exact receipt the game reported"
+                    f" loading (seen late, after its next save and import); {len(pend)} not"
+                    " established"))
+    else:
+        out.append(("unknown", f"not established for any run ({len(pend)} published); the"
+                    " game's report is seen only after its next save and import"))
     return [{"n": i + 1, "name": STAGES[i], "kind": k, "text": t}
             for i, (k, t) in enumerate(out)]
 
@@ -707,27 +893,42 @@ def render_html(r: dict) -> str:
         out.append("<p>No Price Broker saved file found or imported yet.</p>")
     lp = r.get("last_publication")
     nl = r.get("newest_loaded")
+    h = r.get("history") or {}
+    out.append("<h3>History</h3><p>" + e(
+        (f"Recorded since {_t(h.get('starts_at'))}" if h.get("starts_at") else
+         "Nothing recorded yet") + ". " + ("Complete as far as the app can check." if
+                                           h.get("complete") else "INCOMPLETE (see above).")
+        + " A missing row is not proof that nothing happened.") + "</p>")
     out.append("<h3>Receipt to the game (states 6 and 7)</h3><p>"
                + e(f"Last Data.lua written: {_t(lp['generated_at'])} (app {lp['app_version']})"
                    if lp else "No Data.lua written by this version yet") + ". "
-               + e(f"Newest receipt the game says it loaded: the data of"
-                   f" {_t(nl['generated_at'])}, seen in its records of {_t(nl['at'])}"
-                   if nl else "The game has not yet reported loading a receipt") + ".</p>")
+               + e(f"Newest Data.lua the game says it loaded: the data of"
+                   f" {_t(nl['generated_at'])}, at {_t(nl['at'])} in the game, seen by the"
+                   f" app {_t(nl.get('app_seen_at'))}. Which runs that receipt really"
+                   " acknowledged is in the table below (a later Data.lua alone proves"
+                   " nothing)" if nl else
+                   "The game has not yet reported loading a Data.lua") + ".</p>")
     out.append("<h3>Runs (states 4 to 7)</h3>")
     runs = r.get("runs") or []
     if runs:
         out.append("<table cellpadding='3'><tr><th>Test</th><th>Run</th><th>Rev.</th>"
-                   "<th>Imported (4)</th><th>Integrity checks (5)</th><th>Receipt published (6)</th>"
-                   "<th>Loaded by the game (7)</th></tr>")
+                   "<th>Imported by the app (4)</th><th>Integrity checks (5)</th>"
+                   "<th>Receipt published (6): data of / written</th>"
+                   "<th>Receipt loaded (7): in game / seen by the app</th></tr>")
         for x in runs:
-            loaded = (f"data of {_t(x['loaded']['generated_at'])} (seen {_t(x['loaded']['at'])})"
-                      if x["loaded"] else "not yet observed")
+            lo = x["loaded"]
+            loaded = (f"data of {_t(lo['generated_at'])}: {_t(lo['at'])} / {_t(lo['app_seen_at'])}"
+                      if lo else ("not established: " if x["loaded_status"] == "not_established"
+                                  else "") + x["loaded_why"])
             checked = STATE_TEXT[x["checked"]] + (f" ({len(x['problems'])})"
-                                                  if x["problems"] else "")
+                                                  if x["problems"] else "") + (
+                f"; {x['values_unavailable']} record(s) with values cut or unsupported"
+                if x.get("values_unavailable") else "")
             out.append("<tr>" + "".join(f"<td>{e(str(v))}</td>" for v in (
                 x["test_id"] + (f" ({x['title']})" if x["title"] else ""), x["run_id"], x["rev"],
                 _t(x["imported_at"]), checked,
-                _t(x["published_at"]) if x["published_at"] else "not yet", loaded)) + "</tr>")
+                f"{_t(x['published_at'])} / {_t(x['published_written_at'])}"
+                if x["published_at"] else "not yet", loaded)) + "</tr>")
         out.append("</table>")
     else:
         out.append("<p>No Test Center run imported yet.</p>")

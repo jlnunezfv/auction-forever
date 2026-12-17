@@ -119,6 +119,15 @@ class ReadTest(SyncCase):
         self.check_state(sync_lua(v=2), "newer")
         self.assertIn("sync_newer", self.issues())
 
+    def test_values_cut_suffix_is_read(self):
+        self.check_state(sync_lua({"i1": {"importedAt": GEN, "fileAt": GEN, "fileSha": "ab", "seen": {},
+                                          "runs": {"i1:s-1:r1": "2:okv3", "i1:s-1:r2": "1:p1v2",
+                                                   "i1:s-1:r3": "1:ok"}}}), "ok")
+        runs = self.sync.data.installs["i1"].runs
+        self.assertEqual((runs["i1:s-1:r1"].ok, runs["i1:s-1:r1"].cut), (True, 3))
+        self.assertEqual((runs["i1:s-1:r2"].problems, runs["i1:s-1:r2"].cut), (1, 2))
+        self.assertEqual(runs["i1:s-1:r3"].cut, 0)
+
     def test_garbage_is_malformed(self):
         self.check_state("PriceBrokerForever_AppData.sync = 'x'", "malformed")
         self.assertIn("sync_malformed", self.issues())

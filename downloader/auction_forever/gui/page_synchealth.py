@@ -46,7 +46,11 @@ class SyncHealthPage(Page):
         files = ownresults.broker_files(addons, saved) if addons else None
         installed = addonupdate.installed_version(addons, "PriceBrokerForever") if addons \
             else None
-        return synchealth.report(conn, files, installed, region=region)
+        from pathlib import Path
+
+        from .. import broker_export
+        data_file = Path(addons) / broker_export.DATA_ADDON / "Data.lua" if addons else None
+        return synchealth.report(conn, files, installed, region=region, data_file=data_file)
 
     def refresh(self) -> None:
         addons, saved = self._paths()
