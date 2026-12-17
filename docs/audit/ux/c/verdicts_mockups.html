@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>10G.2-C verdict and acceptance mockups (PROTOTYPE)</title>
+<style>
+body{margin:0;background:#2b2b2b;font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1d2433}
+.shot{width:1180px;padding:18px;margin:0 0 30px 0}
+.cap{color:#ddd;font-size:13px;margin:0 0 10px 2px}
+.proto{display:inline-block;background:#b3261e;color:#fff;font-weight:700;font-size:11px;padding:2px 7px;border-radius:3px;margin-right:8px;letter-spacing:.5px}
+.app{background:#f4f6f9;border-radius:6px;overflow:hidden;box-shadow:0 2px 10px #0008}
+.bar{background:#1e2738;color:#fff;padding:10px 16px;font-size:14px}
+.bar b{margin-right:14px}
+.body{display:flex}
+.side{width:180px;background:#26314a;color:#cfd6e4;font-size:13px;padding:10px 0}
+.side div{padding:6px 16px}.side .on{background:#34415f;color:#fff;border-left:3px solid #6ea8ff}
+.main{flex:1;padding:14px 16px}
+.btns button{font:13px inherit;padding:5px 11px;margin-right:6px;border-radius:4px;border:1px solid #2f6fd6;background:#fff;color:#2f6fd6}
+.btns button.pri{background:#2f6fd6;color:#fff}
+.btns button[disabled]{border-color:#bbb;color:#999}
+table{border-collapse:collapse;width:100%;background:#fff;font-size:12.5px;margin-top:10px;border:1px solid #dde2ea}
+th{text-align:left;font-weight:600;color:#5a6476;padding:6px 7px;border-bottom:1px solid #dde2ea;background:#fafbfc}
+td{padding:6px 7px;border-bottom:1px solid #eef0f4;white-space:nowrap}
+tr.sel td{background:#eaf2ff}
+.s{display:inline-block;padding:1px 7px;border-radius:9px;border:1px solid;font-size:11.5px}
+.ok{color:#17803d;border-color:#17803d}.bad{color:#b3261e;border-color:#b3261e}.unk{color:#9a6700;border-color:#c7900b}.na{color:#666;border-color:#aaa}.pend{color:#2f6fd6;border-color:#2f6fd6}
+.ok:before{content:"✓ "}.bad:before{content:"✗ "}.unk:before{content:"? "}.na:before{content:"– "}.pend:before{content:"◷ "}
+.card{background:#fff;border:1px solid #dde2ea;border-radius:5px;padding:10px 12px;margin-top:10px;font-size:12.5px;line-height:1.55}
+.muted{color:#6b7385}.mono{font-family:Consolas,monospace;font-size:12px}
+.dlg{width:560px;margin:30px auto;background:#fff;border-radius:6px;box-shadow:0 4px 18px #0006;font-size:13px}
+.dlg h3{margin:0;padding:12px 16px;border-bottom:1px solid #e3e6ec;font-size:15px}
+.dlg .c{padding:12px 16px;line-height:1.5}
+.dlg label{display:block;margin:8px 0 3px;font-weight:600}
+.dlg input,.dlg select,.dlg textarea{width:100%;box-sizing:border-box;padding:5px 7px;border:1px solid #c7cdd8;border-radius:4px;font:13px inherit}
+.dlg .f{padding:10px 16px;border-top:1px solid #e3e6ec;text-align:right}
+.warn{background:#fff6e0;border:1px solid #e3b341;border-radius:4px;padding:7px 9px;margin:8px 0}
+.err{background:#fdecea;border:1px solid #e0a39d;border-radius:4px;padding:7px 9px;margin:8px 0}
+.radio div{margin:4px 0}
+/* in game */
+.wow{width:760px;margin:10px auto;background:#14110d;border:2px solid #6b5a3a;border-radius:4px;color:#e8dcc0;font-family:"Friz Quadrata TT",Georgia,serif;font-size:12.5px}
+.wow .t{background:#2a2216;padding:6px 10px;color:#ffd100;font-size:14px;border-bottom:1px solid #6b5a3a}
+.wow .nav{display:flex;gap:2px;padding:6px 8px 0}
+.wow .nav span{padding:4px 10px;background:#2a2216;border:1px solid #4d4130;border-bottom:none;color:#c9b88f}
+.wow .nav .on{background:#3b301e;color:#ffd100}
+.wow .p{padding:10px 12px;line-height:1.55;font-family:Arial,sans-serif;font-size:12px;border-top:1px solid #4d4130}
+.wow .y{color:#ffd100}.wow .g{color:#bfb59a}
+</style></head><body>
+
+<div class="shot" id="c1"><p class="cap"><span class="proto">PROTOTYPE</span>C1 · Desktop app › Data &amp; health › Validation Center › Test verdicts. Illustrative values, not real results. Status = symbol + word, never colour alone.</p>
+<div class="app"><div class="bar"><b>Auction Forever 2.0</b>Data &amp; health › Validation Center › Test verdicts</div>
+<div class="body"><div class="side"><div>Summary</div><div class="on">Test verdicts</div><div>In-game tests (history)</div><div>Journal coverage</div><div>Readiness gate</div><div>Versions</div></div>
+<div class="main">
+<div class="btns"><button class="pri">Build evidence package</button><button>Record independent review…</button><button>Record Product Owner acceptance…</button><span class="muted" style="font-size:12px">engine 10g2c-1 · reviews and acceptance are entered by the Product Owner</span></div>
+<table><tr><th>Test</th><th>Run</th><th>Execution</th><th>Evidence</th><th>Technical</th><th>Player</th><th>Review</th><th>Acceptance</th><th>Summary (display only)</th></tr>
+<tr class="sel"><td>TC-02</td><td class="mono">8c1f…:r1</td><td><span class="s ok">done</span></td><td><span class="s ok">complete</span></td><td><span class="s ok">pass 4/4</span></td><td>as expected</td><td><span class="s pend">none</span></td><td><span class="s pend">none</span></td><td>Technically passed — awaiting independent review</td></tr>
+<tr><td>TC-03</td><td class="mono">8c1f…:r2</td><td><span class="s ok">done</span></td><td><span class="s ok">complete</span></td><td><span class="s ok">pass 2/2</span></td><td>as expected</td><td><span class="s ok">approved</span></td><td><span class="s ok">accepted</span></td><td><b>Passed</b></td></tr>
+<tr><td>J-14</td><td class="mono">8c1f…:r3</td><td><span class="s ok">done</span></td><td><span class="s unk">incomplete</span></td><td><span class="s unk">inconclusive</span></td><td>as expected</td><td><span class="s pend">none</span></td><td><span class="s pend">none</span></td><td>Inconclusive: evidence or assertion missing</td></tr>
+<tr><td>TC-05</td><td class="mono">8c1f…:r4</td><td><span class="s pend">waiting</span></td><td><span class="s unk">incomplete</span></td><td><span class="s unk">inconclusive</span></td><td>none</td><td><span class="s pend">none</span></td><td><span class="s pend">none</span></td><td>Not finished (execution: waiting)</td></tr>
+<tr><td>S-16</td><td class="mono">8c1f…:r5</td><td><span class="s ok">done</span></td><td><span class="s ok">complete</span></td><td><span class="s bad">fail 1/2</span></td><td>as expected</td><td><span class="s pend">none</span></td><td><span class="s pend">none</span></td><td>Review required: player and technical result disagree</td></tr>
+<tr><td>TC-01</td><td class="mono">8c1f…:r6</td><td><span class="s ok">done</span></td><td><span class="s ok">complete</span></td><td><span class="s na">n/a (visual)</span></td><td>as expected</td><td><span class="s pend">none</span></td><td><span class="s pend">none</span></td><td>Visual test: as expected — evidence package to build</td></tr>
+</table>
+<div class="card"><b>TC-02 v1 · run 8c1f…:s1:r1, revision 9</b> <span class="muted">· Price Broker 2.11.0 · definition 862da4d4 · Data.lua generatedAt 16-12 21:40 · package <span class="mono">3f9a0c2e71b4…</span> (matches current evidence)</span><br>
+<span class="s ok">pass</span> <b>tc.run_record_complete</b> v1 — start, every step, every completion and the end stored, no seq missing<br>
+<span class="s ok">pass</span> <b>tc.checkpoint_at_expected_reload</b> v1 — step 2: reload observed, load kind reload, checkpoint s2:7<br>
+<span class="s ok">pass</span> <b>tc.no_seq_gap</b> v1 (negative) — coverage established: 2 sessions contiguous from start to end<br>
+<span class="s ok">pass</span> <b>tc.no_post_sent</b> v1 (negative) — coverage established: window step 1 s1:6-8, PostItem/PostCommodity/Confirm* hooked; scope: steps that capture calls<br>
+<span class="muted">Contamination: 1 journal decision inside this run's active steps → class <b>test</b>, excluded from confirmatory cohorts (reason test_activity). Historical results of TC-02: none.</span></div>
+</div></div></div></div>
+
+<div class="shot" id="c2"><p class="cap"><span class="proto">PROTOTYPE</span>C2 · Record independent review. Entered by the Product Owner from the reviewer's report; bound to the exact package identity. Claude never records it.</p>
+<div class="app" style="padding:6px 0"><div class="dlg"><h3>Record independent review</h3><div class="c">
+<div>Run <b>TC-02 · 8c1f…:s1:r1</b> · technical <span class="s ok">pass</span></div>
+<div>Evidence package <span class="mono">3f9a0c2e71b4d6…</span> <span class="muted">(folder evidence/runs/…/3f9a0c2e71b4d6e8)</span></div>
+<label>Reviewer</label><input value="ChatGPT">
+<label>Source of the review (link or document)</label><input value="chat.openai.com/… review of package 3f9a0c2e">
+<label>Finding</label><div class="radio"><div>◉ Approved</div><div>○ Changes requested</div><div>○ Rejected</div></div>
+<label>Note (optional)</label><textarea rows="2">Coverage of no_post_sent limited to step 1, as documented.</textarea>
+<div class="warn">This review applies only to this package. If the evidence changes (late import, new engine), a new package is built and needs a new review; this one stays on record.</div>
+</div><div class="f btns"><button>Cancel</button><button class="pri">Record review</button></div></div></div></div>
+
+<div class="shot" id="c3"><p class="cap"><span class="proto">PROTOTYPE</span>C3 · Product Owner acceptance of a technical FAIL. "Accept" is not offered; only "accepted with known failure" with a reason. N/A also needs a reason.</p>
+<div class="app" style="padding:6px 0"><div class="dlg"><h3>Record Product Owner acceptance</h3><div class="c">
+<div>Run <b>S-16 · 8c1f…:s1:r5</b> · package <span class="mono">a71c94e0…</span></div>
+<div>Technical <span class="s bad">fail</span> (dj.next_queue_item_not_posted) · Independent review <span class="s pend">none</span></div>
+<div class="err">A technical fail stays a fail. It cannot become Passed by acceptance.</div>
+<label>Decision</label><div class="radio"><div class="muted">○ Accepted — not available for a technical fail</div><div>◉ Accepted with known failure</div><div>○ Rejected</div><div>○ Not applicable</div></div>
+<label>Reason (required)</label><textarea rows="2">Known limitation of the queue for one release; fix planned in F1.</textarea>
+</div><div class="f btns"><button>Cancel</button><button class="pri">Record acceptance</button></div></div></div></div>
+
+<div class="shot" id="c4"><p class="cap"><span class="proto">PROTOTYPE</span>C4 · In game: Auction Forever window › Results (read-only, from Data.lua <i>verdicts</i>, after the next reload). Not an in-game screenshot.</p>
+<div class="wow"><div class="t">Auction Forever</div><div class="nav"><span>Overview</span><span>Tests</span><span class="on">Results</span><span>Diagnostics</span><span>Settings</span></div>
+<div class="p"><span class="g">Results of the app (engine 10g2c-1, written 2026-12-16 21:52). Read-only: a test is Passed only after its independent review and your acceptance in the app.</span><br><br>
+<span class="y">8c1f…:s1:r2:  Passed</span><br>&nbsp;&nbsp; Execution: done &nbsp; Evidence: complete &nbsp; Technical: pass<br>&nbsp;&nbsp; Your observation: as expected &nbsp; Independent review: approved &nbsp; Acceptance: accepted &nbsp; Package 3c55e1a0b8f2<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; [ok] tc.interrupted_after_unallowed_reload: pass<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; [ok] tc.capture_restored: pass<br><br>
+<span class="y">8c1f…:s1:r3:  Inconclusive: evidence or assertion missing</span><br>&nbsp;&nbsp; Execution: done &nbsp; Evidence: incomplete &nbsp; Technical: inconclusive<br>&nbsp;&nbsp; Your observation: as expected &nbsp; Independent review: none &nbsp; Acceptance: none<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; [?] dj.no_record_for_key: inconclusive<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; [ok] ledger.vendor_sale_recorded: pass</div></div></div>
+</body></html>

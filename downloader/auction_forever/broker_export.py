@@ -356,10 +356,23 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         # of the Test Center evidence this database has stored
         "tests": _test_part(lambda c: testcenter.plan_for_game(c), conn),
         "receipt": _test_part(lambda c: testcenter.receipt(c, now), conn),
+        # 10G.2-C (verdicts.py): what the app concluded about the newest runs,
+        # shown read-only in the game (TestVerdicts.lua)
+        "verdicts": _verdicts_part(conn, region, now),
         # 10G.2-D (synchealth.py): what the game's Sync & health section shows;
         # it acknowledges nothing (only the receipt does)
         "sync": _test_part(lambda c: synchealth.for_game(c, now, region), conn),
     }
+
+
+def _verdicts_part(conn, region: str, now) -> dict:
+    """The verdicts never stop the prices from being sent, whatever fails."""
+    try:
+        from . import verdicts
+        return verdicts.for_game(conn, region, now)
+    except Exception as exc:  # display data only
+        log.warning("Test verdicts not sent to the addon: %s", exc)
+        return {}
 
 
 def _test_part(fn, conn):
@@ -564,6 +577,8 @@ def to_lua(data: dict) -> str:
         lines.append("  },")
     lines.extend(testcenter.plan_lua(data.get("tests") or {}))
     lines.extend(testcenter.receipt_lua(data.get("receipt") or {}))
+    from . import verdicts as _verdicts
+    lines.extend(_verdicts.verdicts_lua(data.get("verdicts") or {}))
     lines.extend(synchealth.sync_lua(data.get("sync") or {}))
     ledger = data.get("ledger") or {}
     if ledger:

@@ -1,0 +1,22 @@
+[
+ {
+  "at": 1767225600,
+  "file_sha256": "07a938a4f5d11242008d7b4e9d3e72e3d926c9ed4026fd170f00e2bae3148c60",
+  "install": "d764c8ccb900",
+  "kind": "receipt",
+  "payload": "none,1767218400,,0,0,0,0,,0,",
+  "raw_sha256": "c180618b28c028cbc8694856232ccbfb5a705780aa3daa92317a64dbeeaf90cf",
+  "seq": 1,
+  "session": "6955b900-1-e9"
+ },
+ {
+  "at": 1767225660,
+  "file_sha256": "07a938a4f5d11242008d7b4e9d3e72e3d926c9ed4026fd170f00e2bae3148c60",
+  "install": "d764c8ccb900",
+  "kind": "receipt",
+  "payload": "none,1767218400,,0,0,14,0,,0,",
+  "raw_sha256": "dc9fa1ae67a34062d750f672c92a8a5d915b0ed2d72f7e18642ddd04e81d350f",
+  "seq": 1,
+  "session": "6955b93c-2-32"
+ }
+]
