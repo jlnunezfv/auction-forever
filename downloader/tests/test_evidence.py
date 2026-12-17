@@ -1,7 +1,7 @@
 """10G.2-A Evidence Foundation (docs/audit/27 §17.2, §17.7, docs/audit/28)."""
 
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -34,6 +34,8 @@ def _ring(start, n):
 def test_source_is_the_account_folder_and_copies_stay_unknown():
     assert evidence.source_of(PATH, "ab" * 32) == (SRC, "wtf_account")
     assert evidence.source_label(SRC) == "ACC1"
+    win = PureWindowsPath(r"C:\WoW\_forever_\WTF\Account\ACC1\SavedVariables\PriceBrokerForever.lua")
+    assert evidence.source_of(win, "ab" * 32) == (SRC, "wtf_account")  # same key on Windows
     other = Path("D:/WoW2/WTF/Account/ACC1/SavedVariables/PriceBrokerForever.lua")
     assert evidence.source_of(other)[0] != SRC  # another installation never mixes
     a = evidence.source_of(Path("copies/PriceBrokerForever.lua"), "aa" * 32)

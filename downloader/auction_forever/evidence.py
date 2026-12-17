@@ -127,7 +127,9 @@ def source_of(path: Path, file_sha256: str = "") -> tuple[str, str]:
     p = Path(str(path).replace("\\", "/"))
     if p.parent.name.lower() == "savedvariables" and p.parent.parent.name \
             and p.parent.parent.parent.name.lower() == "account":
-        return str(p.parent.parent), "wtf_account"
+        # as_posix: the same key on Windows and elsewhere (str() of a Windows
+        # path uses backslashes, which split the account folder from its label)
+        return p.parent.parent.as_posix(), "wtf_account"
     return f"unknown:{file_sha256[:16]}", "unknown"
 
 
