@@ -101,13 +101,23 @@ def _own_rows(conn: sqlite3.Connection):
     conn.execute("RELEASE sync_history")
 
 
-def _note_gap(conn: sqlite3.Connection, now: int) -> None:
+def _note_gap(conn: sqlite3.Connection, now: int, outer: bool) -> int:
+    """Writes the marker of earlier failed history writes, only when it will
+    be committed by our own release (no caller transaction open: a caller's
+    later rollback would lose it). Returns how many failures it covers; the
+    counter goes down only once that is durable (``_settle``)."""
+    if not _failed_writes or outer:
+        return 0
+    conn.execute("INSERT INTO sync_import_log (path, checked_at, outcome, error) VALUES"
+                 " ('', ?, 'history_gap', ?)",
+                 (now, f"{_failed_writes} sync history write(s) failed before this time"))
+    return _failed_writes
+
+
+def _settle(conn: sqlite3.Connection, noted: int) -> None:
     global _failed_writes
-    if _failed_writes:
-        conn.execute("INSERT INTO sync_import_log (path, checked_at, outcome, error) VALUES"
-                     " ('', ?, 'history_gap', ?)",
-                     (now, f"{_failed_writes} sync history write(s) failed before this time"))
-        _failed_writes = 0
+    if noted and not conn.in_transaction:   # the marker is committed
+        _failed_writes = max(0, _failed_writes - noted)
 
 
 def _failed(exc: Exception) -> None:
@@ -125,14 +135,16 @@ def record_import(conn: sqlite3.Connection, path: Path | str, result: dict | Non
     try:
         if not _available(conn):
             return
+        outer = conn.in_transaction
         with _own_rows(conn):
+            noted = _note_gap(conn, _now(now), outer)
             _record_import(conn, path, result, mtime_ns, data, error, _now(now))
+        _settle(conn, noted)
     except Exception as exc:  # the history must never stop an import
         _failed(exc)
 
 
 def _record_import(conn, path, result, mtime_ns, data, error, now) -> None:
-    _note_gap(conn, now)
     mtime = int(int(mtime_ns) / 1e9) if mtime_ns and str(mtime_ns).isdigit() else None
     sha = hashlib.sha256(data).hexdigest() if data is not None else None
     if result is None:
@@ -216,9 +228,11 @@ def record_publication(conn: sqlite3.Connection, data: dict | None, error: str =
         if not _available(conn):
             return False
         try:
+            outer = conn.in_transaction
             with _own_rows(conn):
-                _note_gap(conn, now)
+                noted = _note_gap(conn, now, outer)
                 _write_publication(conn, data, error, now)
+            _settle(conn, noted)
             return True
         except sqlite3.OperationalError as exc:
             if "readonly" not in str(exc).replace("-", "").lower():
@@ -230,11 +244,13 @@ def record_publication(conn: sqlite3.Connection, data: dict | None, error: str =
         from . import dbfiles
         w = dbfiles.connect(path, timeout=30)
         try:
+            outer = w.in_transaction
             with _own_rows(w):
-                _note_gap(w, now)
+                noted = _note_gap(w, now, outer)
                 _write_publication(w, data, error, now)
             if w.in_transaction:
                 w.commit()
+            _settle(w, noted)
         finally:
             w.close()
         return True
@@ -255,38 +271,47 @@ def prune(conn: sqlite3.Connection, now: int | None = None) -> None:
 
 # ---- what the app knows ---------------------------------------------------------------
 
-def _publications(conn) -> list[dict]:
+def _publications(conn, where: str = "", args: tuple = (), limit: int | None = 200) -> list[dict]:
+    """Publications, newest first. The page lists the newest 200; the state
+    lookups (run_states) pass their own filter and no limit (review B1)."""
     out = []
     for gen, written, outcome, error, app, rc in conn.execute(
             "SELECT generated_at, written_at, outcome, error, app_version, receipt FROM"
-            " sync_publish_log ORDER BY generated_at DESC, id DESC LIMIT 200"):
+            f" sync_publish_log {where} ORDER BY generated_at DESC, id DESC"
+            + (f" LIMIT {int(limit)}" if limit else ""), args):
         out.append({"generated_at": gen, "written_at": written, "outcome": outcome,
                     "error": error, "app_version": app,
                     "receipt": json.loads(rc) if rc else {}})
     return out
 
 
-def _receipts_loaded(conn) -> dict[str, list[dict]]:
-    """install -> the addon's own "receipt" records (one per load of a
-    Data.lua), newest first: what the game says it loaded (state 7)."""
-    out: dict[str, list[dict]] = {}
-    for inst, session, seq, at, vals, seen_at in conn.execute(
-            "SELECT install, session, seq, at, values_json, imported_at FROM tc_event"
-            " WHERE kind='receipt' ORDER BY at DESC, seq DESC LIMIT 2000"):
-        v = json.loads(vals or "[]")
+def _receipt_hit(inst, session, seq, at, vals, seen_at) -> dict:
+    v = json.loads(vals or "[]")
 
-        def num(i, v=v):
-            try:
-                return int(v[i])
-            except (IndexError, TypeError, ValueError):
-                return None
-        out.setdefault(inst, []).append({
-            "session": session, "seq": seq, "at": at,
+    def num(i):
+        try:
+            return int(v[i])
+        except (IndexError, TypeError, ValueError):
+            return None
+    return {"install": inst, "session": session, "seq": seq, "at": at,
             "state": v[0] if v else None, "generated_at": num(1),
             "file_sha": v[2] if len(v) > 2 and v[2] else None, "imported_at": num(3),
             "received": num(4), "kept": num(5), "mismatch": num(6),
             "rejected": str(v[7] or "").split() if len(v) > 7 else [],
-            "app_seen_at": seen_at})
+            "app_seen_at": seen_at}
+
+
+_HIT_COLUMNS = "install, session, seq, at, values_json, imported_at"
+
+
+def _receipts_loaded(conn) -> dict[str, list[dict]]:
+    """install -> the addon's own "receipt" records (one per load of a
+    Data.lua), newest first (the newest 2000, for the page): what the game
+    says it loaded. run_states looks them up without a limit."""
+    out: dict[str, list[dict]] = {}
+    for row in conn.execute(f"SELECT {_HIT_COLUMNS} FROM tc_event WHERE kind='receipt'"
+                            " ORDER BY at DESC, seq DESC LIMIT 2000"):
+        out.setdefault(row[0], []).append(_receipt_hit(*row))
     return out
 
 
@@ -354,8 +379,7 @@ def run_states(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
     is a game record of loading exactly such a publication (same generation,
     same installation entry, same fileSha and importedAt). Otherwise state 7
     is "not established", with the reason."""
-    pubs = [p for p in _publications(conn) if p["outcome"] == "written"]
-    loaded = _receipts_loaded(conn)
+    history_from = conn.execute("SELECT MIN(written_at) FROM sync_publish_log").fetchone()[0]
     out = []
     for (run_id, install, test, rev, state, imported, title, adhoc) in conn.execute(
             "SELECT run_id, install, test_id, rev, state, imported_at, title, adhoc FROM tc_run"
@@ -367,22 +391,35 @@ def run_states(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
         row = conn.execute("SELECT chash FROM tc_run_rev WHERE run_id=? AND rev=?",
                            (run_id, rev)).fetchone()
         chash = row[0] if row else None
-        listing = sorted((p for p in pubs if _lists(_entry(p, install), run_id, rev, chash)),
+        # every publication naming this run, however old (review B1: no cap)
+        naming = _publications(conn, "WHERE outcome='written' AND instr(receipt, ?) > 0",
+                               (json.dumps(run_id),), limit=None)
+        listing = sorted((p for p in naming if _lists(_entry(p, install), run_id, rev, chash)),
                          key=lambda p: (p["generated_at"], p["written_at"]))
         published = listing[0] if listing else None
-        seen, why = None, ("not published yet" if not published else
-                           "the game has not reported loading it")
         if published:
-            for hit in sorted(loaded.get(install, []), key=lambda h: (h["at"], h["seq"])):
+            seen, why, status = None, "the game has not reported loading it", "not_established"
+        elif history_from is None or (imported is not None and history_from > imported):
+            seen, why, status = None, ("the publication history does not reach back to this"
+                                       " run's import"), "unknown"
+        else:
+            seen, why, status = None, "not published yet", "not_published"
+        if published:
+            for hit_row in conn.execute(
+                    f"SELECT {_HIT_COLUMNS} FROM tc_event WHERE install=? AND kind='receipt'"
+                    " ORDER BY at, seq", (install,)).fetchall():
+                hit = _receipt_hit(*hit_row)
                 if (hit.get("generated_at") or 0) < published["generated_at"]:
                     continue
-                pub, reason = receipt_load_identity(pubs, hit, install)
+                same = _publications(conn, "WHERE outcome='written' AND generated_at=?",
+                                     (hit.get("generated_at"),), limit=None)
+                pub, reason = receipt_load_identity(same, hit, install)
                 if pub is not None and _lists(_entry(pub, install), run_id, rev, chash):
                     seen = {"generated_at": hit["generated_at"], "at": hit["at"],
                             "app_seen_at": hit.get("app_seen_at"), "session": hit["session"],
                             "received": hit.get("received"), "kept": hit.get("kept"),
                             "mismatch": hit.get("mismatch")}
-                    why = ""
+                    why, status = "", "established"
                     break
                 if reason:
                     why = reason
@@ -396,8 +433,7 @@ def run_states(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
                     "values_detail": values,
                     "published_at": published["generated_at"] if published else None,
                     "published_written_at": published["written_at"] if published else None,
-                    "loaded": seen, "loaded_status": "established" if seen else
-                    ("not_published" if not published else "not_established"),
+                    "loaded": seen, "loaded_status": status,
                     "loaded_why": why})
     return out
 
@@ -928,7 +964,9 @@ def render_html(r: dict) -> str:
                 x["test_id"] + (f" ({x['title']})" if x["title"] else ""), x["run_id"], x["rev"],
                 _t(x["imported_at"]), checked,
                 f"{_t(x['published_at'])} / {_t(x['published_written_at'])}"
-                if x["published_at"] else "not yet", loaded)) + "</tr>")
+                if x["published_at"] else ("unknown: the history does not reach back"
+                                           if x["loaded_status"] == "unknown" else "not yet"),
+                loaded)) + "</tr>")
         out.append("</table>")
     else:
         out.append("<p>No Test Center run imported yet.</p>")

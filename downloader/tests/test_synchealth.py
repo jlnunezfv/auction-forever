@@ -71,7 +71,7 @@ def test_states_4_to_7_with_the_time_each_was_observed(tmp_path):
     [r] = synchealth.run_states(db.conn)
     assert r["imported_at"] == NOW and r["published_at"] is None and r["loaded"] is None
     assert r["checked"] in ("no_problem_detected", "problems_found")
-    assert r["loaded_status"] == "not_published"
+    assert r["loaded_status"] == "unknown"      # no publication history at all yet
     # state 6: a Data.lua with the receipt
     _publish(db, tmp_path, NOW + 100)
     [r] = synchealth.run_states(db.conn)
@@ -457,3 +457,46 @@ def test_values_cut_are_in_the_integrity_summary(tmp_path):
     assert r["values_unavailable"] >= 1
     g = synchealth.for_game(db.conn, NOW + 100)
     assert g["installs"]["i1"]["runs"]["i1:s1:r1"].endswith(f"v{r['values_unavailable']}")
+
+
+# ---- review of b086aa7: B1 (no cap on the lookups), B2 (gap marker durable) -----------
+
+def test_an_established_run_stays_established_after_200_later_publications(tmp_path):
+    db = make_db(tmp_path)
+    _import(db, _raw([rec(1, "run_start")], [_run()]))
+    _publish(db, tmp_path, NOW + 100)
+    _reimport(db, [_load(db, NOW + 100)])
+    assert synchealth.run_states(db.conn)[0]["loaded_status"] == "established"
+    e = _published_entry(db, NOW + 100)
+    rows = [(NOW + 200 + i, NOW + 200 + i, json.dumps({"i1": dict(e, runs={})}))
+            for i in range(250)]
+    db.conn.executemany("INSERT INTO sync_publish_log (generated_at, written_at, outcome,"
+                        " app_version, receipt) VALUES (?, ?, 'written', 'x', ?)", rows)
+    db.conn.commit()
+    [r] = synchealth.run_states(db.conn)
+    assert r["published_at"] == NOW + 100 and r["loaded_status"] == "established"
+
+
+def test_a_history_that_does_not_reach_back_is_unknown_not_unpublished(tmp_path):
+    db = make_db(tmp_path)
+    _import(db, _raw([rec(1, "run_start")], [_run()]), now=NOW)
+    db.conn.execute("INSERT INTO sync_publish_log (generated_at, written_at, outcome, app_version,"
+                    " receipt) VALUES (?, ?, 'written', 'x', '{}')", (NOW + 900, NOW + 900))
+    db.conn.commit()
+    [r] = synchealth.run_states(db.conn)
+    assert r["loaded_status"] == "unknown" and "does not reach back" in r["loaded_why"]
+    _import(db, _raw([rec(1, "run_start")], [_run(rev=2)]), data=b"z", mtime="9", now=NOW + 1000)
+    assert synchealth.run_states(db.conn)[0]["loaded_status"] == "not_published"
+
+
+def test_the_gap_marker_is_not_lost_with_a_callers_rollback(tmp_path, monkeypatch):
+    db = make_db(tmp_path)
+    monkeypatch.setattr(synchealth, "_failed_writes", 2)
+    _caller_row(db)                                  # a caller transaction is open
+    synchealth.record_import(db.conn, PATH, None, error="locked", now=NOW)
+    db.conn.rollback()                               # the caller rolls back
+    assert synchealth._failed_writes == 2            # not forgotten
+    synchealth.record_import(db.conn, PATH, None, error="busy", now=NOW + 1)  # no transaction
+    assert not db.conn.in_transaction and synchealth._failed_writes == 0
+    gaps = db.conn.execute("SELECT error FROM sync_import_log WHERE outcome='history_gap'").fetchall()
+    assert gaps == [("2 sync history write(s) failed before this time",)]

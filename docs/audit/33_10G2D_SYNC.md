@@ -16,7 +16,7 @@
 | Findings | §3, §12. Main finding: of the seven states the game can see only 1 and 7; 2 is inferred; 3–6 are only visible in the app. The empty `tc.defs` bug (found here, fixed by the coordinator in `c1733bf`) was a real failure that looked like corruption. |
 | Expected discoveries tested | All five, §12 |
 | Contrary findings | §12: "better feedback reduces reloads" is not testable off-line; "pending vs failure" was confirmed but one apparent corruption was a real bug |
-| Tests executed | At the review corrections: addon 478 OK; app 1,239 passed, 0 skipped (GUI included; was 1,226 before the 13 new review tests); ruff and mypy clean. Local C+D merge: app 1,266 passed. |
+| Tests executed | After B1/B2: addon 478 OK; app 1,242 passed, 0 skipped (GUI included; was 1,226 before the 13 new review tests); ruff and mypy clean. Local C+D merge: app 1,266 passed. |
 | CI status | See PR |
 | PR link | See PR |
 | Known limitations | §13 |
@@ -62,6 +62,21 @@
 **Regression tests:** logging does not commit the caller's work (publication and import); a failed write keeps the caller's work and shows as a gap; an unknown Data.lua and a missing import row make the history incomplete; values cut appear in the integrity summary and the `sync` field; `ReloadGuardTest` (unsafe, failing check, safe).
 
 **Residual limitations.** A history row written inside a caller's transaction that the caller later rolls back is lost. It then shows as an incomplete history, not silently. The failure counter lives in the process that failed and is written at its next successful write. If that process ends first, the gap is found only through the structural checks.
+
+### Follow-up review of `b086aa7` (separate reviewer): B1 and B2, **both confirmed and fixed**
+
+The reviewer closed P0-108 (every identity case gives "not established"; receipt v2 untouched) and the transaction check (the logger never commits or rolls back the caller; Data.lua byte-identical apart from `sync`). It found two new blockers:
+
+- **B1 (P1).** `run_states` looked publications up through `_publications()`, which returns the newest 200 rows, while the history keeps 90 days. After 200 later publications, an established run fell back to "not published yet". **Fix:** the per-run lookups no longer have a cap:
+  - publications naming the run (`instr(receipt, run_id)`), then the exact match;
+  - publications of the loaded generation;
+  - every game `receipt` record of the installation.
+  When no publication lists the run and the publication history starts after the run's import, or there is no history at all, stage 6/7 is `unknown` ("the publication history does not reach back"), not `not_published`.
+  Tests: `test_an_established_run_stays_established_after_200_later_publications` (250 later publications) and `test_a_history_that_does_not_reach_back_is_unknown_not_unpublished`.
+- **B2 (P2).** The failed-write counter was reset as soon as its marker row was written, even inside a caller's transaction that could still be rolled back. **Fix:** the marker is written only when no caller transaction is open, so our own release commits it. The counter goes down only after that commit (`_settle`).
+  Test: `test_the_gap_marker_is_not_lost_with_a_callers_rollback`.
+
+Tests after B1/B2: addon 478 OK; app 1,242 passed (1,239 + 3); ruff and mypy clean. `for_game` takes 8.3 ms and `report` 9.2 ms at 60 runs (unchanged).
 
 ### Migration 30 vs 29 (Part VII): **Confirmed**
 
