@@ -75,6 +75,20 @@ class VerdictsTest(BrokerTestCase):
         self.assertIn("|cffunknown[?] inconclusive|r tc.no_post_sent", text)
         self.assertIn("|cffok[OK] pass|r", text)
 
+    def test_v2_shows_test_title_first_publication_time_and_stale_results(self):
+        runs = {"i1:s1:r1": RUNS["i1:s1:r1"] + "|TC-02|Guided run across an expected reload|3|"
+                "0.0.old|outdated|build the evidence package"}
+        tv = self.load(verdicts_lua(runs))
+        self.assertEqual(tv.state, "ok")
+        text = re.sub(r"\|c[0-9a-f]{8}|\|r", "", "\n".join(tv.PageLines().values()))
+        first = [l for l in text.split("\n") if l.startswith("TC-02")][0]
+        self.assertTrue(first.startswith("TC-02  Guided run across an expected reload:"))
+        self.assertLess(text.index("TC-02  Guided"), text.index("Run i1:s1:r1"))
+        self.assertIn("Results published by the app at", text)
+        self.assertIn("made on Price Broker 0.0.old, not on this release", text)
+        self.assertIn("evidence package is outdated", text)
+        self.assertIn("Next: build the evidence package", text)
+
     def test_older_app_and_malformed_field(self):
         tv = self.load(None)
         self.assertEqual(tv.state, "none")

@@ -1,17 +1,18 @@
 {
  "conflicts": 0,
- "evidence_fingerprint": "fffe103de4e8f29720ba915ad918549a946b48002e6268762be1921b0280aa60",
+ "evidence_fingerprint": "1e4d24d4b5e2ce32744a58bbc578cd909e3a17f74a90bfdb67e99e7c04314acb",
  "files": {
-  "derived/assertions.json": "16a8d2251890106d8a7cc3bca9370a763c30771c2810846b6ed59a17ced544b5",
+  "derived/assertions.json": "db58033d01e6e23dc7ab3cacdfd3c3a3fca9d4900ee1bc818a1d68988e241d7d",
   "derived/evidence.json": "a171c8f763b626d0db20328da5e5d92b62dbd28eae01be37d0206702ea656c22",
-  "derived/verdict.json": "330fdf73724411a1886a9ecbb45a6a64626b1287e8f97359600aa90e183445f3",
+  "derived/verdict.json": "90045866d7c80750bdf8f2ef2a8aa14f47ff7ac692eaf5a3279cf099008e865d",
   "raw/conflicts.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
   "raw/definition.txt": "497f008fdfab4b6178d779ce5df53335550551c970ae2a5b156e55aa53a4f081",
+  "raw/inputs.json": "817320c8996f20d89b64cc1fae785697792bc9be1a20a379359dbb1e711db382",
   "raw/receipts.json": "0700b113689c6df442c2dfd1a43acc0691bb16eb3ecfbd4cc05f2f0763a394c3",
   "raw/records.json": "0d567c888d0ce932208ccae7d887ad4af87092c6790b952d5ea2cda66a954337",
   "raw/run_revisions.json": "b0e15c2a91a780cce829a272b9e3764b3411b1cd9792b7bd5eb93e5825ab10b3",
   "raw/sources.json": "2931e0f1fc3582d66304222bee31c6b404887637d335966cfc1c110ebbdc38d5",
-  "summary.md": "d93d6267502e27b47918e2b5c3ee8d64d5cc80e72776fe4b319d54265e492343"
+  "summary.md": "5f133b1e5157c32265ad643d81f86c119e66fc7a398334b8d02c7079ac07aea5"
  },
  "known_gaps": [],
  "layout": 1,
@@ -70,6 +71,7 @@
   ],
   "trace_at_start": "trace off"
  },
+ "reproduction": "assertions.replay(raw/inputs.json) gives derived/assertions.json (evidencepkg.reproduce); hashes show the files were not changed after the package was built, not that the game's records are authentic",
  "results": {
   "assertions": {
    "tc.checkpoint_at_expected_reload": "pass",
@@ -107,7 +109,7 @@
    "tc.no_seq_gap": 1,
    "tc.run_record_complete": 1
   },
-  "engine": "10g2c-1",
+  "engine": "10g2c-2",
   "verdict": "10g2c-1"
  }
 }

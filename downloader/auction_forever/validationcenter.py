@@ -514,37 +514,64 @@ def verdicts_html(vs: dict) -> list[str]:
         return out
     out.append("<table border='0' cellspacing='0' cellpadding='3'><tr><th>Test</th><th>Run</th>"
                + "".join(f"<th>{e(t)}</th>" for _k, t in DIMENSIONS)
-               + "<th>Package</th><th>Summary</th></tr>")
+               + "<th>Package</th><th>Summary</th><th>Next action</th></tr>")
     for r in runs:
         pkg = r["package"]
-        ptxt = (pkg["current"][:12] + ("" if pkg["matches_evidence"] else " (outdated)")) \
-            if pkg["current"] else "none"
+        if not pkg["current"]:
+            ptxt = "none"
+        elif not pkg["matches_evidence"]:
+            ptxt = pkg["current"][:12] + " (outdated: build again)"
+        else:
+            ptxt = pkg["current"][:12] + f" ({pkg['integrity'].replace('_', ' ')})"
+        execution = _sym(r["execution"]["value"]) + (" (steps done, not a verdict)" if
+                                                     r["execution"]["value"] == "done" else "")
+        cells = [execution] + [_sym(r[k]["value"]) for k, _t in DIMENSIONS[1:]]
         out.append("<tr>" + f"<td>{e(r['test_id'])} v{e(str(r['test_version']))}</td>"
                    f"<td>{e(r['run_id'])}</td>"
-                   + "".join(f"<td>{e(_sym(r[k]['value']))}</td>" for k, _t in DIMENSIONS)
-                   + f"<td>{e(ptxt)}</td><td><b>{e(r['label'])}</b></td></tr>")
+                   + "".join(f"<td>{e(c)}</td>" for c in cells)
+                   + f"<td>{e(ptxt)}</td><td><b>{e(r['label'])}</b></td>"
+                   f"<td>{e(r.get('next_action', ''))}</td></tr>")
     out.append("</table>")
     for r in runs:
+        ni = [a for a in r["technical"]["assertions"] if a["version"] == 0]
+        release = ("acceptance of the installed release" if r.get("passed_for_installed") else
+                   r["versions"]["scope"])
         out.append(f"<p><b>{e(r['test_id'])} {e(r['run_id'])}</b>: {e(r['label'])}."
-                   f" Scope: {e(r['versions']['scope'])}.</p><ul>")
+                   f" Release: {e(release)}. Evidence: {e(r['evidence']['value'])}"
+                   + (f" ({len(r['evidence'].get('gaps') or [])} gap(s))"
+                      if r["evidence"].get("gaps") else "")
+                   + (f". <b>{len(ni)} assertion(s) not implemented</b> (inconclusive)"
+                      if ni else "") + ".</p><ul>")
         for a in r["technical"]["assertions"]:
             cov = a.get("coverage") or {}
             ctext = ("" if not cov.get("required") else " Coverage established." if
                      cov.get("established") else " Coverage NOT established: "
                      + "; ".join(cov.get("missing") or []) + ".")
+            scope = f" Scope: {cov['scope']}." if cov.get("scope") else ""
             out.append(f"<li>{e(_sym(a['status']))} {e(a['id'])} (v{a['version']}):"
-                       f" {e('; '.join(a['reasons']))}.{e(ctext)}</li>")
+                       f" {e('; '.join(a['reasons']))}.{e(ctext)}{e(scope)}</li>")
         if not r["technical"]["assertions"]:
             out.append(f"<li>{e(r['technical'].get('note') or 'no assertion')}</li>")
+        for g in (r["evidence"].get("gaps") or [])[:10]:
+            out.append(f"<li>[?] evidence gap: {e(g)}</li>")
+        for x in r["observation"].get("invalid") or []:
+            out.append(f"<li>[?] answer not counted: {e(x)}</li>")
         if r.get("review_required"):
             out.append("<li>[!] The player's observation and the technical result disagree:"
                        " review required.</li>")
+        acc = r.get("acceptance") or {}
+        if acc.get("value") == "accepted_with_known_failure":
+            out.append(f"<li>[!] Accepted with known failure (not Passed): reason"
+                       f" {e(str(acc.get('reason')))}; scope {e(str(acc.get('scope')))};"
+                       f" limitation {e(str(acc.get('limitation')))}.</li>")
+        for p in r["package"].get("integrity_problems") or []:
+            out.append(f"<li>[X] package: {e(p)}</li>")
         for d in r.get("earlier_decisions") or []:
             out.append(f"<li>Package {e(d['package'][:12])}: {d['reviews']} review(s),"
                        f" {d['acceptances']} acceptance(s), {e(d['note'])}.</li>")
         for h in r.get("historical") or []:
-            out.append(f"<li>Historical result (project reference, not this run):"
-                       f" {e(str(h['session']))} {e(str(h['result']))}"
+            out.append(f"<li>Historical result (project reference, not this run and not an"
+                       f" acceptance): {e(str(h['session']))} {e(str(h['result']))}"
                        f" ({e(str(h['provenance']))}).</li>")
         out.append("</ul>")
     return out

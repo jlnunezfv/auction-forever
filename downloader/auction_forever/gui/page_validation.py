@@ -7,9 +7,10 @@ never changes a price, a setting or a result."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
                                QPushButton, QTextBrowser, QVBoxLayout)
 
 from .. import __version__, evidencepkg, testcatalog, testcenter, validationcenter, verdicts
@@ -248,8 +249,10 @@ class ValidationPage(Page):
         intro = QLabel(
             "Record the review made by the independent reviewer, as written in its source."
             " Claude never records a review of its own work." if review else
-            "Your decision as Product Owner, bound to this evidence package. A technical fail"
-            " cannot be accepted as passed: use 'accepted with known failure' and say why.")
+            "Your own decision as Product Owner, bound to this evidence package (the app never"
+            " infers it). A technical fail stays a fail: 'accepted with known failure' is an"
+            " exception, not Passed, and needs a reason, its scope and the limitation."
+            " Not applicable is not Passed either.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         form = QFormLayout()
@@ -259,6 +262,34 @@ class ValidationPage(Page):
                             f" {r['package']['current'][:12]}  — {r['label']}",
                             r["package"]["current"])
         form.addRow("Run / package", run_box)
+        # C2: the exact package identity, copyable, and its folder
+        ident = QLineEdit()
+        ident.setReadOnly(True)
+        root = self.shared.store.db_path.parent / "evidence"
+        by_sha = {r["package"]["current"]: r for r in runs}
+
+        def show_identity():
+            ident.setText(run_box.currentData() or "")
+
+        run_box.currentIndexChanged.connect(lambda _i: show_identity())
+        show_identity()
+        form.addRow("Package identity", ident)
+        tools = QHBoxLayout()
+        copy = QPushButton("Copy package identity")
+        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(ident.text()))
+        folder = QPushButton("Open evidence folder")
+
+        def open_folder():
+            r = by_sha.get(run_box.currentData())
+            pkgs = verdicts.packages(self.data._connect(), r["run_id"]) if r else []
+            rel = next((p["folder"] for p in pkgs if p["package_sha"] == ident.text()), None)
+            if rel:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(root / rel)))
+
+        folder.clicked.connect(open_folder)
+        tools.addWidget(copy)
+        tools.addWidget(folder)
+        form.addRow("", tools)
         choice = QComboBox()
         for v in (verdicts.REVIEW_FINDINGS if review else verdicts.ACCEPTANCE):
             choice.addItem(v.replace("_", " "), v)
@@ -275,6 +306,15 @@ class ValidationPage(Page):
                                 " known failure)")
         text.setFixedHeight(80)
         form.addRow("Note" if review else "Reason", text)
+        # C3: a known failure states what it covers and the limitation accepted
+        scope = QLineEdit()
+        scope.setPlaceholderText("what this decision covers (required for a known failure)")
+        limitation = QLineEdit()
+        limitation.setPlaceholderText("the limitation you accept (required for a known"
+                                      " failure)")
+        if not review:
+            form.addRow("Scope", scope)
+            form.addRow("Limitation", limitation)
         lay.addLayout(form)
         note = QLabel("")
         note.setWordWrap(True)
@@ -296,7 +336,9 @@ class ValidationPage(Page):
                                                 text.toPlainText())
                 else:
                     args = verdicts.acceptance_args(conn, run_box.currentData(),
-                                                    choice.currentData(), text.toPlainText())
+                                                    choice.currentData(), text.toPlainText(),
+                                                    scope=scope.text(),
+                                                    limitation=limitation.text())
             except ValueError as exc:
                 note.setText(f"Not recorded: {exc}")
                 return

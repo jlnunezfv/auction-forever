@@ -1,0 +1,448 @@
+{
+ "[\"SELECT * FROM tc_run WHERE run_id=?\", [\"d764c8ccb900:6955b900-1-e9:r1\"]]": {
+  "cols": [
+   "run_id",
+   "install",
+   "test_id",
+   "test_version",
+   "test_sha",
+   "catalog_sha",
+   "state",
+   "step",
+   "rev",
+   "started_at",
+   "updated_at",
+   "character",
+   "market",
+   "data_generated_at",
+   "trace",
+   "reloads",
+   "overflow",
+   "lost",
+   "capture_errors",
+   "deviations",
+   "coverage",
+   "answers",
+   "deadline",
+   "adhoc",
+   "why",
+   "title",
+   "checkpoints",
+   "checkpoints_dropped",
+   "file_sha256",
+   "imported_at"
+  ],
+  "rows": [
+   [
+    "d764c8ccb900:6955b900-1-e9:r1",
+    "d764c8ccb900",
+    "TC-02",
+    1,
+    "862da4d4",
+    "91372968b0fcd673da49edb6d6843632cea7ce8a777824e98807edfbe997f93c",
+    "done",
+    4,
+    8,
+    1767225600,
+    1767225660,
+    "Tester-Testrealm",
+    "pve_horde",
+    1767218400,
+    "",
+    1,
+    0,
+    0,
+    0,
+    0,
+    "",
+    "1=a",
+    1767312000,
+    0,
+    "steps done (not a verdict)",
+    "",
+    "[\"1:1767225600:6955b900-1-e9:9:step\", \"2:1767225660:6955b93c-2-32:7:expected_reload\", \"3:1767225660:6955b93c-2-32:15:step\"]",
+    0,
+    "07a938a4f5d11242008d7b4e9d3e72e3d926c9ed4026fd170f00e2bae3148c60",
+    1797000000
+   ]
+  ]
+ },
+ "[\"SELECT COUNT(*) FROM tc_event WHERE install=? AND session=? AND seq BETWEEN ? AND ?\", [\"d764c8ccb900\", \"6955b900-1-e9\", 2, 14]]": {
+  "cols": [
+   "COUNT(*)"
+  ],
+  "rows": [
+   [
+    13
+   ]
+  ]
+ },
+ "[\"SELECT COUNT(*) FROM tc_event WHERE install=? AND session=? AND seq BETWEEN ? AND ?\", [\"d764c8ccb900\", \"6955b900-1-e9\", 5, 8]]": {
+  "cols": [
+   "COUNT(*)"
+  ],
+  "rows": [
+   [
+    4
+   ]
+  ]
+ },
+ "[\"SELECT COUNT(*) FROM tc_event WHERE install=? AND session=? AND seq BETWEEN ? AND ?\", [\"d764c8ccb900\", \"6955b93c-2-32\", 1, 19]]": {
+  "cols": [
+   "COUNT(*)"
+  ],
+  "rows": [
+   [
+    19
+   ]
+  ]
+ },
+ "[\"SELECT COUNT(*) FROM tc_rejected r JOIN tc_file_state f ON f.last_ok_sha256 = r.file_sha256 WHERE r.part='tev' AND f.installs LIKE ?\", [\"%\\\"d764c8ccb900\\\"%\"]]": {
+  "cols": [
+   "COUNT(*)"
+  ],
+  "rows": [
+   [
+    0
+   ]
+  ]
+ },
+ "[\"SELECT posted_at, item_id, quantity, market FROM my_posts WHERE region=? AND character=? AND posted_at BETWEEN ? AND ?\", [\"eu\", \"Tester-Testrealm\", 1767225600, 1767225660]]": {
+  "cols": [
+   "posted_at",
+   "item_id",
+   "quantity",
+   "market"
+  ],
+  "rows": []
+ },
+ "[\"SELECT raw FROM tc_def WHERE test_sha=?\", [\"862da4d4\"]]": {
+  "cols": [
+   "raw"
+  ],
+  "rows": [
+   [
+    "T\tTC-02\t1\treload_expected\ttest_center\tP0\t4\t0\t0\t1\t1\t24\t\tGuided run across an expected reload\nP\tdata\tgame\tapp_data\t\t1\t-\t0\t-\tThe app's data file is loaded\nP\tah\tgame\tah_open\t\t1\t-\t0\t-\tThe auction house is open\nS\tbrowse\tnot_allowed\tah,calls\t0\t-\t0\tIn the Sell tab, click any item in your bags and wait until its auctions are shown. Do not post it.\nS\tsave\texpected\t\t0\t-\t0\tPress Save evidence (Reload UI) in this panel. The run continues after the reload.\nS\tafter\tallowed\tah\t0\t-\t0\tAfter the reload, open the auction house again and click the Sell tab.\nO\tAfter the reload, did the panel show the run at its third step without asking you to start again?\nA\ttc.run_record_complete\nA\ttc.checkpoint_at_expected_reload\nA\ttc.no_seq_gap\nA\ttc.no_post_sent\nR\tnone: nothing is posted or bought"
+   ]
+  ]
+ },
+ "[\"SELECT session, seq, kind, at, values_json, flags_json, run_id FROM tc_event WHERE run_id=? ORDER BY session, seq\", [\"d764c8ccb900:6955b900-1-e9:r1\"]]": {
+  "cols": [
+   "session",
+   "seq",
+   "kind",
+   "at",
+   "values_json",
+   "flags_json",
+   "run_id"
+  ],
+  "rows": [
+   [
+    "6955b900-1-e9",
+    2,
+    "run_start",
+    1767225600,
+    "[\"TC-02\", \"1\", \"862da4d4\", \"91372968b0fcd673da49edb6d6843632cea7ce8a777824e98807edfbe997f93c\", \"1767218400\", \"Tester-Testrealm\", \"pve_horde\", \"test\", \"smart;8h;auto\", \"trace off\", \"1767222000\", \"\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    3,
+    "prereq",
+    1767225600,
+    "[\"data\", \"game\", \"ok\", \"checked now\", \"verified\", \"start\", \"\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    4,
+    "prereq",
+    1767225600,
+    "[\"ah\", \"game\", \"ok\", \"checked now\", \"verified\", \"start\", \"the auction house is not open\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    5,
+    "step",
+    1767225600,
+    "[\"1\", \"browse\", \"not_allowed\", \"running\", \"0\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    6,
+    "capture_on",
+    1767225600,
+    "[\"1\", \"ah calls\", \"\", \"\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    7,
+    "ev",
+    1767225600,
+    "[\"COMMODITY_SEARCH_RESULTS_UPDATED\", \"2589\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    8,
+    "step_done",
+    1767225600,
+    "[\"1\", \"browse\", \"player_done\", \"0\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    9,
+    "checkpoint",
+    1767225600,
+    "[\"1\", \"step\", \"Tester-Testrealm\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    10,
+    "step",
+    1767225600,
+    "[\"2\", \"save\", \"expected\", \"running\", \"0\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    11,
+    "prereq_check",
+    1767225600,
+    "[\"data\", \"game\", \"ok\", \"checked now\", \"verified\", \"step\", \"\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    12,
+    "prereq_check",
+    1767225600,
+    "[\"ah\", \"game\", \"ok\", \"checked now\", \"verified\", \"step\", \"the auction house is not open\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    13,
+    "capture_off",
+    1767225600,
+    "[\"1\", \"0\", \"0\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b900-1-e9",
+    14,
+    "save_requested",
+    1767225600,
+    "[\"2\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    2,
+    "session",
+    1767225660,
+    "[\"Tester-Testrealm\", \"pve_horde\", \"test\", \"running\", \"2\", \"1767218400\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    3,
+    "reload_seen",
+    1767225660,
+    "[\"2\", \"expected\", \"saved\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    4,
+    "load_kind",
+    1767225660,
+    "[\"reload\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    5,
+    "prereq_check",
+    1767225660,
+    "[\"data\", \"game\", \"ok\", \"checked now\", \"verified\", \"reload\", \"\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    6,
+    "continuation",
+    1767225660,
+    "[\"2\", \"continued\", \"reload\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    7,
+    "checkpoint",
+    1767225660,
+    "[\"2\", \"expected_reload\", \"Tester-Testrealm\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    8,
+    "step_done",
+    1767225660,
+    "[\"2\", \"save\", \"reload_observed\", \"60\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    9,
+    "step",
+    1767225660,
+    "[\"3\", \"after\", \"allowed\", \"running\", \"0\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    10,
+    "prereq_check",
+    1767225660,
+    "[\"data\", \"game\", \"ok\", \"checked now\", \"verified\", \"step\", \"\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    11,
+    "prereq_check",
+    1767225660,
+    "[\"ah\", \"game\", \"not ok\", \"checked now\", \"verified\", \"step\", \"the auction house is not open\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    12,
+    "capture_on",
+    1767225660,
+    "[\"3\", \"ah\", \"\", \"\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    13,
+    "ev",
+    1767225660,
+    "[\"AUCTION_HOUSE_SHOW\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    14,
+    "step_done",
+    1767225660,
+    "[\"3\", \"after\", \"player_done\", \"0\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    15,
+    "checkpoint",
+    1767225660,
+    "[\"3\", \"step\", \"Tester-Testrealm\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    16,
+    "observing",
+    1767225660,
+    "[\"1\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    17,
+    "capture_off",
+    1767225660,
+    "[\"3\", \"0\", \"0\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    18,
+    "observation",
+    1767225660,
+    "[\"1\", \"as expected\", \"After the reload, did the panel show the run at its third step without asking you to start again?\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ],
+   [
+    "6955b93c-2-32",
+    19,
+    "stop",
+    1767225660,
+    "[\"steps done (not a verdict)\", \"0\", \"0\", \"0\", \"0\"]",
+    "{\"truncated\": [], \"unsupported\": {}, \"dropped\": 0}",
+    "d764c8ccb900:6955b900-1-e9:r1"
+   ]
+  ]
+ },
+ "[\"testcenter.run_evidence d764c8ccb900:6955b900-1-e9:r1\", []]": {
+  "value": {
+   "answers_missing": 0,
+   "assertion_coverage": "not_evaluated",
+   "assertion_coverage_note": "not evaluated: which records, capture windows and argument values a negative assertion needs is defined per assertion in delivery C (10G.2-C); a run without detected capture problems is not thereby sufficient evidence",
+   "classes": {
+    "contradictions": [],
+    "missing_capture_windows": [],
+    "missing_control_records": [],
+    "missing_records": [],
+    "other": [],
+    "run_end": []
+   },
+   "deviations": [],
+   "no_capture_problem_detected": true,
+   "note": "no capture problem detected (not coverage, not sufficient evidence; assertion coverage not evaluated)",
+   "problems": [],
+   "state": "done",
+   "values_cut_or_unsupported": 0,
+   "values_unavailable": {
+    "dropped": 0,
+    "records_with_flags": 0,
+    "truncated": 0,
+    "unsupported": 0
+   }
+  }
+ }
+}

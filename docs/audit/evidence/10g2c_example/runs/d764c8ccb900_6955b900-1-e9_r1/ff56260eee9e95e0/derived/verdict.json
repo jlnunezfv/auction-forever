@@ -14,7 +14,10 @@
   "answers": {
    "1": "a"
   },
-  "note": "1 of 1 answered",
+  "invalid": [],
+  "missing": [],
+  "note": "1 of 1 required answer(s) valid",
+  "required": 1,
   "value": "as_expected"
  },
  "review_required": false,
@@ -37,8 +40,8 @@
    "tc.run_record_complete": 1
   },
   "data_generated_at": 1767218400,
-  "engine": "10g2c-1",
-  "scope": "current",
+  "engine": "10g2c-2",
+  "scope": "the installed release is not known: the run was made on Price Broker test",
   "verdict": "10g2c-1"
  }
 }

@@ -244,10 +244,16 @@ def test_a_technical_fail_is_never_accepted_as_passed(tmp_path):
         verdicts.acceptance_args(db.conn, pkg["package_sha"], "accepted")
     with pytest.raises(ValueError, match="reason"):
         verdicts.acceptance_args(db.conn, pkg["package_sha"], "accepted_with_known_failure")
+    with pytest.raises(ValueError, match="scope"):     # C3: reason, scope and limitation
+        verdicts.acceptance_args(db.conn, pkg["package_sha"], "accepted_with_known_failure",
+                                 "cosmetic")
     db.conn.execute(verdicts.ACCEPTANCE_SQL, verdicts.acceptance_args(
-        db.conn, pkg["package_sha"], "accepted_with_known_failure", "cosmetic", NOW + 1))
+        db.conn, pkg["package_sha"], "accepted_with_known_failure", "cosmetic", NOW + 1,
+        scope="TC-02 on 2.11.0 only", limitation="a post during browsing is not prevented"))
     v = verdicts.run_verdict(db.conn, "eu", rid)
     assert not v["passed"] and v["label"] == "Accepted with known failure (technical fail)"
+    assert v["acceptance"]["scope"] == "TC-02 on 2.11.0 only"
+    assert v["technical"]["value"] == "fail"           # the failure is preserved
     with pytest.raises(ValueError, match="reason"):
         verdicts.acceptance_args(db.conn, pkg["package_sha"], "not_applicable")
     with pytest.raises(ValueError, match="source"):
@@ -440,7 +446,7 @@ def test_data_lua_carries_verdicts_and_still_parses(tmp_path):
     assert data["verdicts"]["runs"][rid].split("|")[3] == "pass"
     text = broker_export.to_lua(data)
     from auction_forever import luacheck
-    assert luacheck.check(text).ok and "verdicts = { v = 1" in text
+    assert luacheck.check(text).ok and "verdicts = { v = 2" in text
 
 
 def test_verdicts_never_stop_the_prices(tmp_path, monkeypatch):
@@ -473,6 +479,36 @@ def test_migration_29_is_additive(tmp_path):
     assert migrations.latest() >= 29
     for t in ("tc_package", "tc_review", "tc_acceptance"):
         assert db.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == 0
+
+
+def test_upgrade_from_v28_keeps_every_record_and_runs_once(tmp_path):
+    """Review Part VII: a v28 database (also a restored v28 backup) with
+    Test Center evidence upgrades to 29 without changing a row; opening it
+    again runs nothing; no version is skipped."""
+    import shutil
+    case, at = _game(("TC-02",))
+    _tc02(case)
+    db = _db(tmp_path / "live")
+    _import(case, at, db)
+    tables = ("tc_event", "tc_run", "tc_run_rev", "tc_def", "tc_file_state", "my_posts",
+              "dj_decision")
+    before = {t: db.conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall()
+              for t in tables}
+    for t in ("tc_package", "tc_review", "tc_acceptance"):    # back to the v28 schema
+        db.conn.execute(f"DROP TABLE {t}")
+    db.conn.execute("UPDATE meta SET value='28' WHERE key='schema_version'")
+    db.conn.commit()
+    db.close()
+    shutil.copytree(tmp_path / "live", tmp_path / "restored")   # a v28 backup restored
+    for folder in ("live", "restored"):
+        db = _db(tmp_path / folder)
+        assert migrations.version(db.conn) == migrations.latest()
+        for t in tables:
+            assert db.conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall() == before[t]
+        for t in ("tc_package", "tc_review", "tc_acceptance"):
+            assert db.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == 0
+        assert migrations.apply(db.conn) == []                # repeated startup: nothing
+        db.close()
 
 
 # ---- contamination (27 §17.5) ---------------------------------------------------------------
@@ -639,7 +675,8 @@ def test_validation_center_shows_six_dimensions_and_the_store_writes_po_records(
     v = verdicts.run_verdict(db.conn, "eu", rid)
     assert v["passed"], v["label"]
     html = validationcenter.render_html(validationcenter.summary(db.conn, "eu"))
-    assert "[ok] approved" in html and "[ok] accepted" in html and "<b>Passed</b>" in html
+    assert "[ok] approved" in html and "[ok] accepted" in html
+    assert "<b>Passed on Price Broker test (installed release not known)</b>" in html
 
 
 def test_validation_center_verdicts_never_break_the_page(tmp_path, monkeypatch):
@@ -880,3 +917,44 @@ def test_an_answer_without_its_matching_observation_record_does_not_count(tmp_pa
     v = verdicts.run_verdict(db.conn, "eu", rid)
     assert v["observation"]["value"] == "missing"
     assert any("does not match" in x for x in v["observation"]["invalid"])
+
+
+def test_record_dialogs_show_the_package_identity_and_refuse_incomplete_decisions(tmp_path,
+                                                                                    monkeypatch):
+    pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
+    from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QLabel, QLineEdit,
+                                   QPlainTextEdit, QPushButton)
+
+    from auction_forever import validationcenter
+    from auction_forever.gui.core import Shared
+    from auction_forever.gui.page_validation import ValidationPage
+    from auction_forever.prefs import Prefs
+    QApplication.instance() or QApplication([])
+    case, at = _game(("TC-02",))
+    rid = _tc02(case, post=True)                 # a technical fail
+    db = _db(tmp_path)
+    _import(case, at, db)
+    pkg = evidencepkg.build(db.conn, "eu", rid, tmp_path / "evidence", "", NOW)
+    db.conn.execute(evidencepkg.PACKAGE_SQL, pkg["row"])
+    db.conn.commit()
+    page = ValidationPage(Shared(tmp_path / "history.db", Prefs(tmp_path / "p.json")))
+    page.result = validationcenter.summary(db.conn, "eu")
+    seen = {}
+
+    def fake_exec(dlg):
+        seen["ids"] = [w.text() for w in dlg.findChildren(QLineEdit) if w.isReadOnly()]
+        seen["buttons"] = [b.text() for b in dlg.findChildren(QPushButton)]
+        boxes = dlg.findChildren(QComboBox)
+        boxes[1].setCurrentIndex(boxes[1].findData("accepted_with_known_failure"))
+        dlg.findChildren(QPlainTextEdit)[0].setPlainText("cosmetic")
+        ok = [b for b in dlg.findChildren(QPushButton) if b.text() in ("OK", "&OK")][0]
+        ok.click()                                # no scope, no limitation: refused
+        seen["note"] = [w.text() for w in dlg.findChildren(QLabel) if "Not recorded" in w.text()]
+        return 0
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    page.record_decision("acceptance")
+    assert seen["ids"] == [pkg["package_sha"]]
+    assert "Copy package identity" in seen["buttons"] and "Open evidence folder" in seen["buttons"]
+    assert seen["note"] and "scope" in seen["note"][0]
+    assert db.conn.execute("SELECT COUNT(*) FROM tc_acceptance").fetchone()[0] == 0

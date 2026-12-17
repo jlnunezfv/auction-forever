@@ -1048,6 +1048,8 @@ CREATE TABLE IF NOT EXISTS tc_acceptance (
     run_id        TEXT NOT NULL,
     decision      TEXT NOT NULL,      -- accepted / accepted_with_known_failure / rejected / not_applicable
     reason        TEXT,               -- required for not_applicable and known failures
+    scope         TEXT,               -- what the decision covers (required for a known failure)
+    limitation    TEXT,               -- the known limitation accepted (required for a known failure)
     PRIMARY KEY (package_sha, recorded_at)
 ) WITHOUT ROWID;
 -- In-game test results recorded before the Test Center (testhistory.py):

@@ -444,7 +444,7 @@ def _v28(conn: sqlite3.Connection) -> None:
 
 @step(29, "keep the evidence packages of test runs and the reviews and acceptances of them")
 def _v29(conn: sqlite3.Connection) -> None:
-    """10G.2-C (docs/audit/31): additive only. tc_package, tc_review and
+    """10G.2-C (docs/audit/32): additive only. tc_package, tc_review and
     tc_acceptance (addon.db) come with the schema and start empty. No
     existing row is changed."""
     conn.execute("SELECT COUNT(*) FROM tc_package").fetchone()

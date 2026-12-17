@@ -18,6 +18,10 @@ ns.TestVerdicts = TV
 
 TV.FIELDS = { "label", "execution", "evidence", "technical", "observation", "review", "acceptance",
               "package", "assertions" }
+-- verdicts v 2 (review C4) adds the test's code and title, the run revision
+-- evaluated, the addon version the run was made on, the package state and
+-- the next action. A v 1 line (9 fields) is still read.
+TV.FIELDS2 = { "test", "title", "rev", "addon", "pkgstate", "next" }
 TV.CODE = { P = "pass", F = "fail", I = "inconclusive", N = "not applicable" }
 -- status shown with a word and a mark, never by colour alone
 TV.MARK = { pass = "[ok]", fail = "[X]", inconclusive = "[?]", ["not applicable"] = "[-]" }
@@ -42,12 +46,15 @@ function TV.Parse(text)
         return nil, "not a text"
     end
     local parts = Split(text, "|")
-    if #parts ~= #TV.FIELDS then
+    if #parts ~= #TV.FIELDS and #parts ~= #TV.FIELDS + #TV.FIELDS2 then
         return nil, #parts .. " fields"
     end
     local v = {}
     for i, k in ipairs(TV.FIELDS) do
         v[k] = parts[i]
+    end
+    for i, k in ipairs(TV.FIELDS2) do
+        v[k] = parts[#TV.FIELDS + i]
     end
     v.list = {}
     for item in string.gmatch(v.assertions, "[^;]+") do
@@ -103,9 +110,32 @@ local function Word(x)
     return (tostring(x or "none"):gsub("_", " "))
 end
 
--- The lines of one run (the six dimensions apart, then each assertion).
+-- Why the app's result may no longer describe the run (C4): the run changed
+-- in the game after the app evaluated it, it was made on another release,
+-- or its evidence package is outdated or does not verify.
+function TV.Stale(id, v)
+    local why = {}
+    local run = ns.TestCenter and ns.TestCenter.Run and ns.TestCenter.Run(id)
+    if run and tonumber(v.rev) and (tonumber(run.rev) or 0) > tonumber(v.rev) then
+        why[#why + 1] = "the run changed after the app checked it (reload and import again)"
+    end
+    if v.addon and v.addon ~= "" and ns.VERSION and v.addon ~= ns.VERSION then
+        why[#why + 1] = "made on Price Broker " .. v.addon .. ", not on this release (" .. ns.VERSION .. ")"
+    end
+    if v.pkgstate == "outdated" then
+        why[#why + 1] = "its evidence package is outdated: a newer one is needed"
+    elseif v.pkgstate == "damaged" then
+        why[#why + 1] = "its evidence package does not verify"
+    end
+    return why
+end
+
+-- The lines of one run: test code and title first, then the run, the six
+-- dimensions apart, each assertion, what is stale and what to do next.
 function TV.Lines(id, v)
-    local out = { id .. ":  " .. v.label,
+    local head = v.test and (v.test .. (v.title ~= "" and ("  " .. v.title) or "")) or id
+    local out = { head .. ":  " .. v.label,
+        "   Run " .. id .. (v.rev and ("  (revision " .. v.rev .. ")") or ""),
         "   Execution: " .. Word(v.execution) .. "   Evidence: " .. Word(v.evidence)
             .. "   Technical: " .. Word(v.technical),
         "   Your observation: " .. Word(v.observation) .. "   Independent review: " .. Word(v.review)
@@ -114,7 +144,21 @@ function TV.Lines(id, v)
     for _, a in ipairs(v.list) do
         out[#out + 1] = "      " .. TV.Status(a.status) .. " " .. a.id
     end
+    for _, why in ipairs(TV.Stale(id, v)) do
+        out[#out + 1] = "   " .. TV.Mark("warning", "Stale") .. " " .. why
+    end
+    if v.next and v.next ~= "" and v.next ~= "none" then
+        out[#out + 1] = "   Next: " .. v.next
+    end
     return out
+end
+
+function TV.Mark(kind, word)
+    local Style = ns.Style
+    if Style and Style.StatusText then
+        return Style.StatusText(kind, word)
+    end
+    return "[!] " .. word
 end
 
 function TV.PageLines()
@@ -126,9 +170,9 @@ function TV.PageLines()
     if TV.state == "malformed" then
         return { "The app's results could not be read (malformed). Update the app or reload." }
     end
-    local lines = { string.format("Results of the app (engine %s, written %s). Read-only: a test is Passed only"
-        .. " after its independent review and your acceptance in the app.", TV.engine,
-        TV.at and date("%Y-%m-%d %H:%M", TV.at) or "?"), " " }
+    local lines = { string.format("Results published by the app at %s (engine %s). Read-only: a test is Passed"
+        .. " only after its independent review and your acceptance in the app.",
+        TV.at and date("%Y-%m-%d %H:%M", TV.at) or "?", TV.engine), " " }
     if #TV.order == 0 then
         lines[#lines + 1] = "No run evaluated yet."
     end

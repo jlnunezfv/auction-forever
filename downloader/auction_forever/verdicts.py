@@ -52,8 +52,8 @@ GAME_ROWS = 30          # runs sent to the game in Data.lua (newest)
 
 REVIEW_SQL = ("INSERT INTO tc_review (package_sha, recorded_at, run_id, reviewer, source, finding,"
               " note) VALUES (?, ?, ?, ?, ?, ?, ?)")
-ACCEPTANCE_SQL = ("INSERT INTO tc_acceptance (package_sha, recorded_at, run_id, decision, reason)"
-                  " VALUES (?, ?, ?, ?, ?)")
+ACCEPTANCE_SQL = ("INSERT INTO tc_acceptance (package_sha, recorded_at, run_id, decision, reason,"
+                  " scope, limitation) VALUES (?, ?, ?, ?, ?, ?, ?)")
 
 
 def canonical(obj) -> str:
@@ -272,17 +272,17 @@ def run_verdict(conn: sqlite3.Connection, region: str, run_id: str,
     for p in pkgs:
         revs = _decisions(conn, "tc_review", "recorded_at, reviewer, source, finding, note",
                           p["package_sha"])
-        accs = _decisions(conn, "tc_acceptance", "recorded_at, decision, reason",
-                          p["package_sha"])
+        accs = _decisions(conn, "tc_acceptance", "recorded_at, decision, reason, scope,"
+                          " limitation", p["package_sha"])
         if p is current and current_ok:
             if revs:
                 at, who, src, finding, note = revs[-1]
                 review = {"value": finding, "reviewer": who, "source": src, "at": at,
                           "note": note, "package": p["package_sha"]}
             if accs:
-                at, decision, reason = accs[-1]
-                acceptance = {"value": decision, "reason": reason, "at": at,
-                              "package": p["package_sha"]}
+                at, decision, reason, ascope, limitation = accs[-1]
+                acceptance = {"value": decision, "reason": reason, "scope": ascope,
+                              "limitation": limitation, "at": at, "package": p["package_sha"]}
         elif revs or accs:
             earlier.append({"package": p["package_sha"], "reviews": len(revs),
                             "acceptances": len(accs),
@@ -445,21 +445,28 @@ def review_args(conn: sqlite3.Connection, package_sha: str, reviewer: str, sourc
 
 
 def acceptance_args(conn: sqlite3.Connection, package_sha: str, decision: str,
-                    reason: str = "", now: int | None = None) -> tuple:
-    """ACCEPTANCE_SQL arguments. A technical fail can only be accepted as
-    'accepted with known failure', with a reason; N/A needs a reason."""
+                    reason: str = "", now: int | None = None, scope: str = "",
+                    limitation: str = "") -> tuple:
+    """ACCEPTANCE_SQL arguments: the Product Owner's actual decision (C3). A
+    technical fail is never accepted as passed: 'accepted with known
+    failure' is an explicit exception that needs a reason, its scope and the
+    limitation accepted; not applicable needs a reason and is never Passed."""
     run_id, tech = _package(conn, package_sha)
     if decision not in ACCEPTANCE:
         raise ValueError(f"decision must be one of {', '.join(ACCEPTANCE)}")
     if decision == "accepted" and tech == "fail":
         raise ValueError("a technical fail cannot be accepted as passed: use 'accepted with"
-                         " known failure' and give the reason")
-    if decision == "accepted_with_known_failure" and tech != "fail":
-        raise ValueError("'accepted with known failure' is only for a technical fail")
-    if decision in ("not_applicable", "accepted_with_known_failure") and not reason.strip():
+                         " known failure' and give the reason, scope and limitation")
+    if decision == "accepted_with_known_failure":
+        if tech != "fail":
+            raise ValueError("'accepted with known failure' is only for a technical fail")
+        if not (reason.strip() and scope.strip() and limitation.strip()):
+            raise ValueError("a known failure needs a reason, its scope and the limitation"
+                             " accepted")
+    if decision == "not_applicable" and not reason.strip():
         raise ValueError("a reason is required")
     return (package_sha, int(time.time() if now is None else now), run_id, decision,
-            reason.strip() or None)
+            reason.strip() or None, scope.strip() or None, limitation.strip() or None)
 
 
 # -- views ------------------------------------------------------------------------------
@@ -482,11 +489,19 @@ def summary(conn: sqlite3.Connection, region: str, installed_version: str | None
 _SHORT = {"pass": "P", "fail": "F", "inconclusive": "I", "not_applicable": "N"}
 
 
+GAME_FIELDS = ("label", "execution", "evidence", "technical", "observation", "review",
+               "acceptance", "package", "assertions", "test", "title", "rev", "addon",
+               "pkgstate", "next")
+
+
 def for_game(conn: sqlite3.Connection, region: str, now: int | None = None) -> dict:
-    """Data.lua ``verdicts``: what the app concluded about the newest runs,
-    shown read-only in the game (TestVerdicts.lua). One packed string per run
-    (one Lua constant): label|execution|evidence|technical|observation|review|
-    acceptance|package(12)|assertions(id=code;...)."""
+    """Data.lua ``verdicts`` (v 2): what the app concluded about the newest
+    runs, shown read-only in the game (TestVerdicts.lua). One packed string
+    per run (one Lua constant), GAME_FIELDS joined by "|": the six
+    dimensions, the package (12), the assertions (id=code;...), the test's
+    code and title, the run revision evaluated and the addon version it ran
+    on (the game marks a result stale when its run changed since, or made on
+    another release), the package state and the next action (C4)."""
     try:
         ids = [r for (r,) in conn.execute("SELECT run_id FROM tc_run ORDER BY started_at DESC"
                                           " LIMIT ?", (GAME_ROWS,))]
@@ -499,13 +514,25 @@ def for_game(conn: sqlite3.Connection, region: str, now: int | None = None) -> d
         v = run_verdict(conn, region, rid)
         if not v.get("available"):
             continue
+        pkg = v["package"]
+        pstate = "none" if not pkg["current"] else (
+            "outdated" if not pkg["matches_evidence"] else pkg["integrity"])
+        title = ""
+        d = conn.execute("SELECT raw FROM tc_def WHERE test_sha=?",
+                         (v["definition_sha"] or "",)).fetchone()
+        for line in (d[0] if d else "").split("\n"):
+            f = line.split("\t")
+            if f[0] == "T" and len(f) >= 14:
+                title = f[13]
         parts = [v["label"], v["execution"]["value"], v["evidence"]["value"],
                  v["technical"]["value"], v["observation"]["value"], v["review"]["value"],
-                 v["acceptance"]["value"], (v["package"]["current"] or "")[:12],
+                 v["acceptance"]["value"], (pkg["current"] or "")[:12],
                  ";".join(f"{a['id']}={_SHORT[a['status']]}"
-                          for a in v["technical"]["assertions"])]
-        out[rid] = "|".join(p.replace("|", "/") for p in parts)
-    return {"v": 1, "engine": assertions.ENGINE_VERSION,
+                          for a in v["technical"]["assertions"]),
+                 v["test_id"], title, str(v["run_rev"]), v["versions"]["addon"] or "",
+                 pstate, v["next_action"]]
+        out[rid] = "|".join(str(p).replace("|", "/") for p in parts)
+    return {"v": 2, "engine": assertions.ENGINE_VERSION,
             "at": int(time.time() if now is None else now), "runs": out}
 
 
