@@ -108,12 +108,68 @@ def test_a_build_with_a_missing_step_refuses_to_update(tmp_path, monkeypatch):
         migrations.Step(first.version, first.text, lambda conn: (ran.append(14), first.run(conn))),
         migrations.Step(first.version + 2, "after a gap", lambda conn: ran.append(16))])
     assert migrations.gaps() == [first.version + 1]
+    before = path.read_bytes()
     with pytest.raises(RuntimeError, match="missing"):
         HistoryDB(path)
     assert ran == []                                        # nothing ran, nothing stamped
+    assert path.read_bytes() == before                      # not even a table was added
     conn = dbfiles.connect(path)
     assert conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "13"
     conn.close()
+    with pytest.raises(RuntimeError, match="missing"):
+        migrations.apply(dbfiles.connect(path))             # the engine refuses on its own too
+    fresh = tmp_path / "new" / "history.db"
+    with pytest.raises(RuntimeError, match="missing"):
+        HistoryDB(fresh)                                    # a new database is not made at all
+    assert not fresh.exists()
+
+
+def _files(folder):
+    """Every file under folder (the -wal and -shm side files included), with its bytes."""
+    return {str(f.relative_to(folder)): f.read_bytes() for f in sorted(folder.rglob("*")) if f.is_file()}
+
+
+def _gap(monkeypatch):
+    first = migrations.STEPS[0]
+    monkeypatch.setattr(migrations, "STEPS", [
+        first, migrations.Step(first.version + 2, "after a gap", lambda conn: None)])
+
+
+def test_no_entry_point_touches_a_database_while_a_step_is_missing(tmp_path, monkeypatch):
+    # Review of PR 138: the app compacts and splits an old database before it
+    # opens it; with a missing step none of that may run, for any layout.
+    from types import SimpleNamespace
+
+    from auction_forever import app, backup, compact
+
+    one_file = tmp_path / "one" / "history.db"
+    one_file.parent.mkdir()
+    _version_13(one_file)
+    split = tmp_path / "split" / "history.db"
+    split.parent.mkdir()
+    HistoryDB(split).close()
+    for p in (one_file, split):
+        dbfiles.connect(p).execute("PRAGMA wal_checkpoint(TRUNCATE)").close()
+    before = _files(tmp_path)
+    _gap(monkeypatch)
+    for p in (one_file, split):
+        with pytest.raises(RuntimeError, match="missing"):
+            HistoryDB(p)
+        with pytest.raises(RuntimeError, match="missing"):
+            backup.split_database(p, tmp_path / "backups")
+        with pytest.raises(RuntimeError, match="missing"):
+            compact.upgrade(p)
+        cfg = SimpleNamespace(data_path=lambda base, p=p: p.parent, backup_dir="")
+        monkeypatch.setattr(app, "load_valid_config", lambda f, cfg=cfg: (cfg, []))
+        assert app.run_console(tmp_path, tmp_path / "config.json", once=True) == 3
+    assert _files(tmp_path) == before          # same files, same bytes, no side files
+    fresh = tmp_path / "fresh"
+    cfg = SimpleNamespace(data_path=lambda base: fresh, backup_dir="")
+    monkeypatch.setattr(app, "load_valid_config", lambda f: (cfg, []))
+    assert app.run_console(tmp_path, tmp_path / "config.json", once=True) == 3
+    with pytest.raises(RuntimeError, match="missing"):
+        HistoryDB(fresh / "history.db")
+    assert not fresh.exists()                  # a new install makes no folder or file
 
 
 # -- realm-house cache ------------------------------------------------------------------

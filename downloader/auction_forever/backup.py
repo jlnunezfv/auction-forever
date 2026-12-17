@@ -442,6 +442,8 @@ def split_database(db_path: Path, folder: Path, progress=None) -> str:
     "" when nothing to do."""
     progress = progress or (lambda *_a: None)
     db_path = Path(db_path)
+    from . import migrations
+    migrations.require_complete("split the database")
     parts = [p for p in dbfiles.PARTS if dbfiles.needs_split(db_path, p)]
     if not parts:
         return ""

@@ -70,7 +70,14 @@ def run_console(base: Path, cfg_file: Path, once: bool) -> int:
     from . import statsjob
 
     db_path = cfg.data_path(base) / "history.db"
-    from . import backup, compact
+    from . import backup, compact, migrations
+
+    try:  # before any database file is opened, split or created
+        migrations.require_complete()
+    except RuntimeError as exc:
+        log.error("%s", exc)
+        print(exc)
+        return 3
 
     for step in (compact.upgrade, compact.give_space_back):  # first start of the compact table
         try:
