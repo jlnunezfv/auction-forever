@@ -7,13 +7,13 @@
 | Workstream | 10G.2-F3 Scanner UX redesign |
 | Branch | `claude/10g2f3-scanner-ux` |
 | Baseline | `main` 44b8eb9 (PR 126 merged) |
-| Status | **Awaiting independent review** (design approved by the PO 16-12; implemented and tested in the mock; not tried in game) |
+| Status | **Awaiting independent review** of the corrections P1-113 and P1-114 (§13); architecture and UX direction approved 17-12; merge not authorized; not tried in game |
 | Scope completed | Audit, design, mockups, PO decisions (§6), implementation (§12), 26 new tests, report |
 | Remaining | Independent review; release PR 38 assigns the Scanner version; in-game acceptance (§9) |
 | Dependencies | Design system: cherry-picked the coordinator's shell commits 40b862f, 9c9fc12, a2549f5, 4821686 (PR 129; identical, so they merge cleanly whichever lands first). No dependency on F1/D/E code: they code against the API v2 contract. |
 | Shared-file changes | None outside `addon/AuctionForeverScanner/*`, `addon/tests/test_scanner_ux.py`, the four Scanner window tests in `addon/tests/test_addon.py` (updated to the new window) and docs. The cherry-picked commits are the coordinator's. |
 | Decisions requiring coordination | Contracts in §5 (agreed with F1, D, E on 16-12) |
-| CI | Addon tests 473 OK locally (436 at baseline + coordinator's shell tests + 26 F3) |
+| CI | Addon tests 485 OK locally on main c518144 + this branch (34 in test_scanner_ux.py) |
 | Operational acceptance | Not started |
 
 Mockups: `docs/audit/ux/f3/f3_scanner_mockups.html` rendered to `f3_00…f3_10*.png`. They are **prototypes, not game screenshots**; values are illustrative and frame sizes approximate.
