@@ -202,7 +202,7 @@ Main ends at section 41 (Test Center). Assigned, in merge order: **42 = C** (ver
 | D `eb44c31` | 1226 passed | 0 | CI log of PR 131 |
 | This revision | 1211 | 0 | local |
 
-+1 on `main` is `c1733bf`'s regression test; +2 here are the migration-gap tests. The "1192 passed, 4 skipped" in report 32 was C's local run of its branch before `main` was merged in, in C's own container; the CI run of the same suite on C's head has 1236 passed and no skips. C explains its local skips in report 32. CI uses the same command as the local runs (`python -m pytest -q tests`, Qt offscreen), so GUI tests are included in both. A green CI is not claimed as regression equivalence: the economic golden tests (Data.lua byte-identical, sell/buy behaviour scenarios) are named in each report.
++1 on `main` is `c1733bf`'s regression test; +2 here are the migration-gap tests. The "1192 passed, 4 skipped" in report 32 was C's local run of its branch before `main` was merged in, in C's own container; the CI run of the same suite on C's head has 1236 passed and no skips. The 4 local skips were whole GUI modules (`test_gui`, `test_checks_page`, `test_freshness`, `test_reconfigure`) skipped because C's container lacked libEGL; with the system libraries and offscreen Qt, C's corrected head gives 1252 passed, 0 skipped (report 32 §17). CI uses the same command as the local runs (`python -m pytest -q tests`, Qt offscreen), so GUI tests are included in both. A green CI is not claimed as regression equivalence: the economic golden tests (Data.lua byte-identical, sell/buy behaviour scenarios) are named in each report.
 
 ### 10.4 Shared reload guard (from F3's P1-114)
 
