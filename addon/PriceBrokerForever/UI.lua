@@ -447,6 +447,7 @@ function UI:CreateSettingsBar(panel)
         if self.elapsed >= 1 then
             self.elapsed = 0
             UI:RefreshScanner()
+            UI:CheckPostStatus()
         end
     end)
     self.strip = { text = strip, scan = scan, send = send }
@@ -598,11 +599,11 @@ UI.STALE_SECONDS = 86400
 -- mark and words when they are missing or stale, never colour alone.
 function UI.DataAgeText(marketText, app, problem, now)
     if problem then
-        return marketText .. "  ·  |cffff6060[X] No app prices|r (/pbf)"
+        return marketText .. "  ·  " .. ns.Style.Wrap("error", "[X] No app prices") .. " (/pbf)"
     end
     local age = (now or time()) - (app and app.generatedAt or 0)
     if age > UI.STALE_SECONDS then
-        return marketText .. "  ·  |cfff0a030[!] prices " .. ns.FormatAge(age) .. " old|r"
+        return marketText .. "  ·  " .. ns.Style.Wrap("warning", "[!] prices " .. ns.FormatAge(age) .. " old")
     end
     return marketText .. "  ·  prices " .. ns.FormatAge(age) .. " old"
 end
@@ -1357,7 +1358,7 @@ function UI:CreateTicket(panel)
     divider:SetPoint("TOPRIGHT", post, "TOPRIGHT", -6, -140)
     divider:SetHeight(1)
     local sums = {}
-    for i, label in ipairs({ "Total", "Deposit (lost if unsold)", "You get after the cut" }) do
+    for i, label in ipairs({ "Total", "Deposit (lost if unsold)", "If all sell, after the cut" }) do
         local l = Line(post, label, i == 1 and "GameFontHighlight" or "GameFontHighlightSmall", 150)
         l:SetPoint("TOPLEFT", post, "TOPLEFT", 8, -146 - (i - 1) * 16)
         local v = Line(post, "", i == 1 and "GameFontHighlight" or "GameFontHighlightSmall", 70)
@@ -1393,6 +1394,16 @@ function UI:CreateTicket(panel)
     local notes = ns.Card.New(post, TICKET_WIDTH - 12)
     notes:SetPoint("BOTTOMLEFT", postButton, "TOPLEFT", 0, 4)
     notes:SetPoint("BOTTOMRIGHT", postButton, "TOPRIGHT", 0, 4)
+    notes:EnableMouse(true)
+    notes:SetScript("OnEnter", function(self)
+        if UI.notesText and UI.notesText ~= "" then
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetText("Before you post", 1, 1, 1)
+            GameTooltip:AddLine(UI.notesText, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    notes:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     d.qty, d.money, d.totals, d.ofCount = qty, money, totals, ofCount
     d.postButton, d.lastButton, d.flipButton, d.suggestedButton = postButton, last, flip, suggested
@@ -1663,8 +1674,31 @@ function UI.Decision(entry, price, quantity, settings, market, tone, timingHours
         parts[#parts + 1] = ns.Data.NOT_ESTIMATED
     end
     local keep = 1 - ns.Data.Cut(market)
-    parts[#parts + 1] = "~" .. ns.MoneyString(math.floor(price * quantity * keep)) .. " after the cut"
-    return "SELL", table.concat(parts, "  |cff777777·|r  ")
+    -- an estimate, not gold received (review P1-111)
+    parts[#parts + 1] = "~" .. ns.MoneyString(math.floor(price * quantity * keep)) .. " after the cut if all sell"
+    return "SELL", table.concat(parts, "  " .. ns.Style.Wrap("muted", "·") .. "  ")
+end
+
+-- The quantity the recommendation itself has (review P1-111): the units left
+-- of a sell queue entry, as the journal records it (Journal.Recommend), or
+-- nil. The quantity filled in the ticket (all in your bags) is only a
+-- default for your post, not something the app recommends.
+function UI:RecommendedQuantity(item)
+    item = item or self.selected
+    local q = self.selectedQueue and self.selectedQueue.entry
+    local left = q and ns.Queue.UnitsLeft(q)
+    return item and left and left > 0 and math.min(left, item.count) or nil
+end
+
+-- The recommendation box without a recommended quantity: the verb, the
+-- price and the horizon only. A chance needs a quantity, so it is shown in
+-- the ticket, for the post's own price, quantity and listing time.
+function UI.DecisionHeadline(price, settings)
+    if not price then
+        return nil
+    end
+    return string.format("%s at %s each  %s  sell within %d h", ns.Style.AdviceText("SELL"), ns.MoneyString(price),
+        ns.Style.Wrap("muted", "·"), settings.sellWithin or 8)
 end
 
 function UI:RefreshDecision()
@@ -1674,16 +1708,20 @@ function UI:RefreshDecision()
         return
     end
     local app = ns.Data:App()
+    -- 10G.2-F1 (review P1-111): the box shows what the add-on recommends,
+    -- with the Settings duration (Auto = the app's advice): the duration,
+    -- price and quantity chosen in the ticket never rewrite it.
     local settings = ns.settings
-    if self.durationOverride then
-        -- the duration chosen in the post box decides which chances hold
-        settings = setmetatable({ duration = self.durationOverride }, { __index = ns.settings })
-    end
-    -- 10G.2-F1: the recommendation box shows the add-on's suggestion and the
-    -- quantity it fills in, not what you typed (that is in the ticket).
-    local _, text = UI.Decision(item.entry, self.suggested, self.recQuantity or item.count,
+    local recQuantity = self:RecommendedQuantity(item)
+    self.recQuantity = recQuantity
+    local verb, text = UI.Decision(item.entry, self.suggested, recQuantity or (self.suggested and 1 or nil),
         settings, (ns.Data:CurrentMarket()), self.postTone, app and app.timingHours, nil,
         self.waitSuggested and self.waitEstimate or nil, UI.LiveAuctions(item))
+    if verb == "SELL" and recQuantity then
+        text = text .. "  " .. ns.Style.Wrap("muted", "(units from your sell queue)")
+    elseif verb == "SELL" then
+        text = UI.DecisionHeadline(self.suggested, settings)
+    end
     self.d.decision:SetText(text or "")
 end
 
@@ -1850,10 +1888,14 @@ function UI.TicketChance(entry, price, quantity, settings)
     local listingHours = ns.Data.HOURS_OF_INDEX[ns.Data.DurationIndex(settings, entry)]
     local chance, source = ns.Data.ChanceFor(entry, price, quantity, hours, listingHours)
     if chance then
-        return string.format("Chance for this post: %d %% in %d h (%s).", math.floor(chance * 100 + 0.5),
-            hours, source), "blue"
+        return string.format("Chance for this post (%d at %s, %d h listing): %d %% in %d h (%s, estimated).",
+            quantity, ns.MoneyString(price), listingHours or 0, math.floor(chance * 100 + 0.5), hours, source), "info"
     end
-    return ns.Data.NOT_ESTIMATED .. " for " .. quantity .. " at " .. ns.MoneyString(price) .. ".", "gray"
+    if ns.Data.IsVariantChance(entry.cs) and ns.Data.VariantText(entry, hours) then
+        -- gear (review P1-10): its history, said to be no chance at this price
+        return ns.Data.NOT_ESTIMATED .. " for this price; " .. ns.Data.VariantText(entry, hours) .. ".", "muted"
+    end
+    return ns.Data.NOT_ESTIMATED .. " for " .. quantity .. " at " .. ns.MoneyString(price) .. ".", "muted"
 end
 
 -- The line that compares the post with the add-on's suggestion.
@@ -1875,40 +1917,62 @@ function UI.VsSuggestion(price, suggested, wait, source)
         diff > 0 and "+" or "-", ns.MoneyString(math.abs(diff)), ns.MoneyString(suggested))
 end
 
--- The notes of the ticket (Card blocks): what to know before Post. At most
--- UI.MAX_NOTES; the first ones are the ones that matter most.
+-- The notes of the ticket (Card blocks): what to know before Post, the
+-- most important first (problems and warnings, then facts, then the
+-- chance). At most UI.MAX_NOTES are drawn; when there are more, the last
+-- line says how many more and whether a warning is among them, and every
+-- note is in the tooltip of the notes (review P1-111). Returns the blocks
+-- and the text of all notes.
 UI.MAX_NOTES = 4
 
 function UI.TicketNotes(ctx)
-    local notes = {}
+    local all = {}
     local function Add(text, color)
-        if #notes < UI.MAX_NOTES then
-            notes[#notes + 1] = { kind = "note", text = text, color = color }
-        end
+        all[#all + 1] = { kind = "note", text = text, color = color }
     end
     local e = ctx.entry
     if ctx.problem then
-        Add("[X] " .. ctx.problem, "red")
+        Add("[X] " .. ctx.problem, "error")
     elseif ctx.age and ctx.age > UI.STALE_SECONDS then
         Add("[!] App prices " .. ns.FormatAge(ctx.age) .. " old: open the app and press Download API, then Import in-game.",
-            "orange")
+            "warning")
     end
     if ctx.price and e and e.max and e.max > 0 and ctx.price > e.max then
-        Add("[!] Above the app's maximum " .. ns.MoneyString(e.max) .. " (it rarely sells above).", "orange")
+        Add("[!] Above the app's maximum " .. ns.MoneyString(e.max) .. " (it rarely sells above).", "warning")
     end
     local warning = ns.Data.StackWarning(e, ctx.quantity)
     if warning then
-        Add("[!] " .. warning, "orange")
+        Add("[!] " .. warning, "warning")
     end
     if ctx.mine and ctx.mine > 0 then
         Add(string.format("You have %d listed: the app does not count them as competition; this post adds to them.",
-            ctx.mine), "white")
+            ctx.mine), "text")
     end
     local chance, color = UI.TicketChance(e, ctx.price, ctx.quantity, ctx.settings)
     if chance then
         Add(chance, color)
     end
-    return notes
+    local texts = {}
+    for i, n in ipairs(all) do
+        texts[i] = n.text
+    end
+    if #all <= UI.MAX_NOTES then
+        return all, table.concat(texts, "\n")
+    end
+    local notes = {}
+    for i = 1, UI.MAX_NOTES - 1 do
+        notes[i] = all[i]
+    end
+    local hiddenWarning = false
+    for i = UI.MAX_NOTES, #all do
+        if all[i].text:find("^%[[!X]%]") then
+            hiddenWarning = true
+        end
+    end
+    local more = #all - UI.MAX_NOTES + 1
+    notes[UI.MAX_NOTES] = { kind = "note", color = hiddenWarning and "warning" or "muted",
+        text = (hiddenWarning and "[!] " or "") .. string.format("%d more notes: hover here to read them all.", more) }
+    return notes, table.concat(texts, "\n")
 end
 
 -- Your own units listed now (the live search), else the app's count.
@@ -1937,6 +2001,7 @@ function UI:RefreshTotals()
         end
         d.vsApp:SetText("")
         d.notes:Render({})
+        self.notesText = nil
         self:RefreshDurationButtons()
         return
     end
@@ -1953,7 +2018,7 @@ function UI:RefreshTotals()
     local total = price and quantity > 0 and price * quantity or nil
     d.sums[1].value:SetText(total and ns.MoneyString(total) or "-")
     d.sums[2].value:SetText(deposit and ns.MoneyString(deposit) or "-")
-    d.sums[3].label:SetText(string.format("You get after the %d %% cut", math.floor(ns.Data.Cut(market) * 100 + 0.5)))
+    d.sums[3].label:SetText(string.format("If all sell, after the %d %% cut", math.floor(ns.Data.Cut(market) * 100 + 0.5)))
     d.sums[3].value:SetText(total and ns.MoneyString(math.floor(total * (1 - ns.Data.Cut(market)))) or "-")
     d.vsApp:SetText(UI.VsSuggestion(price, self.suggested, self.waitSuggested, self.priceEdited and self.priceSource))
     local settings = ns.settings
@@ -1961,10 +2026,12 @@ function UI:RefreshTotals()
         settings = setmetatable({ duration = self.durationOverride }, { __index = ns.settings })
     end
     local app = ns.Data:App()
-    d.notes:Render(UI.TicketNotes({
+    local notes, notesText = UI.TicketNotes({
         entry = item.entry, price = price, quantity = quantity, settings = settings,
         mine = UI.MineListed(item.entry, UI.LiveAuctions(item)), problem = ns.Data:Problem(),
-        age = app and app.generatedAt and time() - app.generatedAt or nil }))
+        age = app and app.generatedAt and time() - app.generatedAt or nil })
+    d.notes:Render(notes)
+    self.notesText = notesText
     d.postButton:SetEnabled(price ~= nil and quantity > 0 and ns.ahOpen)
     self:RefreshDurationButtons()
     self:RefreshPostTone()
@@ -1994,7 +2061,7 @@ function UI:RefreshDetail()
         d.stats:Render(problem and { { kind = "note", color = "red", text = problem } } or {})
         d.history:Render({})
         UI.cardText = problem
-        d.decision:SetText(problem and ("|cffff6060" .. problem .. "|r") or "")
+        d.decision:SetText(problem and ns.Style.Wrap("error", problem) or "")
         d.state:SetText("")
         self.auctionList:SetData({})
         d.money:Set(nil)
@@ -2029,10 +2096,6 @@ function UI:RefreshDetail()
         d.stats:Render(blocks)
         d.history:Render(UI.HistoryBlocks({}, ns.db.lastPrices[item.key], ns.Data:FlipPrice(item.itemID, item.suffix)))
         UI.cardText = ns.Card.Flatten(blocks)
-    end
-    do
-        local left = self.selectedQueue and self.selectedQueue.entry and ns.Queue.UnitsLeft(self.selectedQueue.entry)
-        self.recQuantity = left and left > 0 and math.min(left, item.count) or item.count
     end
     if (tonumber(d.qty:GetText()) or 0) > item.count or not self.qtyFor or self.qtyFor ~= item.key then
         -- a sell queue entry with units posts those (what is left of them)
@@ -2138,30 +2201,124 @@ function UI:SelectItem(item, queueRow)
     self.bagList:Update()
 end
 
--- What happened to the last post of this tab (10G.2-F1), under Post:
--- dialog (the game asks you to confirm), sent (waiting for the auction
--- house), listed (the game created an auction), error (the auction house
--- showed an error just after it) or refused (Post said no). Only shown,
--- never acted on: nothing is posted again by itself.
+-- What happened to the last post of this tab (10G.2-F1, review P0-110),
+-- under Post. Only shown, never acted on: nothing is posted again by itself.
+--   dialog    the game asks you to confirm (its warning dialog)
+--   sent      the post call returned; no answer from the auction house yet
+--   listed    the game created an auction and it is THIS post's beyond doubt:
+--             the post log gave it the id with idMatch "single" (one post of
+--             ours waiting, nothing else posted; Post.NoteAuctionID, the same
+--             rule that confirms a decision in the journal)
+--   failed    the auction house showed an error while this post was the
+--             only one waiting and no purchase or foreign post could be the
+--             one refused (the rule of Journal.AuctionError)
+--   unknown   an answer came that could be another post's (a shared id, a
+--             foreign post, a purchase, several posts waiting), no answer
+--             within Post.ID_WINDOW, or the dialog was never accepted
+--   refused   Post itself said no (nothing was sent)
+-- The status is bound to one post (postWatch: the post table and its post
+-- log entry), so a later post, the sell queue opening the next item, or an
+-- event of another post never changes it.
 UI.POST_STATUS = {
+    sending = { "pending", "Sending..." },
     dialog = { "pending", "Confirm the post in the game's dialog." },
-    sent = { "pending", "Sent: waiting for the auction house." },
-    listed = { "ok", "Listed at %s." },
-    error = { "error", "The auction house showed an error just after this post: it may not be listed." },
+    sent = { "pending", "Sent %s: waiting for the auction house." },
+    listed = { "ok", "Listed %s at %s." },
+    failed = { "error", "The auction house refused %s: nothing was listed." },
+    unknown = { "unknown", "Sent %s: not confirmed. Check the Auctions tab." },
+    refused = { "error" },
 }
-UI.POST_ERROR_WINDOW = 30   -- seconds after a post in which an error is shown as about it
+
+-- "20 x Linen Cloth" for the watched post.
+local function WatchLabel(w)
+    local p = w and w.post
+    if p and p.item then
+        return string.format("%d x %s", p.quantity or 0, p.item.name or "?")
+    end
+    return w and w.name or "?"
+end
 
 function UI:SetPostStatus(state, text)
-    self.postStatus = { state = state, at = time() }
-    local kind, word = "error", text
-    local spec = UI.POST_STATUS[state]
-    if spec then
-        kind = spec[1]
-        word = text or (state == "listed" and string.format(spec[2], date("%H:%M")) or spec[2])
+    local w = self.postWatch
+    if w then
+        w.state = state
     end
-    local marks = { ok = "|cff4fd16a[OK]|r ", pending = "|cff6aa8ff[...]|r ", error = "|cffff6464[X]|r " }
+    self.postStatus = { state = state, at = time() }
+    local spec = UI.POST_STATUS[state]
+    local kind = spec and spec[1] or "error"
+    local word = text
+    if not word and spec and spec[2] then
+        if state == "listed" then
+            word = string.format(spec[2], WatchLabel(w), date("%H:%M"))
+        else
+            word = string.format(spec[2], WatchLabel(w))
+        end
+    end
+    local marks = { ok = "[OK]", pending = "[...]", error = "[X]", unknown = "[?]" }
+    local colors = { ok = "ok", pending = "info", error = "error", unknown = "muted" }
     if self.d and self.d.status then
-        self.d.status:SetText((marks[kind] or "") .. (word or ""))
+        self.d.status:SetText(ns.Style.Wrap(colors[kind] or "error", marks[kind] or "[X]") .. " " .. (word or ""))
+    end
+end
+
+-- How sure the auction house's answer concerns the watched post. Created:
+-- "listed" (this post got the id, "single"), "unknown" (it got an id that
+-- could be another post's) or nil (another post got this id: still waiting).
+function UI.PostCreatedResult(w)
+    local e = w and w.entry
+    if not (e and e.auctionID) then
+        return nil
+    end
+    return e.idMatch == "single" and "listed" or "unknown"
+end
+
+-- Error: "failed" only when the watched post is the only post of ours
+-- waiting in Post.ID_WINDOW, no purchase is open and nothing foreign posted
+-- (Journal.AuctionError's rule); else "unknown"; nil when the watched post
+-- is not waiting (already answered).
+function UI.PostErrorResult(w, now)
+    if not (w and w.state == "sent") then
+        return nil
+    end
+    local e = w.entry
+    if not e or e.auctionID then
+        return e and nil or "unknown"
+    end
+    now = now or time()
+    local window = ns.Post.ID_WINDOW or 60
+    local waiting = 0
+    for i = #(ns.db.postLog or {}), 1, -1 do
+        local x = ns.db.postLog[i]
+        if now - (x.at or 0) > window then
+            break
+        end
+        if x.status == "posted" and not x.auctionID then
+            waiting = waiting + 1
+        end
+    end
+    local buy = ns.Buy and (ns.Buy.inflight or ns.Buy.pending)
+    local foreign = ns.Post.foreignAt and now - ns.Post.foreignAt <= window
+    if waiting == 1 and not buy and not foreign then
+        return "failed"
+    end
+    return "unknown"
+end
+
+-- Every second (the footer's timer): a sent post with no answer within
+-- Post.ID_WINDOW, or a dialog that was closed without accepting it, becomes
+-- unknown.
+function UI:CheckPostStatus(now)
+    local w = self.postWatch
+    if not w then
+        return
+    end
+    now = now or time()
+    if w.state == "sent" and now - (w.at or now) > (ns.Post.ID_WINDOW or 60) then
+        self:SetPostStatus("unknown", string.format("Sent %s: no answer from the auction house. Check the Auctions tab.",
+            WatchLabel(w)))
+    elseif w.state == "dialog" and not w.post and ns.Post.pending ~= w.pending then
+        self:SetPostStatus("unknown", string.format("Not posted: the game's dialog for %s was closed or expired.",
+            WatchLabel(w)))
     end
 end
 
@@ -2170,32 +2327,69 @@ function UI:DoPost()
     if not item then
         return
     end
+    -- bind the status to this post before sending: POST_SENT may come
+    -- before Post:Post returns
+    self.postWatch = { itemKey = item.key, name = item.name, seqBefore = ns.db.postSeq or 0, at = time() }
+    self:SetPostStatus("sending")
     local ok, message = ns.Post:Post(item, tonumber(self.d.qty:GetText()), self.d.money:Get(),
         self:PostDurationIndex(item), self.suggested, self.journalRec)
     ns.Print(message)
+    local w = self.postWatch
     if self.advanced then
         self.advanced = false      -- the next item of the queue is open: AfterPost said so
+    elseif ok and w and w.post then
+        self:SetPostStatus("sent")
     elseif ok then
-        self:SetPostStatus(message == "Confirm the post in the game's dialog." and "dialog" or "sent")
+        w.pending = ns.Post.pending
+        self:SetPostStatus("dialog")
     else
         self:SetPostStatus("refused", message)
     end
 end
 
-ns.On("POSTED", function()
-    if UI.postStatus and UI.postStatus.state == "dialog" then
-        UI:SetPostStatus("sent")
+-- POST_SENT of the watched post: keep the post and its post log entry
+-- (Post's Log wrote it just before this event).
+function UI:BindSentPost(p)
+    local w = self.postWatch
+    if not (w and not w.post and p and p.item and p.item.key == w.itemKey) then
+        return
     end
-end)
+    if w.pending and p ~= w.pending then
+        return
+    end
+    w.post, w.at = p, time()
+    local log = ns.db.postLog or {}
+    local e = log[#log]
+    if e and (e.seq or 0) > w.seqBefore and e.itemID == p.item.itemID and e.quantity == p.quantity
+            and e.unitPrice == p.unitPrice then
+        w.entry = e
+    end
+    if w.state == "dialog" then
+        self:SetPostStatus("sent")
+    end
+end
+
+ns.On("POST_SENT", function(p) UI:BindSentPost(p) end)
 ns.On("AUCTION_CREATED", function()
-    if UI.postStatus and UI.postStatus.state == "sent" then
-        UI:SetPostStatus("listed")
+    local w = UI.postWatch
+    if w and w.state == "sent" then
+        local result = UI.PostCreatedResult(w)
+        if result == "unknown" then
+            UI:SetPostStatus("unknown", string.format("An auction was created, but it may be another post than %s."
+                .. " Check the Auctions tab.", WatchLabel(w)))
+        elseif result then
+            UI:SetPostStatus(result)
+        end
     end
 end)
 ns.RegisterEvent("AUCTION_HOUSE_SHOW_ERROR", function()
-    local st = UI.postStatus
-    if st and (st.state == "sent" or st.state == "dialog") and time() - st.at <= UI.POST_ERROR_WINDOW then
-        UI:SetPostStatus("error")
+    local w = UI.postWatch
+    local result = UI.PostErrorResult(w)
+    if result == "unknown" then
+        UI:SetPostStatus("unknown", string.format("The auction house showed an error; it may concern %s or"
+            .. " another action. Check the Auctions tab.", WatchLabel(w)))
+    elseif result then
+        UI:SetPostStatus(result)
     end
 end)
 
@@ -2219,13 +2413,13 @@ function UI:AfterPost(p)
     self.advanced = true
     if nextRow then
         self:SelectItem(nextRow.item, nextRow)
-        self:SetPostStatus("sent", string.format("Posted %d x %s. Next in the sell queue: %s.", p.quantity or 0,
-            p.item.name or "?", nextRow.item.name or "?"))
+        self:SetPostStatus("sent", string.format("Sent %d x %s: waiting for the auction house. Next in the sell"
+            .. " queue: %s.", p.quantity or 0, p.item.name or "?", nextRow.item.name or "?"))
     else
         self:SelectItem(nil)
         self.d.decision:SetText(UI.DECISION_COLOR.SELL .. "Sell queue done.|r")
-        self:SetPostStatus("sent", string.format("Posted %d x %s: nothing left to post in the queue.",
-            p.quantity or 0, p.item.name or "?"))
+        self:SetPostStatus("sent", string.format("Sent %d x %s: waiting for the auction house. Nothing left"
+            .. " to post in the queue.", p.quantity or 0, p.item.name or "?"))
     end
 end
 

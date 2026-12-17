@@ -7,13 +7,13 @@
 | Workstream | 10G.2-F1 Sell UX |
 | Branch | `claude/project-thread-wo3pv9` (stands in for `claude/10g2f1-sell-ux`: the session may push only to this branch) |
 | Baseline | main `44b8eb9` (PR 126 merged) |
-| Status | **Implemented, awaiting independent review** (PR unmerged; nothing tested in game) |
+| Status | **Review findings P0-110 and P1-111 corrected (§13), awaiting focused independent review** (PR unmerged; nothing tested in game) |
 | Scope done | audit, 3 layouts, recommended layout, 12 state mockups, click counts; PO decisions 16-12 applied; layout B built in `UI.lua`; golden behaviour test; Scanner API v2 line with fallback |
 | Remaining | independent review; PO approval; in-game usability session (§9) after merge and deployment |
 | Dependencies | design system `Style.lua` and the shell (PR 129, merged to main c518144; main merged into this branch 5832ca0, so the PR diff is F1 only); F3 Scanner API v2 (PR #127, used when present, fallback otherwise); TestUI.StripLine (not used: the test panel docks outside the frame, §12.13) |
 | Shared files | `UI.lua` (owned by F1). `broker_mock.lua`: +2 lines (LockHighlight/UnlockHighlight state). No change to `Core.lua`, `.toc`, `Data.lua`, `Post.lua`, `Queue.lua`, journal |
 | PR | see the PR on this branch (unmerged) |
-| CI | addon suite 449 tests green locally (`python -m unittest discover -s addon/tests`) |
+| CI | addon suite 470 tests green locally (`python -m unittest discover -s addon/tests`) |
 | Operational acceptance | not started (needs the game) |
 
 Mockups (PROTOTYPES, not game screenshots): `docs/audit/ux/f1/` (`f1_sell_mockups.html`, built by `build_f1_mockups.py`, rendered by `render_f1.js`):
@@ -122,7 +122,7 @@ Faster, clearer everyday selling with the recommendation and the actual post ter
 * **Bag list** (214 px, was 270): search box (`UI.bagFilter`, `UI.MatchesFilter`, `UI.FilterItems`, opens hidden sections while filtering), Rescan, Priced only.
 * **Middle** (`CreateDetail`): item, **The app recommends** (decision and Why from `UI.Decision` with the *suggested* price and quantity, not the typed ones; hover = full card), tabs *Auctions · Prices · My history* (`UI.EV_TABS`, `UI:ShowEvidence`; same blocks as the old card, split with `UI.SplitBlocks` / `UI.HistoryBlocks`).
 * **Your post** (`CreateTicket`): quantity of N + Max, unit price, Suggested / Last price / Flip price, duration buttons Auto/2/8/24 h (`UI:SetPostDuration`, per post only, reset for the next item), Total, Deposit (lost if unsold), You get after the cut, a line against the suggestion (`UI.VsSuggestion`), up to 4 notes (`UI.TicketNotes`: problem `[X]`, stale `[!]`, above max `[!]`, stack warning `[!]`, own listed, chance or "Chance not estimated for N at P"), **Post**, status line.
-* **Post status** (`UI.POST_STATUS`, `UI:SetPostStatus`): `[...] Confirm in the game's dialog` → `[...] Sent, waiting` (POSTED) → `[OK] Listed HH:MM` (AUCTION_CREATED) or `[X] Refused` (AUCTION_HOUSE_SHOW_ERROR within 30 s of a post of this tab). Read only; no retry.
+* **Post status** (`UI.POST_STATUS`, `UI:SetPostStatus`): bound to one post; Listed / Refused only with exact attribution, otherwise sent or unknown (§13.1, superseding the first version, which used any created auction and a 30 s error window). Read only; no retry.
 * **Footer**: Scanner line. With `AuctionForeverScanner_API.apiVersion >= 2`, `UI.ScannerLineV2` draws `Style.StatusText(kind, word)` + the Scanner's text (+ progress %), the two buttons show the Scanner's `action` / `secondary` and run them with `Run(id)`; a click on the line calls `OpenDetails()`. Otherwise (or if `StripLine` fails) the old `UI.ScannerLine` with Scan now / Send to the app.
 
 ### 12.5 Architectural changes
@@ -154,7 +154,7 @@ Expected: the decision line had to move to the suggested values without changing
 ### 12.13 Remaining limitations
 * Nothing tested in the game: fonts, real widths at the player's UI scale and the auction-house error texts are unverified.
 * The test strip (`TestUI.StripLine`) is not drawn in the Sell tab: the Test Center panel docks outside the frame, so the Sell layout needs no room for it. If the PO wants the strip inside, it is one line above the recommendation box.
-* "Refused" is shown only for an error within 30 s of a post of this tab, the same narrow attribution as the journal; other failures stay silent.
+* "Listed" needs idMatch "single" and "Refused" needs the journal's one-post-waiting rule; bursts of posts, foreign posts and purchases end as "not confirmed" (unknown), by design (§13.1).
 * Advice colours come from `ns.Style.advice` (coordinator af688ec, cherry-picked): the SELL/WAIT words via `Style.AdviceText`, the Post tint and the bag-list WAIT price via `Style.color`. Other literal colours in `UI.lua` (scanner fallback line, muted greys) are not yet tokens; cosmetic, left for the release pass.
 
 ### 12.14 In-game acceptance plan
@@ -165,3 +165,47 @@ Addon-only change, no data migration, no SavedVariables change: rollback = insta
 
 ### 12.16 What has not changed
 `Data.Suggest`, price modes, floors, craft-cost floor, `Data.ChanceFor`, `Data.Timing`, duration advice, WAIT semantics (empty price, typed price posted and journaled as override), `Post.Plan` / `Post:Post` / the warning dialog hook, journal capture and attribution, sell queue rules and auto-next, Settings values and their storage, the settings box itself, Buy tab, Scanner addon, app code.
+
+## 13. Independent review 17-12 (PR 132 at 4abe886): findings and corrections
+
+### 13.1 P0-110 Posting status attribution: **Confirmed**
+
+Evidence (4abe886, `UI.lua`): the `AUCTION_CREATED` handler set "listed" whenever the shown status was "sent", for any auction the game created (another addon's, the Blizzard Sell tab's, an earlier post of ours); the `AUCTION_HOUSE_SHOW_ERROR` handler set "error" for any error within `POST_ERROR_WINDOW` (30 s), including a purchase's. Reproduction: post A, post B, the game creates A's auction: B showed "Listed" (test `test_created_auction_of_an_earlier_post_does_not_list_this_one`).
+
+Correction (minimal; no change to Post.lua, Journal.lua, the post log or the journal contract):
+* `UI.postWatch` binds the status to one post: set in `DoPost` before sending (POST_SENT can come before `Post:Post` returns), then `UI:BindSentPost(p)` on POST_SENT keeps the post table and its post log entry (the entry `Log` wrote just before, checked by `seq`, item, quantity and unit price; with a dialog, only the post that dialog holds).
+* Listed: `UI.PostCreatedResult`: only when the watched entry got the auction id with `idMatch == "single"` from `Post.NoteAuctionID` (the existing rule that confirms a decision in the journal). Another match (same, fifo, foreign) → unknown; the id given to another post → still sent.
+* Refused: `UI.PostErrorResult`: "failed" only when the watched post is the only post of ours waiting in `Post.ID_WINDOW`, no purchase is open and nothing foreign posted (the rule of `Journal.AuctionError`); else unknown; nothing once the post was answered.
+* `UI:CheckPostStatus` (footer timer, 1 s): no answer within `Post.ID_WINDOW` (60 s) → unknown ("no answer"); a dialog closed or expired without accepting → unknown ("Not posted"). A later created auction does not turn an unknown back into Listed.
+* The sell queue moving to the next item keeps the status of the posted item (texts name the posted item and quantity).
+* States: sending, dialog, sent, listed `[OK]`, failed `[X]`, unknown `[?]`, refused `[X]` (Post said no), colours from `ns.Style`.
+
+Tests (`addon/tests/test_sell_status.py`, 12): single post listed; foreign post → unknown; earlier post's auction does not list this one, later fifo guess → unknown; error with one post waiting → failed; error during a purchase → unknown; error with two posts waiting → unknown; error after listed changes nothing; timeout → unknown and stays unknown; dialog accepted → sent → listed; dialog cancelled → not posted; refused by Post; queue advance keeps the posted item.
+
+### 13.2 P1-111 Recommendation versus actual posting terms: **Confirmed**
+
+Evidence (4abe886): `RefreshDetail` set `recQuantity` to the bag count when no sell-queue units, and `RefreshDecision` showed "SELL 27 at …", a chance for 27 and "~X after the cut" as if 27 were recommended; `RefreshDecision` used the ticket's duration override for the box's chance (your duration rewrote the recommendation); `TicketChance` lacked the gear variant-history wording; `TicketNotes` dropped notes past 4 silently; ticket notes used Card's older orange/red, not Style.
+
+Correction:
+* `UI:RecommendedQuantity`: only the sell queue's units left (the quantity `Journal.Recommend` already records); otherwise nil. With one, the box says "SELL 10 at P … (units from your sell queue)" with its chance; without, `UI.DecisionHeadline`: "SELL at P each · sell within 8 h", no quantity, no chance, no proceeds.
+* The box always uses the Settings duration (Auto = app advice), the suggested price and the recommended quantity; ticket edits (quantity, price, duration buttons, auction click, Last/Flip) never change it (tests).
+* The chance is in the ticket for the post's own terms: "Chance for this post (N at P, H h listing): X % in W h (source, estimated)", else "Chance not estimated for N at P", and for gear the variant history worded as not a chance at this price (review P1-10 semantics kept).
+* Proceeds: "If all sell, after the 5 % cut" in the ticket; "~X after the cut if all sell" where `UI.Decision` shows it.
+* Notes: all notes kept in order of importance; past `UI.MAX_NOTES` the last line says "N more notes: hover here", prefixed `[!]` in warning colour when a hidden one is a warning; the tooltip lists all. Colours `error`, `warning`, `info`, `muted`, `text` from `ns.Style` (added to `Card.COLORS` under those names; existing names unchanged for other cards). Literal colours introduced by F1 (data age, separators, problem line) now use `ns.Style.Wrap`.
+* Post label and advice colours (PO decision) and the disabled reasons ("Type a price", "Set quantity") are unchanged.
+
+Tests: `test_sell_status.py` (5: queue units are the recommended quantity and ticket edits never rewrite the box; bag quantity not shown as recommended; typed price keeps the recommendation; ticket chance states its terms, gear history is not a chance; hidden warnings reachable) and the updated `test_decision_and_why_lines`.
+
+### 13.3 Golden equivalence and suite
+
+The ten-scenario golden test (`test_sell_golden.py`, recorded on 44b8eb9) passes unchanged: suggestions, filled-in price/quantity/duration and every Post call are the same. Full addon suite: 470 tests OK.
+
+### 13.4 Expected discoveries
+
+* "The new interface improves clarity without altering economic decisions": supported by the golden test; clarity itself is unmeasured until the in-game session.
+* "Execution feedback requires stricter attribution than a generic event": confirmed (13.1). Contrary evidence looked for: none; the stricter rule shows more "not confirmed" in bursts of posts, which is the honest state.
+* "Recommendation quantity and default posting quantity are not the same concept": confirmed. The engine itself already kept them apart (the journal records a quantity only for sell-queue units); only the display merged them. Note: for commodities the wall rule reads the typed quantity (`UI.SuggestContext`), so the suggested *price* can depend on the ticket's quantity; that is pre-existing engine behaviour, left unchanged (no economic change allowed), and the box still shows the suggestion, not your price.
+
+### 13.5 Residual limitations
+
+Nothing tested in game. If `Post.NoteAuctionID` never gets an id (the game does not send `AUCTION_HOUSE_AUCTION_CREATED` on Forever for some post kinds), every post ends as "not confirmed" after 60 s; to be checked in the in-game session. The old bag-list and scanner fallback colours remain literals (pre-existing, not introduced by F1).

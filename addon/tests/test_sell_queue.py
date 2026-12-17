@@ -136,12 +136,20 @@ class DecisionAndSettingsTest(SellTabCase):
         self.ui.tab.Click(self.ui.tab)
         self.select("Linen Cloth")
         d = self.ui.d
-        # 27 at the 8 h price: no chance estimated in this data (PR 4: never a
-        # hard-coded 80 %), 5 % cut
-        self.assertIn("SELL|r 27 at M(1000)", d.decision.text)
-        self.assertIn("Chance not estimated", d.decision.text)
-        self.assertNotIn("80 %", d.decision.text)
-        self.assertIn("~M(25650) after the cut", d.decision.text)
+        # review P1-111: picked from the bags, the recommendation has no
+        # quantity (27 is only what the ticket fills in), so the box says the
+        # verb, the price and the horizon; the chance and the proceeds are in
+        # the ticket, for the post's own terms (PR 4: never a hard-coded 80 %)
+        self.assertIn("SELL|r at M(1000) each", d.decision.text)
+        self.assertIn("sell within 8 h", d.decision.text)
+        self.assertNotIn("27", d.decision.text)
+        self.assertNotIn("%", d.decision.text)
+        self.assertNotIn("after the cut", d.decision.text)
+        self.assertEqual(d.qty.text, "27")
+        self.assertIn("Chance not estimated for 27 at M(1000)", d.notes.text)
+        self.assertNotIn("80 %", d.notes.text)
+        self.assertEqual(d.sums[3].label.text, "If all sell, after the 5 % cut")
+        self.assertEqual(d.sums[3].value.text, "M(25650)")
         self.assertTrue(d.reason.text.startswith("Why: "))
         # 10G.2-F1: the card is the Prices tab of the evidence
         self.assertFalse(d.stats.shown)
