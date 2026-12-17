@@ -1,0 +1,25 @@
+{
+ "answers_missing": 0,
+ "assertion_coverage": "not_evaluated",
+ "assertion_coverage_note": "not evaluated: which records, capture windows and argument values a negative assertion needs is defined per assertion in delivery C (10G.2-C); a run without detected capture problems is not thereby sufficient evidence",
+ "classes": {
+  "contradictions": [],
+  "missing_capture_windows": [],
+  "missing_control_records": [],
+  "missing_records": [],
+  "other": [],
+  "run_end": []
+ },
+ "deviations": [],
+ "no_capture_problem_detected": true,
+ "note": "no capture problem detected (not coverage, not sufficient evidence; assertion coverage not evaluated)",
+ "problems": [],
+ "state": "done",
+ "values_cut_or_unsupported": 0,
+ "values_unavailable": {
+  "dropped": 0,
+  "records_with_flags": 0,
+  "truncated": 0,
+  "unsupported": 0
+ }
+}

@@ -187,10 +187,11 @@ def summary(conn: sqlite3.Connection, region: str, addons_path: str = "",
         if guided["rejected"]:
             problems.append(f"Test Center: {guided['rejected']} unreadable record(s)")
     pending = sorted(t for t, r in tests["by_test"].items() if r["needs_verification"])
+    verdict_view = verdicts_section(conn, region, versions.get("PriceBrokerForever"))
     return {"generated_at": now, "region": region, "data_stamp": data_stamp(conn, region),
             "evidence_state": state, "problems": problems,
             "tests_needing_verification": pending, "tests": tests, "evidence": ev,
-            "test_center": guided,
+            "test_center": guided, "verdicts": verdict_view,
             "journal": journal, "versions": versions,
             "readiness": {"computed": False,
                           "note": "computed on demand (about 15 s on a copy of the real data)"}}
@@ -264,8 +265,9 @@ def render_html(s: dict) -> str:
                    " evidence is complete.</p>")
     need = s.get("tests_needing_verification") or []
     out.append(f"<p>Tests that still need operational verification: {len(need)}"
-               + (f" ({e(', '.join(need))})" if need else "") + ". No test has a current"
-               " acceptance recorded (that comes with the verdicts of delivery C).</p>")
+               + (f" ({e(', '.join(need))})" if need else "") + ". Historical results are"
+               " not acceptances; runs of the Test Center have their verdicts under Test"
+               " verdicts.</p>")
     tests = s.get("tests") or {}
     out.append("<h3>In-game tests: project reference data (not run on this installation)</h3>"
                f"<p><i>{e(tests.get('note', ''))}</i></p>")
@@ -286,6 +288,7 @@ def render_html(s: dict) -> str:
     else:
         out.append("<p>No data (database from an older version).</p>")
     out.extend(_test_center_html(s.get("test_center") or {}))
+    out.extend(verdicts_html(s.get("verdicts") or {}))
     ev = s.get("evidence") or {}
     out.append("<h3>Evidence imported from the addon's traces</h3>")
     if not ev.get("available"):
@@ -451,7 +454,7 @@ def _test_center_html(tc: dict) -> list[str]:
             name = r["test_id"] + (f" ({r['title']})" if r["adhoc"] and r["title"] else "")
             problems = "; ".join(r["evidence_problems"]) or ("no capture problem detected (not"
                                                              " coverage, not a verdict)")
-            problems += "; assertion coverage: not evaluated (10G.2-C)"
+            problems += "; assertion coverage: per assertion in Test verdicts below"
             if r.get("deviations"):
                 problems += "; deviations: " + ", ".join(r["deviations"])
             if r.get("answers_missing"):
@@ -463,4 +466,112 @@ def _test_center_html(tc: dict) -> list[str]:
         out.append("</table>")
     else:
         out.append("<p>No run imported yet.</p>")
+    return out
+
+
+# -- 10G.2-C: test verdicts (six dimensions), appended (docs/audit/32) ---------------------
+
+DIMENSIONS = (("execution", "Execution"), ("evidence", "Evidence"),
+              ("technical", "Technical"), ("observation", "Player observation"),
+              ("review", "Independent review"), ("acceptance", "PO acceptance"))
+# status = symbol + text, never colour alone (design system, docs/audit/31)
+SYMBOL = {"pass": "[ok]", "done": "[ok]", "complete": "[ok]", "as_expected": "[ok]",
+          "approved": "[ok]", "accepted": "[ok]", "fail": "[X]", "lost": "[X]",
+          "not_as_expected": "[X]", "rejected": "[X]", "changes_requested": "[X]",
+          "accepted_with_known_failure": "[!]"}
+
+
+def verdicts_section(conn: sqlite3.Connection, region: str,
+                     installed: str | None = None) -> dict:
+    """The six verdict dimensions of the newest runs (verdicts.summary).
+    Never raises: a failure is shown as unavailable, never as no result."""
+    try:
+        from . import verdicts
+        return verdicts.summary(conn, region, installed)
+    except Exception as exc:
+        return {"available": False, "error": str(exc)}
+
+
+def _sym(value) -> str:
+    v = str(value or "none")
+    return f"{SYMBOL.get(v, '[?]' if v in ('inconclusive', 'incomplete', 'unknown') else '[-]')}" \
+        f" {v.replace('_', ' ')}"
+
+
+def verdicts_html(vs: dict) -> list[str]:
+    from html import escape as e
+    out = ["<h3>Test verdicts (assertions, review, acceptance)</h3>"]
+    if not vs.get("available"):
+        out.append("<p>Not available" + (f": {e(vs['error'])}" if vs.get("error") else
+                                         " (database from an older version)") + ".</p>")
+        return out
+    out.append(f"<p><i>{e(vs['note'])} Assertion engine {e(vs['engine'])}. The app never"
+               " records a review or an acceptance by itself: the Product Owner records them,"
+               " bound to one evidence package.</i></p>")
+    runs = [r for r in vs.get("runs") or [] if r.get("available")]
+    if not runs:
+        out.append("<p>No run imported yet.</p>")
+        return out
+    out.append("<table border='0' cellspacing='0' cellpadding='3'><tr><th>Test</th><th>Run</th>"
+               + "".join(f"<th>{e(t)}</th>" for _k, t in DIMENSIONS)
+               + "<th>Package</th><th>Summary</th><th>Next action</th></tr>")
+    for r in runs:
+        pkg = r["package"]
+        if not pkg["current"]:
+            ptxt = "none"
+        elif not pkg["matches_evidence"]:
+            ptxt = pkg["current"][:12] + " (outdated: build again)"
+        else:
+            ptxt = pkg["current"][:12] + f" ({pkg['integrity'].replace('_', ' ')})"
+        execution = _sym(r["execution"]["value"]) + (" (steps done, not a verdict)" if
+                                                     r["execution"]["value"] == "done" else "")
+        cells = [execution] + [_sym(r[k]["value"]) for k, _t in DIMENSIONS[1:]]
+        out.append("<tr>" + f"<td>{e(r['test_id'])} v{e(str(r['test_version']))}</td>"
+                   f"<td>{e(r['run_id'])}</td>"
+                   + "".join(f"<td>{e(c)}</td>" for c in cells)
+                   + f"<td>{e(ptxt)}</td><td><b>{e(r['label'])}</b></td>"
+                   f"<td>{e(r.get('next_action', ''))}</td></tr>")
+    out.append("</table>")
+    for r in runs:
+        ni = [a for a in r["technical"]["assertions"] if a["version"] == 0]
+        release = ("acceptance of the installed release" if r.get("passed_for_installed") else
+                   r["versions"]["scope"])
+        out.append(f"<p><b>{e(r['test_id'])} {e(r['run_id'])}</b>: {e(r['label'])}."
+                   f" Release: {e(release)}. Evidence: {e(r['evidence']['value'])}"
+                   + (f" ({len(r['evidence'].get('gaps') or [])} gap(s))"
+                      if r["evidence"].get("gaps") else "")
+                   + (f". <b>{len(ni)} assertion(s) not implemented</b> (inconclusive)"
+                      if ni else "") + ".</p><ul>")
+        for a in r["technical"]["assertions"]:
+            cov = a.get("coverage") or {}
+            ctext = ("" if not cov.get("required") else " Coverage established." if
+                     cov.get("established") else " Coverage NOT established: "
+                     + "; ".join(cov.get("missing") or []) + ".")
+            scope = f" Scope: {cov['scope']}." if cov.get("scope") else ""
+            out.append(f"<li>{e(_sym(a['status']))} {e(a['id'])} (v{a['version']}):"
+                       f" {e('; '.join(a['reasons']))}.{e(ctext)}{e(scope)}</li>")
+        if not r["technical"]["assertions"]:
+            out.append(f"<li>{e(r['technical'].get('note') or 'no assertion')}</li>")
+        for g in (r["evidence"].get("gaps") or [])[:10]:
+            out.append(f"<li>[?] evidence gap: {e(g)}</li>")
+        for x in r["observation"].get("invalid") or []:
+            out.append(f"<li>[?] answer not counted: {e(x)}</li>")
+        if r.get("review_required"):
+            out.append("<li>[!] The player's observation and the technical result disagree:"
+                       " review required.</li>")
+        acc = r.get("acceptance") or {}
+        if acc.get("value") == "accepted_with_known_failure":
+            out.append(f"<li>[!] Accepted with known failure (not Passed): reason"
+                       f" {e(str(acc.get('reason')))}; scope {e(str(acc.get('scope')))};"
+                       f" limitation {e(str(acc.get('limitation')))}.</li>")
+        for p in r["package"].get("integrity_problems") or []:
+            out.append(f"<li>[X] package: {e(p)}</li>")
+        for d in r.get("earlier_decisions") or []:
+            out.append(f"<li>Package {e(d['package'][:12])}: {d['reviews']} review(s),"
+                       f" {d['acceptances']} acceptance(s), {e(d['note'])}.</li>")
+        for h in r.get("historical") or []:
+            out.append(f"<li>Historical result (project reference, not this run and not an"
+                       f" acceptance): {e(str(h['session']))} {e(str(h['result']))}"
+                       f" ({e(str(h['provenance']))}).</li>")
+        out.append("</ul>")
     return out
