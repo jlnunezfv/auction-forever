@@ -1060,8 +1060,9 @@ change of target. Considering one needs Track E evidence of the 10G readiness ga
 comparison registered in advance, the arm recorded at each decision, a fixed analysis date,
 linked acquisition costs, a built economic champion, gold per decision net of deposits
 against that champion, a 95 % interval excluding 0) and an express decision of the Product
-Owner. Today Track E is not evaluable: the champion is not built and the costs are not
-linked.</p>
+Owner. Today Track E is not evaluable: the champion is not built, the costs are not linked
+and the journal is not operationally accepted (Validation Center &gt; Readiness gate shows its
+current state).</p>
 <p><b>9. Price, listing and waiting planned together</b> ({v("dp_scope")}). Dynamic
 programming over {v("dp_horizon")} in steps of {v("dp_step")}:</p>
 {f("V(T) = salvage = share x sell floor x (1 - cut)")}

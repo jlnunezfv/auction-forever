@@ -79,10 +79,12 @@ def _methodology_ab_paragraphs() -> str:
 
 def test_r3_ab_rule_is_not_listed_as_a_colour_rule():
     doc = " ".join(_methodology_ab_paragraphs().split())
-    colours = doc.split("The readings only colour the page", 1)[1].split("</p>", 1)[0]
-    rules = colours.split("The A/B rule", 1)
-    assert "A/B" not in rules[0]                      # not among the colouring rules
-    assert "never colours the page: the A/B is a pilot" in rules[1]
+    colours = doc.split("The readings only colour the page", 1)[1]
+    rules, ab_rule = colours.split("The A/B rule", 1)
+    assert "A/B" not in rules                         # not among the colouring rules
+    ab_rule = ab_rule.split("the A/B is a pilot.", 1)
+    assert len(ab_rule) == 2 and "never colours the page" in ab_rule[0]
+    assert "only marks its row of the decision guide" in ab_rule[0]
 
 
 def test_r4_track_e_list_is_complete_and_says_not_evaluable_today():
@@ -91,13 +93,16 @@ def test_r4_track_e_list_is_complete_and_says_not_evaluable_today():
     for text in (" ".join(guide.BLOCKS["ab"][4].split()),
                  " ".join(_methodology_ab_paragraphs().split())):
         assert "linked acquisition costs, a built economic champion" in text
-        assert "Today Track E is not evaluable: the champion is not built and the costs" \
-               " are not linked" in text
+        assert "Today Track E is not evaluable: the champion is not built, the costs are" \
+               " not linked and the journal is not operationally accepted" in text
+        assert "Readiness gate shows its current state" in text
 
 
 def test_r5_ab_help_has_no_hard_coded_decision_date():
     doc = " ".join(_methodology_ab_paragraphs().split())
-    six = doc.split("6. Backtest on real outcomes and A/B arms.", 1)[1].split("</p>", 1)[0]
+    six = doc.split("6. Backtest on real outcomes and A/B arms.", 1)[1]
+    six = six.split("9. Price, listing and waiting planned together", 1)[0]
+    assert "Track E evidence" in six
     assert "express decision of the Product Owner." in six and "17-12-2026" not in six
 
 
@@ -108,3 +113,20 @@ def test_r6_ab_share_help_does_not_overstate_the_pilot():
     assert "which objective earns more" not in blob
     assert "a pilot comparison on your own auctions, exploratory evidence only" in blob
     assert p.default == 0.20
+
+
+def _arms(ga, gb, na=400, nb=200, pa=0.45, pb=0.60) -> dict:
+    return {"ab": [{"part": "arm A", "cases": na, "value": pa, "value2": ga},
+                   {"part": "arm B", "cases": nb, "value": pb, "value2": gb}]}
+
+
+def test_b1_wide_gap_without_matching_gold_is_not_called_below_the_signal():
+    # review of PR 141, B1: 2 margins or more, but gold per hour missing, tied or opposite
+    for ga, gb in ((None, 600), (600, None), (700, 700), (800, 600)):
+        v = guide.ab(_arms(ga, gb))
+        assert v.headline == "3.5 margins" and v.tone is None and "ab_clear" not in v.rules
+        assert "below the" not in v.text
+        assert "3.5 margins apart, but gold per hour does not point the same way;" \
+               " exploratory either way." in v.text
+    assert "below the 2-margin pilot signal" in guide.ab(MID).text
+    assert "ab_clear" in guide.ab(_arms(600, 800)).rules

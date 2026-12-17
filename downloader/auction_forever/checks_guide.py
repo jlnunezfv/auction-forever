@@ -370,9 +370,10 @@ So nothing on this page tells you to change the target.</p>
 readiness gate: a comparison registered in advance, with the arm recorded at each decision,
 a fixed analysis date, linked acquisition costs, a built economic champion (the approved
 baseline trading policy), the gold per decision net of deposits against that champion, and a
-95 % interval that excludes 0. Today Track E is not evaluable: the champion is not built and
-the costs are not linked (Validation Center &gt; Readiness gate shows its current state).
-Even then the target changes only by an express,
+95 % interval that excludes 0. Today Track E is not evaluable: the champion is not built,
+the costs are not linked and the journal is not operationally accepted (Validation Center
+&gt; Readiness gate shows its current state). Even with that evidence, the target changes
+only by an express,
 separate decision of the Product Owner; the app never changes it by itself.</p>"""),
     "abr": (
         "A/B test of the new sell rules (pilot, descriptive)",
@@ -788,6 +789,9 @@ def ab(result: dict) -> Verdict:
                   " which needs Track E evidence and an express decision of the Product"
                   " Owner.")
         v.rules.add("ab_clear")
+    elif z >= AB_Z:
+        v.text = (f"Sold {fmt.pct(pa)} (A) against {fmt.pct(pb)} (B): {z:.1f} margins apart,"
+                  " but gold per hour does not point the same way; exploratory either way.")
     else:
         v.text = (f"Sold {fmt.pct(pa)} (A) against {fmt.pct(pb)} (B): {z:.1f} margins apart,"
                   f" below the {AB_Z:.0f}-margin pilot signal; exploratory either way.")
