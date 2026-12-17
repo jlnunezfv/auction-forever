@@ -69,7 +69,7 @@ B1 shell + Sell/Buy + AF window ──► (review, merge, release 2.11.0, check 
 
 Claude recommended splitting B into two PRs (B1 shell, B2 Test Center). On 2026-12-16 the Product Owner chose **one PR for all of B**. B1 and B2 are therefore delivered together on one branch (`claude/10g2b-test-center`) and reviewed as one PR (report 30). E and F start after B merges; the file ownership in §2 still applies, so they need no Lua changes in B's files.
 
-## 5. Workstreams (revision 3)
+## 5. Workstreams (revision 4)
 
 | Workstream | Scope | Branch | Report | Mockups |
 |---|---|---|---|---|
@@ -148,21 +148,78 @@ These contracts are frozen. A change needs coordination and is announced to ever
 | `c1733bf` | An empty `tc.defs` table was rejected as a malformed section. | D |
 | `a2549f5` | `capture_on` did not name the functions the game lacks, so "no post sent" could not be decided. | C |
 
-## 9. Programme dashboard (16-12-2026, 19:10 UTC)
+## 9. Programme dashboard (17-12-2026, 05:00 UTC)
 
-Grounded in the branches and messages of the workstreams at that time; statuses use the taxonomy of brief §63. All Product Owner design decisions on the mockups are taken (16-12 18:46, 18:48 and 19:04); every workstream may implement.
+Baseline: `main` c518144 (PB 2.11.0 Test Center + PR 129 shared shell). The consolidated independent review (17-12 04:50) approved the architecture and the UX direction and granted no merge of PRs 127, 128, 130, 131 and 132. Every workstream answers its own findings in its report.
 
-| Workstream | Status | Branch | PR | Next |
-|---|---|---|---|---|
-| Coordination | Merge authorized after P1-102/P1-103 and green CI | `claude/project-thread-dsxrnd` | #129 | merge |
-| C — Assertions | Awaiting independent review | `claude/10g2c-verdicts` | #130 | review; migration 29 |
-| D — Synchronization | Awaiting independent review; design approved 19:04 | `claude/10g2d-sync` | #131 | review; migration 30 |
-| E — Diagnostics & Settings | Implementation; E1–E4 approved 19:04 | `claude/10g2e-settings` | not yet | – |
-| F1 — Sell UX | Implementation; layout B, Post in advice colour, WAIT orange, Scanner footer | `claude/project-thread-wo3pv9` | not yet | – |
-| F2 — Buy UX | Awaiting independent review; layout A, budget information, Confirm dimmed at 30 s | `claude/10g2f2-buy-ux` | #128 | review |
-| F3 — Scanner UX | Awaiting independent review; compact default, no "Stop asking", reading estimate kept | `claude/10g2f3-scanner-ux` | #127 | review |
-| G — App Accuracy | Audit and design | `claude/10g2g-app-accuracy` | not yet | – |
+| Workstream | Findings | PR | Status |
+|---|---|---|---|
+| Coordination | Part I (decision 5), Part VII | this revision (PR 135) | open until review + approval |
+| C — Assertions | P0-104, P0-105, P0-106, P1-107 | #130 | corrections in progress (report 32) |
+| D — Synchronization | P0-108, P1-109 | #131 | corrections in progress (report 33) |
+| E — Diagnostics & Settings | – (E1–E4 approved) | not yet | implementation |
+| F1 — Sell UX | P0-110, P1-111 | #132 | corrections in progress (report 35) |
+| F2 — Buy UX | P0-112 | #128 | corrections in progress (report 36) |
+| F3 — Scanner UX | P1-113, P1-114 | #127 | both confirmed and corrected (ad49da8); awaiting focused review |
+| G — App Accuracy | – | not yet | audit and design (report 39) |
 
-Migration numbers: 29 = C, 30 = D; whichever merges second adds the other's number to the migration-list tests. G needs none for its first deliverable.
+The live copy is `/mnt/project-files/phase0/pr10g2/DASHBOARD.md`. No delivery is operationally validated.
 
-No workstream is operationally validated. The Test Center itself (B) waits for the in-game session TC-01, TC-04, TC-02, TC-03, TC-05.
+## 10. Consolidated review of 17-12: coordination answers (Part VII)
+
+### 10.1 PR 129 — Confirmed for the inspected head, already corrected in the merge
+
+The review inspected `0d61e91`. P1-102 and P1-103 were done in the next commit, `af688ec` (`Registry.Get` returns `value, state, why` and keeps `false`; strict toggles, numbers, choices; PR description and doc 31 rewritten), and PR 129 was merged as `c518144` after both workflows passed on `af688ec`. The inspected head therefore still had the defect; `main` does not (`AFWindow.lua` `Registry.Get` ends `return v, "ok"`; tests `test_registry_false_missing_and_failed_reads`, `test_registry_strict_numbers_and_definitions`, `test_registry_choices_failure_and_owner_refusal_keep_value`). The superseded wording (WAIT blue, neutral button) survives only in doc 31 §6 as the record of what the Product Owner overruled.
+
+Feature branches: F1 (#132) and C (#130) merged `main` in; F2 (#128) and F3 (#127) rebased onto it. The duplicated shell commits dropped out in all four. D (#131) and E rebase or merge `main` before their next push.
+
+### 10.2 Migrations 29 (C) and 30 (D) — Confirmed risk, guarded
+
+`migrations.apply()` runs every step whose number is above the database's `schema_version` and stamps the number of the last one run. A build holding step 30 without 29 would stamp v30; when 29 arrived later, `29 <= 30` and it would be skipped for ever. The engine did not support a missing preceding step.
+
+Correction (this revision): `migrations.gaps()` lists versions missing between `BASELINE` and `latest()`. `HistoryDB` refuses to open the file before building any table (the focused review found that the schema build, which runs before `apply()`, would otherwise add the newer step's empty tables and stamp a brand-new database with the latest version), and `apply()` refuses on its own as well. Tests: `test_the_steps_have_no_gap`, `test_a_build_with_a_missing_step_refuses_to_update` (v13 file, steps 14 and 16: nothing runs, the file is byte-identical and stays v13; a new database is not created at all).
+
+Consequence: **C (migration 29) merges before D (migration 30).** D's branch, once rebased on a `main` with this guard and without 29, fails its migration tests: that is the intended signal. If D is approved first, it waits for C or C's migration alone is merged first; D is never renumbered silently.
+
+Upgrade tests for the integration branch (report 38), run on the rebased combination of C and D:
+1. v28 file → integrated schema (29 then 30), every pre-existing table and row count unchanged;
+2. v29 file (C merged alone) → v30;
+3. backup restore of a v28 copy, then startup → v30;
+4. repeated startup: no step runs twice;
+5. a copy of the real database (read-only source, scratch copy), as for earlier migrations.
+
+### 10.2b Methodology section numbers
+
+Main ends at section 41 (Test Center). Assigned, in merge order: **42 = C** (verdicts), **43 = D** (sync & health), 44 = E, 45 = F1, 46 = F2, 47 = F3, 48 = G. A workstream that needs no methodology section leaves its number unused; numbers are not reassigned.
+
+### 10.3 Test counts — reconciled
+
+| Head | App tests | Skipped | Source |
+|---|---|---|---|
+| PR 126 merged (`44b8eb9`) | 1208 collected | 0 | local, same environment as below |
+| `main` `c518144` | 1209 passed | 0 | local (Linux, Python 3, PySide6 with `QT_QPA_PLATFORM=offscreen`, GUI tests included) and CI |
+| C `dae2dd2` | 1236 passed | 0 | CI log of PR 130 |
+| D `eb44c31` | 1226 passed | 0 | CI log of PR 131 |
+| This revision | 1211 | 0 | local |
+
++1 on `main` is `c1733bf`'s regression test; +2 here are the migration-gap tests. The "1192 passed, 4 skipped" in report 32 was C's local run of its branch before `main` was merged in, in C's own container; the CI run of the same suite on C's head has 1236 passed and no skips. The 4 local skips were whole GUI modules (`test_gui`, `test_checks_page`, `test_freshness`, `test_reconfigure`) skipped because C's container lacked libEGL; with the system libraries and offscreen Qt, C's corrected head gives 1252 passed, 0 skipped (report 32 §17). CI uses the same command as the local runs (`python -m pytest -q tests`, Qt offscreen), so GUI tests are included in both. A green CI is not claimed as regression equivalence: the economic golden tests (Data.lua byte-identical, sell/buy behaviour scenarios) are named in each report.
+
+### 10.4 Shared reload guard (from F3's P1-114)
+
+`TC.ReloadCheck()` in `TestCenter.lua`, also exported as the global `AuctionForever_ReloadCheck() -> ok, why`, is the single answer to "may the UI reload now?". It refuses while a Test Center step forbids a reload, while a post waits for the game's confirmation dialog (`Post.pending`), and while a purchase was sent without an answer (`Buy.inflight.state == "buying"`). An UNKNOWN purchase is saved and survives a reload, so it does not block. Other deliveries add guards with `TC.AddReloadGuard(name, fn)`; a guard that errors refuses. Price Broker's Save evidence button and panel use it; the Scanner's Send to the app calls it under `pcall` and keeps its own active-scan guard when Price Broker is absent; D's reload advice should call it before recommending a reload. Tests: `test_reload_check_refuses_pending_post_and_unanswered_purchase`, `test_reload_guards_from_other_deliveries_fail_closed`.
+
+### 10.5 Integrated in-game release (report 38)
+
+After the corrected PRs are approved and merged, one release candidate (Price Broker 2.12.0, Scanner next minor version, app build from `main`) with deployment and rollback steps. In-game acceptance in short, separate sessions, in the Product Owner's priority order, never mixing conflicting prerequisites:
+
+| Session | Content | Prerequisites | Uses the Test Center? |
+|---|---|---|---|
+| S1 | TC-01, TC-04, TC-02, TC-03, TC-05 | AH open; one character; no pending purchase | is under test itself |
+| S2 | Sell: order ticket, Post colours, manual post, post status attribution (F1 P0-110) | items in bags; no purchase in flight | yes, once S1 passes |
+| S3 | Buy: quote, expiry dim at 30 s, confirmation, UNKNOWN two-step resolution (F2 P0-112) | gold; a cheap commodity; separate from S2 | yes, once S1 passes |
+| S4 | Scanner: cooldown, complete and incomplete scans, saved/imported, Send to the app refused during a scan | Scanner installed; scan cooldown free | yes |
+| S5 | Settings and Diagnostics (E) | none special; no active test | yes |
+| S6 | Sync & health stages and verdict presentation (D, C) | an app import between two reloads | yes |
+
+Each session states its expected evidence (journal, buyTrace, tev, receipt) before it starts. Mock and offline results are never reported as in-game evidence.
+

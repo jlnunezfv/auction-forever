@@ -81,7 +81,7 @@ class SellQueueTest(SellTabCase):
         self.assertEqual(self.mock.posts[1].quantity, 4)
         # next item of the queue (the one not in bags is skipped)
         self.assertEqual(self.ui.selected.name, "Linen Cloth")
-        self.assertIn("Next in the sell queue: Linen Cloth", self.ui.d.reason.text)
+        self.assertIn("Next in the sell queue: Linen Cloth", self.ui.d.status.text)
         self.assertEqual(self.ui.d.qty.text, "10")      # the queue's units
         self.assertEqual(self.ui.d.money.Get(self.ui.d.money), 990)   # the queue's price
         # Wool Cloth is done: it left the queue
@@ -136,17 +136,33 @@ class DecisionAndSettingsTest(SellTabCase):
         self.ui.tab.Click(self.ui.tab)
         self.select("Linen Cloth")
         d = self.ui.d
-        # 27 at the 8 h price: no chance estimated in this data (PR 4: never a
-        # hard-coded 80 %), 5 % cut
-        self.assertIn("SELL|r 27 at M(1000)", d.decision.text)
-        self.assertIn("Chance not estimated", d.decision.text)
-        self.assertNotIn("80 %", d.decision.text)
-        self.assertIn("~M(25650) after the cut", d.decision.text)
+        # review P1-111: picked from the bags, the recommendation has no
+        # quantity (27 is only what the ticket fills in), so the box says the
+        # verb, the price and the horizon; the chance and the proceeds are in
+        # the ticket, for the post's own terms (PR 4: never a hard-coded 80 %)
+        self.assertIn("SELL|r at M(1000) each", d.decision.text)
+        self.assertIn("sell within 8 h", d.decision.text)
+        self.assertNotIn("27", d.decision.text)
+        self.assertNotIn("%", d.decision.text)
+        self.assertNotIn("after the cut", d.decision.text)
+        self.assertEqual(d.qty.text, "27")
+        self.assertIn("Chance not estimated for 27 at M(1000)", d.notes.text)
+        self.assertNotIn("80 %", d.notes.text)
+        self.assertEqual(d.sums[3].label.text, "If all sell, after the 5 % cut")
+        self.assertEqual(d.sums[3].value.text, "M(25650)")
         self.assertTrue(d.reason.text.startswith("Why: "))
-        self.assertFalse(d.stats.shown)                # the card is behind Details
-        d.details.Click(d.details)
+        # 10G.2-F1: the card is the Prices tab of the evidence
+        self.assertFalse(d.stats.shown)
+        self.assertTrue(d.auctions.shown)
+        prices = d.tabs[2]
+        self.assertEqual(prices.text, "Prices")
+        prices.Click(prices)
         self.assertTrue(d.stats.shown)
-        self.assertEqual(d.details.text, "Less")
+        self.assertFalse(d.auctions.shown)
+        self.assertTrue(prices.locked)
+        d.tabs[3].Click(d.tabs[3])
+        self.assertTrue(d.history.shown)
+        self.assertIn("No auctions of yours recorded", d.history.text)
 
     def test_wait_decision(self):
         verb, text = self.ui.Decision(self.lua.eval("{ p8 = 1000, when = 'later', waitH = 6, at = 1767247200 }"),
@@ -224,13 +240,15 @@ class DecisionAndSettingsTest(SellTabCase):
     def test_gear_summary_and_per_character_settings(self):
         self.ui.tab.Click(self.ui.tab)
         c = self.ui.controls
-        self.assertEqual(c.summary.text, "Smart, 8 h, duration Auto")
+        # 10G.2-F1: chips instead of the summary line
+        self.assertEqual([c.chips[i].text for i in range(1, 4)],
+                         ["Price: Smart", "Sell within: 8 h", "Duration: Auto"])
         self.assertFalse(self.ui.settingsBox.shown)
         c.gear.Click(c.gear)
         self.assertTrue(self.ui.settingsBox.shown)
         self.ns.SetSetting("priceMode", "undercut")
         self.ns.SetSetting("undercutPercent", 5)
-        self.assertEqual(c.summary.text, "Undercut, 8 h, duration Auto, undercut 5 %")
+        self.assertEqual(c.chips[1].text, "Price: Undercut")
         db = self.lua.globals().PriceBrokerForeverDB
         self.assertEqual(db.charSettings["Tester-Testrealm"].priceMode, "undercut")
         # another character keeps its own; this one gets its own back
@@ -252,7 +270,7 @@ class ScannerStripTest(SellTabCase):
         self.assertIn("Full scan: 14 min ago (Horde)", s.text.text)
         self.assertIn("next full scan in 1 min", s.text.text)
         self.assertFalse(s.scan.enabled)
-        self.assertEqual(s.send.text, "Send to the app (reloads the game UI)")
+        self.assertEqual(s.send.text, "Send to the app")
         self.lua.execute("Mock.scanner.cooldownLeft = 0; Mock.scanner.unsent = true")
         self.ui.RefreshScanner(self.ui)
         self.assertIn("Scan saved.|r Send it to the app now?", s.text.text)
@@ -268,6 +286,41 @@ class ScannerStripTest(SellTabCase):
         self.assertFalse(s.send.enabled)
         self.assertTrue(self.lua.globals().PriceBrokerForever_ScannerStrip)
 
+    def test_scanner_api_v2_line_and_actions(self):
+        """10G.2-F3 contract: apiVersion 2 draws the Scanner's own StripLine and runs its actions."""
+        self.lua.execute(SCANNER + SCANNER_V2)
+        self.ui.tab.Click(self.ui.tab)
+        s = self.ui.strip
+        self.assertIn("[!] Not sent", s.text.text)
+        self.assertIn(" · Scan saved 2 min ago, not in the app yet  (40 %)", s.text.text)
+        self.assertEqual(self.ui.scannerTip, "The game writes scans at a reload.")
+        self.assertEqual((s.send.text, s.send.shown, s.send.enabled), ("Send to the app", True, True))
+        self.assertEqual((s.scan.text, s.scan.shown), ("Scan now", True))
+        s.send.Click(s.send)
+        s.scan.Click(s.scan)
+        self.assertEqual(list(self.lua.globals().Mock.scannerCalls.values()), ["run:send", "run:scan"])
+        # no secondary action: the button hides
+        self.lua.execute("Mock.v2.secondary = nil")
+        self.ui.RefreshScanner(self.ui)
+        self.assertFalse(s.scan.shown)
+        # a failing StripLine falls back to the version 1 line
+        self.lua.execute("AuctionForeverScanner_API.StripLine = function() error('boom') end")
+        self.ui.RefreshScanner(self.ui)
+        self.assertIn("Full scan: 14 min ago (Horde)", s.text.text)
+        self.assertEqual(s.send.text, "Send to the app")
+        self.assertTrue(s.scan.shown)
+
+
+SCANNER_V2 = """
+Mock.v2 = { state = "unsent", kind = "warning", mark = "!", word = "Not sent",
+            text = "Not sent · Scan saved 2 min ago, not in the app yet", tip = "The game writes scans at a reload.",
+            progress = 0.4,
+            action = { id = "send", label = "Send to the app", enabled = true },
+            secondary = { id = "scan", label = "Scan now", enabled = true } }
+AuctionForeverScanner_API.apiVersion = 2
+AuctionForeverScanner_API.StripLine = function() return Mock.v2 end
+AuctionForeverScanner_API.Run = function(id) table.insert(Mock.scannerCalls, "run:" .. id); return true end
+"""
 
 BUDGET = tpb.SHOPPING + """
 PriceBrokerForever_AppData.budget = 500000

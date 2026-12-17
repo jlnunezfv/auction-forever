@@ -49,6 +49,8 @@ function Frame:SetFontObject(o) if type(o) == "string" then self.font = o end en
 function Frame:SetWordWrap(v) self.wrap = v end
 function Frame:SetJustifyH(v) self.justify = v end
 function Frame:SetTextColor(r, g, b) self.textColor = { r, g, b } end
+function Frame:LockHighlight() self.locked = true end
+function Frame:UnlockHighlight() self.locked = false end
 function Frame:Click() if self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end end
 local FrameMeta = { __index = function(t, k) return Frame[k] or noop end }
 

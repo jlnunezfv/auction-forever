@@ -19,35 +19,20 @@ local _, ns = ...
 local AF = { sections = {}, built = {} }
 ns.AF = AF
 
--- -- tab names (27 §17.1) -------------------------------------------------------------
+-- -- tab names (27 §17.1, PO 17-12-2026) -----------------------------------------------
 
-AF.TAB_LABELS = {
-    short = { sell = "Sell", buy = "Buy" },
-    af = { sell = "AF Sell", buy = "AF Buy" },
-}
+-- Every Auction Forever tab on the auction house tab row carries the AF-
+-- prefix, so it is never mistaken for Blizzard's Buy / Sell / Auctions tabs
+-- or for another addon's tabs (Auctionator, TSM...). The name after the
+-- prefix is the tab's usual name. Only the visible text changes: the frame
+-- names stay (PriceBrokerForeverTab, PriceBrokerForeverBuyTab), and other
+-- tabs on the row are never renamed.
+AF.TAB_PREFIX = "AF-"
+AF.TAB_NAMES = { sell = "Sell", buy = "Buy" }
 
--- The label of our auction house tab `kind` ("sell" / "buy") under the
--- current setting. The frame names never change (PriceBrokerForeverTab,
--- PriceBrokerForeverBuyTab).
+-- The label of our auction house tab `kind` ("sell" / "buy").
 function ns.TabLabel(kind)
-    local set = AF.TAB_LABELS[ns.settings and ns.settings.tabLabels or "short"] or AF.TAB_LABELS.short
-    return set[kind] or tostring(kind)
-end
-
-function AF.ApplyTabLabels()
-    local tabs = { { ns.UI and ns.UI.tab, "sell" }, { ns.Buy and ns.Buy.UI and ns.Buy.UI.tab, "buy" } }
-    for _, t in ipairs(tabs) do
-        local tab = t[1]
-        if tab then
-            tab:SetText(ns.TabLabel(t[2]))
-            if PanelTemplates_TabResize then
-                PanelTemplates_TabResize(tab, 20, nil, 70)
-            end
-        end
-    end
-    if ns.UI and ns.UI.PlaceTabs and ns.UI.tab then
-        ns.UI:PlaceTabs()
-    end
+    return AF.TAB_PREFIX .. (AF.TAB_NAMES[kind] or tostring(kind))
 end
 
 -- -- optional Data.lua fields ----------------------------------------------------------
@@ -258,16 +243,8 @@ function Registry.Text(def)
     return tostring(value)
 end
 
-Registry.Register({
-    key = "tabLabels", label = "Auction house tab names", kind = "choice", section = "Display",
-    choices = { { value = "short", text = "Sell / Buy" }, { value = "af", text = "AF Sell / AF Buy" } },
-    help = "Use AF Sell / AF Buy if Sell and Buy are mistaken for Blizzard's or another addon's tabs.",
-})
 
-ns.On("SETTINGS_CHANGED", function(key)
-    if key == "tabLabels" then
-        AF.ApplyTabLabels()
-    end
+ns.On("SETTINGS_CHANGED", function()
     AF.Refresh()
 end)
 
@@ -347,8 +324,7 @@ end
 -- (synchronization)"). Built-in words cannot be taken.
 AF.commands = {}
 AF.BUILTIN_COMMANDS = { [""] = true, tests = true, test = true, ["test status"] = true, diag = true,
-                        diagnostics = true, settings = true, panel = true, ["tabs short"] = true,
-                        ["tabs af"] = true }
+                        diagnostics = true, settings = true, panel = true }
 function AF.RegisterCommand(word, fn, help)
     word = type(word) == "string" and word:lower() or nil
     if not word or AF.BUILTIN_COMMANDS[word] or AF.commands[word] or type(fn) ~= "function" then
@@ -745,9 +721,6 @@ function AF.Slash(text)
         if ns.TestUI then
             ns.TestUI.ShowPanel(true)
         end
-    elseif text == "tabs short" or text == "tabs af" then
-        Registry.Set("tabLabels", text == "tabs af" and "af" or "short")
-        ns.Print("Auction house tabs: " .. ns.TabLabel("sell") .. " / " .. ns.TabLabel("buy") .. ".")
     elseif AF.commands[text] then
         AF.commands[text].fn(text)
     else
@@ -757,7 +730,7 @@ function AF.Slash(text)
         end
         table.sort(more)
         ns.Print("Commands: /af (the Auction Forever window), /af tests, /af test status, /af diag, /af settings,"
-            .. " /af panel (show the test panel), /af tabs short|af (Sell / Buy or AF Sell / AF Buy)"
+            .. " /af panel (show the test panel)"
             .. (#more > 0 and (", " .. table.concat(more, ", ")) or "") .. ".")
     end
 end

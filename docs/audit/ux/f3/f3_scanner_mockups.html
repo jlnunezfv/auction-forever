@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>10G.2-F3 Auction Forever Scanner: layout prototypes (not game screenshots)</title>
+<style>
+  /* Tokens shared with the F1/F2 mockups (f_player_mockups.html). */
+  :root {
+    --bg: #0d0b08; --panel: #16130e; --panel2: #1e1a13; --edge: #5a4a2a; --gold: #f2c55c;
+    --text: #e8e2d4; --muted: #9a917e; --green: #4fd16a; --orange: #f0a030; --red: #ff6464;
+    --blue: #6aa8ff; --chip: #2a241a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #222; font: 13px/1.35 "Segoe UI", Arial, sans-serif; color: var(--text); }
+  .shot { width: 1180px; padding: 18px; background: #2b2b2b; }
+  .cap { color: #ddd; font-size: 13px; margin: 0 0 10px; }
+  .cap b { color: #fff; }
+  .proto { float: right; color: #999; font-size: 11px; border: 1px solid #555; border-radius: 3px; padding: 1px 6px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+  .lab { color: var(--gold); font-size: 11px; letter-spacing: .06em; margin: 0 0 4px; text-transform: uppercase; }
+  .foot { color: #bbb; font-size: 12px; margin-top: 10px; }
+
+  /* Scanner window (WoW-like dialog) */
+  .win { width: 340px; background: var(--bg); border: 2px solid var(--edge); border-radius: 6px; box-shadow: 0 6px 24px #000a; }
+  .win.wide { width: 580px; }
+  .hd { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: #000; border-bottom: 1px solid var(--edge); border-radius: 5px 5px 0 0; }
+  .hd .t { color: var(--gold); font-weight: 700; flex: 1; }
+  .hd .x { color: #c33; font-weight: 800; }
+  .hd .ic { color: var(--muted); padding: 0 3px; border: 1px solid #3d3423; border-radius: 3px; font-size: 11px; }
+  .chip { background: var(--chip); border: 1px solid #3d3423; border-radius: 10px; padding: 0 8px; font-size: 11px; color: var(--text); }
+  .chip.warn { border-color: var(--orange); color: var(--orange); }
+  .st { padding: 8px 10px 6px; }
+  .line { display: flex; gap: 8px; align-items: flex-start; }
+  .glyph { width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; color: #000; flex: none; margin-top: 1px; }
+  .k-ok { background: var(--green); } .k-busy { background: var(--blue); } .k-action { background: var(--gold); }
+  .k-warn { background: var(--orange); } .k-error { background: var(--red); } .k-off { background: #777; }
+  .word { font-weight: 700; }
+  .w-ok { color: var(--green); } .w-busy { color: #9cc7ff; } .w-action { color: var(--gold); } .w-warn { color: var(--orange); } .w-error { color: var(--red); } .w-off { color: #aaa; }
+  .sub { color: var(--muted); font-size: 12px; margin: 3px 0 0 26px; }
+  .bar { height: 7px; background: #2a241a; border-radius: 4px; overflow: hidden; margin: 7px 0 0 26px; }
+  .bar > i { display: block; height: 100%; background: var(--blue); }
+  .bar.ind > i { width: 30%; background: repeating-linear-gradient(90deg, var(--blue) 0 10px, #3a5a8a 10px 20px); }
+  .acts { display: flex; gap: 6px; padding: 4px 10px 9px 36px; align-items: center; }
+  .btn { background: linear-gradient(#7a1a12, #4a0d08); border: 1px solid #a3402e; color: #ffd27a; border-radius: 3px; padding: 3px 12px; font-weight: 600; white-space: nowrap; }
+  .btn.ghost { background: #2a241a; border-color: #4a3e28; color: var(--text); font-weight: 400; }
+  .btn.off { background: #1c1913; border-color: #333; color: #666; font-weight: 400; }
+  .hint { color: var(--muted); font-size: 11px; }
+  .more { border-top: 1px solid #2c2619; padding: 5px 10px; color: var(--blue); font-size: 12px; }
+  .sec { padding: 4px 10px; color: var(--gold); font-size: 11px; letter-spacing: .06em; border-top: 1px solid #2a2418; border-bottom: 1px solid #2a2418; background: #120f0a; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  td, th { padding: 3px 8px; border-bottom: 1px solid #1f1a12; text-align: left; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 400; font-size: 11px; }
+  td.n { text-align: right; }
+  .kv td:first-child { color: var(--muted); width: 46%; }
+  .ok { color: var(--green); } .bad { color: var(--red); } .warn { color: var(--orange); } .mut { color: var(--muted); } .blu { color: #9cc7ff; }
+  .tag { border-radius: 9px; padding: 0 6px; font-size: 10px; border: 1px solid; }
+  .tag.obs { color: var(--green); border-color: #2f6b3a; } .tag.est { color: var(--orange); border-color: #7a5620; } .tag.unk { color: var(--muted); border-color: #555; }
+
+  /* Game environment placeholders */
+  .scene { position: relative; background: linear-gradient(#2c3a2a, #1a2219); border-radius: 4px; padding: 14px; display: flex; gap: 6px; align-items: flex-start; }
+  .ah { width: 760px; height: 470px; background: #1b1712; border: 2px solid #6a5630; border-radius: 6px; position: relative; color: #777; }
+  .ah .ahd { background: #000; color: var(--gold); padding: 5px 10px; border-bottom: 1px solid var(--edge); }
+  .ah .ph { position: absolute; inset: 70px 20px 40px; border: 1px dashed #4a3e28; display: flex; align-items: center; justify-content: center; text-align: center; }
+  .ah .tabs { position: absolute; bottom: -24px; left: 10px; display: flex; gap: 2px; }
+  .ah .tab { padding: 3px 12px; background: #111; border: 1px solid #333; border-top: none; color: var(--muted); font-size: 12px; }
+  .ah .tab.on { color: var(--gold); border-color: var(--edge); background: var(--panel); }
+  .pbbar { background: var(--panel2); border-bottom: 1px solid #2c2619; padding: 5px 10px; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text); }
+  .pbstrip { background: #14110c; border-bottom: 1px solid #2c2619; padding: 5px 10px; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text); }
+
+  /* Before (current 1.9.0 window, simplified) */
+  .old { width: 580px; background: #0b0b0f; border: 6px solid #6a6a70; border-radius: 8px; padding: 12px 16px; color: #ddd; font-size: 12px; }
+  .old .ti { text-align: center; color: var(--gold); font-size: 15px; margin-bottom: 10px; }
+  .old .r { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .old .ob { background: linear-gradient(#7a1a12, #4a0d08); border: 1px solid #a3402e; color: #ffd27a; border-radius: 3px; padding: 4px 12px; }
+  .old .msg { background: #1a1a1e; border-left: 3px solid var(--green); padding: 6px 10px; color: #8f8; min-height: 52px; margin: 8px 0; }
+  .old table td, .old table th { border-bottom: 1px solid #222; }
+  .callout { background: #3a1010; border: 1px solid #a33; color: #fbb; border-radius: 3px; padding: 0 5px; font-size: 11px; font-weight: 700; }
+</style>
+</head>
+<body>
+
+<!-- F3-00 BEFORE -->
+<div class="shot" id="f3-00">
+  <span class="proto">PROTOTYPE · not a game screenshot · illustrative values</span>
+  <p class="cap"><b>F3-00 · Before: Auction Forever Scanner 1.9.0 window</b> (redrawn from <code>UI.lua</code>, 580×480). Numbered problems are the audit findings of <code>F3_SCANNER_UX.md</code> §3.</p>
+  <div class="grid">
+    <div class="old">
+      <div class="ti">Auction Forever Scanner</div>
+      <div class="r"><span>House: <b>Horde</b> (auto)</span><span class="ob" style="background:#333;border-color:#555;color:#ddd">Change house</span> <span class="callout">S6</span></div>
+      <div class="r"><span class="ob">Scan all auctions</span> <span class="callout">S2</span><span class="ob">Send to the app (reloads the game UI)</span> <span class="callout">S1</span></div>
+      <div class="msg">Scan saved: 412,318 auctions in 2:41 (2026-12-16 14:28:40 - 2026-12-16 14:31:21). Send it to the app now? Click "Send to the app" (or type /reload, or log out): the game writes the scan to disk only then, and the Auction Forever app sees it a few… <span class="callout">S4</span></div>
+      <div style="margin-bottom:8px">Next full scan available in 12:39. <span class="callout">S2</span></div>
+      <div class="r"><span style="color:var(--gold)">Recent scans</span><span class="mut">Hover a row for details</span></div>
+      <table>
+        <tr><th>Started</th><th>Took</th><th class="n">Auctions</th><th>House</th><th>Status</th></tr>
+        <tr><td>2026-12-16 14:28:40</td><td>2:41</td><td class="n">412,318</td><td>Horde</td><td class="ok">Complete <span class="callout">S3</span></td></tr>
+        <tr><td>2026-12-16 14:02:11</td><td>2:39</td><td class="n">411,902</td><td>Horde</td><td class="ok">Complete</td></tr>
+        <tr><td>2026-12-16 13:41:05</td><td>0:52</td><td class="n">181,200</td><td>Horde</td><td class="warn">Aborted <span class="callout">S5</span></td></tr>
+        <tr><td>2026-12-16 11:15:44</td><td>16:01</td><td class="n">0</td><td>Horde</td><td class="bad">Failed</td></tr>
+        <tr><td>2026-12-15 21:30:12</td><td>2:44</td><td class="n">409,551</td><td>Horde</td><td class="ok">Complete</td></tr>
+      </table>
+      <div class="mut" style="margin-top:6px">… up to 100 rows. No column says whether the app has the scan. <span class="callout">S7</span></div>
+    </div>
+    <div style="width:520px;font-size:12px;color:#ccc">
+      <p class="lab">What the player cannot tell today</p>
+      <p><span class="callout">S1</span> "Send to the app" is always enabled, also when nothing new is waiting: a reload for nothing.</p>
+      <p><span class="callout">S2</span> "Scan all auctions" looks clickable during the cooldown and only then says no; Price Broker's strip disables it. Same state, two behaviours.</p>
+      <p><span class="callout">S3</span> "Complete" is green even when rows were unreadable (holes) or saved without item data; the counts are only in the tooltip and <code>/afs diag</code>.</p>
+      <p><span class="callout">S4</span> One message box for everything: the newest message replaces an older, still important one (e.g. a failure), and long texts are cut at 3 lines.</p>
+      <p><span class="callout">S5</span> An aborted scan says neither what was kept (nothing) nor what the app keeps using, nor that the server's 15 minutes may already be spent.</p>
+      <p><span class="callout">S6</span> One click on "Change house" silently relabels every later scan; no warning that it is not Auto.</p>
+      <p><span class="callout">S7</span> After a reload the addon forgets that a scan was waiting; it never shows whether the app imported it, although the app already tells it (the <code>AuctionForeverScanner_Imported</code> note, used today only to free memory).</p>
+      <p><b>Not a problem:</b> the main journey is already 2 clicks (Scan, then Send). The redesign does not promise fewer clicks there; it promises fewer wasted clicks and reloads, and states that can be read at a glance.</p>
+    </div>
+  </div>
+</div>
+
+<!-- F3-01..02 READY / COOLDOWN -->
+<div class="shot" id="f3-01">
+  <span class="proto">PROTOTYPE · not a game screenshot · illustrative values</span>
+  <p class="cap"><b>F3-01 Ready to scan · F3-02 Cooldown.</b> Compact window, 340 px wide, docked to the right of the auction house. One status line (glyph + word + plain sentence), one main action, details on demand. Status never depends on colour alone: each state has its glyph and its word.</p>
+  <div class="grid">
+    <div>
+      <p class="lab">F3-01 · Ready, last scan imported</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic" title="Expand">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-ok">✓</span><div><span class="word w-ok">Ready</span> · a full scan is available now</div></div>
+        <div class="sub">Last full scan 14:02 · 411,902 auctions · Imported by the app <span class="tag obs">as of the last reload</span></div></div>
+        <div class="acts"><span class="btn">Scan all auctions</span></div>
+        <div class="more">▸ Recent scans and details</div>
+      </div>
+    </div>
+    <div>
+      <p class="lab">F3-02 · Cooldown (server limit, estimated)</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-off">◷</span><div><span class="word w-off">Wait</span> · next full scan in about 9 min (14:47)</div></div>
+        <div class="sub">Full scan data seen 14:32, received by another addon. One full scan per account every 15 min, shared with your other characters and addons.</div></div>
+        <div class="acts"><span class="btn off">Scan in 9:12</span><span class="hint">Shift-click: ask anyway</span></div>
+        <div class="more">▸ Recent scans and details</div>
+      </div>
+    </div>
+    <div>
+      <p class="lab">F3-02b · Another addon just got a full scan</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-action">↓</span><div><span class="word w-action">Save it</span> · another addon received a full scan of 411,950 auctions at 14:32</div></div>
+        <div class="sub">It can be saved without asking the server for 4:10 more, while the auction house stays open.</div></div>
+        <div class="acts"><span class="btn">Save this scan</span></div>
+        <div class="more">▸ Recent scans and details</div>
+      </div>
+    </div>
+  </div>
+  <p class="foot">The button text says what will happen ("Scan in 9:12" is disabled, as in Price Broker's strip); Shift-click keeps today's "ignore the addon's cooldown" (the server still decides). The 15-minute figure is the addon's estimate, tagged as such in the tooltip. "Save this scan" is today's reuse path (no new request), only renamed. The house chip turns orange with "set by you" when it is not Auto (the switch itself moves to Settings, delivery E).</p>
+</div>
+
+<!-- F3-03 ACTIVE -->
+<div class="shot" id="f3-03">
+  <span class="proto">PROTOTYPE · not a game screenshot · illustrative values</span>
+  <p class="cap"><b>F3-03 · Active scan, its four real phases</b> (<code>Scanner.state</code>: waiting → settling → reading → resolving). The bar is shown only when the progress is known (reading); the others say what the addon is waiting for and how long it will keep trying.</p>
+  <div class="grid">
+    <div>
+      <p class="lab">Waiting for the server</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-busy">…</span><div><span class="word w-busy">Asking the server</span> · 3:05 waited, asked 4 times</div></div>
+        <div class="sub">Asks again every 60 s, gives up after 16 min. Keep the auction house open.</div>
+        <div class="bar ind"><i></i></div></div>
+        <div class="acts"><span class="btn ghost">Stop asking</span><span class="hint">proposal, see §6 Q2</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="lab">Receiving</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-busy">…</span><div><span class="word w-busy">Receiving</span> · 398,400 auctions so far</div></div>
+        <div class="sub">Reading starts when the count stops changing. Keep the auction house open.</div>
+        <div class="bar ind"><i></i></div></div>
+        <div class="acts"><span class="hint">Closing the auction house now loses this scan.</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="lab">Reading (progress known)</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-busy">…</span><div><span class="word w-busy">Scanning 44 %</span> · 182,400 of 412,330 auctions read</div></div>
+        <div class="sub">About 1:30 left. Keep the auction house open.</div>
+        <div class="bar"><i style="width:44%"></i></div></div>
+        <div class="acts"><span class="hint">Closing the auction house now loses this scan.</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="lab">Loading item data</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-busy">…</span><div><span class="word w-busy">Finishing</span> · loading item data for 30 auctions</div></div>
+        <div class="sub">Up to 20 s. Rows still without item data are saved and counted, not dropped.</div>
+        <div class="bar"><i style="width:100%"></i></div></div>
+        <div class="acts"><span class="hint">Closing the auction house now loses this scan.</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="foot">"About 1:30 left" is an estimate from the reading speed so far (display only). Chat keeps the 10 % progress lines. During a scan no action is offered except the proposed "Stop asking", which exists only while nothing has arrived (it ends the scan as aborted, "stopped by you"; it cannot cancel data already received). It is new behaviour, so it is a Product Owner question, not part of the default design.</p>
+</div>
+
+<!-- F3-04..06 RESULTS -->
+<div class="shot" id="f3-04">
+  <span class="proto">PROTOTYPE · not a game screenshot · illustrative values</span>
+  <p class="cap"><b>F3-04 Completed · F3-05 Partial / incomplete · F3-06 Failed.</b> Every result says three things: what was saved, what the app will use, and what to do next. An incomplete scan is never green and never called "complete" without its gap.</p>
+  <div class="grid">
+    <div>
+      <p class="lab">F3-04 · Complete, not saved yet</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-action">↻</span><div><span class="word w-action">Not sent</span> · full scan 14:31 complete, 412,330 auctions</div></div>
+        <div class="sub">In game memory - not saved yet. The app sees it after a reload or logout.</div></div>
+        <div class="acts"><span class="btn">Send to the app ⟳</span><span class="hint">reloads the interface</span></div>
+        <div class="more">▸ Recent scans and details</div>
+      </div>
+    </div>
+    <div>
+      <p class="lab">F3-05a · Complete with gaps</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-warn">!</span><div><span class="word w-warn">Complete with gaps</span> · 412,318 of 412,330 read</div></div>
+        <div class="sub">12 auctions unreadable, 30 saved without item data. Saved as it is: the app sees the counts; nothing is filled in. In game memory - not saved yet.</div></div>
+        <div class="acts"><span class="btn">Send to the app ⟳</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="lab">F3-05b · Stopped: auction house closed</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-error">✖</span><div><span class="word w-error">Stopped at 44 %</span> · the auction house was closed</div></div>
+        <div class="sub">Nothing saved (Nothing to import). The app keeps using the full scan of 14:02. The server already sent this scan: the next one in about 13 min.</div></div>
+        <div class="acts"><span class="btn off">Scan in 12:40</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="lab">F3-06 · Failed: no answer</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-error">✖</span><div><span class="word w-error">Failed</span> · no full scan from the server in 16:01 (asked 16 times)</div></div>
+        <div class="sub">Nothing saved. The app keeps using the full scan of 14:02. Another character or addon probably used this account's scan.</div></div>
+        <div class="acts"><span class="btn">Try again</span><span class="hint">failed requests do not start the 15 min</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="foot">Facts behind the texts (Scanner.lua): only <code>complete</code> keeps rows; <code>aborted</code> and <code>failed</code> keep a summary with <code>expected</code>, <code>auctionCount</code>, <code>reason</code>; a scan aborted after the data arrived has already started the server's 15 minutes (<code>MarkReplicate</code> at settling), one aborted while waiting has not; "Stopped at 44 %" = rows read / expected, shown only when expected &gt; 0. A result stays the main line until the next scan starts, so a failure is not replaced by a later info message (finding S4).</p>
+</div>
+
+<!-- F3-07..08 SYNC -->
+<div class="shot" id="f3-07">
+  <span class="proto">PROTOTYPE · not a game screenshot · illustrative values</span>
+  <p class="cap"><b>F3-07 Awaiting save · F3-08 Awaiting app import (and its outcomes).</b> Same five labels as Synchronization (delivery D). The Scanner reads only its own source: the note the app writes (<code>AuctionForeverScanner_Imported</code>, exact scan ids). Both sides see each other only after a reload, so every app state says "as of the last reload".</p>
+  <div class="grid">
+    <div>
+      <p class="lab">F3-07 · In game memory - not saved yet</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-action">↻</span><div><span class="word w-action">Not sent</span> · 1 scan and 4 mail results in game memory</div></div>
+        <div class="sub">The game writes them to disk only at a reload, logout or exit. A crash before that loses them.</div></div>
+        <div class="acts"><span class="btn">Send to the app ⟳</span><span class="btn off">Scan in 11:02</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="lab">F3-08a · Saved - waiting for the app</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-busy">⧗</span><div><span class="word w-busy">Waiting for the app</span> · full scan 14:31 saved on disk</div></div>
+        <div class="sub">The app imports every 5 min while it runs; this window learns it at your next reload. Nothing to do here.</div></div>
+        <div class="acts"><span class="btn">Scan all auctions</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="lab">F3-08b · Imported by the app</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-ok">✓</span><div><span class="word w-ok">Imported by the app</span> · full scan 14:31</div></div>
+        <div class="sub">App note of 14:40, as of the last reload. Its rows were freed from the game file.</div></div>
+        <div class="acts"><span class="btn off">Scan in 6:05</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="lab">F3-08c · Import status unknown</p>
+      <div class="win">
+        <div class="hd"><span class="t">AF Scanner</span><span class="chip">Horde</span><span class="ic">▾</span><span class="x">✕</span></div>
+        <div class="st"><div class="line"><span class="glyph k-off">?</span><div><span class="word w-off">Import status unknown</span> · full scan 14:31 saved on disk</div></div>
+        <div class="sub">No note from the app was found (AddOns\AuctionForeverScanner_Imported). Open the app once; it writes the note after its next import.</div></div>
+        <div class="acts"><span class="btn">Scan all auctions</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="foot">State rules: <b>In game memory</b> = a scan finished this session, before any reload. <b>Saved - waiting for the app</b> = loaded from disk at login/reload, id not in the note. <b>Imported by the app</b> = id in the note or <code>rowsImported</code>. <b>Nothing to import</b> = aborted/failed. <b>Unknown</b> = no note, or a note of a newer format. "Send to the app" appears only when something is in game memory (finding S1); <code>/reload</code> still works as before.</p>
+</div>
+
+<!-- F3-09 DIAGNOSTICS / EXPANDED -->
+<div class="shot" id="f3-09">
+  <span class="proto">PROTOTYPE · not a game screenshot · illustrative values</span>
+  <p class="cap"><b>F3-09 · Expanded window: recent scans with their app status, and diagnostic details on demand.</b> The ▾ in the title bar (or "Recent scans and details") opens it; the window remembers the choice. The details are the same read-only lines as <code>/afs diag</code> (they never ask the server).</p>
+  <div class="grid">
+    <div class="win wide">
+      <div class="hd"><span class="t">AF Scanner</span><span class="chip warn">Alliance · set by you</span><span class="ic">▴</span><span class="x">✕</span></div>
+      <div class="st"><div class="line"><span class="glyph k-warn">!</span><div><span class="word w-warn">Complete with gaps</span> · 412,318 of 412,330 read · In game memory - not saved yet</div></div></div>
+      <div class="acts"><span class="btn">Send to the app ⟳</span><span class="btn off">Scan in 12:40</span></div>
+      <div class="sec">RECENT SCANS</div>
+      <table>
+        <tr><th>Started</th><th>House</th><th class="n">Auctions</th><th>Result</th><th>App</th></tr>
+        <tr><td>Today 14:28</td><td>Alliance</td><td class="n">412,318</td><td class="warn">! Gaps (12 + 30)</td><td style="color:var(--gold)">↻ Not sent</td></tr>
+        <tr><td>Today 14:02</td><td>Horde</td><td class="n">411,902</td><td class="ok">✓ Complete</td><td class="ok">✓ Imported</td></tr>
+        <tr><td>Today 13:41</td><td>Horde</td><td class="n">181,200</td><td class="bad">✖ Stopped 44 %</td><td class="mut">– Nothing to import</td></tr>
+        <tr><td>Today 11:15</td><td>Horde</td><td class="n">0</td><td class="bad">✖ Failed</td><td class="mut">– Nothing to import</td></tr>
+        <tr><td>Yesterday 21:30</td><td>Horde</td><td class="n">409,551</td><td class="ok">✓ Complete</td><td class="ok">✓ Imported</td></tr>
+      </table>
+      <div class="more">▸ 95 older scans</div>
+      <div class="sec">DETAILS <span class="mut" style="letter-spacing:0">· read-only, asks the server nothing</span></div>
+      <table class="kv">
+        <tr><td>Versions</td><td>Scanner 1.10.0 · file format 2 · app note format 1</td></tr>
+        <tr><td>Auction house</td><td>open · Alliance <span class="warn">(set by you; auto would be Horde)</span></td></tr>
+        <tr><td>Server limit</td><td>last full scan data 14:30 (this addon) · next about 14:45 <span class="tag est">estimate</span></td></tr>
+        <tr><td>Last scan 14:28</td><td>expected 412,330 · saved 412,318 · unreadable 12 · no item data 30 · by a click on Scan all auctions</td></tr>
+        <tr><td>Stored in the game file</td><td>5 scans (2 with every auction, limit 3) · 1,204 mail results</td></tr>
+        <tr><td>App note</td><td>14:40 · 2 scans and 1,180 mail results imported · freeing on</td></tr>
+        <tr><td>Not yet on disk</td><td>1 scan, 4 mail results</td></tr>
+      </table>
+      <div class="acts" style="padding-left:10px"><span class="btn ghost">Copy report</span><span class="hint">opens a box to select and Ctrl+C (addons cannot write the clipboard)</span></div>
+    </div>
+    <div style="width:520px;font-size:12px;color:#ccc">
+      <p class="lab">Why this split</p>
+      <p>Compact (F3-01…08) answers the everyday questions: can I scan, is it running, did it work, does the app have it.</p>
+      <p>Expanded adds the history the player looks at after something went wrong, with the new <b>App</b> column, and the diagnostics that today need <code>/afs diag</code> in chat.</p>
+      <p>The house chip turns orange when a manual house is set, because a wrong manual house mislabels every later scan (finding S6). Changing it is in Settings (delivery E), through <code>AuctionForeverScanner_API.SetSetting</code>.</p>
+      <p>With Price Broker installed, the same details also appear in Auction Forever › Diagnostics › Scanner (delivery E, via <code>DiagLines()</code> / <code>Issues()</code>), so there is one diagnostic home per player.</p>
+      <p>The history keeps today's limit (100 summaries, 3 with rows). Nothing new is stored in the saved file: the App column is computed at load from the note.</p>
+    </div>
+  </div>
+</div>
+
+<!-- F3-10 ALONGSIDE PRICE BROKER -->
+<div class="shot" id="f3-10">
+  <span class="proto">PROTOTYPE · not a game screenshot · illustrative values · frame sizes approximate</span>
+  <p class="cap"><b>F3-10 · With Price Broker installed: no Scanner window, one strip in the Sell tab.</b> Price Broker places the line (F1 owns the Sell layout); the Scanner provides its text, state, progress and action through <code>AuctionForeverScanner_API.StripLine()</code>, so both show the same words. Without the Scanner, or with an older one, Price Broker keeps its own line.</p>
+  <div class="scene">
+    <div class="ah">
+      <div class="ahd">Auction House</div>
+      <div class="pbbar"><span class="chip">Horde · PvE</span><span class="chip">Sell within 8 h</span><span class="chip">Smart</span><span style="flex:1"></span><span class="mut">Prices 12 min old</span></div>
+      <div class="pbstrip"><span class="glyph k-busy" style="width:14px;height:14px;font-size:9px">…</span><span><b class="blu">Scanning 44 %</b> · 182,400 of 412,330 · keep the auction house open</span><span style="flex:1"></span><span class="btn off" style="font-size:11px">Scan</span></div>
+      <div style="height:4px;background:#2a241a;margin:0 10px"><i style="display:block;height:100%;width:44%;background:var(--blue)"></i></div>
+      <div class="ph" style="inset:110px 20px 40px">Sell tab content (delivery F1)</div>
+      <div class="tabs"><span class="tab">Browse</span><span class="tab">Auctions</span><span class="tab on">Sell</span><span class="tab">Buy</span></div>
+    </div>
+    <div style="width:360px;font-size:12px;color:#ddd">
+      <p class="lab">The same strip in other states</p>
+      <div class="pbstrip" style="border:1px solid #2c2619;margin-bottom:5px"><span class="glyph k-action" style="width:14px;height:14px;font-size:9px">↻</span><span><b style="color:var(--gold)">Not sent</b> · full scan 14:31</span><span style="flex:1"></span><span class="btn" style="font-size:11px">Send ⟳</span></div>
+      <div class="pbstrip" style="border:1px solid #2c2619;margin-bottom:5px"><span class="glyph k-ok" style="width:14px;height:14px;font-size:9px">✓</span><span><b class="ok">Ready</b> · last full scan 14:02, imported</span><span style="flex:1"></span><span class="btn" style="font-size:11px">Scan</span></div>
+      <div class="pbstrip" style="border:1px solid #2c2619;margin-bottom:5px"><span class="glyph k-off" style="width:14px;height:14px;font-size:9px">◷</span><span><b style="color:#aaa">Wait</b> · next full scan in 9 min</span><span style="flex:1"></span><span class="btn off" style="font-size:11px">Scan</span></div>
+      <div class="pbstrip" style="border:1px solid #2c2619;margin-bottom:5px"><span class="glyph k-error" style="width:14px;height:14px;font-size:9px">✖</span><span><b class="bad">Stopped at 44 %</b> · app keeps 14:02</span><span style="flex:1"></span><span class="btn off" style="font-size:11px">Scan</span></div>
+      <div class="pbstrip" style="border:1px solid #2c2619;margin-bottom:5px"><span class="glyph k-off" style="width:14px;height:14px;font-size:9px">–</span><span class="mut">Scanner not enabled: no in-game scans for the app</span></div>
+      <p>One line, one action, hover for the full sentence (the compact window's second line). Clicking the line opens the Scanner's expanded window for history and details. The strip and the window never disagree because both read <code>StripLine()</code>.</p>
+      <p>The Scanner window itself stays hidden while Price Broker shows the strip (as today, <code>PriceBrokerForever_ScannerStrip</code>); <code>/afs</code> still opens it.</p>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

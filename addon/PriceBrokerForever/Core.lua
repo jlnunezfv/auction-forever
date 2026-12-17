@@ -82,10 +82,6 @@ ns.DEFAULTS = {
     showDetails = false,
     -- Sell tab: after a Post, open the next item of the sell queue.
     autoNext = true,
-    -- 10G.2-B: the names of the auction house tabs: "short" (Sell, Buy) or
-    -- "af" (AF Sell, AF Buy) when the short names are mistaken for other
-    -- tabs in play (docs/audit/27 §17.1).
-    tabLabels = "short",
     -- 10G.2-B: the test panel: docked beside the auction house or detached
     -- (x, y: its top-left corner), collapsed to its title strip or not.
     testPanel = { detached = false, collapsed = false },

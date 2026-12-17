@@ -24,6 +24,7 @@ from .page_ingame import InGamePage
 from .page_item import ItemPage
 from .page_log import LogPage
 from .page_validation import ValidationPage
+from .page_synchealth import SyncHealthPage
 from .page_myauctions import MyAuctionsPage
 from .page_lists import OpportunitiesPage, WatchlistPage
 from .page_market import MarketPage
@@ -65,6 +66,7 @@ FOOTER = (
     ("data", "\u2261   Data & health", (
         ("downloads", "Downloads", "downloads", ()),
         ("validation", "Validation Center", "validation", ()),
+        ("synchealth", "Sync & health", "synchealth", ()),
         ("ingame", "In-game scans", "ingame", ()),
         ("log", "Log", "log", ()),
         ("database", "Database", "tools", ()))),
@@ -138,7 +140,7 @@ class MainWindow(QMainWindow):
                     PortfolioPage, GoldPage,
                     AuctionsPage,
                     InGamePage, DownloadsPage, ChecksPage, ToolsPage, SettingsPage, LogPage, MethodologyPage,
-                    ValidationPage,
+                    ValidationPage, SyncHealthPage,
                     ItemPage):
             page = cls(shared)
             self.pages[cls.key] = page

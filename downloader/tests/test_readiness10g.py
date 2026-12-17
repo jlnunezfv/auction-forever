@@ -210,6 +210,21 @@ def full_instrument(monkeypatch):
     """A hypothetical record version providing every confirmatory field."""
     monkeypatch.setattr(rg, "INSTRUMENTS", {2: {"provides": rg.CONFIRMATORY_REQUIRES,
                                                 "not_recorded": []}})
+    ordinary_play(monkeypatch)
+
+
+def ordinary_play(monkeypatch):
+    """Every decision classified ordinary (10G.2-C contamination, tested in
+    test_verdicts.py): these tests are about the other eligibility checks."""
+    from auction_forever import contamination
+    real = contamination.classify
+
+    def classify(conn, region):
+        out = real(conn, region)
+        for v in out["by_decision"].values():
+            v["class"] = "ordinary"
+        return out
+    monkeypatch.setattr(contamination, "classify", classify)
 
 
 def reasons_of(db, did="i:s:1"):

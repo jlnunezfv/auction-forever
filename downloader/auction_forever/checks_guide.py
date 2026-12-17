@@ -196,11 +196,11 @@ sentence says "8 % of the units seen in 40 in-game scans". Hidden bought per sca
 <p><b>How to read it.</b> The percentage is the part of what you see in game that the API
 does not see. "(shown only)": only shown (the setting is off, the normal case); "(used)":
 it raises the demand.</p>
-<p><b>What to do.</b> A number to watch. If for weeks it stays high (factor 1.2 or more)
-<i>and</i> the Sale check is also above 1, both signals say the same: the app undervalues
-the demand, and turning the hidden flow on in Settings makes sense. If only one says so,
-wait. Do not turn both corrections on without looking: the same error could be corrected
-twice.</p>"""),
+<p><b>What to do.</b> Nothing to change: it is a diagnostic. These are listings seen in
+your scans, not identified sales: how many of them were bought is not known, so the hidden
+flow stays off (audit reports 25 and 25A). The Sale check is no evidence for it either. What
+would settle it: hidden sales identified, not assumed (Track B of the 10G readiness gate);
+the "What would settle this?" window of this check says where that evidence stands.</p>"""),
     "backtest": (
         "Backtest of the price settings",
         "Which price settings would have earned more gold in the recent past?",
@@ -254,10 +254,12 @@ at 10 g, cut 5 %: sold = 20 x 10 x 0.95 = 190 g; not sold = -20 x 10 x 0.05 = -1
 chance 90 %: 190 posted, 55 % sold, 66 g, 0.93 x: 7 % cheaper but sells much more and earns
 more. undercut 5 %: 50 % sold but 58 g: the discount eats the margin. no floor: never
 waits but 55 g: the floor protects you.</p>
-<p><b>What to do.</b> Gold per moment decides, as long as Sold in time looks acceptable.
-With 200 moments, gaps under 10 % may be chance: wait until the same variant wins several
-days in a row before changing Settings. If current settings wins, change nothing. If a
-row's Posted is far under 200, trust it less.</p>
+<p><b>What to do.</b> Nothing to change from it. The replay is exploratory: the best of
+several variants on one day, replayed with today's inputs by the app's Python engine rather
+than Price Broker's rules, wins partly by luck and has no margin of error. It can suggest a
+question; it cannot show that a setting earns more. What would settle that: a comparison
+registered in advance, on later decisions, with a 95 % interval that excludes 0 (Track E of
+the 10G readiness gate). If a row's Posted is far under 200, trust it even less.</p>
 <p><b>Known limits.</b> The past floor uses today's reserve price, and your own auctions of
 that moment count as competition. The moments are auctions of the whole market: the
 backtest measures the method, not your way of selling.</p>"""),
@@ -330,9 +332,9 @@ is normal for slow items to be C: few data and a more erratic market.</p>"""),
     "ab": (
         "A/B test of the recommended price",
         "Which way of choosing the price earns more gold with your own auctions?",
-        "The only real experiment: each week a fixed random draw puts 20 % of the items in"
-        " arm B (the classic chance target) and the rest in arm A (your Settings target);"
-        " Price Broker gets the price of the item's arm.",
+        "A pilot, read as exploratory evidence: each week a fixed random draw puts 20 % of"
+        " the items in arm B (the classic chance target) and the rest in arm A (your"
+        " Settings target); Price Broker gets the price of the item's arm.",
         "Arm: A or B. Auctions: yours with a mailbox result. Sold: share sold. Gold per hour"
         " listed: net gold after the cut / hours listed.",
         """<p><b>The idea, like a clinical trial.</b> To know whether a medicine works, patients
@@ -358,10 +360,17 @@ about</p>
 <p>The gap is 15 points, 1.5 margins. The usual rule asks for at least 2: "looks good for B,
 not proven yet". With the same result and three times the auctions it would be
 convincing.</p>
-<p><b>What to do.</b> Let it run several weeks (arm B gets few auctions, only 20 %). When an
-arm wins gold per hour clearly and steadily (several weeks and more than 2 margins on
-Sold), make that target the one in Settings. If both are equal, keep the one you like. To
-go faster raise the arm B share in Settings (e.g. 50 %); 0 turns the test off.</p>"""),
+<p><b>What to do.</b> Nothing to change: read it as exploratory evidence. The numbers are
+shown as they come, but they cannot decide which target to use. The audit of the experiments (report 04 §3) found
+that in Smart mode both arms post the same price (cheapest minus 1 copper), so the arms
+barely differ; that the gold per hour leaves out the deposits lost; and that reading the
+2-margin rule at every look, week after week, names a false winner about 28 % of the time.
+So nothing on this page tells you to change the target.</p>
+<p><b>What would allow considering a change of target.</b> Evidence of Track E of the 10G
+readiness gate: a comparison registered in advance, with the arm recorded at each decision,
+a fixed analysis date, the gold per decision net of deposits against the champion policy,
+and a 95 % interval that excludes 0. Even then the target changes only by an express,
+separate decision of the Product Owner; the app never changes it by itself.</p>"""),
     "abr": (
         "A/B test of the new sell rules (pilot, descriptive)",
         "A descriptive pilot, too small to name a winner: how did your posts priced with the"
@@ -485,48 +494,58 @@ badly).</p>
 GROUPS = (
     ("How much really sells?",
      "These two check the demand (units the market buys an hour): price and chances are"
-     " built on it. Only the hidden flow can change it, when switched on.",
+     " built on it. Both are diagnostics: the sale check is never applied and the hidden"
+     " flow stays off.",
      ("sale_check", "hidden_flow")),
     ("What if other settings had been used?", "", ("backtest",)),
     ("Can you trust the chances?", "", ("holdout", "tiers")),
-    ("The only real experiment", "", ("ab", "abr")),
+    ("Experiments (pilots)", "Exploratory: they cannot decide a setting.", ("ab", "abr")),
     ("The game clock and the kept promise", "", ("intrahour", "promised", "by_mode")),
 )
 
 # The decision guide: (rule key, if you see this, it means, what to do)
 DECISIONS = (
     ("sale_high", "Sale check: factor above 1.2 with 30+ auctions",
-     "The app counts fewer sales than there are", "Keep the correction on; watch Hidden flow"),
-    ("sale_low", "Sale check: factor under 0.8", "Phantom sales; chances inflated",
-     "Keep the correction on; distrust high promises"),
+     "On these auctions the app counted fewer sales than there were",
+     "Nothing to change: a diagnostic, never applied (demand factor 1). See which error"
+     " dominates"),
+    ("sale_low", "Sale check: factor under 0.8",
+     "On these auctions the app counted sales that were not",
+     "Nothing to change: a diagnostic, never applied (demand factor 1). See which error"
+     " dominates"),
     ("sale_relist", "Sale check: big relist -> sold row",
      "Real sales taken for cancellations", "The cancellation check is too eager: ask for a review"),
-    ("hidden_high", "Hidden flow high (factor 1.2+) for weeks and Sale check above 1",
-     "The API misses demand between pictures", "Consider turning the hidden flow on in Settings"),
-    ("bt_variant", "Backtest: a variant earns 10 %+ more gold per moment, several days running",
-     "That setting would earn you more", "Change that setting in Settings"),
-    ("bt_current", "Backtest: current settings win or tie", "Your settings are fine",
-     "Change nothing"),
+    ("hidden_high", "Hidden flow high (factor 1.2+)",
+     "Your scans saw listings no API picture held; how many were bought is not known",
+     "Nothing to change: the hidden flow stays off until hidden sales are identified"),
+    ("bt_variant", "Backtest: a variant earns 10 %+ more gold per moment in today's replay",
+     "A question worth testing, not a result: one day, best of several variants",
+     "Nothing to change: What would settle this? (Track E)"),
+    ("bt_current", "Backtest: current settings win or tie",
+     "No variant stood out in today's replay", "Nothing to change"),
     ("brier_bad", "Kept aside: Brier of the \"all\" row in use above 0.25",
      "The chances barely hit", "Use the prices, not the percentages"),
     ("ece_bad", "Kept aside: Error above 10 points", "Bad calibration on that horizon",
      "Look at Promised vs achieved: optimistic or pessimistic?"),
     ("grade_c", "Items with grade C", "Their group has low accuracy or few data",
      "Small stacks, more prudence"),
-    ("ab_clear", "A/B: an arm wins gold per hour, gap above 2 margins",
-     "That target is better for you", "Make it the target in Settings"),
-    ("ab_few", "A/B: few auctions in arm B", "The test says nothing yet",
-     "Wait, or raise the arm B share"),
+    ("ab_clear", "A/B: an arm ahead in gold per hour, gap above 2 margins",
+     "A pilot reading, not proof (no contrast in Smart mode, repeated looks)",
+     "Nothing to change: a target change needs Track E evidence and the PO's decision"),
+    ("ab_few", "A/B: few auctions in arm B", "The pilot says nothing yet",
+     "Nothing to change: keep reading it as it comes"),
     ("scans_none", "In-game timing with 0 scans", "The app only sees hourly pictures",
      "Scan more in game"),
     ("promise_red", "Promised vs achieved red", "The app promises too much on your auctions",
-     "Ask for a calibration review; meanwhile aim for higher chances"),
+     "Nothing to change in Settings: What would settle this? (Track C)"),
 )
 
-ROUTINE = ("Once a week, open this page and note the main numbers (Sale check factor,"
-           " backtest winner, Brier of \"all\", A/B arms, 8h promised vs sold). Change a setting"
-           " only when two signals point the same way for several days, and look at the"
-           " number of cases before any conclusion.")
+ROUTINE = ("Once a week, if you like, write down the main numbers with their date, window,"
+           " number of cases and source (the check that shows them): Sale check, backtest,"
+           " Brier of \"all\", A/B arms, 8h promised vs sold. A record, not a decision rule:"
+           " signals that pile up are never a reason to change a setting. Each check's"
+           " \"What would settle this?\" window says which evidence is missing and which"
+           " evaluation (a track of the 10G readiness gate) would decide.")
 
 GLOSSARY = (
     ("A/B test", "Items split at random between two ways of pricing, to compare them fairly"),
@@ -636,11 +655,10 @@ def hidden_flow(result: dict) -> Verdict:
     v.headline += f" · factor {factor:.2f}"
     if factor >= FACTOR_HIGH:
         v.tone = "orange"
-        v.text = (f"Factor {factor:.2f} ({state}): a good part of the demand slips between"
-                  " API pictures. Watch it for weeks together with the Sale check.")
-        sale = _part(result.get("sale_check") or [], "total")
-        if sale and (sale.get("value2") or 0) > 1:
-            v.rules.add("hidden_high")
+        v.text = (f"Factor {factor:.2f} ({state}): many units your scans saw never reached"
+                  " an API picture. How many were bought is not known: a diagnostic, nothing"
+                  " to change.")
+        v.rules.add("hidden_high")   # never conditioned on D1 (reports 25, 25A)
     else:
         v.tone = "green"
         v.text = f"Factor {factor:.2f} ({state}): little demand slips between pictures."
@@ -662,7 +680,8 @@ def backtest(result: dict) -> Verdict:
         v.tone = "orange"
         v.headline = f"{best['part']} +{gain * 100:.0f}%"
         v.text = (f"\"{best['part']}\" earned {gain * 100:.0f}% more gold per moment than your"
-                  " settings. Change it only if it keeps winning several days in a row.")
+                  " settings in today's replay: exploratory (one day, best of several"
+                  " variants), not a reason to change a setting.")
         v.rules.add("bt_variant")
     else:
         v.tone = "green"
@@ -746,8 +765,8 @@ def ab(result: dict) -> Verdict:
     na = int((a or {}).get("cases") or 0)
     if nb < AB_MIN_B or not a or a.get("value") is None or b.get("value") is None:
         v = Verdict(headline=f"B: {fmt.num(nb)} auctions",
-                    text=f"Only {fmt.num(nb)} auctions in arm B (needs {AB_MIN_B}): the test says"
-                         " nothing yet. Wait, or raise the arm B share in Settings.")
+                    text=f"Only {fmt.num(nb)} auctions in arm B (needs {AB_MIN_B}): the pilot"
+                         " says nothing yet.")
         v.rules.add("ab_few")
         return v
     pa, pb = float(a["value"]), float(b["value"])
@@ -759,9 +778,12 @@ def ab(result: dict) -> Verdict:
         winner = "B" if gb > ga else "A"
     v = Verdict(headline=f"{z:.1f} margins")
     if winner and z >= AB_Z and ((winner == "B") == (pb > pa)):
-        v.tone = "green"
-        v.text = (f"Arm {winner} wins gold per hour and its sold share is {z:.1f} margins"
-                  " apart: make its target the one in Settings if it holds for weeks.")
+        # presentation only (PO 17-12-2026): a pilot reading is never green and never
+        # advises a change of target
+        v.text = (f"Arm {winner} is ahead in gold per hour and its sold share is {z:.1f}"
+                  " margins apart. Exploratory (a pilot): not a reason to change the target,"
+                  " which needs Track E evidence and an express decision of the Product"
+                  " Owner.")
         v.rules.add("ab_clear")
     else:
         v.text = (f"Sold {fmt.pct(pa)} (A) against {fmt.pct(pb)} (B): {z:.1f} margins apart,"

@@ -57,6 +57,29 @@ def latest() -> int:
     return max([BASELINE] + [s.version for s in STEPS])
 
 
+def gaps() -> list[int]:
+    """Versions missing between BASELINE and latest(). A database is stamped
+    with the number of the last step run, and apply() skips every step at or
+    below that number, so a build holding step 30 without step 29 would stamp
+    v30 and never run 29 later (10G.2 consolidated review: C holds 29, D 30).
+    HistoryDB refuses to open the file at all (before building any table) and
+    apply() refuses to run while any version is missing."""
+    have = {s.version for s in STEPS}
+    return [v for v in range(BASELINE + 1, latest() + 1) if v not in have]
+
+
+def require_complete(what: str = "open the database") -> None:
+    """Raise RuntimeError when a step is missing from this build. Called
+    before anything opens, splits, compacts or creates a database file: at
+    the start of the app (console and window), in compact.upgrade,
+    backup.split_database and HistoryDB (10G.2 review of PR 138)."""
+    missing = gaps()
+    if missing:
+        raise RuntimeError(f"database steps {missing} are missing from this build: refusing to"
+                           f" {what}, a later step would hide them for ever. Install a complete"
+                           " build; the database was not touched.")
+
+
 def version(conn: sqlite3.Connection) -> int | None:
     row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
     return int(row[0]) if row else None
@@ -67,6 +90,7 @@ def apply(conn: sqlite3.Connection, progress=None) -> list[int]:
     from .history import write_tx
 
     progress = progress or (lambda *_a: None)
+    require_complete("update the database")
     current = version(conn) or 0
     done = []
     for s in STEPS:
@@ -440,6 +464,22 @@ def _v28(conn: sqlite3.Connection) -> None:
     tc_conflict, tc_rejected, tc_file_state and tc_plan (addon.db) come with
     the schema and start empty. No existing row is changed."""
     conn.execute("SELECT COUNT(*) FROM tc_event").fetchone()
+
+
+@step(29, "keep the evidence packages of test runs and the reviews and acceptances of them")
+def _v29(conn: sqlite3.Connection) -> None:
+    """10G.2-C (docs/audit/32): additive only. tc_package, tc_review and
+    tc_acceptance (addon.db) come with the schema and start empty. No
+    existing row is changed."""
+    conn.execute("SELECT COUNT(*) FROM tc_package").fetchone()
+
+
+@step(30, "keep the history of the evidence imports and of the receipts sent to the game")
+def _v30(conn: sqlite3.Connection) -> None:
+    """10G.2-D (docs/audit/33): additive only. sync_import_log and
+    sync_publish_log (addon.db) come with the schema and start empty. No
+    existing row is changed."""
+    conn.execute("SELECT COUNT(*) FROM sync_publish_log").fetchone()
 
 
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",

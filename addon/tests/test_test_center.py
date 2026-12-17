@@ -237,6 +237,53 @@ class LifecycleTest(TestCenterCase):
         self.assertEqual(last["session"], self.tc.session)
         self.assertEqual(last["run"], rid)
 
+    # Shared reload guard (consolidated review, F3 P1-114): one answer for
+    # Price Broker's Save evidence, the Scanner's Send to the app and D's advice.
+    def test_reload_check_refuses_pending_post_and_unanswered_purchase(self):
+        g = self.lua.globals()
+        self.assertTrue(self.two(g.AuctionForever_ReloadCheck())[0])
+        self.ns.Post.pending = self.lua.table_from({"at": 1})
+        ok, why = self.two(g.AuctionForever_ReloadCheck())
+        self.assertFalse(ok)
+        self.assertIn("post is waiting", why)
+        ok, _ = self.two(self.tc.SaveEvidence())
+        self.assertFalse(ok)
+        self.assertEqual(self.mock.reloads, 0)
+        self.ns.Post.pending = None
+        self.ns.Buy.inflight = self.lua.table_from({"state": "buying"})
+        ok, why = self.two(self.tc.ReloadCheck())
+        self.assertFalse(ok)
+        self.assertIn("purchase was sent", why)
+        self.ns.Buy.inflight.state = "unknown"                 # saved; survives a reload
+        self.assertTrue(self.two(self.tc.ReloadCheck())[0])
+        self.ns.Buy.inflight = None
+
+    def test_reload_guards_from_other_deliveries_fail_closed(self):
+        add = self.lua.eval("function(tc, name, mode) return tc.AddReloadGuard(name, function()"
+                            " if mode == 'err' then error('gone') end"
+                            " if mode == 'no' then return false, 'busy' end return true end) end")
+        self.assertTrue(add(self.tc, "demoOk", "ok"))
+        self.assertFalse(add(self.tc, "demoOk", "ok"))           # one per name
+        self.assertTrue(self.two(self.tc.ReloadCheck())[0])
+        self.assertTrue(add(self.tc, "demoNo", "no"))
+        self.assertEqual(self.two(self.tc.ReloadCheck()), (False, "busy"))
+        self.tc.reloadGuards[2] = None
+        self.assertTrue(add(self.tc, "demoErr", "err"))
+        ok, why = self.two(self.tc.ReloadCheck())
+        self.assertFalse(ok)
+        self.assertIn("demoErr could not be checked", why)
+
+    def test_other_addons_reach_the_shared_check_through_globals(self):
+        g = self.lua.globals()
+        same = self.lua.eval("function(tc) return AuctionForever_ReloadCheck == tc.ReloadCheck"
+                             " and AuctionForever_AddReloadGuard == tc.AddReloadGuard end")
+        self.assertTrue(same(self.tc))
+        add = self.lua.eval("function() return AuctionForever_AddReloadGuard("
+                            "'Auction Forever Scanner', function() return false, 'a scan is running' end) end")
+        self.assertTrue(add())
+        self.assertEqual(self.two(g.AuctionForever_ReloadCheck()), (False, "a scan is running"))
+        self.assertEqual(self.two(self.tc.SaveEvidence())[0], False)
+
     def test_reload_where_not_allowed_interrupts_and_can_resume(self):
         run = self.start("TC-03")
         rid = run.id
@@ -1072,19 +1119,19 @@ class WindowTest(TestCenterCase):
             self.assertEqual(self.ns.AF.current, sid)
         self.assertIsNone(self.ns.AF.errors, self.ns.AF.lastError)
 
-    def test_tab_names_setting(self):
+    def test_tab_names_always_af_prefix(self):
+        # PO 17-12-2026: every Auction Forever tab carries AF- (no setting).
         self.open_ah()
-        self.assertEqual(self.ns.UI.tab.text, "Sell")
-        self.assertEqual(self.ns.Buy.UI.tab.text, "Buy")
-        self.lua.execute('SlashCmdList.AUCTIONFOREVERWINDOW("tabs af")')
-        self.assertEqual(self.ns.UI.tab.text, "AF Sell")
-        self.assertEqual(self.ns.Buy.UI.tab.text, "AF Buy")
-        self.assertEqual(self.lua.globals().PriceBrokerForeverTab.text, "AF Sell")   # frame name kept
-        self.ns.AF.Show(self.ns.AF, "settings") if False else self.ns.AF.Show("settings")
+        self.assertEqual(self.ns.UI.tab.text, "AF-Sell")
+        self.assertEqual(self.ns.Buy.UI.tab.text, "AF-Buy")
+        self.assertEqual(self.lua.globals().PriceBrokerForeverTab.text, "AF-Sell")    # frame name kept
+        self.assertEqual(self.lua.globals().PriceBrokerForeverBuyTab.text, "AF-Buy")
+        self.assertIsNone(self.ns.SettingsRegistry.byKey["tabLabels"])                # switch removed
+        self.lua.execute('SlashCmdList.AUCTIONFOREVERWINDOW("tabs short")')            # old command: no effect
+        self.assertEqual(self.ns.UI.tab.text, "AF-Sell")
+        self.ns.AF.Show("settings")
         page = self.lua.globals().AuctionForeverFrame.pages["settings"]
-        row = page.rowByKey.tabLabels          # 10G.2-E Settings page: rows by key
-        row.button.Click(row.button)
-        self.assertEqual(self.ns.UI.tab.text, "Sell")
+        self.assertIn("AF-Sell", page.note.text)
 
     def test_af_button_on_the_auction_house(self):
         self.open_ah()
@@ -1232,7 +1279,9 @@ class ShellExtensionTest(TestCenterCase):
                                              " get = function() return 'v1' end }")))
         self.assertEqual(self.two(reg.Set("tcRead", "x")), (False, "This value is shown here only."))
         self.assertEqual(reg.Text(reg.byKey["tcRead"]), "v1")
-        old = reg.byKey["tabLabels"]
+        self.assertTrue(r(reg, self.lua.eval("{ key = 'tcDefaults', label = 'd', kind = 'choice',"
+                                             " choices = { { value = 'a', text = 'A' } } }")))
+        old = reg.byKey["tcDefaults"]
         self.assertEqual((old.kind, old.level, old.scope), ("choice", "basic", "account"))   # defaults
         self.ns.PER_CHARACTER["tcChar"] = True                          # not a real key: no clash with E
         self.assertTrue(r(reg, t({"key": "tcChar", "label": "c", "kind": "toggle"})))

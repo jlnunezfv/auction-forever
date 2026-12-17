@@ -140,6 +140,8 @@ def upgrade(db_path, progress=None, busy_seconds: float = 600) -> str:
     Run it alone (maintenance lock). Returns what happened ("" = nothing to do)."""
     progress = progress or (lambda *_a: None)
     db_path = Path(db_path)
+    from . import migrations
+    migrations.require_complete("compact the database")
     if not needs_upgrade(db_path):
         return ""
     started = time.monotonic()

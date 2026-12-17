@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>10G.2-F Player UX mockups (layout proposals, not game screenshots)</title>
+<style>
+  :root {
+    --bg: #0d0b08; --panel: #16130e; --panel2: #1e1a13; --edge: #5a4a2a; --gold: #f2c55c;
+    --text: #e8e2d4; --muted: #9a917e; --green: #4fd16a; --orange: #f0a030; --red: #ff6464;
+    --blue: #6aa8ff; --chip: #2a241a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #222; font: 13px/1.35 "Segoe UI", Arial, sans-serif; color: var(--text); }
+  .shot { width: 1180px; padding: 18px; background: #2b2b2b; }
+  .note { color: #bbb; font-size: 12px; margin: 0 0 8px; }
+  .frame { background: var(--bg); border: 2px solid var(--edge); border-radius: 6px; box-shadow: 0 6px 24px #000a; }
+  .tabs { display: flex; gap: 2px; padding: 0 10px; background: #000; border-bottom: 1px solid var(--edge); }
+  .tab { padding: 6px 16px; color: var(--muted); border: 1px solid #333; border-bottom: none; border-radius: 6px 6px 0 0; background: #111; }
+  .tab.on { color: var(--gold); background: var(--panel); border-color: var(--edge); }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel2); border-bottom: 1px solid #2c2619; }
+  .chip { background: var(--chip); border: 1px solid #3d3423; border-radius: 10px; padding: 1px 9px; color: var(--text); }
+  .grow { flex: 1; }
+  .muted { color: var(--muted); }
+  .btn { background: linear-gradient(#7a1a12, #4a0d08); border: 1px solid #a3402e; color: #ffd27a; border-radius: 3px; padding: 3px 12px; font-weight: 600; }
+  .btn.ghost { background: #2a241a; border-color: #4a3e28; color: var(--text); font-weight: 400; }
+  .btn.big { padding: 6px 28px; font-size: 14px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  .g { background: var(--green); } .o { background: var(--orange); } .r { background: var(--red); } .gr { background: #666; }
+  .body { display: flex; min-height: 430px; }
+  .list { width: 270px; border-right: 1px solid #2c2619; background: var(--panel); }
+  .sec { padding: 5px 10px; color: var(--gold); font-size: 11px; letter-spacing: .06em; border-bottom: 1px solid #2a2418; background: #120f0a; }
+  .row { display: flex; padding: 3px 10px; border-bottom: 1px solid #1c1810; }
+  .row.sel { background: #3a2f17; }
+  .row .n { flex: 1; } .q1 { color: #fff; } .q2 { color: #1eff00; } .q3 { color: #0070dd; }
+  .detail { flex: 1; padding: 10px 14px; background: var(--panel); }
+  h3 { margin: 0 0 6px; font-size: 16px; color: #fff; }
+  .decision { display: flex; align-items: center; gap: 12px; border: 1px solid #2f6b3a; background: #10261a; border-radius: 5px; padding: 8px 12px; margin-bottom: 8px; }
+  .decision .verb { font-size: 20px; font-weight: 800; color: var(--green); }
+  .decision.wait { border-color: #7a5620; background: #2a1d0b; } .decision.wait .verb { color: var(--orange); }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { padding: 3px 6px; border-bottom: 1px solid #221d14; text-align: left; }
+  th { color: var(--muted); font-weight: 400; font-size: 11px; }
+  .post { margin-top: 10px; border: 1px solid #3a3122; border-radius: 4px; padding: 8px; display: flex; gap: 10px; align-items: center; background: var(--panel2); }
+  .input { background: #000; border: 1px solid #555; padding: 2px 8px; border-radius: 2px; }
+  .details { margin: 6px 0; color: var(--blue); }
+  .teststrip { display: flex; align-items: center; gap: 10px; background: #0c2340; border-bottom: 2px solid var(--blue); padding: 5px 10px; }
+  .teststrip b { color: #9cc7ff; }
+  .side { width: 300px; background: var(--panel); border: 2px solid var(--blue); border-radius: 6px; padding: 10px; }
+  .side h4, .card h4 { margin: 0 0 6px; color: #9cc7ff; font-size: 13px; }
+  .ok { color: var(--green); } .bad { color: var(--red); } .warn { color: var(--orange); } .todo { color: var(--muted); }
+  .k { display: inline-block; min-width: 18px; }
+  .pill { border-radius: 9px; padding: 0 8px; font-size: 11px; border: 1px solid; }
+  .pill.pass { color: var(--green); border-color: var(--green); }
+  .pill.fail { color: var(--red); border-color: var(--red); }
+  .pill.inc { color: var(--orange); border-color: var(--orange); }
+  .pill.wait { color: var(--blue); border-color: var(--blue); }
+  .pill.nr { color: var(--muted); border-color: #555; }
+  .pill.acc { color: #000; background: var(--green); border-color: var(--green); }
+  .win { width: 1000px; }
+  .two { display: flex; }
+  .col { padding: 10px; }
+  .card { border: 1px solid #3a3122; border-radius: 5px; padding: 8px 10px; margin-bottom: 8px; background: var(--panel2); }
+  .meter { height: 8px; background: #2a241a; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  .meter > i { display: block; height: 100%; background: var(--green); }
+  /* desktop app */
+  .app { width: 100%; background: #f4f5f7; color: #1d2330; font: 13px/1.4 "Segoe UI", Arial, sans-serif; border-radius: 6px; overflow: hidden; }
+  .app .top { background: #1f2633; color: #fff; padding: 8px 14px; display: flex; gap: 12px; align-items: center; }
+  .app .side2 { width: 200px; background: #262f3f; color: #c9d1de; padding: 10px 0; }
+  .app .side2 div { padding: 6px 16px; } .app .side2 .on { background: #34405a; color: #fff; border-left: 3px solid #6aa8ff; }
+  .app .main { flex: 1; padding: 14px 18px; }
+  .app .sumbar { display: flex; gap: 10px; margin-bottom: 12px; }
+  .app .tile { flex: 1; background: #fff; border: 1px solid #dde1e7; border-radius: 6px; padding: 10px 12px; }
+  .app .tile .v { font-size: 18px; font-weight: 700; }
+  .app .nav2 { width: 190px; border-right: 1px solid #dde1e7; padding-right: 10px; }
+  .app .nav2 div { padding: 5px 8px; border-radius: 4px; } .app .nav2 .on { background: #e3ecfb; color: #1a4fa0; font-weight: 600; }
+  .app table td, .app table th { border-bottom: 1px solid #e6e9ee; }
+  .app th { color: #6b7385; }
+  .app .p { border-radius: 9px; padding: 0 8px; font-size: 11px; border: 1px solid; }
+  .app .p.pass { color: #18803a; border-color: #18803a; } .app .p.fail { color: #c0392b; border-color: #c0392b; }
+  .app .p.inc { color: #b9770e; border-color: #b9770e; } .app .p.nr { color: #888; border-color: #bbb; }
+  .app .p.wait { color: #1a5fc0; border-color: #1a5fc0; } .app .p.acc { background: #18803a; color: #fff; border-color: #18803a; }
+  .app .p.na { color: #555; border-color: #999; background: #eee; }
+  .app .box { background: #fff; border: 1px solid #dde1e7; border-radius: 6px; padding: 10px 12px; }
+  .app .btn2 { border: 1px solid #1a5fc0; color: #1a5fc0; background: #fff; border-radius: 4px; padding: 3px 10px; }
+  .app .btn2.fill { background: #1a5fc0; color: #fff; }
+
+</style>
+</head>
+<body>
+<style>
+  .shot { width: 1180px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .st { background: var(--panel); border: 1px solid var(--edge); border-radius: 5px; padding: 8px 10px; }
+  .st .lbl { color: var(--gold); font-size: 11px; letter-spacing: .06em; margin-bottom: 5px; text-transform: uppercase; }
+  .terms { border: 1px solid #3a3122; background: var(--panel2); border-radius: 4px; padding: 6px 9px; margin-top: 6px; }
+  .terms div { display: flex; justify-content: space-between; gap: 10px; }
+  .terms .h { color: var(--muted); font-size: 11px; letter-spacing: .05em; margin-bottom: 2px; }
+  .decision.over { border-color: #6a4aa8; background: #1c1430; } .decision.over .verb { color: #b99bff; }
+  .decision.none { border-color: #555; background: #1a1a1a; } .decision.none .verb { color: #aaa; }
+  .decision.buy { border-color: #2f5a8a; background: #0e1e33; } .decision.buy .verb { color: #7fb8ff; }
+  .decision.bad { border-color: #8a2f2f; background: #2a0f0f; } .decision.bad .verb { color: var(--red); }
+  .decision .verb { min-width: 74px; flex-shrink: 0; }
+  .banner { border-radius: 4px; padding: 6px 9px; margin-top: 6px; border: 1px solid; }
+  .banner.w { color: #ffd08a; border-color: #7a5620; background: #2a1d0b; }
+  .banner.e { color: #ffb0b0; border-color: #8a2f2f; background: #2a0f0f; }
+  .banner.i { color: #b9d6ff; border-color: #2f5a8a; background: #0e1e33; }
+  .banner.ok { color: #b6f0c0; border-color: #2f6b3a; background: #10261a; }
+  .btn[disabled], .btn.off { opacity: .35; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 8px; }
+  .disc { color: var(--blue); margin-top: 8px; border-top: 1px dashed #3a3122; padding-top: 6px; }
+  .tag { font-size: 10px; border-radius: 3px; padding: 0 5px; border: 1px solid; margin-left: 4px; vertical-align: 1px; }
+  .tag.obs { color: var(--green); border-color: #2f6b3a; }
+  .tag.est { color: #b99bff; border-color: #6a4aa8; border-style: dashed; }
+  .tag.nr { color: #888; border-color: #555; }
+  .count { height: 5px; background: #2a241a; border-radius: 3px; overflow: hidden; margin-top: 4px; }
+  .count > i { display: block; height: 100%; background: var(--blue); }
+  .strip { display: flex; align-items: center; gap: 8px; padding: 6px 9px; background: var(--panel2); border: 1px solid #2c2619; border-radius: 4px; }
+  .strip .msg { flex: 1; }
+  .small { font-size: 11px; }
+  .legend { color: #bbb; font-size: 12px; margin-top: 10px; }
+  .legend b { color: #eee; }
+  .step { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+  .arrow { text-align: center; color: var(--muted); font-size: 18px; }
+  .scanwin { width: 100%; }
+</style>
+
+<!-- ============================================================= F-01 -->
+<div class="shot" id="f1">
+  <p class="note">F-01 · Sell tab, everyday play (Player). Decision first; the box under it is exactly what Post will send; warnings sit next to Post; market evidence is one click away (F-02). Values are illustrative, not a game screenshot.</p>
+  <div class="frame">
+    <div class="tabs"><div class="tab">Browse</div><div class="tab">Auctions</div><div class="tab on">Sell</div><div class="tab">Buy</div></div>
+    <div class="bar">
+      <span class="chip">Smart</span><span class="chip">Sell within 8 h</span><span class="chip">Duration: Auto</span><span class="chip">PvE Horde</span>
+      <span class="grow"></span><span class="muted">app prices</span> <span><span class="dot g"></span>2 h old</span>
+      <span class="btn ghost">⚙ Settings</span><span class="btn ghost">AF</span>
+    </div>
+    <div class="bar">
+      <span><span class="dot g"></span>Scanner: full scan 14:02 · 412,330 auctions · next possible in 6 min</span>
+      <span class="grow"></span><span class="btn ghost">Scan now</span><span class="btn ghost">Send to the app ⟳</span>
+    </div>
+    <div class="body">
+      <div class="list">
+        <div class="sec">SELL QUEUE (3) · from the app</div>
+        <div class="row sel"><span class="n q1">Linen Cloth ×60</span><span class="ok">SELL</span></div>
+        <div class="row"><span class="n q1">Sungrass ×14</span><span class="ok">SELL</span></div>
+        <div class="row"><span class="n q2">Bracers of the Bear</span><span class="warn">WAIT</span></div>
+        <div class="sec">TRADE GOODS</div>
+        <div class="row"><span class="n q1">Wildvine ×6</span><span class="warn">WAIT</span></div>
+        <div class="row"><span class="n q1">Frost Oil ×3</span><span class="muted">no price</span></div>
+        <div class="row"><span class="n q1">Red Power Crystal ×2</span><span class="ok">SELL</span></div>
+        <div class="sec">CONSUMABLES</div>
+        <div class="row"><span class="n q1">Healing Potion ×20</span><span class="ok">SELL</span></div>
+        <div class="row"><span class="n q1">Elixir of Wisdom ×4</span><span class="ok">SELL</span></div>
+        <div class="sec">ARMOR (collapsed) ▸</div>
+        <div class="row muted small" style="border:none">☐ Priced only</div>
+      </div>
+      <div class="detail">
+        <h3>Linen Cloth <span class="muted small">×60 in bags</span></h3>
+        <div class="decision">
+          <span class="verb">SELL</span>
+          <div><b>21c each · 8 h</b><br><span class="muted">Why: app price for 8 h, chance 81 % for 20 at 21c <span class="tag est">estimated</span> · cheapest other 22c <span class="tag obs">live</span></span></div>
+        </div>
+        <div class="terms">
+          <div class="h">POST WILL SEND</div>
+          <div><span>Quantity · unit price</span><b>20 × 21c</b></div>
+          <div><span>Total buyout</span><b>4s 20c</b></div>
+          <div><span>Duration · deposit</span><span>8 h (Auto) · 3c</span></div>
+          <div><span>You get after the 5 % cut</span><span>3s 99c</span></div>
+        </div>
+        <div class="post">
+          Qty <span class="input">20</span> of 60
+          Price <span class="input">0g 0s 21c</span>
+          Duration <span class="input">8 h ▾</span>
+          <span class="grow"></span>
+          <span class="btn big">Post</span>
+        </div>
+        <div class="disc">▸ Market evidence: current auctions (7), app prices, your history with this item</div>
+        <p class="muted small" style="margin-top:10px">After Post: the next item of the queue opens (setting "Open next after Post"). Nothing is posted without your click.</p>
+      </div>
+    </div>
+  </div>
+  <div class="legend"><b>What changed vs today:</b> settings box → one chip row (opens Settings); decision line with its reason; a separate "Post will send" box with quantity, unit, total, duration, deposit and net; the card, tiles and auctions list move under "Market evidence". The Post button, its confirmation and every pricing rule are unchanged. A typed price is never coloured as a mistake: it is shown as "Your price" (F-02).</div>
+</div>
+
+<!-- ============================================================= F-02 -->
+<div class="shot" id="f2">
+  <p class="note">F-02 · Sell detail: market evidence expanded, and the warnings that sit next to Post. Every number says whether it was observed live, estimated by the app, or not recorded.</p>
+  <div class="grid2">
+    <div class="st">
+      <div class="lbl">Market evidence expanded</div>
+      <div class="decision"><span class="verb">SELL</span><div><b>21c each · 8 h</b><br><span class="muted">app price for 8 h</span></div></div>
+      <div class="disc" style="margin-top:2px">▾ Market evidence</div>
+      <div class="terms">
+        <div class="h">CURRENT AUCTIONS <span class="tag obs">live, 14:31</span></div>
+        <table><tr><th>Unit</th><th>Qty</th><th>Time left</th><th></th></tr>
+          <tr><td>22c</td><td>200</td><td>long</td><td></td></tr>
+          <tr><td>22c</td><td>40</td><td>medium</td><td></td></tr>
+          <tr><td>24c</td><td>120</td><td>long</td><td class="muted">yours</td></tr>
+          <tr><td class="muted" colspan="4">+ 4 more · scroll</td></tr></table>
+      </div>
+      <div class="terms">
+        <div class="h">APP PRICES <span class="tag est">estimated · data 2 h old</span></div>
+        <div><span>Sells within 2 h / 8 h / 24 h</span><span>19c / 21c / 23c</span></div>
+        <div><span>Floor (lowest worth posting)</span><span>12c</span></div>
+        <div><span>Usual sale price · sales per hour</span><span>21c · 3.4</span></div>
+      </div>
+      <div class="terms">
+        <div class="h">YOUR HISTORY WITH THIS ITEM</div>
+        <div><span>Last posts</span><span>3 × sold, 1 × expired</span></div>
+        <div><span>Unsold in a row</span><span>0</span></div>
+        <div><span>Crafting cost</span><span class="muted">not recorded</span></div>
+      </div>
+    </div>
+    <div>
+      <div class="st" style="margin-bottom:10px">
+        <div class="lbl">Your price (override)</div>
+        <div class="decision over"><span class="verb" style="font-size:16px">YOUR PRICE</span><div><b>App said 21c · you typed 25c</b><br><span class="muted">no chance estimated at 25c</span></div></div>
+        <div class="terms"><div class="h">POST WILL SEND</div><div><span>20 × 25c</span><b>5s</b></div><div><span>8 h · deposit</span><span>3c</span></div></div>
+        <div class="banner w">▲ 3c above the cheapest other auction (22c, live)</div>
+        <div class="actions"><span class="btn ghost">Use app price</span><span class="btn">Post</span></div>
+      </div>
+      <div class="st" style="margin-bottom:10px">
+        <div class="lbl">Warnings shown next to Post (none blocks it)</div>
+        <div class="banner w">▲ Your price is below your crafting cost + AH costs (38c). Post stays on: it is your choice.</div>
+        <div class="banner w">▲ App prices are 31 h old: they may be out of date. Open the app and press Download API / Import in-game.</div>
+        <div class="banner w">▲ Unsold 3 times in a row at about this price.</div>
+        <div class="banner i">ⓘ Duration changed to 24 h by Auto: lowest expected cost of posting again.</div>
+      </div>
+      <div class="st">
+        <div class="lbl">WAIT (unchanged semantics)</div>
+        <div class="decision wait"><span class="verb">WAIT</span><div><b>Cheapest other auction is below your floor</b><br><span class="muted">floor 34c · cheapest 28c</span></div></div>
+        <div class="terms"><div class="h">POST WILL SEND</div><div><span>nothing until you type a price</span><span class="muted">(recorded as your choice)</span></div></div>
+        <div class="actions"><span class="btn off">Post</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="legend"><b>Rule:</b> nothing that changes what Post sends (price, quantity, duration, deposit, warnings) is ever hidden under "Market evidence". "Use app price" is a plain button, not a highlight: the UI must not push toward the recommended price. Tags: <span class="tag obs">live</span> observed now, <span class="tag est">estimated</span> from the app, <span class="tag nr">not recorded</span>.</div>
+</div>
+
+<!-- ============================================================= F-03 -->
+<div class="shot" id="f3">
+  <p class="note">F-03 · Buy tab before a purchase. Same layout as Sell: the list on the left, the decision and its limits on top, then what "Ask price" will do. Buying stays two clicks: Ask price (game quote), then Confirm.</p>
+  <div class="frame">
+    <div class="tabs"><div class="tab">Browse</div><div class="tab">Auctions</div><div class="tab">Sell</div><div class="tab on">Buy</div></div>
+    <div class="bar"><span>Budget left today: <b class="ok">412g 30s</b> of 500g</span><span class="grow"></span><span class="muted">app data</span> <span><span class="dot g"></span>2 h old</span><span class="btn ghost">Refresh</span><span class="btn ghost">⚙ Settings</span></div>
+    <div class="body">
+      <div class="list">
+        <div class="sec">YOUR BUY LIST (2)</div>
+        <div class="row sel"><span class="n q1">Linen Cloth</span><span>≤ 21c</span></div>
+        <div class="row"><span class="n q2">Bracers of the Bear</span><span>≤ 4g</span></div>
+        <div class="sec">CRAFT MATERIALS (3)</div>
+        <div class="row"><span class="n q1">Wool Cloth</span><span>≤ 34c</span></div>
+        <div class="row"><span class="n q1">Coarse Thread</span><span class="muted">bought</span></div>
+        <div class="row"><span class="n q1">Bleach</span><span class="warn">over limit</span></div>
+        <div class="sec">FLIPS FOUND BY THE APP (4)</div>
+        <div class="row"><span class="n q1">Silk Cloth</span><span>≤ 52c</span></div>
+        <div class="row"><span class="n q3">Shadow Wand</span><span class="muted">not listed</span></div>
+      </div>
+      <div class="detail">
+        <h3>Linen Cloth <span class="muted small">your buy list</span></h3>
+        <div class="decision buy"><span class="verb">BUY</span><div><b>up to 40 · pay at most 21c each</b><br><span class="muted">resell at 31c (app, estimated) · 40 still wanted</span></div></div>
+        <div class="terms">
+          <div class="h">LISTED NOW <span class="tag obs">live, 14:32</span></div>
+          <div><span>At or under your limit</span><b>64 units · 12s 80c</b></div>
+          <div><span>Cheapest</span><span>19c</span></div>
+        </div>
+        <div class="post">Units <span class="input">40</span> <span class="muted">(at most 40: still wanted)</span><span class="grow"></span><span class="btn big">Ask price</span></div>
+        <div class="banner i">ⓘ "Ask price" asks the game for the exact price of 40 units. Nothing is bought until you click Confirm.</div>
+        <div class="disc">▸ Market evidence: what the app knows (usual price, sales per hour, sells within 2 h …)</div>
+      </div>
+    </div>
+  </div>
+  <div class="legend"><b>What changed vs today:</b> the "Buy" button is renamed "Ask price" (it only asks the game for a quote; same call, same checks); limits and live listings sit above the action; guard messages become coloured banners next to the buttons instead of the bottom line. For gear (not stackable) the button reads "Choose cheapest" and picks one listing, as today.</div>
+</div>
+
+<!-- ============================================================= F-04 -->
+<div class="shot" id="f4">
+  <p class="note">F-04 · Quote and Confirm. The quote box replaces the "Ask price" row. Confirm shows the exact amount and is the only button that buys; it is enabled only while every check passes. Values are illustrative.</p>
+  <div class="grid3">
+    <div class="st">
+      <div class="lbl">Quote within your limit</div>
+      <div class="terms">
+        <div class="h">THE GAME QUOTED <span class="tag obs">14:32:10</span></div>
+        <div><span>40 × Linen Cloth</span><b>8s 12c</b></div>
+        <div><span>Unit price (average)</span><span>20.3c</span></div>
+        <div><span>Your limit 21c</span><span class="ok">✓ within</span></div>
+        <div><span>Still wanted 40</span><span class="ok">✓</span></div>
+        <div><span>Budget left 412g</span><span class="ok">✓</span></div>
+        <div><span>If resold at 31c, after cut</span><span>≈ 3s 66c <span class="tag est">estimated</span></span></div>
+      </div>
+      <div class="muted small" style="margin-top:6px">Quote valid for <b style="color:#fff">22 s</b></div>
+      <div class="count"><i style="width:73%"></i></div>
+      <div class="actions"><span class="btn ghost">Cancel</span><span class="btn">Confirm 40 for 8s 12c</span></div>
+    </div>
+    <div class="st">
+      <div class="lbl">The price changed after you asked</div>
+      <div class="terms">
+        <div class="h">NEW QUOTE <span class="tag obs">14:32:25</span></div>
+        <div><span>40 × Linen Cloth</span><b>8s 30c</b></div>
+        <div><span>was</span><span class="muted">8s 12c</span></div>
+        <div><span>Your limit 21c</span><span class="ok">✓ 20.8c within</span></div>
+      </div>
+      <div class="banner w">▲ The price changed to 8s 30c (cheaper units were bought by someone else). Check it and click Confirm again.</div>
+      <div class="muted small" style="margin-top:6px">Quote valid for <b style="color:#fff">30 s</b></div>
+      <div class="count"><i style="width:100%"></i></div>
+      <div class="actions"><span class="btn ghost">Cancel</span><span class="btn">Confirm 40 for 8s 30c</span></div>
+    </div>
+    <div class="st">
+      <div class="lbl">Quote over your limit</div>
+      <div class="terms">
+        <div class="h">THE GAME QUOTED <span class="tag obs">14:33:02</span></div>
+        <div><span>40 × Linen Cloth</span><b>9s 60c</b></div>
+        <div><span>Unit price (average)</span><span>24c</span></div>
+        <div><span>Your limit 21c</span><span class="bad">✖ over</span></div>
+      </div>
+      <div class="banner e">✖ The 40 units now cost 24c each, over your limit of 21c: not bought. Ask for fewer units or search again.</div>
+      <div class="actions"><span class="btn ghost">Ask price again</span><span class="btn off">Confirm</span></div>
+    </div>
+  </div>
+  <div class="grid2" style="margin-top:10px">
+    <div class="st">
+      <div class="lbl">Gear (one listing, no game quote)</div>
+      <div class="terms">
+        <div class="h">CHEAPEST LISTING AT OR UNDER YOUR LIMIT <span class="tag obs">live</span></div>
+        <div><span>Bracers of the Bear ×1</span><b>3g 80s</b></div>
+        <div><span>Your limit 4g</span><span class="ok">✓ within</span></div>
+      </div>
+      <div class="actions"><span class="btn ghost">Cancel</span><span class="btn">Buy out 1 for 3g 80s</span></div>
+    </div>
+    <div class="st">
+      <div class="lbl">Buying: waiting for the game's answer</div>
+      <div class="banner i">⏳ Buying 40 × Linen Cloth for 8s 12c. Waiting for the game's answer: 0:12 of 1:00.</div>
+      <div class="muted small" style="margin-top:6px">The 40 units are counted as bought now and given back only if the game says it failed. Ask price stays off until this purchase is settled.</div>
+      <div class="actions"><span class="btn off">Ask price</span></div>
+    </div>
+  </div>
+  <div class="legend"><b>Unchanged:</b> the 30 s quote limit, the limit / units / budget checks at Confirm, one purchase in flight, counting at Confirm. <b>New:</b> the checks are shown as ✓/✖ rows before you click, a countdown bar for the quote, and Confirm repeats the exact quantity and total.</div>
+</div>
+
+<!-- ============================================================= F-05 -->
+<div class="shot" id="f5">
+  <p class="note">F-05 · Stale quote. A stackable-goods quote can be confirmed for 30 s. After that Confirm turns off by itself, before you click, and the box says why. Asking again is one click.</p>
+  <div class="grid3">
+    <div class="st">
+      <div class="lbl">1 · Quote about to expire</div>
+      <div class="terms"><div class="h">THE GAME QUOTED <span class="tag obs">14:32:10</span></div><div><span>40 × Linen Cloth</span><b>8s 12c</b></div><div><span>Your limit 21c</span><span class="ok">✓ within</span></div></div>
+      <div class="muted small" style="margin-top:6px">Quote valid for <b class="warn">4 s</b></div>
+      <div class="count"><i style="width:13%;background:var(--orange)"></i></div>
+      <div class="actions"><span class="btn ghost">Cancel</span><span class="btn">Confirm 40 for 8s 12c</span></div>
+    </div>
+    <div class="st">
+      <div class="lbl">2 · Quote expired</div>
+      <div class="terms"><div class="h">QUOTE FROM 14:32:10 <span class="tag nr">expired</span></div><div class="muted"><span>40 × Linen Cloth</span><span>8s 12c</span></div></div>
+      <div class="banner w">▲ This price was asked 34 s ago (the limit is 30 s). Prices move: ask again to get today's price. Nothing was bought.</div>
+      <div class="actions"><span class="btn ghost">Cancel</span><span class="btn off">Confirm</span><span class="btn">Ask price again</span></div>
+    </div>
+    <div class="st">
+      <div class="lbl">3 · Clicked Confirm just as it expired</div>
+      <div class="banner e">✖ Not bought: the price was asked more than 30 s ago. Click Ask price again.</div>
+      <div class="muted small" style="margin-top:6px">Same refusal as today (the check at Confirm stays); the box only makes it visible earlier.</div>
+      <div class="actions"><span class="btn">Ask price again</span></div>
+    </div>
+  </div>
+  <div class="legend"><b>Safety:</b> the countdown is display only. The real check stays in Buy:Confirm (QUOTE_MAX_AGE = 30 s), so a UI timer that lags can never let an old quote through. Gear listings have no game quote and no countdown, as today.</div>
+</div>
+
+<!-- ============================================================= F-06 -->
+<div class="shot" id="f6">
+  <p class="note">F-06 · UNKNOWN purchase. The game did not answer in 60 s, or another addon or a Blizzard tab bought, posted or cancelled meanwhile, so the addon cannot tell what happened. Today you type /pbf buy bought|failed; here the same decision gets two buttons and a confirmation step.</p>
+  <div class="grid3">
+    <div class="st">
+      <div class="lbl">1 · Purchase is UNKNOWN</div>
+      <div class="decision bad"><span class="verb" style="font-size:16px">UNKNOWN</span><div><b>40 × Linen Cloth · 8s 12c</b><br><span class="muted">sent 14:32:14 · no answer from the game in 60 s</span></div></div>
+      <div class="banner e">Buy stays off until you say what happened. The 40 units stay counted as bought meanwhile.</div>
+      <div class="terms">
+        <div class="h">CHECK FIRST</div>
+        <div><span>1. Your bags: Linen Cloth now</span><b>100</b></div>
+        <div class="muted"><span>&nbsp;&nbsp;&nbsp;before the purchase</span><span>60</span></div>
+        <div><span>2. Your mailbox (won items arrive there)</span></div>
+      </div>
+      <div class="actions"><span class="btn ghost">It did not arrive</span><span class="btn ghost">It arrived</span></div>
+    </div>
+    <div class="st">
+      <div class="lbl">2 · Confirm your answer</div>
+      <div class="decision bad"><span class="verb" style="font-size:16px">UNKNOWN</span><div><b>40 × Linen Cloth · 8s 12c</b></div></div>
+      <div class="banner w">Mark it as <b>arrived</b>? It is recorded as bought at 20.3c each, and you cannot change it here afterwards.</div>
+      <div class="actions"><span class="btn ghost">Back</span><span class="btn">Yes, it arrived</span></div>
+      <div class="muted small" style="margin-top:8px">"It did not arrive" asks the same way and gives the 40 units back to the buy list.</div>
+    </div>
+    <div class="st">
+      <div class="lbl">3 · Resolved</div>
+      <div class="banner ok">✓ 40 × Linen Cloth marked as bought (your answer, 14:35).</div>
+      <div class="banner i">ⓘ The app records it after a reload or logout.</div>
+      <div class="actions"><span class="btn ghost">Later</span><span class="btn">Send to the app ⟳</span></div>
+      <div class="muted small" style="margin-top:8px">Buy is on again. The answer is written as "resolved by the player", never as a game answer.</div>
+    </div>
+  </div>
+  <div class="st" style="margin-top:10px">
+    <div class="lbl">While the game may still answer (first 60 s)</div>
+    <div class="banner i">⏳ Waiting for the game's answer: 0:42 of 1:00. "It arrived / It did not arrive" appear only after that, because a late answer of the game settles it by itself.</div>
+  </div>
+  <div class="legend"><b>Unchanged guarantees:</b> one purchase in flight; counted at Confirm; UNKNOWN never becomes "failed" by itself; resolving is a deliberate player action (same code path as /pbf buy bought|failed, which stays as an alias); a reload keeps the UNKNOWN state. The "before the purchase" bag count is shown only where the addon has it; otherwise the row says <span class="tag nr">not recorded</span>.</div>
+</div>
+
+<!-- ============================================================= F-07 -->
+<div class="shot" id="f7">
+  <p class="note">F-07 · Scanner strip in the Sell tab, by state. One line: a coloured dot, what is true now, and the one action that helps. Hover gives the details; the full history stays in Auction Forever › Diagnostics › Scanner (delivery E).</p>
+  <div class="st">
+    <div class="lbl">Ready, already sent</div>
+    <div class="strip"><span class="dot g"></span><span class="msg">Full scan 14:02 · 412,330 auctions · sent to the app · next possible in 6 min</span><span class="btn ghost off">Scan now</span></div>
+  </div>
+  <div class="st" style="margin-top:8px">
+    <div class="lbl">Scan saved, not sent yet</div>
+    <div class="strip"><span class="dot o"></span><span class="msg">Full scan 14:31 saved in game, <b>not sent</b>: the app sees it after a reload or logout</span><span class="btn">Send to the app ⟳</span></div>
+  </div>
+  <div class="st" style="margin-top:8px">
+    <div class="lbl">Scanning</div>
+    <div class="strip"><span class="dot" style="background:var(--blue)"></span><span class="msg">Scanning: reading auctions 182,400 / 412,330 (44 %) · keep the auction house open</span><span class="btn ghost off">Scan now</span></div>
+    <div class="count" style="margin:4px 2px 0"><i style="width:44%"></i></div>
+  </div>
+  <div class="st" style="margin-top:8px">
+    <div class="lbl">Waiting for the server</div>
+    <div class="strip"><span class="dot o"></span><span class="msg">Waiting for the server (3 min). One full scan per 15 min per account, shared with your other characters, Auctionator and TSM. Asking again every 60 s.</span><span class="btn ghost">Stop</span></div>
+  </div>
+  <div class="st" style="margin-top:8px">
+    <div class="lbl">Cooldown</div>
+    <div class="strip"><span class="dot gr"></span><span class="msg">Next full scan possible in 9 min (last one 14:22 by TSM, reused)</span><span class="btn ghost off">Scan now</span></div>
+  </div>
+  <div class="st" style="margin-top:8px">
+    <div class="lbl">Scanner addon not enabled</div>
+    <div class="strip"><span class="dot gr"></span><span class="msg muted">Auction Forever Scanner is not enabled: the app gets no in-game scans. Enable it in the AddOns list.</span></div>
+  </div>
+  <div class="legend"><b>Note:</b> "Stop" only stops asking; it never cancels a scan already received. The house switch (Auto / Alliance / Horde / Neutral (Blackwater)) moves to Settings; the strip shows the house only when it is not Auto.</div>
+</div>
+
+<!-- ============================================================= F-08 -->
+<div class="shot" id="f8">
+  <p class="note">F-08 · Incomplete scan. Two kinds: a scan that did not finish (nothing is saved; the app keeps the last full one) and a scan that finished with gaps (saved, and the gap is counted). The strip says which, and what the app will do.</p>
+  <div class="grid3">
+    <div class="st">
+      <div class="lbl">Stopped: auction house closed</div>
+      <div class="strip"><span class="dot r"></span><span class="msg">Scan stopped at 44 %: the auction house was closed. Nothing saved.</span><span class="btn">Scan again</span></div>
+      <div class="terms">
+        <div><span>What the app uses</span><span>full scan 14:02</span></div>
+        <div><span>Server limit</span><span>next possible 14:47</span></div>
+      </div>
+      <div class="muted small" style="margin-top:6px">"Scan again" waits for the server limit and asks every 60 s, as today.</div>
+    </div>
+    <div class="st">
+      <div class="lbl">Failed: no answer from the server</div>
+      <div class="strip"><span class="dot r"></span><span class="msg">No full scan in 16 min (asked 16 times). Another character or addon probably used it.</span><span class="btn">Try later</span></div>
+      <div class="terms">
+        <div><span>What the app uses</span><span>full scan 14:02</span></div>
+        <div><span>Last seen full scan</span><span>14:22 by TSM <span class="tag nr">not received</span></span></div>
+      </div>
+    </div>
+    <div class="st">
+      <div class="lbl">Finished with gaps</div>
+      <div class="strip"><span class="dot o"></span><span class="msg">Full scan 14:31 saved · 412,318 of 412,330 auctions read (12 unreadable) · 30 items without item info</span><span class="btn">Send to the app ⟳</span></div>
+      <div class="terms">
+        <div><span>Saved with the scan</span><span>expected 412,330 · holes 12 · missing info 30</span></div>
+      </div>
+      <div class="muted small" style="margin-top:6px">The app imports it and sees the counts; nothing is filled in or guessed.</div>
+    </div>
+  </div>
+  <div class="st" style="margin-top:10px">
+    <div class="lbl">Scanner window (players without Price Broker): same messages, same states</div>
+    <div class="strip"><span class="dot r"></span><span class="msg">Scan stopped at 44 %: the auction house was closed. Nothing saved. The app keeps the full scan of 14:02.</span><span class="btn">Scan all auctions</span><span class="btn ghost">Send to the app ⟳</span></div>
+  </div>
+  <div class="legend"><b>Facts behind the texts</b> (checked in Scanner.lua): only scans with status "complete" keep their rows; "aborted" and "failed" keep only a summary; complete scans store expected, holes and missingInfoCount. The scan format and the app import do not change.</div>
+</div>
+
+</body>
+</html>

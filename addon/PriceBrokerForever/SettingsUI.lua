@@ -105,7 +105,6 @@ SettingsUI.DEFS = {
       choices = { { value = "auto", text = "Auto" }, { value = "Alliance", text = "Alliance" },
                   { value = "Horde", text = "Horde" }, { value = "Blackwater", text = "Neutral" } },
       help = "Auto = from the auctioneer you talk to." },
-    -- (tabLabels is registered by AFWindow.lua, group Display -> Everyday)
     -- Basic: records
     { key = "journalCapture", group = "Records", label = "Decision journal", kind = "toggle",
       set = function(_, value)
@@ -199,10 +198,6 @@ SettingsUI.INTERNAL = { collapsed = true, testPanel = true }
 function SettingsUI.RegisterAll()
     for _, def in ipairs(SettingsUI.DEFS) do
         Registry.Register(def)
-    end
-    local tabs = Registry.byKey.tabLabels
-    if tabs then
-        tabs.group = "Everyday"
     end
 end
 SettingsUI.RegisterAll()
@@ -774,7 +769,8 @@ function SettingsUI.Refresh(page)
     page.reset:SetText(level == "basic" and "Reset Basic..." or "Reset all...")
     page.reload:SetShown(SettingsUI.reloadNeeded == true)
     page.note:SetText(SettingsUI.reloadNeeded and "A changed setting needs /reload to take effect."
-        or "Slash commands keep working (/pbf floorwait, /pbf tsm ...).")
+        or ("Quick selling settings are also in the gear menu of the " .. (ns.TabLabel and ns.TabLabel("sell")
+            or "Sell") .. " tab. Slash commands keep working (/pbf floorwait, /pbf tsm ...)."))
 end
 
 function SettingsUI.AskReset(page)

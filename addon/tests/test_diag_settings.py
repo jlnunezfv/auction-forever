@@ -573,6 +573,7 @@ class BuyOpenIdTest(ECase):
 
     def test_without_open_id_the_old_call_is_used(self):
         self.lua.execute(ResolveFlowTest.OPEN)
+        self.lua.eval("function(b) b.OpenId = nil end")(self.ns.Buy)      # an older Buy.lua
         snap = self.diag.Snapshot()
         self.assertIsNone(snap.openId)
         ok = self.lua.eval("function(d, s) return (d.Resolve('failed', s)) end")(self.diag, snap)

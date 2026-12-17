@@ -664,7 +664,15 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         Statistics never computed are left to the statistics job."""
         from ..history import HistoryDB
 
+        from .. import migrations
+
         if not db_path.exists():
+            return 0
+        try:  # before the database is compacted, split or opened (review of PR 138)
+            migrations.require_complete()
+        except RuntimeError as exc:
+            log.error("%s", exc)
+            shared.post(lambda t=str(exc): status(t))
             return 0
         with scheduler.locked(report):
             # First start of the version with the compact auctions table

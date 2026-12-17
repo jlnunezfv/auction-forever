@@ -127,13 +127,18 @@ def source_of(path: Path, file_sha256: str = "") -> tuple[str, str]:
     p = Path(str(path).replace("\\", "/"))
     if p.parent.name.lower() == "savedvariables" and p.parent.parent.name \
             and p.parent.parent.parent.name.lower() == "account":
-        return str(p.parent.parent), "wtf_account"
+        # as_posix: the same key on Windows and elsewhere (str() of a Windows
+        # path uses backslashes, which split the account folder from its label)
+        return p.parent.parent.as_posix(), "wtf_account"
     return f"unknown:{file_sha256[:16]}", "unknown"
 
 
 def source_label(source: str) -> str:
     """The account folder name to show (or the unknown key)."""
-    return source if source.startswith("unknown:") else source.rstrip("/").split("/")[-1]
+    if source.startswith("unknown:"):
+        return source
+    # both separators: a key written by an older build on Windows kept backslashes
+    return source.replace("\\", "/").rstrip("/").split("/")[-1]
 
 
 def read_ring(value) -> tuple[str, list[tuple[int, object]], int, list[str]]:

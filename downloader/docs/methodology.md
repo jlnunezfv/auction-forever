@@ -1038,23 +1038,34 @@ with margin = sqrt(pA (1 - pA) / nA + pB (1 - pB) / nB), and 30 arm B auctions a
 no in-game scans, or an API delay outside 3-50 minutes; 8 h sold in time 5 (orange) or 15
 (red) points under the promise.
 
-**Reconfigure.** A check that is orange or red has a Reconfigure button. It opens a
-window (not modal: it stays open while you go to Settings) that says in plain words why the
-check is worth a look or a problem and why it matters, and proposes settings changes, each
-with the value in use, the value proposed and what the change does; "Show in Settings" opens
-the setting, "Put in Settings" writes the value into the Settings form, and nothing changes
-until the settings are saved. The proposals are rules of thumb that move one thing in the
-direction the check points (reconfigure.py). Sale check and Hidden flow: no proposal; the
-window lists what was observed (real sales taken for cancellations or expiries, counted sales
-that were not) as issues to investigate, since neither check can validate a setting change
-(section 38). Backtest: the settings of the winning variant (chance 70 / 90 %,
-undercut 2 / 5 %, bait skip 0 / 25 %, floors), to apply only if it wins several days running.
-Kept aside: automatic correction choice, hazard model when better, twice the auctions checked
-per day (at most 5000). Grades C: twice the auctions checked per day; the grade thresholds are
-never lowered. In-game timing: in-game timing on and scanning; an odd delay: the median of
-30 scans. Promised vs achieved: twice the weight of your results (at most 50), recalibration
-after your new results, balanced instead of the most gold per hour; red: chance aimed at +5
-points. Settings already right are listed as such.
+**Reconfigure and "What would settle this?"** A check that is orange or red has a
+button that opens a window (not modal: it stays open while you go elsewhere). It says in
+plain words what was observed and why it matters. What follows depends on the kind of the
+check's rule (readiness10g.RECONFIGURE_REVIEW, audit reports 26 and 39; Product Owner
+decisions Q1, Q5 and Q6 of 17-12-2026):
+
+- **Informational** (Sale check, Hidden flow) and **read-only** (Backtest, Chances
+on auctions kept aside, Grades, Promised vs achieved): the window is "What would settle
+this?". It proposes no settings change and changes nothing. It says why the observation is
+not enough evidence, which track of the 10G readiness gate and which evidence would decide,
+and where that evidence stands (today no rule is validated by recorded evidence). An
+economic or calibration change in Settings needs confirmatory evidence and a separate
+decision of the Product Owner, and is never applied automatically. The Sale check stays a
+diagnostic (D1 neutral: the demand factor applied is 1, section 38) and the hidden flow
+stays off (D4). Until 17-12-2026 these windows proposed settings: the backtest the winning
+variant's settings; kept aside the automatic correction choice, the hazard model and more
+replayed auctions; grades more replayed auctions; promised vs achieved more weight for your
+results, recalibration after them, a higher chance aimed at and the balanced objective.
+
+- **Operational** (In-game timing): "Reconfigure (operational)" keeps its proposals,
+which change data inputs and never a price, a chance or a policy: in-game timing on when no
+scan was used, and the median of 30 scans for an odd API delay. Each shows the value in
+use, the value proposed and what it does; "Show in Settings" opens the setting, "Put in
+Settings" writes the value into the Settings form, and nothing changes until the settings
+are saved.
+**Weekly routine.** Write down, if you like, the main numbers with their date, window,
+number of cases and source. It is a record, not a decision rule: signals that pile up are
+never a reason to change a setting.
 
 **Promised vs achieved**: for each of your own auctions (Price Broker posts with their
 mailbox results), the chance the app gives at the moment it was posted (only older data,
@@ -1230,7 +1241,11 @@ at any price <= p_r, unsold at p_r means unsold at any price >= p_r; the queue r
 decides the rest and the detail gives the share sold if all of those sold or none did.
 A/B: each week a hash of item and week puts 20 % of the items in arm B; the
 checks compare, on your own auctions, the share sold and the gold per hour listed of
-each arm.
+each arm. The comparison is shown as exploratory evidence (a pilot): it never advises a
+change of target. Considering one needs Track E evidence of the 10G readiness gate (a
+comparison registered in advance, the arm recorded at each decision, a fixed analysis date,
+gold per decision net of deposits against the champion, a 95 % interval excluding 0) and
+an express decision of the Product Owner (17-12-2026).
 
 **9. Price, listing and waiting planned together** (1). Dynamic
 programming over 72 h in steps of 2 h:
@@ -2673,3 +2688,150 @@ capture windows and values it needs itself.
 **Doing the steps never passes a test.** The technical checks, the player's
 observation, the independent review and the Product Owner's acceptance are separate
 dimensions (delivery 10G.2-C).
+
+## 42. Test verdicts, evidence packages and test contamination (10G.2-C)
+
+**Assertions.** Each technical check named by the catalog is an assertion of the app's
+assertion engine (version 10g2c-2), with its own version, the evidence it needs
+and its answer: pass, fail, inconclusive or not applicable, always with the reasons, the
+records used and its scope. A missing record, an unreadable record, a contradiction or an
+engine error makes it inconclusive, never pass. A check the engine does not implement yet is
+reported as "not implemented" (inconclusive), never as passed or skipped.
+
+**Capture intervals.** For an assertion about a capture family the app rebuilds, from
+the run's own records in order, every interval in which a step that captures the family was
+active: from the record that made it run (the step, a resume, a continuation after a load) to
+the record that ended it (step done, pause, interruption, the end of the run) or the end of its
+session at a load. Paused, waiting, held and interrupted periods are outside the scope. Each
+interval must be covered, from its start to its end, by a capture window that names the family;
+a capture switched off before the step ended, a window naming other families, a detail record
+before the window opened, records missing inside the interval, a full buffer or a capture
+error leave it not established. The game's capability for the family must be known: unknown or
+none is never enough, and a partial family is enough only when the functions the game does not
+offer are named and none of them is needed. A continuous sequence of records alone never proves
+that a family was captured.
+
+**Negative assertions** (for example "no auction was posted", "no record was written",
+"no record is missing") never pass because an event is absent: only when the coverage of all
+their intervals is established. A positive observation makes them fail even when the coverage
+is incomplete. The post log is a second check only inside the active intervals, for the run's
+character and market: a post during a long wait or on another market is shown as not
+attributed, never counted against the test. The Decision Journal checks also require that the
+journal was recording (its installation imported, no unresolved gap, the catalog's "journal is
+recording" prerequisite checked in the game).
+
+**Six dimensions, never one score.** Execution (the steps; done is not a verdict),
+evidence (complete, incomplete or lost), technical (from the assertions; a deviation the test
+does not expect, or an execution that did not finish, turns a pass into inconclusive), the
+player's observation, the independent review and the Product Owner's acceptance. Every question
+of the definition is required: an answer counts only when it names one of its questions, once,
+with a valid answer, and the game's observation record carries the same question and answer;
+missing or unsure answers keep the run pending, and a test without questions has no
+observation. The label is derived for display, with the next action. **Passed** needs all
+of: execution done, complete evidence, a technical pass (or, for a visual test, the observation
+as expected), the required answers as expected, an approved independent review and the Product
+Owner's acceptance, both of the current evidence package, and that package's folder verified
+now. An acceptance is of the release the run was made on: a run on another Price Broker version
+is shown as passed on that release, not on the installed one. When the observation and the
+technical result disagree, a review is required. A technical fail stays a fail: "accepted with
+known failure" is an exception, not Passed, and needs a reason, its scope and the limitation
+accepted; not applicable needs a reason and is not Passed.
+
+**Evidence packages.** Build evidence package freezes one run in a folder
+evidence/runs/<run>/<id> next to the database, from one read
+transaction: the raw records, revisions, receipts, conflicts, source file names with their
+sha256, the exact definition, and every database read of the assertion engine with its exact
+rows (raw/inputs.json: the query is its scope and provenance); the full assertion
+output, the verdict and the evidence state (derived); a readable summary and a manifest listing
+every file with its sha256. The package's identity is the sha256 of its manifest; a folder is
+never overwritten; the assertions can be evaluated again from raw/inputs.json alone
+(reproduce). Any change of a material input or of the engine makes the next package a new one
+that names the one it supersedes: earlier reviews and acceptances are kept, shown and not
+carried over, even when the short result did not change. The app verifies a package (folder,
+manifest identity, safe relative paths, every file's hash, no unlisted file) before showing
+Passed and when it reuses one; a missing or damaged folder is shown as such. The hashes show
+that the files did not change after the package was built, not that the game's records are
+authentic. Reviews and acceptances are recorded by the Product Owner, bound to one package by
+its identity (shown, copyable, with its folder); the app never records one by itself.
+
+**Test contamination of the Decision Journal** (version
+10g2c-contamination-2). Ordinary means established ordinary play: the
+decision's session is in the stored Test Center evidence and closed by a later stored session
+of the same installation (only then were all its records in an imported file; a newer import
+of an older, restored file closes nothing), with no record missing, unreadable, in conflict or
+dropped and no run with lost control records. Otherwise the decision is unknown, as are
+all decisions of addons before 2.11.0. Test: made while a step was active in the same
+installation and session. Possibly contaminated: its opportunity was opened during an
+active step (any session); its item is named by a run of the same character (during the run and
+after it); units of its item were bought during a test (no carry period ends this until
+Decision Journal v3 can trace units); a run that can change the game state and names no item
+was open; or its pricing settings differ from those before a run and had not returned. Waiting
+and paused steps are not active. Counts are kept per class and per reason against the original
+number of decisions. Preregistration v4 (readiness version 4) adds "test contamination" to the
+confirmatory checks; it is a draft until it is reviewed and approved, and no confirmatory
+window opens before that.
+
+**In the game**, the Auction Forever window has a read-only Results page with the app's
+verdicts of the newest 30 runs (verdicts v 2 in Data.lua): the test's code and
+title before the run, the time the app published them, status as a mark and a word (in the
+shared style's colour), what makes a result stale (the run changed after the app checked it,
+another release, an outdated or damaged package) and the next action. Nothing there can accept
+or review a test, and a missing or malformed verdict part never stops the prices.
+
+## 43. Synchronization and system health (10G.2-D)
+
+Evidence and prices travel between the game and the app in steps, and each step is seen in
+one place only. Data & health > Sync & health (and, in the game, the Sync &
+health section of the Auction Forever window, /af sync) shows each step with the
+time it was observed, or says that it was not observed. Nothing is real time.
+
+#StateSeen byHow
+1Recorded, not saved yetgamerecords of the current
+session
+2Saved to diskgame (inferred)records of an earlier session:
+the game writes its saved file only at a reload or logout, and cannot know whether the write
+succeeded
+3Waiting for the app importappthe saved file's modification
+time differs from the one last imported
+4Importedappthe import history: each attempt, new,
+duplicate, conflicting and unreadable records
+5Integrity checks performedappthe run's detected evidence
+problems (section 41); "no problem detected" is not completeness, and integrity checks are never
+test acceptance
+6Receipt publishedappa Data.lua whose receipt listed the
+run's current revision (publication history). Data.lua is written after a download's
+statistics (or Send to addon), so imported evidence waits for the next price update
+7Receipt loaded by the gameapp, latethe game's own record of
+its next load names the data generation it loaded; the app sees it only after the next save
+and import
+
+In the game the states 2 and 3 cannot be told apart; the section shows "Saved - waiting for
+the app". With the app's sync field (next to the receipt in Data.lua, bound to the
+same data generation) it also tells apart records the app stored at that position but did not
+acknowledge (a conflict: kept, never removed) and records missing from a newer import (the app
+read a file written after they were saved that did not hold them). The sync field
+acknowledges nothing: only the receipt lets a record leave the game, and its contract is
+unchanged.
+
+Both views label each stage observed (seen, with the time), inferred,
+unknown (the details are absent or unreadable) or not visible on that side. The
+game's part of the app is only as new as the Data.lua it loaded. The game view puts the next
+action first; it never advises a reload while the app has not published a new receipt, since a
+reload before the next price update changes nothing.
+
+**Warnings and what to do.** Each problem says what happened, why it matters, whether
+it affects trading, testing or evidence, what to do, and when it was checked. A saved file
+waiting for import longer than 15 minutes; imported records with no
+receipt published yet (information, a warning after 3 h hours); a
+failed Data.lua write; read errors and failed imports (retried up to 3 times per file version);
+conflicts and unreadable records; the game's evidence buffer at 75 %
+of its 2,000 records or more at a load; versions that do not match (the installed Price Broker,
+the version the newest evidence was written by, the formats each side reads); an incomplete
+newest Scanner scan; Decision Journal conflicts. The game warns when the app data it loaded is
+older than 24 h hours (sent in the sync field) and when the
+app has no prices for the character's market.
+
+**History.** One row per Test Center import attempt of a saved file (a repeated read
+failure is one row) and one per Data.lua written or failed, kept 90 days; the newest row of
+each file and the newest publication always stay. No row is evidence and nothing here is a
+verdict.

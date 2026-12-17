@@ -829,9 +829,10 @@ function DiagUI.Refresh(page, now)
         counts[issue.severity] = (counts[issue.severity] or 0) + 1
     end
     local problems = (counts.critical or 0) + (counts.warning or 0) + (counts.unknown or 0)
-    if #issues == 0 then
+    if problems + (counts.pending or 0) == 0 then   -- only notes (info): no problem
+        local notes = #issues > 0 and string.format(" (%d note(s) below)", #issues) or ""
         page.summary:SetText((ns.Style and ns.Style.StatusText("ok", "No problem found") or "No problem found")
-            .. " by these checks at " .. date("%H:%M:%S", now))
+            .. " by these checks at " .. date("%H:%M:%S", now) .. notes)
     else
         page.summary:SetText(string.format("%d critical, %d need attention, %d not available, %d other",
             counts.critical or 0, counts.warning or 0, counts.unknown or 0, #issues - problems))

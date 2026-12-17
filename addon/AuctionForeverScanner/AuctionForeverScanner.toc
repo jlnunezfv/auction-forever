@@ -12,5 +12,6 @@ Core.lua
 Imported.lua
 Scanner.lua
 Mail.lua
+Status.lua
 UI.lua
 API.lua

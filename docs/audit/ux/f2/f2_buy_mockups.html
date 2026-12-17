@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>10G.2-F2 Buy UX mockups (layout prototypes, not game screenshots)</title>
+<!--
+  Prototype only. Every frame is drawn at the real size of the Forever
+  auction house window at UI scale 1.0 (AuctionHouseFrame 800 x 538; the
+  Buy panel is inset 8/28/6/30 like BuyUI:Build, so it is 786 x 480).
+  Values are illustrative. Colours follow the F1 Sell mockups so the two
+  tabs read as one product (gold headers, green = within / done,
+  orange = attention, red = refused / unknown, blue = information).
+  Every status also carries a word or symbol, never colour alone.
+-->
+<style>
+  :root {
+    --bg: #0d0b08; --panel: #16130e; --panel2: #1e1a13; --edge: #5a4a2a; --gold: #f2c55c;
+    --text: #e8e2d4; --muted: #9a917e; --green: #4fd16a; --orange: #f0a030; --red: #ff6464;
+    --blue: #6aa8ff; --purple: #c69bff; --chip: #2a241a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #2b2b2b; font: 12px/1.32 "Segoe UI", Arial, sans-serif; color: var(--text); }
+  .shot { display: inline-block; padding: 14px 16px 16px; background: #2b2b2b; vertical-align: top; }
+  .cap { width: 800px; color: #ddd; font-size: 12px; margin: 0 0 8px; }
+  .cap b { color: #fff; }
+  .foot { width: 800px; color: #bbb; font-size: 11.5px; margin-top: 30px; }
+  .foot b { color: #eee; }
+  .proto { float: right; color: #888; font-size: 10px; border: 1px dashed #666; padding: 0 5px; border-radius: 3px; }
+
+  /* the auction house window, 800 x 538 */
+  .ah { position: relative; width: 800px; height: 538px; background: var(--bg); border: 2px solid var(--edge);
+        border-radius: 5px; box-shadow: 0 6px 24px #000a; }
+  .ah .title { height: 26px; line-height: 24px; text-align: center; color: var(--gold); font-size: 13px;
+               border-bottom: 1px solid #2c2619; background: #0a0805; }
+  .ah .x { position: absolute; right: 6px; top: 3px; width: 18px; height: 18px; border-radius: 3px; background: #5a1410;
+           color: #ffcf7a; text-align: center; line-height: 17px; font-size: 11px; }
+  .ah .gold { position: absolute; left: 10px; bottom: 7px; color: #fff; font-size: 11.5px; }
+  .tabs { position: absolute; left: 14px; bottom: -25px; display: flex; gap: 2px; }
+  .tab { padding: 4px 14px; color: var(--muted); border: 1px solid #3a3122; border-top: none; border-radius: 0 0 6px 6px;
+         background: #100d09; font-size: 12px; }
+  .tab.on { color: var(--gold); background: var(--panel); border-color: var(--edge); }
+  .panel { position: absolute; left: 8px; top: 28px; right: 6px; bottom: 30px; display: flex; gap: 6px; }
+
+  /* left: the buy list, 250 wide */
+  .list { width: 250px; background: var(--panel); border: 1px solid #2c2619; display: flex; flex-direction: column; }
+  .lhead { padding: 5px 8px; color: var(--gold); display: flex; border-bottom: 1px solid #2c2619; }
+  .lhead .grow { flex: 1; }
+  .sec { padding: 3px 8px; color: var(--gold); font-size: 10.5px; letter-spacing: .05em; border-bottom: 1px solid #5a4a2a88;
+         background: #120f0a; display: flex; }
+  .sec span:first-child { flex: 1; }
+  .row { display: flex; padding: 2px 8px; border-bottom: 1px solid #1c1810; height: 20px; align-items: center; }
+  .row.sel { background: #24406b66; box-shadow: inset 3px 0 0 var(--blue); }
+  .row .n { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .s { font-size: 11px; white-space: nowrap; }
+  .q1 { color: #fff; } .q2 { color: #1eff00; } .q3 { color: #0070dd; } .q4 { color: #a335ee; }
+
+  /* right: the selected item */
+  .detail { flex: 1; background: var(--panel); border: 1px solid #2c2619; padding: 6px 9px; position: relative; overflow: hidden; }
+  .topbar { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
+  .topbar .grow { flex: 1; }
+  .item { display: flex; align-items: baseline; gap: 8px; margin: 0 0 5px; }
+  .item h3 { margin: 0; font-size: 15px; color: #fff; font-weight: 600; }
+  .src { font-size: 10.5px; color: var(--muted); border: 1px solid #3d3423; border-radius: 8px; padding: 0 6px; }
+  .decision { display: flex; align-items: center; gap: 10px; border: 1px solid #2c4f80; background: #0f1d33; border-radius: 4px;
+              padding: 5px 9px; margin-bottom: 6px; }
+  .decision .verb { font-size: 15px; font-weight: 800; color: var(--blue); min-width: 76px; letter-spacing: .02em; }
+  .decision .why { flex: 1; } .decision .why b { color: #fff; } .decision .why .sub { color: var(--muted); font-size: 11px; }
+  .decision.done { border-color: #2f6b3a; background: #10261a; } .decision.done .verb { color: var(--green); }
+  .decision.warn { border-color: #7a5620; background: #2a1d0b; } .decision.warn .verb { color: var(--orange); }
+  .decision.bad { border-color: #8a2a24; background: #2c0f0c; } .decision.bad .verb { color: var(--red); }
+  .decision.idle { border-color: #3a3122; background: #1a1610; } .decision.idle .verb { color: var(--muted); }
+  .terms { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 6px; }
+  .term { background: var(--panel2); border: 1px solid #2c2619; border-radius: 3px; padding: 3px 6px; }
+  .term .l { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+  .term .v { color: #fff; font-weight: 600; }
+  .term .v.blue { color: var(--blue); } .term .v.ok { color: var(--green); } .term .v.o { color: var(--orange); }
+  .term .h { color: var(--muted); font-size: 10px; }
+  .box { border: 1px solid #3a3122; border-radius: 4px; background: var(--panel2); padding: 6px 8px; margin-bottom: 6px; }
+  .box.quote { border-color: #6a5626; }
+  .box.focus { border-color: var(--blue); box-shadow: 0 0 0 1px #6aa8ff44; }
+  .bh { color: var(--gold); font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; display: flex; margin-bottom: 3px; }
+  .bh span:first-child { flex: 1; }
+  .kv { display: flex; padding: 1px 0; } .kv .k { flex: 1; color: #d8d0bf; } .kv .v { color: #fff; text-align: right; }
+  .kv .m { width: 92px; text-align: right; font-size: 11px; }
+  .kv.total { border-top: 1px solid #3a3122; margin-top: 2px; padding-top: 3px; font-weight: 700; }
+  .actions { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+  .actions .grow { flex: 1; }
+  .btn { background: linear-gradient(#7a1a12, #4a0d08); border: 1px solid #a3402e; color: #ffd27a; border-radius: 3px;
+         padding: 2px 11px; font-weight: 600; font-size: 12px; white-space: nowrap; }
+  .btn.ghost { background: #2a241a; border-color: #4a3e28; color: var(--text); font-weight: 400; }
+  .btn.off { background: #2a1210; border-color: #4a2a22; color: #7a5a48; }
+  .btn.big { padding: 4px 16px; font-size: 13px; }
+  .input { background: #000; border: 1px solid #666; padding: 1px 7px; border-radius: 2px; color: #fff; min-width: 40px; display: inline-block; text-align: right; }
+  .banner { border-radius: 3px; padding: 4px 8px; margin-bottom: 6px; font-size: 11.5px; }
+  .banner.info { background: #0f1d33; border: 1px solid #2c4f80; }
+  .banner.warn { background: #2a1d0b; border: 1px solid #7a5620; }
+  .banner.bad { background: #2c0f0c; border: 1px solid #8a2a24; }
+  .banner.ok { background: #10261a; border: 1px solid #2f6b3a; }
+  .ev { color: var(--blue); font-size: 11.5px; margin: 2px 0; }
+  .tag { font-size: 9.5px; border-radius: 7px; padding: 0 5px; border: 1px solid; margin-left: 4px; white-space: nowrap; }
+  .tag.live { color: var(--green); border-color: #2f6b3a; }
+  .tag.est { color: var(--purple); border-color: #6a4f99; border-style: dashed; }
+  .tag.nr { color: var(--muted); border-color: #555; }
+  .tag.app { color: #d8b56a; border-color: #6a5626; }
+  .ok { color: var(--green); } .bad { color: var(--red); } .warn { color: var(--orange); } .mut { color: var(--muted); }
+  .blue { color: var(--blue); } .white { color: #fff; }
+  .meter { height: 5px; background: #2a241a; border-radius: 3px; overflow: hidden; margin: 3px 0 1px; }
+  .meter > i { display: block; height: 100%; background: var(--blue); }
+  .meter.o > i { background: var(--orange); } .meter.r > i { background: var(--red); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; vertical-align: -0.5px; }
+  .g { background: var(--green); } .o { background: var(--orange); } .r { background: var(--red); } .gr { background: #777; }
+  .coin-g { color: #ffd700; } .coin-s { color: #c7c7cf; } .coin-c { color: #eda55f; }
+  table { border-collapse: collapse; width: 100%; font-size: 11px; }
+  td, th { padding: 1px 4px; border-bottom: 1px solid #221d14; text-align: left; }
+  th { color: var(--muted); font-weight: 400; font-size: 10px; }
+  td.rt, th.rt { text-align: right; }
+  .empty { padding: 28px 18px; color: var(--muted); text-align: center; }
+  .empty h4 { color: #fff; font-size: 14px; margin: 0 0 6px; }
+  .modal { position: absolute; inset: 0; background: #000a; display: flex; align-items: center; justify-content: center; }
+  .dialog { width: 380px; background: #1a150e; border: 2px solid var(--edge); border-radius: 5px; padding: 10px 12px; }
+  .dialog h4 { margin: 0 0 6px; color: var(--gold); font-size: 13px; }
+  /* Test Center panel, docked beside the auction house: 300 x 196 (TestUI.lua) */
+  .wrap { position: relative; width: 1110px; height: 580px; }
+  .tc { position: absolute; left: 806px; top: 0; width: 300px; height: 196px; background: #0c1626; border: 2px solid var(--blue);
+        border-radius: 5px; padding: 0; font-size: 11px; }
+  .tc .h { height: 26px; background: #0c2340; border-bottom: 1px solid var(--blue); display: flex; align-items: center; padding: 0 6px; gap: 6px; }
+  .tc .h b { color: #9cc7ff; flex: 1; }
+  .tc .c { padding: 5px 7px; }
+  .tc .btn { font-size: 10.5px; padding: 1px 7px; }
+  /* comparison sheets */
+  .sheet { width: 1110px; background: #1d1d1d; border: 1px solid #444; border-radius: 6px; padding: 12px 14px; color: #ddd; }
+  .sheet h2 { margin: 0 0 8px; font-size: 15px; color: #fff; }
+  .sheet table { font-size: 11.5px; }
+  .sheet td, .sheet th { border-bottom: 1px solid #333; padding: 4px 6px; vertical-align: top; }
+  .sheet th { color: #aaa; font-size: 11px; }
+  .mini { display: inline-block; width: 352px; margin-right: 8px; vertical-align: top; }
+  .mini .ah { transform: scale(0.44); transform-origin: top left; }
+  .mini .holder { width: 352px; height: 250px; overflow: hidden; }
+  .mini p { margin: 4px 0; font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div id="out"></div>
+<script>
+// ---------------------------------------------------------------- helpers
+const g = (gold, s, c) => {
+  let out = [];
+  if (gold) out.push(`${gold}<span class="coin-g">g</span>`);
+  if (s) out.push(`${s}<span class="coin-s">s</span>`);
+  if (c || (!gold && !s)) out.push(`${c || 0}<span class="coin-c">c</span>`);
+  return out.join(' ');
+};
+const LIST = {
+  list: [["Linen Cloth", "q1", "≤ " + g(0, 0, 21)], ["Bracers of the Bear", "q2", "≤ " + g(4)]],
+  craft: [["Wool Cloth", "q1", "≤ " + g(0, 0, 34)], ["Coarse Thread", "q1", "<span class='ok'>✓ 20/20</span>"],
+          ["Bleach", "q1", "<span class='warn'>! over limit</span>"]],
+  flip: [["Silk Cloth", "q1", "≤ " + g(0, 0, 52)], ["Shadow Wand", "q3", "<span class='mut'>– not listed</span>"],
+         ["Mageweave Cloth", "q1", "≤ " + g(0, 1, 10)], ["Elixir of Agility", "q1", "≤ " + g(0, 14)]],
+};
+function listHtml(sel, opts = {}) {
+  if (opts.empty) {
+    return `<div class="list"><div class="lhead"><span class="grow">Buy list · Horde</span><span class="mut">0</span></div>
+      <div class="empty" style="padding:20px 12px"><span class="mut">Nothing on the buy list for this auction house.</span></div></div>`;
+  }
+  const status = Object.assign({}, opts.status || {});
+  const sec = (title, key) => {
+    const rows = LIST[key].map(([n, q, s]) => {
+      const st = status[n] !== undefined ? status[n] : s;
+      return `<div class="row ${n === sel ? 'sel' : ''}"><span class="n ${q}">${n}</span><span class="s">${st}</span></div>`;
+    }).join('');
+    return `<div class="sec"><span>${title}</span><span>${LIST[key].length}</span></div>${rows}`;
+  };
+  const lock = opts.lock === 'pending' ? `<div class="banner info" style="margin:6px">⏳ A purchase is waiting for the game: Ask price is off for every item.</div>` : opts.lock ? `<div class="banner bad" style="margin:6px">✖ A purchase is UNKNOWN: Ask price is off for every item.</div>` : '';
+  return `<div class="list"><div class="lhead"><span class="grow">Buy list · Horde (9)</span><span class="mut" title="filter">⚙</span></div>
+    ${lock}${sec("YOUR BUY LIST", "list")}${sec("CRAFT MATERIALS", "craft")}${sec("FLIPS FOUND BY THE APP", "flip")}
+    <div style="flex:1"></div>
+    <div class="sec" style="border-top:1px solid #5a4a2a88"><span>TODAY ▸</span><span>3 · ${g(0, 41, 20)}</span></div></div>`;
+}
+function topbar(opts = {}) {
+  const budget = opts.budget || `Budget left today <b class="ok">${g(412, 30)}</b> of ${g(500)} <span class="tag app">info, not a limit</span>`;
+  const age = opts.age || `<span class="dot g"></span>app data 2 h old`;
+  return `<div class="topbar2"><span>${budget}</span><span class="grow"></span><span>${age}</span><span class="btn ghost sm">⟳ Refresh</span><span class="btn ghost sm">⚙</span><span class="btn ghost sm">AF</span></div>`;
+}
+// three columns like Sell (F1): list | decision + evidence tabs | "Your purchase" ticket
+function ah(sel, mid, ticket, opts = {}) {
+  return `<div class="ah"><div class="title">Auction House</div><div class="x">✕</div>
+    <div class="panel3">${topbar(opts)}<div class="cols">${listHtml(sel, opts)}<div class="mid">${mid}</div><div class="ticket">${ticket}</div></div></div>
+    <div class="gold">${g(1288, 41, 7)}</div>
+    <div class="tabs"><span class="tab">Browse</span><span class="tab">Auctions</span><span class="tab">Sell</span><span class="tab on">Buy</span></div></div>`;
+}
+function shot(id, caption, frame, foot) {
+  return `<div class="shot" id="${id}"><p class="cap"><span class="proto">PROTOTYPE · not a game screenshot</span>${caption}</p>${frame}
+    ${foot ? `<p class="foot">${foot}</p>` : ''}</div>`;
+}
+const head = (name, q, src) => `<div class="item"><span class="icon"></span><div><h3 class="${q}">${name}</h3><span class="mut" style="font-size:11px">${src}</span></div></div>`;
+const decision = (cls, verb, why, sub) => `<div class="decision ${cls}"><span class="verb">${verb}</span><span class="why"><b>${why}</b>${sub ? `<br><span class="sub">${sub}</span>` : ''}</span></div>`;
+const term = (l, v, h, cls = '') => `<div class="term"><div class="l">${l}</div><div class="v ${cls}">${v}</div>${h ? `<div class="h">${h}</div>` : ''}</div>`;
+const kv = (k, v, cls = '') => `<div class="kv ${cls}"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+const terms = (a, b, c, d) => `<div class="terms2">${a}${b}${c}${d}</div>`;
+const linen = (o = {}) => terms(term("Pay at most", g(0, 0, 21) + " each", "your limit", "blue"),
+  term("Still wanted", o.left ?? "40 of 40", o.leftH ?? "counted per entry", o.leftCls ?? ""),
+  term("Listed ≤ limit", o.listed ?? "64 units", o.listedH ?? `cost ${g(0, 12, 80)}`, o.listedCls ?? "ok"),
+  term("Cheapest now", o.cheap ?? g(0, 0, 19), o.cheapH ?? `<span class="tag live">live 14:32</span>`));
+const LINEN_ROWS = [[19, 24, "Grumthak", 1], [20, 16, "Lirael", 1], [21, 24, "Morv", 1], [23, 200, "Tessa", 0], [26, 60, "You", 2], [30, 40, "Pell", 0]];
+function listings(rows = LINEN_ROWS, active = "Listings", note) {
+  const tabsH = ["Listings", "Prices", "My purchases", "Why"].map(t => `<span class="etab ${t === active ? 'on' : ''}">${t}${t === "Listings" ? " (" + rows.length + ")" : ""}</span>`).join('');
+  const body = rows.map(([p, q, s, u]) => `<tr class="${u === 1 ? 'under' : u === 2 ? 'mine' : 'over'}"><td>${g(Math.floor(p / 10000), Math.floor(p / 100) % 100, p % 100)}</td><td class="rt">${q}</td><td>${s}</td><td class="rt">${u === 1 ? '<span class="ok">✓ ≤ limit</span>' : u === 2 ? '<span class="blue">yours, skipped</span>' : '<span class="mut">over</span>'}</td></tr>`).join('');
+  return `<div class="etabs">${tabsH}</div><div class="ebox"><div class="mut" style="font-size:10.5px;display:flex"><span style="flex:1">${note || "Read only · cheapest sold first"}</span><span class="tag live">live, 14:32</span></div>
+    <table><tr><th>Unit price</th><th class="rt">Qty</th><th>Seller</th><th class="rt"></th></tr>${body}</table></div>`;
+}
+const T = (title, body, bottom) => `<div class="th">${title}</div><div class="tbody">${body}</div><div class="tbottom">${bottom}</div>`;
+const unitsRow = (n, max, why, cls = '') => `<div class="kv"><span class="k">Units</span><span class="v"><span class="input ${cls}">${n}</span> <span class="mut">of ${max}</span> <span class="btn ghost sm">Max</span></span></div><div class="mut" style="font-size:10.5px;text-align:right">${why}</div>`;
+const primary = (label, off) => `<div class="pbtn ${off ? 'off' : ''}">${label}</div>`;
+const quoteRows = (o = {}) => `
+  <div class="sub2">THE GAME QUOTED <span class="tag live">${o.time || "14:32:10"}</span></div>
+  ${kv("<b>40 × Linen Cloth</b>", `<b>${o.total || g(0, 8, 12)}</b>`)}
+  ${kv("Unit price (average)", o.unit || "20.3c")}
+  <div class="sub2" style="margin-top:4px">CHECKED BEFORE IT IS BOUGHT</div>
+  ${kv("≤ your limit " + g(0, 0, 21), o.limit || '<span class="ok">✓ yes</span>')}
+  ${kv("≤ the search " + (o.searchV || g(0, 8, 12)), o.search || '<span class="ok">✓ yes</span>')}
+  ${kv("≤ still wanted (40)", '<span class="ok">✓ yes</span>')}
+  ${kv("Quote younger than 30 s", o.age || '<span class="ok">✓ 8 s</span>')}
+  <div class="sub2" style="margin-top:4px">NOT CHECKED, FOR INFORMATION</div>
+  ${kv("Budget left today", g(412, 30) + ' <span class="tag app">info</span>')}
+  ${kv("If resold at 31c, after cut", "≈ " + g(0, 3, 66) + ' <span class="tag est">est.</span>')}
+  ${o.timer || `<div class="kv" style="margin-top:4px"><span class="k mut">Quote valid for</span><span class="v"><b>22 s</b></span></div><div class="meter"><i style="width:73%"></i></div>`}`;
+
+const S = [];
+S.push(`<style>
+  .panel3 { position: absolute; left: 8px; top: 28px; right: 6px; bottom: 30px; display: flex; flex-direction: column; gap: 4px; }
+  .topbar2 { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); background: var(--panel2); border: 1px solid #2c2619; padding: 2px 6px; height: 24px; }
+  .topbar2 .grow { flex: 1; }
+  .btn.sm { padding: 0 6px; font-size: 11px; }
+  .cols { flex: 1; display: flex; gap: 4px; min-height: 0; }
+  .cols .list { width: 205px; }
+  .mid { flex: 1; background: var(--panel); border: 1px solid #2c2619; padding: 6px 7px; overflow: hidden; display: flex; flex-direction: column; }
+  .ticket { width: 236px; background: var(--panel); border: 1px solid #2c2619; display: flex; flex-direction: column; }
+  .ticket .th { color: var(--gold); font-size: 11px; letter-spacing: .06em; padding: 5px 8px 3px; }
+  .ticket .tbody { flex: 1; padding: 0 8px; font-size: 11.5px; overflow: hidden; }
+  .ticket .tbottom { padding: 6px 8px; }
+  .ticket .kv { padding: 1px 0; }
+  .sub2 { color: var(--muted); font-size: 10px; letter-spacing: .05em; display: flex; justify-content: space-between; margin-bottom: 1px; }
+  .pbtn { background: linear-gradient(#8a1e14, #520f09); border: 1px solid #b4483a; color: #ffd27a; border-radius: 3px; padding: 6px 4px; text-align: center; font-weight: 700; font-size: 13px; }
+  .pbtn.off { background: #2a1210; border-color: #4a2a22; color: #7a5a48; }
+  .item { display: flex; gap: 7px; align-items: center; margin-bottom: 5px; }
+  .item .icon { width: 30px; height: 30px; background: linear-gradient(135deg,#6b5a3a,#2b2418); border: 1px solid #555; border-radius: 3px; }
+  .item h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .terms2 { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-bottom: 5px; }
+  .etabs { display: flex; gap: 2px; border-bottom: 1px solid #3a3122; }
+  .etab { padding: 2px 8px; font-size: 11px; color: var(--muted); border: 1px solid #2c2619; border-bottom: none; border-radius: 3px 3px 0 0; }
+  .etab.on { color: var(--gold); background: var(--panel2); border-color: #3a3122; }
+  .ebox { flex: 1; background: var(--panel2); border: 1px solid #3a3122; border-top: none; padding: 3px 5px; overflow: hidden; }
+  tr.under td:first-child { color: #fff; } tr.over td { color: #8a8170; } tr.mine td { color: var(--blue); }
+  .lockbar { background: #2c0f0c; border: 1px solid #8a2a24; color: #ffb0a8; padding: 3px 6px; font-size: 11px; margin: 4px; border-radius: 3px; }
+  .rbanner { border-radius: 3px; padding: 4px 7px; margin-bottom: 5px; font-size: 11px; }
+</style>`);
+
+// B-01
+S.push(shot("b01", `<b>B-01 · Opportunity list.</b> Same three columns as the Sell tab (F1): list · decision and evidence · your purchase. Three sections by source; each row ends in its limit or its state as a word and symbol. Nothing selected, so the ticket has no protected button.`,
+  ah(null, `<div class="empty" style="padding-top:60px"><h4>Choose an item on the left</h4>
+   Each row shows the most you pay per unit, or its state:<br><br>
+   <span class="ok">✓ 20/20</span> all units bought<br><span class="warn">! over limit</span> listed, but above your limit<br><span class="mut">– not listed</span> not on the auction house now</div>`,
+   T("YOUR PURCHASE", `<div class="mut" style="padding-top:40px;text-align:center">Nothing chosen.<br><br>Buying is always two clicks:<br><b class="white">Ask price</b> (the game quotes; nothing is bought)<br>then <b class="white">Confirm</b>.</div>`, primary("Ask price", true))),
+  `<b>vs today:</b> sections and counts kept; the row state becomes word + symbol (today colour only). New: "Today's purchases" footer from the existing buy log (display only). Columns 205 / flexible / 236 px inside the 786 × 480 panel, matching Sell.`));
+
+// B-02
+S.push(shot("b02", `<b>B-02 · Opportunity detail (a flip).</b> Middle: one verb and one reason, the four numbers that bind the purchase, then evidence tabs (live listings first). Right: what Ask price will do, with the single primary button at the bottom.`,
+  ah("Silk Cloth", `${head("Silk Cloth", "q1", "flip found by the app")}
+   ${decision("", "BUY", "Up to 60 at most " + g(0, 0, 52) + " each", "resale " + g(0, 0, 78) + ' <span class="tag est">app estimate</span> → ≈ ' + g(0, 0, 22) + '/unit after the 5 % cut')}
+   ${terms(term("Pay at most", g(0, 0, 52) + " each", "your limit", "blue"), term("Still wanted", "60 of 60", "counted per entry"), term("Listed ≤ limit", "112 units", `cost ${g(0, 49, 60)}`, "ok"), term("Cheapest now", g(0, 0, 41), '<span class="tag live">live 14:32</span>'))}
+   ${listings([[41, 50, "Morv", 1], [44, 40, "Tessa", 1], [50, 22, "Pell", 1], [55, 200, "Grumthak", 0], [61, 80, "Lirael", 0]])}`,
+   T("YOUR PURCHASE", `${unitsRow(60, 60, "at most 60: still wanted")}
+     <div style="margin-top:10px" class="mut">Ask price asks the game for the exact price of 60 units. <b class="white">Nothing is bought</b> until you click Confirm.</div>
+     <div style="margin-top:8px">${kv("Expected cost (search)", g(0, 26, 72))}${kv("Most it may cost (limit)", g(0, 31, 20))}</div>`,
+     primary("Ask price"))),
+  `<b>vs today:</b> "Buy" becomes <b>Ask price</b> (same call <code>Buy:Start</code>). Limits and market lines become four labelled tiles; the info card's contents move to the Prices / Why tabs; the live listings get their own tab (today only a total). Your own listings are shown but marked "skipped", as the code already ignores them.`));
+
+// B-03
+S.push(shot("b03", `<b>B-03 · Quantity selection.</b> Pre-filled with the smaller of "still wanted" and "listed at or under your limit" (as today). Typing more is explained before the click.`,
+  ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list · added 2 days ago")}
+   ${decision("", "BUY", "Up to 40 at most " + g(0, 0, 21) + " each", "")}
+   ${linen({ listed: "28 units", listedH: `cost ${g(0, 5, 40)}` })}
+   ${listings([[19, 12, "Grumthak", 1], [20, 16, "Lirael", 1], [23, 200, "Tessa", 0], [26, 60, "You", 2]])}`,
+   T("YOUR PURCHASE", `${unitsRow(35, 28, "", "warnb")}
+     <div class="rbanner warn" style="margin-top:6px">! Only <b>28</b> are listed at or under your limit: type 28 or fewer.<br><span class="mut">40 still wanted · 28 listed ≤ 21c</span></div>
+     <div class="mut" style="font-size:10.5px">If some sell before you confirm, the game's quote says so and nothing is bought above your limit.</div>`,
+     primary("Ask price", true))),
+  `<b>Same checks as <code>Buy:Start</code></b> (≥ 1, ≤ still wanted, ≤ listed under the limit). Today the refusal appears after the click; here while typing, Ask price dimmed (display only; <code>Buy:Start</code> keeps its refusals and trace). "Max" fills the box, it buys nothing.`));
+
+// B-04
+S.push(shot("b04", `<b>B-04 · Valid quote.</b> The ticket shows exactly what Confirm buys, the guards the code applies (when the quote arrives and again inside <code>Buy:Confirm</code>) as ✓ rows, and apart from them what is <i>not</i> checked.`,
+  ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("", "CONFIRM?", "40 for " + g(0, 8, 12) + " · all checks pass", "Confirm buys them. Cancel tells the game to drop the quote.")}
+   ${linen()}${listings()}`,
+   T("YOUR PURCHASE", quoteRows(), `<div style="display:flex;gap:4px"><span class="btn ghost" style="padding:5px 8px">Cancel</span><div style="flex:1">${primary("Confirm 40 for " + g(0, 8, 12))}</div></div>`)),
+  `<b>Truthfulness:</b> the budget is <i>not</i> a guard (<code>Buy.Budget</code> is display only), so it sits under "not checked". The unit price is the game's average: the guards ensure total ≤ limit × units and total ≤ the search's cost, not that every unit is ≤ the limit (PR 2 review, finding 4). The countdown is display only; the 30 s check stays in <code>Buy:Confirm</code>.`));
+
+// B-05
+S.push(shot("b05", `<b>B-05 · Explicit confirmation of a gear purchase.</b> No game quote: Ask price picks the cheapest listing at or under the limit; <b>Buy out</b> places the bid. The listing comes from the last search, so its age is shown.`,
+  ah("Bracers of the Bear", `${head("Bracers of the Bear", "q2", "your buy list")}
+   ${decision("", "CONFIRM?", "Buy out 1 for " + g(3, 80), "If someone buys it first, the game refuses and nothing is spent.")}
+   ${terms(term("Pay at most", g(4), "your limit", "blue"), term("Still wanted", "1 of 1", ""), term("Listed ≤ limit", "2 listings", "", "ok"), term("Cheapest now", g(3, 80), '<span class="tag live">searched 18 s ago</span>'))}
+   ${listings([[38000, 1, "Morv", 1], [39500, 1, "Pell", 1], [52000, 1, "Tessa", 0]])}`,
+   T("YOUR PURCHASE", `<div class="sub2">CHEAPEST ≤ YOUR LIMIT <span class="tag live">14:31:52</span></div>
+     ${kv('<b class="q2">Bracers of the Bear</b>', '<b>' + g(3, 80) + '</b>')}${kv("item level 24 · seller Morv", "")}
+     <div class="sub2" style="margin-top:4px">CHECKED BEFORE IT IS BOUGHT</div>
+     ${kv("≤ your limit " + g(4), '<span class="ok">✓ yes</span>')}${kv("≤ still wanted (1)", '<span class="ok">✓ yes</span>')}${kv("not your own listing", '<span class="ok">✓ yes</span>')}
+     <div class="sub2" style="margin-top:4px">NOT CHECKED, FOR INFORMATION</div>
+     ${kv("Budget left today", g(412, 30) + ' <span class="tag app">info</span>')}
+     ${kv("Search age", "18 s")}
+     <div class="mut" style="font-size:10.5px;margin-top:3px">Gear has no game quote and no 30 s limit: the bid is the listed buyout.</div>`,
+     `<div style="display:flex;gap:4px"><span class="btn ghost" style="padding:5px 8px">Cancel</span><div style="flex:1">${primary("Buy out 1 for " + g(3, 80))}</div></div>`)),
+  `<b>Unchanged:</b> <code>CheapestItemAuction</code> (cheapest, ≤ limit, not yours, ≤ still wanted), <code>PlaceBid(auctionID, buyout)</code>, counting at Confirm, refund only on the game's error. New: the search age (today nothing says the listing may be gone).`));
+
+// B-06
+S.push(shot("b06", `<b>B-06 · Stale quote.</b> After 30 s the quote may no longer hold. Today Confirm stays clickable and then refuses; here it is dimmed at 30 s and <b>Ask price again</b> takes its place (one click instead of a refused click plus two).`,
+  ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("warn", "EXPIRED", "! The quote is older than 30 s: ask again before buying", "Nothing was bought.")}
+   ${linen()}${listings()}`,
+   T("YOUR PURCHASE", quoteRows({ time: "14:32:10 · 34 s ago", age: '<span class="warn">! 34 s</span>',
+      timer: `<div class="kv" style="margin-top:4px"><span class="k warn">! Quote expired 4 s ago</span><span class="v"></span></div><div class="meter o"><i style="width:100%"></i></div>` }),
+     `<div style="display:flex;gap:4px;margin-bottom:4px"><span class="btn ghost" style="padding:5px 8px">Cancel</span><div style="flex:1">${primary("Confirm 40 for " + g(0, 8, 12), true)}</div></div>${primary("Ask price again")}`)),
+  `<b>Safety:</b> dimming is display only and only removes clicks; the 30 s refusal inside <code>Buy:Confirm</code> stays (a click in the same instant is still refused and traced). 10 s before expiry the bar turns orange with "!". Gear never shows this state.`));
+
+// B-07
+S.push(shot("b07", `<b>B-07 · Requote.</b> The game sent a new price for the same units. Still within every guard, so Confirm stays with the new total; the old one is struck through. Above the limit or above the search it is refused instead (lower box).`,
+  ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("warn", "CHECK", "! The price changed to " + g(0, 8, 30) + " (was " + g(0, 8, 12) + ")", "Still within your limit and the search: check it and confirm again.")}
+   ${linen()}
+   <div class="rbanner bad">✖ The other case: "The 40 units now cost ${g(0, 9, 60)}, more than the ${g(0, 8, 40)} of the search (cheaper units are gone): not bought. Search again." → no Confirm, only <b>Refresh</b>.</div>
+   ${listings([[20, 16, "Lirael", 1], [21, 24, "Morv", 1], [23, 200, "Tessa", 0]])}`,
+   T("YOUR PURCHASE", quoteRows({ time: "new 14:32:25", total: `<s class="mut">${g(0, 8, 12)}</s> ${g(0, 8, 30)}`, unit: "20.8c", searchV: g(0, 8, 40), age: '<span class="ok">✓ 0 s</span>',
+      timer: `<div class="kv" style="margin-top:4px"><span class="k mut">Quote valid for</span><span class="v"><b>30 s</b> <span class="mut">(restarted)</span></span></div><div class="meter"><i style="width:100%"></i></div>` }),
+     `<div style="display:flex;gap:4px"><span class="btn ghost" style="padding:5px 8px">Cancel</span><div style="flex:1">${primary("Confirm 40 for " + g(0, 8, 30))}</div></div>`)),
+  `<b>Unchanged:</b> <code>COMMODITY_PRICE_UPDATED</code>: over the limit or dearer than the search = refused and cancelled; a new in-limit price restarts the 30 s and must be confirmed again; a requote over the limit while buying cancels the purchase.`));
+
+// B-08
+S.push(shot("b08", `<b>B-08 · Successful purchase.</b> The result stays in a banner until the next action (today the one-line message is replaced by "Searching…"). When the entry has all its units the next item opens by itself, as today.`,
+  ah("Wool Cloth", `<div class="rbanner ok">✓ <b>Bought 40 × Linen Cloth at 20.3c each (${g(0, 8, 12)})</b> · 14:32:14 · game confirmed<br><span class="mut">Logged for the app (read after /reload or logout). Linen Cloth 40/40. Next on the list:</span> <b>Wool Cloth</b></div>
+   ${head("Wool Cloth", "q1", "craft material · 2 recipes")}
+   ${decision("", "BUY", "Up to 20 at most " + g(0, 0, 34) + " each", "")}
+   ${terms(term("Pay at most", g(0, 0, 34) + " each", "your limit", "blue"), term("Still wanted", "20 of 20", ""), term("Listed ≤ limit", "<span class='mut'>searching…</span>", ""), term("Cheapest now", "–", ""))}
+   <div class="ebox" style="border-top:1px solid #3a3122"><span class="mut">Searching the auction house… (up to 4 s, then by name up to 8 s)</span></div>`,
+   T("YOUR PURCHASE", `${unitsRow(20, 20, "at most 20: still wanted")}`, primary("Ask price", true)),
+   { budget: `Budget left today <b class="ok">${g(404, 18)}</b> of ${g(500)} <span class="tag app">info, not a limit</span>`, status: { "Linen Cloth": "<span class='ok'>✓ 40/40</span>" } }),
+  `<b>Unchanged:</b> <code>Buy.Log</code>, counting, <code>Buy.AfterPurchase</code>. New: "game confirmed" vs "late answer after UNKNOWN" is visible (the trace already records <code>late</code>).`));
+
+// B-09
+S.push(shot("b09", `<b>B-09 · Failed purchase.</b> The game said it failed: units given back, nothing spent, the tab searches again so the next Ask price uses fresh listings.`,
+  ah("Linen Cloth", `<div class="rbanner bad">✖ <b>The purchase failed</b> · 14:32:15 · game answer<br><span class="mut">Someone may have bought the units first. Nothing was spent; the 40 units are wanted again.</span></div>
+   ${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("", "BUY", "Up to 40 at most " + g(0, 0, 21) + " each", "")}
+   ${linen({ listed: "12 units", listedH: `cost ${g(0, 2, 40)}`, cheap: g(0, 0, 20), cheapH: '<span class="tag live">live 14:32:17</span>' })}
+   ${listings([[20, 12, "Lirael", 1], [23, 200, "Tessa", 0], [26, 60, "You", 2]])}`,
+   T("YOUR PURCHASE", `${unitsRow(12, 12, "at most 12: listed ≤ limit")}`, primary("Ask price"))),
+  `<b>Unchanged:</b> <code>COMMODITY_PURCHASE_FAILED</code> / <code>AUCTION_HOUSE_SHOW_ERROR</code> give units back only for the purchase sent (<code>Answered</code>), then <code>Buy:Refresh</code>. An answer after another addon's auction call is never matched (stays UNKNOWN).`));
+
+// B-10
+S.push(shot("b10", `<b>B-10 · Pending purchase.</b> Sent, counted, locked; blue with a clock, distinct from UNKNOWN (red). Ask price is off for every item until the answer comes.`,
+  ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("", "BUYING", "40 × Linen Cloth for " + g(0, 8, 12) + " · waiting for the game", "Sent 14:32:14. The units count as bought now; given back only if the game says it failed.")}
+   ${linen()}${listings()}`,
+   T("YOUR PURCHASE", `<div class="sub2">WAITING FOR THE GAME'S ANSWER <span>0:12 of 1:00</span></div><div class="meter"><i style="width:20%"></i></div>
+     ${kv("40 × Linen Cloth", "<b>" + g(0, 8, 12) + "</b>")}
+     <div class="mut" style="font-size:10.5px;margin-top:6px">No answer in 60 s, or an auction call by another addon or the Blizzard tabs meanwhile, makes it <b class="bad">UNKNOWN</b>.<br><br>Do not buy, post or cancel elsewhere until it ends.</div>`,
+     `<div style="margin-bottom:4px"><span class="btn ghost" style="display:block;text-align:center">Ask the game to stop</span></div>${primary("Ask price", true)}`), { lock: 'pending' }),
+  `<b>Unchanged:</b> one purchase in flight, <code>INFLIGHT_WAIT = 60</code>, the foreign-call hook, counting at Confirm. "Ask the game to stop" is today's Cancel while buying (<code>CancelCommoditiesPurchase</code>; it may already be bought, so it stays counted), renamed so it does not read as an undo. The elapsed time is display only.`));
+
+// B-11
+S.push(shot("b11", `<b>B-11 · UNKNOWN purchase resolution.</b> Buying stays locked. The player checks bags and mail, then answers with two deliberate clicks instead of typing <code>/pbf buy bought|failed</code>.`,
+  `<div style="position:relative">` + ah("Linen Cloth", `${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("bad", "UNKNOWN", "✖ Did 40 × Linen Cloth (" + g(0, 8, 12) + ") arrive?", "No answer from the game in 60 s (sent 14:32:14). It stays counted and Ask price stays off until you answer.")}
+   <div class="rbanner info">ⓘ You can also answer later from the Auction Forever window (Diagnostics), for example at a mailbox. A late answer from the game settles it by itself if nothing else was sent meanwhile.</div>
+   ${listings()}`,
+   T("RESOLVE THE PURCHASE", `<div class="sub2">CHECK BEFORE YOU ANSWER</div>
+     ${kv("1. Linen Cloth in bags now", "<b>52</b>")}${kv("&nbsp;&nbsp;&nbsp;before sending", '<span class="tag nr">not recorded</span>')}
+     ${kv("2. Auction house mail", '<span class="mut">at a mailbox</span>')}
+     ${kv("3. Gold now", g(1288, 41, 7))}${kv("&nbsp;&nbsp;&nbsp;before sending", '<span class="tag nr">not recorded</span>')}
+     <div class="mut" style="font-size:10.5px;margin-top:6px">"It arrived" logs it as bought. "It did not arrive" gives the 40 units back to this entry. Recorded as your answer, not the game's.</div>`,
+     `<div style="display:flex;gap:4px"><div style="flex:1">${primary("It arrived")}</div><div style="flex:1">${primary("It did not arrive")}</div></div>`), { lock: true })
+  + `<div class="modal" style="position:absolute;width:800px;height:538px;top:0;left:0"><div class="dialog"><h4>Record that it arrived?</h4>
+     40 × Linen Cloth for ${g(0, 8, 12)} will be logged as <b>bought</b> (your answer). The app will count it in your holdings and results.<br><br>
+     <span class="mut">Not sure? Cancel and check your mail first. The addon cannot change the answer afterwards.</span>
+     <div class="actions" style="margin-top:8px"><span class="grow"></span><span class="btn ghost">Cancel</span><span class="btn">Yes, it arrived</span></div></div></div></div>`,
+  `<b>Unchanged:</b> <code>Buy.Resolve("bought"|"failed")</code> is the only call; hidden while <code>Buy.inflight.state == "buying"</code>; a purchase open from before a /reload can be answered at once ("opened before a reload"); <code>/pbf buy bought|failed</code> stays. Same texts and two steps as the Diagnostics control (E) via <code>ns.BuyUI.RESOLVE</code>. Bag count and gold before sending are not recorded today, so they say "not recorded".`));
+
+// B-12
+S.push(shot("b12", `<b>B-12 · Purchase cap reached.</b> The entry's unit cap is met (counted at Confirm since the entry started). Ask price is off with the reason. The daily budget is over, but as today it does <i>not</i> block: whether it should is a separate PO decision.`,
+  ah("Coarse Thread", `${head("Coarse Thread", "q1", "craft material")}
+   ${decision("done", "DONE", "✓ 20 of 20 bought for this entry", "Counted since your craft list changed on 14-12 14:05. If the app raises the units, it opens again.")}
+   ${terms(term("Pay at most", g(0, 0, 9) + " each", "your limit", "blue"), term("Still wanted", "0 of 20", "cap reached", "ok"), term("Listed ≤ limit", "340 units", ""), term("Cheapest now", g(0, 0, 6), '<span class="tag live">live</span>'))}
+   <div class="rbanner warn">! Today's purchases (${g(512, 4)}) are over the app's budget (${g(500)}). The budget is a guide; it does not stop purchases.</div>
+   ${listings([[6, 200, "Tessa", 1], [7, 140, "Morv", 1]])}`,
+   T("YOUR PURCHASE", `<div class="ok" style="padding-top:24px;text-align:center">✓ Nothing left to buy<br>for this entry.</div>`,
+     `<div style="margin-bottom:4px"><span class="btn ghost" style="display:block;text-align:center">Next item ▸ Wool Cloth</span></div>${primary("Ask price", true)}`),
+   { budget: `Budget left today <b class="bad">${g(0)}</b> of ${g(500)} · spent ${g(512, 4)} <span class="tag app">info, not a limit</span>` }),
+  `<b>Unchanged:</b> <code>Buy.Remaining</code>, <code>Buy.Counter</code>, the refusal "Only N still wanted". Today Buy stays clickable at 0 left and then refuses; here it is dimmed with the reason (display only).`));
+
+// B-13
+S.push(shot("b13", `<b>B-13 · No valid opportunities.</b> Nothing on the list for this house: why, and what to do. (The other empty case, listed only above your limit, is the Bleach row: "! NOT NOW · every listing costs more than your limit", Ask price off.)`,
+  ah(null, `<div class="empty" style="padding-top:50px"><h4>Nothing to buy in this auction house</h4>
+   The app sent no flips, buy-list items or craft materials for <b>Horde</b> for this character.<br><br>
+   Add items in the app (Opportunities, right-click › Add to buy list) or wait for a clear flip, then /reload.<br><br>
+   <span class="warn">! The app's data is 26 h old: let the app download before trusting any flip.</span></div>`,
+   T("YOUR PURCHASE", `<div class="mut" style="padding-top:40px;text-align:center">Nothing to buy.</div>`, primary("Ask price", true)),
+   { empty: true, age: '<span class="dot o"></span>! app data 26 h old' }),
+  `<b>Unchanged:</b> the list is the app's <code>shopping</code> for this market and character (<code>Buy.List</code>). Data age uses the app's data-light rule (dot + word).`));
+
+// B-14
+S.push(`<div class="shot" id="b14"><p class="cap" style="width:1100px"><span class="proto">PROTOTYPE · not a game screenshot</span><b>B-14 · Buy with the Test Center panel visible.</b> The panel (300 × 196, TestUI.lua) docks beside the auction house, outside its frame, so it never covers Ask price, Confirm or the UNKNOWN answers.</p>
+  <div class="wrap">` + ah("Linen Cloth", `<div class="rbanner info" style="padding:2px 7px">🧪 Test running: <b>example test</b> · step 2 of 4 · this tab's events go into the test's evidence</div>
+   ${head("Linen Cloth", "q1", "your buy list")}
+   ${decision("", "CONFIRM?", "40 for " + g(0, 8, 12) + " · all checks pass", "")}
+   ${linen()}${listings()}`,
+   T("YOUR PURCHASE", quoteRows(), `<div style="display:flex;gap:4px"><span class="btn ghost" style="padding:5px 8px">Cancel</span><div style="flex:1">${primary("Confirm 40 for " + g(0, 8, 12))}</div></div>`)) + `
+  <div class="tc"><div class="h"><b>Test Center · example test</b><span class="btn ghost">–</span><span class="btn ghost">⇱</span></div>
+   <div class="c"><b class="white">Step 2 of 4 · Let the quote expire</b><br>Ask price for any commodity, wait 35 s, then try Confirm.<br><span class="mut">Expected: Confirm dimmed; "Ask price again" offered; nothing bought.</span>
+   <div style="margin-top:6px">☑ AH open &nbsp; ☑ an item on the buy list</div>
+   <div class="actions" style="margin-top:6px"><span class="btn">Done</span><span class="btn ghost">Pause</span><span class="btn ghost">Mark</span><span class="grow"></span><span class="btn ghost">Stop</span></div>
+   <div class="mut" style="margin-top:4px">Evidence saved at the next Reload UI.</div></div></div>
+  </div><p class="foot" style="width:1100px"><b>Unchanged:</b> Test Center behaviour (B). The one-line strip inside the tab reads <code>ns.TestCenter</code> and never changes a purchase. At UI scale 1.0 a 16:9 screen is about 1365 UI units wide, so AH (800) + panel (300) fit side by side; the real UI scale is checked in TC-04. On narrower screens the panel collapses to its 26 px strip or is detached.</p></div>`);
+
+// alternatives
+S.push(`<div class="shot" id="balt"><div class="sheet"><h2>F2 · Layouts considered for the Buy tab</h2>
+<table><tr><th style="width:190px">Layout</th><th>Idea</th><th>For</th><th>Against</th><th>Verdict</th></tr>
+<tr><td><b>A. Three columns, like Sell</b><br>(B-01 … B-14)</td><td>List · decision + evidence tabs · "Your purchase" ticket with the one primary button at the bottom.</td><td>Same structure and reading order as the Sell tab (F1): one thing to learn. What will be bought and every guard sit next to the only button that buys.</td><td>Narrow ticket (236 px): quote rows must stay short.</td><td class="ok"><b>Recommended</b></td></tr>
+<tr><td><b>A′. Two columns</b></td><td>List · one long detail column, action box in the middle.</td><td>More width per line.</td><td>Differs from Sell; the button moves as the content above it grows.</td><td class="warn">Dropped for consistency</td></tr>
+<tr><td><b>B. Guided queue</b></td><td>One item at a time, full width, list in a dropdown.</td><td>Fewest pointer moves for a long craft list.</td><td>Hides the other entries; easier to confirm without reading which item it is.</td><td class="warn">Keep only "Next item ▸"</td></tr>
+<tr><td><b>C. Table with inline buttons</b></td><td>Each entry a row with its own Ask price / Confirm.</td><td>Everything visible.</td><td>Many protected buttons side by side: a misclick buys the wrong item; only one purchase may be open anyway.</td><td class="bad"><b>Rejected</b> for safety</td></tr></table>
+<h2 style="margin-top:12px">Interaction count (read from the code, not measured in game)</h2>
+<table><tr><th>Task</th><th>Today</th><th>Proposed</th><th>Note</th></tr>
+<tr><td>Buy a commodity on the list</td><td>3 clicks (item, Buy, Confirm)</td><td>3 clicks (item, Ask price, Confirm)</td><td>Both buttons are safety barriers: kept.</td></tr>
+<tr><td>Recover from a stale quote</td><td>Confirm (refused) + Buy + Confirm = 3</td><td>Ask price again + Confirm = 2</td><td>The refused click disappears.</td></tr>
+<tr><td>Resolve an UNKNOWN purchase</td><td>type <code>/pbf buy bought</code> (≈20 keys) and remember it</td><td>2 clicks (answer + yes)</td><td>Second click is a deliberate barrier.</td></tr>
+<tr><td>See the listings you would buy from</td><td>not shown (only a total)</td><td>visible tab</td><td>Read only.</td></tr>
+<tr><td>Know the unit cap is reached</td><td>click Buy, read refusal</td><td>visible (DONE, Ask price off)</td><td>Display only.</td></tr></table>
+<p class="mut" style="margin-top:8px">Usability is claimed only after a timed in-game session (report 36 §9).</p></div></div>`);
+
+document.getElementById('out').innerHTML = S.join('\n');
+</script>
+</body>
+</html>
