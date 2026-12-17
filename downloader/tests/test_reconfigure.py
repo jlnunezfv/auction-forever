@@ -1,11 +1,20 @@
-"""Reconfigure: the settings changes proposed for orange / red checks
-(reconfigure.py) and the window that stays open next to Settings."""
+"""Reconfigure: what an orange / red check means and what would settle it
+(reconfigure.py), and the window that stays open next to Settings.
+
+G1 (audit report 39 §10, Product Owner decisions Q1, Q5 and Q6 of
+17-12-2026): the backtest, kept-aside, grades and promised rules are
+read-only and can never produce or apply a settings change; only the
+operational in-game timing rule proposes changes."""
+import hashlib
+import json
 import os
+import re
 
 import pytest
 
 from auction_forever import checks_guide as guide
-from auction_forever import reconfigure, tuning
+from auction_forever import checks, methodology, reconfigure, tuning
+from auction_forever import readiness10g as r10
 from test_checks_page import RESULT
 
 
@@ -98,39 +107,137 @@ def test_hidden_flow_plan_never_uses_d1_as_evidence(d1):
     assert on.changes == []     # the setting is left as it is either way
 
 
-def test_backtest_variant_becomes_its_settings():
-    plan = reconfigure.plan("backtest", RESULT, tuning.defaults())
-    assert [(c.key, c.to) for c in plan.changes] == [("sell_target", 0.90)]
-    assert "13 %" in plan.problem and "several days" in plan.caution
-    names = {name for name, _change, _target in __import__(
-        "auction_forever.backtest", fromlist=["VARIANTS"]).VARIANTS}
-    assert set(reconfigure.VARIANT_SETTINGS) == names - {"current settings"}
-    for change in reconfigure.VARIANT_SETTINGS.values():
-        assert all(k in tuning.BY_KEY and k in reconfigure.VARIANT_WHY for k in change)
+READ_ONLY = ("backtest", "holdout", "tiers", "promised")
+# tuning.defaults() on main c518144, before G1: G1 changes no default
+DEFAULTS_SHA256 = "f833ca1bc61c752e94d21f51a77cffecedb0c1078184d2e91be36aacccb4b3a5"
 
 
-def test_promised_holdout_tiers_intrahour():
-    vals = tuning.defaults()
-    plan = reconfigure.plan("promised", RESULT, vals)
-    assert {c.key for c in plan.changes} == {"own_weight"} and "72%" in plan.problem
+def _results():
+    """Readings that drove every branch of the four rules' old proposals."""
     red = dict(RESULT, promised=[{"part": "8h", "cases": 60, "promised": 0.8, "sold": 0.5,
                                   "gap": -0.3}])
-    keys = {c.key for c in reconfigure.plan("promised", red, dict(vals, objective=1)).changes}
-    assert keys == {"own_weight", "sell_target", "objective"}
-    plan = reconfigure.plan("holdout", RESULT, vals)
-    assert "(8 h)" in plan.problem and [c.key for c in plan.changes] == ["calibration_cases"]
-    assert reconfigure.show("calib_method", 3) == "auto (best one)"
-    assert "C" in reconfigure.plan("tiers", RESULT, vals).problem
-    plan = reconfigure.plan("intrahour", {}, vals)
-    assert plan.tone == "orange" and plan.steps and not plan.changes
+    brier = dict(RESULT, holdout=dict(RESULT["holdout"], scores=[
+        {"part": "all survival", "cases": 400, "brier": 0.30, "ece": 0.2},
+        {"part": "8h survival", "cases": 130, "brier": 0.31, "ece": 0.2}]))
+    big = dict(RESULT, backtest=RESULT["backtest"] + [
+        {"part": "undercut 5 %", "cases": 200, "value": 0.6, "value2": 9000, "detail": {}}])
+    return [RESULT, red, brier, big]
+
+
+def _values():
+    d = tuning.defaults()
+    return [d, dict(d, objective=1), dict(d, calib_method=0, survival_mode=0),
+            dict(d, recalibrate_on_own_results=False, own_weight=1.0, sell_target=0.6),
+            dict(d, calibration_cases=200)]
+
+
+@pytest.mark.parametrize("key", READ_ONLY)
+def test_the_four_rules_never_produce_a_settings_change(key):
+    seen_needed = False
+    for result in _results():
+        for values in _values():
+            before = dict(values)
+            plan = reconfigure.plan(key, result, values)
+            assert plan.changes == [] and plan.already == [], (key, result is RESULT)
+            assert values == before            # the values given are never touched
+            assert plan.kind == "read-only"
+            if plan.needed:
+                seen_needed = True
+                review = r10.RECONFIGURE_REVIEW[key]
+                st = plan.settle
+                assert st is not None and st.track == review["track"]
+                assert st.evidence == review["evidence_before_any_change"]
+                assert st.insufficient == review["concern"]
+                assert st.used_to_propose == review["changes"]
+                assert "Not validated by recorded evidence" in st.state
+                assert all(n.split(":")[0].split()[-1] in r10.TRACKS for n in st.track_names)
+                assert plan.caution == reconfigure.NO_CHANGE
+    assert seen_needed, key
+
+
+@pytest.mark.parametrize("key", READ_ONLY + reconfigure.INFORMATIONAL)
+def test_a_builder_refuses_to_propose_for_non_operational_rules(key):
+    plan = reconfigure.Plan(key, "t", "orange", "", "", "")
+    b = reconfigure._Builder(plan, tuning.defaults())
+    with pytest.raises(PermissionError):
+        b.change("sell_target", 0.9, "why")
+    assert plan.changes == []
+
+
+def test_rule_kinds_match_the_readiness_review():
+    review = r10.reconfigure_review()
+    assert set(reconfigure.READ_ONLY) == set(review["economic_or_calibration_proposals"])
+    assert set(reconfigure.OPERATIONAL) == set(review["operational_proposals"])
+    assert set(reconfigure.INFORMATIONAL) == {
+        k for k, v in r10.RECONFIGURE_REVIEW.items() if not v["changes"]}
+    assert set(reconfigure.BUILDERS) == set(
+        reconfigure.READ_ONLY + reconfigure.OPERATIONAL + reconfigure.INFORMATIONAL)
+    assert not review["missing_review"] and not review["stale_review"]
+    assert review["validated_by_recorded_evidence"] == []
+    for k in reconfigure.BUILDERS:
+        for t in r10.RECONFIGURE_REVIEW[k]["track"].split("/"):
+            assert t in r10.TRACKS
+    assert reconfigure.button_label("intrahour") == "Reconfigure (operational)"
+    assert reconfigure.button_label("backtest") == "What would settle this?"
+
+
+def test_operational_timing_still_proposes_its_settings():
+    vals = tuning.defaults()
+    plan = reconfigure.plan("intrahour", {}, vals)        # no scans
+    assert plan.kind == "operational" and plan.tone == "orange" and plan.settle is None
+    assert plan.steps and not plan.changes and plan.already    # ingame_timing already on
+    off = reconfigure.plan("intrahour", {}, dict(vals, ingame_timing=False))
+    assert [(c.key, c.to) for c in off.changes] == [("ingame_timing", True)]
     odd = {"intrahour": {"scans": 3, "lag_minutes": 90, "lag_measured": 90}}
-    assert [c.key for c in reconfigure.plan("intrahour", odd, vals).changes] == ["lag_scans"]
+    plan = reconfigure.plan("intrahour", odd, vals)
+    assert [(c.key, c.to) for c in plan.changes] == [("lag_scans", 30)]
+    assert all(c.key in tuning.BY_KEY and c.param.clean(c.to) == c.to for c in plan.changes)
+
+
+def test_defaults_values_and_demand_factors_are_unchanged():
+    d = tuning.defaults()
+    digest = hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
+    assert digest == DEFAULTS_SHA256 and len(d) == 289
+    current = dict(tuning.current())
+    for key in reconfigure.BUILDERS:
+        for result in _results():
+            reconfigure.plan(key, result)
+    assert tuning.current() == current
+    assert checks.D1_APPLIED == 1.0 and checks.D1_POLICY == "neutral"
+    assert checks.HIDDEN_FLOW is False and d["hidden_flow"] is False
+
+
+OBSOLETE = ("Keep the correction on", "turning the hidden flow on", "Change that setting",
+            "aim for higher chances", "Change it only if it keeps winning",
+            "two pointing the same way", "Change a setting only when")
+
+
+def test_texts_drop_the_obsolete_advice_and_name_existing_things():
+    texts = [x for row in guide.DECISIONS for x in row[1:]] + [guide.ROUTINE]
+    texts += [x for blk in guide.BLOCKS.values() for x in blk] + [g[1] for g in guide.GROUPS]
+    tuning.apply({})
+    texts.append(methodology.markdown())
+    blob = " ".join(texts)
+    for phrase in OBSOLETE:
+        assert phrase not in blob, phrase
+    for t in re.findall(r"Track ([A-Z])\b", blob):
+        assert t in r10.TRACKS
+    # every rule key of the guide is produced by a reader
+    rules = {k for k, *_ in guide.DECISIONS}
+    assert {"sale_high", "sale_low", "hidden_high", "bt_variant", "promise_red"} <= rules
+
+
+@pytest.mark.parametrize("d1", [None, 0.6, 1.32])
+def test_hidden_flow_reading_never_uses_d1(d1):
+    rows = [] if d1 is None else [{"part": "total", "cases": 50, "value": 0.6, "value2": d1}]
+    v = guide.hidden_flow(dict(RESULT, sale_check=rows))
+    assert "hidden_high" in v.rules and "nothing to change" in v.text
 
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-def test_the_window_stays_open_and_fills_settings(tmp_path):
+def _window(tmp_path):
     pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
     from PySide6.QtWidgets import QApplication
 
@@ -147,31 +254,56 @@ def test_the_window_stays_open_and_fills_settings(tmp_path):
     saved = []
     shared.actions.update({"config": lambda: cfg, "save_config": lambda c: saved.append(c) or "",
                            "interval": lambda: 15, "progress": lambda: None})
-    window = MainWindow(shared)
+    return MainWindow(shared), saved
+
+
+def test_read_only_windows_explain_and_offer_no_settings_action(tmp_path):
+    window, saved = _window(tmp_path)
     try:
         window.go("checks")
         page = window.pages["checks"]
         page.show_checks(RESULT)
-        assert page.blocks["sale_check"].reconfigure.isVisibleTo(page)
-        assert not page.blocks["intrahour"].reconfigure.isVisibleTo(page)
-        win = page.open_reconfigure("backtest")
+        settings = window.pages["settings"]
+        before = settings.form_value("sell_target")
+        for key in ("backtest", "holdout", "tiers", "promised", "sale_check"):
+            block = page.blocks[key]
+            assert block.reconfigure.isVisibleTo(page), key
+            assert block.reconfigure.text() == "What would settle this?"
+            win = page.open_reconfigure(key)
+            assert not win.isModal() and win.isVisible()
+            assert win.rows == [] and not win.put_all.isVisibleTo(win)
+            assert not win.save_button.isVisibleTo(win)
+            assert win.windowTitle().startswith("What would settle this?")
+            win.close()
+        assert saved == [] and settings.form_value("sell_target") == before
+        assert not settings.pending
+    finally:
+        tuning.apply({})
+        window.close()
+
+
+def test_the_operational_window_stays_open_and_fills_settings(tmp_path):
+    window, saved = _window(tmp_path)
+    odd = dict(RESULT, intrahour={"scans": 3, "lag_minutes": 90, "lag_measured": 90})
+    try:
+        window.go("checks")
+        page = window.pages["checks"]
+        page.show_checks(odd)
+        assert page.blocks["intrahour"].reconfigure.text() == "Reconfigure (operational)"
+        win = page.open_reconfigure("intrahour")
         assert not win.isModal() and win.isVisible()
+        assert win.windowTitle().startswith("Reconfigure (operational)")
         row = win.rows[0]
-        assert row.change.key == "sell_target" and "90 %" in row.values.text()
+        assert row.change.key == "lag_scans" and "30" in row.values.text()
         row.put_button.click()
         settings = window.pages["settings"]
         assert window.current_page() is settings and win.isVisible()   # still open
-        assert settings.form_value("sell_target") == pytest.approx(0.90)
+        assert settings.form_value("lag_scans") == 30
         assert "press Save" in row.status.text() and win.save_button.isEnabled()
-        settings.refresh()   # new data refreshes the page: the value put stays
-        assert settings.form_value("sell_target") == pytest.approx(0.90)
-        win.show_setting("sell_target")
-        assert settings.search.text() == tuning.BY_KEY["sell_target"].label
         win.save_button.click()
-        assert saved[-1].analysis["sell_target"] == pytest.approx(0.90)
-        assert not settings.pending
-        page.show_checks(RESULT)   # the open window follows new data
-        assert win.plan.key == "backtest"
+        assert saved[-1].analysis["lag_scans"] == 30
+        page.show_checks(odd)   # the open window follows new data
+        assert win.plan.key == "intrahour"
         win.close()
     finally:
         tuning.apply({})
