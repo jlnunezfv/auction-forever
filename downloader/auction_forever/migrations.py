@@ -68,6 +68,18 @@ def gaps() -> list[int]:
     return [v for v in range(BASELINE + 1, latest() + 1) if v not in have]
 
 
+def require_complete(what: str = "open the database") -> None:
+    """Raise RuntimeError when a step is missing from this build. Called
+    before anything opens, splits, compacts or creates a database file: at
+    the start of the app (console and window), in compact.upgrade,
+    backup.split_database and HistoryDB (10G.2 review of PR 138)."""
+    missing = gaps()
+    if missing:
+        raise RuntimeError(f"database steps {missing} are missing from this build: refusing to"
+                           f" {what}, a later step would hide them for ever. Install a complete"
+                           " build; the database was not touched.")
+
+
 def version(conn: sqlite3.Connection) -> int | None:
     row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
     return int(row[0]) if row else None
@@ -78,10 +90,7 @@ def apply(conn: sqlite3.Connection, progress=None) -> list[int]:
     from .history import write_tx
 
     progress = progress or (lambda *_a: None)
-    missing = gaps()
-    if missing:
-        raise RuntimeError(f"database steps {missing} are missing from this build: "
-                           "refusing to update, a later step would hide them for ever")
+    require_complete("update the database")
     current = version(conn) or 0
     done = []
     for s in STEPS:

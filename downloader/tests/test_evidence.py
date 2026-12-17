@@ -34,13 +34,19 @@ def _ring(start, n):
 def test_source_is_the_account_folder_and_copies_stay_unknown():
     assert evidence.source_of(PATH, "ab" * 32) == (SRC, "wtf_account")
     assert evidence.source_label(SRC) == "ACC1"
-    win = PureWindowsPath(r"C:\WoW\_forever_\WTF\Account\ACC1\SavedVariables\PriceBrokerForever.lua")
-    assert evidence.source_of(win, "ab" * 32) == (SRC, "wtf_account")  # same key on Windows
     other = Path("D:/WoW2/WTF/Account/ACC1/SavedVariables/PriceBrokerForever.lua")
     assert evidence.source_of(other)[0] != SRC  # another installation never mixes
     a = evidence.source_of(Path("copies/PriceBrokerForever.lua"), "aa" * 32)
     b = evidence.source_of(Path("copies/PriceBrokerForever.lua"), "bb" * 32)
     assert a[1] == "unknown" and a[0] != b[0]  # two copies are never merged
+
+
+def test_the_key_is_the_same_on_windows(monkeypatch):
+    # Path is WindowsPath on Windows: str() keeps backslashes (review of PR 138)
+    monkeypatch.setattr(evidence, "Path", PureWindowsPath)
+    win = PureWindowsPath(r"C:\WoW\_forever_\WTF\Account\ACC1\SavedVariables\PriceBrokerForever.lua")
+    assert evidence.source_of(win, "ab" * 32) == (SRC, "wtf_account")
+    assert evidence.source_label(r"C:\WoW\_forever_\WTF\Account\ACC1") == "ACC1"  # older key
 
 
 def test_rows_import_once_and_again_idempotently(tmp_path):

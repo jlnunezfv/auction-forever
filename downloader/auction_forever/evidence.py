@@ -135,7 +135,10 @@ def source_of(path: Path, file_sha256: str = "") -> tuple[str, str]:
 
 def source_label(source: str) -> str:
     """The account folder name to show (or the unknown key)."""
-    return source if source.startswith("unknown:") else source.rstrip("/").split("/")[-1]
+    if source.startswith("unknown:"):
+        return source
+    # both separators: a key written by an older build on Windows kept backslashes
+    return source.replace("\\", "/").rstrip("/").split("/")[-1]
 
 
 def read_ring(value) -> tuple[str, list[tuple[int, object]], int, list[str]]:
