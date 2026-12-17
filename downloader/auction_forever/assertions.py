@@ -36,7 +36,7 @@ from typing import Callable
 
 from . import testcenter
 
-ENGINE_VERSION = "10g2c-1"
+ENGINE_VERSION = "10g2c-2"
 STATUSES = ("pass", "fail", "inconclusive", "not_applicable")
 POST_CALLS = ("PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity")
 # the events of each capture family (TestCenter.lua TC.FAMILIES); "ah" is the
@@ -207,14 +207,145 @@ def _step_window(ctx: Ctx, n: int) -> tuple[Rec | None, Rec | None]:
     return start, (later[0] if later else None)
 
 
+# record kinds that may stand between the start of an active interval and its
+# capture_on (written by the same handler before UpdateCapture runs)
+CONTROL = ("step", "step_done", "checkpoint", "load_kind", "continuation", "resume",
+           "prereq", "prereq_check", "said", "deviation", "reload_seen", "session",
+           "character_change", "trace_on", "restored", "restore_conflict", "capture_off",
+           "observing", "save_requested", "mark", "screenshot")
+DETAIL = ("ev", "call", "buy")
+
+
+@dataclass
+class Interval:
+    """One stretch of a run during which a step that captures a family was
+    active: from the record that made it run (step, resume, continuation)
+    to the record that ended it (step_done, pause, interrupted, end, a
+    continuation that did not continue) or the end of its session (a load)."""
+    step: int
+    session: str
+    start: Rec
+    end: Rec | None = None            # None: ended by the end of its session
+    on: Rec | None = None             # the capture_on that covered it
+    problems: list = field(default_factory=list)
+
+    @property
+    def label(self) -> str:
+        hi = self.end.seq if self.end else "end of session"
+        return f"step {self.step} {self.session}:{self.start.seq}-{hi}"
+
+
+def _capability(rec: Rec, family: str, needs: tuple[str, ...]) -> list[str]:
+    """What the capture_on record says the game could not capture of
+    ``family``. Unknown and none are never enough; partial is enough only
+    when the missing names are recorded and none of them is needed (an empty
+    or absent list of names is not proof)."""
+    parts = {p.split(":", 1)[1] for p in str(rec.v(2) or "").split()
+             if p.split(":", 1)[0] == family and ":" in p}
+    if "unknown" in parts:
+        return [f"{rec.ref}: the game's capability for {family} is unknown"]
+    if "none" in parts:
+        return [f"{rec.ref}: the game offers none of the {family} hooks"]
+    if "partial" not in parts:
+        return []
+    if len(rec.values) <= 3 or rec.values[3] is None:
+        return [f"{rec.ref}: the game could not fully capture {family}:partial (the missing"
+                " names are not recorded)"]
+    absent = {p.split(":", 1)[1] for p in str(rec.v(3) or "").split()
+              if p.split(":", 1)[0] == family and ":" in p}
+    if not absent:
+        return [f"{rec.ref}: {family} is partial but no missing name is recorded"]
+    if not needs:
+        return [f"{rec.ref}: the game does not offer {', '.join(sorted(absent))} ({family})"]
+    hit = sorted(absent & set(needs))
+    return [f"{rec.ref}: the game does not offer {', '.join(hit)} ({family})"] if hit else []
+
+
+def capture_intervals(ctx: Ctx, family: str, needs: tuple[str, ...] = ()) -> list[Interval]:
+    """Reconstructs, from the run's own records in seq order, every interval
+    in which a step capturing ``family`` was active, and checks that a
+    capture_on naming the family covered it from its start to its end with
+    a sufficient capability (review P0-104). Paused, waiting, held and
+    interrupted periods are not active and are outside the scope."""
+    captures = {n for n, st in enumerate(ctx.steps, 1) if family in st["capture"]}
+    out: list[Interval] = []
+    later_session = {s: i < len(ctx.sessions) - 1 for i, s in enumerate(ctx.sessions)}
+    for session in ctx.sessions:
+        cur: Interval | None = None
+        window: Rec | None = None         # the open capture_on of this session
+        recs = [r for r in ctx.records if r.session == session]
+
+        def close(end: Rec | None) -> None:
+            nonlocal cur
+            if cur is not None:
+                cur.end = end
+                if cur.on is None:
+                    cur.problems.append(f"{cur.label}: no capture window naming {family}")
+                out.append(cur)
+            cur = None
+
+        for r in recs:
+            k = r.kind
+            n = int(r.v(0)) if (r.v(0) or "").isdigit() else None
+            if k == "step":
+                close(r)
+                if r.v(3) == "running" and n in captures:
+                    cur = Interval(n, session, r)
+            elif k == "resume":
+                close(r)
+                if r.v(3) == "running" and n in captures:
+                    cur = Interval(n, session, r)
+            elif k == "continuation":
+                close(r)
+                if r.v(1) == "continued" and n in captures:
+                    cur = Interval(n, session, r)
+            elif k in ("step_done", "pause", "interrupted", "stop", "expired", "abandoned",
+                       "waiting_event", "waiting_time"):
+                close(r)
+            elif k == "capture_on":
+                window = r
+                if cur is not None and cur.on is None and n == cur.step:
+                    fams = str(r.v(1) or "").split()
+                    if family not in fams:
+                        cur.problems.append(f"{cur.label}: the capture window {r.ref} does not"
+                                            f" capture {family} ({' '.join(fams) or 'nothing'})")
+                    cur.problems += _capability(r, family, needs)
+                    cur.on = r
+            elif k == "capture_off":
+                window = None
+                if cur is not None and cur.on is not None:
+                    cur.problems.append(f"{cur.label}: capture stopped at {r.ref} before the"
+                                        " step ended")
+            elif k in DETAIL:
+                if cur is not None and cur.on is None:
+                    cur.problems.append(f"{cur.label}: {r.kind} record {r.ref} before the"
+                                        " capture window opened")
+            elif k == "overflow" and cur is not None:
+                cur.problems.append(f"{cur.label}: buffer full at {r.ref}, capture stopped")
+        if cur is not None:
+            if not later_session[session]:
+                cur.problems.append(f"{cur.label}: its end is not recorded (no later load of"
+                                    " the run is stored)")
+            close(None)
+        del window
+    for iv in out:
+        hi = iv.end.seq if iv.end else max(r.seq for r in ctx.records
+                                           if r.session == iv.session)
+        have = ctx.stored(iv.session, iv.start.seq, hi)
+        if have < hi - iv.start.seq + 1:
+            iv.problems.append(f"{iv.label}: {hi - iv.start.seq + 1 - have} record(s) missing"
+                               " inside it")
+    return out
+
+
 def window_coverage(ctx: Ctx, family: str, needs: tuple[str, ...] = ()) -> dict:
-    """Coverage of a negative assertion over ``family``: every step of the
-    definition that captures it was entered, has a capture window in each
-    session it spans, an end record, every seq inside stored, and nothing of
-    the run's capture failed. Returns {required, established, missing,
-    windows}."""
+    """Coverage of an assertion over ``family`` (review P0-104): every step
+    of the definition that captures it was reached; every interval in which
+    such a step was active is covered by a capture_on that names the family,
+    with a sufficient capability, from its start to its end, with every seq
+    inside stored; nothing of the run's capture failed. Returns {required,
+    established, missing, windows, intervals, scope}."""
     missing: list[str] = []
-    windows: list[str] = []
     steps = [n for n, s in enumerate(ctx.steps, 1) if family in s["capture"]]
     if not ctx.steps:
         missing.append("the definition the run started with is not stored")
@@ -227,62 +358,35 @@ def window_coverage(ctx: Ctx, family: str, needs: tuple[str, ...] = ()) -> dict:
         missing.append(f"{run['lost']} control record(s) lost (buffer full)")
     if run.get("capture_errors"):
         missing.append(f"{run['capture_errors']} capture callback error(s)")
-    # capability: since the 10G.2-B correction the capture_on record names the
-    # events and functions the game does not offer (4th value); an assertion
-    # that needs only some of them (``needs``) is decidable when none of those
-    # is missing; without the names a partial family is never enough
-    ons = ctx.of("capture_on")
-    named = ons and all(len(r.values) > 3 and r.values[3] is not None for r in ons
-                        if family in str(r.v(1) or "").split())
-    absent = {p.split(":", 1)[1] for r in ons for p in str(r.v(3) or "").split()
-              if p.split(":", 1)[0] == family and ":" in p}
-    partial = {p for p in str(run.get("coverage") or "").split() if p.split(":")[0] == family}
-    for r in ons:
-        partial |= {p for p in str(r.v(2) or "").split() if p.split(":")[0] == family}
-    if partial:
-        if named and needs and not absent & set(needs):
-            pass        # the functions or events this assertion needs were all captured
-        elif named and absent:
-            hit = sorted(absent & set(needs)) if needs else sorted(absent)
-            missing.append(f"the game does not offer {', '.join(hit)} ({family})")
-        else:
-            missing += [f"the game could not fully capture {p}" for p in sorted(partial)]
+    for r in ctx.of("capture_off"):
+        if r.v(2) not in (None, "", "0"):
+            missing.append(f"{r.v(2)} capture callback error(s) reported at {r.ref}")
     missing += [f"contradiction: {c}" for c in _contradicted(ctx)]
+    ivs = capture_intervals(ctx, family, needs) if steps else []
     for n in steps:
-        start, end = _step_window(ctx, n)
-        if start is None:
-            missing.append(f"step {n} was not reached: it was never captured")
-            continue
-        if end is None:
-            missing.append(f"step {n}: its end is not recorded")
-            continue
-        ons = [r for r in ctx.of("capture_on", n) if ctx.pos(r) >= ctx.pos(start)
-               and ctx.pos(r) <= ctx.pos(end)]
-        s0, s1 = ctx.sessions.index(start.session), ctx.sessions.index(end.session)
-        for si in range(s0, s1 + 1):
-            session = ctx.sessions[si]
-            on = [r for r in ons if r.session == session]
-            if not on:
-                missing.append(f"step {n}: no capture window in session {session}")
-                continue
-            lo = on[0].seq
-            hi = end.seq if session == end.session else max(
-                r.seq for r in ctx.records if r.session == session)
-            have = ctx.stored(session, lo, hi)
-            if have < hi - lo + 1:
-                missing.append(f"step {n}: {hi - lo + 1 - have} record(s) missing inside its"
-                               f" capture window in session {session}")
-            windows.append(f"step {n} {session}:{lo}-{hi}")
+        if not any(iv.step == n for iv in ivs):
+            missing.append(f"step {n} was never active: it was never captured")
+    for iv in ivs:
+        missing += iv.problems
+    if _run_end(ctx) is None:
+        missing.append("the run is not finished: a later interval may still come")
+    scope = (f"the intervals in which step(s) {', '.join(map(str, steps))} were active"
+             " (paused, waiting, held and interrupted periods are outside the scope)"
+             if steps else "none")
     return {"required": True, "established": not missing, "missing": missing,
-            "windows": windows}
+            "windows": [iv.label for iv in ivs], "scope": scope,
+            "intervals": [{"step": iv.step, "session": iv.session, "from_seq": iv.start.seq,
+                           "to_seq": iv.end.seq if iv.end else None,
+                           "from_at": iv.start.at,
+                           "to_at": iv.end.at if iv.end else max(
+                               r.at for r in ctx.records if r.session == iv.session),
+                           "capture_on": iv.on.ref if iv.on else None,
+                           "problems": iv.problems} for iv in ivs]}
 
 
-def _in_windows(ctx: Ctx, rec: Rec, cov: dict) -> bool:
-    for w in cov["windows"]:
-        _step, sw = w.split(" ", 1)[1].split(" ")[0], w.split(" ")[-1]
-        session, rng = sw.rsplit(":", 1)
-        lo, hi = (int(x) for x in rng.split("-"))
-        if rec.session == session and lo <= rec.seq <= hi:
+def _in_intervals(cov: dict, at: int) -> bool:
+    for iv in cov.get("intervals") or []:
+        if iv["from_at"] <= at <= iv["to_at"]:
             return True
     return False
 
@@ -363,7 +467,9 @@ def a_no_seq_gap(ctx: Ctx) -> dict:
         missing.append(f"{rejected} unreadable record(s) in files of this install: a missing"
                        " seq may be one of them")
     missing += [f"contradiction: {c}" for c in _contradicted(ctx)]
-    cov = {"required": True, "established": not missing, "missing": list(missing)}
+    cov = {"required": True, "established": not missing, "missing": list(missing),
+           "scope": "the whole run: every record of its sessions from its start to its end"
+                    " (it says nothing about which families were captured)"}
     gaps: list[str] = []
     for i, session in enumerate(ctx.sessions):
         mine = [r.seq for r in ctx.records if r.session == session]
@@ -390,20 +496,30 @@ def a_no_post_sent(ctx: Ctx) -> dict:
     posts = [r for r in calls if r.v(0) in POST_CALLS]
     unnamed = [r for r in calls if r.cut(0) or r.v(0) is None]
     used = [r.ref for r in posts]
-    span = _span(ctx)
     logged: list = []
-    if span:
-        try:
-            logged = ctx.conn.execute(
-                "SELECT posted_at, item_id, quantity FROM my_posts WHERE region=? AND"
-                " character=? AND posted_at BETWEEN ? AND ?",
-                (ctx.region, ctx.run.get("character") or "", span[0], span[1])).fetchall()
-        except sqlite3.OperationalError:
-            logged = []
+    unrelated = 0
+    try:
+        rows = ctx.conn.execute(
+            "SELECT posted_at, item_id, quantity, market FROM my_posts WHERE region=? AND"
+            " character=? AND posted_at BETWEEN ? AND ?",
+            (ctx.region, ctx.run.get("character") or "", *(_span(ctx) or (0, -1)))).fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    for row in rows:
+        # only a post of the run's character and market inside an active
+        # interval is attributed to the test (review P0-104: never a post
+        # made during a long wait or on another market)
+        same_market = not ctx.run.get("market") or row[3] in (None, ctx.run.get("market"))
+        if same_market and _in_intervals(cov, row[0]):
+            logged.append(row)
+        else:
+            unrelated += 1
     if posts or logged:
         return result("fail", [f"{len(posts)} posting call(s) captured"] * bool(posts)
-                      + [f"{len(logged)} post(s) of the character in the post log during the"
-                         " run"] * bool(logged), used, cov)
+                      + [f"{len(logged)} post(s) of the character and market in the post log"
+                         " inside the active intervals"] * bool(logged), used, cov)
+    if unrelated:
+        cov["unattributed_posts"] = unrelated
     if unnamed:
         cov["established"] = False
         cov["missing"].append(f"{len(unnamed)} call record(s) whose function name is cut or"
@@ -411,7 +527,9 @@ def a_no_post_sent(ctx: Ctx) -> dict:
     if not cov["established"]:
         return result("inconclusive", cov["missing"], used, cov)
     return result("pass", ["no posting call in the capture windows " + ", ".join(cov["windows"])
-                           + "; scope: the steps that capture calls only"], used, cov)
+                           + "; scope: " + cov["scope"]]
+                  + [f"{unrelated} post(s) of the character outside the active intervals or on"
+                     " another market: not attributed to the test"] * bool(unrelated), used, cov)
 
 
 def _unallowed_step(ctx: Ctx) -> int | None:

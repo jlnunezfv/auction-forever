@@ -93,7 +93,8 @@ def test_a_real_tc02_run_passes_its_assertions_with_established_coverage(tmp_pat
     assert {k: r["status"] for k, r in res.items()} == dict.fromkeys(res, "pass"), res
     cov = res["tc.no_post_sent"]["coverage"]
     assert cov["established"] and cov["windows"] and cov["windows"][0].startswith("step 1 ")
-    assert "scope: the steps that capture calls only" in res["tc.no_post_sent"]["reasons"][0]
+    assert "scope: the intervals in which step(s) 1 were active" in \
+        res["tc.no_post_sent"]["reasons"][0]
     v = verdicts.run_verdict(db.conn, "eu", rid)
     assert (v["execution"]["value"], v["evidence"]["value"], v["technical"]["value"],
             v["observation"]["value"]) == ("done", "complete", "pass", "as_expected")
@@ -120,13 +121,16 @@ def test_partial_call_capability_is_decided_by_the_names_missing(tmp_path):
                         (json.dumps(json.loads(v)[:3]), s, q))
     r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["tc.no_post_sent"]
     assert r["status"] == "inconclusive"
-    assert r["coverage"]["missing"] == ["the game could not fully capture calls:partial"]
+    assert len(r["coverage"]["missing"]) == 1
+    assert r["coverage"]["missing"][0].endswith("the game could not fully capture calls:partial"
+                                                " (the missing names are not recorded)")
     # a posting function the game does not offer: inconclusive, named
     db.conn.execute("UPDATE tc_event SET values_json=? WHERE run_id=? AND kind='capture_on'"
                     " AND values_json LIKE '[\"1\"%'",
                     (json.dumps(["1", "ah calls", "calls:partial", "calls:PostItem"]), rid))
     r = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["tc.no_post_sent"]
-    assert r["coverage"]["missing"] == ["the game does not offer PostItem (calls)"]
+    assert [m.split(": ", 1)[1] for m in r["coverage"]["missing"]] == \
+        ["the game does not offer PostItem (calls)"]
 
 
 def test_review_and_acceptance_of_the_exact_package_reach_passed(tmp_path):
@@ -562,3 +566,117 @@ def test_validation_center_verdicts_never_break_the_page(tmp_path, monkeypatch):
     s = validationcenter.summary(db.conn, "eu")
     assert s["verdicts"]["available"] is False and "division" in s["verdicts"]["error"]
     assert "Test verdicts" in validationcenter.render_html(s)
+
+
+# ---- review P0-104: capture intervals reconstructed per assertion -------------------------
+
+def _tc02_db(tmp_path):
+    case, at = _game(("TC-02",))
+    rid = _tc02(case)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    return db, rid
+
+
+def _rec(db, rid, kind, values=None, flags=None, nth=0):
+    """Rewrites the nth record of ``kind`` of the run (kind/values/flags)."""
+    s, q, v = db.conn.execute("SELECT session, seq, values_json FROM tc_event WHERE run_id=? AND"
+                              " kind=? ORDER BY session, seq", (rid, kind[0])).fetchall()[nth]
+    db.conn.execute("UPDATE tc_event SET kind=?, values_json=?, flags_json=? WHERE session=?"
+                    " AND seq=?", (kind[1], json.dumps(values if values is not None
+                                                       else json.loads(v)),
+                                   json.dumps(flags or {}), s, q))
+
+
+def _post(db, rid, _unused):
+    return _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])["tc.no_post_sent"]
+
+
+def test_early_capture_off_is_an_unexplained_interruption(tmp_path):
+    db, rid = _tc02_db(tmp_path)
+    _rec(db, rid, ("ev", "capture_off"), ["1", "0", "0"])   # off before step 1 is done
+    r = _post(db, rid, None)
+    assert r["status"] == "inconclusive"
+    assert any("capture stopped at" in m and "before the step ended" in m
+               for m in r["coverage"]["missing"]), r
+
+
+def test_missing_capture_on_and_wrong_family(tmp_path):
+    db, rid = _tc02_db(tmp_path)
+    _rec(db, rid, ("capture_on", "mark"), ["1", "note"])
+    r = _post(db, rid, None)
+    assert r["status"] == "inconclusive"
+    assert any("no capture window naming calls" in m for m in r["coverage"]["missing"])
+    db2, rid2 = _tc02_db(tmp_path / "b")
+    _rec(db2, rid2, ("capture_on", "capture_on"), ["1", "ah", "", ""])
+    r = _post(db2, rid2, None)
+    assert r["status"] == "inconclusive"
+    assert any("does not capture calls (ah)" in m for m in r["coverage"]["missing"])
+
+
+def test_unknown_or_absent_capability_is_never_enough(tmp_path):
+    for i, (cov, names, why) in enumerate((
+            ("calls:unknown", "", "capability for calls is unknown"),
+            ("calls:none", "", "offers none of the calls hooks"),
+            ("calls:partial", "", "partial but no missing name is recorded"))):
+        db, rid = _tc02_db(tmp_path / str(i))
+        _rec(db, rid, ("capture_on", "capture_on"), ["1", "ah calls", cov, names])
+        r = _post(db, rid, None)
+        assert r["status"] == "inconclusive" and any(why in m for m in r["coverage"]["missing"]), r
+
+
+def test_a_call_whose_function_name_is_cut_is_not_evidence_of_absence(tmp_path):
+    db, rid = _tc02_db(tmp_path)
+    _rec(db, rid, ("ev", "call"), ["PostCo"], {"truncated": [0]})
+    r = _post(db, rid, None)
+    assert r["status"] == "inconclusive"
+    assert any("function name is cut" in m for m in r["coverage"]["missing"])
+
+
+def test_post_log_scope_is_the_active_intervals_of_the_runs_market(tmp_path):
+    db, rid = _tc02_db(tmp_path)
+    start = db.conn.execute("SELECT started_at, character FROM tc_run WHERE run_id=?",
+                            (rid,)).fetchone()
+    sql = ("INSERT INTO my_posts (region, character, posted_at, item_id, quantity, unit_price,"
+           " market, imported_at) VALUES ('eu', ?, ?, 2589, 1, 100, ?, ?)")
+    # during the reload step (not capturing calls) and on another market: not the test's
+    db.conn.execute(sql, (start[1], start[0] + 30, "pve_horde", NOW))
+    db.conn.execute(sql, (start[1], start[0], "pve_alliance", NOW))
+    r = _post(db, rid, None)
+    assert r["status"] == "pass", r
+    assert r["coverage"]["unattributed_posts"] == 2
+    assert any("not attributed to the test" in x for x in r["reasons"])
+    # the run's market inside the active interval: a post is a post
+    db.conn.execute(sql.replace("2589", "2590"), (start[1], start[0], "pve_horde", NOW))
+    assert _post(db, rid, None)["status"] == "fail"
+
+
+def test_paused_and_resumed_capture_is_covered_and_the_pause_is_outside_the_scope(tmp_path):
+    case, at = _game(("TC-02",))
+    case.open_ah()
+    run = case.start("TC-02")
+    rid = run.id
+    case.tc.Pause(run)
+    case.tc.OnCall("PostCommodity", "bag 0 slot 1", 1, 100, 8)   # not captured while paused
+    case.tc.Resume(case.tc.Run(rid))
+    run = case.tc.Run(rid)
+    case.tc.StepDone(run)
+    case.tc.SaveEvidence()
+    case.reload(mock=FULL)
+    run = case.tc.Run(rid)
+    case.open_ah()
+    case.tc.StepDone(run)
+    case.tc.Answer(run, 1, "as expected")
+    case.tc.FinishRun(run)
+    db = _db(tmp_path)
+    _import(case, at, db)
+    r = _post(db, rid, None)
+    assert r["status"] == "pass", r["coverage"]
+    ivs = r["coverage"]["intervals"]
+    assert [iv["step"] for iv in ivs] == [1, 1] and all(iv["capture_on"] for iv in ivs)
+    assert "paused" in r["coverage"]["scope"]
+    # the resumed interval without its capture window: inconclusive
+    _rec(db, rid, ("capture_on", "mark"), ["1", "x"], nth=1)
+    r = _post(db, rid, None)
+    assert r["status"] == "inconclusive"
+    assert any("no capture window naming calls" in m for m in r["coverage"]["missing"])
