@@ -188,6 +188,10 @@ Upgrade tests for the integration branch (report 38), run on the rebased combina
 4. repeated startup: no step runs twice;
 5. a copy of the real database (read-only source, scratch copy), as for earlier migrations.
 
+### 10.2b Methodology section numbers
+
+Main ends at section 41 (Test Center). Assigned, in merge order: **42 = C** (verdicts), **43 = D** (sync & health), 44 = E, 45 = F1, 46 = F2, 47 = F3, 48 = G. A workstream that needs no methodology section leaves its number unused; numbers are not reassigned.
+
 ### 10.3 Test counts — reconciled
 
 | Head | App tests | Skipped | Source |
