@@ -223,6 +223,8 @@ Colours: the app's existing `theme.py` tokens (green, orange, red, blue, muted),
 | `g05_model_lab.png` | Model Lab: champion, challengers, tracks A–E, preregistration |
 | `g06_settle.png` | *What would settle this?* window replacing Reconfigure for the backtest rule |
 | `g07_card_states.png` | One card in each state: measured, estimated, collecting, stale, not measurable, off, failed |
+
+Every number in the mockups is invented to show layout and states, and each frame carries the label "PROTOTYPE · illustrative values" (Q2).
 | `mockups.html` | Source of all of the above |
 
 ---
@@ -301,20 +303,27 @@ Mockups are not evidence of improvement; usability is judged in the real app by 
 
 ---
 
-## 10. Decisions requested from the Product Owner
+## 10. Product Owner decisions (recorded 17-12-2026)
 
-| # | Question | Recommendation |
+The questions below were put to the Product Owner in the first version of this report. The Product Owner answered all six on 17-12-2026 05:37 UTC (project thread, message `cmsg_01E4tuuNyf1FK3jDDgwceAGZ6PYJBdjqCFdwoaJccPPkaq`). The answers approve the direction of the design. They authorize no merge: every PR of this workstream, this one included, needs the Product Owner's explicit authorization.
+
+| # | Question | Decision |
 |---|---|---|
-| Q1 | Stop the Reconfigure window from proposing Settings changes for the backtest, holdout, tiers and promised rules (economic/calibration), replacing them with *What would settle this?*; keep the operational in-game timing proposals | **Yes** (G-04..G-06; matches `RECONFIGURE_REVIEW` from 10G) |
-| Q2 | Approve the five tabs and the status strip (§6.2) and the single name *App accuracy* | Yes |
-| Q3 | Readiness gate display: owned by App Accuracy › Model Lab, Validation Center keeps journal coverage and links to it | Yes, after PR 130 |
-| Q4 | Heavy offline engines are shown through a study viewer of their JSON reports, never run inside the app | Yes |
-| Q5 | Evidence classes and their rules (§5), including "no Settings proposal unless Confirmatory and separately approved" | Yes |
-| Q6 | Replace the weekly routine ("two signals for several days") with a routine that only records numbers and points to the Model Lab for decisions | Yes |
+| Q1 | Reconfigure for backtest, holdout (market replays), tiers and promised vs achieved | **Approved.** These four rules become read-only information under *What would settle this?*. For each rule the window explains what was observed, why the evidence is insufficient, which track and which evidence would decide, and its current state from `readiness10g.RECONFIGURE_REVIEW`. Every proposal and action that would change Settings through these four rules is removed. The in-game timing proposals stay, labelled **operational**. The D1 and D4 advice is corrected to reports 25 and 25A: D1 neutral, D4 off. Current values, defaults and economic policy are unchanged. |
+| Q2 | Name, status strip, five tabs | **Approved.** One name, *App accuracy*. Status strip and the five tabs of §6.2 (Market data, Forecasts, Strategy, Economic performance, Model Lab). The strip shows the computation time, the data cutoff, the market, and the state of the evidence and of readiness. Cards show source, class, n, interval and date when available and applicable. Missing data is named explicitly and is never green. Every invented number in the mockups is marked illustrative. |
+| Q3 | Readiness gate location | **Approved after PR 130 merges.** App accuracy › Model Lab is where the readiness gate is consulted. The Validation Center keeps the operational journal coverage and links to the Model Lab. Coordinated with workstream C; both surfaces use the same readiness computation. The PR 130 dependency applies to this move only; G1 proceeds separately. |
+| Q4 | Heavy engines | **Approved.** The engines of 7A, 7B and 10A–10F run outside the app on a backup copy. The app only imports and shows their JSON reports, read-only. It checks the report's hash against an independent reference of the verified bytes, shows the study's identity, and refuses altered reports and unsupported formats. The light read-only diagnostics of §4 keep their scope. |
+| Q5 | Evidence classes | **Approved.** The six classes of §5: confirmatory, monitoring, diagnostic, exploratory, pilot and operational. Proposing an economic or calibration change in Settings requires confirmatory evidence **and** a separate Product Owner decision; nothing is ever applied automatically. The approved operational timing notices stay visible with their own label. The page shows "Confirmatory evaluations: none" while the current sources credit no confirmatory evaluation. |
+| Q6 | Weekly routine | **Approved.** The "two signals for several days" rule is replaced by a record of the values, their date, window, sample size and source where they exist. The routine leads to the Model Lab to see which evidence is missing and which evaluation would decide. Every instruction to change Settings because signals accumulate is removed. |
 
-Not asked here (other owners): stopping the old objective A/B (changes prices: economic decision), the D4 cache fix, journal v3.
+Not decided here (other owners): stopping the old objective A/B (changes prices: an economic decision), the D4 cache fix, journal v3. G1 leaves them out.
 
----
+### 10.1 Consequences for the roadmap (§8)
+
+- **G1 (Honest advice)** is unblocked by Q1, Q5 and Q6, once the independent review of this report finds no blocker. Scope: correct the D1 and D4 advice; make the four Reconfigure rules read-only (*What would settle this?*); keep and label the operational timing proposals; replace the weekly routine. Out of G1: G2–G5, the objective A/B, the D4 cache, journal v3.
+- **G2** follows Q2 and Q5 (strip, tabs, card anatomy, classes).
+- **G3** follows Q4 (study viewer with independent hash reference).
+- **G5**'s readiness move waits for PR 130 (Q3).
 
 ## 11. Limits of this deliverable
 
