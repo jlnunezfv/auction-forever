@@ -1421,7 +1421,9 @@ end
 -- not block). Other deliveries add guards with TC.AddReloadGuard(name, fn),
 -- fn() -> ok, why; a guard that errors refuses (fail closed). The Scanner
 -- calls the global AuctionForever_ReloadCheck() under pcall and falls back
--- to its own active-scan guard when Price Broker is not installed.
+-- to its own active-scan guard when Price Broker is not installed; it
+-- registers that guard here through the global AuctionForever_AddReloadGuard
+-- (at PLAYER_LOGIN, when both addons are loaded).
 TC.reloadGuards = TC.reloadGuards or {}
 
 function TC.AddReloadGuard(name, fn)
@@ -1461,6 +1463,7 @@ function TC.ReloadCheck()
 end
 
 AuctionForever_ReloadCheck = TC.ReloadCheck
+AuctionForever_AddReloadGuard = TC.AddReloadGuard
 
 function TC.SaveEvidence()
     local ok, why = TC.ReloadCheck()

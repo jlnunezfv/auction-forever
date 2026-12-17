@@ -273,6 +273,17 @@ class LifecycleTest(TestCenterCase):
         self.assertFalse(ok)
         self.assertIn("demoErr could not be checked", why)
 
+    def test_other_addons_reach_the_shared_check_through_globals(self):
+        g = self.lua.globals()
+        same = self.lua.eval("function(tc) return AuctionForever_ReloadCheck == tc.ReloadCheck"
+                             " and AuctionForever_AddReloadGuard == tc.AddReloadGuard end")
+        self.assertTrue(same(self.tc))
+        add = self.lua.eval("function() return AuctionForever_AddReloadGuard("
+                            "'Auction Forever Scanner', function() return false, 'a scan is running' end) end")
+        self.assertTrue(add())
+        self.assertEqual(self.two(g.AuctionForever_ReloadCheck()), (False, "a scan is running"))
+        self.assertEqual(self.two(self.tc.SaveEvidence())[0], False)
+
     def test_reload_where_not_allowed_interrupts_and_can_resume(self):
         run = self.start("TC-03")
         rid = run.id
