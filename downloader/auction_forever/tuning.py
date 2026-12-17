@@ -433,7 +433,8 @@ PARAMS: tuple[Param, ...] = (
           ((BT, "BACKTEST_TRUTH", 1),)),
     Param("ab_share", "own", "A/B test: share of items in arm B", 0.20, "pct", 0, 0.5,
           "Each week this share of the items (drawn by item and week) is priced with the"
-          " objective below, to measure which objective earns more on your own auctions.",
+          " objective below: a pilot comparison on your own auctions, exploratory evidence"
+          " only (it cannot decide the objective).",
           ((BT, "AB_SHARE", 1),)),
     Param("ab_objective_b", "own", "A/B test: arm B aims for", 0, "int", 0, 2,
           "0 = the chance aimed at, 1 = the most gold per hour, 2 = balanced.",
