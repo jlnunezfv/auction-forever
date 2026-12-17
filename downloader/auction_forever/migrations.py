@@ -62,6 +62,7 @@ def gaps() -> list[int]:
     with the number of the last step run, and apply() skips every step at or
     below that number, so a build holding step 30 without step 29 would stamp
     v30 and never run 29 later (10G.2 consolidated review: C holds 29, D 30).
+    HistoryDB refuses to open the file at all (before building any table) and
     apply() refuses to run while any version is missing."""
     have = {s.version for s in STEPS}
     return [v for v in range(BASELINE + 1, latest() + 1) if v not in have]

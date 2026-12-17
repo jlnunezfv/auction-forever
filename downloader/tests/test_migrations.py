@@ -108,12 +108,20 @@ def test_a_build_with_a_missing_step_refuses_to_update(tmp_path, monkeypatch):
         migrations.Step(first.version, first.text, lambda conn: (ran.append(14), first.run(conn))),
         migrations.Step(first.version + 2, "after a gap", lambda conn: ran.append(16))])
     assert migrations.gaps() == [first.version + 1]
+    before = path.read_bytes()
     with pytest.raises(RuntimeError, match="missing"):
         HistoryDB(path)
     assert ran == []                                        # nothing ran, nothing stamped
+    assert path.read_bytes() == before                      # not even a table was added
     conn = dbfiles.connect(path)
     assert conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "13"
     conn.close()
+    with pytest.raises(RuntimeError, match="missing"):
+        migrations.apply(dbfiles.connect(path))             # the engine refuses on its own too
+    fresh = tmp_path / "new" / "history.db"
+    with pytest.raises(RuntimeError, match="missing"):
+        HistoryDB(fresh)                                    # a new database is not made at all
+    assert not fresh.exists()
 
 
 # -- realm-house cache ------------------------------------------------------------------

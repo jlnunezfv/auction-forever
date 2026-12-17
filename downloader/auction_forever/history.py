@@ -260,6 +260,13 @@ class HistoryDB:
         """split_new: a new database is made as three files (dbfiles.py);
         False makes it in the old one-file layout (tests of the migration),
         "stats" with stats.db only (the layout before addon.db)."""
+        # A build with a missing migration step must not touch the file at
+        # all: building the schema below would already add newer tables and
+        # stamp a new database with the latest version (10G.2 review of PR 135).
+        missing = migrations.gaps()
+        if missing:
+            raise RuntimeError(f"database steps {missing} are missing from this build: "
+                               "refusing to open the database, a later step would hide them for ever")
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         new = not path.exists() or path.stat().st_size == 0

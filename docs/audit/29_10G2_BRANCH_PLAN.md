@@ -177,7 +177,7 @@ Feature branches: F1 (#132) and C (#130) merged `main` in; F2 (#128) and F3 (#12
 
 `migrations.apply()` runs every step whose number is above the database's `schema_version` and stamps the number of the last one run. A build holding step 30 without 29 would stamp v30; when 29 arrived later, `29 <= 30` and it would be skipped for ever. The engine did not support a missing preceding step.
 
-Correction (this revision): `migrations.gaps()` lists versions missing between `BASELINE` and `latest()`, and `apply()` refuses to run, changing nothing, while any is missing. Tests: `test_the_steps_have_no_gap`, `test_a_build_with_a_missing_step_refuses_to_update` (v13 file, steps 14 and 16: nothing runs, the file stays v13).
+Correction (this revision): `migrations.gaps()` lists versions missing between `BASELINE` and `latest()`. `HistoryDB` refuses to open the file before building any table (the focused review found that the schema build, which runs before `apply()`, would otherwise add the newer step's empty tables and stamp a brand-new database with the latest version), and `apply()` refuses on its own as well. Tests: `test_the_steps_have_no_gap`, `test_a_build_with_a_missing_step_refuses_to_update` (v13 file, steps 14 and 16: nothing runs, the file is byte-identical and stays v13; a new database is not created at all).
 
 Consequence: **C (migration 29) merges before D (migration 30).** D's branch, once rebased on a `main` with this guard and without 29, fails its migration tests: that is the intended signal. If D is approved first, it waits for C or C's migration alone is merged first; D is never renumbered silently.
 
