@@ -116,16 +116,20 @@ def _observation(answers: str, questions: list[str], records: list | None = None
         return {"value": "not_required", "note": "the test asks no question", "required": 0}
     codes: dict[str, str] = {}
     invalid: list[str] = []
+    seen: set[str] = set()
     for part in (answers or "").split(","):
         if not part:
             continue
         i, _, c = part.partition("=")
         if not i.isdigit() or not 1 <= int(i) <= n or c not in ("a", "n", "u"):
             invalid.append(f"answer {part!r} names no question of the definition")
-        elif i in codes:
-            invalid.append(f"question {i} answered twice")
-            codes.pop(i)
+        elif i in seen:
+            # a question answered more than once counts for nothing (review B2)
+            if i in codes:
+                invalid.append(f"question {i} answered more than once")
+                codes.pop(i)
         else:
+            seen.add(i)
             codes[i] = c
     if records is not None:
         for i in list(codes):
@@ -302,7 +306,7 @@ def run_verdict(conn: sqlite3.Connection, region: str, run_id: str,
     if not installed_version:
         scope = (f"the installed release is not known: the run was made on Price Broker"
                  f" {addon_version or 'unknown'}")
-    elif not addon_version or installed_version not in addon_version:
+    elif not same_release(addon_version, installed_version):
         scope = (f"historical for the installed release (run on Price Broker"
                  f" {addon_version or 'unknown'}, installed {installed_version})")
     hist = [r for r in testhistory.rows(conn) if r["test_id"] == run["test_id"]] \
@@ -339,6 +343,23 @@ def run_verdict(conn: sqlite3.Connection, region: str, run_id: str,
         "next_action": next_action(execution, tv, ov, evidence["value"], review["value"],
                                    acceptance["value"], passed, visual, current, current_ok,
                                    review_required, integrity)}
+
+
+def _release(text) -> tuple | None:
+    import re
+    m = re.match(r"^\s*v?(\d+(?:\.\d+)*)", str(text or ""))
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def same_release(run_version, installed) -> bool:
+    """Exact release comparison by parsed components (2.11.10 is not
+    2.11.1; 2.11 equals 2.11.0); an unparsable version is the same only when
+    the texts are equal (review B3)."""
+    a, b = _release(run_version), _release(installed)
+    if a is None or b is None:
+        return bool(run_version) and str(run_version).strip() == str(installed).strip()
+    n = max(len(a), len(b))
+    return a + (0,) * (n - len(a)) == b + (0,) * (n - len(b))
 
 
 def next_action(execution, tv, ov, evidence, review, acceptance, passed, visual, current,

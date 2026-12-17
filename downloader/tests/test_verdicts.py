@@ -759,8 +759,8 @@ def test_post_log_scope_is_the_active_intervals_of_the_runs_market(tmp_path):
                             (rid,)).fetchone()
     sql = ("INSERT INTO my_posts (region, character, posted_at, item_id, quantity, unit_price,"
            " market, imported_at) VALUES ('eu', ?, ?, 2589, 1, 100, ?, ?)")
-    # during the reload step (not capturing calls) and on another market: not the test's
-    db.conn.execute(sql, (start[1], start[0] + 30, "pve_horde", NOW))
+    # in a step that does not capture calls, and on another market: not the test's
+    db.conn.execute(sql, (start[1], start[0] + 60, "pve_horde", NOW))
     db.conn.execute(sql, (start[1], start[0], "pve_alliance", NOW))
     r = _post(db, rid, None)
     assert r["status"] == "pass", r
@@ -871,7 +871,7 @@ def test_an_external_evidence_change_withdraws_passed_without_changing_the_label
                                   (rid,)).fetchone()
     db.conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, quantity,"
                     " unit_price, market, imported_at) VALUES ('eu', ?, ?, 1, 1, 1,"
-                    " 'pve_horde', ?)", (char, start + 30, NOW))   # outside the intervals
+                    " 'pve_horde', ?)", (char, start + 60, NOW))   # outside the intervals
     v = verdicts.run_verdict(db.conn, "eu", rid)
     assert v["technical"]["value"] == "pass"
     assert not v["passed"] and not v["package"]["matches_evidence"]
@@ -888,6 +888,18 @@ def test_observations_are_validated_against_the_definitions_questions(tmp_path):
     assert verdicts._observation("1=a,2=u", qs)["value"] == "unsure"
     o = verdicts._observation("1=a,1=a,3=a,2=x", qs)       # duplicate, out of range, bad code
     assert o["value"] == "missing" and len(o["invalid"]) == 3 and o["answers"] == {}
+    # review B2: a question answered three times, or with conflicting answers, counts for nothing
+    for text in ("1=a,1=a,1=a,2=a", "1=a,1=n,1=a,2=a"):
+        o = verdicts._observation(text, qs)
+        assert o["value"] == "missing" and "1" not in o["answers"], (text, o)
+
+
+def test_release_scope_compares_parsed_versions():
+    # review B3: 2.11.10 is not 2.11.1
+    assert not verdicts.same_release("2.11.10", "2.11.1")
+    assert verdicts.same_release("2.11.0", "2.11") and verdicts.same_release("2.11.1", "2.11.1")
+    assert not verdicts.same_release(None, "2.11.1")
+    assert verdicts.same_release("test", "test") and not verdicts.same_release("test", "2.11.1")
     assert verdicts._observation("", [])["value"] == "not_required"
 
 
@@ -958,3 +970,24 @@ def test_record_dialogs_show_the_package_identity_and_refuse_incomplete_decision
     assert "Copy package identity" in seen["buttons"] and "Open evidence folder" in seen["buttons"]
     assert seen["note"] and "scope" in seen["note"][0]
     assert db.conn.execute("SELECT COUNT(*) FROM tc_acceptance").fetchone()[0] == 0
+
+
+def test_a_crashed_session_inside_the_run_is_never_covered(tmp_path):
+    # review B1: the game was played between two stored sessions (a crash
+    # lost that session's file): a post there fails, and no negative
+    # assertion is established over it
+    db, rid = _tc02_db(tmp_path)
+    start, char = db.conn.execute("SELECT started_at, character FROM tc_run WHERE run_id=?",
+                                  (rid,)).fetchone()
+    db.conn.execute("INSERT INTO gold_ledger (region, character, at, seq, source, amount,"
+                    " balance) VALUES ('eu', ?, ?, 1, 'loot_mob', 5, 5)", (char, start + 20))
+    res = _by(assertions.evaluate_run(db.conn, "eu", rid)["results"])
+    for aid in ("tc.no_post_sent", "tc.no_seq_gap"):
+        assert res[aid]["status"] == "inconclusive", res[aid]
+        assert any("a session is missing" in m for m in res[aid]["coverage"]["missing"])
+    db.conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, quantity,"
+                    " unit_price, market, imported_at) VALUES ('eu', ?, ?, 2589, 1, 100,"
+                    " 'pve_horde', ?)", (char, start + 30, NOW))
+    r = _post(db, rid, None)
+    assert r["status"] == "fail"
+    assert any("session of the run that was not stored" in x for x in r["reasons"])

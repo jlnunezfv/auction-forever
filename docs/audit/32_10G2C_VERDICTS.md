@@ -507,3 +507,34 @@ when the session is closed and no link exists.
 Prices, posting, buying, models, D1/D4, Sell/Buy/Scanner layouts, the Test
 Center's recording, the receipt contract, the approved-manifest list (empty).
 Nothing was run in Forever; no review or acceptance was recorded by Claude.
+
+### 17.10 Follow-up review of `fed0f7c` (coordinator's reviewer): B1–B3
+
+P0-105 and P0-106 were found closed; P0-104 and P1-107 partially closed.
+
+* **B1 (P0-104), crashed session: Confirmed.** A session whose saved file was
+  never written (a crash) leaves no Test Center record, so the intervals of
+  the stored sessions were "established" and a post made in the lost session
+  was "not attributed". Correction: `missing_sessions()` looks, between
+  consecutive stored sessions of the install inside the run, for evidence
+  that the game was played (a post, a gold ledger row or a journal decision
+  of the run's character); any such gap is "a session is missing", which
+  makes the coverage of every capture-family assertion and of
+  `tc.no_seq_gap` not established, and a post of the run's character and
+  market there fails `tc.no_post_sent`. Test:
+  `test_a_crashed_session_inside_the_run_is_never_covered`. Residual: a
+  crashed session with no external trace at all cannot be seen by any part
+  of the system.
+* **B3 (P1-107), release scope by substring: Confirmed.** `2.11.10` matched
+  `2.11.1`. `same_release()` now compares parsed components (2.11 equals
+  2.11.0; an unparsable version only equals the same text). Test:
+  `test_release_scope_compares_parsed_versions`.
+* **B2 (P1-107), repeated answers: Confirmed.** A third repetition re-added
+  the answer. Any question answered more than once now counts for nothing
+  (listed as not counted), whatever the answers. Test: in
+  `test_observations_are_validated_against_the_definitions_questions`.
+* **Pending (not a blocker): optional questions.** Supporting them needs a
+  per-question `required` flag in the catalog (`docs/audit/tests/catalog.json`),
+  the packed addon definition (`O` lines, TestCenter.lua) and
+  `verdicts._observation()`. No current scenario is affected: every catalog
+  question is required today.

@@ -404,6 +404,48 @@ def capture_intervals(ctx: Ctx, family: str, needs: tuple[str, ...] = ()) -> lis
     return out
 
 
+def missing_sessions(ctx: Ctx) -> list[dict]:
+    """Stretches of the run in which the game was played but no session of
+    the install is stored (a crash: the saved file of that session was never
+    written). Between two consecutive stored sessions of the install, within
+    the run, the player is offline unless evidence says otherwise: a post,
+    a gold ledger row or a journal decision of the run's character there
+    means a session is missing (review B1)."""
+    span = _span(ctx)
+    lo, hi = (span or (ctx.run.get("started_at") or 0, ctx.run.get("updated_at") or 0))
+    rows = ctx.src.execute("SELECT session, MIN(at), MAX(at) FROM tc_event WHERE install=?"
+                           " GROUP BY session ORDER BY 2", (ctx.install,)).fetchall()
+    bounds = sorted((a, b) for _s, a, b in rows if b >= lo and a <= hi)
+    char = ctx.run.get("character") or ""
+    out = []
+    for (_a0, end), (start, _b1) in zip(bounds, bounds[1:]):
+        if start <= end + 1:
+            continue
+        found: list[str] = []
+        posts: list = []
+        for sql, what in (
+                ("SELECT posted_at, item_id, quantity, market FROM my_posts WHERE region=? AND"
+                 " character=? AND posted_at > ? AND posted_at < ?", "post(s)"),
+                ("SELECT at, source, amount FROM gold_ledger WHERE region=? AND character=?"
+                 " AND at > ? AND at < ?", "gold ledger row(s)"),
+                ("SELECT at, decision_id FROM dj_decision WHERE region=? AND character=? AND"
+                 " at > ? AND at < ?", "journal decision(s)")):
+            try:
+                got = ctx.src.execute(sql, (ctx.region, char, end, start)).fetchall()
+            except sqlite3.OperationalError:
+                got = []
+            if got:
+                found.append(f"{len(got)} {what}")
+                if what == "post(s)":
+                    posts = list(got)
+        if found:
+            out.append({"from": end, "to": start, "evidence": found, "posts": posts,
+                        "text": f"the game was played between {end} and {start} ("
+                                + ", ".join(found) + ") but no session of the install is"
+                                " stored there: a session is missing (a crash?)"})
+    return out
+
+
 def window_coverage(ctx: Ctx, family: str, needs: tuple[str, ...] = ()) -> dict:
     """Coverage of an assertion over ``family`` (review P0-104): every step
     of the definition that captures it was reached; every interval in which
@@ -436,6 +478,7 @@ def window_coverage(ctx: Ctx, family: str, needs: tuple[str, ...] = ()) -> dict:
         missing += iv.problems
     if _run_end(ctx) is None:
         missing.append("the run is not finished: a later interval may still come")
+    missing += [m["text"] for m in missing_sessions(ctx)]
     scope = (f"the intervals in which step(s) {', '.join(map(str, steps))} were active"
              " (paused, waiting, held and interrupted periods are outside the scope)"
              if steps else "none")
@@ -533,6 +576,7 @@ def a_no_seq_gap(ctx: Ctx) -> dict:
         missing.append(f"{rejected} unreadable record(s) in files of this install: a missing"
                        " seq may be one of them")
     missing += [f"contradiction: {c}" for c in _contradicted(ctx)]
+    missing += [m["text"] for m in missing_sessions(ctx)]
     cov = {"required": True, "established": not missing, "missing": list(missing),
            "scope": "the whole run: every record of its sessions from its start to its end"
                     " (it says nothing about which families were captured)"}
@@ -571,7 +615,12 @@ def a_no_post_sent(ctx: Ctx) -> dict:
             (ctx.region, ctx.run.get("character") or "", *(_span(ctx) or (0, -1)))).fetchall()
     except sqlite3.OperationalError:
         rows = []
+    gap_posts = [p for m in missing_sessions(ctx) for p in m["posts"]
+                 if not ctx.run.get("market") or p[3] in (None, ctx.run.get("market"))]
+    gap_keys = {tuple(p) for p in gap_posts}
     for row in rows:
+        if tuple(row) in gap_keys:
+            continue
         # only a post of the run's character and market inside an active
         # interval is attributed to the test (review P0-104: never a post
         # made during a long wait or on another market)
@@ -580,10 +629,12 @@ def a_no_post_sent(ctx: Ctx) -> dict:
             logged.append(row)
         else:
             unrelated += 1
-    if posts or logged:
+    if posts or logged or gap_posts:
         return result("fail", [f"{len(posts)} posting call(s) captured"] * bool(posts)
                       + [f"{len(logged)} post(s) of the character and market in the post log"
-                         " inside the active intervals"] * bool(logged), used, cov)
+                         " inside the active intervals"] * bool(logged)
+                      + [f"{len(gap_posts)} post(s) of the character and market during a"
+                         " session of the run that was not stored"] * bool(gap_posts), used, cov)
     if unrelated:
         cov["unattributed_posts"] = unrelated
     if unnamed:
