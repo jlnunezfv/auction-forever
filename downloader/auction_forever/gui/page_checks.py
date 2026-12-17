@@ -420,8 +420,8 @@ class ChecksPage(Page):
             m = guide.ab_margin(a["value"], int(a.get("cases") or 0), b["value"],
                                 int(b.get("cases") or 0))
             out += (f"Gap in Sold: {abs(b['value'] - a['value']) * 100:.0f} points; margin of"
-                    f" error about {m * 100:.0f} points (a clear win needs"
-                    f" {guide.AB_Z:.0f} margins).")
+                    f" error about {m * 100:.0f} points ({guide.AB_Z:.0f} margins or more"
+                    " is a pilot signal, not proof).")
         return out
 
     @staticmethod
