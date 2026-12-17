@@ -368,7 +368,7 @@ class DataTest(BrokerTestCase):
         # a price, but the app says wait: orange
         text, note = ui.BagPriceText(self.lua.eval("{ p8 = 1000, when = 'later', at = 1000 + 7200 }"),
                                      settings, 1000)
-        self.assertTrue(text.startswith("|cffff8c1a"))
+        self.assertTrue(text.startswith("|cfff0a030"))
         self.assertIn("Wait 2 h", note)
         text, _ = ui.BagPriceText(None, settings, 1000)
         self.assertIn("no price", text)
@@ -590,26 +590,25 @@ class FlowTest(BrokerTestCase):
         self.assertTrue(log.commodity)
 
     def test_post_duration_chosen_in_the_post_box(self):
-        """2.9.0: the post box duration button changes the duration of one post only."""
+        """2.9.0, 10G.2-F1: the ticket's duration buttons change the duration of one post only."""
         self.ui.tab.Click(self.ui.tab)
         self.select("Linen Cloth")
         d = self.ui.d
-        b = d.durationButton
-        self.assertEqual(b.text, "8 h (auto)")
+        auto, h2, h8, h24 = (d.durButtons[i] for i in range(1, 5))
+        self.assertEqual([b.text for b in (auto, h2, h8, h24)], ["Auto", "2 h", "8 h", "24 h"])
+        self.assertTrue(auto.locked)
         self.assertIn("Duration 8 h", d.totals.text)
-        b.scripts.OnClick(b, "LeftButton")                 # 8 h -> 24 h
-        self.assertEqual(b.text, "24 h (yours)")
+        h24.Click(h24)
+        self.assertEqual(self.ui.durationOverride, 3)
         self.assertIn("Duration 24 h (your choice)", d.totals.text)
-        b.scripts.OnClick(b, "LeftButton")                 # 24 h -> 2 h
-        self.assertEqual(b.text, "2 h (yours)")
-        b.scripts.OnClick(b, "LeftButton")                 # 2 h -> 8 h = the Settings one again
-        self.assertEqual(b.text, "8 h (auto)")
-        b.scripts.OnClick(b, "LeftButton")
-        b.scripts.OnClick(b, "LeftButton")                 # -> 2 h
-        self.assertEqual(b.text, "2 h (yours)")
-        b.scripts.OnClick(b, "RightButton")                # right-click: Settings duration
-        self.assertEqual(b.text, "8 h (auto)")
-        b.scripts.OnClick(b, "LeftButton")                 # 24 h for this post
+        self.assertTrue(h24.locked)
+        self.assertFalse(auto.locked)
+        h2.Click(h2)
+        self.assertIn("Duration 2 h (your choice)", d.totals.text)
+        auto.Click(auto)                                    # back to the Settings duration
+        self.assertIsNone(self.ui.durationOverride)
+        self.assertIn("Duration 8 h", d.totals.text)
+        h24.Click(h24)
         d.qty.SetText(d.qty, "10")
         d.postButton.Click(d.postButton)
         post = self.mock.posts[1]
@@ -618,7 +617,7 @@ class FlowTest(BrokerTestCase):
         # another item starts again from the Settings duration
         self.select("Wool Cloth")
         self.assertIsNone(self.ui.durationOverride)
-        self.assertTrue(b.text.endswith("(auto)"))
+        self.assertTrue(auto.locked)
 
     def test_post_records_the_cheapest_other_auction(self):
         self.ui.tab.Click(self.ui.tab)
@@ -954,7 +953,9 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertTrue(sell.d.flipButton.enabled)
         sell.d.flipButton.Click(sell.d.flipButton)
         self.assertEqual(sell.d.money.Get(sell.d.money), 1350)
-        self.assertIn("flip resale price", sell.d.reason.text)
+        # 10G.2-F1: a price you chose is named in the ticket; the recommendation stays
+        self.assertIn("flip resale price", sell.d.vsApp.text)
+        self.assertIn("vs the suggestion M(1000)", sell.d.vsApp.text)
         self.lua.globals().PriceBrokerForeverDB.settings.priceMode = "flip"
         sell.priceEdited = False
         sell.ApplySuggestion(sell)

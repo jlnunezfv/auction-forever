@@ -68,26 +68,30 @@ class SellTabLayoutTest(tpb.BrokerTestCase):
             lay.draw(os.path.join(os.environ["PREVIEW_DIR"], f"sell-tab-{case}.png"))
         self.assertEqual(lay.problems, [])
         self.assertEqual(lay.overlaps(), [])
-        self.assertEqual(lay.outside(self.ui.d.auctions), [])
-        self.assertEqual(lay.outside(self.ui.d.postBox), [])
-        self.assertEqual(lay.outside(self.ui.settingsBar), [])
-        self.assertEqual(lay.outside(self.ui.bagFrame), [])
-        box = lay.rects[str(self.ui.d.auctions)]
-        why = lay.rects[str(self.ui.d.why)]
+        d = self.ui.d
+        for frame in (d.auctions, d.postBox, self.ui.settingsBar, self.ui.bagFrame, self.ui.footer, self.ui.detail):
+            self.assertEqual(lay.outside(frame), [])
+        # 10G.2-F1: the recommendation sits above the evidence; the ticket's
+        # notes end above Post and below the comparison line
+        why = lay.rects[str(d.why)]
+        box = lay.rects[str(d.auctions)]
         self.assertLessEqual(why[3], box[1])
-        if self.ns.settings.showDetails:
-            # Details on: the card ends above the auctions box
-            card = lay.rects[str(self.ui.d.stats)]
-            self.assertLessEqual(card[3], box[1])
-        else:
-            self.assertFalse(self.ui.d.stats.shown)
+        for card in (d.stats, d.history):
+            if card.shown:
+                self.assertGreaterEqual(lay.rects[str(card)][1], why[3])
+        post = lay.rects[str(d.postButton)]
+        notes = lay.rects[str(d.notes)]
+        vs = lay.rects[str(d.vsApp)]
+        self.assertLessEqual(notes[3], post[1])
+        if d.notes.text:
+            self.assertGreaterEqual(notes[1], vs[3], "the notes run over the comparison line")
         if self.ui.settingsBox.shown:
             self.assertEqual(lay.outside(self.ui.settingsBox), [])
             settings = lay.rects[str(self.ui.settingsBox)]
             self.assertLessEqual(settings[3], lay.rects[str(self.ui.bagFrame)][1])
 
     def details(self, on=True):
-        self.ns.SetSetting("showDetails", on)
+        self.ui.ShowEvidence(self.ui, "prices" if on else "auctions")
 
     def test_simple_item(self):
         self.open_item("Linen Cloth")
@@ -141,7 +145,9 @@ class SellTabLayoutTest(tpb.BrokerTestCase):
         self.check(lay, "wait-details")
         # 2.0.0: the decision and Why lines sit over the card (Details is optional)
         self.assertGreaterEqual(self.ui.auctionList.visible, 2)
-        self.assertEqual(self.ui.d.postButton.text, "Post (wait)")
+        # the advice colours Post (orange) but never renames it (PO 16-12)
+        self.assertEqual(self.ui.d.postButton.text, "Post")
+        self.assertEqual(self.ui.postTone, "wait")
 
     def test_card_with_craft_cost_lines(self):
         """1.19.0: craft cost and break-even rows fit without overlapping."""
@@ -178,7 +184,8 @@ class SellTabLayoutTest(tpb.BrokerTestCase):
         m = self.ui.d.money
         m.silver.SetText(m.silver, "9")
         m.silver.scripts.OnTextChanged(m.silver, True)
-        self.assertEqual((b.text, b.enabled), ("Post (wait)", True))
+        self.assertEqual((b.text, b.enabled), ("Post", True))
+        self.assertEqual(self.ui.postTone, "wait")
         self.assertTrue(lay_ok(self))
 
     def test_no_item_selected(self):

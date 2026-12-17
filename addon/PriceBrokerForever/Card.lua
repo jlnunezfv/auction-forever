@@ -34,6 +34,13 @@ Card.COLORS = {
     orange = { 1, 0.5, 0.25 }, red = { 1, 0.38, 0.38 }, blue = { 0.31, 0.76, 0.97 },
     purple = { 0.75, 0.5, 1 },
 }
+-- 10G.2 design system (report 31): the Style.lua colours under their own
+-- names, for new blocks (the names above stay for existing cards).
+for _, name in ipairs({ "ok", "warning", "error", "info", "muted", "text" }) do
+    if ns.Style and ns.Style.color[name] then
+        Card.COLORS[name] = ns.Style.color[name]
+    end
+end
 Card.TONES = { now = "green", wait = "gold", stuck = "orange", warn = "orange", info = "blue" }
 Card.GRADE_COLOR = { A = "green", B = "lime", C = "orange" }
 Card.GRADE_FILL = { A = 1, B = 0.66, C = 0.33 }
