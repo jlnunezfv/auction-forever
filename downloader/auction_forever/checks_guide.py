@@ -358,8 +358,8 @@ about</p>
 <pre>margin = √(pA (1 - pA) / nA + pB (1 - pB) / nB)
        = √(0.45 x 0.55 / 120 + 0.60 x 0.40 / 30) ≈ 0.10</pre>
 <p>The gap is 15 points, 1.5 margins. The usual rule asks for at least 2: "looks good for B,
-not proven yet". With the same result and three times the auctions it would be
-convincing.</p>
+not proven yet". With the same result and three times the auctions it would pass the
+2-margin rule, which is still only a pilot signal here.</p>
 <p><b>What to do.</b> Nothing to change: read it as exploratory evidence. The numbers are
 shown as they come, but they cannot decide which target to use. The audit of the experiments (report 04 §3) found
 that in Smart mode both arms post the same price (cheapest minus 1 copper), so the arms
@@ -368,8 +368,11 @@ barely differ; that the gold per hour leaves out the deposits lost; and that rea
 So nothing on this page tells you to change the target.</p>
 <p><b>What would allow considering a change of target.</b> Evidence of Track E of the 10G
 readiness gate: a comparison registered in advance, with the arm recorded at each decision,
-a fixed analysis date, the gold per decision net of deposits against the champion policy,
-and a 95 % interval that excludes 0. Even then the target changes only by an express,
+a fixed analysis date, linked acquisition costs, a built economic champion (the approved
+baseline trading policy), the gold per decision net of deposits against that champion, and a
+95 % interval that excludes 0. Today Track E is not evaluable: the champion is not built and
+the costs are not linked (Validation Center &gt; Readiness gate shows its current state).
+Even then the target changes only by an express,
 separate decision of the Product Owner; the app never changes it by itself.</p>"""),
     "abr": (
         "A/B test of the new sell rules (pilot, descriptive)",
@@ -787,7 +790,7 @@ def ab(result: dict) -> Verdict:
         v.rules.add("ab_clear")
     else:
         v.text = (f"Sold {fmt.pct(pa)} (A) against {fmt.pct(pb)} (B): {z:.1f} margins apart,"
-                  f" not proven yet (needs {AB_Z:.0f}).")
+                  f" below the {AB_Z:.0f}-margin pilot signal; exploratory either way.")
     return v
 
 

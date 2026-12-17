@@ -894,10 +894,11 @@ marked) and a glossary. The readings only colour the page (green fine, orange wo
 red a problem) and change no number. Their rules of thumb: demand factor above 1.2 or under
 0.8; a backtest variant 10 % or more above the current settings in gold per moment; a Brier
 score above 0.25 (always saying 50 %) or an error above 10 points on a horizon of the method
-in use; grade C groups; an A/B arm whose sold share is 2 margins of error or more apart,
-with margin = sqrt(pA (1 - pA) / nA + pB (1 - pB) / nB), and 30 arm B auctions at least;
-no in-game scans, or an API delay outside 3-50 minutes; 8 h sold in time 5 (orange) or 15
-(red) points under the promise.</p>
+in use; grade C groups; no in-game scans, or an API delay outside 3-50 minutes; 8 h sold
+in time 5 (orange) or 15 (red) points under the promise. The A/B rule (an arm whose sold
+share is 2 margins of error or more apart, with margin = sqrt(pA (1 - pA) / nA + pB (1 - pB)
+/ nB), and 30 arm B auctions at least) only marks its row of the decision guide and never
+colours the page: the A/B is a pilot.</p>
 <p><b>Reconfigure and "What would settle this?"</b> A check that is orange or red has a
 button that opens a window (not modal: it stays open while you go elsewhere). It says in
 plain words what was observed and why it matters. What follows depends on the kind of the
@@ -1057,8 +1058,10 @@ checks compare, on your own auctions, the share sold and the gold per hour liste
 each arm. The comparison is shown as exploratory evidence (a pilot): it never advises a
 change of target. Considering one needs Track E evidence of the 10G readiness gate (a
 comparison registered in advance, the arm recorded at each decision, a fixed analysis date,
-gold per decision net of deposits against the champion, a 95 % interval excluding 0) and
-an express decision of the Product Owner (17-12-2026).</p>
+linked acquisition costs, a built economic champion, gold per decision net of deposits
+against that champion, a 95 % interval excluding 0) and an express decision of the Product
+Owner. Today Track E is not evaluable: the champion is not built and the costs are not
+linked.</p>
 <p><b>9. Price, listing and waiting planned together</b> ({v("dp_scope")}). Dynamic
 programming over {v("dp_horizon")} in steps of {v("dp_step")}:</p>
 {f("V(T) = salvage = share x sell floor x (1 - cut)")}

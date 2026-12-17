@@ -53,3 +53,58 @@ def test_the_ab_computation_and_target_are_unchanged():
     digest = hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
     assert digest == "f833ca1bc61c752e94d21f51a77cffecedb0c1078184d2e91be36aacccb4b3a5"
     assert d["ab_share"] == 0.20
+
+
+# -- wording follow-up of the independent review of PR 139 (remarks R1-R6) ----------------
+MID = {"ab": [{"part": "arm A", "cases": 120, "value": 0.45, "value2": 600},
+              {"part": "arm B", "cases": 40, "value": 0.55, "value2": 700}]}
+
+
+def test_r1_below_threshold_reading_is_a_pilot_signal_not_proof():
+    text = guide.ab(MID).text
+    assert "not proven yet" not in text and "needs 2" not in text
+    assert "below the 2-margin pilot signal; exploratory either way" in text
+
+
+def test_r2_worked_example_never_calls_more_auctions_convincing():
+    detail = " ".join(guide.BLOCKS["ab"][4].split())
+    assert "convincing" not in detail
+    assert "which is still only a pilot signal here" in detail
+
+
+def _methodology_ab_paragraphs() -> str:
+    from auction_forever import methodology
+    return methodology.markdown()
+
+
+def test_r3_ab_rule_is_not_listed_as_a_colour_rule():
+    doc = " ".join(_methodology_ab_paragraphs().split())
+    colours = doc.split("The readings only colour the page", 1)[1].split("</p>", 1)[0]
+    rules = colours.split("The A/B rule", 1)
+    assert "A/B" not in rules[0]                      # not among the colouring rules
+    assert "never colours the page: the A/B is a pilot" in rules[1]
+
+
+def test_r4_track_e_list_is_complete_and_says_not_evaluable_today():
+    evidence = r10.TRACKS["E"]["evidence"]
+    assert "linked acquisition" in evidence and "economic champion" in evidence
+    for text in (" ".join(guide.BLOCKS["ab"][4].split()),
+                 " ".join(_methodology_ab_paragraphs().split())):
+        assert "linked acquisition costs, a built economic champion" in text
+        assert "Today Track E is not evaluable: the champion is not built and the costs" \
+               " are not linked" in text
+
+
+def test_r5_ab_help_has_no_hard_coded_decision_date():
+    doc = " ".join(_methodology_ab_paragraphs().split())
+    six = doc.split("6. Backtest on real outcomes and A/B arms.", 1)[1].split("</p>", 1)[0]
+    assert "express decision of the Product Owner." in six and "17-12-2026" not in six
+
+
+def test_r6_ab_share_help_does_not_overstate_the_pilot():
+    from auction_forever import tuning
+    p = tuning.BY_KEY["ab_share"]
+    blob = " ".join(p.help.split())
+    assert "which objective earns more" not in blob
+    assert "a pilot comparison on your own auctions, exploratory evidence only" in blob
+    assert p.default == 0.20
