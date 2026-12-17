@@ -140,10 +140,12 @@ class Block(QFrame):
         head.addWidget(QLabel(title, objectName="BlockTitle"))
         head.addWidget(info_button(title, detail, page))
         head.addStretch(1)
-        self.reconfigure = QPushButton("Reconfigure")
-        self.reconfigure.setToolTip("Why this check is worth a look or a problem, and what to"
-                                    " change in Settings (opens a window that stays open"
-                                    " while you go to Settings)")
+        self.reconfigure = QPushButton(reconfigure.button_label(key))
+        self.reconfigure.setToolTip(
+            "What was observed, why it matters and what would settle it (opens a window that"
+            " stays open)" if key not in reconfigure.OPERATIONAL else
+            "What was observed and the operational settings that address it (opens a window"
+            " that stays open while you go to Settings)")
         self.reconfigure.clicked.connect(lambda: page.open_reconfigure(key))
         self.reconfigure.hide()
         head.addWidget(self.reconfigure)
@@ -240,8 +242,9 @@ class ChecksPage(Page):
 
         # decision guide, routine, glossary
         self._group_head("What to do: decision guide",
-                         "One signal is a hint; two pointing the same way for several days are a"
-                         " reason to change a setting. ▶ marks the rows that apply now.")
+                         "What each reading means and what it does not. Signals that pile up"
+                         " are never a reason to change a setting: each check's window says"
+                         " which evidence would decide. ▶ marks the rows that apply now.")
         self.decisions = label("", wrap=True)
         self.decisions.setTextFormat(Qt.RichText)
         dbox = QFrame(objectName="Card")
@@ -417,8 +420,8 @@ class ChecksPage(Page):
             m = guide.ab_margin(a["value"], int(a.get("cases") or 0), b["value"],
                                 int(b.get("cases") or 0))
             out += (f"Gap in Sold: {abs(b['value'] - a['value']) * 100:.0f} points; margin of"
-                    f" error about {m * 100:.0f} points (a clear win needs"
-                    f" {guide.AB_Z:.0f} margins).")
+                    f" error about {m * 100:.0f} points ({guide.AB_Z:.0f} margins or more"
+                    " is a pilot signal, not proof).")
         return out
 
     @staticmethod

@@ -898,23 +898,32 @@ in use; grade C groups; an A/B arm whose sold share is 2 margins of error or mor
 with margin = sqrt(pA (1 - pA) / nA + pB (1 - pB) / nB), and 30 arm B auctions at least;
 no in-game scans, or an API delay outside 3-50 minutes; 8 h sold in time 5 (orange) or 15
 (red) points under the promise.</p>
-<p><b>Reconfigure.</b> A check that is orange or red has a Reconfigure button. It opens a
-window (not modal: it stays open while you go to Settings) that says in plain words why the
-check is worth a look or a problem and why it matters, and proposes settings changes, each
-with the value in use, the value proposed and what the change does; "Show in Settings" opens
-the setting, "Put in Settings" writes the value into the Settings form, and nothing changes
-until the settings are saved. The proposals are rules of thumb that move one thing in the
-direction the check points (reconfigure.py). Sale check and Hidden flow: no proposal; the
-window lists what was observed (real sales taken for cancellations or expiries, counted sales
-that were not) as issues to investigate, since neither check can validate a setting change
-(section 38). Backtest: the settings of the winning variant (chance 70 / 90 %,
-undercut 2 / 5 %, bait skip 0 / 25 %, floors), to apply only if it wins several days running.
-Kept aside: automatic correction choice, hazard model when better, twice the auctions checked
-per day (at most 5000). Grades C: twice the auctions checked per day; the grade thresholds are
-never lowered. In-game timing: in-game timing on and scanning; an odd delay: the median of
-30 scans. Promised vs achieved: twice the weight of your results (at most 50), recalibration
-after your new results, balanced instead of the most gold per hour; red: chance aimed at +5
-points. Settings already right are listed as such.</p>
+<p><b>Reconfigure and "What would settle this?"</b> A check that is orange or red has a
+button that opens a window (not modal: it stays open while you go elsewhere). It says in
+plain words what was observed and why it matters. What follows depends on the kind of the
+check's rule (readiness10g.RECONFIGURE_REVIEW, audit reports 26 and 39; Product Owner
+decisions Q1, Q5 and Q6 of 17-12-2026):</p>
+<ul><li><b>Informational</b> (Sale check, Hidden flow) and <b>read-only</b> (Backtest, Chances
+on auctions kept aside, Grades, Promised vs achieved): the window is "What would settle
+this?". It proposes no settings change and changes nothing. It says why the observation is
+not enough evidence, which track of the 10G readiness gate and which evidence would decide,
+and where that evidence stands (today no rule is validated by recorded evidence). An
+economic or calibration change in Settings needs confirmatory evidence and a separate
+decision of the Product Owner, and is never applied automatically. The Sale check stays a
+diagnostic (D1 neutral: the demand factor applied is 1, section 38) and the hidden flow
+stays off (D4). Until 17-12-2026 these windows proposed settings: the backtest the winning
+variant's settings; kept aside the automatic correction choice, the hazard model and more
+replayed auctions; grades more replayed auctions; promised vs achieved more weight for your
+results, recalibration after them, a higher chance aimed at and the balanced objective.</li>
+<li><b>Operational</b> (In-game timing): "Reconfigure (operational)" keeps its proposals,
+which change data inputs and never a price, a chance or a policy: in-game timing on when no
+scan was used, and the median of 30 scans for an odd API delay. Each shows the value in
+use, the value proposed and what it does; "Show in Settings" opens the setting, "Put in
+Settings" writes the value into the Settings form, and nothing changes until the settings
+are saved.</li></ul>
+<p><b>Weekly routine.</b> Write down, if you like, the main numbers with their date, window,
+number of cases and source. It is a record, not a decision rule: signals that pile up are
+never a reason to change a setting.</p>
 <p><b>Promised vs achieved</b>: for each of your own auctions (Price Broker posts with their
 mailbox results), the chance the app gives at the moment it was posted (only older data,
 with every correction of sections 4 and 5) against whether it sold in time, per horizon and
@@ -1045,7 +1054,11 @@ at any price &lt;= p_r, unsold at p_r means unsold at any price &gt;= p_r; the q
 decides the rest and the detail gives the share sold if all of those sold or none did.
 A/B: each week a hash of item and week puts {v("ab_share")} of the items in arm B; the
 checks compare, on your own auctions, the share sold and the gold per hour listed of
-each arm.</p>
+each arm. The comparison is shown as exploratory evidence (a pilot): it never advises a
+change of target. Considering one needs Track E evidence of the 10G readiness gate (a
+comparison registered in advance, the arm recorded at each decision, a fixed analysis date,
+gold per decision net of deposits against the champion, a 95 % interval excluding 0) and
+an express decision of the Product Owner (17-12-2026).</p>
 <p><b>9. Price, listing and waiting planned together</b> ({v("dp_scope")}). Dynamic
 programming over {v("dp_horizon")} in steps of {v("dp_step")}:</p>
 {f("V(T) = salvage = share x sell floor x (1 - cut)")}
