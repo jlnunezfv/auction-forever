@@ -99,19 +99,21 @@ function Status:Sync(scan, now)
         return "imported", note and note.writtenAt
     end
     if not note then
-        return scan.rowsDropped and "dropped" or "unknown"
+        now = now or time()
+        local recent = (scan.finishedAt or scan.startedAt or 0) >= now - NOTE_DAYS * 86400
+        return (scan.rowsDropped and recent) and "dropped" or "unknown"
     end
     if NoteIds(note)[tostring(scan.id)] then
         return "imported", note.writtenAt
     end
-    if scan.rowsDropped then
-        return "dropped"
-    end
     -- The note lists only scans of the last 30 days: older ones cannot be
-    -- confirmed either way.
+    -- confirmed either way (with or without rows).
     now = now or time()
     if (scan.finishedAt or scan.startedAt or 0) < now - NOTE_DAYS * 86400 then
         return "unknown"
+    end
+    if scan.rowsDropped then
+        return "dropped"
     end
     return "saved"
 end
@@ -146,6 +148,18 @@ function Status:Local(scan)
         return "summary only: rows dropped by the limit of scans kept"
     end
     return "summary only"
+end
+
+-- Scans in the history whose rows were dropped before the app confirmed
+-- them, newest first.
+function Status:DroppedScans(now)
+    local list = {}
+    for _, scan in ipairs(ns.db and ns.db.scans or {}) do
+        if self:Sync(scan, now) == "dropped" then
+            list[#list + 1] = scan
+        end
+    end
+    return list
 end
 
 -- Newest scan the app's note confirms it imported (nil when none).
@@ -278,8 +292,26 @@ end
 --   progress 0..1 while the progress is known, else nil
 --   action   main action { id = scan|send, label, enabled, tip } or nil
 --   secondary another action or nil
+local ModelCore
+
 function Status:Model(now)
     now = now or time()
+    local m = ModelCore(self, now)
+    -- P1-114 (review B3): a scan whose rows were dropped before the app
+    -- confirmed them is named on the status line's detail, by start time,
+    -- until the app's note lists it (or it is older than the note's window).
+    if m.state ~= "unavailable" and not ns.Scanner:IsBusy() then
+        local dropped = self:DroppedScans(now)
+        if #dropped > 0 then
+            local more = #dropped > 1 and string.format(" (and %d older)", #dropped - 1) or ""
+            m.detail = string.format("[!] The rows of the scan of %s%s were dropped before the app confirmed them. ",
+                Stamp(dropped[1].startedAt, now), more) .. (m.detail or "")
+        end
+    end
+    return m
+end
+
+ModelCore = function(self, now)
     local m = {}
     if not ns.db then
         m.state, m.kind, m.word, m.text = "unavailable", "unknown", "Not ready", "the addon has not loaded its data"

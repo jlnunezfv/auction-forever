@@ -418,6 +418,55 @@ class ScannerUxTest(AddonTestCase):
         self.assertTrue(self.api().SendToApp())
         self.assertTrue(self.mock.reloaded)
 
+    def test_b1_reload_check_that_fails_refuses(self):
+        for body in ('error("boom")', 'return nil'):
+            self.lua.execute(f'AuctionForever_ReloadCheck = function() {body} end')
+            ok, why = self.api().SendToApp()
+            self.assertFalse(ok)
+            self.assertEqual(why, "Not now: the reload check failed.")
+            self.assertFalse(self.mock.reloaded)
+        self.lua.execute('AuctionForever_ReloadCheck = nil')  # no check: scan guard only
+        self.assertTrue(self.api().SendToApp())
+
+    def test_b2_old_dropped_scan_is_unknown_not_lost(self):
+        status = self.ns.Status
+        self.run_scan(count=5)
+        self.after_reload()
+        scan = self.db().scans[1]
+        scan.auctionChunks = None
+        scan.rowsDropped = True
+        self.assertEqual(status.Sync(status, scan), "dropped")
+        scan.finishedAt = scan.finishedAt - 31 * 86400
+        self.assertEqual(status.Sync(status, scan), "unknown")
+        self.set_note([])
+        self.assertEqual(status.Sync(status, scan), "unknown")
+
+    def test_b3_dropped_scan_is_named_in_window_and_details(self):
+        self.db().settings.keepFullScans = 1
+        self.run_scan(count=5)
+        started = self.db().scans[1].startedAt
+        self.next_scan(6)
+        m = self.model()
+        self.assertIn("[!] The rows of the scan of", m.detail)
+        self.assertIn("were dropped before the app confirmed them", m.detail)
+        lines = self.api().DiagLines()
+        text = "\n".join(lines[i] for i in range(1, len(lines) + 1))
+        self.assertIn(f"Rows dropped before the app confirmed them: scans started date({started})", text)
+
+    def test_active_scan_guard_joins_price_brokers_check(self):
+        self.lua.execute("""
+            Mock.guards = {}
+            AuctionForever_AddReloadGuard = function(name, fn) Mock.guards[name] = fn; return true end
+            Mock.FireEvent("PLAYER_LOGIN")""")
+        guard = self.lua.eval('Mock.guards["Auction Forever Scanner"]')
+        self.assertTrue(guard())
+        self.start()
+        ok, why = guard()
+        self.assertFalse(ok)
+        self.assertIn("a full scan is running", why)
+        self.lua.execute('Mock.FireEvent("PLAYER_LOGIN")')  # registers once
+        self.assertTrue(self.ns.reloadGuardAdded)
+
     # nothing else changes ------------------------------------------------------
 
     def test_saved_file_keeps_its_fields(self):

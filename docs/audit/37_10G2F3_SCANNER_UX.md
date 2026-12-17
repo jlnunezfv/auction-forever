@@ -210,3 +210,12 @@ Scan requests and rate handling, reuse rules, file format 2 and its chunking, hi
 * `ns.droppedUnconfirmed` lives for one session. After a reload, history scans in the dropped state are still shown, but not the moment of loss.
 * A dropped scan the app imported before its note was rewritten shows as dropped until the next note lists it.
 * `AuctionForever_ReloadCheck` only helps once Price Broker defines it. A check that errors is ignored, so a broken addon cannot block saving.
+
+### Follow-up review of ad49da8 (P2 items B1–B3)
+
+* **B1, confirmed.** An `AuctionForever_ReloadCheck` that errors or returns nil let the reload through (fail open). Now it refuses with "Not now: the reload check failed." Only a missing check (not a function) falls back to the Scanner's own active-scan guard. Test: `test_b1_reload_check_that_fails_refuses`. Residual §13 item 4 ("a check that errors is ignored") is withdrawn.
+* **B2, confirmed.** `Sync()` tested `rowsDropped` before the 30-day note window, so scans older than 30 days were reported as lost. The window is now checked first, with or without a note. Test: `test_b2_old_dropped_scan_is_unknown_not_lost`.
+* **B3, confirmed.** The dropped state appeared only in the history's App column and in `Issues()`. Now `Model()` opens the detail with "[!] The rows of the scan of HH:MM (and n older) were dropped before the app confirmed them." whenever no scan runs. `DiagLines()` (also shown as the window's Details and `/afs diag`) adds "Rows dropped before the app confirmed them: scans started …". Test: `test_b3_dropped_scan_is_named_in_window_and_details`.
+* **Shared reload check.** At `PLAYER_LOGIN`, after every addon has loaded, the Scanner registers an active-scan guard through the optional global `AuctionForever_AddReloadGuard(name, fn)` when Price Broker provides it. Price Broker's buttons and D's reload advice then say "Not now" during a scan. It registers once and does nothing without Price Broker. Test: `test_active_scan_guard_joins_price_brokers_check`. Price Broker has to expose `TC.AddReloadGuard` under that global name, since its `ns` is private (asked of the coordinator).
+
+Addon suite: 489 OK.
