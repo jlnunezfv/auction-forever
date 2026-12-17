@@ -154,7 +154,7 @@ Baseline: `main` c518144 (PB 2.11.0 Test Center + PR 129 shared shell). The cons
 
 | Workstream | Findings | PR | Status |
 |---|---|---|---|
-| Coordination | Part I (decision 5), Part VII | this revision (PR 133) | open until review + approval |
+| Coordination | Part I (decision 5), Part VII | this revision (PR 135) | open until review + approval |
 | C — Assertions | P0-104, P0-105, P0-106, P1-107 | #130 | corrections in progress (report 32) |
 | D — Synchronization | P0-108, P1-109 | #131 | corrections in progress (report 33) |
 | E — Diagnostics & Settings | – (E1–E4 approved) | not yet | implementation |
