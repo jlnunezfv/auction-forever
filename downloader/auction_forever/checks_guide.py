@@ -332,9 +332,9 @@ is normal for slow items to be C: few data and a more erratic market.</p>"""),
     "ab": (
         "A/B test of the recommended price",
         "Which way of choosing the price earns more gold with your own auctions?",
-        "The only real experiment: each week a fixed random draw puts 20 % of the items in"
-        " arm B (the classic chance target) and the rest in arm A (your Settings target);"
-        " Price Broker gets the price of the item's arm.",
+        "A pilot, read as exploratory evidence: each week a fixed random draw puts 20 % of"
+        " the items in arm B (the classic chance target) and the rest in arm A (your"
+        " Settings target); Price Broker gets the price of the item's arm.",
         "Arm: A or B. Auctions: yours with a mailbox result. Sold: share sold. Gold per hour"
         " listed: net gold after the cut / hours listed.",
         """<p><b>The idea, like a clinical trial.</b> To know whether a medicine works, patients
@@ -360,10 +360,17 @@ about</p>
 <p>The gap is 15 points, 1.5 margins. The usual rule asks for at least 2: "looks good for B,
 not proven yet". With the same result and three times the auctions it would be
 convincing.</p>
-<p><b>What to do.</b> Let it run several weeks (arm B gets few auctions, only 20 %). When an
-arm wins gold per hour clearly and steadily (several weeks and more than 2 margins on
-Sold), make that target the one in Settings. If both are equal, keep the one you like. To
-go faster raise the arm B share in Settings (e.g. 50 %); 0 turns the test off.</p>"""),
+<p><b>What to do.</b> Nothing to change: read it as exploratory evidence. The numbers are
+shown as they come, but they cannot decide which target to use. The audit of the experiments (report 04 §3) found
+that in Smart mode both arms post the same price (cheapest minus 1 copper), so the arms
+barely differ; that the gold per hour leaves out the deposits lost; and that reading the
+2-margin rule at every look, week after week, names a false winner about 28 % of the time.
+So nothing on this page tells you to change the target.</p>
+<p><b>What would allow considering a change of target.</b> Evidence of Track E of the 10G
+readiness gate: a comparison registered in advance, with the arm recorded at each decision,
+a fixed analysis date, the gold per decision net of deposits against the champion policy,
+and a 95 % interval that excludes 0. Even then the target changes only by an express,
+separate decision of the Product Owner; the app never changes it by itself.</p>"""),
     "abr": (
         "A/B test of the new sell rules (pilot, descriptive)",
         "A descriptive pilot, too small to name a winner: how did your posts priced with the"
@@ -492,7 +499,7 @@ GROUPS = (
      ("sale_check", "hidden_flow")),
     ("What if other settings had been used?", "", ("backtest",)),
     ("Can you trust the chances?", "", ("holdout", "tiers")),
-    ("The only real experiment", "", ("ab", "abr")),
+    ("Experiments (pilots)", "Exploratory: they cannot decide a setting.", ("ab", "abr")),
     ("The game clock and the kept promise", "", ("intrahour", "promised", "by_mode")),
 )
 
@@ -522,10 +529,11 @@ DECISIONS = (
      "Look at Promised vs achieved: optimistic or pessimistic?"),
     ("grade_c", "Items with grade C", "Their group has low accuracy or few data",
      "Small stacks, more prudence"),
-    ("ab_clear", "A/B: an arm wins gold per hour, gap above 2 margins",
-     "That target is better for you", "Make it the target in Settings"),
-    ("ab_few", "A/B: few auctions in arm B", "The test says nothing yet",
-     "Wait, or raise the arm B share"),
+    ("ab_clear", "A/B: an arm ahead in gold per hour, gap above 2 margins",
+     "A pilot reading, not proof (no contrast in Smart mode, repeated looks)",
+     "Nothing to change: a target change needs Track E evidence and the PO's decision"),
+    ("ab_few", "A/B: few auctions in arm B", "The pilot says nothing yet",
+     "Nothing to change: keep reading it as it comes"),
     ("scans_none", "In-game timing with 0 scans", "The app only sees hourly pictures",
      "Scan more in game"),
     ("promise_red", "Promised vs achieved red", "The app promises too much on your auctions",
@@ -757,8 +765,8 @@ def ab(result: dict) -> Verdict:
     na = int((a or {}).get("cases") or 0)
     if nb < AB_MIN_B or not a or a.get("value") is None or b.get("value") is None:
         v = Verdict(headline=f"B: {fmt.num(nb)} auctions",
-                    text=f"Only {fmt.num(nb)} auctions in arm B (needs {AB_MIN_B}): the test says"
-                         " nothing yet. Wait, or raise the arm B share in Settings.")
+                    text=f"Only {fmt.num(nb)} auctions in arm B (needs {AB_MIN_B}): the pilot"
+                         " says nothing yet.")
         v.rules.add("ab_few")
         return v
     pa, pb = float(a["value"]), float(b["value"])
@@ -770,9 +778,12 @@ def ab(result: dict) -> Verdict:
         winner = "B" if gb > ga else "A"
     v = Verdict(headline=f"{z:.1f} margins")
     if winner and z >= AB_Z and ((winner == "B") == (pb > pa)):
-        v.tone = "green"
-        v.text = (f"Arm {winner} wins gold per hour and its sold share is {z:.1f} margins"
-                  " apart: make its target the one in Settings if it holds for weeks.")
+        # presentation only (PO 17-12-2026): a pilot reading is never green and never
+        # advises a change of target
+        v.text = (f"Arm {winner} is ahead in gold per hour and its sold share is {z:.1f}"
+                  " margins apart. Exploratory (a pilot): not a reason to change the target,"
+                  " which needs Track E evidence and an express decision of the Product"
+                  " Owner.")
         v.rules.add("ab_clear")
     else:
         v.text = (f"Sold {fmt.pct(pa)} (A) against {fmt.pct(pb)} (B): {z:.1f} margins apart,"

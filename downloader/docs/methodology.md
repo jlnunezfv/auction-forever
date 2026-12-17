@@ -1241,7 +1241,11 @@ at any price <= p_r, unsold at p_r means unsold at any price >= p_r; the queue r
 decides the rest and the detail gives the share sold if all of those sold or none did.
 A/B: each week a hash of item and week puts 20 % of the items in arm B; the
 checks compare, on your own auctions, the share sold and the gold per hour listed of
-each arm.
+each arm. The comparison is shown as exploratory evidence (a pilot): it never advises a
+change of target. Considering one needs Track E evidence of the 10G readiness gate (a
+comparison registered in advance, the arm recorded at each decision, a fixed analysis date,
+gold per decision net of deposits against the champion, a 95 % interval excluding 0) and
+an express decision of the Product Owner (17-12-2026).
 
 **9. Price, listing and waiting planned together** (1). Dynamic
 programming over 72 h in steps of 2 h:
