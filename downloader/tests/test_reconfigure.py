@@ -148,11 +148,36 @@ def test_the_four_rules_never_produce_a_settings_change(key):
                 assert st is not None and st.track == review["track"]
                 assert st.evidence == review["evidence_before_any_change"]
                 assert st.insufficient == review["concern"]
-                assert st.used_to_propose == review["changes"]
+                assert st.used_to_propose == [tuning.BY_KEY[c].label if c in tuning.BY_KEY
+                                              else c for c in review["changes"]]
                 assert "Not validated by recorded evidence" in st.state
                 assert all(n.split(":")[0].split()[-1] in r10.TRACKS for n in st.track_names)
                 assert plan.caution == reconfigure.NO_CHANGE
     assert seen_needed, key
+
+
+@pytest.mark.parametrize("key", READ_ONLY + reconfigure.INFORMATIONAL)
+def test_what_would_settle_this_says_nothing_stale(key):
+    """Review of PR 137 (B1): the window's texts come from RECONFIGURE_REVIEW;
+    none may claim a proposal, name code, or show a raw settings key."""
+    st = reconfigure.settle(key)
+    texts = [st.insufficient, st.evidence, st.state, *st.used_to_propose, *st.track_names]
+    blob = " ".join(texts)
+    assert "proposes the change" not in blob and "reconfigure." not in blob
+    words = set(re.findall(r"[a-z]+(?:_[a-z0-9]+)+", blob))
+    assert not words & set(tuning.BY_KEY), words & set(tuning.BY_KEY)
+    track_a = r10.track_status({"confirmatory": {}}, {"project_status": "x"},
+                               r10.reconfigure_review())["A"]["why"]
+    assert "read-only" in track_a and "rules propose" not in track_a
+
+
+def test_plan_turns_a_refused_proposal_into_no_change(monkeypatch):
+    def rogue(b, result, v):
+        b.plan.problem = "observed"
+        b.change("sell_target", 0.9, "why")
+    monkeypatch.setitem(reconfigure.BUILDERS, "backtest", rogue)
+    plan = reconfigure.plan("backtest", RESULT, tuning.defaults())
+    assert plan.changes == [] and plan.settle is not None and plan.problem == "observed"
 
 
 @pytest.mark.parametrize("key", READ_ONLY + reconfigure.INFORMATIONAL)

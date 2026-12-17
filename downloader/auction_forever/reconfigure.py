@@ -351,9 +351,10 @@ def settle(key: str) -> Settle | None:
     state = ("Validated by recorded evidence." if validated else
              "Not validated by recorded evidence: no confirmatory evaluation exists yet"
              " (10G readiness gate; Validation Center > Readiness gate shows its state).")
+    used = [tuning.BY_KEY[c].label if c in tuning.BY_KEY else c for c in review["changes"]]
     return Settle(insufficient=review["concern"], track=tracks, track_names=names,
                   evidence=review["evidence_before_any_change"], state=state,
-                  used_to_propose=list(review["changes"]))
+                  used_to_propose=used)
 
 
 NO_CHANGE = ("This window proposes no settings change and changes nothing. An economic or"
@@ -374,6 +375,9 @@ def plan(key: str, result: dict, values: dict | None = None,
     b = _Builder(p, tuning.clean(values or tuning.current()))
     try:
         BUILDERS[key](b, result or {}, v)
+    except PermissionError:
+        # a builder of a non-operational rule tried to propose a change: refused
+        p.problem = p.problem or v.text
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         p.problem = p.problem or v.text
     if key in OPERATIONAL:

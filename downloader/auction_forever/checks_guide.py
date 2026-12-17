@@ -200,7 +200,7 @@ it raises the demand.</p>
 your scans, not identified sales: how many of them were bought is not known, so the hidden
 flow stays off (audit reports 25 and 25A). The Sale check is no evidence for it either. What
 would settle it: hidden sales identified, not assumed (Track B of the 10G readiness gate);
-the Reconfigure window of this check says where that evidence stands.</p>"""),
+the "What would settle this?" window of this check says where that evidence stands.</p>"""),
     "backtest": (
         "Backtest of the price settings",
         "Which price settings would have earned more gold in the recent past?",
@@ -536,8 +536,8 @@ ROUTINE = ("Once a week, if you like, write down the main numbers with their dat
            " number of cases and source (the check that shows them): Sale check, backtest,"
            " Brier of \"all\", A/B arms, 8h promised vs sold. A record, not a decision rule:"
            " signals that pile up are never a reason to change a setting. Each check's"
-           " Reconfigure window says which evidence is missing and which evaluation (a track of"
-           " the 10G readiness gate) would decide.")
+           " \"What would settle this?\" window says which evidence is missing and which"
+           " evaluation (a track of the 10G readiness gate) would decide.")
 
 GLOSSARY = (
     ("A/B test", "Items split at random between two ways of pricing, to compare them fairly"),
