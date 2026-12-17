@@ -206,6 +206,8 @@ was not run against the old code.)
 snapshots its own identity and checks it before calling `ns.Buy.Resolve(outcome)`. Proposed to E: pass
 `ns.Buy.OpenId` (when present) as the second argument, or use `ns.BuyUI.BeginResolve` / `FinishResolve`, so the
 final identity check also runs inside the single implementation. Both controls stay on `Buy.Resolve`.
+E implemented it in `3c37527` (PR 134): `DiagUI.Snapshot` keeps `ns.Buy.OpenId(o)` and `DiagUI.Resolve` calls
+`ns.Buy.Resolve(outcome, snapshot.openId)` after its own check (one-argument call kept when `OpenId` is absent).
 
 ### Quote fidelity (also asked)
 
