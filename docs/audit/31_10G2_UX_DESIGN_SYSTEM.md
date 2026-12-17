@@ -164,7 +164,7 @@ A daily budget or any figure that is not enforced is shown as information, never
 
 | Where | What it holds |
 |---|---|
-| Auction house tabs | Sell and Buy (fallback AF Sell / AF Buy). Trading only. |
+| Auction house tabs | AF-Sell and AF-Buy: every Auction Forever tab on the tab row reads `AF-` + its usual name, no space (Product Owner, 17-12-2026; replaces the Sell / Buy names and the AF Sell / AF Buy switch). Frame names unchanged; Blizzard's and other addons' tabs are never renamed. Trading only. |
 | Auction Forever window (`/af`, the AF button, Options > AddOns) | Overview, Tests, Diagnostics, Settings, Sync & health. Everything that is not trading. |
 | Test panel | Docked beside the auction house, or detached. Collapses to an 18-unit strip. F1 and F2 may show the run's one-line status inside their layout with `TestUI.StripLine()` (§6). |
 | Scanner | Its own compact window and an optional one-line status (F3's `StripLine()` contract) that Price Broker may show when the Scanner is installed. Nothing breaks when it is not. |

@@ -1072,18 +1072,19 @@ class WindowTest(TestCenterCase):
             self.assertEqual(self.ns.AF.current, sid)
         self.assertIsNone(self.ns.AF.errors, self.ns.AF.lastError)
 
-    def test_tab_names_setting(self):
+    def test_tab_names_always_af_prefix(self):
+        # PO 17-12-2026: every Auction Forever tab carries AF- (no setting).
         self.open_ah()
-        self.assertEqual(self.ns.UI.tab.text, "Sell")
-        self.assertEqual(self.ns.Buy.UI.tab.text, "Buy")
-        self.lua.execute('SlashCmdList.AUCTIONFOREVERWINDOW("tabs af")')
-        self.assertEqual(self.ns.UI.tab.text, "AF Sell")
-        self.assertEqual(self.ns.Buy.UI.tab.text, "AF Buy")
-        self.assertEqual(self.lua.globals().PriceBrokerForeverTab.text, "AF Sell")   # frame name kept
-        self.ns.AF.Show(self.ns.AF, "settings") if False else self.ns.AF.Show("settings")
+        self.assertEqual(self.ns.UI.tab.text, "AF-Sell")
+        self.assertEqual(self.ns.Buy.UI.tab.text, "AF-Buy")
+        self.assertEqual(self.lua.globals().PriceBrokerForeverTab.text, "AF-Sell")    # frame name kept
+        self.assertEqual(self.lua.globals().PriceBrokerForeverBuyTab.text, "AF-Buy")
+        self.assertIsNone(self.ns.SettingsRegistry.byKey["tabLabels"])                # switch removed
+        self.lua.execute('SlashCmdList.AUCTIONFOREVERWINDOW("tabs short")')            # old command: no effect
+        self.assertEqual(self.ns.UI.tab.text, "AF-Sell")
+        self.ns.AF.Show("settings")
         page = self.lua.globals().AuctionForeverFrame.pages["settings"]
-        page.rows[1].button.Click(page.rows[1].button)
-        self.assertEqual(self.ns.UI.tab.text, "Sell")
+        self.assertIn("AF-Sell", page.note.text)
 
     def test_af_button_on_the_auction_house(self):
         self.open_ah()
@@ -1231,7 +1232,9 @@ class ShellExtensionTest(TestCenterCase):
                                              " get = function() return 'v1' end }")))
         self.assertEqual(self.two(reg.Set("tcRead", "x")), (False, "This value is shown here only."))
         self.assertEqual(reg.Text(reg.byKey["tcRead"]), "v1")
-        old = reg.byKey["tabLabels"]
+        self.assertTrue(r(reg, self.lua.eval("{ key = 'tcDefaults', label = 'd', kind = 'choice',"
+                                             " choices = { { value = 'a', text = 'A' } } }")))
+        old = reg.byKey["tcDefaults"]
         self.assertEqual((old.kind, old.level, old.scope), ("choice", "basic", "account"))   # defaults
         self.ns.PER_CHARACTER["tcChar"] = True                          # not a real key: no clash with E
         self.assertTrue(r(reg, t({"key": "tcChar", "label": "c", "kind": "toggle"})))
