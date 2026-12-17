@@ -553,3 +553,27 @@ class TestDependencyTest(ECase):
         self.assertIn("is running", page.status.text)
         self.assertFalse(self.ns.SettingsUI.Dialog.IsShown())
         self.assertEqual(self.s.autoNext, changed)          # nothing reset under the test
+
+
+class BuyOpenIdTest(ECase):
+    """With F2's ns.Buy.OpenId (PR 128) the snapshot's id is passed to
+    ns.Buy.Resolve(outcome, expectedId); without it, the one-argument call."""
+
+    def test_open_id_is_passed_when_buy_offers_it(self):
+        self.lua.execute(ResolveFlowTest.OPEN)
+        self.lua.eval("""function(b)
+            b.OpenId = function(o) return "seq7|" .. tostring(o.quantity) end
+            local real = b.Resolve
+            b.Resolve = function(outcome, expected) Mock.expected = expected; return real(outcome) end
+        end""")(self.ns.Buy)
+        snap = self.diag.Snapshot()
+        ok = self.lua.eval("function(d, s) return (d.Resolve('bought', s)) end")(self.diag, snap)
+        self.assertTrue(ok)
+        self.assertEqual(self.lua.globals().Mock.expected, "seq7|10")
+
+    def test_without_open_id_the_old_call_is_used(self):
+        self.lua.execute(ResolveFlowTest.OPEN)
+        snap = self.diag.Snapshot()
+        self.assertIsNone(snap.openId)
+        ok = self.lua.eval("function(d, s) return (d.Resolve('failed', s)) end")(self.diag, snap)
+        self.assertTrue(ok)

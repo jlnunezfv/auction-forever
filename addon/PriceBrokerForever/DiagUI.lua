@@ -400,7 +400,7 @@ function DiagUI.Snapshot()
     if not o then
         return nil
     end
-    return { id = DiagUI.Identity(o), name = o.name, quantity = o.quantity, total = o.total,
+    return { id = DiagUI.Identity(o), openId = ns.Buy.OpenId and ns.Buy.OpenId(o) or nil, name = o.name, quantity = o.quantity, total = o.total,
              unitPrice = o.unitPrice, at = o.at, unknown = o.unknown, before = ns.Buy.inflight == nil }
 end
 
@@ -418,10 +418,17 @@ function DiagUI.Resolve(outcome, snapshot)
         return false, "This purchase is no longer waiting (it was resolved elsewhere): nothing was changed."
     end
     if DiagUI.Identity(o) ~= snapshot.id then
+        local stale = DiagUI.ResolveTexts().stale   -- F2's wording when present (PR 128)
         return false, "The open purchase is not the one you were shown: nothing was changed. Look again."
+            .. (type(stale) == "string" and (" " .. stale) or "")
     end
     if not DiagUI.CanResolve() then
         return false, "The game may be answering this purchase now: nothing was changed. Try again in a minute."
+    end
+    -- Buy's own identity check too (10G.2-F2 PR 128, ns.Buy.OpenId), when present:
+    -- the final check then also runs inside the single implementation.
+    if ns.Buy.OpenId and snapshot.openId ~= nil then
+        return ns.Buy.Resolve(outcome, snapshot.openId)
     end
     return ns.Buy.Resolve(outcome)
 end
