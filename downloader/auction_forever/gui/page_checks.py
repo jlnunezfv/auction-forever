@@ -141,6 +141,10 @@ class Block(QFrame):
             q.setStyleSheet("font-style: italic;")
             layout.addWidget(q)
             layout.addWidget(label(block[2], muted=True, wrap=True))
+        self.value = QLabel("", objectName="CardValue")   # the main number (old tile)
+        self.value.setStyleSheet("font-size: 12pt;")
+        self.value.hide()
+        layout.addWidget(self.value)
         self.verdict = label("", wrap=True, name="Plain")
         layout.addWidget(self.verdict)
         self.vintage = label("", muted=True, wrap=True)
@@ -161,8 +165,11 @@ class Block(QFrame):
         self.columns.hide()
 
     def set(self, st: accuracy.State, data_html: str, show_reconfigure: bool = False) -> None:
+        headline = st.headline if st.headline not in ("", "–") else ""
+        self.value.setText(headline)
+        self.value.setVisible(bool(headline))
         self.verdict.setObjectName(TONE_STYLE[st.tone])
-        self.verdict.setText(f"{st.mark}  {st.text}")
+        self.verdict.setText(st.line)
         self.verdict.style().unpolish(self.verdict)
         self.verdict.style().polish(self.verdict)
         self.vintage.setText(st.vintage)
@@ -372,8 +379,10 @@ class ChecksPage(Page):
     # -- showing ---------------------------------------------------------------
     def show_checks(self, result: dict) -> None:
         self.result = result = dict(result or {})
-        if self.readiness is not None:
-            result["readiness"] = self.readiness
+        region = getattr(getattr(self.shared, "data", None), "region", None)
+        if self.readiness is not None and (region is None or
+                                           self.readiness.get("region") == region):
+            result["readiness"] = self.readiness   # never a result of another region
         self.verdicts = verdicts = guide.verdicts(result)
         for key, block in self.blocks.items():
             card = block.card

@@ -42,8 +42,8 @@ Spec: report 39 §5–§6 and §8 G2, PO decisions Q2 and Q5 (17-12-2026), plan 
 
 | Item | Source | Missing data |
 |---|---|---|
-| Statistics | `kpi_snapshot_runs`: published at, data cutoff, market in view | `[?] No statistics run yet` |
-| Recorded forecasts | readiness gate, Track C confirmatory-eligible decisions | `[?] Not computed yet: open Model Lab` |
+| Statistics | the newest run of the market in view (`kpi_market_runs` + `kpi_snapshot_runs`; the newest run of any market when there is no per-market record): published at, figures computed | `[?] No statistics run yet` |
+| Recorded forecasts | readiness gate, Track C confirmatory-eligible decisions | `[?] Not computed yet: open Model Lab`; `[X] Failed: …` |
 | Confirmatory evaluations | `readiness10g.APPROVED_MANIFESTS` (empty) | always `none` |
 | Readiness | readiness gate: READY / NOT READY + project status | `[?] Not computed yet` |
 | Validation Center | button | – |
@@ -82,10 +82,12 @@ These cards follow plan §3.3.
 | | Challengers | Registry | – | arrives in G5 |
 
 **Rules, enforced in `accuracy.state()` and tested:**
-- A card with no data shows its missing text exactly. It is never green and never `[OK]`.
-- Past its freshness limit, a card shows `[!] Stale: <age> old (limit <limit>)`.
-- A Diagnostic, Exploratory or Pilot reading is never green or `[OK]`, even when the old reading was green.
-- A failed readiness computation shows `[X] Failed` with its message.
+- Each card shows its main number under the title (the old page's tile headline) and a status line that starts with mark + word: `[OK] Measured:`, `[i] Estimated:`, `[i] Information:`, `[...] Collecting`, `[!] Attention:`, `[!] Stale:`, `[X] Failed:`, `[-] Off:`.
+- A card with no data shows its missing-data text exactly (it carries its own mark, e.g. `[?] Arrives in G3`). It is never green and never `[OK]`. One exception keeps the old page's behaviour: where the old reading warned about the gap itself (In-game timing with no scans: orange), the card shows that warning as `[!] Attention`.
+- Past its freshness limit, a card shows `[!] Stale: <age> old (limit <limit>).` before its reading; a red reading stays red.
+- A Diagnostic, Exploratory or Pilot reading is never green or `[OK]`. An Operational reading (In-game timing) is `[OK]` but neutral, never green (report 39 §6.4 rev 2).
+- A failed readiness computation shows `[X] Failed` on the cards and in the strip. A readiness result of another region is not shown.
+- The date under the status says what it is: computed, newest post, newest in-game scan or newest ledger row.
 - Status is word + mark, never colour alone. Badges are neutral.
 
 **Choice to review:** the old page's sale-check and backtest readings can be orange. They are shown as `[!] Attention` (word + mark), as before. The text says it is a diagnostic or exploratory reading that changes nothing (G1 wording).
@@ -95,7 +97,7 @@ These cards follow plan §3.3.
 | Criterion | Evidence |
 |---|---|
 | Every card declares source, class, freshness and missing text; no card shows OK without data | `test_every_card_declares_source_class_freshness_and_missing_text`, `test_no_card_is_green_or_ok_without_data`, `test_missing_data_on_the_page_is_never_green` |
-| Same numbers as the current page on a fixture | `test_numbers_equal_the_old_page[full|empty]`: every table cell-for-cell and every reading compared to the golden file from main d6a8669; decision guide identical. `test_the_loader_on_a_real_database_adds_only_read_only_extras`: on a built history DB, `accuracy()` returns `checks()` unchanged plus the 4 extras, writing nothing |
+| Same numbers as the current page on a fixture | `test_numbers_equal_the_old_page[full|empty]`: against the golden file from main d6a8669, every table cell-for-cell, every reading text, every tile headline (now the card's main number) and the decision guide; with no data, the old page's neutral readings become the card's missing-data text and its warnings stay warnings. `test_the_loader_on_a_real_database_adds_only_read_only_extras`: on a built history DB, `accuracy()` returns `checks()` unchanged plus the 4 extras, writing nothing |
 | No control changes a setting, price, model or policy | `test_no_control_changes_a_setting_price_model_or_policy`: the page's buttons are an allow-list, and clicking the navigation buttons leaves the settings and their hash unchanged. The G1 windows keep their own tests (`test_reconfigure.py`) |
 | Qt smoke test of each tab | `test_each_tab_shows_its_cards` |
 | Methodology section | section 44, section 15 updated, `docs/methodology.md` regenerated |
@@ -121,3 +123,27 @@ The golden file was produced on main d6a8669, before any change on this branch, 
 - Recorded forecasts and readiness need *Compute readiness* (about 15 s) every time the page is opened. The result is not stored, as in the Validation Center today.
 - The freshness of *Promised vs achieved*, *By price mode* and *Selling results* is the newest own post, not a computation time: these are computed live.
 - The intrahour vintage is the newest complete in-game scan of the region.
+
+## 7. Independent review and deviations from the plan
+
+Review of 94a681d: `REVIEW_G2_PR143_independent.md` (project files, phase0/pr10g2g). Verdict: changes requested (small); no blocker. The golden file was regenerated independently from main d6a8669 and is byte-identical. Resolution in the next commit:
+
+| Finding | Resolution |
+|---|---|
+| M1 tile headline numbers lost | Each card shows its main number again; the test compares it with the golden tile headline |
+| m1 doubled marks, m8 mark without word | One status line: mark + word, then the text; a missing-data text carries its own mark |
+| m3 strip says not computed when readiness failed | Strip shows `[X] Failed` |
+| m4 a stale red reading turned orange | Red stays red |
+| m5 readiness of another region | Not shown |
+| m6 last run of any market, "data cutoff" | Last run of the market in view (`kpi_market_runs`); "figures computed" |
+| m7 operational timing green | Neutral |
+| m9 no in-game scans became neutral | The old warning is kept (`[!] Attention`) |
+| nit: empty settings hash read as "in use now" | Fixed |
+| nit: `abr` row without part counted as data | Fixed |
+| nit: "this character" in the gold card, "computed" for posts and scans | "this region"; the date says what it is |
+
+**Kept as deviations, for G3 or a later PR (not built in G2):**
+- Recorded forecasts shows the Track C/D status and reasons, not yet the journal funnel and earliest date; the strip has no readiness projection (`planning_projection`); the Rules A/B card has no "n of target". These need new read-only calls and are G3 material.
+- Class labels: Recorded forecasts is labelled Monitoring (the plan: Unknown → Monitoring; its status says Unknown); INGPAH Estimated; Challengers and the champion Registry; Realized AH contribution Measured (Measured / Estimated in the plan).
+- The readiness display stays in the Validation Center too (Q3 move needs `validationcenter.py`, coordinated separately).
+- Tables keep their old green rows (best backtest variant, method in use), so that they stay identical to the old page; section 15's "green fine" wording describes those tables.

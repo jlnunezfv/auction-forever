@@ -2443,12 +2443,17 @@ number: the checks of sections 15 and 16 keep their readings and tables; they on
 into tabs. No control on the page changes a setting, a price, a model or a policy.</p>
 <p><b>Cards.</b> Every card declares, in one registry (accuracy.py): its <b>source</b> (the
 module it reads), its <b>evidence class</b>, its <b>freshness limit</b> and the text it shows
-when there is <b>no data</b>. The status line is a word and a mark, never a colour alone:
-[OK] measured, [i] estimated or information, [...] collecting, [!] attention, [X] failed,
-[?] unknown or not measurable, [-] off. No data is never green. Past its freshness limit a
-card says "[!] Stale" with its age (for example 48 hours for the checks recomputed by each
-statistics run, 8 days for the A/B pilots, 7 days for the readiness gate). A Diagnostic,
-Exploratory or Pilot reading is never called fine.</p>
+when there is <b>no data</b>. Under the title a card shows its main number (the old tiles)
+and a status line that starts with a mark and a word, never a colour alone: [OK] Measured,
+[i] Estimated or Information, [...] Collecting, [!] Attention, [!] Stale, [X] Failed,
+[?] unknown or not measurable, [-] Off. No data is never green: a card without data shows
+its missing-data text, or, where the old page warned about the gap itself (no in-game
+scans), that warning. Past its freshness limit a card says "[!] Stale" with its age (for
+example 48 hours for the checks recomputed by each statistics run, 8 days for the A/B
+pilots, 7 days for the readiness gate); a red reading stays red. A Diagnostic, Exploratory
+or Pilot reading is never called fine, and an Operational one is shown neutral. The date
+under the status says what it is: computed, newest post, newest in-game scan or newest
+ledger row.</p>
 <p><b>Evidence classes.</b> Confirmatory: a preregistered design with an approved manifest,
 evaluated fail-closed and reviewed (none exists yet: approved manifests are empty).
 Monitoring: a recurring description of your own results. Diagnostic: computed to find
@@ -2459,10 +2464,12 @@ data pipeline used as an input (in-game timing and API delay). Measured: gold re
 game, added up. Registry: definitions, not a measurement (the champion, the tracks, the
 Reconfigure review). Only a Confirmatory evaluation could back a change, and only through a
 separate decision of the Product Owner.</p>
-<p><b>Status strip.</b> The last statistics run (when it was published, its data cutoff and
-the market in view), the recorded forecasts and the readiness (from the readiness gate,
+<p><b>Status strip.</b> The last statistics run of the market in view (when it was published
+and when its figures were computed), the recorded forecasts and the readiness (from the readiness gate,
 computed on demand in Model Lab on the live database for display; "not computed yet"
-otherwise), and the confirmatory evaluations (none). A button opens the Validation Center.</p>
+otherwise; a result of another region is never shown; a failed computation says
+"[X] Failed"), and the confirmatory evaluations (none). A button opens the Validation
+Center.</p>
 <p><b>Not yet.</b> Cards whose source is built in a later step say when it arrives: data
 completeness and the Phase 0 studies (G3), realized AH contribution and guardrails from the
 unified outcomes (G4), challengers (G5), and the in-game gold per active hour, which needs

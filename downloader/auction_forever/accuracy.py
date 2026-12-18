@@ -53,9 +53,14 @@ CLASSES = {
 # -- status words (report 39 §5; doc 31 §3.4: word + mark, never colour alone) ----------
 OK, ESTIMATED, COLLECTING, ATTENTION, FAILED, UNKNOWN, OFF, STALE = (
     "[OK]", "[i]", "[...]", "[!]", "[X]", "[?]", "[-]", "[!] Stale")
-INFO = ESTIMATED      # a registry card: definitions, not a measurement
-# a reading with data is never "fine" for these classes: they cannot say that
+INFO = "[i] "        # a registry card: definitions, not a measurement (same mark)
+WORDS = {OK: "[OK] Measured", ESTIMATED: "[i] Estimated", INFO: "[i] Information",
+         COLLECTING: "[...] Collecting", ATTENTION: "[!] Attention", FAILED: "[X] Failed",
+         UNKNOWN: "[?] Unknown", OFF: "[-] Off", STALE: "[!] Stale"}
+# a reading with data is never "fine" (never [OK]) for these classes
 NEVER_FINE = ("Diagnostic", "Exploratory", "Pilot")
+# and never green for these: an operational input is shown neutral (report 39 §6.4 rev 2)
+NEVER_GREEN = NEVER_FINE + ("Operational",)
 
 TABS = (
     ("market", "Market data", "Does the app see the market correctly?"),
@@ -133,7 +138,7 @@ CARDS: tuple[Card, ...] = (
          arrives="G3"),
     # 4. Economic performance
     Card("gold", "economic", "Gold by source", "goldledger (gold_ledger, gold_characters)",
-         "Measured", 24 * HOUR, "[?] No ledger data for this character yet",
+         "Measured", 24 * HOUR, "[?] No ledger data for this region yet",
          note="Every character of this region; the Gold page has the breakdown."),
     Card("selling", "economic", "Selling results (older pairing until G4)",
          "sellresults.by_mode (your posts)", "Monitoring", 24 * HOUR, "[?] No sales yet",
@@ -172,6 +177,15 @@ class State:
     vintage: str = ""         # "computed 17-12 14:02 (3 h ago)" or ""
     stale: bool = False
     has_data: bool = False
+    headline: str = ""        # the main number (the old page's tile)
+
+    @property
+    def line(self) -> str:
+        """What the card shows: the status word, then the text. A missing-data
+        text carries its own mark ("[?] Arrives in G3")."""
+        if self.text.startswith("["):
+            return self.text
+        return f"{WORDS.get(self.mark, self.mark).strip()}: {self.text}"
 
 
 def _has(card: Card, r: dict) -> bool:
@@ -189,7 +203,7 @@ def _has(card: Card, r: dict) -> bool:
     if k in ("backtest", "ab"):
         return bool(r.get(k))
     if k == "abr":
-        return any(x.get("part") != "start" for x in r.get("abr") or [])
+        return any(x.get("part") not in (None, "start") for x in r.get("abr") or [])
     if k == "promised":
         return any(x.get("cases") for x in r.get("promised") or [])
     if k in ("by_mode", "selling"):
@@ -203,6 +217,11 @@ def _has(card: Card, r: dict) -> bool:
     if k in ("tracks", "review"):
         return True
     return False
+
+
+# what the date of a card is, when it is not a computation time
+VINTAGE_WORD = {"promised": "newest post", "by_mode": "newest post", "selling": "newest post",
+                "intrahour": "newest in-game scan", "gold": "newest ledger row"}
 
 
 def vintage_of(card: Card, r: dict) -> int | None:
@@ -246,21 +265,26 @@ def state(card: Card, r: dict, verdict: guide.Verdict | None = None,
     if card.arrives or not _has(card, r):
         if card.key == "hidden_flow":
             return State(OFF, card.missing)
+        v = verdict or (guide.verdicts(r).get(card.block) if card.block else None)
+        if v is not None and v.tone in ("orange", "red") and not card.arrives:
+            # a warning about the missing data itself (for example no in-game scans):
+            # kept as on the old page, never green
+            return State(ATTENTION, v.text, v.tone, headline=v.headline)
         return State(card.missing.split(" ", 1)[0] if card.missing.startswith("[") else
                      UNKNOWN, card.missing)
     ts = vintage_of(card, r)
     when = _when(ts, now) if ts else ""
     stale = bool(ts and card.freshness != STATIC and now - ts > card.freshness)
     st = _reading(card, r, verdict)
-    st.has_data, st.vintage = True, ("computed " + when if when else "")
+    st.has_data = True
+    st.vintage = f"{VINTAGE_WORD.get(card.key, 'computed')} {when}" if when else ""
     if card.key == "hidden_flow":
         st.mark, st.tone = OFF, None
-        st.text = "Off (D4 disabled). Last cached value: " + st.text
+        st.text = "D4 disabled. Last cached value: " + st.text
     if stale:
         st.mark, st.stale = STALE, True
-        st.tone = "orange"
-        st.text = f"Stale: {age_text(now - ts)} old (limit {age_text(card.freshness)}). " \
-                  + st.text
+        st.tone = "red" if st.tone == "red" else "orange"
+        st.text = f"{age_text(now - ts)} old (limit {age_text(card.freshness)}). " + st.text
     return st
 
 
@@ -268,7 +292,7 @@ def _reading(card: Card, r: dict, verdict: guide.Verdict | None) -> State:
     if card.block:
         v = verdict or guide.verdicts(r).get(card.block) or guide.Verdict()
         tone = v.tone
-        if tone == "green" and card.evidence in NEVER_FINE:
+        if tone == "green" and card.evidence in NEVER_GREEN:
             tone = None
         if tone in ("orange", "red"):
             mark = ATTENTION
@@ -278,7 +302,7 @@ def _reading(card: Card, r: dict, verdict: guide.Verdict | None) -> State:
             mark = ESTIMATED
         if card.key == "abr" and "collect" in v.text.lower():
             mark = COLLECTING
-        return State(mark, v.text, tone)
+        return State(mark, v.text, tone, headline=v.headline)
     k = card.key
     if k == "selling":
         rows = [m for m in r.get("by_mode") or [] if m.get("posts")]
@@ -292,7 +316,8 @@ def _reading(card: Card, r: dict, verdict: guide.Verdict | None) -> State:
                          " character(s).")
     if k == "champion":
         run = r.get("run") or {}
-        same = run.get("settings_hash") == r.get("settings_hash")
+        same = bool(run.get("settings_hash")) and \
+            run.get("settings_hash") == r.get("settings_hash")
         return State(INFO, f"Published by app {run.get('app_version') or '?'}; settings hash"
                          f" {str(run.get('settings_hash') or '?')[:12]}"
                          + (" (the settings in use now)." if same else
@@ -332,13 +357,15 @@ def strip(r: dict, market_name: str = "", now: float | None = None) -> list[tupl
     run = r.get("run") or {}
     if run.get("published_at"):
         cut = run.get("computed_at")
-        stats = (f"last statistics run {_when(run['published_at'], now)}"
-                 + (f", data cutoff {time.strftime('%d-%m %H:%M', time.localtime(cut))}"
+        stats = (f"last statistics run of this market {_when(run['published_at'], now)}"
+                 + (f", figures computed {time.strftime('%d-%m %H:%M', time.localtime(cut))}"
                     if cut else "") + (f", market {market_name}" if market_name else ""))
     else:
         stats = "[?] No statistics run yet"
     rd = r.get("readiness") or {}
-    if rd.get("computed"):
+    if rd.get("error"):
+        recorded = readiness = f"[X] Failed: {rd['error']}"
+    elif rd.get("computed"):
         c = (rd.get("track_status") or {}).get("C") or {}
         recorded = f"{c.get('confirmatory_eligible', 0)} confirmatory-eligible (journal)"
         ready = (rd.get("gate") or {}).get("project_ready")
@@ -384,10 +411,22 @@ def vintages(conn: sqlite3.Connection, region: str, scope: str) -> dict:
     return out
 
 
-def last_run(conn: sqlite3.Connection) -> dict:
-    """The newest published statistics run (kpi_snapshot_runs), without its settings."""
+def last_run(conn: sqlite3.Connection, region: str = "", scope: str = "") -> dict:
+    """The newest published statistics run of a market (kpi_market_runs joined to
+    kpi_snapshot_runs), without its settings; with no market (or no per-market
+    record) the newest run of any market."""
+    row = None
+    if region and scope:
+        try:
+            row = conn.execute(
+                "SELECT r.run_id, r.started_at, m.computed_at, m.published_at, r.app_version,"
+                " r.settings_hash FROM kpi_market_runs m JOIN kpi_snapshot_runs r"
+                " ON r.run_id = m.run_id WHERE m.region=? AND m.scope=?"
+                " ORDER BY m.published_at DESC LIMIT 1", (region, scope)).fetchone()
+        except sqlite3.OperationalError:
+            row = None
     try:
-        row = conn.execute(
+        row = row or conn.execute(
             "SELECT run_id, started_at, computed_at, published_at, app_version, settings_hash"
             " FROM kpi_snapshot_runs ORDER BY published_at DESC LIMIT 1").fetchone()
     except sqlite3.OperationalError:

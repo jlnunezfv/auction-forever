@@ -484,7 +484,7 @@ class MarketData(DashboardData):
             return out
         try:
             out["vintage"] = accuracy.vintages(conn, self.region, market)
-            out["run"] = accuracy.last_run(conn)
+            out["run"] = accuracy.last_run(conn, self.region, market)
             out["gold"] = accuracy.gold(conn, self.region)
         finally:
             conn.close()

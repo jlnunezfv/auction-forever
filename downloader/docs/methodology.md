@@ -2853,12 +2853,17 @@ into tabs. No control on the page changes a setting, a price, a model or a polic
 
 **Cards.** Every card declares, in one registry (accuracy.py): its **source** (the
 module it reads), its **evidence class**, its **freshness limit** and the text it shows
-when there is **no data**. The status line is a word and a mark, never a colour alone:
-[OK] measured, [i] estimated or information, [...] collecting, [!] attention, [X] failed,
-[?] unknown or not measurable, [-] off. No data is never green. Past its freshness limit a
-card says "[!] Stale" with its age (for example 48 hours for the checks recomputed by each
-statistics run, 8 days for the A/B pilots, 7 days for the readiness gate). A Diagnostic,
-Exploratory or Pilot reading is never called fine.
+when there is **no data**. Under the title a card shows its main number (the old tiles)
+and a status line that starts with a mark and a word, never a colour alone: [OK] Measured,
+[i] Estimated or Information, [...] Collecting, [!] Attention, [!] Stale, [X] Failed,
+[?] unknown or not measurable, [-] Off. No data is never green: a card without data shows
+its missing-data text, or, where the old page warned about the gap itself (no in-game
+scans), that warning. Past its freshness limit a card says "[!] Stale" with its age (for
+example 48 hours for the checks recomputed by each statistics run, 8 days for the A/B
+pilots, 7 days for the readiness gate); a red reading stays red. A Diagnostic, Exploratory
+or Pilot reading is never called fine, and an Operational one is shown neutral. The date
+under the status says what it is: computed, newest post, newest in-game scan or newest
+ledger row.
 
 **Evidence classes.** Confirmatory: a preregistered design with an approved manifest,
 evaluated fail-closed and reviewed (none exists yet: approved manifests are empty).
@@ -2871,10 +2876,12 @@ game, added up. Registry: definitions, not a measurement (the champion, the trac
 Reconfigure review). Only a Confirmatory evaluation could back a change, and only through a
 separate decision of the Product Owner.
 
-**Status strip.** The last statistics run (when it was published, its data cutoff and
-the market in view), the recorded forecasts and the readiness (from the readiness gate,
+**Status strip.** The last statistics run of the market in view (when it was published
+and when its figures were computed), the recorded forecasts and the readiness (from the readiness gate,
 computed on demand in Model Lab on the live database for display; "not computed yet"
-otherwise), and the confirmatory evaluations (none). A button opens the Validation Center.
+otherwise; a result of another region is never shown; a failed computation says
+"[X] Failed"), and the confirmatory evaluations (none). A button opens the Validation
+Center.
 
 **Not yet.** Cards whose source is built in a later step say when it arrives: data
 completeness and the Phase 0 studies (G3), realized AH contribution and guardrails from the

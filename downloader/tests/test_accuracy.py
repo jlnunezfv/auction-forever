@@ -76,8 +76,11 @@ def test_no_card_is_green_or_ok_without_data():
             if c.key in ("review", "tracks"):
                 continue
             st = accuracy.state(c, r, now=NOW)
-            assert st.tone is None and st.mark != accuracy.OK and not st.has_data, c.key
-            assert st.text == c.missing, c.key
+            assert st.tone != "green" and st.mark != accuracy.OK and not st.has_data, c.key
+            if st.mark == accuracy.ATTENTION:     # a warning about the missing data itself
+                assert c.key == "intrahour" and "No in-game scans" in st.text
+            else:
+                assert st.tone is None and st.text == st.line == c.missing, c.key
     st = accuracy.state(accuracy.BY_KEY["hidden_flow"], {}, now=NOW)
     assert st.mark == accuracy.OFF
 
@@ -89,9 +92,11 @@ def test_diagnostic_exploratory_and_pilot_readings_are_never_called_fine():
             st = accuracy.state(c, RESULT, green, now=NOW)
             if st.has_data:
                 assert st.tone is None and st.mark != accuracy.OK, c.key
-    # an operational reading may be green: it is a measurement of the pipeline
+    # an operational reading is [OK] but shown neutral, never green (report 39 §6.4 rev 2)
     st = accuracy.state(accuracy.BY_KEY["intrahour"], RESULT, now=NOW)
-    assert st.tone == "green" and st.mark == accuracy.OK
+    assert guide.verdicts(RESULT)["intrahour"].tone == "green"
+    assert st.tone is None and st.mark == accuracy.OK
+    assert st.line.startswith("[OK] Measured: ")
 
 
 def test_stale_cards_say_so_with_their_age():
@@ -100,7 +105,10 @@ def test_stale_cards_say_so_with_their_age():
     assert not fresh.stale and "computed" in fresh.vintage
     old = accuracy.state(card, {**RESULT, "vintage": {"backtest": NOW - 5 * 86400}}, now=NOW)
     assert old.stale and old.mark == accuracy.STALE and old.tone == "orange"
-    assert old.text.startswith("Stale: 5 days old (limit 2 days).")
+    assert old.line.startswith("[!] Stale: 5 days old (limit 2 days). ")
+    red = guide.Verdict(headline="x", text="bad", tone="red")
+    assert accuracy.state(card, {**RESULT, "vintage": {"backtest": NOW - 5 * 86400}}, red,
+                          now=NOW).tone == "red"          # stale never softens a red reading
     gold = accuracy.state(accuracy.BY_KEY["gold"], {**FULL, "gold": {
         "rows": 3, "characters": 1, "last_at": NOW - 3 * 86400}}, now=NOW)
     assert gold.stale
@@ -123,6 +131,8 @@ def test_readiness_states_and_the_strip():
     failed = accuracy.state(accuracy.BY_KEY["readiness"],
                             {"readiness": {"computed": False, "error": "boom"}}, now=NOW)
     assert failed.mark == accuracy.FAILED and "boom" in failed.text
+    strip = dict(accuracy.strip({"readiness": {"computed": False, "error": "boom"}}, now=NOW))
+    assert strip["Readiness"] == strip["Recorded forecasts"] == "[X] Failed: boom"
 
 
 def test_extra_sources_are_read_only_and_tolerate_missing_tables():
@@ -145,6 +155,13 @@ def test_extra_sources_are_read_only_and_tolerate_missing_tables():
                                                  "tiers": 50}
     assert accuracy.last_run(conn)["app_version"] == "2.0.2"
     assert accuracy.gold(conn, "eu") == {"rows": 2, "characters": 2, "last_at": 30}
+    assert conn.total_changes == before
+    conn.executescript(
+        "CREATE TABLE kpi_market_runs (region, scope, run_id, computed_at, published_at);"
+        "INSERT INTO kpi_market_runs VALUES ('eu','m','a',2,3);")
+    before = conn.total_changes
+    assert accuracy.last_run(conn, "eu", "m")["app_version"] == "2.0.1"   # this market's
+    assert accuracy.last_run(conn, "eu", "other")["app_version"] == "2.0.2"
     assert conn.total_changes == before
 
 
@@ -171,9 +188,9 @@ def page():
     p.close()
 
 
-def _text(label_text: str) -> str:
-    """The reading without its mark (the old page: an icon, now [mark])."""
-    return label_text.split("  ", 1)[1] if "  " in label_text else label_text
+def _old(label_text: str) -> str:
+    """The old page's text without its icon (● ▲ ■ ○ then one or two spaces)."""
+    return label_text[1:].lstrip()
 
 
 @pytest.mark.parametrize("name", ["full", "empty"])
@@ -186,10 +203,15 @@ def test_numbers_equal_the_old_page(page, name):
             continue
         b = page.blocks[key]
         assert b.data.text() == g["data"], key            # the same table, cell by cell
-        if g["data"]:
-            assert _text(g["verdict"]) in b.verdict.text(), key   # the same reading
+        assert g["tile_sub"] == _old(g["verdict"]), key   # the golden file is consistent
+        warned = g["verdict"][0] in "▲■"
+        if g["data"] or warned:
+            assert b.verdict.text().endswith(": " + g["tile_sub"]), key   # the same reading
+            head = _old(g["tile_value"])
+            assert b.value.text() == ("" if head == "–" else head), key   # the same number
         else:
-            assert b.verdict.text().split("  ", 1)[1] == accuracy.BY_KEY[key].missing
+            assert b.verdict.text() == accuracy.BY_KEY[key].missing, key
+            assert b.value.text() == "", key
 
 
 def test_each_tab_shows_its_cards(page):
@@ -238,7 +260,9 @@ def test_missing_data_on_the_page_is_never_green(page):
     for key, block in page.blocks.items():
         if key in ("review", "tracks"):     # registries: their content is the definitions
             continue
-        assert block.verdict.objectName() == "Plain", key
+        assert block.verdict.objectName() != "Good", key
+        if block.verdict.objectName() != "Plain":         # only a warning about the gap
+            assert key == "intrahour", key
         assert not block.data.text(), key
 
 
@@ -253,3 +277,16 @@ def test_the_loader_on_a_real_database_adds_only_read_only_extras(tmp_path):
     assert set(new) - set(old) == {"vintage", "run", "gold", "settings_hash"}
     assert new["settings_hash"] == kpisnapshot.settings_hash()
     assert isinstance(new["vintage"], dict) and isinstance(new["gold"], dict)
+
+
+def test_a_readiness_result_of_another_region_is_not_shown(page):
+    class Data:
+        region = "us"
+    page.shared.data = Data()
+    page.readiness = READY                    # computed for region "eu"
+    page.show_checks(RESULT)
+    assert "readiness" not in page.result
+    assert page.blocks["readiness"].verdict.text().startswith("[?] Not computed yet")
+    Data.region = "eu"
+    page.show_checks(RESULT)
+    assert page.blocks["readiness"].verdict.text().startswith("[!] Attention: NOT READY")
