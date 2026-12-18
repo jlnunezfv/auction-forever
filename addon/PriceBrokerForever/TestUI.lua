@@ -97,11 +97,29 @@ local function ListEntries()
     return entries
 end
 
+-- A button as wide as its label needs (at least `minWidth`): the game's
+-- measure when it has one, else about 6.6 px a character (GameFontNormal).
+function UIx.FitButton(button, minWidth, text)
+    local fs = button.GetFontString and button:GetFontString()
+    local w = fs and fs.GetStringWidth and fs:GetStringWidth()
+    if type(w) ~= "number" or w <= 0 then
+        w = #(text or "") * 6.6
+    end
+    button:SetWidth(math.max(minWidth or 0, math.ceil(w) + 24))
+end
+
+-- The Tests page (568 x 440 inside the 720 x 480 window, S1 18-12): the
+-- header has a fixed five-line box, the controls sit on two rows under it,
+-- the list and the details start below them; nothing is placed over the
+-- header whatever its text.
+UIx.HEADER_H, UIx.ROW1_Y, UIx.ROW2_Y, UIx.LIST_Y = 72, -80, -108, -138
+
 function UIx.BuildTestsPage(page)
     page.st = {}   -- selection and last message (plain table: frames may answer any key)
     page.header = AF.Label(page, "GameFontHighlight")
     page.header:SetPoint("TOPLEFT", page, "TOPLEFT", 4, -4)
-    page.header:SetWidth(560)
+    page.header:SetWidth(556)
+    page.header:SetHeight(UIx.HEADER_H)
     page.nextButton = AF.Button(page, "Run next compatible test", 180, function()
         local test = TC.NextCompatible()
         if test then
@@ -109,11 +127,26 @@ function UIx.BuildTestsPage(page)
             UIx.StartTest(page, test)
         end
     end)
-    page.nextButton:SetPoint("TOPLEFT", page, "TOPLEFT", 4, -42)
+    page.nextButton:SetPoint("TOPLEFT", page, "TOPLEFT", 4, UIx.ROW1_Y)
+    UIx.FitButton(page.nextButton, 180, "Run next compatible test")
+    page.saveButton = AF.Button(page, "Save evidence (Reload UI)", 180, function()
+        local ok, why = TC.SaveEvidence()
+        if not ok then
+            page.st.message = why
+            AF.Refresh()
+        end
+    end)
+    page.saveButton:SetPoint("LEFT", page.nextButton, "RIGHT", 8, 0)
+    UIx.FitButton(page.saveButton, 180, "Save evidence (Reload UI)")
+    UIx.SaveTooltip(page.saveButton)
+    page.adhocLabel = AF.Label(page)
+    page.adhocLabel:SetPoint("TOPLEFT", page, "TOPLEFT", 4, UIx.ROW2_Y - 5)
+    page.adhocLabel:SetWordWrap(false)
+    page.adhocLabel:SetText("Ad-hoc run title:")
     page.adhocBox = CreateFrame("EditBox", nil, page, "InputBoxTemplate")
     page.adhocBox:SetSize(150, 20)
     page.adhocBox:SetAutoFocus(false)
-    page.adhocBox:SetPoint("LEFT", page.nextButton, "RIGHT", 14, 0)
+    page.adhocBox:SetPoint("TOPLEFT", page, "TOPLEFT", 110, UIx.ROW2_Y - 1)
     page.adhocButton = AF.Button(page, "Ad-hoc run", 90, function()
         local title = page.adhocBox:GetText()
         local run, why = TC.Start(TC.AdhocTest(title ~= "" and title or nil))
@@ -123,21 +156,12 @@ function UIx.BuildTestsPage(page)
         end
         AF.Refresh()
     end)
-    page.adhocButton:SetPoint("LEFT", page.adhocBox, "RIGHT", 4, 0)
-    page.saveButton = AF.Button(page, "Save evidence (Reload UI)", 180, function()
-        local ok, why = TC.SaveEvidence()
-        if not ok then
-            page.st.message = why
-            AF.Refresh()
-        end
-    end)
-    page.saveButton:SetPoint("LEFT", page.adhocButton, "RIGHT", 8, 0)
-    UIx.SaveTooltip(page.saveButton)
+    page.adhocButton:SetPoint("LEFT", page.adhocBox, "RIGHT", 6, 0)
     page.rows = {}
     for i = 1, 14 do
         local b = CreateFrame("Button", nil, page)
         b:SetSize(200, 18)
-        b:SetPoint("TOPLEFT", page, "TOPLEFT", 4, -72 - (i - 1) * 20)
+        b:SetPoint("TOPLEFT", page, "TOPLEFT", 4, UIx.LIST_Y - (i - 1) * 20)
         b.text = AF.Label(b)
         b.text:SetAllPoints(b)
         b.text:SetWordWrap(false)
@@ -149,9 +173,9 @@ function UIx.BuildTestsPage(page)
         end)
         page.rows[i] = b
     end
-    page.detail = AF.TextPage(page, -72)
+    page.detail = AF.TextPage(page, UIx.LIST_Y)
     page.detail:ClearAllPoints()
-    page.detail:SetPoint("TOPLEFT", page, "TOPLEFT", 214, -72)
+    page.detail:SetPoint("TOPLEFT", page, "TOPLEFT", 214, UIx.LIST_Y)
     page.detail:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -26, 64)
     page.detail.text:SetWidth(330)
     page.checks = {}
@@ -265,6 +289,11 @@ function UIx.RefreshTestsPage(page)
                 row.text:SetText(string.format("%s%s|r %s", color, test.id,
                     run and (TC.STATE_LABEL[run.state] or run.state) or state))
             end
+            row:Show()
+        elseif i == 1 then
+            -- an empty list says why instead of showing nothing (S1 18-12)
+            row.st.entry = nil
+            row.text:SetText("|cff909090No tests yet (see above).|r")
             row:Show()
         else
             row:Hide()

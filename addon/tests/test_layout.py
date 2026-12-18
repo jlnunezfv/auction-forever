@@ -133,6 +133,22 @@ class SellTabLayoutTest(tpb.BrokerTestCase):
         lay = self.lay_out()
         self.check(lay, "queue")
 
+    def test_scanner_footer_buttons_fit_their_labels(self):
+        """S1 18-12 (rc3): "Scan all auctions" ran over "Send to the app"."""
+        self.lua.execute("""AuctionForeverScanner_API = { apiVersion = 2,
+            Status = function() return { busy = false, house = "Horde", houseSource = "auto" } end,
+            StripLine = function() return { kind = "ok", word = "Ready", text = "Ready to scan the auction house.",
+                action = { id = "send", label = "Send to the app", enabled = true },
+                secondary = { id = "scan", label = "Scan all auctions", enabled = true } } end }""")
+        self.open_item("Linen Cloth")
+        lay = self.lay_out()
+        send, scan = self.ui.strip.send, self.ui.strip.scan
+        self.assertEqual(scan.text, "Scan all auctions")
+        rs, rc = lay.rects[str(send)], lay.rects[str(scan)]
+        self.assertLessEqual(rc[2], rs[0], "the scan button runs over Send to the app")
+        self.assertGreaterEqual(rc[2] - rc[0], len("Scan all auctions") * 6.6 + 20)
+        self.check(lay, "scanner-footer")
+
     def test_card_with_wait_banner_notes_and_history(self):
         self.open_item("Linen Cloth")
         self.lua.globals().PriceBrokerForever_UI_selected = self.ui.selected

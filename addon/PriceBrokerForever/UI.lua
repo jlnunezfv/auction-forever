@@ -97,6 +97,21 @@ local function Button(parent, text, width, onClick)
     return b
 end
 
+-- The footer buttons' widths before a label fits them (S1 18-12: "Scan all
+-- auctions" ran over "Send to the app" in a 74 px button).
+local STRIP_MIN_WIDTH = setmetatable({}, { __mode = "k" })
+
+-- A button as wide as its label needs (at least `minWidth`): the game's
+-- measure when it has one, else about 6.6 px a character (GameFontNormal).
+local function FitButton(button, minWidth, text)
+    local fs = button.GetFontString and button:GetFontString()
+    local w = fs and fs.GetStringWidth and fs:GetStringWidth()
+    if type(w) ~= "number" or w <= 0 then
+        w = #(text or "") * 6.6
+    end
+    button:SetWidth(math.max(minWidth or 0, math.ceil(w) + 24))
+end
+
 -- A row of buttons where one is selected (like radio buttons).
 local function Segmented(parent, choices, get, set)
     local group = { buttons = {} }
@@ -416,7 +431,9 @@ function UI:CreateSettingsBar(panel)
     Tooltip(send, "Send to the app", "The game writes the scans to disk only when the interface"
         .. " reloads (or at logout). This reloads it now, so the Auction Forever app imports them"
         .. " a few minutes later.")
+    STRIP_MIN_WIDTH[send] = 112
     local scan = Button(foot, "Scan now", 74, function() UI:RunStripAction("secondary") end)
+    STRIP_MIN_WIDTH[scan] = 74
     scan:SetPoint("RIGHT", send, "LEFT", -4, 0)
     Tooltip(scan, "Scan now", "A full scan of this auction house for the app (Auction Forever Scanner)."
         .. " The server allows one full scan every 15 minutes per account, shared with Auctionator and TSM.")
@@ -711,6 +728,7 @@ local function ShowStripAction(button, action)
         return
     end
     button:SetText(action.label or action.id or "")
+    FitButton(button, STRIP_MIN_WIDTH[button] or 74, action.label or action.id or "")
     button:SetEnabled(action.enabled ~= false and (action.id ~= "scan" or ns.ahOpen))
     button:UnlockHighlight()
 end
