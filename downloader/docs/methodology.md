@@ -2956,7 +2956,8 @@ read older or no app data fails it, and a record whose load has not come yet is 
 failed. C3 is never a pass without at least one acknowledgement seen applied. The won mails
 cover the window up to the newest import the database shows (the older ones are read back once
 from the Scanner's files); C4 then also needs every won mail of that part stored and linked to
-a purchase or explained: an unlinked one has no accredited purchase channel and counts until
+a purchase or explained, and at least one stored won mail (a week without purchase evidence is
+not enough data): an unlinked one has no accredited purchase channel and counts until
 explained, and a won mail the app did not store while it stored one of the same character read
 after it is a capture loss. The report states for each source since which build and date it
 has evidence and how many hours of the week it does not cover, and a pass or fail on part of

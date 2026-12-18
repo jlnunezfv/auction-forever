@@ -814,7 +814,8 @@ def coverage(snap: dict, db: dict | None, since: int | None, until: int | None) 
     if wm.get("available"):
         until_ev = max((x for x in (wm.get("recovered_at"), wm.get("last_import_at"))
                         if x is not None), default=None)
-        start_ev = wm.get("recovered_at") or wm.get("first_import_at")
+        start_ev = min((x for x in (wm.get("recovered_at"), wm.get("first_import_at"))
+                        if x is not None), default=None)
         covered_until = None if until_ev is None else min(hi, until_ev)
         won = {"what": INSTRUMENTS["won_mail_import"][0], "available": until_ev is not None,
                "first_at": start_ev, "evidence_until": until_ev,
@@ -1089,7 +1090,8 @@ def _c3_covered(game: dict, db: dict, acks: dict, cov: dict, base_needs: list,
           and pending_late == 0 and st7_missing == 0 and not_est == 0)
     # a failure is a failure; only what would pass needs one established stage 7
     # (review of PR 147, P1-1; second review P1-A)
-    return _c(_status(needs, denom == 0 or (ok and not stage7.get("established")), ok),
+    return _c(_status(needs, (denom == 0 and pending_late == 0 and st7_missing == 0)
+                      or (ok and not stage7.get("established")), ok),
               {"imported_within_24h": share, "denominator": denom,
                "imported_not_acknowledged_after_3h": not_acked,
                "pending_over_limit_in_game": pending_late,
@@ -1126,7 +1128,8 @@ def _c4_covered(game: dict, db: dict, cov: dict, base_needs: list, have: set) ->
              if (not m.get("region") or str(m["region"]).lower() == region)]
     stored = [m for m in mails if f"{m['character']}|{m['key']}" in keys]
     for m in mails:
-        if not _in(m["at"], w["since"], w["until"]):
+        # only the covered part: a won mail after it is not read here (third review P1-C)
+        if until is None or not _in(m["at"], w["since"], until):
             continue
         k = f"{m['character']}|{m['key']}"
         if not m.get("key") or not m.get("character"):
@@ -1153,10 +1156,12 @@ def _c4_covered(game: dict, db: dict, cov: dict, base_needs: list, have: set) ->
     if db and not won["available"]:
         needs.append("won mails stored by the app (PR 144, migration 31)")
     lost = scanner.get("not_stored_although_a_later_one_was", 0)
-    return _c(_status(needs, not own.get("seen") and not sale.get("n") and not rows
-                      and not scanner,
-                      own.get("without_post") == 0 and sale.get("unpaired") == 0
-                      and sale.get("not_reconciled") == 0 and not unlinked and lost == 0),
+    ok = (own.get("without_post") == 0 and sale.get("unpaired") == 0
+          and sale.get("not_reconciled") == 0 and not unlinked and lost == 0)
+    # never a pass without one stored won mail in the covered part: a week with no
+    # purchase evidence is not enough data; a failure stays a failure (third review P1-C)
+    return _c(_status(needs, (not own.get("seen") and not sale.get("n") and not rows
+                              and not scanner) or (ok and not rows), ok),
               {"own_auction_seen": own.get("seen"),
                "own_auction_without_post": own.get("without_post"),
                "sold_mails": sale.get("n"), "sold_mail_unpaired": sale.get("unpaired"),

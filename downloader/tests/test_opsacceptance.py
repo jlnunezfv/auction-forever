@@ -585,7 +585,7 @@ def test_c4_reads_the_won_mails_up_to_the_newest_import(db):
     c4 = r["criteria"]["C4"]["value"]
     assert c4["won_mails_covered"] == 2 and c4["won_mails_linked"] == 1
     assert c4["won_mails_unlinked_by_reason"] == {"no_purchase": 1}
-    assert c4["won_mails_in_scanner_file"] == {"awaiting_import": 1, "stored": 2}
+    assert c4["won_mails_in_scanner_file"] == {"stored": 2}     # the 3rd is after coverage
     assert r["criteria"]["C4"]["status"] == "fail"               # counted until explained
     assert "not accredited" in c4["unlinked_reading"]
     assert r["game"]["mails"]["states"].get("won_pending") == 1   # no longer "by design"
@@ -651,3 +651,24 @@ def test_scanner_stubs_and_mails_without_a_key_are_never_a_loss(db):
     r = week(db, pbf3([rec(1)]), scanner([], [stub, nokey]))
     assert r["criteria"]["C4"]["value"]["won_mails_in_scanner_file"] == {
         "stored": 1, "without_key_or_character": 1}
+
+
+def test_c4_never_passes_without_a_stored_won_mail_in_the_covered_part(db):
+    # third review of PR 147, P1-C: a recovery mark alone, no stored won mail, a won
+    # mail of the window waiting: never a pass
+    c = db.conn
+    c.execute("INSERT OR REPLACE INTO meta VALUES ('won_mails_recovered', ?)", (str(T0),))
+    r = week(db, pbf3([rec(1)]), scanner([], [won_mail(T0 + 1 * H, False, T0 + 1 * H)]))
+    c4 = r["criteria"]["C4"]
+    assert c4["value"]["won_mails_covered"] == 0
+    assert c4["value"]["won_mails_in_scanner_file"] == {}      # after the covered part (T0)
+    assert c4["status"] == "not_enough_data"
+
+
+def test_c3_with_nothing_imported_but_a_pending_record_too_long_is_a_failure(db):
+    # third review P2-1: denominator 0 is no excuse for a record pending over 3 h
+    loads = [load(T0 - 10, T0 - 600, "no_ack"), load(T0 + 30, T0 - 600, "no_ack")]
+    r = week(db, pbf3([rec(1)], loads), acks={}, gen=T0 + 5 * H)
+    c3 = r["criteria"]["C3"]
+    assert c3["value"]["denominator"] == 0 and c3["value"]["pending_over_limit_in_game"] == 1
+    assert c3["status"] == "fail"
