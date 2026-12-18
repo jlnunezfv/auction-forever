@@ -42,11 +42,21 @@ from records leaving the ring, and the ring also keeps the newest acknowledged r
 **Change.** At each load, `Journal.Start` appends one line to `dj.ackLoads` (newest 50 kept):
 
 ```
-L|<session>|<at>|<generatedAt>|<acked>|<released>|<ringBefore>|<ringAfter>|<version>|<build>
+L|<session>|<at>|<generatedAt>|<acked>|<released>|<ringBefore>|<ringAfter>|<version>|<build>|<state>
 ```
 
-* `generatedAt`: the Data.lua (app data) whose `journalAck` the load applied; 0 = no app data
-  loaded, nothing could be acknowledged.
+* `generatedAt`: the Data.lua (app data) the load read; 0 = no app data loaded.
+* `state` (PO 18-12: loading Data.lua, loading a valid acknowledgement with no match and
+  applying one that acknowledges records must be told apart):
+
+| state | Meaning |
+|---|---|
+| `no_data` | no app data loaded: nothing could be acknowledged |
+| `no_ack` | app data loaded; it holds no journal acknowledgement for this install |
+| `ack_invalid` | an acknowledgement for this install that is not a table (unreadable) |
+| `no_match` | a valid acknowledgement for this install that named none of the records in the game |
+| `applied` | a valid acknowledgement that named at least one record (`acked` > 0) |
+
 * `acked`: records of the ring that the acknowledgement named; `released`: records removed from
   the ring at this load; `ringBefore` / `ringAfter`: ring size before and after.
 
@@ -56,9 +66,10 @@ unchanged.
 
 **App.** `decisionjournal.import_journal` keeps the lines per install in `meta`
 (`dj_ack_loads:<region>:<install>`, newest 200, deduplicated by session + time; no migration).
-`Report.ack_loads` counts the new ones. Sync & health > Decision Journal shows the newest:
-"the game last loaded the journal receipt of the app data of <time> at <time>: N acknowledged,
-N released, N kept (Price Broker 2.12.0, build abc1234)", or "not observed yet".
+`Report.ack_loads` counts the new ones; a line with another number of fields or an unknown
+state is not kept. Sync & health > Decision Journal shows the newest line of each install in
+words of its own for each state (`synchealth.ack_load_text`), with the Price Broker version and
+build, or "not observed yet".
 
 Stage 7 for the journal is therefore observed late, as for the Test Center: after the game's
 next save and the app's next import.
@@ -71,15 +82,20 @@ Addon (`addon/tests`, 649 with lupa 2.8):
   a copy with `X-Build: abc1234` prints `(build abc1234)` and sets `ns.BUILD`.
 * `test_journal.py::test_each_load_records_the_receipt_it_applied`: three posts, an ack of 1
   and 3, a reload 8 days later: the line names the session, the Data.lua `generatedAt`, 2
-  acknowledged, 2 released, ring before / after, build `dev`; no line enters the ring.
+  acknowledged, 2 released, ring before / after, build `dev`, state `applied`; no line enters
+  the ring.
+* `test_journal.py::test_ack_load_states_tell_data_ack_and_matches_apart`: app data without
+  an acknowledgement (`no_ack`), a valid acknowledgement of another session (`no_match`), an
+  unreadable one (`ack_invalid`), one of another install only (`no_ack`).
 * Load-line, `/afs diag` and Test Center `run_start` tests updated for the build.
 
 App (`downloader/tests`):
 
-* `test_journal_ack_load.py`: parsing and bad lines; repeated import keeps each line once; no
-  journal row is created; Sync & health shows the newest line, or "not observed yet".
+* `test_journal_ack_load.py`: parsing and bad lines (field count, unknown state); repeated
+  import keeps each line once; no journal row is created; each of the five states has its own
+  words; Sync & health shows the newest line, or "not observed yet".
 
-Local: app 1,280 passed, 6 skipped; ruff and mypy clean.
+Local: addon 650 OK; app 1,291 passed, 13 skipped (after merging main with G2); ruff clean.
 
 ## 4. Not in this PR
 

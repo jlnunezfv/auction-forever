@@ -10,15 +10,19 @@ INSTALL = "ab12cd34ef01"
 T0 = 1767225600
 
 
-def line(session, at, gen, acked=2, released=2, before=5, after=3, build="abc1234"):
-    return f"L|{session}|{at}|{gen}|{acked}|{released}|{before}|{after}|2.12.0|{build}"
+def line(session, at, gen, acked=2, released=2, before=5, after=3, build="abc1234",
+         state=None):
+    state = state or ("no_data" if not gen else "applied" if acked else "no_match")
+    return f"L|{session}|{at}|{gen}|{acked}|{released}|{before}|{after}|2.12.0|{build}|{state}"
 
 
 def test_parse_and_bad_lines():
     assert dj.parse_ack_load(line("s1", T0, T0 - 60)) == {
         "session": "s1", "at": T0, "generated_at": T0 - 60, "acked": 2, "released": 2,
-        "ring_before": 5, "ring_after": 3, "version": "2.12.0", "build": "abc1234"}
-    for bad in ("", "L|s1|x|1|1|1|1|1|v|b", "E1|...", 7, "L|s1|1|1|1|1|1|1|v"):
+        "ring_before": 5, "ring_after": 3, "version": "2.12.0", "build": "abc1234",
+        "state": "applied"}
+    for bad in ("", "L|s1|x|1|1|1|1|1|v|b|applied", "E1|...", 7, "L|s1|1|1|1|1|1|1|v|b",
+                "L|s1|1|1|1|1|1|1|v|b|maybe"):
         assert dj.parse_ack_load(bad) is None
 
 
@@ -39,7 +43,7 @@ def test_import_keeps_lines_once_and_changes_no_record(tmp_path):
     state = synchealth.journal_state(db.conn, "eu")
     assert state["ack_loaded"][INSTALL]["generated_at"] == T0 + 500
     html = synchealth.render_html(synchealth.report(db.conn, now=T0 + 800, region="eu"))
-    assert "the game last loaded the journal receipt" in html and "build dev" in html
+    assert "was applied: 2 record(s) acknowledged" in html and "build dev" in html
     db.close()
 
 
@@ -57,6 +61,18 @@ def test_a_receipt_that_acknowledged_nothing_says_so(tmp_path):
                   "ackLoads": [line("s1", T0, T0 - 60, acked=0, released=0, before=4, after=4)]}}
     dj.import_journal(db.conn, raw, "eu", now=T0 + 60)
     html = synchealth.render_html(synchealth.report(db.conn, now=T0 + 90, region="eu"))
-    assert "acknowledged none of its 4 record(s)" in html
+    assert "a valid acknowledgement that named none of the 4 record(s)" in html
     assert list(dj.ack_loads(db.conn)) == [f"eu:{INSTALL}"]
     db.close()
+
+
+def test_each_state_has_its_own_words(tmp_path):
+    texts = {st: synchealth.ack_load_text(dj.parse_ack_load(
+        line("s", T0, 0 if st == "no_data" else T0, acked=2 if st == "applied" else 0,
+             state=st))) for st in dj.ACK_LOAD_STATES}
+    assert len(set(texts.values())) == 5
+    assert "nothing could be acknowledged" in texts["no_data"]
+    assert "held no journal acknowledgement" in texts["no_ack"]
+    assert "could not be read" in texts["ack_invalid"]
+    assert "named none" in texts["no_match"]
+    assert "was applied" in texts["applied"]

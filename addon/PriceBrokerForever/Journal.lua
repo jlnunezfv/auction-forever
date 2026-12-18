@@ -649,15 +649,34 @@ function Journal.Start(now)
     -- 10G.4-B (I-1): which receipt this load applied, so "the game loaded the
     -- journal acknowledgement" is observable from the saved file. A line of
     -- its own, never a journal record (records are unchanged):
-    -- "L|session|at|generatedAt|acked|released|ringBefore|ringAfter|version|build"
+    -- "L|session|at|generatedAt|acked|released|ringBefore|ringAfter|version|build|state"
     -- generatedAt 0 = no app data loaded (nothing could be acknowledged).
+    -- state (PO 18-12): what this load found, told apart
+    --   no_data      no app data (Data.lua) loaded
+    --   no_ack       app data loaded, no journal acknowledgement for this install
+    --   ack_invalid  an acknowledgement for this install that is not a table
+    --   no_match     a valid acknowledgement for this install that named none of the records here
+    --   applied      a valid acknowledgement that named at least one record here
     local before = #isAcked
+    local state
+    local mine = app and type(app.journalAck) == "table" and app.journalAck[dj.install] or nil
+    if not app then
+        state = "no_data"
+    elseif mine == nil then
+        state = "no_ack"
+    elseif type(mine) ~= "table" then
+        state = "ack_invalid"
+    elseif #acked == 0 then
+        state = "no_match"
+    else
+        state = "applied"
+    end
     Journal.ackLoad = { gen = app and tonumber(app.generatedAt) or 0, acked = #acked,
-                        released = before - #ring, before = before, after = #ring }
+                        released = before - #ring, before = before, after = #ring, state = state }
     local loads = dj.ackLoads
-    loads[#loads + 1] = string.format("L|%s|%d|%d|%d|%d|%d|%d|%s|%s", Journal.session, now,
+    loads[#loads + 1] = string.format("L|%s|%d|%d|%d|%d|%d|%d|%s|%s|%s", Journal.session, now,
         Journal.ackLoad.gen, #acked, before - #ring, before, #ring, tostring(ns.VERSION),
-        tostring(ns.BUILD))
+        tostring(ns.BUILD), state)
     while #loads > Journal.MAX_ACK_LOADS do
         table.remove(loads, 1)
     end
@@ -692,13 +711,20 @@ function Journal.AckLoadText()
     if not a then
         return nil
     end
-    if a.gen == 0 then
+    if a.state == "no_data" then
         return "Decision journal: no app data at this load, nothing acknowledged ("
             .. a.after .. " record(s) kept)."
     end
-    if a.acked == 0 then
-        return string.format("Decision journal: the app data of %s acknowledged none of the %d"
-            .. " record(s) here; all kept.", date("%Y-%m-%d %H:%M", a.gen), a.after)
+    local when = date("%Y-%m-%d %H:%M", a.gen)
+    if a.state == "no_ack" then
+        return string.format("Decision journal: the app data of %s holds no acknowledgement for"
+            .. " this install; all %d record(s) kept.", when, a.after)
+    elseif a.state == "ack_invalid" then
+        return string.format("Decision journal: the acknowledgement in the app data of %s could"
+            .. " not be read; all %d record(s) kept.", when, a.after)
+    elseif a.state == "no_match" then
+        return string.format("Decision journal: the acknowledgement in the app data of %s named"
+            .. " none of the %d record(s) here; all kept.", when, a.after)
     end
     return string.format("Decision journal: this load applied the receipt of the app data of %s:"
         .. " %d record(s) acknowledged, %d released, %d kept.",

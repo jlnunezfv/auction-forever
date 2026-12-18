@@ -2432,8 +2432,10 @@ carries the short commit it was built from ("build abc1234"; a copy not built th
 The load line, the Test Center's start and session records, the Diagnostics reports and the
 journal's ack-load lines name it, so two builds of one version can be told apart from the saved
 files. At each load Price Broker also writes one ack-load line for the Decision Journal: the
-app data (its generation time) whose journal acknowledgement it applied, how many records that
-acknowledged, how many it released and how many it kept. It is not a journal record and
+app data (its generation time) it read, what it found (no app data; app data without an
+acknowledgement for this install; an acknowledgement it could not read; a valid acknowledgement
+that named none of the records in the game; or an acknowledgement it applied), how many records
+that acknowledged, how many it released and how many it kept. It is not a journal record and
 changes no record; the app keeps the lines and shows the newest under Decision Journal, which
 makes stage 7 observable for the journal too (after the game's next save and import).</p>
 <p><b>History.</b> One row per Test Center import attempt of a saved file (a repeated read

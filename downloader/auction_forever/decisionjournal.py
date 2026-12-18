@@ -737,25 +737,29 @@ def import_journal(conn: sqlite3.Connection, db: dict, region: str,
 
 # -- 10G.4-B (I-1): when the game loaded the journal acknowledgement ----------------
 ACK_LOAD_FIELDS = ("session", "at", "generated_at", "acked", "released", "ring_before",
-                   "ring_after", "version", "build")
+                   "ring_after", "version", "build", "state")
+# what a load found (Journal.Start): app data, an acknowledgement for the install, matches
+ACK_LOAD_STATES = ("no_data", "no_ack", "ack_invalid", "no_match", "applied")
 ACK_LOADS_KEPT = 200          # per install, newest kept (the game keeps 50)
 
 
 def parse_ack_load(line) -> dict | None:
     """One line of dj.ackLoads, written by Journal.Start at each load:
-    "L|session|at|generatedAt|acked|released|ringBefore|ringAfter|version|build".
-    generated_at = the app data (Data.lua) whose journalAck the load applied
-    (0: none loaded). None when the line has another form."""
+    "L|session|at|generatedAt|acked|released|ringBefore|ringAfter|version|build|state".
+    generated_at = the app data (Data.lua) the load read (0: none loaded);
+    state (ACK_LOAD_STATES) tells apart loading app data, loading a valid
+    acknowledgement that matched nothing, and applying one that matched
+    records. None when the line has another form."""
     if not isinstance(line, str):
         return None
     parts = line.split("|")
-    if len(parts) != 10 or parts[0] != "L":
+    if len(parts) != 11 or parts[0] != "L" or parts[10] not in ACK_LOAD_STATES:
         return None
     try:
         nums = [int(p) for p in parts[2:8]]
     except ValueError:
         return None
-    return dict(zip(ACK_LOAD_FIELDS, [parts[1], *nums, parts[8], parts[9]]))
+    return dict(zip(ACK_LOAD_FIELDS, [parts[1], *nums, parts[8], parts[9], parts[10]]))
 
 
 def ack_load_key(region: str, install: str) -> str:

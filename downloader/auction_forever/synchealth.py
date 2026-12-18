@@ -548,6 +548,25 @@ def journal_state(conn: sqlite3.Connection, region: str = "") -> dict:
             "ack_loaded": loads}
 
 
+def ack_load_text(a: dict) -> str:
+    """One journal ack-load line in words: what the game found at that load
+    (decisionjournal.ACK_LOAD_STATES), never more than it says."""
+    state, gen = a.get("state"), _t(a.get("generated_at"))
+    if state == "no_data":
+        return "no app data was loaded: nothing could be acknowledged."
+    if state == "no_ack":
+        return (f"the app data of {gen} was loaded; it held no journal acknowledgement for this"
+                f" install ({a['ring_after']} record(s) kept).")
+    if state == "ack_invalid":
+        return (f"the app data of {gen} was loaded; its acknowledgement for this install could"
+                f" not be read ({a['ring_after']} record(s) kept).")
+    if state == "no_match":
+        return (f"the app data of {gen} was loaded with a valid acknowledgement that named none"
+                f" of the {a['ring_before']} record(s) in the game (all kept).")
+    return (f"the acknowledgement in the app data of {gen} was applied: {a['acked']} record(s)"
+            f" acknowledged, {a['released']} released, {a['ring_after']} kept.")
+
+
 def _issue(id_, severity, what, why, affects, action, now) -> dict:
     assert severity in SEVERITIES and all(a in AFFECTS for a in affects)
     return {"id": id_, "severity": severity, "what": what, "why": why,
@@ -1009,21 +1028,9 @@ def render_html(r: dict) -> str:
             out.append(f"<p>Install {e(inst)}: last import {e(_t(v['last']))}.</p>")
         out.append(f"<p>Unresolved conflicts: {j['conflicts']}.</p>")
         for inst, a in sorted((j.get("ack_loaded") or {}).items()):
-            if a.get("generated_at") and not a.get("acked"):
-                out.append(f"<p>Install {e(inst)}: at its last load ({e(_t(a['at']))}) the game"
-                           f" read the app data of {e(_t(a['generated_at']))}, whose receipt"
-                           f" acknowledged none of its {a['ring_after']} record(s) (Price Broker"
-                           f" {e(str(a['version']))}, build {e(str(a['build']))}).</p>")
-            elif a.get("generated_at"):
-                out.append(f"<p>Install {e(inst)}: the game last loaded the journal receipt of"
-                           f" the app data of {e(_t(a['generated_at']))} at {e(_t(a['at']))}:"
-                           f" {a['acked']} record(s) acknowledged, {a['released']} released,"
-                           f" {a['ring_after']} kept (Price Broker {e(str(a['version']))},"
-                           f" build {e(str(a['build']))}). Seen after the game's next save and"
-                           " import.</p>")
-            else:
-                out.append(f"<p>Install {e(inst)}: at its last load ({e(_t(a['at']))}) the"
-                           " game had no app data: nothing acknowledged.</p>")
+            out.append(f"<p>Install {e(inst)}, last load {e(_t(a['at']))} (Price Broker"
+                       f" {e(str(a['version']))}, build {e(str(a['build']))}): "
+                       + e(ack_load_text(a)) + " Seen after the game's next save and import.</p>")
         if not j.get("ack_loaded"):
             out.append("<p>When the game loaded the journal receipt: not observed yet (needs"
                        " Price Broker with ack-load lines, then a save and an import).</p>")
