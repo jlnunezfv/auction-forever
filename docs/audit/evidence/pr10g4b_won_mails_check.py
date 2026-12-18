@@ -6,7 +6,7 @@ holds, and what the app would store and link, without writing anything real.
         [--db <history.db>] [--region eu] [--json out.json]
 
 The Scanner files and the database are opened read only (the database with
-immutable=1, so the app may keep running). The purchases (my_buys, not paper)
+mode=ro, WAL included; immutable=1 only as a fallback). The purchases (my_buys, not paper)
 and the item names are copied into a new scratch database in a temporary
 folder, where wonmails.import_won runs exactly as in the app. Prints the
 won mails per file, the new / duplicate counts of a repeated import, and the
@@ -25,11 +25,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "downloader"))
 
 from auction_forever import ingame, wonmails  # noqa: E402
+from auction_forever.ingame import _cuts  # noqa: E402
 from auction_forever.history import HistoryDB  # noqa: E402
 
 
 def _ro(path: Path) -> sqlite3.Connection:
-    return sqlite3.connect(f"file:{path.as_posix()}?immutable=1", uri=True)
+    """Read only, WAL included (mode=ro); immutable=1 (WAL ignored) only when
+    the folder cannot hold the -shm file."""
+    try:
+        conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+        return conn
+    except sqlite3.Error:
+        return sqlite3.connect(f"file:{path.as_posix()}?immutable=1", uri=True)
 
 
 def _copy_purchases(src_db: Path, dst: sqlite3.Connection, region: str, names: set) -> int:
@@ -43,14 +51,18 @@ def _copy_purchases(src_db: Path, dst: sqlite3.Connection, region: str, names: s
                     " VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
     hist = _ro(src_db)
     for name in names:   # the names the mails carry, for mails without an item link
-        for db, table in ((hist, "items"), (src, "game_items")):
-            try:
-                found = db.execute(f"SELECT item_id, name FROM {table} WHERE name=?"
-                                   " COLLATE NOCASE", (name,)).fetchall()
-            except sqlite3.OperationalError:   # table not in that file
-                continue
-            dst.executemany("INSERT OR IGNORE INTO items (item_id, name, fetched_at)"
-                            " VALUES (?,?,0)", found)
+        # the names the app resolves with (ingame._ids_named), the base name of a
+        # random-suffix item ("X of the Bear") included
+        bases = {name} | {name[:i] for i in _cuts(name)}
+        for base in bases:
+            for db, table in ((hist, "items"), (src, "game_items"), (hist, "wowhead_names")):
+                try:
+                    found = db.execute(f"SELECT item_id, name FROM {table} WHERE name=?"
+                                       " COLLATE NOCASE", (base,)).fetchall()
+                except sqlite3.OperationalError:   # table not in that file
+                    continue
+                dst.executemany("INSERT OR IGNORE INTO items (item_id, name, fetched_at)"
+                                " VALUES (?,?,0)", found)
     dst.commit()
     return len(rows)
 

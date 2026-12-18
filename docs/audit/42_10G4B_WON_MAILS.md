@@ -112,27 +112,45 @@ Evidence script (read only): `docs/audit/evidence/pr10g4b_won_mails_check.py --s
 purchases and item names into a scratch database in a temporary folder and runs `import_won`
 twice there (first import, repeated import).
 
-The script opens the database with `immutable=1` (the app may be running), which ignores the
-WAL: purchases not yet checkpointed into addon.db are not seen. Run it with the app closed for
-an exact purchase list.
+The script opens the database read only with `mode=ro` (WAL included; `immutable=1` only as a
+fallback) and resolves mail item names the way the app does (`items`, `game_items`,
+`wowhead_names`, and the base name of a random-suffix item).
 
-**Result on the PO's real file (checked by the programme thread on a read-only copy, without
-database).** File `AuctionForeverScanner.lua`, SHA-256 `3bcb0a57…19dd2`, copy of 18-12 07:00
-UTC, script at 9c864c9:
+**Result on the PO's real data (18-12, read only, nothing written on the device).**
+
+* Scanner saved file (account SavedVariables), 224,713 bytes, SHA-256
+  `dc3dee7fdf79e01d9061eca17fc1195829c800d36c5c3f82742bae957125951c`, saved 18-12 07:50 UTC.
+* Purchases: the app's `addon.db` opened with `mode=ro`, WAL included: `my_buys` holds 5
+  purchases, all from the Buy tab, none paper.
+* Item names for the mails without an item link: from the real `history.db` (`items`,
+  `wowhead_names`).
+* Code: `wonmails.import_won` at PR head c1739d6, in a scratch database holding only those rows.
 
 | Measure | Value |
 |---|---|
-| Mail results in the file | 523 |
-| Won mails | 42 (05-12 22:19 to 15-12 14:56 UTC), 2 without item id |
+| Mail results in the file | 523: 481 already-imported stubs, 42 won |
+| Won mails | 42, 05-12 22:19 to 15-12 14:56 UTC, from 3 characters |
+| Won mails without an item id | 2, resolved by name |
 | First import: new | 42 |
 | Repeated import: new | 0 |
-| Stored | 42 |
-| Link state (no purchases loaded) | 42 unlinked: 2 `item_unknown`, 40 `no_purchase` |
+| Stored | 42, 42 distinct keys |
+| Linked (`one_purchase`) | **5**: each of the 5 Buy-tab purchases has exactly one won mail |
+| Unlinked, `no_purchase` | **37** |
+| Ambiguous (`several_purchases`, `purchase_shared`) | 0 |
 
-All 42 historical won mails are still in the file and recoverable with the same logic; a
-repeated import adds nothing. The `no_purchase` count is **not a result**: no copy of the app
-database (my_buys) was available, so the link check on real data stays open until a database
-copy is read.
+**Reading.**
+
+* Every historical won mail is still in the Scanner's file and is recovered with the same logic.
+  A repeated import adds nothing.
+* Every purchase of the Buy tab is confirmed by exactly one mail. The match is on item, suffix,
+  quantity, unit price (±1 copper), character and a 3-hour window.
+* 37 won mails have no purchase record: they were bought outside Price Broker's Buy tab, with the
+  standard auction house window or another addon. Among them are 12 identical bags on one day and
+  8 gear items on another.
+  * The buy log covers only Buy-tab purchases. The won mails are the only record of the others.
+  * This is the independent detector the 10G.4 plan asked for (criterion C4).
+* An earlier check by the programme thread (copy of 07:00 UTC, SHA-256 `3bcb0a57…19dd2`, no
+  database) gave the same 42 / 42 / 0 counts.
 
 ## 6. Tests
 
