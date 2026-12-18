@@ -76,3 +76,28 @@ jobs:
             addon/OribosExchange/
           if-no-files-found: error
           retention-days: 90
+      - name: Download the packed addons again
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        uses: actions/download-artifact@v4
+        with:
+          path: packed
+      - name: Check the build id in the packed addons
+        # 10G.4-B: reads the .toc files from the artifacts as the app downloads
+        # them, so the build id is proven in the package and not only in the
+        # checkout. The values show as notices on the run's summary.
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          BUILD="${COMMIT:0:7}"
+          found=0
+          while IFS= read -r toc; do
+            found=$((found + 1))
+            line="$(grep '^## X-Build: ' "$toc" || true)"
+            if [ "$line" != "## X-Build: $BUILD" ]; then
+              echo "::error::$toc in the package says '${line:-no X-Build line}', expected $BUILD"
+              exit 1
+            fi
+            echo "::notice::Packed $toc: $line"
+          done < <(find packed -name 'AuctionForeverScanner.toc' -o -name 'PriceBrokerForever.toc')
+          [ "$found" -gt 0 ] || { echo "::error::no packed .toc found"; exit 1; }
