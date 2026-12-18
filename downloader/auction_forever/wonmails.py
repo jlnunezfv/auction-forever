@@ -14,10 +14,13 @@ which makes them the independent check of purchase capture.
   (primary key region + character + mail key). The keys are then listed in
   the Scanner's acknowledgement like the other mails (scanner_note.collect),
   so the Scanner may free them.
-* ``relink``: looks for the purchase (``my_buys``, never a paper trade) each
-  unlinked mail belongs to. A mail is linked only when exactly one purchase
-  fits it and that purchase fits no other unlinked mail; every other mail
-  stays unlinked with its reason (``REASONS``). A link, once made, is kept.
+* ``relink``: decides again, from what is stored now, the purchase
+  (``my_buys``, never a paper trade) each mail belongs to. A mail is linked
+  only when exactly one purchase fits it, that purchase fits no other mail
+  and it names its character; every other mail stays unlinked with its reason
+  (``REASONS``). Which purchase a mail is linked to does not depend on the
+  order mails and purchases arrived in; a second fitting mail undoes a link.
+  The links follow the current window and price tolerance settings.
 * ``recover``: once per database, reads the won mails still held by the
   Scanner's saved files and by the app's kept copies (data/addon-files),
   read only, and imports them with the same logic.
@@ -53,7 +56,7 @@ REASONS = {
     "one_purchase": "exactly one purchase fits this mail and no other mail",
     "no_purchase": "no purchase of this item by this character near the mail's time",
     "purchase_differs": "purchases of this item near this time, but none with the same"
-                        " quantity and unit price",
+                        " suffix, quantity and unit price",
     "several_purchases": "several purchases fit this mail",
     "purchase_shared": "the one purchase that fits also fits another mail: which mail it"
                        " belongs to is not known",

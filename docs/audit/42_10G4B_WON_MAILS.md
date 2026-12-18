@@ -59,9 +59,15 @@ AUTOINCREMENT, so a deleted purchase's id can be given to a new purchase. Only r
 reason, purchase or candidate count change are written.
 
 The links are **decided again from scratch** at every check, from the mails and purchases
-stored at that moment (PO 18-12). The result therefore does not depend on the order in which
-mails or purchases were imported. Two compatible mails in one file, or in two imports in either
-order, end the same way.
+stored at that moment and with the current `won_mail_window_hours` / `won_mail_price_tolerance`
+(PO 18-12). Which purchase a mail is linked to, or whether it is linked at all, therefore does
+not depend on the order in which mails or purchases were imported: two compatible mails in one
+file, or in two imports in either order, end the same way. The *reason* on an unlinked mail can
+still reflect history: a mail that was linked and whose purchase was then deleted says
+`purchase_removed`, while the same mail made ambiguous first says `no_purchase` once the
+purchase is gone. The item and suffix of a mail are resolved when it is stored, so a mail stored
+before its item name was known stays `item_unknown`. Links are refreshed at each in-game import;
+Sync & health shows the state of the last one.
 
 A mail is **linked** only when all of these hold:
 
@@ -147,7 +153,9 @@ apart from the migration 31 tests (§6), which use their own fixtures and never 
   purchases, all from the Buy tab, none paper. These are the same 5 as at 08:05.
 * Item names for the mails without an item link: from the real `history.db` (`items`,
   `wowhead_names`).
-* Code: `wonmails` at this PR's head, in a scratch database holding only those rows.
+* Code: `wonmails` link logic of commit `064899a` (run first at 17:10 UTC on the working tree that
+  became it, then again on the same copy after the commit: identical result), in a scratch
+  database holding only those rows.
 
 | Measure | Value |
 |---|---|
@@ -194,6 +202,8 @@ Earlier counts gave the same 42 / 42 / 0 / 5 / 37:
 | `test_two_compatible_mails_end_the_same_whatever_the_import_order` | two compatible mails together, A then B, B then A: identical result, both `purchase_shared`, none linked |
 | `test_a_purchase_typed_by_hand_without_character_is_never_attributed` | `purchase_without_character`; with a second purchase, `several_purchases` |
 | `test_removed_purchase` | `purchase_removed` |
+| `test_a_reused_purchase_id_never_keeps_the_link` | a deleted purchase's id given to a purchase that does not fit: `purchase_removed`, no stale link |
+| `test_a_suffix_mismatch_is_reported_as_differs` | same item, other suffix: `purchase_differs` |
 | `test_repeated_import_and_provenance_of_the_first_file` | repeated import adds nothing; provenance stays the first file; other outcomes / regions ignored |
 | `test_scanner_acknowledgement_lists_won_mails` | the Scanner is told it may free them |
 | `test_check_imports_won_mails_once_across_restarts_and_recovers_copies` | full `ingame.check`: file import, recovery from a kept copy (provenance = the copy), second start with a changed file adds nothing, Sync & health block and issue |
@@ -211,7 +221,7 @@ Review of 903d79f by a fresh agent: `/mnt/project-files/phase0/pr10g4/reviews/pr
 
 | Finding | Resolution |
 |---|---|
-| P1-1 a link survived when its purchase was deleted and the id reused | fixed: every linked mail is re-checked against its purchase's content (`_fits`); test `test_a_reused_purchase_id_never_keeps_the_link` |
+| P1-1 a link survived when its purchase was deleted and the id reused | fixed: every link is now decided again from scratch against the purchases' content (`_fits`); test `test_a_reused_purchase_id_never_keeps_the_link` |
 | P2-1 recovery parsed every scan's auctions | fixed: scans already stored are parsed without auctions |
 | P2-2 recovery errors not contained | fixed: any exception is logged, the import goes on, the recovery is retried next check |
 | P2-3 unreadable kept copies never retried | kept as is (documented in §5): the recovery is one-time by design |
@@ -222,6 +232,21 @@ Review of 903d79f by a fresh agent: `/mnt/project-files/phase0/pr10g4/reviews/pr
 | P2-8 suffix mismatch reported as `no_purchase` | fixed: `purchase_differs`; test added |
 | P2-9 evidence script: WAL ignored, report pending | documented (§5.1); real-data result pending |
 | P2-10 provenance path of a kept copy may later be deleted | accepted: the SHA-256 identifies the content |
+
+Second review, after the order-independent rework (`064899a`, reviews/pr144_review2.md): 0 P0,
+0 P1, 8 P2. Six orders of three identical mails and two purchases, and of two mails and one
+purchase, end identically; a hand-typed purchase (empty or NULL character) is never linked.
+
+| Finding | Outcome |
+|---|---|
+| P2-1 the reason (not the link) on an unlinked mail can reflect history | documented (§3) |
+| P2-2 stale docstring and `checked_at` comment | fixed |
+| P2-3 methodology: "typed by hand", missing reason, "3 h hours" | fixed |
+| P2-4 test table and P1-1 note out of date | fixed |
+| P2-5 real-data recount not pinned to a commit | re-run after `064899a`, same result; commit named (§5.1) |
+| P2-6 `purchase_differs` text omits the suffix | fixed |
+| P2-7 item resolved only when the mail is stored | documented (§3) |
+| P2-8 links follow the current settings, refreshed at each import | documented (§3, docstring, methodology) |
 
 ## 8. Not in this PR
 

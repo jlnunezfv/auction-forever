@@ -405,7 +405,7 @@ CREATE TABLE IF NOT EXISTS my_won_mails (
     link_reason   TEXT,              -- wonmails.REASONS
     buy_id        INTEGER,           -- my_buys.id, only when linked
     candidates    INTEGER,           -- purchases that fit at the last check
-    checked_at    INTEGER,           -- last time the link was looked for
+    checked_at    INTEGER,           -- last time the link decision changed
     PRIMARY KEY (region, character, mail_key)
 );
 CREATE INDEX IF NOT EXISTS ix_my_won_mails_buy ON my_won_mails (region, buy_id);
