@@ -2840,7 +2840,7 @@ failure is one row) and one per Data.lua written or failed, kept 90 days; the ne
 each file and the newest publication always stay. No row is evidence and nothing here is a
 verdict.
 
-## 44. Won auction mails as purchase evidence (10G.4-B)
+## 46. Won auction mails as purchase evidence (10G.4-B)
 
 The Scanner reads every auction house mail. The "Auction won" invoices (what you bought) are
 stored as **purchase evidence**, apart from your purchases: a won mail never creates a

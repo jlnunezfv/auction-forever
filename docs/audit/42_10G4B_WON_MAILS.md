@@ -37,7 +37,7 @@ never listed in the Scanner's acknowledgement (`AuctionForeverScanner_Imported.m
 | `scanner_note.collect` | The acknowledgement lists the stored won mails, so the Scanner may free them (Imported.lua is unchanged: it trims any listed key). |
 | Sync & health | New "Won auction mails (purchase evidence)" block: total, period, linked / not linked, counts per reason, newest 50 unlinked mails with their reason; an *info* issue while any mail is unlinked. |
 | Settings (tuning, group "work") | `won_mail_window_hours` (3.0) and `won_mail_price_tolerance` (1 copper). Not economic: they are left out of the pinned defaults digest and checked by value, like the 10G.2-D sync thresholds. |
-| Methodology | Section 44 (and docs/methodology.md). |
+| Methodology | Section 46 (and docs/methodology.md; 44 = G2, 45 = 10G.4-A). |
 
 Nothing reads `my_won_mails` for a statistic, an export, a budget, a cost basis or a price. The
 flag-off equivalence scenario lists it with the other additive history tables.
@@ -116,9 +116,23 @@ The script opens the database with `immutable=1` (the app may be running), which
 WAL: purchases not yet checkpointed into addon.db are not seen. Run it with the app closed for
 an exact purchase list.
 
-**Result on the PO's real file: pending.** The device was not reachable from this thread when
-the PR was opened. The result will be added here (file SHA-256, won mails per file, first /
-repeated import counts, link state per reason) before review.
+**Result on the PO's real file (checked by the programme thread on a read-only copy, without
+database).** File `AuctionForeverScanner.lua`, SHA-256 `3bcb0a57…19dd2`, copy of 18-12 07:00
+UTC, script at 9c864c9:
+
+| Measure | Value |
+|---|---|
+| Mail results in the file | 523 |
+| Won mails | 42 (05-12 22:19 to 15-12 14:56 UTC), 2 without item id |
+| First import: new | 42 |
+| Repeated import: new | 0 |
+| Stored | 42 |
+| Link state (no purchases loaded) | 42 unlinked: 2 `item_unknown`, 40 `no_purchase` |
+
+All 42 historical won mails are still in the file and recoverable with the same logic; a
+repeated import adds nothing. The `no_purchase` count is **not a result**: no copy of the app
+database (my_buys) was available, so the link check on real data stays open until a database
+copy is read.
 
 ## 6. Tests
 
