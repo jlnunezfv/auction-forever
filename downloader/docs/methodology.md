@@ -2902,3 +2902,43 @@ Center.
 completeness and the Phase 0 studies (G3), realized AH contribution and guardrails from the
 unified outcomes (G4), challengers (G5), and the in-game gold per active hour, which needs
 logged-in time, every gold source and linked costs.
+
+## 45. The first week of real use (10G.4-A)
+
+After the publication of Price Broker 2.12.0 and Scanner 1.10.0 (18-12-2026 07:14 UTC) the
+app reads, for one week, whether what the addons record during normal play is saved, reaches
+the app, is stored once, and is acknowledged back. Sync & health shows the card "First week
+of real use"; the same report runs on copies of the files with
+python -m auction_forever.opsacceptance (report 40). It only reads.
+
+**States.** A journal record is acknowledged when the Data.lua read lists its
+sequence number for its session; pending otherwise, with its age at that Data.lua
+(over 3 hours: pending too long). A sequence number missing inside a session, neither in the
+game's ring nor acknowledged, while a later one exists, is lost (detected); one the
+addon counted in an overflow line is lost with a known cause, and an overflow line of a capture
+the client cannot attribute (a disenchant) is not recorded by design. The same id twice
+is a duplicate; the same id with another content a conflict. A sent decision's execution status
+follows the Decision Journal's own rule: confirmed only when its execution records agree,
+unknown when they disagree (never the better of them), reversed when a confirmed vendor sale was
+bought back, otherwise awaiting evidence or failed. Data.lua is shared by every game account:
+only the acknowledgements of the saved file's own installs count for it. Scans are
+complete and acknowledged, complete and waiting, or aborted / failed with the Scanner's
+reason. Won mails are counted apart: the app does not import them yet (10G.4-B), and they are
+never a journal loss.
+
+**Independent detectors** (with the app's database): an auction of one of your
+characters seen in a scan with no Price Broker post of the same character, item, stack and
+unit price in the 48 hours before it; a sold mail that pairs with no post. Posts made with
+another addon look the same as a lost record, so these are listed, never counted as lost.
+
+**Criteria C1-C7** are fixed by the plan the Product Owner approved and are not
+settings: C1 no record lost as detected; C2 no duplicate or unresolved conflict; C3 at least
+95 % of records imported within 24 hours (record time to import time, an upper bound: the save
+time is not recorded), nothing pending too long, every imported record acknowledged three
+hours after its import and the Test Center's stage 7 (receipt loaded) for every run imported in
+the week; C4 the independent detectors explained; C5 every unknown has a cause; C6 no economic change (checked on the code, not in the data);
+C7 at least 3 play sessions and 30 decisions. Each is pass, fail, not evaluable (the evidence
+it needs is missing) or not enough data; a criterion is never a pass while evidence its rule needs is missing (the
+app's database, the won mails for C4, the game's record of the acknowledgement it loaded for
+C3), and an empty week is not enough data. The report never says accepted: the operational
+acceptance of the Decision Journal is the Product Owner's decision.
