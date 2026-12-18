@@ -1021,15 +1021,15 @@ a click does nothing. Right-click, "Check for new versions now", asks GitHub at 
 ## 15. Checks of the method (2026-12 review)
 
 These checks compare what the app said with what really happened. They have their own
-page, **Checks of the method** (sidebar, "Check the app"); promised vs achieved and the
+page, **App accuracy** (Results), laid out in five tabs since G2 (section 44); promised
+vs achieved and the
 results per price mode are also in My auctions > Selling results.
 
-**The page.** At the top one tile per check gives its main number and what it means
-now; then six reading ideas (chance on many auctions, outcome 1/0, Brier score, ECE, out of
-sample, margin of error about 1/sqrt(N)); then each check with its question, a short
+**The page.** Each check is a card in its tab (section 44) with its question, a short
 explanation, its reading, its data and what the columns are, and an (i) button with the
-long explanation and a worked example; last a decision guide (the rows that apply now are
-marked) and a glossary. The readings only colour the page (green fine, orange worth a look,
+long explanation and a worked example; the Learn tab has six reading ideas (chance on many
+auctions, outcome 1/0, Brier score, ECE, out of sample, margin of error about 1/sqrt(N)), a
+decision guide (the rows that apply now are marked) and a glossary. The readings only colour the page (green fine, orange worth a look,
 red a problem) and change no number. Their rules of thumb: demand factor above 1.2 or under
 0.8; a backtest variant 10 % or more above the current settings in gold per moment; a Brier
 score above 0.25 (always saying 50 %) or an error above 10 points on a horizon of the method
@@ -2839,3 +2839,54 @@ app has no prices for the character's market.
 failure is one row) and one per Data.lua written or failed, kept 90 days; the newest row of
 each file and the newest publication always stay. No row is evidence and nothing here is a
 verdict.
+
+## 44. App accuracy: status strip, five tabs and evidence classes (10G.2-G, G2)
+
+The **App accuracy** page (Results) answers how right the app's numbers are, in five
+tabs: **Market data** (does the app see the market correctly?), **Forecasts** (are the
+chances right?), **Strategy** (would other rules have done better?), **Economic
+performance** (what did trading actually produce?) and **Model Lab** (what is the
+champion, what challenges it and what would decide?), plus **Learn** with the six ideas,
+the evidence classes, the decision guide, the routine and the glossary. It changes no
+number: the checks of sections 15 and 16 keep their readings and tables; they only moved
+into tabs. No control on the page changes a setting, a price, a model or a policy.
+
+**Cards.** Every card declares, in one registry (accuracy.py): its **source** (the
+module it reads), its **evidence class**, its **freshness limit** and the text it shows
+when there is **no data**. Under the title a card shows its main number (the old tiles)
+and a status line that starts with a mark and a word, never a colour alone: [OK] Measured,
+[i] Estimated or Information, [...] Collecting, [!] Attention, [!] Stale, [X] Failed,
+[?] unknown or not measurable, [-] Off. No data is never green: a card without data shows
+its missing-data text, or, where the old page warned about the gap itself (no in-game
+scans), that warning. Past its freshness limit a card says "[!] Stale" with its age (for
+example 48 hours for the checks recomputed by each statistics run, 8 days for the A/B
+pilots, 7 days for the readiness gate); a red reading stays red. A Diagnostic, Exploratory
+or Pilot reading is never called fine, and an Operational one is shown neutral. The date
+under the status says what it is: computed, newest post, newest in-game scan or newest
+ledger row.
+
+**Evidence classes.** Confirmatory: a preregistered design with an approved manifest,
+evaluated fail-closed and reviewed (none exists yet: approved manifests are empty).
+Monitoring: a recurring description of your own results. Diagnostic: computed to find
+problems, never applied (the sale check D1, the hidden flow D4). Exploratory: a replay or
+study on one window (the settings replay, the kept-aside chances). Pilot: a randomised but
+underpowered design read descriptively (both A/B tests). Operational: a measurement of the
+data pipeline used as an input (in-game timing and API delay). Measured: gold recorded by the
+game, added up. Registry: definitions, not a measurement (the champion, the tracks, the
+Reconfigure review). Only a Confirmatory evaluation could back a change, and only through a
+separate decision of the Product Owner.
+
+**Status strip.** The last statistics run of the market in view, from its own record
+(when it was published and when its figures were computed), or "No statistics run yet for
+this market" when it has none, even if other markets have newer runs or the runs are older
+than the per-market records; apart from it, labelled global, the newest run of any market
+(also the Champion card's production policy); the recorded forecasts and the readiness (from the readiness gate,
+computed on demand in Model Lab on the live database for display; "not computed yet"
+otherwise; a result of another region is never shown; a failed computation says
+"[X] Failed"), and the confirmatory evaluations (none). A button opens the Validation
+Center.
+
+**Not yet.** Cards whose source is built in a later step say when it arrives: data
+completeness and the Phase 0 studies (G3), realized AH contribution and guardrails from the
+unified outcomes (G4), challengers (G5), and the in-game gold per active hour, which needs
+logged-in time, every gold source and linked costs.
