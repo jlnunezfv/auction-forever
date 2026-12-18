@@ -30,9 +30,9 @@ For every record the addons make during normal play, the report answers:
 | `AuctionForeverScanner.lua` | `3bcb0a57d793198d7378bb796c849fce7a2ff87779e686bf08a3704794619dd2` |
 | `PriceBrokerForever_Data/Data.lua` (generatedAt 1797577135, 06:58:55 UTC) | `2cd176d4e12c770ec57056f441291627475ea4bdd30d0fe27a2381d0111471b3` |
 
-The app database was not read: no copy of it was available. So the parts of the report that need it (C3, C4) are "not evaluable" in the baseline.
+The app database was not read: no copy of it was available. So every criterion that needs it (C1, C2, C3, C4) is "not evaluable" in the baseline.
 
-**Result** (report `docs/audit/evidence/10g4_baseline_20261218.json`, report_sha256 `11fdcb39083376a2441329c8dc2ae6be3c47ed60420193a7b296c77a5d788c17`, identical in two runs; the hash covers the window, the input hashes, every state, the criteria and the baseline block):
+**Result** (report `docs/audit/evidence/10g4_baseline_20261218.json`, report_sha256 `5817bb4217bbed3f63fb2691a2ed6097f121c2a2be067bb17247846046d0518e`, identical in two runs; the hash covers the window, the input hashes, every state, the criteria and the baseline block):
 
 | Measure | Value | Rule (how it is counted) |
 |---|---|---|
@@ -71,10 +71,10 @@ python -m auction_forever.opsacceptance --baseline \
 | Acknowledged | the record's seq is in the Data.lua's `journalAck` for its install and session |
 | Pending | in the game ring, not acknowledged; its age is measured at the Data.lua's `generatedAt`. Over 3 h (Sync & health's receipt limit): pending too long |
 | Lost (detected) | a seq missing inside a session, neither in the ring nor acknowledged, while a later seq exists; or an app `dj_gap` with cause `unknown`, unresolved |
-| Lost with a counted cause | a missing seq covered by an overflow line (`full`, `serialize`, `capture`, `folded`) |
+| Lost with a counted cause | a missing seq covered by an overflow line of its session (`full`, `serialize`, `capture`). Folded lines have no session and cover no particular seq (see below). |
 | Not recorded by design | overflow `unsupported:*` (a capture the client cannot attribute) and journal interruptions (journal off) |
 | Duplicate / conflict | the same id twice with the same content / with another content (`dj_conflict` in the app) |
-| Unknown result | a sent decision whose status by the app's rule (`decisionjournal.exec_status`, reproduced by `opsacceptance.exec_class` and tested against it) is not confirmed: awaiting evidence, unknown (records disagree), failed, reversed; a scan aborted or failed, with the Scanner's reason |
+| Unknown result | (each with its cause in `sent.not_confirmed_by_cause`: in the baseline the 2 unknown are "confirmed, then an ambiguous buyback record disagrees", the 1 reversed is "confirmed, then bought back") a sent decision whose status by the app's rule (`decisionjournal.exec_status`, reproduced by `opsacceptance.exec_class` and tested against it) is not confirmed: awaiting evidence, unknown (records disagree), failed, reversed; a scan aborted or failed, with the Scanner's reason |
 
 What each detector measures, and what it cannot see (`opsacceptance.DETECTORS`):
 
@@ -111,7 +111,7 @@ The criteria are fixed by the approved plan and are not app settings: a reader c
 |---|---|---|---|---|
 | C1 | 0 journal or tev records lost as detected (each session and seq counted once, game and app sides joined) | **not evaluable**; game side: 0 lost | database copy (`dj_gap`, `tc_event` seq gaps); records lost after a session's last seq (I-2) can never be seen | game files + database copy |
 | C2 | 0 unresolved conflicts, 0 records stored twice | **not evaluable**; game side: 0 | database copy (`dj_conflict`) | game files + database copy |
-| C3 | ≥ 95 % imported within 24 h (denominator: records imported + ring records never imported and older than 24 h); every imported record acknowledged 3 h after its import; nothing pending over 3 h; Test Center stage 7 for every run imported in the window | **not evaluable**; game side: 0 pending over 3 h | database copy; the game recording which journalAck it loaded (I-1, 10G.4-B): until I-1 is published C3 cannot pass | measured with the database copy; not evaluable until I-1 is deployed |
+| C3 | ≥ 95 % imported within 24 h (denominator: records imported + ring records never imported and older than 24 h); every imported record acknowledged 3 h after its import; nothing pending over 3 h; Test Center stage 7 for every run imported in the window | **not evaluable**; game side: 0 pending over 3 h | database copy with its journal and Test Center tables; the game recording which journalAck it loaded (I-1, 10G.4-B): until I-1 is published C3 cannot pass | measured with the database copy; not evaluable until I-1 is deployed |
 | C4 | own auctions in scans have a post (or an explanation); sold mails pair with a post (none unpaired or not reconciled) | **not evaluable** | database copy; purchases need A-1 (10G.4-B): until A-1 is published C4 cannot pass | own auctions and sold mails measured; not evaluable until A-1 is deployed |
 | C5 | every unknown result, aborted scan and overflow has a cause | **pass** (history): 4 aborted scans with reason; 2 unknown and 1 reversed executions, named; 0 unreadable records or lines | – | re-measured |
 | C6 | no pricing, posting, buying or scanning change in the week | **not evaluable from data** | the list of PRs merged in the week and their golden tests | checked on the code: list of merges |
@@ -135,8 +135,8 @@ The criteria are fixed by the approved plan and are not app settings: a reader c
 
 ## 7. The day-7 reading (step 4 of the plan)
 
-1. Copy the three game files and the app database (Settings > Back up now gives a verified copy) on 25-12-2026 after 07:14 UTC.
-2. Run the CLI with `--db` and `--until 1798182847` (cut-off + 7 days).
+1. Copy the three game files and the app database on 25-12-2026 after 07:14 UTC. Settings > Back up now gives a verified copy as three files, `history-<time>.db`, `addon-<time>.db` and `stats-<time>.db`; keep them together in one folder. (A copy of the live `history.db` with its `addon.db` and `stats.db` next to it also works.)
+2. Run the CLI with `--db <folder>/history-<time>.db` and `--until 1798182847` (cut-off + 7 days). The CLI opens the history file read-only and attaches its addon and stats files read-only; it refuses a copy whose addon file is missing (the journal, scan and Test Center tables are in it). The app's side is limited to the saved file's own installs (journal and Test Center); scans, own auctions and mails are the region's.
 3. Record the input hashes and `report_sha256`, and list the PRs merged in the week (C6).
 4. Send it to independent review, then to the PO. Only the PO can decide the operational acceptance of the Decision Journal for record version 2 (the approval manifest that `readiness10g` requires).
 

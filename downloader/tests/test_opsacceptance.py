@@ -376,3 +376,60 @@ def test_input_hashes_are_of_the_file_bytes_even_with_crlf(tmp_path):
     p = tmp_path / "pbf.lua"
     p.write_bytes(pbf([rec(1)]).replace("\n", "\r\n").encode() + b"\r\n")
     assert ops.sha256_text(ops._read(str(p))) == hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def test_the_cli_reads_a_real_three_file_database_and_a_backup(tmp_path):
+    import shutil
+    folder = tmp_path / "data"
+    folder.mkdir()
+    d = HistoryDB(folder / "history.db")
+    run(d, saved([rec(1), rec(3)]), now=T0 + 60)
+    d.conn.commit()
+    d.close()
+    parts = sorted(p.name for p in folder.glob("*.db"))
+    assert "addon.db" in parts
+    p, out = tmp_path / "pbf.lua", tmp_path / "w.json"
+    p.write_text(pbf([rec(1), rec(3)]))
+    args = ["--pbf", str(p), "--since", str(T0 - H), "--until", str(T0 + DAYS), "--out", str(out)]
+    assert ops.main(args + ["--db", str(folder / "history.db")]) == 0
+    app = json.loads(out.read_text())["app"]
+    assert app["journal_gaps"]["unknown_gap_keys"] == [f"{SESSION}:2"]
+    assert all(v["available"] for v in app.values())
+    bk = tmp_path / "backup"
+    bk.mkdir()
+    for f in parts:
+        shutil.copy(folder / f, bk / f.replace(".db", "-20261225-071500.db"))
+    assert ops.main(args + ["--db", str(bk / "history-20261225-071500.db")]) == 0
+    assert json.loads(out.read_text())["app"]["journal_gaps"]["available"] is True
+    (bk / "addon-20261225-071500.db").unlink()
+    assert ops.main(args + ["--db", str(bk / "history-20261225-071500.db")]) == 2
+
+
+def test_the_database_side_is_this_files_installs_only(db):
+    other = "ffffffffffff"
+    run(db, saved([rec(1, install=other), rec(3, install=other)], install=other), now=T0 + 60)
+    run(db, saved([rec(1)]), now=T0 + 60)
+    mine = ops.db_states(db.conn, "eu", None, None, {INSTALL})
+    assert mine["journal_gaps"]["unknown_gap_keys"] == []
+    assert mine["journal_records"]["decisions"] == 1
+    every = ops.db_states(db.conn, "eu", None, None)
+    assert every["journal_gaps"]["unknown_gap_keys"] == [f"{SESSION}:2"]   # the other install
+
+
+def test_c3_needs_its_own_tables():
+    g = game([rec(1)], {SESSION: "1"})
+    db = {"journal_gaps": {"available": True, "unknown_gap_keys": []},
+          "journal_records": {"available": False, "why": "no such table"},
+          "tev_stage7": {"available": False, "why": "no such table"}}
+    dep = ops.instruments_since(None, {"journal_ack_loaded": T0, "won_mail_import": T0})
+    c = ops.criteria(g, db, dep)
+    assert c["C3"]["status"] == "not_evaluable"
+    assert c["C3"]["value"]["imported_within_24h"] is None
+    assert "app table for journal_records" in c["C3"]["needs"]
+
+
+def test_a_malformed_ack_is_refused_not_a_traceback(tmp_path):
+    p, d, out = tmp_path / "pbf.lua", tmp_path / "data.lua", tmp_path / "o.json"
+    p.write_text(pbf([rec(1)]))
+    d.write_text("PriceBrokerForever_AppData = {\n  journalAck = {\n    [\"x\"] = { [\"s\"] = \"a-b\" },\n  },\n}\n")
+    assert ops.main(["--pbf", str(p), "--data", str(d), "--out", str(out)]) == 0

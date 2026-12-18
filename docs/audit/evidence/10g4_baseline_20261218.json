@@ -55,9 +55,9 @@
    "rule": ">= 95 % imported within 24 h; every imported record acknowledged; tev stage 7 for every run",
    "status": "not_evaluable",
    "value": {
-    "denominator": 365,
+    "denominator": 0,
     "imported_not_acknowledged_after_3h": 0,
-    "imported_within_24h": 0.0,
+    "imported_within_24h": null,
     "pending_over_limit_in_game": 0,
     "tev_runs_without_stage7": 0
    }
@@ -91,8 +91,8 @@
      "aborted: The auction house was closed during the scan.": 4
     },
     "executions_not_confirmed": {
-     "reversed": 1,
-     "unknown": 2
+     "reversed: confirmed, then bought back": 1,
+     "unknown: execution records disagree: confirmed:ledger_exact+unknown:buyback_ambiguous": 2
     },
     "mails": {
      "cancelled_acknowledged": 1,
@@ -146,7 +146,7 @@
    "source": "game ring vs Data.lua journalAck"
   },
   "journal_seq_gap": {
-   "blind_to": "records lost after the last seq of a session (a crash before the save): nothing later shows the gap (I-2); sessions never saved at all",
+   "blind_to": "records lost after the last seq of a session (a crash before the save): nothing later shows the gap (I-2); sessions never saved at all. False losses to check by hand: a capture dropped by a /reload before its record was written; a Data.lua older than the one the game loaded",
    "measures": "a seq number missing inside a journal session (neither in the ring nor acknowledged) while a later one exists",
    "source": "game: dj.ring + Data.lua journalAck; app: dj_gap cause unknown"
   },
@@ -232,6 +232,10 @@
     },
     "denominator": "decisions sent to the auction house (dispatch sent) still in the ring",
     "n": 118,
+    "not_confirmed_by_cause": {
+     "reversed: confirmed, then bought back": 1,
+     "unknown: execution records disagree: confirmed:ledger_exact+unknown:buyback_ambiguous": 2
+    },
     "status_rule": "decisionjournal.exec_status: records that disagree are unknown; confirmed then bought back is reversed",
     "with_a_confirmed_record": 118
    },
@@ -298,7 +302,7 @@
   }
  },
  "header": {
-  "generated_at": 1797579570,
+  "generated_at": 1797580462,
   "inputs": {
    "data_sha256": "2cd176d4e12c770ec57056f441291627475ea4bdd30d0fe27a2381d0111471b3",
    "database": "not given",
@@ -306,8 +310,8 @@
    "scanner_sha256": "3bcb0a57d793198d7378bb796c849fce7a2ff87779e686bf08a3704794619dd2"
   },
   "reading": "measured values only; acceptance is the Product Owner's decision",
-  "report_sha256": "11fdcb39083376a2441329c8dc2ae6be3c47ed60420193a7b296c77a5d788c17",
-  "report_version": "10g4a-1",
+  "report_sha256": "5817bb4217bbed3f63fb2691a2ed6097f121c2a2be067bb17247846046d0518e",
+  "report_version": "10g4a-2",
   "window": {
    "since": null,
    "until": 1797578047

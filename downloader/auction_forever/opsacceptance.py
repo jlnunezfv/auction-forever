@@ -45,10 +45,11 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from . import dbfiles
 from . import decisionjournal as dj
 from .scan_reader import parse_saved_variables
 
-REPORT_VERSION = "10g4a-1"
+REPORT_VERSION = "10g4a-2"
 # The merge of PR 140 (main d6a86699): Price Broker 2.12.0 / Scanner 1.10.0
 # published, 18-12-2026 07:14:07 UTC. The baseline ends here, the week starts.
 BASELINE_CUTOFF = 1797578047
@@ -93,7 +94,9 @@ DETECTORS = {
                     " acknowledged) while a later one exists",
         "source": "game: dj.ring + Data.lua journalAck; app: dj_gap cause unknown",
         "blind_to": "records lost after the last seq of a session (a crash before the save):"
-                    " nothing later shows the gap (I-2); sessions never saved at all",
+                    " nothing later shows the gap (I-2); sessions never saved at all. False"
+                    " losses to check by hand: a capture dropped by a /reload before its"
+                    " record was written; a Data.lua older than the one the game loaded",
     },
     "journal_overflow": {
         "measures": "records the addon could not write, counted by the addon with a cause",
@@ -296,6 +299,16 @@ def _age_h(gen, at):
 
 
 def exec_class(action: str | None, dispatch: str | None, seen) -> str:
+    return exec_reason(action, dispatch, seen)[0]
+
+
+def exec_reason(action: str | None, dispatch: str | None, seen) -> tuple[str, str]:
+    """(status, why) of exec_class."""
+    st, why = _exec(action, dispatch, seen)
+    return st, why
+
+
+def _exec(action: str | None, dispatch: str | None, seen) -> tuple[str, str]:
     """The execution status of one decision from its execution records, by
     the app's own rule (decisionjournal.exec_status, review P0-17/P0-38):
     records that disagree make it unknown, never the better of them; a
@@ -303,24 +316,26 @@ def exec_class(action: str | None, dispatch: str | None, seen) -> str:
     method) of each record. 'awaiting' = sent, no record yet."""
     status = dj._dispatch_status(dispatch)
     if status != "awaiting":
-        return status
+        return status, "the post call itself"
     results = {r for r, _, _ in seen}
     if not results:
-        return "awaiting"
+        return "awaiting", "no execution record yet"
     if not dj.exec_compatible(action, seen):
-        return "unknown"
+        return "unknown", "evidence of another kind of action"
     if results == {"confirmed", "reversed"}:
-        return "reversed"
+        return "reversed", "confirmed, then bought back"
     if len(results) > 1:
-        return "unknown"
+        return "unknown", "execution records disagree: " + "+".join(
+            f"{r}:{m}" for r, _, m in sorted(seen, key=lambda x: (x[0], str(x[2]))))
     result = next(iter(results))
     ids = {a for _, a, _ in seen if a is not None}
     if result == "confirmed" and not ids and all(m in dj.CONFIRMED_WITHOUT_AUCTION
                                                  for _, _, m in seen):
-        return "confirmed"
+        return "confirmed", ""
     if result == "confirmed" and len(ids) != 1:
-        return "unknown"
-    return result
+        return "unknown", "no single auction id"
+    return result, ("" if result == "confirmed" else
+                    "; ".join(sorted({str(m) for _, _, m in seen})))
 
 
 def _own_installs(snap: dict) -> set[str]:
@@ -394,8 +409,9 @@ def game_states(snap: dict, since: int | None = None, until: int | None = None) 
         if r["kind"].startswith("E"):
             seen.setdefault(r["decision"], []).append((r["result"], r["auction"], r["method"]))
     sent = [r for r in recs if r["kind"].startswith("D") and r.get("dispatch") == "sent"]
-    exec_classes: Counter = Counter(exec_class(r["action"], r["dispatch"], seen.get(r["id"], ()))
-                                    for r in sent)
+    reasons = [exec_reason(r["action"], r["dispatch"], seen.get(r["id"], ())) for r in sent]
+    exec_classes: Counter = Counter(st for st, _ in reasons)
+    exec_why: Counter = Counter(f"{st}: {why}" for st, why in reasons if st != "confirmed")
     with_confirmed = sum(1 for r in sent if any(x[0] == "confirmed" for x in seen.get(r["id"], ())))
     kinds = Counter(r["kind"] for r in recs)
     journal = {
@@ -423,7 +439,8 @@ def game_states(snap: dict, since: int | None = None, until: int | None = None) 
                  "by_status": dict(sorted(exec_classes.items())),
                  "status_rule": "decisionjournal.exec_status: records that disagree are"
                                 " unknown; confirmed then bought back is reversed",
-                 "with_a_confirmed_record": with_confirmed},
+                 "with_a_confirmed_record": with_confirmed,
+                 "not_confirmed_by_cause": dict(sorted(exec_why.items()))},
         "ack_loaded_by_game": "not observable (I-1, 10G.4-B)",
     }
     # -- Scanner scans
@@ -481,28 +498,37 @@ def _session_gaps(rows, since, until) -> dict[str, list[int]]:
 
 
 def db_states(conn: sqlite3.Connection, region: str, since: int | None,
-              until: int | None) -> dict:
+              until: int | None, installs: set[str] | None = None) -> dict:
     """The app's side: what was stored, and the independent detectors. A part
-    whose table is missing says so (never a zero)."""
+    whose table is missing says so (never a zero). ``installs``: the journal
+    and Test Center parts only for these installs (one saved file's); None:
+    every install of the region. Scans, own auctions and mails are the
+    region's (the Scanner's files are not tied to a journal install)."""
     lo, hi = since or 0, until or 2 ** 62
     out: dict = {}
+
+    def mine(install) -> bool:
+        return installs is None or install in installs
 
     def part(name, rows, fn):
         out[name] = ({"available": False, "why": str(rows)} if isinstance(rows, OpsError)
                      else {"available": True, **fn(rows)})
 
-    part("journal_gaps", _q(conn, "SELECT session, seq_from, seq_to, cause, n FROM dj_gap"
-                            " WHERE region=? AND resolved_at IS NULL AND session != '*'",
+    part("journal_gaps", _q(conn, "SELECT install, session, seq_from, seq_to, cause, n FROM"
+                            " dj_gap WHERE region=? AND resolved_at IS NULL AND session != '*'",
                             (region,)),
          lambda rows: {"unknown_gap_keys": sorted(
-             f"{s}:{q}" for s, a, b, c, _ in rows if c == "unknown"
+             f"{s}:{q}" for i, s, a, b, c, _ in rows if c == "unknown" and mine(i)
              and _in(session_start(s), since, until) for q in range(a, b + 1)),
              "unresolved_by_cause": dict(Counter(
-                 c for s, a, b, c, _ in rows if _in(session_start(s), since, until)))})
+                 c for i, s, a, b, c, _ in rows
+                 if mine(i) and _in(session_start(s), since, until)))})
     part("journal_conflicts", _q(conn, "SELECT record_id, kind FROM dj_conflict WHERE region=?"
                                  " AND resolved_at IS NULL", (region,)),
-         lambda rows: {"unresolved": len({r for r, _ in rows if _in(session_start(
-             (r.split(":") + ["", ""])[1]), since, until)}),
+         lambda rows: {"unresolved": len({r for r, _ in rows
+                                          if mine((r.split(":") + ["", ""])[0])
+                                          and _in(session_start(
+                                              (r.split(":") + ["", ""])[1]), since, until)}),
              "note": "conflicts of sessions loaded in the window"})
     part("journal_records", _q(conn, "SELECT install, session, seq, at, imported_at, 'D' FROM"
                                " dj_decision WHERE region=? AND at>=? AND at<? UNION ALL"
@@ -510,30 +536,30 @@ def db_states(conn: sqlite3.Connection, region: str, since: int | None,
                                " dj_execution WHERE region=? AND at>=? AND at<?",
                                (region, lo, hi, region, lo, hi)),
          lambda rows: {"denominator": "journal records made in the window and imported",
-                       "rows": [list(r) for r in rows],
-                       "decisions": sum(1 for r in rows if r[5] == "D"),
-                       "sessions": len({(r[0], r[1]) for r in rows}),
+                       "rows": [list(r) for r in rows if mine(r[0])],
+                       "decisions": sum(1 for r in rows if r[5] == "D" and mine(r[0])),
+                       "sessions": len({(r[0], r[1]) for r in rows if mine(r[0])}),
                        "note": "record time to import time: an upper bound of the save to"
                                " import time (the save time is not recorded)"})
-    part("executions", _q(conn, "SELECT COALESCE(exec_status, 'none'), COUNT(*) FROM"
-                          " dj_decision WHERE region=? AND at>=? AND at<? AND dispatch='sent'"
-                          " GROUP BY 1", (region, lo, hi)),
+    part("executions", _q(conn, "SELECT install, COALESCE(exec_status, 'none') FROM"
+                          " dj_decision WHERE region=? AND at>=? AND at<? AND dispatch='sent'",
+                          (region, lo, hi)),
          lambda rows: {"denominator": "decisions sent in the window (imported)",
-                       "by_status": dict(rows)})
+                       "by_status": dict(Counter(st for i, st in rows if mine(i)))})
     part("scans", _q(conn, "SELECT status, COALESCE(import_state, '-'), COUNT(*) FROM"
                      " addon_scans WHERE (region=? OR region IS NULL) AND started_at>=? AND"
                      " started_at<? GROUP BY 1, 2", (region, lo, hi)),
          lambda rows: {"by_status_import": {f"{s}/{i}": n for s, i, n in rows}})
     part("tev_gaps", _q(conn, "SELECT install, session, seq FROM tc_event"),
-         lambda rows: {"missing": _session_gaps(rows, since, until),
+         lambda rows: {"missing": _session_gaps([r for r in rows if mine(r[0])], since, until),
                        "sessions": len({(a, b) for a, b, _ in rows
-                                        if _in(session_start(b), since, until)}),
+                                        if mine(a) and _in(session_start(b), since, until)}),
                        "note": "a seq the app never stored inside a Test Center session"
                                " (pending or lost: the game file says which)"})
     try:
         from . import synchealth
         runs = [r for r in synchealth.run_states(conn, limit=1000)
-                if _in(r["imported_at"], since, until)]
+                if mine(r["install"]) and _in(r["imported_at"], since, until)]
         out["tev_stage7"] = {"available": True, "runs": len(runs),
                              "by_loaded_status": dict(Counter(r["loaded_status"] for r in runs))}
     except sqlite3.OperationalError as exc:
@@ -661,7 +687,7 @@ def criteria(game: dict, db: dict | None, instruments: dict,
     ring_keys = j.get("ring_keys") or []
     acks = acks or {}
     not_acked = 0
-    if gen is not None:
+    if gen is not None and "journal_records" in have:
         for key, r in imported.items():
             inst, sess, seq = r[0], r[1], r[2]
             if r[4] is not None and r[4] + PUBLISH_LIMIT_H * 3600 < gen and \
@@ -669,14 +695,15 @@ def criteria(game: dict, db: dict | None, instruments: dict,
                 not_acked += 1
         ring_only_late = sum(1 for k, at in ring_keys if k not in imported and at is not None
                              and gen - at > IMPORT_LIMIT_H * 3600)
-    denom = len(imported) + ring_only_late
-    share = within / denom if denom else None
+    denom = len(imported) + ring_only_late if "journal_records" in have else 0
+    share = within / denom if denom and "journal_records" in have else None
     st7 = db.get("tev_stage7") or {}
     st7_missing = sum(n for s, n in (st7.get("by_loaded_status") or {}).items()
                       if s != "established")
     miss3 = [] if instruments["journal_ack_loaded"]["available"] else ["journal_ack_loaded"]
-    needs3 = nodb + nodata + ["the game recording which journalAck it loaded (I-1)"
-                              if miss3 else ""]
+    needs3 = nodb + nodata + [f"app table for {k}" for k in ("journal_records", "tev_stage7")
+                              if db and k not in have] + [
+        "the game recording which journalAck it loaded (I-1)" if miss3 else ""]
     needs3 = [n for n in needs3 if n]
     out["C3"] = _c(_status(needs3, denom == 0,
                            share is not None and share >= IMPORTED_SHARE and not_acked == 0
@@ -710,8 +737,7 @@ def criteria(game: dict, db: dict | None, instruments: dict,
                + j["overflow_window_unknown"]["unreadable_lines"])
     out["C5"] = _c(_status(noscan, j["made_in_ring"] == 0 and sc["n"] == 0, unnamed == 0),
                    {"unknown_without_cause": unnamed,
-                    "executions_not_confirmed": {k: v for k, v in j["sent"]["by_status"].items()
-                                                 if k != "confirmed"},
+                    "executions_not_confirmed": j["sent"]["not_confirmed_by_cause"],
                     "aborted_or_failed_scans": sc["unknown_by_cause"],
                     "overflow": j["lost_counted_by_addon"], "mails": ml["states"]},
                    "every unknown result, aborted scan and overflow has a cause; none is"
@@ -743,9 +769,9 @@ def report(pbf_text: str, afs_text: str | None = None, data_text: str | None = N
            deployed: dict | None = None, now: int | None = None) -> dict:
     snap = game_snapshot(pbf_text, afs_text, data_text)
     game = game_states(snap, since, until)
-    db = db_states(conn, region, since, until) if conn is not None else None
-    inst = instruments_since(snap, deployed)
     own = _own_installs(snap)
+    db = db_states(conn, region, since, until, own) if conn is not None else None
+    inst = instruments_since(snap, deployed)
     crit = criteria(game, db, inst, {i: s for i, s in snap["acks"].items() if i in own})
     # bulky working lists stay out of the report (their counts are in it)
     game["journal"].pop("ring_keys", None)
@@ -859,6 +885,30 @@ def _read(path: str | None) -> str | None:
         return f.read()
 
 
+def open_db_ro(path: Path) -> sqlite3.Connection:
+    """A read-only connection to a copy of the app's database: history.db
+    with the addon.db and stats.db next to it, or a backup history-<t>.db
+    with its addon-<t>.db and stats-<t>.db. A part the history file says was
+    split from it but that is missing is refused (its tables would read as
+    absent)."""
+    path = Path(path).resolve()
+    if not path.is_file():
+        raise OSError(f"no database at {path}")
+    conn = sqlite3.connect(dbfiles.uri(path, "ro"), uri=True)
+    try:
+        stamp = path.stem[len("history-"):] if path.stem.startswith("history-") else None
+        for part in dbfiles.split_parts(conn):
+            other = (path.with_name(f"{part}-{stamp}.db") if stamp
+                     else dbfiles.part_path(path, part))
+            if not other.is_file():
+                raise OpsError(f"{other.name} is missing next to {path.name}")
+            conn.execute(f"ATTACH DATABASE ? AS {part}", (dbfiles.uri(other, "ro"),))
+    except (OpsError, sqlite3.Error):
+        conn.close()
+        raise
+    return conn
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="10G.4-A first-week report (read only)")
     ap.add_argument("--pbf", required=True, help="a copy of PriceBrokerForever.lua")
@@ -888,18 +938,13 @@ def main(argv=None) -> int:
         if args.baseline:
             rep = baseline(pbf, afs, data)
         else:
-            conn = None
-            if args.db:
-                db_path = Path(args.db).resolve()
-                if not db_path.is_file():
-                    raise OSError(f"no database at {db_path}")
-                conn = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
+            conn = open_db_ro(Path(args.db)) if args.db else None
             try:
                 rep = report(pbf, afs, data, conn, args.region, args.since, until)
             finally:
                 if conn is not None:
                     conn.close()
-    except (OpsError, OSError, sqlite3.Error) as exc:
+    except (OpsError, OSError, sqlite3.Error, ValueError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     Path(args.out).write_text(json.dumps(rep, indent=1, sort_keys=True, default=str),

@@ -2459,8 +2459,9 @@ another addon look the same as a lost record, so these are listed, never counted
 <p><b>Criteria C1-C7</b> are fixed by the plan the Product Owner approved and are not
 settings: C1 no record lost as detected; C2 no duplicate or unresolved conflict; C3 at least
 95 % of records imported within 24 hours (record time to import time, an upper bound: the save
-time is not recorded) and nothing pending too long; C4 the independent detectors explained;
-C5 every unknown has a cause; C6 no economic change (checked on the code, not in the data);
+time is not recorded), nothing pending too long, every imported record acknowledged three
+hours after its import and the Test Center's stage 7 (receipt loaded) for every run imported in
+the week; C4 the independent detectors explained; C5 every unknown has a cause; C6 no economic change (checked on the code, not in the data);
 C7 at least 3 play sessions and 30 decisions. Each is pass, fail, not evaluable (the evidence
 it needs is missing) or not enough data; a criterion is never a pass while evidence its rule needs is missing (the
 app's database, the won mails for C4, the game's record of the acknowledgement it loaded for
