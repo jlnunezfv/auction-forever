@@ -50,7 +50,10 @@ class SyncHealthPage(Page):
 
         from .. import broker_export
         data_file = Path(addons) / broker_export.DATA_ADDON / "Data.lua" if addons else None
-        return synchealth.report(conn, files, installed, region=region, data_file=data_file)
+        result = synchealth.report(conn, files, installed, region=region, data_file=data_file)
+        from .. import opsacceptance
+        result["ops"] = opsacceptance.week_card(conn, region, files, data_file)
+        return result
 
     def refresh(self) -> None:
         addons, saved = self._paths()
@@ -58,5 +61,6 @@ class SyncHealthPage(Page):
                         channel="synchealth")
 
     def show_report(self, result) -> None:
-        self.body.setHtml(synchealth.render_html(result) if result
-                          else "<p>No database yet.</p>")
+        from .. import opsacceptance
+        self.body.setHtml(synchealth.render_html(result) + opsacceptance.render_html(
+            result.get("ops") or {}) if result else "<p>No database yet.</p>")

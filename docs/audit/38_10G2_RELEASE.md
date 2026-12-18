@@ -2,12 +2,16 @@
 
 ## Status
 
-- **Release candidate rc4** (PR 140, draft): head `f0ce9548f18514ca25d7e7e636547555d640a077`. This is main `6a55399` plus the version bump and the S1 fixes.
+- **Published** on 18-12-2026 at 07:14 UTC, by the Product Owner's authorization of 07:13 UTC: PR 140 merged at its head `fa52bc8dba8f34651b7f7e5dab51ac625c51797b` (rc4 `f0ce9548f18514ca25d7e7e636547555d640a077` plus this report). Merge commit: main `d6a86699b1161e36da0773229ff3d7a1b99e433d`. The `addon/` tree of main is identical to rc4's (git tree `79a28b60…`).
+- **Published combination: app 2.0.535, Price Broker Forever 2.12.0, Auction Forever Scanner 1.10.0** (Product Owner decision, 18-12-2026 07:13 UTC). S1 ran with app 2.0.535. The manual G1 test of the app was omitted by Product Owner decision.
 - **Acceptance**: 10G.2 was accepted by Product Owner decision on 18-12-2026 at 07:05 UTC:
   - S1 was accepted on the evidence of TC-01 to TC-05, with reservations (§5).
   - S2 to S6 were "accepted by Product Owner decision, without manual execution".
   - Merge approval is not deployment acceptance. Deviations will be detected in real use and by data analysis (10G.4).
-- **Publication**: merging PR 140 publishes the release, because the app's addon updater offers builds of `main`. Publication needs the Product Owner's explicit authorization.
+- **Publication**: merging PR 140 published the release, because the app's addon updater offers builds of `main`.
+  - Build addon run [50246425180](https://github.com/jlnunezfv/auction-forever/actions/runs/50246425180) on main `d6a86699`: green. Artifacts `PriceBrokerForever` 17203842112 and `AuctionForeverScanner` 17203438961.
+  - **Verified on the builds of main:** these two are the newest non-expired artifacts of `main` with those names, which is the rule the updater applies (`addon_install.latest_build`, branch `main`).
+  - **Still to verify from the app:** that its Price Broker and Scanner version buttons offer 2.12.0 and 1.10.0. Nobody has checked this in the app yet.
 
 ## 1. Versions
 
@@ -16,7 +20,7 @@
 | Price Broker Forever | 2.11.0 | **2.12.0** | Chat at login: "Price Broker Forever v2.12.0 loaded - ... - tabs AF-Sell / AF-Buy - /pbf for details." |
 | Auction Forever Scanner | 1.9.0 | **1.10.0** | Chat at login: "Auction Forever Scanner v1.10.0 loaded"; `/afs diag` |
 | OribosExchange (TSM bridge, ships with Price Broker) | 1.1.0 | 1.1.0 | unchanged |
-| Desktop app | 2.0.532 accepted | **2.0.535 recommended** (§4) | window title "Auction Forever 2.0.535"; database version 30 |
+| Desktop app | 2.0.532 accepted | **2.0.535** (published combination, §4) | window title "Auction Forever 2.0.535"; database version 30 |
 
 rc1 to rc4 all carry 2.12.0 / 1.10.0. Only rc4 has both of these:
 - the load line ends in "tabs AF-Sell / AF-Buy";
@@ -96,7 +100,7 @@ Unchanged:
 
 ## 4. Which app to distribute
 
-Recommendation: **2.0.535** (main `00bc87e`, run 50091927203, exe SHA-256 `54af132d734d70ca670585287fcc531b304938beec623e4c206d968e470a386d`).
+**Decided by the Product Owner (18-12-2026 07:13 UTC): 2.0.535** (main `00bc87e`, run 50091927203, exe SHA-256 `54af132d734d70ca670585287fcc531b304938beec623e4c206d968e470a386d`).
 
 - S1 ran with 2.0.535, and the evidence round trip (import, receipt, verdicts) worked with it.
 - Compared with the accepted 2.0.532, 2.0.535 adds only the A/B wording R1–R6 (PR 141). That is presentation text, independently reviewed.
@@ -104,7 +108,9 @@ Recommendation: **2.0.535** (main `00bc87e`, run 50091927203, exe SHA-256 `54af1
 - Merging PR 140 does not build a new app: it changes no file under `downloader/` or `docs/audit/tests/`.
 - Both apps write `compat.addonMin = "2.11.0"`, so either one accepts 2.12.0.
 
-Accepting 2.0.535 is the Product Owner's decision. If it is not accepted, 2.0.532 works with this release as well.
+The Product Owner chose 2.0.535. 2.0.532 stays accepted and works with this release as well.
+
+The exe artifact of build 535 (17135466468) expires on 31-12-2026, or earlier if three newer `main` exes are built ("Clean artifacts" keeps the 3 newest). Keep a copy of the installed exe if that build must stay available.
 
 ## 5. Accepted reservations (S1)
 
@@ -115,7 +121,7 @@ These have no evidence in files:
 - the AF-Sell footer on rc4;
 - the rc4 UI.lua SHA on the installed copy.
 
-The app used was 2.0.535, not the planned 2.0.532. The 10G.4 first-week data checks cover the capture-related reservations.
+The app used was 2.0.535, not the planned 2.0.532; the Product Owner then chose 2.0.535 for the release. The 10G.4 first-week data checks cover the capture-related reservations.
 
 ## 6. Installation
 
