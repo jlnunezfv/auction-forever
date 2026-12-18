@@ -163,10 +163,11 @@ function UIx.BuildTestsPage(page)
     end)
     page.adhocButton:SetPoint("LEFT", page.adhocBox, "RIGHT", 6, 0)
     page.rows = {}
-    for i = 1, 14 do
+    -- 16 rows (the whole catalog, review rc4b P2-c), 17 px apart
+    for i = 1, 16 do
         local b = CreateFrame("Button", nil, page)
-        b:SetSize(200, 18)
-        b:SetPoint("TOPLEFT", page, "TOPLEFT", 4, UIx.LIST_Y - (i - 1) * 20)
+        b:SetSize(200, 16)
+        b:SetPoint("TOPLEFT", page, "TOPLEFT", 4, UIx.LIST_Y - (i - 1) * 17)
         b.text = AF.Label(b)
         b.text:SetAllPoints(b)
         b.text:SetWordWrap(false)
@@ -207,6 +208,9 @@ function UIx.BuildTestsPage(page)
     page.why = AF.Label(page)
     page.why:SetWidth(326)
     page.why:SetHeight(UIx.WHY_H)
+    if page.why.SetMaxLines then
+        page.why:SetMaxLines(3)   -- a longer reason ends in "..." (review rc4b P2-a)
+    end
     UIx.LayoutBottom(page, 0)
 end
 

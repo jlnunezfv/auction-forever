@@ -186,5 +186,19 @@ class AFWindowTestsPageLayoutTest(TestCenterCase):
                 self.assertEqual(self.problems(f"tests-{self.plan[i - 1]}"), [])
 
 
+
+class AFWindowWholeCatalogLayoutTest(AFWindowTestsPageLayoutTest):
+    # the app may prepare the whole catalog: every test gets a row (rc4b P2-c)
+    plan = ("TC-01", "TC-02", "TC-03", "TC-04", "TC-05", "J-14", "S-10", "S-16", "J-17", "J-15", "J-16",
+            "J-10", "J-20", "B-05", "I-04", "RESTORE")
+
+    def test_every_test_has_a_row(self):
+        self.ns.AF.Show("tests")
+        page = self.lua.globals().AuctionForeverFrame.pages["tests"]
+        shown = [page.rows[i].text.text for i in range(1, len(self.plan) + 1) if page.rows[i].shown]
+        self.assertEqual(len(shown), 16)
+        self.assertEqual(self.problems("tests-whole-catalog"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
