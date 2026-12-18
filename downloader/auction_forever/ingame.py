@@ -63,6 +63,8 @@ class CheckResult:
     new_scans: int = 0
     new_mails: int = 0      # mailbox results (sold / expired / cancelled) stored
     rematched: int = 0
+    new_won_mails: int = 0  # 10G.4-B: won mails stored as purchase evidence
+    won_recovery: dict = field(default_factory=dict)   # wonmails.recover, once per database
     problem: str = ""
     warnings: list[str] = field(default_factory=list)   # PR 5: data lost before import
 
@@ -77,6 +79,8 @@ class CheckResult:
         text = f"In-game scans: new addon file copied, {self.new_scans} new scan(s) imported"
         if self.new_mails:
             text += f", {self.new_mails} new mailbox result(s)"
+        if self.new_won_mails:
+            text += f", {self.new_won_mails} new won auction mail(s) kept as purchase evidence"
         if self.deleted:
             text += " and the file removed from SavedVariables"
         if self.warnings:
@@ -623,7 +627,7 @@ class _MailIndex:
 
     def __init__(self, conn, region: str):
         self.by_id: dict = defaultdict(list)
-        for table in ("my_auction_results", "my_mail_skipped"):
+        for table in ("my_auction_results", "my_mail_skipped", "my_won_mails"):
             try:
                 rows = conn.execute(f"SELECT character, mail_key FROM {table} WHERE region=?",
                                     (region,)).fetchall()
@@ -775,6 +779,7 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
         conn.commit()
         imported = []
         new_mails: list[MailResult] = []
+        won_found: list[tuple] = []
         done: list[tuple] = []
         for source in result.files:
             try:
@@ -843,6 +848,8 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             imported += ids
             result.new_scans += len(ids)
             new_mails += mails  # stored after the matching: it tells the house
+            # 10G.4-B: won mails keep the file they were first read from
+            won_found += [(m, digest, str(source)) for m in mails if m.outcome == "won"]
             # review P0-14: the file counts as read (hash, time) only once its mails
             # are stored too, below: an import stopped before that reads it again
             done.append((source, digest, mtime, damaged))
@@ -867,6 +874,16 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
                 from .history import mark_own_results, write_tx
                 with write_tx(conn):
                     mark_own_results(conn, result.new_mails)
+        # 10G.4-B (docs/audit/42): won mails are purchase evidence, never a purchase
+        from . import wonmails
+        if won_found:
+            step("storing the mails of the auctions you won")
+            result.new_won_mails = wonmails.import_won(conn, won_found, region, now)
+        else:
+            wonmails.relink(conn, region, now)   # a purchase imported since may fit now
+        kept = sorted(p for p in (Path(data_dir) / "addon-files").glob("*") if p.is_file())
+        result.won_recovery = wonmails.recover(conn, list(result.files) + kept, region, now,
+                                               log_step=step)
         step("matching your sales with the API")
         match_mails(conn, region, int(now) - MAIL_REMATCH_DAYS * 86400)
         for source, digest, mtime, damaged in done:

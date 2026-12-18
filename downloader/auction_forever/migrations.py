@@ -482,6 +482,16 @@ def _v30(conn: sqlite3.Connection) -> None:
     conn.execute("SELECT COUNT(*) FROM sync_publish_log").fetchone()
 
 
+@step(31, "keep the mails of the auctions you won as evidence of your purchases")
+def _v31(conn: sqlite3.Connection) -> None:
+    """10G.4-B (docs/audit/42): additive only. my_won_mails (addon.db) comes
+    with the schema and starts empty; the next in-game import reads the won
+    mails still in the Scanner's file and the kept copies once
+    (wonmails.recover). No existing row is changed: no purchase, budget,
+    limit or price."""
+    conn.execute("SELECT COUNT(*) FROM my_won_mails").fetchone()
+
+
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
                "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
                "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",

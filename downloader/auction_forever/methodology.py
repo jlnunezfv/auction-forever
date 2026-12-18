@@ -2432,6 +2432,29 @@ failure is one row) and one per Data.lua written or failed, kept 90 days; the ne
 each file and the newest publication always stay. No row is evidence and nothing here is a
 verdict.</p>
 """),
+        ("wonmails", "44. Won auction mails as purchase evidence (10G.4-B)", f"""
+<p>The Scanner reads every auction house mail. The "Auction won" invoices (what you bought) are
+stored as <b>purchase evidence</b>, apart from your purchases: a won mail never creates a
+purchase and never changes a budget, a limit, a cost or a price. Each mail keeps the saved file
+it was first read from (its SHA-256 and path) and the Scanner's own mail key; the same file
+read again, or the same mail in a later file, adds nothing. Once stored, the mail is listed in
+the note that lets the Scanner free its copy, like sold, expired and cancelled mails.</p>
+<p><b>Link to a purchase.</b> A mail is linked to a purchase of the Buy tab (or typed by hand;
+never a paper trade) only when exactly one purchase fits it and that purchase fits no other
+mail. A purchase fits when it is of the same item and suffix, by the same character (a
+purchase typed by hand fits any), of the same quantity, at a unit price within
+{v("won_mail_price_tolerance")} copper of the paid price / quantity, and within
+{v("won_mail_window_hours")} hours of the mail's time. Otherwise the mail stays unlinked with
+its reason: no purchase near it; purchases near it of another quantity or price; several
+purchases fit; the one purchase that fits also fits another mail; the purchases that fit are
+already linked; the item is not known; the purchase it was linked to was deleted. A link,
+once made, is kept; unlinked mails are looked at again at every in-game import.</p>
+<p><b>Older mails.</b> Before this change the app never read won mails, so the Scanner kept
+them. At the first in-game import after the update the app reads, once and read only, the won
+mails still in the Scanner's saved files and in the copies it keeps (data/addon-files).</p>
+<p>Data &amp; health &gt; Sync &amp; health counts them by link state and reason and lists the
+unlinked ones.</p>
+"""),
     ]
 
 

@@ -379,6 +379,37 @@ CREATE TABLE IF NOT EXISTS my_mail_skipped (
     PRIMARY KEY (region, character, mail_key)
 );
 
+-- Purchase evidence (10G.4-B, migration 31, report docs/audit/42): the "Auction
+-- won" invoices the Scanner reads in the mailbox. Kept as they came, with the
+-- file they came from; never a purchase of its own (my_buys is not written).
+-- A mail is linked to a purchase only when exactly one purchase fits it and
+-- that purchase fits no other mail (wonmails.py); otherwise link_reason says why.
+CREATE TABLE IF NOT EXISTS my_won_mails (
+    region        TEXT NOT NULL,
+    character     TEXT NOT NULL,
+    mail_key      TEXT NOT NULL,     -- the Scanner's stable key (also its acknowledgement)
+    received_at   INTEGER NOT NULL,  -- estimated by the game from the days left
+    house_label   TEXT,
+    realm         TEXT,
+    item_id       INTEGER,           -- NULL when neither the link nor the name tells it
+    suffix        TEXT NOT NULL DEFAULT '',
+    item_name     TEXT,
+    quantity      INTEGER,
+    gross         INTEGER,           -- copper paid for the whole stack (invoice bid)
+    unit_price    INTEGER,           -- gross / quantity, rounded
+    seller        TEXT,
+    source_sha256 TEXT NOT NULL,     -- the saved file (or kept copy) it was first read from
+    source_path   TEXT NOT NULL,
+    imported_at   INTEGER NOT NULL,
+    link_state    TEXT NOT NULL DEFAULT 'unlinked',  -- linked / unlinked
+    link_reason   TEXT,              -- wonmails.REASONS
+    buy_id        INTEGER,           -- my_buys.id, only when linked
+    candidates    INTEGER,           -- purchases that fit at the last check
+    checked_at    INTEGER,           -- last time the link was looked for
+    PRIMARY KEY (region, character, mail_key)
+);
+CREATE INDEX IF NOT EXISTS ix_my_won_mails_buy ON my_won_mails (region, buy_id);
+
 -- Items you follow in the window (Watchlist), with optional price alerts:
 -- a tray notice when the lowest price listed is at or below alert_price, or
 -- at least alert_below_normal (0.2 = 20 %) under its usual lowest price.

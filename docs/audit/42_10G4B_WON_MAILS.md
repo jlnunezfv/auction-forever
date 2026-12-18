@@ -1,0 +1,139 @@
+# 42. 10G.4-B (1 of 2): won auction mails as purchase evidence
+
+Status: **implementation PR, unmerged.** It merges only after an independent review and the
+Product Owner's authorization of the exact SHA, and after 10G.4-A (report 40).
+
+PO decision (18-12, decision 4): store the won auction mails as evidence of purchases with
+migration 31, in a separate PR; keep their provenance; no duplicates when the same file is
+imported again; check which historical mails are still in SavedVariables (the 42 found) and
+recover the ones that can be imported with the same logic; link a mail to a purchase only when
+unambiguous, otherwise keep it unlinked with a visible reason; never create purchases or change
+budgets, limits or prices; test the upgrade from v30 with data, repeated import, second start,
+and exact, ambiguous and missing matches.
+
+Plan reference: `/mnt/project-files/phase0/pr10g4/PLAN_10G4_G2.md` §2.4 (gap A-1) and §4.
+
+## 1. The gap
+
+The Scanner reads every auction house mail into `mailResults`, including "Auction won"
+invoices (`outcome = "won"`, Mail.lua: `invoiceType == "buyer"`). The app imported only
+`ingame.MAIL_OUTCOMES = ("sold", "expired", "cancelled")`. Won mails were never stored and
+never listed in the Scanner's acknowledgement (`AuctionForeverScanner_Imported.mails`), so:
+
+* there was no second source for purchases: the only purchase record was Price Broker's own
+  `buyLog` (`my_buys`), so a purchase it failed to log could not be detected;
+* the 42 won mails of the real file (05-12 to 15-12, count from the 10G.4 plan) stayed whole in
+  `AuctionForeverScanner.lua` until the 5,000-result cap.
+
+## 2. What changes
+
+| Part | Change |
+|---|---|
+| Schema | New table `my_won_mails` in addon.db (`dbfiles.ADDON_TABLES`). Primary key `(region, character, mail_key)`. Columns: mail time, house, realm, item id + suffix + name, quantity, gross (invoice bid), unit price, seller, **`source_sha256`, `source_path`** (the file the mail was first read from), `imported_at`, `link_state`, `link_reason`, `buy_id`, `candidates`, `checked_at`. |
+| Migration 31 | Additive only: the table comes with the schema and starts empty. No existing row is changed. |
+| `wonmails.py` (new) | `import_won` (store + provenance + dedupe), `relink` (link rule below), `recover` (one-time read of the historical files), `summary` (counts + unlinked list). |
+| `ingame.check` | Collects the won mails of each file read with that file's SHA-256 and path; stores them after the other mails; relinks at every check (a purchase imported later may fit); runs `recover` once per database. `CheckResult` reports the new won mails. |
+| `ingame._MailIndex` | Also knows the won mails, so a second read of a won mail by a Scanner before 1.7.0 goes to `my_mail_skipped`, as for other mails. |
+| `scanner_note.collect` | The acknowledgement lists the stored won mails, so the Scanner may free them (Imported.lua is unchanged: it trims any listed key). |
+| Sync & health | New "Won auction mails (purchase evidence)" block: total, period, linked / not linked, counts per reason, newest 50 unlinked mails with their reason; an *info* issue while any mail is unlinked. |
+| Settings (tuning, group "work") | `won_mail_window_hours` (3.0) and `won_mail_price_tolerance` (1 copper). Not economic: they are left out of the pinned defaults digest and checked by value, like the 10G.2-D sync thresholds. |
+| Methodology | Section 44 (and docs/methodology.md). |
+
+Nothing reads `my_won_mails` for a statistic, an export, a budget, a cost basis or a price. The
+flag-off equivalence scenario lists it with the other additive history tables.
+
+## 3. Link rule
+
+A purchase **fits** a mail when all of these hold:
+
+* same region; `my_buys.paper = 0` (a paper trade never fits);
+* same item id and suffix;
+* same character (case-insensitive), or the purchase has no character (typed by hand);
+* same quantity;
+* unit price within `won_mail_price_tolerance` copper of `gross / quantity`;
+* bought within `won_mail_window_hours` of the mail's estimated time.
+
+A mail is **linked** only when exactly one purchase fits it, that purchase is not linked to
+another mail, and that purchase fits no other unlinked mail. A link, once made, is kept. Every
+other mail stays **unlinked** with one reason:
+
+| Reason | Meaning |
+|---|---|
+| `one_purchase` | (linked) exactly one purchase fits this mail and no other mail |
+| `no_purchase` | no purchase of this item by this character near the mail's time |
+| `purchase_differs` | purchases of this item near this time, but none with the same quantity and unit price |
+| `several_purchases` | several purchases fit this mail |
+| `purchase_shared` | the one purchase that fits also fits another mail |
+| `purchase_linked_elsewhere` | the purchases that fit are already linked to other mails |
+| `item_unknown` | the mail tells neither the item's link nor a known item name |
+| `no_quantity_or_price` | the mail has no quantity or no price |
+| `purchase_removed` | the purchase it was linked to was deleted |
+
+The rule never picks "the closest" purchase: identical purchases with identical mails stay
+unlinked (`several_purchases` / `purchase_shared`). That is deliberate: a wrong link would
+attribute a mail to another purchase.
+
+Expected limitation (to be measured on real data): a commodity bought in one click from
+several sellers may arrive as several mails of part of the quantity, while the buy log holds
+one purchase of the whole quantity. Those mails end as `purchase_differs`, not linked.
+
+## 4. Provenance and duplicates
+
+* `source_sha256` / `source_path` are those of the first file that held the mail. The same
+  mail key read again from the same file or a later one adds nothing (`INSERT OR IGNORE` on
+  the primary key, plus an in-memory set of stored keys).
+* The Scanner's mail key is stable since 1.7.0 (`Mail.StableSignature`); identical purchases
+  get distinct keys (`+` per identical mail), so they are kept apart.
+
+## 5. Historical mails (recovery)
+
+Won mails were never acknowledged, so the Scanner should still hold all of them. At the first
+in-game import after the update, `wonmails.recover` reads, **once** (meta `won_mails_recovered`)
+and read only:
+
+* the Scanner's saved files the import already finds (`ingame.saved_variables_files`);
+* the copies the app keeps in `data/addon-files` (up to 10 per account, plus the one `.bad`
+  copy).
+
+Their won mails go through `import_won` with the same logic; a file that cannot be read is
+counted and skipped. The provenance of a recovered mail is the file it was found in.
+
+### 5.1 Real-data check
+
+Evidence script (read only): `docs/audit/evidence/pr10g4b_won_mails_check.py --scanner <file>
+[--scanner <copy> ...] --db <history.db>`. It opens the database with `immutable=1`, copies the
+purchases and item names into a scratch database in a temporary folder and runs `import_won`
+twice there (first import, repeated import).
+
+**Result on the PO's real file: pending.** The device was not reachable from this thread when
+the PR was opened. The result will be added here (file SHA-256, won mails per file, first /
+repeated import counts, link state per reason) before review.
+
+## 6. Tests
+
+`downloader/tests/test_won_mails.py`:
+
+| Test | Covers |
+|---|---|
+| `test_table_lives_in_addon_db_and_migration_31_is_registered` | table placement, no migration gap |
+| `test_upgrade_from_v30_keeps_every_existing_row` | a v30 database with purchases and results: migration 31 runs, every other table's content hash unchanged; second start runs nothing |
+| `test_exact_match_links_and_changes_no_purchase` | exact match linked, provenance stored, no other table changed |
+| `test_ambiguous_and_missing_matches_stay_unlinked_with_a_reason` | several purchases, one purchase for two identical mails, no purchase, purchase differs, paper trade ignored; no other table changed |
+| `test_a_purchase_imported_later_links_and_a_link_is_kept` | relink after a later buy-log import; a link is not moved |
+| `test_linked_elsewhere_and_removed_purchase` | `purchase_linked_elsewhere`, `purchase_removed` |
+| `test_repeated_import_and_provenance_of_the_first_file` | repeated import adds nothing; provenance stays the first file; other outcomes / regions ignored |
+| `test_scanner_acknowledgement_lists_won_mails` | the Scanner is told it may free them |
+| `test_check_imports_won_mails_once_across_restarts_and_recovers_copies` | full `ingame.check`: file import, recovery from a kept copy (provenance = the copy), second start with a changed file adds nothing, Sync & health block and issue |
+
+Existing tests updated: migration lists end at 31; `test_scanner_note` now expects the won mail
+to be acknowledged (it asserted the old behaviour, "the won mail is never imported"); the
+pinned defaults test lists the two new settings by value; flag-off scenario skips the new table.
+
+App suite: 1,231 passed, 61 skipped (local); ruff and mypy clean.
+
+## 7. Not in this PR
+
+* No addon change, no version bump.
+* Build identity in the addons and the journal ack-load record: second 10G.4-B PR.
+* Using won mails in accounting or in the 10G.4-A week report: a later decision; report 40 may
+  read `my_won_mails` as a detector once both are merged.

@@ -30,7 +30,8 @@ SKIP_TABLES = ("meta", "kpi_rollup_state", "auction_reopenings", "lifecycle_base
                "ev_trace_collision", "ev_file_state", "test_result_hist", "tc_event", "tc_run",
                "tc_run_rev", "tc_def", "tc_conflict", "tc_rejected", "tc_file_state", "tc_plan",
                "tc_package", "tc_review", "tc_acceptance",
-               "sync_import_log", "sync_publish_log")   # 10G.2-D: additive history
+               "sync_import_log", "sync_publish_log",   # 10G.2-D: additive history
+               "my_won_mails")   # 10G.4-B: purchase evidence, read by no statistic or export
 SKIP_COLUMNS = ("computed_at", "download_seconds", "changed_at", "started_at", "published_at",
                 "available_at")
 

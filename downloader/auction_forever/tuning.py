@@ -106,6 +106,7 @@ GL = "auction_forever.goldledger"
 SY = "auction_forever.syncstate"
 AU = "auction_forever.addonupdate"
 SH2 = "auction_forever.synchealth"
+WM = "auction_forever.wonmails"
 IH = "auction_forever.intrahour"
 HO = "auction_forever.holdout"
 SV = "auction_forever.survival"
@@ -815,6 +816,15 @@ PARAMS: tuple[Param, ...] = (
           "hours", 1, 720, "Price Broker's Sync & health section (in the game) warns when the"
           " app data it loaded is older than this. Sent to the game in Data.lua.",
           ((SH2, "DATA_OLD_HOURS", 1),)),
+    Param("won_mail_window_hours", "work", "Won mails: purchase within (hours)", 3.0, "hours",
+          0.25, 48, "A won auction mail is linked to a purchase of the Buy tab only when the"
+          " purchase was this close to the mail's time and exactly one purchase fits. The mail"
+          " time is estimated by the game from the days left.",
+          ((WM, "MATCH_WINDOW", 3600),)),
+    Param("won_mail_price_tolerance", "work", "Won mails: unit price tolerance (copper)", 1,
+          "int", 0, 100, "A purchase fits a won mail when its unit price differs from the"
+          " mail's paid price / quantity by at most this (rounding).",
+          ((WM, "PRICE_TOLERANCE", 1),)),
     Param("sync_buffer_warn_share", "work", "Sync & health: evidence buffer warning at", 0.75,
           "pct", 0.1, 1.0, "Warn when the game's test evidence buffer (2,000 records) is this"
           " full at a load: when it is full, detail capture stops until the app acknowledges.",
