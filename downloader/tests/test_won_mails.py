@@ -235,3 +235,34 @@ def test_check_imports_won_mails_once_across_restarts_and_recovers_copies(tmp_pa
     html = synchealth.render_html(r)
     assert "Won auction mails" in html and "never creates a purchase" in html
     db.close()
+
+
+def test_a_reused_purchase_id_never_keeps_the_link(tmp_path):
+    # review of PR 144, P1-1: my_buys.id is reused after the newest purchase is deleted
+    db, conn = _db(tmp_path)
+    buy = _buy(conn, AT - 60, 20, 25)
+    wonmails.import_won(conn, [(_won(AT, 20, 500), SHA, "f.lua")], "eu", AT)
+    assert _rows(conn)[0][2:5] == ("linked", "one_purchase", buy)
+    conn.execute("DELETE FROM my_buys WHERE id=?", (buy,))
+    conn.commit()
+    other = _buy(conn, AT + 5 * 86400, 3, 7, item=2589, who="Gorlan")
+    assert other == buy                       # the same id, another purchase
+    wonmails.relink(conn, "eu", AT + 5 * 86400)
+    assert _rows(conn)[0][2:5] == ("unlinked", "purchase_removed", None)
+    # the reason stays while nothing fits; nothing is written when nothing changes
+    checked = conn.execute("SELECT checked_at FROM my_won_mails").fetchone()[0]
+    wonmails.relink(conn, "eu", AT + 6 * 86400)
+    assert conn.execute("SELECT link_reason, checked_at FROM my_won_mails").fetchone() == (
+        "purchase_removed", checked)
+    db.close()
+
+
+def test_a_suffix_mismatch_is_reported_as_differs(tmp_path):
+    db, conn = _db(tmp_path)
+    conn.execute("INSERT INTO my_buys (region, character, bought_at, item_id, suffix, quantity,"
+                 " unit_price, source, paper) VALUES ('eu', 'Jhul', ?, 4306, 'of the Bear', 20,"
+                 " 25, 'buy tab', 0)", (AT,))
+    conn.commit()
+    wonmails.import_won(conn, [(_won(AT, 20, 500), SHA, "f.lua")], "eu", AT)
+    assert _rows(conn)[0][3] == "purchase_differs"
+    db.close()

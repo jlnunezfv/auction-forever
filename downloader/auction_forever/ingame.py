@@ -882,8 +882,12 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
         else:
             wonmails.relink(conn, region, now)   # a purchase imported since may fit now
         kept = sorted(p for p in (Path(data_dir) / "addon-files").glob("*") if p.is_file())
-        result.won_recovery = wonmails.recover(conn, list(result.files) + kept, region, now,
-                                               log_step=step)
+        try:   # once per database; a failure never blocks the import (tried next check)
+            result.won_recovery = wonmails.recover(conn, list(result.files) + kept, region,
+                                                   now, log_step=step)
+        except Exception as exc:   # noqa: BLE001
+            log.warning("Recovering the older won auction mails failed: %s", exc)
+            result.won_recovery = {"error": str(exc)}
         step("matching your sales with the API")
         match_mails(conn, region, int(now) - MAIL_REMATCH_DAYS * 86400)
         for source, digest, mtime, damaged in done:

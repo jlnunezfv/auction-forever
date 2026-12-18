@@ -53,6 +53,11 @@ A purchase **fits** a mail when all of these hold:
 * unit price within `won_mail_price_tolerance` copper of `gross / quantity`;
 * bought within `won_mail_window_hours` of the mail's estimated time.
 
+The same test is applied again at every check to each **linked** mail: if its purchase was
+deleted or no longer fits (a deleted purchase's id can be given to a new purchase, because
+`my_buys.id` has no AUTOINCREMENT), the mail goes back to unlinked with `purchase_removed`.
+Only rows whose state, reason, purchase or candidate count change are written.
+
 A mail is **linked** only when exactly one purchase fits it, that purchase is not linked to
 another mail, and that purchase fits no other unlinked mail. A link, once made, is kept. Every
 other mail stays **unlinked** with one reason:
@@ -67,7 +72,7 @@ other mail stays **unlinked** with one reason:
 | `purchase_linked_elsewhere` | the purchases that fit are already linked to other mails |
 | `item_unknown` | the mail tells neither the item's link nor a known item name |
 | `no_quantity_or_price` | the mail has no quantity or no price |
-| `purchase_removed` | the purchase it was linked to was deleted |
+| `purchase_removed` | the purchase it was linked to was deleted or no longer fits it (kept while nothing else fits) |
 
 The rule never picks "the closest" purchase: identical purchases with identical mails stay
 unlinked (`several_purchases` / `purchase_shared`). That is deliberate: a wrong link would
@@ -96,7 +101,9 @@ and read only:
   copy).
 
 Their won mails go through `import_won` with the same logic; a file that cannot be read is
-counted and skipped. The provenance of a recovered mail is the file it was found in.
+counted and skipped (it is not tried again: the recovery runs once). Scans already stored are
+parsed without their auctions. Any error of the recovery is logged and never stops the import;
+the recovery is then tried again at the next check. The provenance of a recovered mail is the file it was found in.
 
 ### 5.1 Real-data check
 
@@ -104,6 +111,10 @@ Evidence script (read only): `docs/audit/evidence/pr10g4b_won_mails_check.py --s
 [--scanner <copy> ...] --db <history.db>`. It opens the database with `immutable=1`, copies the
 purchases and item names into a scratch database in a temporary folder and runs `import_won`
 twice there (first import, repeated import).
+
+The script opens the database with `immutable=1` (the app may be running), which ignores the
+WAL: purchases not yet checkpointed into addon.db are not seen. Run it with the app closed for
+an exact purchase list.
 
 **Result on the PO's real file: pending.** The device was not reachable from this thread when
 the PR was opened. The result will be added here (file SHA-256, won mails per file, first /
@@ -129,9 +140,28 @@ Existing tests updated: migration lists end at 31; `test_scanner_note` now expec
 to be acknowledged (it asserted the old behaviour, "the won mail is never imported"); the
 pinned defaults test lists the two new settings by value; flag-off scenario skips the new table.
 
-App suite: 1,231 passed, 61 skipped (local); ruff and mypy clean.
+App suite: 1,233 passed, 61 skipped (local); ruff and mypy clean.
 
-## 7. Not in this PR
+## 7. Independent review
+
+Review of 903d79f by a fresh agent: `/mnt/project-files/phase0/pr10g4/reviews/pr144_review.md`.
+0 P0, 1 P1, 10 P2.
+
+| Finding | Resolution |
+|---|---|
+| P1-1 a link survived when its purchase was deleted and the id reused | fixed: every linked mail is re-checked against its purchase's content (`_fits`); test `test_a_reused_purchase_id_never_keeps_the_link` |
+| P2-1 recovery parsed every scan's auctions | fixed: scans already stored are parsed without auctions |
+| P2-2 recovery errors not contained | fixed: any exception is logged, the import goes on, the recovery is retried next check |
+| P2-3 unreadable kept copies never retried | kept as is (documented in §5): the recovery is one-time by design |
+| P2-4 `purchase_removed` overwritten | fixed: kept while nothing fits |
+| P2-5 writes on every check | fixed: only changed rows are written |
+| P2-6 dead `in_tx` parameter | removed |
+| P2-7 truthset `second_reads_kept_apart` counted won second reads | fixed: won keys excluded |
+| P2-8 suffix mismatch reported as `no_purchase` | fixed: `purchase_differs`; test added |
+| P2-9 evidence script: WAL ignored, report pending | documented (§5.1); real-data result pending |
+| P2-10 provenance path of a kept copy may later be deleted | accepted: the SHA-256 identifies the content |
+
+## 8. Not in this PR
 
 * No addon change, no version bump.
 * Build identity in the addons and the journal ack-load record: second 10G.4-B PR.

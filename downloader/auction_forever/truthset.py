@@ -313,8 +313,9 @@ def mail_duplicates(conn, region: str, posts: list, mails: list,
     deletion or merging: a feasible allocation does not prove the mails are
     distinct transactions, an infeasible one does not prove a duplicate."""
     from .ingame import SAME_MAIL_SECONDS, mail_identity, mail_key_fields, mail_taken
-    skipped = conn.execute("SELECT COUNT(*) FROM my_mail_skipped WHERE region=?",
-                           (region,)).fetchone()[0]
+    # 10G.4-B: second reads of won mails are not results (my_won_mails)
+    skipped = conn.execute("SELECT COUNT(*) FROM my_mail_skipped WHERE region=?"
+                           " AND mail_key NOT LIKE '%:won|%'", (region,)).fetchone()[0]
     groups: dict = defaultdict(list)
     no_key = 0
     plus = 0

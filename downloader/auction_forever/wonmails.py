@@ -63,58 +63,85 @@ REASONS = {
 }
 
 
+def _fits(mail: dict, buy: tuple) -> bool:
+    """Whether a purchase (character, bought_at, item_id, suffix, quantity,
+    unit_price, paper) fits a mail: same item and suffix, same character (a
+    purchase typed by hand has none: it may be anyone's), same quantity, unit
+    price within PRICE_TOLERANCE, bought within MATCH_WINDOW, not paper."""
+    who, at, item, suffix, qty, unit, paper = buy
+    return (not paper and item == mail["item_id"] and (suffix or "") == (mail["suffix"] or "")
+            and (not who or who.lower() == (mail["character"] or "").lower())
+            and qty == mail["quantity"] and abs(unit - mail["unit_price"]) <= PRICE_TOLERANCE
+            and abs(at - mail["received_at"]) <= MATCH_WINDOW)
+
+
 def _candidates(conn, region: str, mail: dict, taken: set) -> tuple[list[int], bool, bool]:
     """(ids of the purchases that fit the mail and are not linked to another
     mail (`taken`), whether any purchase fits at all, whether any purchase of
     the item by the character was near it at all)."""
     near = conn.execute(
-        "SELECT id, quantity, unit_price, character FROM my_buys WHERE region=? AND paper=0"
-        " AND item_id=? AND suffix=? AND bought_at BETWEEN ? AND ?",
-        (region, mail["item_id"], mail["suffix"] or "", mail["received_at"] - MATCH_WINDOW,
+        "SELECT id, character, bought_at, item_id, suffix, quantity, unit_price, paper"
+        " FROM my_buys WHERE region=? AND paper=0 AND item_id=? AND bought_at BETWEEN ? AND ?",
+        (region, mail["item_id"], mail["received_at"] - MATCH_WINDOW,
          mail["received_at"] + MATCH_WINDOW)).fetchall()
     who = (mail["character"] or "").lower()
-    # a purchase typed by hand has no character: it may be anyone's
-    near = [r for r in near if not r[3] or r[3].lower() == who]
-    fit = [r[0] for r in near
-           if r[1] == mail["quantity"] and abs(r[2] - mail["unit_price"]) <= PRICE_TOLERANCE]
+    near = [r for r in near if not r[1] or r[1].lower() == who]
+    fit = [r[0] for r in near if _fits(mail, r[1:])]
     return [b for b in fit if b not in taken], len(fit) > 0, bool(near)
 
 
-def relink(conn: sqlite3.Connection, region: str, now: float | None = None,
-           in_tx: bool = False) -> int:
-    """Look for the purchase of every unlinked won mail. Returns how many were
-    linked now. in_tx: the caller's addon.db transaction is open."""
+_COLS = ("character", "mail_key", "received_at", "item_id", "suffix", "quantity",
+         "unit_price", "link_state", "link_reason", "buy_id", "candidates")
+
+
+def relink(conn: sqlite3.Connection, region: str, now: float | None = None) -> int:
+    """Look for the purchase of every unlinked won mail, and check that every
+    linked mail's purchase still exists and still fits it (a deleted
+    purchase's id can be given to a new one: review of PR 144, P1-1). Only
+    rows whose state, reason, purchase or candidate count change are
+    written. Returns how many were linked now."""
     now = int(time.time() if now is None else now)
     try:
-        linked = {buy for (buy,) in conn.execute(
-            "SELECT buy_id FROM my_won_mails WHERE region=? AND link_state='linked'",
-            (region,))}
-        todo = [dict(zip(("character", "mail_key", "received_at", "item_id", "suffix",
-                          "quantity", "unit_price"), r)) for r in conn.execute(
-            "SELECT character, mail_key, received_at, item_id, suffix, quantity, unit_price"
-            " FROM my_won_mails WHERE region=? AND link_state='unlinked'", (region,))]
-        gone = [(k, c) for c, k, b in conn.execute(
-            "SELECT character, mail_key, buy_id FROM my_won_mails w WHERE region=?"
-            " AND link_state='linked' AND NOT EXISTS (SELECT 1 FROM my_buys b"
-            " WHERE b.id = w.buy_id)", (region,))]
+        mails = [dict(zip(_COLS, r)) for r in conn.execute(
+            f"SELECT {', '.join(_COLS)} FROM my_won_mails WHERE region=?", (region,))]
+        buys = {r[0]: r[1:] for r in conn.execute(
+            "SELECT id, character, bought_at, item_id, suffix, quantity, unit_price, paper"
+            " FROM my_buys WHERE id IN (SELECT buy_id FROM my_won_mails WHERE region=?"
+            " AND link_state='linked')", (region,))}
     except sqlite3.OperationalError:   # table not there (database before version 31)
         return 0
+    want: dict[tuple, tuple] = {}      # (character, mail_key) -> (state, reason, buy, n)
+    linked: set = set()
+    todo = []
+    for m in mails:
+        ident = (m["character"], m["mail_key"])
+        if m["link_state"] == "linked":
+            buy = buys.get(m["buy_id"])
+            if buy is not None and _fits(m, buy):
+                linked.add(m["buy_id"])
+                continue
+            want[ident] = ("unlinked", "purchase_removed", None, 0)
+        else:
+            todo.append(m)
     fits: dict[tuple, list[int]] = {}
-    updates = []
     for m in todo:
         ident = (m["character"], m["mail_key"])
+        if ident in want:
+            continue
         if m["item_id"] is None:
-            updates.append(("unlinked", "item_unknown", None, 0, now, *ident))
+            want[ident] = ("unlinked", "item_unknown", None, 0)
         elif not m["quantity"] or m["unit_price"] is None:
-            updates.append(("unlinked", "no_quantity_or_price", None, 0, now, *ident))
+            want[ident] = ("unlinked", "no_quantity_or_price", None, 0)
         else:
             fit, any_fit, near = _candidates(conn, region, m, linked)
             if fit:
                 fits[ident] = fit
+            elif m["link_reason"] == "purchase_removed" and not any_fit:
+                want[ident] = ("unlinked", "purchase_removed", None, 0)   # keep why
             else:
                 reason = ("purchase_linked_elsewhere" if any_fit
                           else "purchase_differs" if near else "no_purchase")
-                updates.append(("unlinked", reason, None, 0, now, *ident))
+                want[ident] = ("unlinked", reason, None, 0)
     wanted: dict[int, int] = {}
     for fit in fits.values():
         for buy in fit:
@@ -122,23 +149,20 @@ def relink(conn: sqlite3.Connection, region: str, now: float | None = None,
     new = 0
     for ident, fit in fits.items():
         if len(fit) > 1:
-            updates.append(("unlinked", "several_purchases", None, len(fit), now, *ident))
-        elif len(fit) == 1 and wanted[fit[0]] > 1:
-            updates.append(("unlinked", "purchase_shared", None, 1, now, *ident))
-        elif len(fit) == 1:
-            updates.append(("linked", "one_purchase", fit[0], 1, now, *ident))
+            want[ident] = ("unlinked", "several_purchases", None, len(fit))
+        elif wanted[fit[0]] > 1:
+            want[ident] = ("unlinked", "purchase_shared", None, 1)
+        else:
+            want[ident] = ("linked", "one_purchase", fit[0], 1)
             new += 1
-    updates += [("unlinked", "purchase_removed", None, 0, now, c, k) for k, c in gone]
-    if not updates:
-        return 0
-    sql = ("UPDATE my_won_mails SET link_state=?, link_reason=?, buy_id=?, candidates=?,"
-           " checked_at=? WHERE region=? AND character=? AND mail_key=?")
-    rows = [(s, r, b, n, t, region, c, k) for s, r, b, n, t, c, k in updates]
-    if in_tx:
-        conn.executemany(sql, rows)
-    else:
+    old = {(m["character"], m["mail_key"]): (m["link_state"], m["link_reason"], m["buy_id"],
+                                             m["candidates"]) for m in mails}
+    rows = [(*v, now, region, *k) for k, v in want.items() if old.get(k) != v]
+    if rows:
         with addon_tx(conn):
-            conn.executemany(sql, rows)
+            conn.executemany(
+                "UPDATE my_won_mails SET link_state=?, link_reason=?, buy_id=?, candidates=?,"
+                " checked_at=? WHERE region=? AND character=? AND mail_key=?", rows)
     return new
 
 
@@ -213,16 +237,19 @@ def recover(conn: sqlite3.Connection, files: list[Path], region: str,
     if row and not force:
         out["skipped"] = "done before"
         return out
+    # scans already stored come without their auctions: only the mails are wanted
+    stored = {sid for (sid,) in conn.execute("SELECT scan_id FROM addon_scans")}
     found = []
     for n, path in enumerate(files, 1):
         step(f"looking for won mails in kept files ({n} of {len(files)})")
         try:
             data = Path(path).read_bytes()
             try:
-                _scans, mails = ingame.load_file(data, frozenset(), lost={})
+                _scans, mails = ingame.load_file(data, stored, lost={})
             except ValueError:
-                _scans, mails = ingame.load_file(data, frozenset(), salvage=True, lost={})
-        except (OSError, ValueError) as exc:
+                _scans, mails = ingame.load_file(data, stored, salvage=True, lost={})
+        except Exception as exc:   # noqa: BLE001 - one bad copy never stops the import
+            # (review of PR 144, P2-2: MemoryError or a parser error included)
             log.info("Could not read %s for won mails: %s", path, exc)
             out["unreadable"] += 1
             continue
