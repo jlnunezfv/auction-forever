@@ -149,6 +149,7 @@ class Report:
     recovered_links: int = 0
     ambiguous_links: int = 0
     open_opportunities: int = 0
+    ack_loads: int = 0          # 10G.4-B: new ack-load lines of the game (dj.ackLoads)
     warnings: list = field(default_factory=list)
 
     def as_dict(self) -> dict:
@@ -713,6 +714,12 @@ def import_journal(conn: sqlite3.Connection, db: dict, region: str,
             rep.ambiguous_links = links["ambiguous"]
     finally:
         _durable(conn, False)
+    if install:
+        try:   # a diagnosis: never makes the stored journal look not imported (review P2-1)
+            rep.ack_loads = store_ack_loads(conn, region, install, _list(dj.get("ackLoads")))
+        except sqlite3.Error as exc:
+            rep.warnings.append(f"the game's journal ack-load lines were not kept this time"
+                                f" ({exc}); they are read again at the next import")
     if rep.conflicts:
         rep.warnings.append(f"{rep.conflicts} journal record(s) differ from the one stored under"
                             " the same id (all kept; those ids stay in game until resolved)")
@@ -726,6 +733,79 @@ def import_journal(conn: sqlite3.Connection, db: dict, region: str,
         rep.warnings.append(f"{rep.unknown_gaps} range(s) of journal records missing with no"
                             " known cause")
     return rep
+
+
+# -- 10G.4-B (I-1): when the game loaded the journal acknowledgement ----------------
+ACK_LOAD_FIELDS = ("session", "at", "generated_at", "acked", "released", "ring_before",
+                   "ring_after", "version", "build", "state")
+# what a load found (Journal.Start): app data, an acknowledgement for the install, matches
+ACK_LOAD_STATES = ("no_data", "no_ack", "ack_invalid", "no_match", "applied")
+ACK_LOADS_KEPT = 200          # per install, newest kept (the game keeps 50)
+
+
+def parse_ack_load(line) -> dict | None:
+    """One line of dj.ackLoads, written by Journal.Start at each load:
+    "L|session|at|generatedAt|acked|released|ringBefore|ringAfter|version|build|state".
+    generated_at = the app data (Data.lua) the load read (0: none loaded);
+    state (ACK_LOAD_STATES) tells apart loading app data, loading a valid
+    acknowledgement that matched nothing, and applying one that matched
+    records. None when the line has another form."""
+    if not isinstance(line, str):
+        return None
+    parts = line.split("|")
+    if len(parts) != 11 or parts[0] != "L" or parts[10] not in ACK_LOAD_STATES:
+        return None
+    try:
+        nums = [int(p) for p in parts[2:8]]
+    except ValueError:
+        return None
+    return dict(zip(ACK_LOAD_FIELDS, [parts[1], *nums, parts[8], parts[9], parts[10]]))
+
+
+def ack_load_key(region: str, install: str) -> str:
+    return f"dj_ack_loads:{region}:{install}"
+
+
+def store_ack_loads(conn: sqlite3.Connection, region: str, install: str, lines: list) -> int:
+    """Keep the game's ack-load lines of one install in meta (history.db),
+    merged with those already kept, newest ACK_LOADS_KEPT. They are a
+    diagnosis of stage 7 (the game loaded the receipt), never a journal
+    record: nothing is acknowledged or removed because of them. Returns how
+    many were new."""
+    from .history import write_tx
+    got = [p for p in (parse_ack_load(x) for x in lines) if p]
+    if not got:
+        return 0
+    key = ack_load_key(region, install)
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    try:
+        kept = json.loads(row[0]) if row else []
+    except ValueError:
+        kept = []
+    seen = {(k.get("session"), k.get("at")) for k in kept if isinstance(k, dict)}
+    new = [g for g in got if (g["session"], g["at"]) not in seen]
+    if not new:
+        return 0
+    merged = sorted([k for k in kept if isinstance(k, dict)] + new,
+                    key=lambda k: (k.get("at") or 0))[-ACK_LOADS_KEPT:]
+    with write_tx(conn):
+        conn.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, json.dumps(merged)))
+    return len(new)
+
+
+def ack_loads(conn: sqlite3.Connection, region: str = "") -> dict[str, list[dict]]:
+    """install -> the game's ack-load lines kept (oldest first); without a
+    region, "region:install"."""
+    out: dict[str, list[dict]] = {}
+    prefix = "dj_ack_loads:" + (f"{region}:" if region else "")
+    for key, value in conn.execute("SELECT key, value FROM meta WHERE key LIKE ?",
+                                   (prefix + "%",)):
+        try:
+            rest = key[len("dj_ack_loads:"):]
+            out[rest.split(":", 1)[1] if region else rest] = json.loads(value)
+        except (ValueError, IndexError):
+            continue
+    return out
 
 
 CLOSE_KINDS = {"POST": "sent", "OVERRIDE": "sent", "VENDOR": "vendor", "DISENCHANT": "de",

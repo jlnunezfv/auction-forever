@@ -302,6 +302,52 @@ class JournalTest(JournalCase):
                          [(i, "unknown", "reload") for i in ids])
         self.assertEqual(self.j.unacked, 5)
 
+    def test_each_load_records_the_receipt_it_applied(self):
+        # 10G.4-B (I-1): one ack-load line per load, never a journal record
+        self.select("Linen Cloth")
+        for _ in range(3):
+            self.post("1")
+        before = len(self.ring())
+        self.ack({self.j.session: "1,3"}, days_later=8)
+        self.reload()
+        dj = self.lua.globals().PriceBrokerForeverDB.dj
+        loads = [dj.ackLoads[i] for i in range(1, len(dj.ackLoads) + 1)]
+        f = loads[-1].split("|")
+        gen = int(self.lua.globals().PriceBrokerForever_AppData.generatedAt)
+        self.assertEqual(f[0], "L")
+        self.assertEqual(f[1], self.j.session)
+        self.assertEqual(int(f[3]), gen)
+        self.assertEqual((int(f[4]), int(f[5])), (2, 2))         # 2 acknowledged, both released
+        self.assertEqual((int(f[6]), int(f[7])), (before, before - 2))
+        self.assertEqual(f[9], "dev")
+        self.assertEqual(f[10], "applied")
+        self.assertTrue(all(not str(r).startswith("L|") for r in self.ring()))
+        self.assertIn("2 record(s) acknowledged, 2 released", self.j.AckLoadText())
+
+    def last_ack_load(self):
+        dj = self.lua.globals().PriceBrokerForeverDB.dj
+        return dj.ackLoads[len(dj.ackLoads)].split("|")
+
+    def test_ack_load_states_tell_data_ack_and_matches_apart(self):
+        # PO 18-12: loading Data.lua, a valid ack with no match, an applied ack
+        self.select("Linen Cloth")
+        self.post("1")
+        self.reload()                                      # app data, no journalAck at all
+        self.assertEqual(self.last_ack_load()[10], "no_ack")
+        self.assertIn("holds no acknowledgement", self.j.AckLoadText())
+        self.ack({"another-session": "1-99"})              # valid, for this install, no match
+        self.reload()
+        f = self.last_ack_load()
+        self.assertEqual((f[10], f[4], f[5]), ("no_match", "0", "0"))
+        self.assertIn("named none", self.j.AckLoadText())
+        install = self.lua.globals().PriceBrokerForeverDB.dj.install
+        self.app_extra = (f'PriceBrokerForever_AppData.journalAck = {{ ["{install}"] = "1-9" }}')
+        self.reload()
+        self.assertEqual(self.last_ack_load()[10], "ack_invalid")
+        self.app_extra = ('PriceBrokerForever_AppData.journalAck = { ["otherinstall"] = {} }')
+        self.reload()
+        self.assertEqual(self.last_ack_load()[10], "no_ack")
+
     def test_stored_decisions_stay_a_while(self):
         self.select("Linen Cloth")
         for _ in range(2):

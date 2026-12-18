@@ -36,6 +36,20 @@ jobs:
         run: |
           pip install lupa==2.8
           python -m unittest discover -s addon/tests
+      - name: Write the build id into the addons
+        # 10G.4-B: the short commit goes into each .toc ("## X-Build"), so the
+        # load line, the Test Center records, the journal's ack-load lines and
+        # the Diagnostics report name the exact build (rc1 to rc4 all said 2.12.0).
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          BUILD="${COMMIT:0:7}"
+          for toc in addon/AuctionForeverScanner/AuctionForeverScanner.toc addon/PriceBrokerForever/PriceBrokerForever.toc; do
+            [ -f "$toc" ] || continue
+            grep -q '^## X-Build: ' "$toc" || { echo "::error::$toc has no X-Build line"; exit 1; }
+            sed -i "s/^## X-Build: .*/## X-Build: $BUILD/" "$toc"
+            grep '^## X-Build: ' "$toc"
+          done
       - name: Check the addon folders
         run: |
           if [ ! -f addon/AuctionForeverScanner/AuctionForeverScanner.toc ]; then
@@ -62,3 +76,32 @@ jobs:
             addon/OribosExchange/
           if-no-files-found: error
           retention-days: 90
+      - name: Download the packed addons again
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        uses: actions/download-artifact@v4
+        with:
+          path: packed
+      - name: Check the build id in the packed addons
+        # 10G.4-B: reads the .toc files from the artifacts as the app downloads
+        # them, so the build id is proven in the package and not only in the
+        # checkout. The values show as notices on the run's summary.
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          BUILD="${COMMIT:0:7}"
+          found=0
+          while IFS= read -r toc; do
+            found=$((found + 1))
+            line="$(grep '^## X-Build: ' "$toc" || true)"
+            if [ "$line" != "## X-Build: $BUILD" ]; then
+              echo "::error::$toc in the package says '${line:-no X-Build line}', expected $BUILD"
+              exit 1
+            fi
+            echo "::notice::Packed $toc: $line"
+          done < <(find packed -name 'AuctionForeverScanner.toc' -o -name 'PriceBrokerForever.toc')
+          expected=0
+          for toc in addon/AuctionForeverScanner/AuctionForeverScanner.toc addon/PriceBrokerForever/PriceBrokerForever.toc; do
+            [ -f "$toc" ] && expected=$((expected + 1))
+          done
+          [ "$found" -eq "$expected" ] && [ "$found" -gt 0 ] || { echo "::error::$found packed .toc found, $expected expected"; exit 1; }

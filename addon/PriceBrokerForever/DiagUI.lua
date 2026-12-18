@@ -576,10 +576,12 @@ function DiagUI.Report(now)
     now = now or time()
     local lines = { "Auction Forever diagnostics report", "Checked: " .. date("%Y-%m-%d %H:%M:%S", now) }
     local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
-    lines[#lines + 1] = string.format("Price Broker Forever %s, saved layout %s, data addon %s, data format up to %s.",
-        tostring(ns.VERSION), tostring(ns.db and ns.db.version or ns.DB_VERSION),
+    lines[#lines + 1] = string.format("Price Broker Forever %s (build %s), saved layout %s, data addon %s, data format up to %s.",
+        tostring(ns.VERSION), tostring(ns.BUILD), tostring(ns.db and ns.db.version or ns.DB_VERSION),
         tostring(GetMetadata and GetMetadata("PriceBrokerForever_Data", "Version") or "missing"),
         tostring(ns.Data.FORMAT_VERSION))
+    lines[#lines + 1] = "Auction Forever Scanner " .. tostring(ns.ScannerBuild and ns.ScannerBuild() or "not installed") .. "."
+    lines[#lines + 1] = ns.Journal and ns.Journal.AckLoadText and ns.Journal.AckLoadText() or nil
     local app = ns.Data:App()
     lines[#lines + 1] = app and string.format("App data: format %s, %s old.", tostring(app.formatVersion),
         ns.FormatAge(now - (app.generatedAt or 0))) or "App data: missing or unreadable."

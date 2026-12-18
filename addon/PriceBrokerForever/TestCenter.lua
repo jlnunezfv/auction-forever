@@ -1150,7 +1150,7 @@ function TC.Start(test)
     TC.runs[#TC.runs + 1] = run
     TC.Record(run.id, "run_start", Payload(test.id, test.version, run.tsha, run.csha, run.dataAt, run.char,
         run.market, ns.VERSION, Settings(), ns.Diag.On() and "trace on" or "trace off",
-        TC.catalog and TC.catalog.preparedAt or 0, cut and "title cut" or ""))
+        TC.catalog and TC.catalog.preparedAt or 0, cut and "title cut" or "", ns.BUILD))
     RecordPrereqs(run, test, "start")
     ns.Mark("tc start " .. run.id .. " " .. test.id)
     EnterStep(run, test)
@@ -1501,7 +1501,8 @@ local function AfterLoad(now)
             local test, defWhy = TC.TestOf(run)
             local step = test and test.steps[run.step]
             TC.Record(run.id, "session", Payload(ns.CharKey(), tostring(ns.Data:CurrentMarket()),
-                ns.VERSION, run.state, run.step, ns.Data:App() and ns.Data:App().generatedAt or 0))
+                ns.VERSION, run.state, run.step, ns.Data:App() and ns.Data:App().generatedAt or 0,
+                ns.BUILD))
             if ns.CharKey() ~= run.char then
                 TC.Record(run.id, "character_change", Payload(run.char, ns.CharKey()))
             end

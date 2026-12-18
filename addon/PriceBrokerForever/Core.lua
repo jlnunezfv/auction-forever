@@ -18,6 +18,26 @@ local addonName, ns = ...
 ns.TITLE = "Price Broker Forever"
 local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
 ns.VERSION = (GetMetadata and GetMetadata(addonName, "Version")) or "unknown"
+-- Build identity (10G.4-B): the short commit the build workflow writes into
+-- the .toc ("## X-Build"); "dev" for a copy not built by the workflow. It
+-- tells apart builds of one version (S1 could not prove rc4 from files).
+local function Meta(name, field)
+    if not GetMetadata then
+        return nil
+    end
+    local ok, value = pcall(GetMetadata, name, field)   -- some clients error for a missing addon
+    return ok and value or nil
+end
+local function BuildOf(name)
+    local b = Meta(name, "X-Build")
+    return (type(b) == "string" and b ~= "") and b or "dev"
+end
+ns.BUILD = BuildOf(addonName)
+-- The Scanner's build, for the diagnostics report (nil: not installed)
+function ns.ScannerBuild()
+    local v = Meta("AuctionForeverScanner", "Version")
+    return v and (tostring(v) .. " build " .. BuildOf("AuctionForeverScanner")) or nil
+end
 -- Layout of PriceBrokerForeverDB. Raise it when the layout changes.
 ns.DB_VERSION = 1
 -- Posted auctions kept in the log.
@@ -194,9 +214,10 @@ function ns.SettingsSummary(settings)
 end
 
 -- The one load line every addon of Auction Forever prints (2.0.0):
--- "<Title> v<version> loaded - <status> - <status>."
-function ns.LoadLine(title, version, parts)
-    local text = "|cff4fc3f7" .. title .. "|r v" .. tostring(version) .. " loaded"
+-- "<Title> v<version> (build <id>) loaded - <status> - <status>." (build: 10G.4-B)
+function ns.LoadLine(title, version, parts, build)
+    local text = "|cff4fc3f7" .. title .. "|r v" .. tostring(version)
+        .. (build and (" (build " .. tostring(build) .. ")") or "") .. " loaded"
     for _, part in ipairs(parts or {}) do
         if part and part ~= "" then
             text = text .. " - " .. part
@@ -330,7 +351,7 @@ ns.RegisterEvent("ADDON_LOADED", function(_, loaded)
     if loaded == addonName then
         ns.InitDB()
         ns.Fire("DB_READY")
-        print(ns.LoadLine(ns.TITLE, ns.VERSION, ns.LoadParts()))
+        print(ns.LoadLine(ns.TITLE, ns.VERSION, ns.LoadParts(), ns.BUILD))
         local problem = ns.Data:Problem()
         if problem then
             ns.Print("|cffff6060" .. problem .. "|r")
@@ -390,7 +411,7 @@ SLASH_PRICEBROKERFOREVER2 = "/pricebroker"
 SlashCmdList.PRICEBROKERFOREVER = function(text)
     text = (text or ""):lower()
     if text == "status" or text == "" then
-        print(ns.LoadLine(ns.TITLE, ns.VERSION, ns.LoadParts()))
+        print(ns.LoadLine(ns.TITLE, ns.VERSION, ns.LoadParts(), ns.BUILD))
         for _, line in ipairs(ns.Data:LoadReport()) do
             ns.Print(line)
         end

@@ -327,8 +327,11 @@ def _addon_versions(conn) -> dict[str, dict]:
         v = json.loads(vals or "[]")
         pos = 7 if kind == "run_start" else 2
         ver = v[pos] if len(v) > pos else None
+        # 10G.4-B: the build id, last value of both records (absent before)
+        bpos = 12 if kind == "run_start" else 6
+        build = v[bpos] if len(v) > bpos and isinstance(v[bpos], str) else None
         if isinstance(ver, str) and version_key(ver):
-            out[inst] = {"version": ver, "at": at}
+            out[inst] = {"version": ver, "at": at, "build": build}
     return out
 
 
@@ -538,7 +541,33 @@ def journal_state(conn: sqlite3.Connection, region: str = "") -> dict:
                                  " AND (? = '' OR region = ?)", (region, region)).fetchone()[0]
     except sqlite3.OperationalError:
         return {"available": False}
-    return {"available": True, "installs": installs, "conflicts": conflicts}
+    from .decisionjournal import ack_loads
+    # 10G.4-B (I-1): stage 7 of the journal, from the game's own ack-load lines
+    loads = {i: v[-1] for i, v in ack_loads(conn, region).items() if v}
+    return {"available": True, "installs": installs, "conflicts": conflicts,
+            "ack_loaded": loads}
+
+
+def ack_load_text(a: dict) -> str:
+    """One journal ack-load line in words: what the game found at that load
+    (decisionjournal.ACK_LOAD_STATES), never more than it says."""
+    state, gen = a.get("state"), _t(a.get("generated_at"))
+    if state == "no_data":
+        return "no app data was loaded: nothing could be acknowledged."
+    if state == "no_ack":
+        return (f"the app data of {gen} was loaded; it held no journal acknowledgement for this"
+                f" install ({a['ring_after']} record(s) kept).")
+    if state == "ack_invalid":
+        return (f"the app data of {gen} was loaded; its acknowledgement for this install could"
+                f" not be read ({a['ring_after']} record(s) kept).")
+    if state == "no_match":
+        return (f"the app data of {gen} was loaded with a valid acknowledgement that named none"
+                f" of the {a['ring_before']} record(s) in the game (all kept).")
+    if state != "applied":   # stored by a build before the states (never released)
+        return (f"the app data of {gen} was loaded: {a['acked']} record(s) acknowledged,"
+                f" {a['released']} released (this build did not record what it found).")
+    return (f"the acknowledgement in the app data of {gen} was applied: {a['acked']} record(s)"
+            f" acknowledged, {a['released']} released, {a['ring_after']} kept.")
 
 
 def _issue(id_, severity, what, why, affects, action, now) -> dict:
@@ -1013,6 +1042,13 @@ def render_html(r: dict) -> str:
         for inst, v in sorted((j.get("installs") or {}).items()):
             out.append(f"<p>Install {e(inst)}: last import {e(_t(v['last']))}.</p>")
         out.append(f"<p>Unresolved conflicts: {j['conflicts']}.</p>")
+        for inst, a in sorted((j.get("ack_loaded") or {}).items()):
+            out.append(f"<p>Install {e(inst)}, last load {e(_t(a['at']))} (Price Broker"
+                       f" {e(str(a['version']))}, build {e(str(a['build']))}): "
+                       + e(ack_load_text(a)) + " Seen after the game's next save and import.</p>")
+        if not j.get("ack_loaded"):
+            out.append("<p>When the game loaded the journal receipt: not observed yet (needs"
+                       " Price Broker with ack-load lines, then a save and an import).</p>")
     else:
         out.append("<p>Not available in this database.</p>")
     w = r.get("won_mails") or {}
@@ -1046,6 +1082,7 @@ def render_html(r: dict) -> str:
         f" {reads.get('receipt_layout')} and sync layout {reads.get('sync_layout')}, catalog"
         f" schema {reads.get('catalog_schema')}. Price Broker installed:"
         f" {c.get('installed') or 'unknown'} (needs {c.get('min_price_broker')} or newer);"
-        f" newest evidence written by {seen['version'] if seen else 'unknown'}."
+        f" newest evidence written by {seen['version'] if seen else 'unknown'}"
+        f"{' (build ' + str(seen['build']) + ')' if seen and seen.get('build') else ''}."
         f" State: {c.get('state')}.") + "</p>")
     return "\n".join(out)

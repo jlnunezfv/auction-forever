@@ -144,8 +144,8 @@ function Diag.Lines()
     local db = ns.db or {}
     local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
     local dataVersion = GetMetadata and GetMetadata("PriceBrokerForever_Data", "Version") or nil
-    lines[#lines + 1] = string.format("Versions: Price Broker Forever %s, saved data layout %s, data addon %s,"
-        .. " data format read up to %s.", ns.VERSION, tostring(db.version or ns.DB_VERSION),
+    lines[#lines + 1] = string.format("Versions: Price Broker Forever %s (build %s), saved data layout %s, data addon %s,"
+        .. " data format read up to %s.", ns.VERSION, ns.BUILD, tostring(db.version or ns.DB_VERSION),
         tostring(dataVersion or "missing"), tostring(ns.Data.FORMAT_VERSION))
     local app = ns.Data:App()
     local problem = ns.Data:Problem()
