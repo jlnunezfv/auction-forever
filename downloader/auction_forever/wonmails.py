@@ -55,11 +55,13 @@ REASONS = {
     "purchase_differs": "purchases of this item near this time, but none with the same"
                         " quantity and unit price",
     "several_purchases": "several purchases fit this mail",
-    "purchase_shared": "the one purchase that fits also fits another mail",
-    "purchase_linked_elsewhere": "the purchases that fit are already linked to other mails",
+    "purchase_shared": "the one purchase that fits also fits another mail: which mail it"
+                       " belongs to is not known",
+    "purchase_without_character": "the one purchase that fits was typed by hand without a"
+                                  " character: whose it is is not known",
     "item_unknown": "the mail tells neither the item's link nor a known item name",
     "no_quantity_or_price": "the mail has no quantity or no price",
-    "purchase_removed": "the purchase it was linked to was deleted",
+    "purchase_removed": "the purchase it was linked to was deleted or no longer fits it",
 }
 
 
@@ -75,88 +77,71 @@ def _fits(mail: dict, buy: tuple) -> bool:
             and abs(at - mail["received_at"]) <= MATCH_WINDOW)
 
 
-def _candidates(conn, region: str, mail: dict, taken: set) -> tuple[list[int], bool, bool]:
-    """(ids of the purchases that fit the mail and are not linked to another
-    mail (`taken`), whether any purchase fits at all, whether any purchase of
-    the item by the character was near it at all)."""
-    near = conn.execute(
-        "SELECT id, character, bought_at, item_id, suffix, quantity, unit_price, paper"
-        " FROM my_buys WHERE region=? AND paper=0 AND item_id=? AND bought_at BETWEEN ? AND ?",
-        (region, mail["item_id"], mail["received_at"] - MATCH_WINDOW,
-         mail["received_at"] + MATCH_WINDOW)).fetchall()
-    who = (mail["character"] or "").lower()
-    near = [r for r in near if not r[1] or r[1].lower() == who]
-    fit = [r[0] for r in near if _fits(mail, r[1:])]
-    return [b for b in fit if b not in taken], len(fit) > 0, bool(near)
-
-
 _COLS = ("character", "mail_key", "received_at", "item_id", "suffix", "quantity",
          "unit_price", "link_state", "link_reason", "buy_id", "candidates")
 
 
 def relink(conn: sqlite3.Connection, region: str, now: float | None = None) -> int:
-    """Look for the purchase of every unlinked won mail, and check that every
-    linked mail's purchase still exists and still fits it (a deleted
-    purchase's id can be given to a new one: review of PR 144, P1-1). Only
-    rows whose state, reason, purchase or candidate count change are
-    written. Returns how many were linked now."""
+    """Decide the link of every won mail again from the mails and purchases
+    stored now, so the result does not depend on the order mails or
+    purchases were imported in (PO 18-12): two compatible mails that arrive
+    in one file, or one after the other in either order, end the same way.
+
+    A mail is linked only when exactly one purchase fits it, that purchase
+    fits no other mail, and the purchase names its character (a purchase
+    typed by hand without one could be anyone's). Everything else stays
+    unlinked with its reason; an earlier link is undone when a mail that also
+    fits arrives, or when the purchase is deleted or no longer fits (a
+    deleted purchase's id can be given to a new one: review of PR 144,
+    P1-1). Only rows whose state, reason, purchase or candidate count change
+    are written. Returns how many mails are linked now that were not."""
     now = int(time.time() if now is None else now)
     try:
         mails = [dict(zip(_COLS, r)) for r in conn.execute(
             f"SELECT {', '.join(_COLS)} FROM my_won_mails WHERE region=?", (region,))]
-        buys = {r[0]: r[1:] for r in conn.execute(
-            "SELECT id, character, bought_at, item_id, suffix, quantity, unit_price, paper"
-            " FROM my_buys WHERE id IN (SELECT buy_id FROM my_won_mails WHERE region=?"
-            " AND link_state='linked')", (region,))}
     except sqlite3.OperationalError:   # table not there (database before version 31)
         return 0
     want: dict[tuple, tuple] = {}      # (character, mail_key) -> (state, reason, buy, n)
-    linked: set = set()
-    todo = []
+    fits: dict[tuple, list[tuple]] = {}
     for m in mails:
         ident = (m["character"], m["mail_key"])
-        if m["link_state"] == "linked":
-            buy = buys.get(m["buy_id"])
-            if buy is not None and _fits(m, buy):
-                linked.add(m["buy_id"])
-                continue
-            want[ident] = ("unlinked", "purchase_removed", None, 0)
-        else:
-            todo.append(m)
-    fits: dict[tuple, list[int]] = {}
-    for m in todo:
-        ident = (m["character"], m["mail_key"])
-        if ident in want:
-            continue
         if m["item_id"] is None:
             want[ident] = ("unlinked", "item_unknown", None, 0)
-        elif not m["quantity"] or m["unit_price"] is None:
+            continue
+        if not m["quantity"] or m["unit_price"] is None:
             want[ident] = ("unlinked", "no_quantity_or_price", None, 0)
+            continue
+        near = conn.execute(
+            "SELECT id, character, bought_at, item_id, suffix, quantity, unit_price, paper"
+            " FROM my_buys WHERE region=? AND paper=0 AND item_id=? AND bought_at BETWEEN ? AND ?"
+            " ORDER BY id", (region, m["item_id"], m["received_at"] - MATCH_WINDOW,
+                             m["received_at"] + MATCH_WINDOW)).fetchall()
+        who = (m["character"] or "").lower()
+        near = [r for r in near if not r[1] or r[1].lower() == who]
+        fit = [(r[0], r[1]) for r in near if _fits(m, r[1:])]
+        if fit:
+            fits[ident] = fit
+        elif m["link_state"] == "linked" or m["link_reason"] == "purchase_removed":
+            want[ident] = ("unlinked", "purchase_removed", None, 0)   # keep why
         else:
-            fit, any_fit, near = _candidates(conn, region, m, linked)
-            if fit:
-                fits[ident] = fit
-            elif m["link_reason"] == "purchase_removed" and not any_fit:
-                want[ident] = ("unlinked", "purchase_removed", None, 0)   # keep why
-            else:
-                reason = ("purchase_linked_elsewhere" if any_fit
-                          else "purchase_differs" if near else "no_purchase")
-                want[ident] = ("unlinked", reason, None, 0)
+            want[ident] = ("unlinked", "purchase_differs" if near else "no_purchase", None, 0)
     wanted: dict[int, int] = {}
     for fit in fits.values():
-        for buy in fit:
+        for buy, _who in fit:
             wanted[buy] = wanted.get(buy, 0) + 1
-    new = 0
     for ident, fit in fits.items():
         if len(fit) > 1:
             want[ident] = ("unlinked", "several_purchases", None, len(fit))
-        elif wanted[fit[0]] > 1:
+        elif wanted[fit[0][0]] > 1:
             want[ident] = ("unlinked", "purchase_shared", None, 1)
+        elif not fit[0][1]:
+            want[ident] = ("unlinked", "purchase_without_character", None, 1)
         else:
-            want[ident] = ("linked", "one_purchase", fit[0], 1)
-            new += 1
+            want[ident] = ("linked", "one_purchase", fit[0][0], 1)
     old = {(m["character"], m["mail_key"]): (m["link_state"], m["link_reason"], m["buy_id"],
                                              m["candidates"]) for m in mails}
+    new = sum(1 for k, v in want.items() if v[0] == "linked"
+              and (old.get(k) or (None,))[0] != "linked")
     rows = [(*v, now, region, *k) for k, v in want.items() if old.get(k) != v]
     if rows:
         with addon_tx(conn):

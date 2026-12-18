@@ -53,14 +53,25 @@ A purchase **fits** a mail when all of these hold:
 * unit price within `won_mail_price_tolerance` copper of `gross / quantity`;
 * bought within `won_mail_window_hours` of the mail's estimated time.
 
-The same test is applied again at every check to each **linked** mail: if its purchase was
-deleted or no longer fits (a deleted purchase's id can be given to a new purchase, because
-`my_buys.id` has no AUTOINCREMENT), the mail goes back to unlinked with `purchase_removed`.
-Only rows whose state, reason, purchase or candidate count change are written.
+Because every link is decided again, a linked mail whose purchase was deleted or no longer
+fits goes back to unlinked with `purchase_removed`. This matters because `my_buys.id` has no
+AUTOINCREMENT, so a deleted purchase's id can be given to a new purchase. Only rows whose state,
+reason, purchase or candidate count change are written.
 
-A mail is **linked** only when exactly one purchase fits it, that purchase is not linked to
-another mail, and that purchase fits no other unlinked mail. A link, once made, is kept. Every
-other mail stays **unlinked** with one reason:
+The links are **decided again from scratch** at every check, from the mails and purchases
+stored at that moment (PO 18-12). The result therefore does not depend on the order in which
+mails or purchases were imported. Two compatible mails in one file, or in two imports in either
+order, end the same way.
+
+A mail is **linked** only when all of these hold:
+
+* exactly one purchase fits it;
+* that purchase fits no other mail;
+* that purchase names its character.
+
+A purchase typed by hand without a character could be anyone's, so it is never attributed. A
+link is undone when a second mail that also fits arrives, or when the purchase is deleted or no
+longer fits. Every other mail stays **unlinked** with one reason:
 
 | Reason | Meaning |
 |---|---|
@@ -69,7 +80,7 @@ other mail stays **unlinked** with one reason:
 | `purchase_differs` | purchases of this item near this time, but none with the same quantity and unit price |
 | `several_purchases` | several purchases fit this mail |
 | `purchase_shared` | the one purchase that fits also fits another mail |
-| `purchase_linked_elsewhere` | the purchases that fit are already linked to other mails |
+| `purchase_without_character` | the one purchase that fits was typed by hand without a character |
 | `item_unknown` | the mail tells neither the item's link nor a known item name |
 | `no_quantity_or_price` | the mail has no quantity or no price |
 | `purchase_removed` | the purchase it was linked to was deleted or no longer fits it (kept while nothing else fits) |
@@ -116,19 +127,31 @@ The script opens the database read only with `mode=ro` (WAL included; `immutable
 fallback) and resolves mail item names the way the app does (`items`, `game_items`,
 `wowhead_names`, and the base name of a random-suffix item).
 
-**Result on the PO's real data (18-12, read only, nothing written on the device).**
+**Which file.** The Scanner writes two kinds of `AuctionForeverScanner.lua` under
+`WTF\Account\<account>\`:
 
-* Scanner saved file (account SavedVariables), 224,713 bytes, SHA-256
-  `dc3dee7fdf79e01d9061eca17fc1195829c800d36c5c3f82742bae957125951c`, saved 18-12 07:50 UTC.
-* Purchases: the app's `addon.db` opened with `mode=ro`, WAL included: `my_buys` holds 5
-  purchases, all from the Buy tab, none paper.
+* one per character (`<account>\<realm id>\<character>\SavedVariables\`, about 108 bytes
+  each, 8 on the PO's computer), holding only `AuctionForeverScannerCheck`, with no mail;
+* one per account (`<account>\SavedVariables\`), holding `AuctionForeverScannerDB` with
+  `mailResults`. This is the file the app imports, and the only one with won mails.
+
+The count below was run on a **copy** of the account file, made read only in the container.
+Nothing was written on the device. The count is evidence about the PO's data only; it is kept
+apart from the migration 31 tests (§6), which use their own fixtures and never this file.
+
+**Result on the PO's real data (18-12, 17:10 UTC).**
+
+* Account Scanner file: 22,022,700 bytes, SHA-256
+  `a29f3072c0459447082784afe00b5eb90a421ebc11a9257c886eb0710225adb6`.
+* Purchases: the app's `addon.db` opened with `mode=ro`, WAL included. `my_buys` holds 5
+  purchases, all from the Buy tab, none paper. These are the same 5 as at 08:05.
 * Item names for the mails without an item link: from the real `history.db` (`items`,
   `wowhead_names`).
-* Code: `wonmails.import_won` at PR head c1739d6, in a scratch database holding only those rows.
+* Code: `wonmails` at this PR's head, in a scratch database holding only those rows.
 
 | Measure | Value |
 |---|---|
-| Mail results in the file | 523: 481 already-imported stubs, 42 won |
+| Mail results in the file | 531: 484 already-imported stubs, 3 sold, 2 expired, 42 won |
 | Won mails | 42, 05-12 22:19 to 15-12 14:56 UTC, from 3 characters |
 | Won mails without an item id | 2, resolved by name |
 | First import: new | 42 |
@@ -136,7 +159,12 @@ fallback) and resolves mail item names the way the app does (`items`, `game_item
 | Stored | 42, 42 distinct keys |
 | Linked (`one_purchase`) | **5**: each of the 5 Buy-tab purchases has exactly one won mail |
 | Unlinked, `no_purchase` | **37** |
-| Ambiguous (`several_purchases`, `purchase_shared`) | 0 |
+| Ambiguous (`several_purchases`, `purchase_shared`, `purchase_without_character`) | 0 |
+
+Earlier counts gave the same 42 / 42 / 0 / 5 / 37:
+
+* 08:05 UTC, copy SHA-256 `dc3dee7f…951c`, 523 mail results;
+* the programme thread, copy of 07:00 UTC, `3bcb0a57…19dd2`, without a database.
 
 **Reading.**
 
@@ -162,8 +190,10 @@ fallback) and resolves mail item names the way the app does (`items`, `game_item
 | `test_upgrade_from_v30_keeps_every_existing_row` | a v30 database with purchases and results: migration 31 runs, every other table's content hash unchanged; second start runs nothing |
 | `test_exact_match_links_and_changes_no_purchase` | exact match linked, provenance stored, no other table changed |
 | `test_ambiguous_and_missing_matches_stay_unlinked_with_a_reason` | several purchases, one purchase for two identical mails, no purchase, purchase differs, paper trade ignored; no other table changed |
-| `test_a_purchase_imported_later_links_and_a_link_is_kept` | relink after a later buy-log import; a link is not moved |
-| `test_linked_elsewhere_and_removed_purchase` | `purchase_linked_elsewhere`, `purchase_removed` |
+| `test_a_purchase_imported_later_links_and_a_second_purchase_makes_it_ambiguous` | relink after a later buy-log import; a second identical purchase undoes the link (`several_purchases`) |
+| `test_two_compatible_mails_end_the_same_whatever_the_import_order` | two compatible mails together, A then B, B then A: identical result, both `purchase_shared`, none linked |
+| `test_a_purchase_typed_by_hand_without_character_is_never_attributed` | `purchase_without_character`; with a second purchase, `several_purchases` |
+| `test_removed_purchase` | `purchase_removed` |
 | `test_repeated_import_and_provenance_of_the_first_file` | repeated import adds nothing; provenance stays the first file; other outcomes / regions ignored |
 | `test_scanner_acknowledgement_lists_won_mails` | the Scanner is told it may free them |
 | `test_check_imports_won_mails_once_across_restarts_and_recovers_copies` | full `ingame.check`: file import, recovery from a kept copy (provenance = the copy), second start with a changed file adds nothing, Sync & health block and issue |
@@ -172,7 +202,7 @@ Existing tests updated: migration lists end at 31; `test_scanner_note` now expec
 to be acknowledged (it asserted the old behaviour, "the won mail is never imported"); the
 pinned defaults test lists the two new settings by value; flag-off scenario skips the new table.
 
-App suite: 1,233 passed, 61 skipped (local); ruff and mypy clean.
+App suite: 1,299 passed, 13 skipped (local, after merging main); ruff and mypy clean.
 
 ## 7. Independent review
 

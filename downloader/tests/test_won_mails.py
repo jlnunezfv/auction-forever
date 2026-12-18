@@ -128,34 +128,63 @@ def test_ambiguous_and_missing_matches_stay_unlinked_with_a_reason(tmp_path):
     db.close()
 
 
-def test_a_purchase_imported_later_links_and_a_link_is_kept(tmp_path):
+def test_a_purchase_imported_later_links_and_a_second_purchase_makes_it_ambiguous(tmp_path):
     db, conn = _db(tmp_path)
     wonmails.import_won(conn, [(_won(AT, 20, 500), SHA, "f.lua")], "eu", AT)
     assert _rows(conn)[0][3] == "no_purchase"
     buy = _buy(conn, AT - 60, 20, 25)
     assert wonmails.relink(conn, "eu", AT + 300) == 1
     assert _rows(conn)[0][2:5] == ("linked", "one_purchase", buy)
-    # a second identical purchase later does not move or undo the link
+    # a second identical purchase: the mail could be either one, so the link is undone
     _buy(conn, AT - 30, 20, 25)
     assert wonmails.relink(conn, "eu", AT + 600) == 0
-    assert _rows(conn)[0][2:5] == ("linked", "one_purchase", buy)
-    # a second mail that fits only the linked purchase is not given it
-    wonmails.import_won(conn, [(_won(AT + 5, 20, 500, extra_key="+"), SHA, "g.lua")], "eu",
-                        AT + 700)
-    assert _rows(conn)[1][3] == "one_purchase"   # the other identical purchase is free
+    assert _rows(conn)[0][2:6] == ("unlinked", "several_purchases", None, 2)
     db.close()
 
 
-def test_linked_elsewhere_and_removed_purchase(tmp_path):
+def _outcome(conn):
+    return sorted((r[1], r[2], r[3], r[4]) for r in _rows(conn))
+
+
+def test_two_compatible_mails_end_the_same_whatever_the_import_order(tmp_path):
+    # PO 18-12: together in one file, or in successive imports in either order
+    a = _won(AT, 20, 500)
+    b = _won(AT + 5, 20, 500, extra_key="+")
+    results = []
+    for n, batches in enumerate(([[a, b]], [[a], [b]], [[b], [a]])):
+        db = HistoryDB(tmp_path / f"o{n}" / "history.db")
+        conn = db.conn
+        _buy(conn, AT - 60, 20, 25)
+        for i, batch in enumerate(batches):
+            wonmails.import_won(conn, [(m, SHA, f"f{i}.lua") for m in batch], "eu", AT + i)
+        results.append(_outcome(conn))
+        db.close()
+    assert results[0] == results[1] == results[2]
+    assert [r[2] for r in results[0]] == ["purchase_shared", "purchase_shared"]
+    assert all(r[1] == "unlinked" and r[3] is None for r in results[0])
+
+
+def test_a_purchase_typed_by_hand_without_character_is_never_attributed(tmp_path):
+    db, conn = _db(tmp_path)
+    _buy(conn, AT - 60, 20, 25, who="", source="manual")
+    wonmails.import_won(conn, [(_won(AT, 20, 500), SHA, "f.lua")], "eu", AT)
+    assert _rows(conn)[0][2:6] == ("unlinked", "purchase_without_character", None, 1)
+    # one with the character as well: two purchases fit, still not attributed
+    _buy(conn, AT - 30, 20, 25)
+    wonmails.relink(conn, "eu", AT + 60)
+    assert _rows(conn)[0][2:6] == ("unlinked", "several_purchases", None, 2)
+    db.close()
+
+
+def test_removed_purchase(tmp_path):
     db, conn = _db(tmp_path)
     buy = _buy(conn, AT - 60, 20, 25)
     wonmails.import_won(conn, [(_won(AT, 20, 500), SHA, "f.lua")], "eu", AT)
-    wonmails.import_won(conn, [(_won(AT + 5, 20, 500, extra_key="+"), SHA, "f.lua")], "eu", AT)
-    assert [r[3] for r in _rows(conn)] == ["one_purchase", "purchase_linked_elsewhere"]
+    assert _rows(conn)[0][3] == "one_purchase"
     conn.execute("DELETE FROM my_buys WHERE id=?", (buy,))
     conn.commit()
     wonmails.relink(conn, "eu", AT + 60)
-    assert [r[3] for r in _rows(conn)] == ["purchase_removed", "no_purchase"]
+    assert _rows(conn)[0][2:5] == ("unlinked", "purchase_removed", None)
     db.close()
 
 

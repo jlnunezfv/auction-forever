@@ -2487,14 +2487,17 @@ read again, or the same mail in a later file, adds nothing. Once stored, the mai
 the note that lets the Scanner free its copy, like sold, expired and cancelled mails.</p>
 <p><b>Link to a purchase.</b> A mail is linked to a purchase of the Buy tab (or typed by hand;
 never a paper trade) only when exactly one purchase fits it and that purchase fits no other
-mail. A purchase fits when it is of the same item and suffix, by the same character (a
-purchase typed by hand fits any), of the same quantity, at a unit price within
+mail and names its character (a purchase typed by hand without one could be anyone's: never
+attributed). A purchase fits when it is of the same item and suffix, by the same character (or
+typed by hand without one), of the same quantity, at a unit price within
 {v("won_mail_price_tolerance")} copper of the paid price / quantity, and within
 {v("won_mail_window_hours")} hours of the mail's time. Otherwise the mail stays unlinked with
 its reason: no purchase near it; purchases near it of another quantity or price; several
-purchases fit; the one purchase that fits also fits another mail; the purchases that fit are
-already linked; the item is not known; the purchase it was linked to was deleted. A link,
-once made, is kept; unlinked mails are looked at again at every in-game import.</p>
+purchases fit; the one purchase that fits also fits another mail or was typed by hand without
+a character; the item is not known; the purchase it was linked to was deleted
+or no longer fits. The links are decided again at every in-game import from what is stored
+then, so they do not depend on the order mails or purchases arrived in: a second mail that
+also fits undoes a link.</p>
 <p><b>Older mails.</b> Before this change the app never read won mails, so the Scanner kept
 them. At the first in-game import after the update the app reads, once and read only, the won
 mails still in the Scanner's saved files and in the copies it keeps (data/addon-files).</p>
