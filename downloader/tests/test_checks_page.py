@@ -121,7 +121,7 @@ def test_the_page(tmp_path):
     shared.data = shared.prefs = None
     page = ChecksPage(shared)
     page.show_checks(RESULT)
-    assert "1.32" in page.tiles["sale_check"].value.text()
+    assert "1.32" in page.blocks["sale_check"].verdict.text()   # G2: tiles became cards
     assert "relist -&gt; sold" in page.blocks["sale_check"].data.text() \
         or "relist -> sold" in page.blocks["sale_check"].data.text()
     assert "chance 90 %" in page.blocks["backtest"].data.text()
