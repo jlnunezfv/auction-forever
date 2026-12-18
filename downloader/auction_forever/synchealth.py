@@ -1009,7 +1009,12 @@ def render_html(r: dict) -> str:
             out.append(f"<p>Install {e(inst)}: last import {e(_t(v['last']))}.</p>")
         out.append(f"<p>Unresolved conflicts: {j['conflicts']}.</p>")
         for inst, a in sorted((j.get("ack_loaded") or {}).items()):
-            if a.get("generated_at"):
+            if a.get("generated_at") and not a.get("acked"):
+                out.append(f"<p>Install {e(inst)}: at its last load ({e(_t(a['at']))}) the game"
+                           f" read the app data of {e(_t(a['generated_at']))}, whose receipt"
+                           f" acknowledged none of its {a['ring_after']} record(s) (Price Broker"
+                           f" {e(str(a['version']))}, build {e(str(a['build']))}).</p>")
+            elif a.get("generated_at"):
                 out.append(f"<p>Install {e(inst)}: the game last loaded the journal receipt of"
                            f" the app data of {e(_t(a['generated_at']))} at {e(_t(a['at']))}:"
                            f" {a['acked']} record(s) acknowledged, {a['released']} released,"

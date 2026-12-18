@@ -715,7 +715,11 @@ def import_journal(conn: sqlite3.Connection, db: dict, region: str,
     finally:
         _durable(conn, False)
     if install:
-        rep.ack_loads = store_ack_loads(conn, region, install, _list(dj.get("ackLoads")))
+        try:   # a diagnosis: never makes the stored journal look not imported (review P2-1)
+            rep.ack_loads = store_ack_loads(conn, region, install, _list(dj.get("ackLoads")))
+        except sqlite3.Error as exc:
+            rep.warnings.append(f"the game's journal ack-load lines were not kept this time"
+                                f" ({exc}); they are read again at the next import")
     if rep.conflicts:
         rep.warnings.append(f"{rep.conflicts} journal record(s) differ from the one stored under"
                             " the same id (all kept; those ids stay in game until resolved)")
@@ -786,13 +790,15 @@ def store_ack_loads(conn: sqlite3.Connection, region: str, install: str, lines: 
 
 
 def ack_loads(conn: sqlite3.Connection, region: str = "") -> dict[str, list[dict]]:
-    """install -> the game's ack-load lines kept (oldest first)."""
+    """install -> the game's ack-load lines kept (oldest first); without a
+    region, "region:install"."""
     out: dict[str, list[dict]] = {}
     prefix = "dj_ack_loads:" + (f"{region}:" if region else "")
     for key, value in conn.execute("SELECT key, value FROM meta WHERE key LIKE ?",
                                    (prefix + "%",)):
         try:
-            out[key.rsplit(":", 1)[1]] = json.loads(value)
+            rest = key[len("dj_ack_loads:"):]
+            out[rest.split(":", 1)[1] if region else rest] = json.loads(value)
         except (ValueError, IndexError):
             continue
     return out

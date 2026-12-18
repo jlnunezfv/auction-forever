@@ -21,14 +21,21 @@ ns.VERSION = (GetMetadata and GetMetadata(addonName, "Version")) or "unknown"
 -- Build identity (10G.4-B): the short commit the build workflow writes into
 -- the .toc ("## X-Build"); "dev" for a copy not built by the workflow. It
 -- tells apart builds of one version (S1 could not prove rc4 from files).
+local function Meta(name, field)
+    if not GetMetadata then
+        return nil
+    end
+    local ok, value = pcall(GetMetadata, name, field)   -- some clients error for a missing addon
+    return ok and value or nil
+end
 local function BuildOf(name)
-    local b = GetMetadata and GetMetadata(name, "X-Build")
+    local b = Meta(name, "X-Build")
     return (type(b) == "string" and b ~= "") and b or "dev"
 end
 ns.BUILD = BuildOf(addonName)
 -- The Scanner's build, for the diagnostics report (nil: not installed)
 function ns.ScannerBuild()
-    local v = GetMetadata and GetMetadata("AuctionForeverScanner", "Version")
+    local v = Meta("AuctionForeverScanner", "Version")
     return v and (tostring(v) .. " build " .. BuildOf("AuctionForeverScanner")) or nil
 end
 -- Layout of PriceBrokerForeverDB. Raise it when the layout changes.

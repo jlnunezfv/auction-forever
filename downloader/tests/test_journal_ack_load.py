@@ -49,3 +49,14 @@ def test_without_lines_stage_7_is_not_observed(tmp_path):
     html = synchealth.render_html(synchealth.report(db.conn, now=T0 + 10, region="eu"))
     assert "When the game loaded the journal receipt: not observed yet" in html
     db.close()
+
+
+def test_a_receipt_that_acknowledged_nothing_says_so(tmp_path):
+    db = HistoryDB(tmp_path / "history.db")
+    raw = {"dj": {"install": INSTALL, "ring": [],
+                  "ackLoads": [line("s1", T0, T0 - 60, acked=0, released=0, before=4, after=4)]}}
+    dj.import_journal(db.conn, raw, "eu", now=T0 + 60)
+    html = synchealth.render_html(synchealth.report(db.conn, now=T0 + 90, region="eu"))
+    assert "acknowledged none of its 4 record(s)" in html
+    assert list(dj.ack_loads(db.conn)) == [f"eu:{INSTALL}"]
+    db.close()

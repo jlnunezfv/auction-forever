@@ -87,3 +87,19 @@ Local: app 1,280 passed, 6 skipped; ruff and mypy clean.
 * Reading `dj.ackLoads` in the 10G.4-A week report (criterion C3, "stage 7 seen for every run"):
   report 40 can read `decisionjournal.ack_loads` once both are merged.
 * No release: the build id first appears in the build of main after the merge.
+
+## 5. Independent review
+
+Review of 04a10c3 by a fresh agent: `/mnt/project-files/phase0/pr10g4/reviews/pr146_review.md`.
+0 P0, 0 P1, 5 P2. It confirmed that the WoW client returns custom `.toc` fields through
+`GetAddOnMetadata` only when they start with `X-` (to be seen in game), that no app reader
+depends on the payload length of `run_start` / `session`, and that hashes of existing records
+are unchanged.
+
+| Finding | Resolution |
+|---|---|
+| P2-1 a failure to keep the ack-load lines made the journal import look failed | fixed: caught, reported as a warning, read again next import |
+| P2-2 region-less lookup keyed by install only | fixed: "region:install" without a region |
+| P2-3 metadata of a missing Scanner could raise on some clients | fixed: `pcall`; text "not installed" |
+| P2-4 wording "applied the receipt" when nothing was acknowledged | fixed in game and app; test added |
+| P2-5 workflow guard test is text only | accepted: the CI step fails when the line is missing; the built `.toc` is checked by the first main build |

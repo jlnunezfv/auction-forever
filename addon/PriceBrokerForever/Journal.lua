@@ -696,6 +696,10 @@ function Journal.AckLoadText()
         return "Decision journal: no app data at this load, nothing acknowledged ("
             .. a.after .. " record(s) kept)."
     end
+    if a.acked == 0 then
+        return string.format("Decision journal: the app data of %s acknowledged none of the %d"
+            .. " record(s) here; all kept.", date("%Y-%m-%d %H:%M", a.gen), a.after)
+    end
     return string.format("Decision journal: this load applied the receipt of the app data of %s:"
         .. " %d record(s) acknowledged, %d released, %d kept.",
         date("%Y-%m-%d %H:%M", a.gen), a.acked, a.released, a.after)

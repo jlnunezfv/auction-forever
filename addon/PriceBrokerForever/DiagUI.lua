@@ -580,7 +580,7 @@ function DiagUI.Report(now)
         tostring(ns.VERSION), tostring(ns.BUILD), tostring(ns.db and ns.db.version or ns.DB_VERSION),
         tostring(GetMetadata and GetMetadata("PriceBrokerForever_Data", "Version") or "missing"),
         tostring(ns.Data.FORMAT_VERSION))
-    lines[#lines + 1] = "Auction Forever Scanner " .. tostring(ns.ScannerBuild and ns.ScannerBuild() or "not loaded") .. "."
+    lines[#lines + 1] = "Auction Forever Scanner " .. tostring(ns.ScannerBuild and ns.ScannerBuild() or "not installed") .. "."
     lines[#lines + 1] = ns.Journal and ns.Journal.AckLoadText and ns.Journal.AckLoadText() or nil
     local app = ns.Data:App()
     lines[#lines + 1] = app and string.format("App data: format %s, %s old.", tostring(app.formatVersion),
