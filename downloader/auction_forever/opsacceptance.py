@@ -356,6 +356,7 @@ def game_snapshot(pbf_text: str, afs_text: str | None, data_text: str | None) ->
                                       "imported": bool(m.get("imported")),
                                       "character": m.get("character"),
                                       "key": m.get("mailKey"),
+                                      "region": m.get("region"),
                                       "read_at": m.get("recordedAt")})
     return snap
 
@@ -722,6 +723,12 @@ def db_states(conn: sqlite3.Connection, region: str, since: int | None,
             "recovered_at": (int(rec[0][0]) if not isinstance(rec, OpsError) and rec
                              and str(rec[0][0]).isdigit() else None),
             "keys": sorted(f"{r[0]}|{r[1]}" for r in rows),
+            # a second read of an old mail is kept apart (wonmails.import_won): not a loss
+            "skipped_keys": sorted(f"{c}|{k}" for c, k in (
+                lambda x: [] if isinstance(x, OpsError) else x)(_q(
+                    conn, "SELECT character, mail_key FROM my_mail_skipped WHERE region=?",
+                    (region,)))),
+            "region": region,
             "rows": [[r[2], r[4], r[5]] for r in win]}
     return out
 
@@ -759,12 +766,17 @@ def coverage(snap: dict, db: dict | None, since: int | None, until: int | None) 
         mine = [a for a in ordered if a["install"] == inst]
         first = mine[0] if mine else None
         start = None if first is None or first["at"] >= hi else max(lo, first["at"])
+        # the newest line is the last evidence that the game records its loads:
+        # coverage never runs past it (review of PR 147, P1-2)
+        end = None if start is None else min(hi, mine[-1]["at"])
         by_inst[inst] = {
             "first_line_at": first["at"] if first else None,
             "first_line_build": (f"{first['version']} build {first['build']}" if first
                                  else None),
-            "covered_from": start,
-            "uncovered_hours": h(hours if start is None else (start - lo) / 3600)}
+            "newest_line_at": mine[-1]["at"] if mine else None,
+            "covered_from": start, "covered_until": end,
+            "uncovered_hours": h(hours if start is None or hours is None
+                                 else hours - max(0, end - start) / 3600)}
     ack = {"what": INSTRUMENTS["journal_ack_loaded"][0],
            "available": bool(ordered),
            "first_at": ordered[0]["at"] if ordered else None,
@@ -778,8 +790,8 @@ def coverage(snap: dict, db: dict | None, since: int | None, until: int | None) 
                                else max((v["uncovered_hours"] for v in by_inst.values()),
                                         default=h(hours))),
            "window_hours": h(hours),
-           "reading": "a record of an install is covered when made at or after that"
-                      " install's first ack-load line"}
+           "reading": "a record of an install is covered when made between that install's"
+                      " first and newest ack-load lines"}
     # -- build identity (PR 146): Price Broker's X-Build, from the same lines
     builds: dict[str, dict] = {}
     for a in ordered:
@@ -972,6 +984,18 @@ def criteria(game: dict, db: dict | None, instruments: dict,
     if cov is not None:
         out["C3"] = _c3_covered(game, db, acks, cov, nodb + nodata, have)
         out["C4"] = _c4_covered(game, db, cov, nodb, have)
+        # a reading of part of the week says so next to its status (review P1-5)
+        for k, src, part in (("C3", "journal_ack_loaded", "the whole criterion"),
+                             ("C4", "won_mail_import", "the purchases")):
+            c, wh = cov[src], cov["window"]["hours"]
+            unc = c["uncovered_hours"]
+            out[k]["scope"] = {
+                "applies_to": part, "window_hours": wh,
+                "covered_hours": None if wh is None or unc is None else round(wh - unc, 2),
+                "partial": unc is None or bool(unc),
+                "label": (f"on {round(wh - unc, 2):g} h of {wh:g} h" if wh is not None
+                          and unc is not None else "coverage of an open window: see"
+                          " coverage")}
     out["C5"] = _c(_status(noscan, j["made_in_ring"] == 0 and sc["n"] == 0, unnamed == 0),
                    {"unknown_without_cause": unnamed,
                     "executions_not_confirmed": j["sent"]["not_confirmed_by_cause"],
@@ -999,10 +1023,11 @@ def _c3_covered(game: dict, db: dict, acks: dict, cov: dict, base_needs: list,
     gen = game["data_generated_at"]
     ack = cov["journal_ack_loaded"]
     since_of = {i: v["covered_from"] for i, v in ack["by_install"].items()}
+    until_of = {i: v["covered_until"] for i, v in ack["by_install"].items()}
 
     def covered(inst, at) -> bool:
-        start = since_of.get(inst)
-        return start is not None and at is not None and at >= start
+        start, end = since_of.get(inst), until_of.get(inst)
+        return start is not None and at is not None and start <= at <= end
 
     rows = (db.get("journal_records") or {}).get("rows") or []
     mine = [r for r in rows if covered(r[0], r[3])]
@@ -1025,24 +1050,27 @@ def _c3_covered(game: dict, db: dict, acks: dict, cov: dict, base_needs: list,
                        and _age_h(gen, at) > PUBLISH_LIMIT_H)
     denom = len(imported) + ring_only_late if "journal_records" in have else 0
     share = within / denom if denom else None
-    # stage 7 of the journal, per imported record
+    # stage 7 of the journal, per imported record. The ring is no evidence
+    # here: the addon keeps acknowledged records in it a while (KEEP_ACKED);
+    # whether the Data.lua read acknowledges each seq is the rule above
+    # (review of PR 147, P0-1).
     lines = cov.get("_lines") or []
-    game_last = max((a["at"] for a in lines if a.get("seen_in") == "game"), default=None)
-    in_ring = {k for k, _ in ring}
     stage7: Counter = Counter()
-    for key, r in imported.items():
-        later = [a for a in lines if a["install"] == r[0] and r[4] is not None
-                 and (a.get("generated_at") or 0) >= r[4]]
-        if not later:
-            stage7["awaiting_a_load"] += 1
-            continue
-        first = later[0]
-        if first["state"] != "applied":
-            stage7[f"not_established: {first['state']}"] += 1
-        elif key in in_ring and game_last is not None and first["at"] <= game_last:
-            stage7["not_established: still in the ring after an applied load"] += 1
+    for r in imported.values():
+        mine_l = [a for a in lines if a["install"] == r[0] and r[4] is not None
+                  and a["at"] > r[4]]
+        later = [a for a in mine_l if (a.get("generated_at") or 0) >= r[4]]
+        if later:
+            first = later[0]
+            stage7["established" if first["state"] == "applied"
+                   else f"not_established: {first['state']}"] += 1
+        elif any(a["at"] > r[4] + PUBLISH_LIMIT_H * 3600 for a in mine_l):
+            # the game loaded 3 h after the import and still read older (or no)
+            # app data: the receipt did not reach it (P1-1)
+            stage7["not_established: a load 3 h after the import read older or no app"
+                   " data"] += 1
         else:
-            stage7["established"] += 1
+            stage7["awaiting_a_load"] += 1
     not_est = sum(n for k, n in stage7.items() if k.startswith("not_established"))
     st7 = db.get("tev_stage7") or {}
     st7_missing = sum(n for s, n in (st7.get("by_loaded_status") or {}).items()
@@ -1054,7 +1082,8 @@ def _c3_covered(game: dict, db: dict, acks: dict, cov: dict, base_needs: list,
     if db and not any(v is not None for v in since_of.values()):
         needs.append("ack-load lines (PR 146) of this install in the window: the game"
                      " recording which journalAck it loaded")
-    return _c(_status(needs, denom == 0,
+    # never a pass without one established stage 7 (P1-1)
+    return _c(_status(needs, denom == 0 or (not_est == 0 and not stage7.get("established")),
                       share is not None and share >= IMPORTED_SHARE and not_acked == 0
                       and pending_late == 0 and st7_missing == 0 and not_est == 0),
               {"imported_within_24h": share, "denominator": denom,
@@ -1063,12 +1092,14 @@ def _c3_covered(game: dict, db: dict, acks: dict, cov: dict, base_needs: list,
                "tev_runs_without_stage7": st7_missing,
                "journal_stage7": dict(sorted(stage7.items())),
                "coverage": {"covered_from_by_install": since_of,
+                            "covered_until_by_install": until_of,
                             "uncovered_hours": ack["uncovered_hours"],
                             "window_hours": ack["window_hours"],
-                            "records_made_before_coverage": uncovered_records}},
+                            "records_outside_coverage": uncovered_records}},
               ">= 95 % imported within 24 h; every imported record acknowledged; tev stage 7"
-              " for every run; journal stage 7 never failed (a record waiting for the next"
-              " load is reported, not failed); read only on the covered part of the window",
+              " for every run; journal stage 7 established at least once and never failed (a"
+              " record waiting for the next load is reported, not failed); read only on the"
+              " covered part of the window",
               needs=needs, missing=missing)
 
 
@@ -1083,18 +1114,32 @@ def _c4_covered(game: dict, db: dict, cov: dict, base_needs: list, have: set) ->
     rows = [r for r in wm.get("rows") or [] if until is not None and r[0] < until]
     unlinked = Counter(r[2] for r in rows if r[1] != "linked")
     keys = set(wm.get("keys") or [])
-    ev_until = won.get("evidence_until")
+    skipped = set(wm.get("skipped_keys") or [])
+    region = str(wm.get("region") or "").lower()
     w = cov["window"]
     scanner: Counter = Counter()
-    for m in game.get("_won_mails") or []:
+    mails = [m for m in game.get("_won_mails") or []
+             if (not m.get("region") or str(m["region"]).lower() == region)]
+    stored = [m for m in mails if f"{m['character']}|{m['key']}" in keys]
+    for m in mails:
         if not _in(m["at"], w["since"], w["until"]):
             continue
-        if f"{m['character']}|{m['key']}" in keys:
+        k = f"{m['character']}|{m['key']}"
+        if not m.get("key") or not m.get("character"):
+            scanner["without_key_or_character"] += 1
+        elif k in keys:
             scanner["stored"] += 1
+        elif k in skipped:
+            scanner["second_read_kept_apart"] += 1
         elif m["imported"]:
             scanner["acknowledged_by_the_app_not_in_this_copy"] += 1
-        elif ev_until is not None and m.get("read_at") is not None and m["read_at"] < ev_until:
-            scanner["not_stored_although_read_before_the_newest_import"] += 1
+        elif m.get("read_at") is not None and any(
+                o["character"] == m["character"] and (o.get("read_at") or o["at"] or 0)
+                > m["read_at"] for o in stored):
+            # the app stored a won mail of this character read after this one, so the
+            # file it imported held this one too (the Scanner keeps every result up to
+            # 5,000): a capture loss (review of PR 147, P1-4)
+            scanner["not_stored_although_a_later_one_was"] += 1
         else:
             scanner["awaiting_import"] += 1
     needs = base_needs + [f"app table for {k}" for k in ("own_auction_without_post",
@@ -1103,7 +1148,7 @@ def _c4_covered(game: dict, db: dict, cov: dict, base_needs: list, have: set) ->
     missing = [] if won["available"] else ["won_mail_import"]
     if db and not won["available"]:
         needs.append("won mails stored by the app (PR 144, migration 31)")
-    lost = scanner.get("not_stored_although_read_before_the_newest_import", 0)
+    lost = scanner.get("not_stored_although_a_later_one_was", 0)
     return _c(_status(needs, not own.get("seen") and not sale.get("n") and not rows
                       and not scanner,
                       own.get("without_post") == 0 and sale.get("unpaired") == 0
@@ -1238,8 +1283,11 @@ def render_html(r) -> str:
            "<table cellpadding='3'><tr><th>Criterion</th><th>Status</th><th>Measured</th>"
            "<th>Missing evidence</th><th>Rule</th></tr>"]
     for k, c in r["criteria"].items():
+        status = c["status"].replace("_", " ")
+        if c.get("scope", {}).get("partial") and c["status"] in ("pass", "fail"):
+            status += f" ({c['scope']['applies_to']} {c['scope']['label']})"
         out.append("<tr>" + "".join(f"<td>{e(str(v))}</td>" for v in (
-            k, c["status"].replace("_", " "), json.dumps(c["value"], default=str),
+            k, status, json.dumps(c["value"], default=str),
             "; ".join(c["needs"]) or "-", c["rule"])) + "</tr>")
     out.append("</table>")
     cov = r.get("coverage")

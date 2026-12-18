@@ -2947,17 +2947,20 @@ acceptance of the Decision Journal is the Product Owner's decision.
 **Coverage of the newer sources (the day-7 reading).** Two sources came after the
 publication: the game's line for each load saying what journal acknowledgement it applied
 (Price Broker with build identity) and the won mails stored by the app (section 46). Neither
-is declared: each is available from the first trace it left. The game's lines start the
-journal's coverage of an install at its first line (with the version and build it names), so
-C3 is read only on the records made from then on; for each of them the first load that read
-app data made after its import says whether the acknowledgement was applied, did not match,
-was missing or unreadable (stage 7 of the journal); a record whose load has not come yet is
-reported, not failed. The won mails cover the window up to the newest import the database
-shows (the older ones are read back once from the Scanner's files); C4 then also needs every
-won mail of that part stored and linked to a purchase or explained: an unlinked one has no
-accredited purchase channel and counts until explained, and a won mail the Scanner read before
-that import but the app did not store is a capture loss. The report states for each source
-since which build and date it has evidence and how many hours of the week it does not cover.
+is declared: each is available from the first trace it left. The journal's coverage of an
+install runs from its first line (with the version and build it names) to its newest, so C3
+is read only on the records made in between; for each of them the first load after its import
+that read app data made after it says whether the acknowledgement was applied, did not match,
+was missing or unreadable (stage 7 of the journal); a load 3 hours after the import that still
+read older or no app data fails it, and a record whose load has not come yet is reported, not
+failed. C3 is never a pass without at least one acknowledgement seen applied. The won mails
+cover the window up to the newest import the database shows (the older ones are read back once
+from the Scanner's files); C4 then also needs every won mail of that part stored and linked to
+a purchase or explained: an unlinked one has no accredited purchase channel and counts until
+explained, and a won mail the app did not store while it stored one of the same character read
+after it is a capture loss. The report states for each source since which build and date it
+has evidence and how many hours of the week it does not cover, and a pass or fail on part of
+the week says on how many hours.
 The baseline (before the publication) keeps its original rules, so its hash stays the
 same.
 
