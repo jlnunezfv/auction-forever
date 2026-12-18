@@ -3,7 +3,7 @@
 ## Status
 
 - Engineering proposal by Claude. Not reviewed or accepted until the independent review and the Product Owner say so.
-- Code: `downloader/auction_forever/opsacceptance.py` (read only), the card "First week of real use" on Data & health > Sync & health, the CLI `python -m auction_forever.opsacceptance`, tests `downloader/tests/test_opsacceptance.py`, methodology section 44.
+- Code: `downloader/auction_forever/opsacceptance.py` (read only), the card "First week of real use" on Data & health > Sync & health, the CLI `python -m auction_forever.opsacceptance`, tests `downloader/tests/test_opsacceptance.py`, methodology section 45.
 - No migration, no addon change, no change to pricing, calibration, objective, posting, buying, scanning, receipts or acknowledgements.
 - Plan: `PLAN_10G4_G2.md` (PO decision 18-12-2026 07:13, decision 3). The PO approved the order: 10G.4-A and G2 in parallel, then 10G.4-B, then the day-7 reading, then 10G.3 (journal v3) before 10G.5.
 
@@ -32,7 +32,7 @@ For every record the addons make during normal play, the report answers:
 
 The app database was not read: no copy of it was available. So the parts of the report that need it (C3, C4) are "not evaluable" in the baseline.
 
-**Result** (report `docs/audit/evidence/10g4_baseline_20261218.json`, report_sha256 `5456d82a0128e5ae6ea4c92a587956189b689adc4dfee1d4c590a10fb6845b15`, identical in two runs):
+**Result** (report `docs/audit/evidence/10g4_baseline_20261218.json`, report_sha256 `11fdcb39083376a2441329c8dc2ae6be3c47ed60420193a7b296c77a5d788c17`, identical in two runs; the hash covers the window, the input hashes, every state, the criteria and the baseline block):
 
 | Measure | Value | Rule (how it is counted) |
 |---|---|---|
@@ -41,12 +41,12 @@ The app database was not read: no copy of it was available. So the parts of the 
 | Pending / lost as detected / duplicates / conflicts | 0 / 0 / 0 / 0 | §3 |
 | Sessions with journal records or acknowledgements | 32 | session ids start with the hex time of the load |
 | Decisions sent to the auction house | **118** (111 posts, as recommended or overridden; 7 vendor sales) | decision records with dispatch `sent`: 111 POST/OVERRIDE + 7 VENDOR |
-| …with a confirmed execution | **118** | an execution record `confirmed` for the decision. Two of them also have an `unknown` record and one a `reversed` record (a buyback). |
+| …execution status by the app's rule | **115 confirmed, 2 unknown, 1 reversed** | `decisionjournal.exec_status`: records that disagree make the status unknown (never the better of them); a confirmed vendor sale bought back is reversed. Every one of the 118 has at least one `confirmed` record; for 2 a later `unknown` record disagrees, and 1 was bought back. |
 | Scanner scans kept | 100: **96 complete and acknowledged** (`rowsImported`), **4 aborted** | all 4 with the Scanner's reason "The auction house was closed during the scan." |
 | Scanner mail results kept | 523: 298 sold, 182 expired, 1 cancelled, all acknowledged; **42 won, not imported** | `imported` flag; won mails 05-12-2026 22:19 to 15-12-2026 14:56 UTC |
 | Not recorded by design | 1 overflow line `unsupported:DISENCHANT` covering **48** disenchant captures (one session); 1 journal interruption (journal switched off once) | overflow lines and `interruptions` |
 
-**Correction.** The plan of 18-12 (`PLAN_10G4_G2.md` §0) said 117 sent decisions. The reproducible count is **118**: 111 POST/OVERRIDE and 7 VENDOR decisions with dispatch `sent`, every one with a confirmed execution. The 117 came from a manual count that this code does not reproduce, and it is replaced by 118. The plan also said "1 overflow line"; the line counts 48 captures. Both corrections change no conclusion.
+**Correction.** The plan of 18-12 (`PLAN_10G4_G2.md` §0) and the PO's decision of 07:13 named "117 posts with a confirmed execution". The reproducible figures are: **118** decisions sent (111 POST/OVERRIDE, 7 VENDOR); by the app's own status rule **115 confirmed, 2 unknown, 1 reversed**. The 117 was a manual count that this code does not reproduce. It is replaced by these figures, and the 2 unknown and 1 reversed are named results (C5), not losses. The plan also said "1 overflow line"; that line counts 48 captures.
 
 ### 2.1 How to reproduce every count (read only)
 
@@ -74,7 +74,7 @@ python -m auction_forever.opsacceptance --baseline \
 | Lost with a counted cause | a missing seq covered by an overflow line (`full`, `serialize`, `capture`, `folded`) |
 | Not recorded by design | overflow `unsupported:*` (a capture the client cannot attribute) and journal interruptions (journal off) |
 | Duplicate / conflict | the same id twice with the same content / with another content (`dj_conflict` in the app) |
-| Unknown result | a sent decision with no `confirmed` execution (awaiting evidence, unknown, failed); a scan aborted or failed; the reversal of a confirmed one is shown apart |
+| Unknown result | a sent decision whose status by the app's rule (`decisionjournal.exec_status`, reproduced by `opsacceptance.exec_class` and tested against it) is not confirmed: awaiting evidence, unknown (records disagree), failed, reversed; a scan aborted or failed, with the Scanner's reason |
 
 What each detector measures, and what it cannot see (`opsacceptance.DETECTORS`):
 
@@ -92,6 +92,10 @@ What each detector measures, and what it cannot see (`opsacceptance.DETECTORS`):
 | purchase_without_buy_record | a won mail with no Buy record | not measured until A-1 (10G.4-B) |
 | tev_receipt (app) | Test Center stages 4-7 | see Sync & health (report 33) |
 
+Two more rules:
+- **Only this file's installs.** Data.lua is shared by every game account; its acknowledgements of other installs are ignored for this file (they would look like gaps). The Sync & health card reads every account's saved file, one report each.
+- **Folded or unreadable overflow lines** (`*|0|0|n|folded`, after 500 lines) have no session or window. They are counted apart (`overflow_window_unknown`), and while any exists a missing seq cannot be told from a lost record: C1 is then not evaluable.
+
 ## 4. The 42 won mails are not journal losses
 
 - The 42 won mails are purchase results the Scanner read. The app does not import them yet (`ingame.MAIL_OUTCOMES` = sold, expired, cancelled), so the Scanner never frees them. They are counted as `won_not_imported_by_design`, in the mail family.
@@ -101,17 +105,17 @@ What each detector measures, and what it cannot see (`opsacceptance.DETECTORS`):
 
 ## 5. Criteria C1-C7: today, missing evidence, day 7
 
-The criteria are fixed by the approved plan and are not app settings: a reader cannot relax them. Each one reads pass, fail, not evaluable (the evidence it needs is missing) or not enough data. The report never says "accepted".
+The criteria are fixed by the approved plan and are not app settings: a reader cannot relax them. Each one reads pass, fail, not evaluable (the evidence it needs is missing) or not enough data. **A criterion is never a pass without every piece of evidence its rule needs** (the list is in `needs`), and an empty window is "not enough data". The report never says "accepted". The baseline's criteria describe the history up to the cut-off; they are not the week's reading.
 
 | # | Rule | Baseline today | Evidence missing today | Day 7 (25-12-2026 07:14 UTC) |
 |---|---|---|---|---|
-| C1 | 0 journal or tev records lost as detected | **pass** (0, game side) | app `dj_gap` (database copy); records lost after a session's last seq (I-2) can never be seen | game files + database copy |
-| C2 | 0 unresolved conflicts, 0 records stored twice | **pass** (0, game side) | app `dj_conflict` (database copy) | game files + database copy |
-| C3 | ≥ 95 % imported within 24 h; nothing pending over 3 h; tev stage 7 for every run | **not evaluable** (game side: 0 pending over 3 h) | database copy (import times); whether the game loaded the journal ack (I-1, 10G.4-B). Tev stage 7 is read from Sync & health's run table, not computed here | measured with the database copy; the journal "ack loaded" part only from the day I-1 is published |
-| C4 | own auctions in scans have a post (or an explanation); sold mails pair or have a cause | **not evaluable** | database copy; purchases need A-1 (10G.4-B) | own auctions and sold mails measured; purchases only from A-1's deployment |
-| C5 | every unknown result, aborted scan and overflow has a cause | **pass** (4 aborted scans with reason; 0 unknown executions without a confirmed one; 0 unreadable records) | – | re-measured |
+| C1 | 0 journal or tev records lost as detected (each session and seq counted once, game and app sides joined) | **not evaluable**; game side: 0 lost | database copy (`dj_gap`, `tc_event` seq gaps); records lost after a session's last seq (I-2) can never be seen | game files + database copy |
+| C2 | 0 unresolved conflicts, 0 records stored twice | **not evaluable**; game side: 0 | database copy (`dj_conflict`) | game files + database copy |
+| C3 | ≥ 95 % imported within 24 h (denominator: records imported + ring records never imported and older than 24 h); every imported record acknowledged 3 h after its import; nothing pending over 3 h; Test Center stage 7 for every run imported in the window | **not evaluable**; game side: 0 pending over 3 h | database copy; the game recording which journalAck it loaded (I-1, 10G.4-B): until I-1 is published C3 cannot pass | measured with the database copy; not evaluable until I-1 is deployed |
+| C4 | own auctions in scans have a post (or an explanation); sold mails pair with a post (none unpaired or not reconciled) | **not evaluable** | database copy; purchases need A-1 (10G.4-B): until A-1 is published C4 cannot pass | own auctions and sold mails measured; not evaluable until A-1 is deployed |
+| C5 | every unknown result, aborted scan and overflow has a cause | **pass** (history): 4 aborted scans with reason; 2 unknown and 1 reversed executions, named; 0 unreadable records or lines | – | re-measured |
 | C6 | no pricing, posting, buying or scanning change in the week | **not evaluable from data** | the list of PRs merged in the week and their golden tests | checked on the code: list of merges |
-| C7 | ≥ 3 play sessions and ≥ 30 journal decisions in the week | baseline (all history): 32 sessions, 302 decisions | – | re-measured for the week only; below the threshold reads "not enough data" |
+| C7 | ≥ 3 play sessions and ≥ 30 journal decisions in the week | **pass** (history): 32 sessions, 302 decisions | – | re-measured for the week only (game ring and app joined, so records released from the ring still count); below the threshold reads "not enough data" |
 
 ## 6. Since when each instrument has data
 
@@ -141,4 +145,7 @@ The criteria are fixed by the approved plan and are not app settings: a reader c
 - "Saved" is inferred: the addon cannot read its own file. A record exists for the report only once a save wrote it.
 - A crash before a save loses records that no sequence number reveals (I-2). The independent detectors are the only check.
 - The import time of a record is compared with the record's own time. That is an upper bound of save-to-import, because the save time is not recorded.
-- The own-auction detector cannot tell a lost post record from a post made with another addon.
+- The own-auction detector cannot tell a lost post record from a post made with another addon. It counts each auction once (by auction id, else seller, item, stack and price), with the number seen as its denominator.
+- Two sources of false "lost" are known and must be checked by hand when a gap appears: a capture dropped by a /reload before its record was written, and a Data.lua older than the one the game loaded (its acknowledgements are behind).
+- On day 7 records released from the ring are only in the app's database: without the database copy the game side alone undercounts the week.
+- CLI guards: `--baseline` refuses `--db`, `--since` and `--until`; `--out` may not be an input; `--until` defaults to the cut-off + 7 days; the database path is passed as a proper file URI, read-only.

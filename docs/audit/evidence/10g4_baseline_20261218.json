@@ -1,76 +1,88 @@
 {
  "app": null,
  "baseline": {
+  "criteria_note": "descriptive of the history up to the cut-off; not the week's reading and not an acceptance",
   "cutoff": 1797578047,
   "journal_records_acknowledged": 423,
   "journal_records_in_ring": 423,
   "scans_aborted": 4,
   "scans_complete_acknowledged": 96,
   "sent": 118,
-  "sent_with_confirmed_execution": 118,
+  "sent_by_status": {
+   "confirmed": 115,
+   "reversed": 1,
+   "unknown": 2
+  },
+  "sent_with_a_confirmed_record": 118,
   "won_mails_pending": 42
  },
  "criteria": {
   "C1": {
-   "instruments_missing": [
-    "won_mail_import",
-    "build_id",
-    "journal_ack_loaded"
+   "instruments_missing": [],
+   "needs": [
+    "app database copy"
    ],
-   "needs": [],
    "rule": "0 journal or tev records lost as detected (gaps with cause unknown)",
-   "status": "pass",
+   "status": "not_evaluable",
    "value": {
-    "journal_lost_detected": 0
+    "journal_lost_detected": 0,
+    "overflow_window_unknown": {
+     "folded_records": 0,
+     "unreadable_lines": 0
+    },
+    "tev_lost_or_pending": 0
    }
   },
   "C2": {
-   "instruments_missing": [
-    "won_mail_import",
-    "build_id",
-    "journal_ack_loaded"
+   "instruments_missing": [],
+   "needs": [
+    "app database copy"
    ],
-   "needs": [],
    "rule": "0 unresolved conflicts; 0 records stored twice",
-   "status": "pass",
+   "status": "not_evaluable",
    "value": {
     "duplicates_and_conflicts": 0
    }
   },
   "C3": {
    "instruments_missing": [
-    "won_mail_import",
-    "build_id",
     "journal_ack_loaded"
    ],
    "needs": [
-    "app database copy"
+    "app database copy",
+    "the game recording which journalAck it loaded (I-1)"
    ],
    "rule": ">= 95 % imported within 24 h; every imported record acknowledged; tev stage 7 for every run",
    "status": "not_evaluable",
    "value": {
-    "pending_over_limit_in_game": 0
+    "denominator": 365,
+    "imported_not_acknowledged_after_3h": 0,
+    "imported_within_24h": 0.0,
+    "pending_over_limit_in_game": 0,
+    "tev_runs_without_stage7": 0
    }
   },
   "C4": {
    "instruments_missing": [
-    "won_mail_import",
-    "build_id",
-    "journal_ack_loaded"
+    "won_mail_import"
    ],
    "needs": [
-    "app database copy"
+    "app database copy",
+    "won mails stored as purchase evidence (A-1)"
    ],
-   "rule": "own auctions and sold mails explained",
+   "rule": "every own auction seen has a post record (or an explanation); every sold mail pairs with a post or has a stated cause",
    "status": "not_evaluable",
-   "value": null
+   "value": {
+    "own_auction_seen": null,
+    "own_auction_without_post": null,
+    "purchases": "not measured until A-1 (won mails)",
+    "sold_mail_not_reconciled": null,
+    "sold_mail_unpaired": null,
+    "sold_mails": null
+   }
   },
   "C5": {
-   "instruments_missing": [
-    "won_mail_import",
-    "build_id",
-    "journal_ack_loaded"
-   ],
+   "instruments_missing": [],
    "needs": [],
    "rule": "every unknown result, aborted scan and overflow has a cause; none is counted as success",
    "status": "pass",
@@ -78,17 +90,22 @@
     "aborted_or_failed_scans": {
      "aborted: The auction house was closed during the scan.": 4
     },
+    "executions_not_confirmed": {
+     "reversed": 1,
+     "unknown": 2
+    },
+    "mails": {
+     "cancelled_acknowledged": 1,
+     "expired_acknowledged": 182,
+     "sold_acknowledged": 298,
+     "won_not_imported_by_design": 42
+    },
     "overflow": {},
-    "unknown_executions": {},
     "unknown_without_cause": 0
    }
   },
   "C6": {
-   "instruments_missing": [
-    "won_mail_import",
-    "build_id",
-    "journal_ack_loaded"
-   ],
+   "instruments_missing": [],
    "needs": [
     "list of merged PRs in the week"
    ],
@@ -97,11 +114,7 @@
    "value": null
   },
   "C7": {
-   "instruments_missing": [
-    "won_mail_import",
-    "build_id",
-    "journal_ack_loaded"
-   ],
+   "instruments_missing": [],
    "needs": [],
    "rule": ">= 3 play sessions and >= 30 journal decisions",
    "status": "pass",
@@ -185,9 +198,13 @@
    "duplicate_conflicts": 0,
    "duplicate_copies": 0,
    "gaps_explained_by_overflow": 0,
+   "installs": [
+    "2b7747ede822"
+   ],
    "lost_counted_by_addon": {},
    "lost_detected": 0,
    "lost_detected_list": [],
+   "lost_gap_keys": [],
    "made_in_ring": 423,
    "malformed": 0,
    "not_recorded_by_design": {
@@ -200,20 +217,58 @@
      "records": 48
     }
    },
+   "overflow_window_unknown": {
+    "folded_records": 0,
+    "unreadable_lines": 0
+   },
    "pending": 0,
    "pending_oldest_h": null,
    "pending_over_limit": 0,
    "sent": {
-    "by_evidence": {
-     "confirmed": 118
-    },
-    "confirmed_with_other_records": {
+    "by_status": {
+     "confirmed": 115,
      "reversed": 1,
      "unknown": 2
     },
     "denominator": "decisions sent to the auction house (dispatch sent) still in the ring",
-    "n": 118
+    "n": 118,
+    "status_rule": "decisionjournal.exec_status: records that disagree are unknown; confirmed then bought back is reversed",
+    "with_a_confirmed_record": 118
    },
+   "session_keys": [
+    "2b7747ede822:6b1f7efa-2-e6",
+    "2b7747ede822:6b1f83d9-3-fe",
+    "2b7747ede822:6b1f8412-4-7e",
+    "2b7747ede822:6b1f871e-8-bc",
+    "2b7747ede822:6b1f95e8-a-98",
+    "2b7747ede822:6b1fa4da-c-70",
+    "2b7747ede822:6b1fba8e-f-34",
+    "2b7747ede822:6b1fd89f-11-e3",
+    "2b7747ede822:6b1fe463-13-27",
+    "2b7747ede822:6b1ff518-18-09",
+    "2b7747ede822:6b1ffbb0-1b-37",
+    "2b7747ede822:6b20d3e6-26-a4",
+    "2b7747ede822:6b20d629-27-20",
+    "2b7747ede822:6b20f53a-2d-3b",
+    "2b7747ede822:6b20f65f-2e-31",
+    "2b7747ede822:6b210f43-2f-60",
+    "2b7747ede822:6b212797-31-9d",
+    "2b7747ede822:6b21545e-36-c4",
+    "2b7747ede822:6b2164de-3a-4e",
+    "2b7747ede822:6b217eed-3c-25",
+    "2b7747ede822:6b21986a-40-09",
+    "2b7747ede822:6b22230b-41-9f",
+    "2b7747ede822:6b223680-45-ea",
+    "2b7747ede822:6b229d35-47-65",
+    "2b7747ede822:6b22acd9-4b-d6",
+    "2b7747ede822:6b22c4f8-4d-cb",
+    "2b7747ede822:6b22d970-51-7e",
+    "2b7747ede822:6b236ad7-54-60",
+    "2b7747ede822:6b236cae-55-e4",
+    "2b7747ede822:6b238b3e-57-a2",
+    "2b7747ede822:6b23f829-58-de",
+    "2b7747ede822:6b24c9d6-5a-07"
+   ],
    "sessions": 32
   },
   "mails": {
@@ -243,7 +298,7 @@
   }
  },
  "header": {
-  "generated_at": 1797578647,
+  "generated_at": 1797579570,
   "inputs": {
    "data_sha256": "2cd176d4e12c770ec57056f441291627475ea4bdd30d0fe27a2381d0111471b3",
    "database": "not given",
@@ -251,7 +306,7 @@
    "scanner_sha256": "3bcb0a57d793198d7378bb796c849fce7a2ff87779e686bf08a3704794619dd2"
   },
   "reading": "measured values only; acceptance is the Product Owner's decision",
-  "report_sha256": "5456d82a0128e5ae6ea4c92a587956189b689adc4dfee1d4c590a10fb6845b15",
+  "report_sha256": "11fdcb39083376a2441329c8dc2ae6be3c47ed60420193a7b296c77a5d788c17",
   "report_version": "10g4a-1",
   "window": {
    "since": null,

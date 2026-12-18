@@ -2432,7 +2432,7 @@ failure is one row) and one per Data.lua written or failed, kept 90 days; the ne
 each file and the newest publication always stay. No row is evidence and nothing here is a
 verdict.</p>
 """),
-        ("opsacceptance", "44. The first week of real use (10G.4-A)", """
+        ("opsacceptance", "45. The first week of real use (10G.4-A)", """
 <p>After the publication of Price Broker 2.12.0 and Scanner 1.10.0 (18-12-2026 07:14 UTC) the
 app reads, for one week, whether what the addons record during normal play is saved, reaches
 the app, is stored once, and is acknowledged back. Sync &amp; health shows the card "First week
@@ -2444,8 +2444,11 @@ sequence number for its session; <i>pending</i> otherwise, with its age at that 
 game's ring nor acknowledged, while a later one exists, is <i>lost (detected)</i>; one the
 addon counted in an overflow line is lost with a known cause, and an overflow line of a capture
 the client cannot attribute (a disenchant) is <i>not recorded by design</i>. The same id twice
-is a duplicate; the same id with another content a conflict. A sent decision is confirmed only
-by an execution record; otherwise it is awaiting evidence, unknown or failed. Scans are
+is a duplicate; the same id with another content a conflict. A sent decision's execution status
+follows the Decision Journal's own rule: confirmed only when its execution records agree,
+unknown when they disagree (never the better of them), reversed when a confirmed vendor sale was
+bought back, otherwise awaiting evidence or failed. Data.lua is shared by every game account:
+only the acknowledgements of the saved file's own installs count for it. Scans are
 complete and acknowledged, complete and waiting, or aborted / failed with the Scanner's
 reason. Won mails are counted apart: the app does not import them yet (10G.4-B), and they are
 never a journal loss.</p>
@@ -2459,7 +2462,9 @@ settings: C1 no record lost as detected; C2 no duplicate or unresolved conflict;
 time is not recorded) and nothing pending too long; C4 the independent detectors explained;
 C5 every unknown has a cause; C6 no economic change (checked on the code, not in the data);
 C7 at least 3 play sessions and 30 decisions. Each is pass, fail, not evaluable (the evidence
-it needs is missing) or not enough data. The report never says accepted: the operational
+it needs is missing) or not enough data; a criterion is never a pass while evidence its rule needs is missing (the
+app's database, the won mails for C4, the game's record of the acknowledgement it loaded for
+C3), and an empty week is not enough data. The report never says accepted: the operational
 acceptance of the Decision Journal is the Product Owner's decision.</p>
 """),
     ]

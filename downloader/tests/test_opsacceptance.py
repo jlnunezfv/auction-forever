@@ -8,6 +8,7 @@ guarantee that nothing is written."""
 
 import json
 import sqlite3
+from collections import Counter
 
 import pytest
 
@@ -17,6 +18,7 @@ from test_decision_journal import INSTALL, SESSION, T0, exe, rec, run, saved
 
 S2 = "6955d520-4-1b"          # a second session, loaded 2 h after T0
 H = 3600
+DAYS = 86400
 
 
 def pbf(records, overflow=(), activated=T0 - 100):
@@ -63,7 +65,7 @@ def test_every_record_acknowledged_is_not_pending_and_nothing_is_lost():
     g = game([rec(1), exe(2, 1, "confirmed", auction=7, method="single"), rec(3)], {SESSION: "1-3"})
     j = g["journal"]
     assert (j["made_in_ring"], j["acknowledged"], j["pending"], j["lost_detected"]) == (3, 3, 0, 0)
-    assert j["sent"]["by_evidence"] == {"confirmed": 1, "awaiting_evidence": 1}
+    assert j["sent"]["by_status"] == {"awaiting": 1, "confirmed": 1}
     assert j["by_kind"] == {"D1": 2, "E1": 1}
 
 
@@ -105,15 +107,39 @@ def test_duplicates_and_conflicts_are_counted_apart():
     assert (g["journal"]["duplicate_copies"], g["journal"]["duplicate_conflicts"]) == (0, 1)
 
 
-def test_unknown_executions_keep_their_class_and_a_reversal_is_reported():
+def test_executions_follow_the_apps_rule_never_the_better_record():
     g = game([rec(1), exe(2, 1, "unknown", method="timeout"), rec(3),
               exe(4, 3, "confirmed", auction=9, method="single"),
-              exe(5, 3, "reversed", method="buyback").replace("E1|", "E2|", 1)],
-             {SESSION: "1-5"})
+              exe(5, 3, "unknown", method="timeout"), rec(6),
+              exe(7, 6, "confirmed", auction=8, method="single")], {SESSION: "1-7"})
     s = g["journal"]["sent"]
-    assert s["by_evidence"] == {"unknown": 1, "confirmed": 1}
-    assert s["confirmed_with_other_records"] == {"reversed": 1}
+    assert s["by_status"] == {"confirmed": 1, "unknown": 2}   # 3: confirmed + unknown disagree
+    assert s["with_a_confirmed_record"] == 2
     assert g["journal"]["malformed"] == 0
+
+
+def test_exec_class_matches_the_app_rule_cases():
+    sale = [("confirmed", None, "ledger_exact")]
+    assert ops.exec_class("VENDOR", "sent", sale) == "confirmed"
+    assert ops.exec_class("VENDOR", "sent", sale + [("reversed", None, "buyback")]) == "reversed"
+    assert ops.exec_class("POST", "sent", [("confirmed", 1, "single"), ("confirmed", 2, "same")]) \
+        == "unknown"
+    assert ops.exec_class("POST", "sent", [("confirmed", None, "spellcast")]) == "unknown"
+    assert ops.exec_class("POST", "sent", []) == "awaiting"
+    assert ops.exec_class("POST", "error:x", []) == "call_failed"
+
+
+def test_the_game_side_status_equals_the_apps_after_an_import(db):
+    recs = [rec(1), exe(2, 1, "unknown", method="timeout"), rec(3),
+            exe(4, 3, "confirmed", auction=9, method="single"),
+            exe(5, 3, "unknown", method="timeout"), rec(6),
+            exe(7, 6, "confirmed", auction=8, method="single"), rec(8)]
+    run(db, saved(recs), now=T0 + 60)
+    from auction_forever import decisionjournal as dj
+    app = Counter(dj.exec_status(db.conn, "eu", f"{INSTALL}:{SESSION}:{n}")[0]
+                  for n in (1, 3, 6, 8))
+    g = game(recs, {SESSION: "1-8"})
+    assert g["journal"]["sent"]["by_status"] == dict(app)
 
 
 def test_scans_and_mails_and_won_mails_are_apart_from_journal_losses():
@@ -132,7 +158,7 @@ def test_scans_and_mails_and_won_mails_are_apart_from_journal_losses():
                                     "won_not_imported_by_design": 2}
     assert g["journal"]["lost_detected"] == 0          # won mails are no journal loss
     c = ops.criteria(g, None, ops.instruments_since(None))
-    assert c["C1"]["status"] == "pass"
+    assert c["C1"]["status"] == "not_evaluable"        # no database: never a pass
     assert c["C5"]["status"] == "fail"                 # an abort without a cause
 
 
@@ -148,10 +174,13 @@ def test_criteria_without_a_database_say_what_is_missing():
     g = game([rec(1)], {SESSION: "1"})
     c = ops.criteria(g, None, ops.instruments_since(None))
     assert c["C3"]["status"] == c["C4"]["status"] == c["C6"]["status"] == "not_evaluable"
-    assert c["C3"]["needs"] == ["app database copy"]
+    assert c["C1"]["status"] == c["C2"]["status"] == "not_evaluable"
+    assert c["C3"]["needs"] == ["app database copy",
+                                "the game recording which journalAck it loaded (I-1)"]
     assert c["C7"]["status"] == "not_enough_data"
-    assert set(c["C1"]["instruments_missing"]) == {"won_mail_import", "build_id",
-                                                   "journal_ack_loaded"}
+    assert c["C3"]["instruments_missing"] == ["journal_ack_loaded"]
+    assert c["C4"]["instruments_missing"] == ["won_mail_import"]
+    assert c["C1"]["instruments_missing"] == []
     assert all(v["status"] in ("pass", "fail", "not_evaluable", "not_enough_data")
                for v in c.values())
 
@@ -188,19 +217,70 @@ def db(tmp_path):
 
 
 def test_database_side_states_and_criteria(db):
-    run(db, saved([rec(1), exe(2, 1, "confirmed", auction=7, method="single"), rec(4)]),
-        now=T0 + 60)
+    recs = [rec(1), exe(2, 1, "confirmed", auction=7, method="single"), rec(4)]
+    run(db, saved(recs), now=T0 + 60)
     out = ops.db_states(db.conn, "eu", None, None)
-    assert out["journal_gaps"]["unresolved_by_cause"]["unknown"]["gaps"] == 1
-    assert out["journal_timeliness"]["n"] == 3 and out["journal_timeliness"]["within_limit"] == 3
+    assert out["journal_gaps"]["unknown_gap_keys"] == [f"{SESSION}:3"]
     assert out["executions"]["by_status"] == {"confirmed": 1, "awaiting": 1}
     assert out["own_auction_without_post"]["without_post"] == 0
-    assert out["sale_without_post"]["n"] == 0
-    g = game([rec(1), exe(2, 1, "confirmed", auction=7, method="single"), rec(4)],
-             {SESSION: "1,2,4"})
-    c = ops.criteria(g, out, ops.instruments_since(None))
-    assert c["C1"]["status"] == "fail"       # the app's unknown gap (seq 3) counts
-    assert c["C3"]["status"] == "pass" and c["C4"]["status"] == "pass"
+    assert out["sale_without_post"] == {"available": True, "denominator": "sold mails of the"
+                                        " window", "n": 0, "unpaired": 0, "not_reconciled": 0}
+    g = game(recs, {SESSION: "1,2,4"})
+    acks = {INSTALL: {SESSION: {1, 2, 4}}}
+    c = ops.criteria(g, out, ops.instruments_since(None), acks)
+    assert c["C1"]["status"] == "fail"       # seq 3: once, though both sides see it
+    assert c["C1"]["value"]["journal_lost_detected"] == 1
+    assert c["C3"]["status"] == "not_evaluable" and c["C4"]["status"] == "not_evaluable"
+    dep = ops.instruments_since(None, {"journal_ack_loaded": T0, "won_mail_import": T0})
+    c = ops.criteria(g, out, dep, acks)
+    assert c["C3"]["status"] == "pass"
+    assert c["C3"]["value"]["imported_within_24h"] == 1.0
+    assert c["C4"]["status"] == "not_enough_data"   # no own auction, no sold mail
+    c = ops.criteria(g, out, dep, {INSTALL: {SESSION: {1}}})
+    assert c["C3"]["status"] == "pass"   # imported T0+60, Data.lua T0+600: not 3 h yet
+    late = ops.criteria({**g, "data_generated_at": T0 + 5 * H}, out, dep, {INSTALL: {SESSION: {1}}})
+    assert late["C3"]["status"] == "fail"
+    assert late["C3"]["value"]["imported_not_acknowledged_after_3h"] == 2
+
+
+def test_an_empty_window_is_never_a_pass(db):
+    run(db, saved([rec(1)]), now=T0 + 60)
+    afs = scanner([scan(T0)])
+    r = ops.report(pbf([rec(1)]), afs, data({SESSION: "1"}), db.conn, since=T0 + 10 * DAYS,
+                   until=T0 + 11 * DAYS)
+    assert {k: v["status"] for k, v in r["criteria"].items()} == {
+        "C1": "not_enough_data", "C2": "not_enough_data", "C3": "not_evaluable",
+        "C4": "not_evaluable", "C5": "not_enough_data", "C6": "not_evaluable",
+        "C7": "not_enough_data"}
+
+
+def test_other_accounts_acknowledgements_are_not_this_files_gaps():
+    other = ("-- x\nPriceBrokerForever_AppData = {\n  generatedAt = 1,\n  journalAck = {\n"
+             f'    ["{INSTALL}"] = {{ ["{SESSION}"] = "1" }},\n'
+             f'    ["ffffffffffff"] = {{ ["{SESSION}"] = "1,5" }},\n  }},\n}}\n')
+    snap = ops.game_snapshot(pbf([rec(1)]), None, other)
+    g = ops.game_states(snap)
+    assert g["journal"]["lost_detected"] == 0 and g["journal"]["installs"] == [INSTALL]
+
+
+def test_folded_overflow_makes_c1_not_evaluable_never_lost_for_sure(db):
+    g = game([rec(1), rec(3)], {SESSION: "1,3"}, overflow=["*|0|0|7|folded"])
+    assert g["journal"]["overflow_window_unknown"] == {"folded_records": 7, "unreadable_lines": 0}
+    run(db, saved([rec(1), rec(3)]), now=T0 + 60)
+    c = ops.criteria(g, ops.db_states(db.conn, "eu", None, None), ops.instruments_since(None))
+    assert c["C1"]["status"] == "not_evaluable"
+    assert any("folded" in n for n in c["C1"]["needs"])
+
+
+def test_tev_gaps_are_read_from_the_app(db):
+    db.conn.executemany(
+        "INSERT INTO tc_event (install, session, seq, run_id, kind, at, payload, values_json,"
+        " flags_json, raw_sha256, chash, file_sha256, imported_at) VALUES"
+        " (?, ?, ?, '', 'ev', ?, '', '[]', '{}', 'x', 'x', 'x', ?)",
+        [(INSTALL, SESSION, 1, T0, T0), (INSTALL, SESSION, 3, T0, T0)])
+    out = ops.db_states(db.conn, "eu", None, None)
+    assert out["tev_gaps"]["missing"] == {f"{INSTALL}:{SESSION}": [2]}
+    assert out["tev_stage7"]["available"] is True
 
 
 def test_an_own_auction_without_a_post_is_listed(db):
@@ -240,6 +320,9 @@ def test_the_report_writes_nothing_and_never_accepts(db, tmp_path):
     again = ops.report(text, scanner([scan(T0)]), data({SESSION: "1"}), db.conn, since=None,
                        now=T0 + 999)
     assert again["header"]["report_sha256"] == r["header"]["report_sha256"]
+    other = ops.report(text, scanner([scan(T0)]), data({SESSION: "1"}), db.conn,
+                       since=T0 + 10 * DAYS, now=T0 + 700)
+    assert other["header"]["report_sha256"] != r["header"]["report_sha256"]   # the window
     assert "First week of real use" in ops.render_html(r)
 
 
@@ -253,11 +336,18 @@ def test_baseline_ends_at_the_publication_and_the_cli(tmp_path):
     assert ops.main(["--pbf", str(p), "--scanner", str(a), "--data", str(d), "--baseline",
                      "--out", str(out)]) == 0
     b = json.loads(out.read_text())["baseline"]
+    b.pop("criteria_note")
     assert b == {"cutoff": ops.BASELINE_CUTOFF, "journal_records_in_ring": 2,
-                 "journal_records_acknowledged": 2, "sent_with_confirmed_execution": 1,
-                 "sent": 1, "scans_complete_acknowledged": 1, "scans_aborted": 1,
-                 "won_mails_pending": 1}
+                 "journal_records_acknowledged": 2, "sent": 1,
+                 "sent_by_status": {"confirmed": 1}, "sent_with_a_confirmed_record": 1,
+                 "scans_complete_acknowledged": 1, "scans_aborted": 1, "won_mails_pending": 1}
     assert ops.main(["--pbf", str(tmp_path / "missing.lua"), "--out", str(out)]) == 2
+    assert ops.main(["--pbf", str(p), "--out", str(p)]) == 2                 # overwrite
+    assert ops.main(["--pbf", str(p), "--baseline", "--until", "5", "--out", str(out)]) == 2
+    assert ops.main(["--pbf", str(p), "--db", str(tmp_path / "none.db"), "--out", str(out)]) == 2
+    assert ops.main(["--pbf", str(p), "--out", str(out)]) == 0
+    w = json.loads(out.read_text())["header"]["window"]
+    assert w == {"since": ops.BASELINE_CUTOFF, "until": ops.BASELINE_CUTOFF + 7 * DAYS}
 
 
 def test_the_sync_and_health_card_reads_the_files_next_to_each_other(db, tmp_path):
@@ -265,16 +355,20 @@ def test_the_sync_and_health_card_reads_the_files_next_to_each_other(db, tmp_pat
     saved_dir.mkdir()
     (saved_dir / "PriceBrokerForever.lua").write_text(pbf([rec(1, t=ops.BASELINE_CUTOFF + 10)]))
     (saved_dir / "AuctionForeverScanner.lua").write_text(scanner([scan(ops.BASELINE_CUTOFF + 5)]))
+    bad = tmp_path / "other" / "PriceBrokerForever.lua"
+    bad.parent.mkdir()
+    bad.write_text("PriceBrokerForeverDB = { [")
     d = tmp_path / "Data.lua"
     d.write_text(data({SESSION: "1"}))
-    r = ops.week_card(db.conn, "eu", [saved_dir / "PriceBrokerForever.lua"], d,
+    r = ops.week_card(db.conn, "eu", [saved_dir / "PriceBrokerForever.lua", bad], d,
                       now=ops.BASELINE_CUTOFF + 100)
-    assert r["header"]["window"] == {"since": ops.BASELINE_CUTOFF,
-                                     "until": ops.BASELINE_CUTOFF + 100}
-    assert r["game"]["scanner"]["n"] == 1 and r["game"]["journal"]["made_in_ring"] == 1
-    assert ops.week_card(db.conn, "eu", [], None) == {
-        "error": "no Price Broker saved file found"}
-    assert "Not available" in ops.render_html({"error": "x"})
+    assert r[0]["header"]["window"] == {"since": ops.BASELINE_CUTOFF,
+                                        "until": ops.BASELINE_CUTOFF + 100}
+    assert r[0]["game"]["scanner"]["n"] == 1 and r[0]["game"]["journal"]["made_in_ring"] == 1
+    assert "does not read" in r[1]["error"]                    # shown, never raised
+    assert ops.week_card(db.conn, "eu", [], None) == [{"error": "no Price Broker saved file found"}]
+    html = ops.render_html(r)
+    assert "Not available" in html and "First week of real use" in html
 
 
 def test_input_hashes_are_of_the_file_bytes_even_with_crlf(tmp_path):

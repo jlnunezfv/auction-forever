@@ -244,7 +244,8 @@ def game_snapshot(pbf_text: str, afs_text: str | None, data_text: str | None) ->
                 r = dj.parse_exec(raw)
                 records.append({"kind": f"E{r['v']}", "id": r["e"], "install": r["install"],
                                 "session": r["session"], "seq": r["seq"], "at": r["t"],
-                                "decision": r["d"], "result": r["r"], "hash": dj._hash(raw)})
+                                "decision": r["d"], "result": r["r"], "auction": r.get("id"),
+                                "method": r.get("mt"), "hash": dj._hash(raw)})
             else:
                 r = dj.parse(raw)
                 records.append({"kind": f"D{r['v']}", "id": r["d"], "install": r["install"],
@@ -259,11 +260,11 @@ def game_snapshot(pbf_text: str, afs_text: str | None, data_text: str | None) ->
         overflow.append({"session": p[0], "from": p[1], "to": p[2], "n": p[3], "cause": p[4]}
                         if p else {"session": None, "cause": "malformed", "n": 1})
     snap: dict = {"install": j.get("install"), "activated_at": j.get("activatedAt"),
-            "loads": j.get("loads"), "interruptions": j.get("interruptions") or 0,
-            "records": records, "malformed": malformed, "overflow": overflow,
-            "open": len(j.get("open") or {}), "generated_at": None, "acks": {},
-            "scans": [], "mails": [], "scanner_read": afs_text is not None,
-            "data_read": data_text is not None}
+                  "loads": j.get("loads"), "interruptions": j.get("interruptions") or 0,
+                  "records": records, "malformed": malformed, "overflow": overflow,
+                  "open": len(j.get("open") or {}), "generated_at": None, "acks": {},
+                  "scans": [], "mails": [], "scanner_read": afs_text is not None,
+                  "data_read": data_text is not None}
     if data_text is not None:
         snap["generated_at"], snap["acks"] = read_acks(data_text)
     if afs_text is not None:
@@ -294,21 +295,64 @@ def _age_h(gen, at):
     return None if gen is None or at is None else round((gen - at) / 3600.0, 1)
 
 
+def exec_class(action: str | None, dispatch: str | None, seen) -> str:
+    """The execution status of one decision from its execution records, by
+    the app's own rule (decisionjournal.exec_status, review P0-17/P0-38):
+    records that disagree make it unknown, never the better of them; a
+    confirmed sale bought back is reversed. ``seen``: (result, auction id,
+    method) of each record. 'awaiting' = sent, no record yet."""
+    status = dj._dispatch_status(dispatch)
+    if status != "awaiting":
+        return status
+    results = {r for r, _, _ in seen}
+    if not results:
+        return "awaiting"
+    if not dj.exec_compatible(action, seen):
+        return "unknown"
+    if results == {"confirmed", "reversed"}:
+        return "reversed"
+    if len(results) > 1:
+        return "unknown"
+    result = next(iter(results))
+    ids = {a for _, a, _ in seen if a is not None}
+    if result == "confirmed" and not ids and all(m in dj.CONFIRMED_WITHOUT_AUCTION
+                                                 for _, _, m in seen):
+        return "confirmed"
+    if result == "confirmed" and len(ids) != 1:
+        return "unknown"
+    return result
+
+
+def _own_installs(snap: dict) -> set[str]:
+    """The installs of this saved file. Data.lua is shared by every account
+    of the game: the acknowledgements of other installs are not this file's."""
+    own = {r["install"] for r in snap["records"]}
+    if snap.get("install"):
+        own.add(str(snap["install"]))
+    return own
+
+
+def _base(cause) -> str:
+    return str(cause).split(":")[0]
+
+
 def game_states(snap: dict, since: int | None = None, until: int | None = None) -> dict:
     """The states of every family, from the game's files only."""
     gen = snap["generated_at"]
-    acks = snap["acks"]
+    own = _own_installs(snap)
+    acks = {i: s for i, s in snap["acks"].items() if i in own}
     recs = [r for r in snap["records"] if _in(r["at"], since, until)]
     # -- journal records
     by_id: dict[str, list[dict]] = {}
-    for r in snap["records"]:
+    for r in recs:
         by_id.setdefault(r["id"], []).append(r)
     dup_copies = sum(1 for v in by_id.values() if len(v) > 1 and len({x["hash"] for x in v}) == 1)
     dup_conflicts = sum(1 for v in by_id.values() if len({x["hash"] for x in v}) > 1)
     acked = [r for r in recs if r["seq"] in acks.get(r["install"], {}).get(r["session"], ())]
-    pending = [r for r in recs if r not in acked]
+    acked_ids = {id(r) for r in acked}
+    pending = [r for r in recs if id(r) not in acked_ids]
     pend_age = sorted(a for a in (_age_h(gen, r["at"]) for r in pending) if a is not None)
-    # sequence gaps per session (sessions started in the window)
+    # sequence gaps per session (sessions loaded in the window)
     sessions: dict[tuple[str, str], set[int]] = {}
     for r in snap["records"]:
         sessions.setdefault((r["install"], r["session"]), set()).add(r["seq"])
@@ -317,7 +361,7 @@ def game_states(snap: dict, since: int | None = None, until: int | None = None) 
             sessions.setdefault((inst, sess), set()).update(seqs)
     covered: dict[str, list[tuple[int, int, str]]] = {}
     for o in snap["overflow"]:
-        if o.get("session"):
+        if o.get("session") and o["session"] != "*":
             covered.setdefault(o["session"], []).append((o["from"], o["to"], o["cause"]))
     gaps_unknown: list[dict] = []
     gaps_overflow: list[dict] = []
@@ -330,48 +374,56 @@ def game_states(snap: dict, since: int | None = None, until: int | None = None) 
             cause = next((c for a, b, c in covered.get(sess, ()) if a <= seq <= b), None)
             (gaps_overflow if cause else gaps_unknown).append(
                 {"session": sess, "seq": seq, "cause": cause or "unknown"})
-    over = [o for o in snap["overflow"]
-            if o.get("session") is None or _in(session_start(o["session"]), since, until)]
-    design = [o for o in over if str(o["cause"]).split(":")[0] in OVERFLOW_BY_DESIGN]
+    over = [o for o in snap["overflow"] if o.get("session") not in (None, "*")
+            and _in(session_start(o["session"]), since, until)]
+    # folded lines ("*|0|0|n|folded") and unreadable lines: their window and
+    # sessions are unknown; a missing seq they may have covered cannot be told
+    # from a lost one
+    folded = sum(o.get("n") or 1 for o in snap["overflow"] if o.get("session") == "*")
+    bad_lines = sum(1 for o in snap["overflow"] if o.get("session") is None)
+    design = [o for o in over if _base(o["cause"]) in OVERFLOW_BY_DESIGN]
     by_design = {"lines": len(design), "records": sum(o.get("n") or 1 for o in design),
                  "causes": dict(Counter(o["cause"] for o in design))}
     lost_counted: Counter = Counter()   # records, by cause (an overflow line counts n)
     for o in over:
-        if str(o["cause"]).split(":")[0] not in OVERFLOW_BY_DESIGN:
-            lost_counted[str(o["cause"]).split(":")[0]] += o.get("n") or 1
-    # -- executions of sent decisions still in the ring
-    results: dict[str, set[str]] = {}
+        if _base(o["cause"]) not in OVERFLOW_BY_DESIGN:
+            lost_counted[_base(o["cause"])] += o.get("n") or 1
+    # -- executions of sent decisions still in the ring (the app's rule)
+    seen: dict[str, list[tuple]] = {}
     for r in snap["records"]:
         if r["kind"].startswith("E"):
-            results.setdefault(r["decision"], set()).add(r["result"])
+            seen.setdefault(r["decision"], []).append((r["result"], r["auction"], r["method"]))
     sent = [r for r in recs if r["kind"].startswith("D") and r.get("dispatch") == "sent"]
-    exec_classes: Counter = Counter()
-    for r in sent:
-        res = results.get(r["id"], set())
-        exec_classes["confirmed" if "confirmed" in res else
-                     ("failed" if "failed" in res else
-                      ("unknown" if "unknown" in res else "awaiting_evidence"))] += 1
-    also = Counter(x for r in sent for x in results.get(r["id"], ()) if x != "confirmed"
-                   and "confirmed" in results.get(r["id"], ()))
+    exec_classes: Counter = Counter(exec_class(r["action"], r["dispatch"], seen.get(r["id"], ()))
+                                    for r in sent)
+    with_confirmed = sum(1 for r in sent if any(x[0] == "confirmed" for x in seen.get(r["id"], ())))
     kinds = Counter(r["kind"] for r in recs)
     journal = {
         "denominator": "journal records made in the window and still in the game's ring",
+        "installs": sorted(own),
         "made_in_ring": len(recs), "by_kind": dict(sorted(kinds.items())),
         "acknowledged": len(acked), "pending": len(pending),
         "pending_oldest_h": pend_age[-1] if pend_age else None,
         "pending_over_limit": sum(1 for a in pend_age if a > PUBLISH_LIMIT_H),
         "sessions": len(win_sessions),
+        "session_keys": sorted(f"{i}:{s}" for i, s in win_sessions),
         "decisions": sum(v for k, v in kinds.items() if k.startswith("D")),
+        "ring_keys": [[f"{r['install']}:{r['session']}:{r['seq']}", r["at"]] for r in recs],
         "lost_detected": len(gaps_unknown), "lost_detected_list": gaps_unknown[:50],
+        "lost_gap_keys": sorted(f"{g['session']}:{g['seq']}" for g in gaps_unknown),
         "lost_counted_by_addon": dict(lost_counted),
         "gaps_explained_by_overflow": len(gaps_overflow),
+        "overflow_window_unknown": {"folded_records": folded, "unreadable_lines": bad_lines},
         "duplicate_copies": dup_copies, "duplicate_conflicts": dup_conflicts,
         "malformed": len(snap["malformed"]),
         "not_recorded_by_design": {"overflow_unsupported": by_design,
                                    "journal_off_interruptions": snap["interruptions"]},
         "sent": {"denominator": "decisions sent to the auction house (dispatch sent) still in"
-                                " the ring", "n": len(sent), "by_evidence": dict(exec_classes),
-                 "confirmed_with_other_records": dict(also)},
+                                " the ring", "n": len(sent),
+                 "by_status": dict(sorted(exec_classes.items())),
+                 "status_rule": "decisionjournal.exec_status: records that disagree are"
+                                " unknown; confirmed then bought back is reversed",
+                 "with_a_confirmed_record": with_confirmed},
         "ack_loaded_by_game": "not observable (I-1, 10G.4-B)",
     }
     # -- Scanner scans
@@ -414,6 +466,20 @@ def _q(conn, sql: str, args=()):
         return OpsError(str(exc))
 
 
+def _session_gaps(rows, since, until) -> dict[str, list[int]]:
+    """{install:session: [missing seq]} of sessions loaded in the window."""
+    by: dict[tuple[str, str], set[int]] = {}
+    for inst, sess, seq in rows:
+        by.setdefault((inst, sess), set()).add(seq)
+    out = {}
+    for (inst, sess), seqs in by.items():
+        if _in(session_start(sess), since, until):
+            miss = [s for s in range(1, max(seqs) + 1) if s not in seqs]
+            if miss:
+                out[f"{inst}:{sess}"] = miss
+    return out
+
+
 def db_states(conn: sqlite3.Connection, region: str, since: int | None,
               until: int | None) -> dict:
     """The app's side: what was stored, and the independent detectors. A part
@@ -425,22 +491,28 @@ def db_states(conn: sqlite3.Connection, region: str, since: int | None,
         out[name] = ({"available": False, "why": str(rows)} if isinstance(rows, OpsError)
                      else {"available": True, **fn(rows)})
 
-    part("journal_gaps", _q(conn, "SELECT cause, COUNT(*), COALESCE(SUM(n), 0) FROM dj_gap"
-                            " WHERE region=? AND resolved_at IS NULL AND found_at>=? AND"
-                            " found_at<? GROUP BY cause", (region, lo, hi)),
-         lambda rows: {"unresolved_by_cause": {c: {"gaps": g, "records": n}
-                                               for c, g, n in rows}})
-    part("journal_conflicts", _q(conn, "SELECT kind, COUNT(*) FROM dj_conflict WHERE region=?"
-                                 " AND resolved_at IS NULL GROUP BY kind", (region,)),
-         lambda rows: {"unresolved_by_kind": dict(rows)})
-    part("journal_timeliness", _q(conn, "SELECT imported_at - at FROM dj_decision WHERE"
-                                  " region=? AND at>=? AND at<? UNION ALL SELECT imported_at"
-                                  " - at FROM dj_execution WHERE region=? AND at>=? AND at<?",
-                                  (region, lo, hi, region, lo, hi)),
+    part("journal_gaps", _q(conn, "SELECT session, seq_from, seq_to, cause, n FROM dj_gap"
+                            " WHERE region=? AND resolved_at IS NULL AND session != '*'",
+                            (region,)),
+         lambda rows: {"unknown_gap_keys": sorted(
+             f"{s}:{q}" for s, a, b, c, _ in rows if c == "unknown"
+             and _in(session_start(s), since, until) for q in range(a, b + 1)),
+             "unresolved_by_cause": dict(Counter(
+                 c for s, a, b, c, _ in rows if _in(session_start(s), since, until)))})
+    part("journal_conflicts", _q(conn, "SELECT record_id, kind FROM dj_conflict WHERE region=?"
+                                 " AND resolved_at IS NULL", (region,)),
+         lambda rows: {"unresolved": len({r for r, _ in rows if _in(session_start(
+             (r.split(":") + ["", ""])[1]), since, until)}),
+             "note": "conflicts of sessions loaded in the window"})
+    part("journal_records", _q(conn, "SELECT install, session, seq, at, imported_at, 'D' FROM"
+                               " dj_decision WHERE region=? AND at>=? AND at<? UNION ALL"
+                               " SELECT install, session, seq, at, imported_at, 'E' FROM"
+                               " dj_execution WHERE region=? AND at>=? AND at<?",
+                               (region, lo, hi, region, lo, hi)),
          lambda rows: {"denominator": "journal records made in the window and imported",
-                       "n": len(rows),
-                       "within_limit": sum(1 for (d,) in rows
-                                           if d is not None and d <= IMPORT_LIMIT_H * 3600),
+                       "rows": [list(r) for r in rows],
+                       "decisions": sum(1 for r in rows if r[5] == "D"),
+                       "sessions": len({(r[0], r[1]) for r in rows}),
                        "note": "record time to import time: an upper bound of the save to"
                                " import time (the save time is not recorded)"})
     part("executions", _q(conn, "SELECT COALESCE(exec_status, 'none'), COUNT(*) FROM"
@@ -449,45 +521,64 @@ def db_states(conn: sqlite3.Connection, region: str, since: int | None,
          lambda rows: {"denominator": "decisions sent in the window (imported)",
                        "by_status": dict(rows)})
     part("scans", _q(conn, "SELECT status, COALESCE(import_state, '-'), COUNT(*) FROM"
-                     " addon_scans WHERE region=? AND started_at>=? AND started_at<? GROUP BY"
-                     " 1, 2", (region, lo, hi)),
+                     " addon_scans WHERE (region=? OR region IS NULL) AND started_at>=? AND"
+                     " started_at<? GROUP BY 1, 2", (region, lo, hi)),
          lambda rows: {"by_status_import": {f"{s}/{i}": n for s, i, n in rows}})
-    part("tev_imports", _q(conn, "SELECT outcome, COUNT(*), COALESCE(SUM(rejected), 0),"
-                           " COALESCE(SUM(conflicts), 0) FROM sync_import_log WHERE"
-                           " checked_at>=? AND checked_at<? GROUP BY outcome", (lo, hi)),
-         lambda rows: {"by_outcome": {o: {"imports": n, "rejected": r, "conflicts": c}
-                                      for o, n, r, c in rows}})
-    part("own_auction_without_post", _q(conn, """
-        SELECT a.scan_id, a.item_id, a.quantity, a.unit_price, a.seller, s.started_at
-          FROM addon_auctions a JOIN addon_scans s ON s.scan_id = a.scan_id
-         WHERE s.region = ? AND s.started_at >= ? AND s.started_at < ?
+    part("tev_gaps", _q(conn, "SELECT install, session, seq FROM tc_event"),
+         lambda rows: {"missing": _session_gaps(rows, since, until),
+                       "sessions": len({(a, b) for a, b, _ in rows
+                                        if _in(session_start(b), since, until)}),
+                       "note": "a seq the app never stored inside a Test Center session"
+                               " (pending or lost: the game file says which)"})
+    try:
+        from . import synchealth
+        runs = [r for r in synchealth.run_states(conn, limit=1000)
+                if _in(r["imported_at"], since, until)]
+        out["tev_stage7"] = {"available": True, "runs": len(runs),
+                             "by_loaded_status": dict(Counter(r["loaded_status"] for r in runs))}
+    except sqlite3.OperationalError as exc:
+        out["tev_stage7"] = {"available": False, "why": str(exc)}
+    own_sql = """
+        FROM addon_auctions a JOIN addon_scans s ON s.scan_id = a.scan_id
+         WHERE (s.region = ? OR s.region IS NULL) AND s.started_at >= ? AND s.started_at < ?
            AND a.seller IS NOT NULL AND a.seller != ''
            AND a.seller IN (SELECT DISTINCT CASE WHEN instr(character, '-') > 0
                                  THEN substr(character, 1, instr(character, '-') - 1)
-                                 ELSE character END FROM my_posts WHERE region = ?)
-           AND NOT EXISTS (SELECT 1 FROM my_posts p WHERE p.region = s.region
+                                 ELSE character END FROM my_posts WHERE region = ?)"""
+    missing_sql = """
+           AND NOT EXISTS (SELECT 1 FROM my_posts p WHERE p.region = ?
                  AND (p.character = a.seller OR p.character LIKE a.seller || '-%')
                  AND p.item_id = a.item_id AND p.quantity = a.quantity
                  AND p.unit_price = a.unit_price
-                 AND p.posted_at <= s.started_at + ? AND p.posted_at >= s.started_at - ?)
-        """, (region, lo, hi, region, OWN_AUCTION_TOLERANCE_S, LISTING_MAX_S)),
-         lambda rows: {"denominator": "auctions of your characters seen in scans of the window",
+                 AND p.posted_at <= s.started_at + ? AND p.posted_at >= s.started_at - ?)"""
+    key = ("COALESCE(CAST(a.auction_id AS TEXT), a.seller || '|' || a.item_id || '|' ||"
+           " a.quantity || '|' || a.unit_price)")
+    seen_own = _q(conn, f"SELECT COUNT(DISTINCT {key}) {own_sql}", (region, lo, hi, region))
+    part("own_auction_without_post", _q(
+        conn, f"SELECT DISTINCT {key}, a.item_id, a.quantity {own_sql} {missing_sql}",
+        (region, lo, hi, region, region, OWN_AUCTION_TOLERANCE_S, LISTING_MAX_S)),
+         lambda rows: {"denominator": "distinct auctions of your characters seen in scans of"
+                                      " the window (an auction id, else seller, item, stack"
+                                      " and price)",
+                       "seen": None if isinstance(seen_own, OpsError) else seen_own[0][0],
                        "without_post": len(rows), "examples": [
-                           {"scan": r[0], "item": r[1], "quantity": r[2]} for r in rows[:20]],
+                           {"item": r[1], "quantity": r[2]} for r in rows[:20]],
                        "reading": "listed, not counted as lost: a post made with another"
                                   " addon or the default UI looks the same"})
     part("sale_without_post", _q(conn, """
-        SELECT COUNT(*), COALESCE(SUM(CASE WHEN m.match = 'unknown' THEN 1 ELSE 0 END), 0)
+        SELECT COUNT(*),
+               COALESCE(SUM(CASE WHEN m.match = 'unknown' THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN m.match IS NULL THEN 1 ELSE 0 END), 0)
           FROM my_auction_results r
-          JOIN mail_reconciliation m ON m.region = r.region AND m.character = r.character
-               AND m.mail_key = r.mail_key
+          LEFT JOIN mail_reconciliation m ON m.region = r.region
+               AND m.character = r.character AND m.mail_key = r.mail_key
                AND m.version = (SELECT MAX(version) FROM mail_reconciliation x
                                  WHERE x.region = m.region AND x.character = m.character
                                    AND x.mail_key = m.mail_key)
          WHERE r.region = ? AND r.outcome = 'sold' AND r.received_at >= ? AND r.received_at < ?
         """, (region, lo, hi)),
-         lambda rows: {"denominator": "sold mails of the window with a reconciliation",
-                       "n": rows[0][0], "unpaired": rows[0][1]})
+         lambda rows: {"denominator": "sold mails of the window", "n": rows[0][0],
+                       "unpaired": rows[0][1], "not_reconciled": rows[0][2]})
     return out
 
 
@@ -507,81 +598,145 @@ def instruments_since(snap: dict | None, deployed: dict | None = None) -> dict:
     return out
 
 
-def _c(status: str, value, rule: str, needs=()) -> dict:
-    return {"status": status, "value": value, "rule": rule, "needs": list(needs)}
+def _c(status: str, value, rule: str, needs=(), missing=()) -> dict:
+    return {"status": status, "value": value, "rule": rule, "needs": list(needs),
+            "instruments_missing": list(missing)}
 
 
-def criteria(game: dict, db: dict | None, instruments: dict) -> dict:
+def _status(needs: list, empty: bool, ok: bool) -> str:
+    """Never a pass without the evidence: missing evidence -> not evaluable;
+    nothing in the window -> not enough data."""
+    if needs:
+        return "not_evaluable"
+    if empty:
+        return "not_enough_data"
+    return "pass" if ok else "fail"
+
+
+def criteria(game: dict, db: dict | None, instruments: dict,
+             acks: dict | None = None) -> dict:
     """C1-C7 (report 40 §5). status: pass / fail / not_evaluable /
-    not_enough_data. Never an acceptance."""
-    j, sc = game["journal"], game["scanner"]
+    not_enough_data. Never an acceptance, and never a pass without the
+    evidence the rule needs."""
+    j, sc, ml = game["journal"], game["scanner"], game["mails"]
+    db = db or {}
+    have = {k for k, v in db.items() if v.get("available")}
+    nodb = ["app database copy"] if not db else []
+    nodata = [] if game["data_read"] else ["Data.lua (journalAck)"]
+    noscan = [] if sc["read"] else ["Scanner saved file"]
     out = {}
-    lost = j["lost_detected"]
-    dbg = (db or {}).get("journal_gaps") or {}
-    if dbg.get("available"):
-        lost += sum(v["records"] or v["gaps"] for c, v in dbg["unresolved_by_cause"].items()
-                    if c == "unknown")
-    out["C1"] = _c("pass" if lost == 0 else "fail", {"journal_lost_detected": lost},
-                   "0 journal or tev records lost as detected (gaps with cause unknown)")
-    conf = j["duplicate_conflicts"] + j["duplicate_copies"]
-    dbc = (db or {}).get("journal_conflicts") or {}
-    if dbc.get("available"):
-        conf += sum(dbc["unresolved_by_kind"].values())
-    out["C2"] = _c("pass" if conf == 0 else "fail", {"duplicates_and_conflicts": conf},
-                   "0 unresolved conflicts; 0 records stored twice")
-    tl = (db or {}).get("journal_timeliness") or {}
-    if not tl.get("available"):
-        out["C3"] = _c("not_evaluable", {"pending_over_limit_in_game": j["pending_over_limit"]},
-                       ">= 95 % imported within 24 h; every imported record acknowledged; tev"
-                       " stage 7 for every run", needs=("app database copy",))
-    else:
-        share = tl["within_limit"] / tl["n"] if tl["n"] else None
-        ok = share is not None and share >= IMPORTED_SHARE and j["pending_over_limit"] == 0
-        out["C3"] = _c("not_enough_data" if share is None else ("pass" if ok else "fail"),
-                       {"imported_within_24h": share,
-                        "pending_over_limit_in_game": j["pending_over_limit"],
-                        "journal_ack_loaded": "not observable until I-1"},
-                       ">= 95 % imported within 24 h; every imported record acknowledged; tev"
-                       " stage 7 for every run")
-    own = (db or {}).get("own_auction_without_post") or {}
-    sale = (db or {}).get("sale_without_post") or {}
-    if not (own.get("available") and sale.get("available")):
-        out["C4"] = _c("not_evaluable", None, "own auctions and sold mails explained",
-                       needs=("app database copy",))
-    else:
-        out["C4"] = _c("pass" if own["without_post"] == 0 and sale["unpaired"] == 0 else "fail",
-                       {"own_auction_without_post": own["without_post"],
-                        "sold_mail_unpaired": sale["unpaired"],
-                        "purchases": "not measured until A-1 (won mails)"},
-                       "every own auction seen has a post record (or an explanation); every"
-                       " sold mail pairs with a post or has a stated cause")
-    unnamed = (sc["unknown_by_cause"].get("aborted: no reason recorded", 0)
-               + sc["unknown_by_cause"].get("failed: no reason recorded", 0)
-               + j["malformed"])
-    out["C5"] = _c("pass" if unnamed == 0 else "fail",
+    jr = db.get("journal_records") or {}
+    sessions = len(set(j["session_keys"]) | {f"{r[0]}:{r[1]}" for r in jr.get("rows", [])})
+    decisions = max(j["decisions"], jr.get("decisions") or 0)
+    # C1: journal gaps (game + app, each (session, seq) once) and tev gaps
+    gap_keys = set(j["lost_gap_keys"]) | set((db.get("journal_gaps") or {})
+                                             .get("unknown_gap_keys", []))
+    tev = db.get("tev_gaps") or {}
+    tev_lost = sum(len(v) for v in (tev.get("missing") or {}).values())
+    folded = j["overflow_window_unknown"]
+    needs1 = nodb + nodata + [f"app table for {k}" for k in ("journal_gaps", "tev_gaps")
+                              if db and k not in have]
+    if folded["folded_records"] or folded["unreadable_lines"]:
+        needs1.append("overflow lines with a known session (folded or unreadable lines hide"
+                      " the cause of a gap)")
+    out["C1"] = _c(_status(needs1, sessions == 0 and not tev.get("sessions"),
+                           not gap_keys and tev_lost == 0),
+                   {"journal_lost_detected": len(gap_keys), "tev_lost_or_pending": tev_lost,
+                    "overflow_window_unknown": folded},
+                   "0 journal or tev records lost as detected (gaps with cause unknown)",
+                   needs=needs1)
+    conflicts = j["duplicate_conflicts"] + j["duplicate_copies"] + (
+        (db.get("journal_conflicts") or {}).get("unresolved") or 0)
+    needs2 = nodb + ([] if not db or "journal_conflicts" in have else ["app dj_conflict"])
+    out["C2"] = _c(_status(needs2, j["made_in_ring"] == 0 and not jr.get("rows"),
+                           conflicts == 0),
+                   {"duplicates_and_conflicts": conflicts},
+                   "0 unresolved conflicts; 0 records stored twice", needs=needs2)
+    # C3: timeliness, acknowledgement, stage 7
+    gen = game["data_generated_at"]
+    rows = jr.get("rows") or []
+    imported = {f"{r[0]}:{r[1]}:{r[2]}": r for r in rows}
+    within = sum(1 for r in rows if r[4] is not None and r[4] - r[3] <= IMPORT_LIMIT_H * 3600)
+    ring_only_late = 0   # in the ring, never imported, older than the limit at the Data.lua
+    ring_keys = j.get("ring_keys") or []
+    acks = acks or {}
+    not_acked = 0
+    if gen is not None:
+        for key, r in imported.items():
+            inst, sess, seq = r[0], r[1], r[2]
+            if r[4] is not None and r[4] + PUBLISH_LIMIT_H * 3600 < gen and \
+                    seq not in acks.get(inst, {}).get(sess, ()):
+                not_acked += 1
+        ring_only_late = sum(1 for k, at in ring_keys if k not in imported and at is not None
+                             and gen - at > IMPORT_LIMIT_H * 3600)
+    denom = len(imported) + ring_only_late
+    share = within / denom if denom else None
+    st7 = db.get("tev_stage7") or {}
+    st7_missing = sum(n for s, n in (st7.get("by_loaded_status") or {}).items()
+                      if s != "established")
+    miss3 = [] if instruments["journal_ack_loaded"]["available"] else ["journal_ack_loaded"]
+    needs3 = nodb + nodata + ["the game recording which journalAck it loaded (I-1)"
+                              if miss3 else ""]
+    needs3 = [n for n in needs3 if n]
+    out["C3"] = _c(_status(needs3, denom == 0,
+                           share is not None and share >= IMPORTED_SHARE and not_acked == 0
+                           and j["pending_over_limit"] == 0 and st7_missing == 0),
+                   {"imported_within_24h": share, "denominator": denom,
+                    "imported_not_acknowledged_after_3h": not_acked,
+                    "pending_over_limit_in_game": j["pending_over_limit"],
+                    "tev_runs_without_stage7": st7_missing},
+                   ">= 95 % imported within 24 h; every imported record acknowledged; tev"
+                   " stage 7 for every run", needs=needs3, missing=miss3)
+    own = db.get("own_auction_without_post") or {}
+    sale = db.get("sale_without_post") or {}
+    miss4 = [] if instruments["won_mail_import"]["available"] else ["won_mail_import"]
+    needs4 = nodb + [f"app table for {k}" for k in ("own_auction_without_post",
+                                                     "sale_without_post")
+                     if db and k not in have] + (
+        ["won mails stored as purchase evidence (A-1)"] if miss4 else [])
+    out["C4"] = _c(_status(needs4, not own.get("seen") and not sale.get("n"),
+                           own.get("without_post") == 0 and sale.get("unpaired") == 0
+                           and sale.get("not_reconciled") == 0),
+                   {"own_auction_seen": own.get("seen"),
+                    "own_auction_without_post": own.get("without_post"),
+                    "sold_mails": sale.get("n"), "sold_mail_unpaired": sale.get("unpaired"),
+                    "sold_mail_not_reconciled": sale.get("not_reconciled"),
+                    "purchases": "not measured until A-1 (won mails)"},
+                   "every own auction seen has a post record (or an explanation); every"
+                   " sold mail pairs with a post or has a stated cause", needs=needs4,
+                   missing=miss4)
+    unnamed = (sum(n for k, n in sc["unknown_by_cause"].items()
+                   if k.endswith("no reason recorded")) + j["malformed"]
+               + j["overflow_window_unknown"]["unreadable_lines"])
+    out["C5"] = _c(_status(noscan, j["made_in_ring"] == 0 and sc["n"] == 0, unnamed == 0),
                    {"unknown_without_cause": unnamed,
-                    "unknown_executions": {k: v for k, v in j["sent"]["by_evidence"].items()
-                                           if k != "confirmed"},
+                    "executions_not_confirmed": {k: v for k, v in j["sent"]["by_status"].items()
+                                                 if k != "confirmed"},
                     "aborted_or_failed_scans": sc["unknown_by_cause"],
-                    "overflow": j["lost_counted_by_addon"]},
+                    "overflow": j["lost_counted_by_addon"], "mails": ml["states"]},
                    "every unknown result, aborted scan and overflow has a cause; none is"
-                   " counted as success")
+                   " counted as success", needs=noscan)
     out["C6"] = _c("not_evaluable", None,
                    "no pricing, posting, buying or scanning change in the week: checked on the"
                    " code (golden tests and the PR list), not in the data",
-                   needs=("list of merged PRs in the week",))
-    enough = j["sessions"] >= MIN_SESSIONS and j["decisions"] >= MIN_DECISIONS
-    out["C7"] = _c("pass" if enough else "not_enough_data",
-                   {"sessions": j["sessions"], "decisions": j["decisions"]},
+                   needs=["list of merged PRs in the week"])
+    out["C7"] = _c("pass" if sessions >= MIN_SESSIONS and decisions >= MIN_DECISIONS
+                   else "not_enough_data", {"sessions": sessions, "decisions": decisions},
                    f">= {MIN_SESSIONS} play sessions and >= {MIN_DECISIONS} journal decisions")
-    for c in out.values():   # a criterion that needs a missing instrument says so
-        c["instruments_missing"] = [n for n in ("won_mail_import", "build_id",
-                                                "journal_ack_loaded")
-                                    if not instruments[n]["available"]]
     return out
 
 
 # ---- the report ---------------------------------------------------------------------------
+def _seal(body: dict) -> str:
+    """sha256 of everything in the report but its own hash and the time it
+    was made: window, input hashes, states, criteria, baseline."""
+    head = {k: v for k, v in body["header"].items() if k not in ("generated_at",
+                                                                  "report_sha256")}
+    rest = {k: v for k, v in body.items() if k != "header"}
+    return hashlib.sha256(json.dumps({"header": head, **rest}, sort_keys=True,
+                                     default=str).encode()).hexdigest()
+
+
 def report(pbf_text: str, afs_text: str | None = None, data_text: str | None = None,
            conn: sqlite3.Connection | None = None, region: str = "eu",
            since: int | None = BASELINE_CUTOFF, until: int | None = None,
@@ -590,6 +745,12 @@ def report(pbf_text: str, afs_text: str | None = None, data_text: str | None = N
     game = game_states(snap, since, until)
     db = db_states(conn, region, since, until) if conn is not None else None
     inst = instruments_since(snap, deployed)
+    own = _own_installs(snap)
+    crit = criteria(game, db, inst, {i: s for i, s in snap["acks"].items() if i in own})
+    # bulky working lists stay out of the report (their counts are in it)
+    game["journal"].pop("ring_keys", None)
+    if db and db.get("journal_records", {}).get("available"):
+        db["journal_records"]["n"] = len(db["journal_records"].pop("rows"))
     head = {"report_version": REPORT_VERSION,
             "generated_at": int(time.time() if now is None else now),
             "window": {"since": since, "until": until},
@@ -600,76 +761,89 @@ def report(pbf_text: str, afs_text: str | None = None, data_text: str | None = N
                        "database": "given (read only)" if conn is not None else "not given"},
             "reading": "measured values only; acceptance is the Product Owner's decision"}
     body = {"header": head, "game": game, "app": db, "instruments": inst,
-            "criteria": criteria(game, db, inst), "detectors": DETECTORS}
-    head["report_sha256"] = hashlib.sha256(json.dumps(
-        {k: v for k, v in body.items() if k != "header"}, sort_keys=True,
-        default=str).encode()).hexdigest()
+            "criteria": crit, "detectors": DETECTORS}
+    head["report_sha256"] = _seal(body)
     return body
 
 
 def baseline(pbf_text: str, afs_text: str | None, data_text: str | None) -> dict:
-    """The read-only baseline: everything up to the publication."""
+    """The read-only baseline: everything the files held up to the
+    publication. Its criteria states describe the history, they are not the
+    week's reading."""
     r = report(pbf_text, afs_text, data_text, since=None, until=BASELINE_CUTOFF)
     j, sc, ml = r["game"]["journal"], r["game"]["scanner"], r["game"]["mails"]
     r["baseline"] = {
         "cutoff": BASELINE_CUTOFF,
         "journal_records_in_ring": j["made_in_ring"],
         "journal_records_acknowledged": j["acknowledged"],
-        "sent_with_confirmed_execution": j["sent"]["by_evidence"].get("confirmed", 0),
         "sent": j["sent"]["n"],
+        "sent_by_status": j["sent"]["by_status"],
+        "sent_with_a_confirmed_record": j["sent"]["with_a_confirmed_record"],
         "scans_complete_acknowledged": sc["states"].get("complete_acknowledged", 0),
         "scans_aborted": sc["states"].get("aborted", 0),
         "won_mails_pending": ml["states"].get("won_not_imported_by_design", 0),
+        "criteria_note": "descriptive of the history up to the cut-off; not the week's reading"
+                         " and not an acceptance",
     }
+    r["header"]["report_sha256"] = _seal(r)
     return r
 
 
-def render_html(r: dict) -> str:
-    """The Sync & health card "First week of real use"."""
+def render_html(r) -> str:
+    """The Sync & health card "First week of real use" (one report per saved
+    file, or a list of them)."""
     from html import escape as e
+    if isinstance(r, list):
+        return "\n".join(render_html(x) for x in r)
     if not r:
         return ""
     if r.get("error"):
         return ("<h3>First week of real use (10G.4)</h3><p>Not available: "
-                f"{e(r['error'])}.</p>")
+                f"{e(str(r['error']))}.</p>")
     w = r["header"]["window"]
     j = r["game"]["journal"]
     out = ["<h3>First week of real use (10G.4)</h3>",
            f"<p><i>{e(r['header']['reading'])}. Window from {e(_t(w['since']))}"
-           f" to {e(_t(w['until']) if w['until'] else 'now')}.</i></p>",
+           f" to {e(_t(w['until']) if w['until'] else 'now')}; installs"
+           f" {e(', '.join(j['installs']) or '-')}.</i></p>",
            f"<p>Decision Journal: {j['made_in_ring']} record(s) in the game, "
            f"{j['acknowledged']} acknowledged, {j['pending']} waiting"
            f" ({j['pending_over_limit']} over {PUBLISH_LIMIT_H:g} h), {j['lost_detected']}"
            f" lost as detected, {j['duplicate_copies'] + j['duplicate_conflicts']}"
            f" duplicate(s); {j['sessions']} session(s), {j['decisions']} decision(s).</p>",
            "<table cellpadding='3'><tr><th>Criterion</th><th>Status</th><th>Measured</th>"
-           "<th>Rule</th></tr>"]
+           "<th>Missing evidence</th><th>Rule</th></tr>"]
     for k, c in r["criteria"].items():
         out.append("<tr>" + "".join(f"<td>{e(str(v))}</td>" for v in (
             k, c["status"].replace("_", " "), json.dumps(c["value"], default=str),
-            c["rule"])) + "</tr>")
+            "; ".join(c["needs"]) or "-", c["rule"])) + "</tr>")
     out.append("</table><p>Not observable yet: " + e(", ".join(
-        v["what"] for v in r["instruments"].values() if not v["available"])) + ".</p>")
+        v["what"] for v in r["instruments"].values() if not v["available"]) or "-") + ".</p>")
     return "\n".join(out)
 
 
 def week_card(conn: sqlite3.Connection | None, region: str, pb_files: list[Path] | None,
-              data_file: Path | None, now: int | None = None) -> dict:
-    """The Sync & health card: the week from the publication, read from the
-    first Price Broker saved file found, the Scanner file next to it and the
-    Data.lua in AddOns. Never raises: a problem is shown as a problem."""
-    try:
-        pbf = next((p for p in pb_files or [] if Path(p).is_file()), None)
-        if pbf is None:
-            return {"error": "no Price Broker saved file found"}
-        afs = Path(pbf).parent / "AuctionForeverScanner.lua"
-        until = int(time.time() if now is None else now)
-        return report(_read(str(pbf)) or "", _read(str(afs)) if afs.is_file() else None,
-                      _read(str(data_file)) if data_file and Path(data_file).is_file()
-                      else None, conn, region, BASELINE_CUTOFF,
-                      min(until, BASELINE_CUTOFF + WINDOW_DAYS * DAY), now=now)
-    except (OpsError, OSError, sqlite3.Error) as exc:
-        return {"error": str(exc)}
+              data_file: Path | None, now: int | None = None) -> list[dict]:
+    """The Sync & health card: the week from the publication, one report per
+    Price Broker saved file found (one per game account), each with the
+    Scanner file next to it and the Data.lua in AddOns. Never raises: a
+    problem is shown as a problem."""
+    files = [Path(p) for p in pb_files or [] if Path(p).is_file()]
+    if not files:
+        return [{"error": "no Price Broker saved file found"}]
+    until = min(int(time.time() if now is None else now),
+                BASELINE_CUTOFF + WINDOW_DAYS * DAY)
+    out = []
+    for pbf in files:
+        try:
+            afs = pbf.parent / "AuctionForeverScanner.lua"
+            data = (_read(str(data_file)) if data_file and Path(data_file).is_file()
+                    else None)
+            out.append(report(_read(str(pbf)) or "", _read(str(afs)) if afs.is_file() else None,
+                              data, conn, region, BASELINE_CUTOFF, until, now=now))
+        except Exception as exc:  # noqa: BLE001 - the page shows it, it never breaks
+            out.append({"error": f"{pbf.name}: {exc}"})
+    return out
 
 
 def _t(ts) -> str:
@@ -693,20 +867,35 @@ def main(argv=None) -> int:
     ap.add_argument("--db", help="a COPY of the app database (opened read only)")
     ap.add_argument("--region", default="eu")
     ap.add_argument("--since", type=int, default=BASELINE_CUTOFF)
-    ap.add_argument("--until", type=int)
+    ap.add_argument("--until", type=int, help="default: since + 7 days")
     ap.add_argument("--baseline", action="store_true",
-                    help="the read-only baseline up to the publication instead of a week")
+                    help="the read-only baseline up to the publication instead of a week"
+                         " (game files only: no --db, --since or --until)")
     ap.add_argument("--out", required=True)
     args = ap.parse_args(argv)
+    inputs = [p for p in (args.pbf, args.scanner, args.data, args.db) if p]
+    if any(Path(p).resolve() == Path(args.out).resolve() for p in inputs):
+        print("refused: --out would overwrite an input", file=sys.stderr)
+        return 2
+    if args.baseline and (args.db or args.until is not None
+                          or args.since != BASELINE_CUTOFF):
+        print("refused: --baseline reads the game files up to the cut-off only",
+              file=sys.stderr)
+        return 2
+    until = args.until if args.until is not None else args.since + WINDOW_DAYS * DAY
     try:
         pbf, afs, data = _read(args.pbf) or "", _read(args.scanner), _read(args.data)
         if args.baseline:
             rep = baseline(pbf, afs, data)
         else:
-            conn = (sqlite3.connect(f"file:{Path(args.db).resolve().as_posix()}?mode=ro",
-                                    uri=True) if args.db else None)
+            conn = None
+            if args.db:
+                db_path = Path(args.db).resolve()
+                if not db_path.is_file():
+                    raise OSError(f"no database at {db_path}")
+                conn = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
             try:
-                rep = report(pbf, afs, data, conn, args.region, args.since, args.until)
+                rep = report(pbf, afs, data, conn, args.region, args.since, until)
             finally:
                 if conn is not None:
                     conn.close()
