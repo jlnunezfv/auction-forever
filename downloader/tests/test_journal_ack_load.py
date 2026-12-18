@@ -76,3 +76,8 @@ def test_each_state_has_its_own_words(tmp_path):
     assert "could not be read" in texts["ack_invalid"]
     assert "named none" in texts["no_match"]
     assert "was applied" in texts["applied"]
+    # a line stored by a build before the states is never shown as applied
+    old = dj.parse_ack_load(line("s", T0, T0, acked=0, state="applied"))
+    old.pop("state")
+    assert "was applied" not in synchealth.ack_load_text(old)
+    assert "did not record what it found" in synchealth.ack_load_text(old)

@@ -100,4 +100,8 @@ jobs:
             fi
             echo "::notice::Packed $toc: $line"
           done < <(find packed -name 'AuctionForeverScanner.toc' -o -name 'PriceBrokerForever.toc')
-          [ "$found" -gt 0 ] || { echo "::error::no packed .toc found"; exit 1; }
+          expected=0
+          for toc in addon/AuctionForeverScanner/AuctionForeverScanner.toc addon/PriceBrokerForever/PriceBrokerForever.toc; do
+            [ -f "$toc" ] && expected=$((expected + 1))
+          done
+          [ "$found" -eq "$expected" ] && [ "$found" -gt 0 ] || { echo "::error::$found packed .toc found, $expected expected"; exit 1; }

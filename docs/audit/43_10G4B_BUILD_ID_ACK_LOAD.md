@@ -128,3 +128,16 @@ are unchanged.
 | P2-3 metadata of a missing Scanner could raise on some clients | fixed: `pcall`; text "not installed" |
 | P2-4 wording "applied the receipt" when nothing was acknowledged | fixed in game and app; test added |
 | P2-5 workflow guard test is text only | fixed later: the workflow checks the packed `.toc` itself (§1, run 50347877701) |
+
+Second review, after the states and the package check (`c0162bf`, reviews/pr146_review2.md):
+0 P0, 0 P1, 5 P2. Each of the PO's three cases (Data.lua loaded without an acknowledgement for
+this install, a valid acknowledgement with no match, an applied acknowledgement) has its own
+state in the saved line and its own words in Sync & health.
+
+| Finding | Outcome |
+|---|---|
+| P2-1 a line stored without a state read as "applied" | fixed: its own words ("did not record what it found"), test added |
+| P2-2 state from `dj.install`, counts from each record's own install | accepted: one install per saved file; cannot differ in practice |
+| P2-3 `ack_invalid` is a shallow check | accepted: the app writes the acknowledgement; anything not a table is flagged |
+| P2-4 package check detects but does not gate; one `.toc` would pass | partly fixed: every `.toc` in the checkout must be found in the packages; gating stays with the write step before the upload |
+| P2-5 Data.lua without `generatedAt` shows 1970 in game | accepted: cosmetic, the app always writes it |

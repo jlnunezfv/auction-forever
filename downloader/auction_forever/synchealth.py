@@ -563,6 +563,9 @@ def ack_load_text(a: dict) -> str:
     if state == "no_match":
         return (f"the app data of {gen} was loaded with a valid acknowledgement that named none"
                 f" of the {a['ring_before']} record(s) in the game (all kept).")
+    if state != "applied":   # stored by a build before the states (never released)
+        return (f"the app data of {gen} was loaded: {a['acked']} record(s) acknowledged,"
+                f" {a['released']} released (this build did not record what it found).")
     return (f"the acknowledgement in the app data of {gen} was applied: {a['acked']} record(s)"
             f" acknowledged, {a['released']} released, {a['ring_after']} kept.")
 
