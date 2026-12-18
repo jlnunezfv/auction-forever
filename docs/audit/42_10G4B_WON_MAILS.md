@@ -180,9 +180,9 @@ Earlier counts gave the same 42 / 42 / 0 / 5 / 37:
   A repeated import adds nothing.
 * Every purchase of the Buy tab is confirmed by exactly one mail. The match is on item, suffix,
   quantity, unit price (±1 copper), character and a 3-hour window.
-* 37 won mails have no purchase record: they were bought outside Price Broker's Buy tab, with the
-  standard auction house window or another addon. Among them are 12 identical bags on one day and
-  8 gear items on another.
+* 37 won mails have no link to a purchase of the journal's Buy log. Their purchase channel is not
+  proven (PO record 18-12-2026): the standard auction house window, another addon and a lost Buy
+  record look the same. Among them are 12 identical bags on one day and 8 gear items on another.
   * The buy log covers only Buy-tab purchases. The won mails are the only record of the others.
   * This is the independent detector the 10G.4 plan asked for (criterion C4).
 * An earlier check by the programme thread (copy of 07:00 UTC, SHA-256 `3bcb0a57…19dd2`, no
