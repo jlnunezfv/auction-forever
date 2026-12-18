@@ -659,7 +659,8 @@ function SettingsUI.Build(page)
 
     local scroll = CreateFrame("ScrollFrame", nil, page, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", page, "TOPLEFT", 4, -48)
-    scroll:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -26, 34)
+    -- ends above the three-line note at the bottom (S1 rc4 layout check)
+    scroll:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -26, 52)
     local child = CreateFrame("Frame", nil, scroll)
     child:SetSize(SettingsUI.WIDTH, 10)
     scroll:SetScrollChild(child)
@@ -677,7 +678,7 @@ function SettingsUI.Build(page)
     page.reload:SetPoint("RIGHT", page.reset, "LEFT", -8, 0)
     page.note = ns.AF.Label(page, Font("muted"))
     page.note:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", 4, 10)
-    page.note:SetWidth(280)
+    page.note:SetWidth(300)
 end
 
 -- A row, reused between refreshes.

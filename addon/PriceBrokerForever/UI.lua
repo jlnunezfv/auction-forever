@@ -105,7 +105,8 @@ local STRIP_MIN_WIDTH = setmetatable({}, { __mode = "k" })
 -- measure when it has one, else about 6.6 px a character (GameFontNormal).
 local function FitButton(button, minWidth, text)
     local fs = button.GetFontString and button:GetFontString()
-    local w = fs and fs.GetStringWidth and fs:GetStringWidth()
+    local measure = fs and (fs.GetUnboundedStringWidth or fs.GetStringWidth)
+    local w = measure and measure(fs)
     if type(w) ~= "number" or w <= 0 then
         w = #(text or "") * 6.6
     end
@@ -433,7 +434,9 @@ function UI:CreateSettingsBar(panel)
         .. " a few minutes later.")
     STRIP_MIN_WIDTH[send] = 112
     local scan = Button(foot, "Scan now", 74, function() UI:RunStripAction("secondary") end)
-    STRIP_MIN_WIDTH[scan] = 74
+    -- as wide as its longest label from the start, so a countdown label
+    -- ("Scan in ...") does not resize it every second (review rc4 P2-3)
+    STRIP_MIN_WIDTH[scan] = math.ceil(#"Scan all auctions" * 6.6) + 24
     scan:SetPoint("RIGHT", send, "LEFT", -4, 0)
     Tooltip(scan, "Scan now", "A full scan of this auction house for the app (Auction Forever Scanner)."
         .. " The server allows one full scan every 15 minutes per account, shared with Auctionator and TSM.")

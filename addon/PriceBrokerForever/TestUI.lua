@@ -89,7 +89,7 @@ local function ListEntries()
         entries[#entries + 1] = test
     end
     for _, run in ipairs(TC.runs) do      -- ad-hoc runs and runs of tests no longer prepared
-        if run.adhoc == 1 or (not run.broken and not (TC.catalog and TC.catalog.byId[run.test]))
+        if (run.adhoc == 1 or (not run.broken and not (TC.catalog and TC.catalog.byId[run.test])))
             and not TC.TERMINAL[run.state] then
             entries[#entries + 1] = { run = run }
         end
@@ -101,7 +101,8 @@ end
 -- measure when it has one, else about 6.6 px a character (GameFontNormal).
 function UIx.FitButton(button, minWidth, text)
     local fs = button.GetFontString and button:GetFontString()
-    local w = fs and fs.GetStringWidth and fs:GetStringWidth()
+    local measure = fs and (fs.GetUnboundedStringWidth or fs.GetStringWidth)
+    local w = measure and measure(fs)
     if type(w) ~= "number" or w <= 0 then
         w = #(text or "") * 6.6
     end
@@ -109,10 +110,14 @@ function UIx.FitButton(button, minWidth, text)
 end
 
 -- The Tests page (568 x 440 inside the 720 x 480 window, S1 18-12): the
--- header has a fixed five-line box, the controls sit on two rows under it,
+-- header has a fixed six-line box, the controls sit on two rows under it,
 -- the list and the details start below them; nothing is placed over the
 -- header whatever its text.
-UIx.HEADER_H, UIx.ROW1_Y, UIx.ROW2_Y, UIx.LIST_Y = 72, -80, -108, -138
+UIx.HEADER_H, UIx.ROW1_Y, UIx.ROW2_Y, UIx.LIST_Y = 84, -92, -120, -150
+-- The bottom block, laid out from the bottom up (RefreshTestsPage): the
+-- buttons, one line per "you said" check, the reason line, then the
+-- details end above them.
+UIx.CHECK_Y, UIx.CHECK_H, UIx.WHY_H = 34, 22, 39
 
 function UIx.BuildTestsPage(page)
     page.st = {}   -- selection and last message (plain table: frames may answer any key)
@@ -176,7 +181,7 @@ function UIx.BuildTestsPage(page)
     page.detail = AF.TextPage(page, UIx.LIST_Y)
     page.detail:ClearAllPoints()
     page.detail:SetPoint("TOPLEFT", page, "TOPLEFT", 214, UIx.LIST_Y)
-    page.detail:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -26, 64)
+    page.detail:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -26, UIx.CHECK_Y + UIx.WHY_H + 10)
     page.detail.text:SetWidth(330)
     page.checks = {}
     page.start = AF.Button(page, "Start", 90, function()
@@ -200,8 +205,20 @@ function UIx.BuildTestsPage(page)
     page.panelButton = AF.Button(page, "Show test panel", 120, function() UIx.ShowPanel(true) end)
     page.panelButton:SetPoint("LEFT", page.resume, "RIGHT", 6, 0)
     page.why = AF.Label(page)
-    page.why:SetPoint("BOTTOMLEFT", page.start, "TOPLEFT", 0, 6)
-    page.why:SetWidth(340)
+    page.why:SetWidth(326)
+    page.why:SetHeight(UIx.WHY_H)
+    UIx.LayoutBottom(page, 0)
+end
+
+-- Places the reason line above `n` check lines and ends the details above
+-- it, so neither runs over the other whatever their number (review rc4 P1-1).
+function UIx.LayoutBottom(page, n)
+    local whyBottom = UIx.CHECK_Y + n * UIx.CHECK_H + 4
+    page.why:ClearAllPoints()
+    page.why:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", 214, whyBottom)
+    page.detail:ClearAllPoints()
+    page.detail:SetPoint("TOPLEFT", page, "TOPLEFT", 214, UIx.LIST_Y)
+    page.detail:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -26, whyBottom + UIx.WHY_H + 6)
 end
 
 function UIx.StartTest(page, test)
@@ -242,14 +259,22 @@ local function PlayerChecks(page, test)
                 c.label = AF.Label(c)
                 c.label:SetPoint("LEFT", c, "RIGHT", 2, 0)
                 c.label:SetWidth(300)
+                c.label:SetWordWrap(false)   -- one line each; the whole text is in the tooltip
+                c.st = {}
+                c:SetScript("OnEnter", function(self)
+                    if GameTooltip and self.st.text then
+                        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                        GameTooltip:SetText(self.st.text, 1, 1, 1, 1, true)
+                        GameTooltip:Show()
+                    end
+                end)
+                c:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
                 page.checks[i] = c
             end
             c:ClearAllPoints()
-            c:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", 214, 34 + (i - 1) * 0)
-            if i > 1 then
-                c:SetPoint("BOTTOMLEFT", page.checks[i - 1], "TOPLEFT", 0, 0)
-            end
-            c.label:SetText("I confirm: " .. p.text)
+            c:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", 214, UIx.CHECK_Y + (i - 1) * UIx.CHECK_H)
+            c.st.text = "I confirm: " .. p.text
+            c.label:SetText(c.st.text)
             TC.confirmed[test.id] = TC.confirmed[test.id] or {}
             c:SetChecked(TC.confirmed[test.id][p.id] == true)
             c:SetScript("OnClick", function(self)
@@ -259,6 +284,7 @@ local function PlayerChecks(page, test)
             c:Show()
         end
     end
+    UIx.LayoutBottom(page, i)
 end
 
 function UIx.RefreshTestsPage(page)

@@ -70,6 +70,12 @@ class Checked:
                 self.items.append(("button", plain(G(f, "text")), r, f))
             elif G(f, "kind") == "EditBox":
                 self.items.append(("box", "edit box", r, f))
+            elif G(f, "kind") == "CheckButton":
+                self.items.append(("check", "check box", r, f))
+            elif G(f, "kind") == "ScrollFrame":
+                # a scrolling area: what it holds scrolls inside it, but
+                # nothing else may be drawn over it (review rc4 P1-1)
+                self.items.append(("scroll", "scroll area", r, f))
 
     @staticmethod
     def under(f, page):
@@ -157,7 +163,9 @@ class AFWindowLayoutTest(ECase):
 
 
 class AFWindowTestsPageLayoutTest(TestCenterCase):
-    plan = ("TC-01", "TC-02", "TC-03", "TC-04", "TC-05")
+    # every test the app may prepare, including the ones with "you said"
+    # prerequisites (J-14 and J-15 have two, J-16, J-20 and B-05 one)
+    plan = ("TC-01", "TC-02", "TC-03", "TC-04", "TC-05", "J-14", "J-15", "J-16", "J-20", "B-05")
 
     def problems(self, label):
         frame = self.lua.globals().AuctionForeverFrame
