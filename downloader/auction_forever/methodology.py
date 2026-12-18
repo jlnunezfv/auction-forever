@@ -2427,6 +2427,15 @@ the version the newest evidence was written by, the formats each side reads); an
 newest Scanner scan; Decision Journal conflicts. The game warns when the app data it loaded is
 older than {v("sync_data_old_hours")} hours (sent in the <code>sync</code> field) and when the
 app has no prices for the character's market.</p>
+<p><b>Build and the journal receipt (10G.4-B).</b> Each addon built by the project's workflow
+carries the short commit it was built from ("build abc1234"; a copy not built there says "dev").
+The load line, the Test Center's start and session records, the Diagnostics reports and the
+journal's ack-load lines name it, so two builds of one version can be told apart from the saved
+files. At each load Price Broker also writes one ack-load line for the Decision Journal: the
+app data (its generation time) whose journal acknowledgement it applied, how many records that
+acknowledged, how many it released and how many it kept. It is not a journal record and
+changes no record; the app keeps the lines and shows the newest under Decision Journal, which
+makes stage 7 observable for the journal too (after the game's next save and import).</p>
 <p><b>History.</b> One row per Test Center import attempt of a saved file (a repeated read
 failure is one row) and one per Data.lua written or failed, kept 90 days; the newest row of
 each file and the newest publication always stay. No row is evidence and nothing here is a

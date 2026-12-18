@@ -95,7 +95,7 @@ class ImportedTest(unittest.TestCase):
         self.assertIn("the auctions of 1 scans, 1 mail results trimmed, 1 removed", text)
         # The load line counts what is left.
         self.assertIn("loaded - 3 scans saved (1 with every auction), 3 mail results - Freed", text)
-        self.assertIn("v" + toc_version() + " loaded", text)
+        self.assertIn("v" + toc_version() + " (build dev) loaded", text)
 
     def test_stub_is_removed_once_its_mail_is_gone(self):
         db = self.load()

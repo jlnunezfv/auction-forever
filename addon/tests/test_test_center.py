@@ -662,7 +662,7 @@ class EncodingTest(TestCenterCase):
         run, _ = self.two(self.tc.Start(self.tc.AdhocTest("é" * 50)))
         self.assertEqual(run.title, "é" * 30)
         start = [r for r in self.records() if r["kind"] == "run_start"][0]["payload"].split(",")
-        self.assertEqual(start[-1], "title cut")
+        self.assertEqual(start[-2:], ["title cut", "dev"])   # 10G.4-B: build last
 
 
 class LifecycleRulesTest(TestCenterCase):

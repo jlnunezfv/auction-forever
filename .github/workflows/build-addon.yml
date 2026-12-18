@@ -36,6 +36,20 @@ jobs:
         run: |
           pip install lupa==2.8
           python -m unittest discover -s addon/tests
+      - name: Write the build id into the addons
+        # 10G.4-B: the short commit goes into each .toc ("## X-Build"), so the
+        # load line, the Test Center records, the journal's ack-load lines and
+        # the Diagnostics report name the exact build (rc1 to rc4 all said 2.12.0).
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          BUILD="${COMMIT:0:7}"
+          for toc in addon/AuctionForeverScanner/AuctionForeverScanner.toc addon/PriceBrokerForever/PriceBrokerForever.toc; do
+            [ -f "$toc" ] || continue
+            grep -q '^## X-Build: ' "$toc" || { echo "::error::$toc has no X-Build line"; exit 1; }
+            sed -i "s/^## X-Build: .*/## X-Build: $BUILD/" "$toc"
+            grep '^## X-Build: ' "$toc"
+          done
       - name: Check the addon folders
         run: |
           if [ ! -f addon/AuctionForeverScanner/AuctionForeverScanner.toc ]; then

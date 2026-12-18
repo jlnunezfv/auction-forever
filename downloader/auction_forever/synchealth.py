@@ -327,8 +327,11 @@ def _addon_versions(conn) -> dict[str, dict]:
         v = json.loads(vals or "[]")
         pos = 7 if kind == "run_start" else 2
         ver = v[pos] if len(v) > pos else None
+        # 10G.4-B: the build id, last value of both records (absent before)
+        bpos = 12 if kind == "run_start" else 6
+        build = v[bpos] if len(v) > bpos and isinstance(v[bpos], str) else None
         if isinstance(ver, str) and version_key(ver):
-            out[inst] = {"version": ver, "at": at}
+            out[inst] = {"version": ver, "at": at, "build": build}
     return out
 
 
@@ -538,7 +541,11 @@ def journal_state(conn: sqlite3.Connection, region: str = "") -> dict:
                                  " AND (? = '' OR region = ?)", (region, region)).fetchone()[0]
     except sqlite3.OperationalError:
         return {"available": False}
-    return {"available": True, "installs": installs, "conflicts": conflicts}
+    from .decisionjournal import ack_loads
+    # 10G.4-B (I-1): stage 7 of the journal, from the game's own ack-load lines
+    loads = {i: v[-1] for i, v in ack_loads(conn, region).items() if v}
+    return {"available": True, "installs": installs, "conflicts": conflicts,
+            "ack_loaded": loads}
 
 
 def _issue(id_, severity, what, why, affects, action, now) -> dict:
@@ -1001,6 +1008,20 @@ def render_html(r: dict) -> str:
         for inst, v in sorted((j.get("installs") or {}).items()):
             out.append(f"<p>Install {e(inst)}: last import {e(_t(v['last']))}.</p>")
         out.append(f"<p>Unresolved conflicts: {j['conflicts']}.</p>")
+        for inst, a in sorted((j.get("ack_loaded") or {}).items()):
+            if a.get("generated_at"):
+                out.append(f"<p>Install {e(inst)}: the game last loaded the journal receipt of"
+                           f" the app data of {e(_t(a['generated_at']))} at {e(_t(a['at']))}:"
+                           f" {a['acked']} record(s) acknowledged, {a['released']} released,"
+                           f" {a['ring_after']} kept (Price Broker {e(str(a['version']))},"
+                           f" build {e(str(a['build']))}). Seen after the game's next save and"
+                           " import.</p>")
+            else:
+                out.append(f"<p>Install {e(inst)}: at its last load ({e(_t(a['at']))}) the"
+                           " game had no app data: nothing acknowledged.</p>")
+        if not j.get("ack_loaded"):
+            out.append("<p>When the game loaded the journal receipt: not observed yet (needs"
+                       " Price Broker with ack-load lines, then a save and an import).</p>")
     else:
         out.append("<p>Not available in this database.</p>")
     c = r.get("compatibility") or {}
@@ -1011,6 +1032,7 @@ def render_html(r: dict) -> str:
         f" {reads.get('receipt_layout')} and sync layout {reads.get('sync_layout')}, catalog"
         f" schema {reads.get('catalog_schema')}. Price Broker installed:"
         f" {c.get('installed') or 'unknown'} (needs {c.get('min_price_broker')} or newer);"
-        f" newest evidence written by {seen['version'] if seen else 'unknown'}."
+        f" newest evidence written by {seen['version'] if seen else 'unknown'}"
+        f"{' (build ' + str(seen['build']) + ')' if seen and seen.get('build') else ''}."
         f" State: {c.get('state')}.") + "</p>")
     return "\n".join(out)

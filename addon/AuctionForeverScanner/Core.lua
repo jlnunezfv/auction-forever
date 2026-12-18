@@ -5,6 +5,10 @@ ns.TITLE = "Auction Forever Scanner"
 -- Read from the .toc so there is a single place to change it.
 local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
 ns.VERSION = (GetMetadata and GetMetadata(addonName, "Version")) or "unknown"
+-- Build identity (10G.4-B): the short commit the build workflow writes into
+-- the .toc ("## X-Build"); "dev" for a copy not built by the workflow.
+local build = GetMetadata and GetMetadata(addonName, "X-Build")
+ns.BUILD = (type(build) == "string" and build ~= "") and build or "dev"
 -- Version of the saved file layout. The desktop app checks it before importing.
 -- 2: the rows of a scan are packed in strings of CHUNK_ROWS rows
 -- (scan.auctionChunks) instead of one string per row (scan.auctions).
@@ -215,8 +219,8 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
             -- Free what the app already imported before counting what is saved.
             ns.pruneResult = ns.Imported:Prune(ns.db)
             -- One load line, the same shape as Price Broker Forever's (2.0.0).
-            print(string.format("|cff4fc3f7%s|r v%s loaded - %d scans saved (%d with every auction), %d mail results - %s - /afs for the window.",
-                ns.TITLE, ns.VERSION, #ns.db.scans, ns.FullScanCount(), #ns.db.mailResults,
+            print(string.format("|cff4fc3f7%s|r v%s (build %s) loaded - %d scans saved (%d with every auction), %d mail results - %s - /afs for the window.",
+                ns.TITLE, ns.VERSION, ns.BUILD, #ns.db.scans, ns.FullScanCount(), #ns.db.mailResults,
                 (ns.Imported:LoadText(ns.pruneResult):gsub("%.$", ""))))
             if ns.loadFailed then
                 ns.Print("|cffff4040The game could not load the saved scans (the file was too big for older versions of this addon). They are lost; new scans are saved in a smaller format. Scan again at the auction house and type /reload.|r")
@@ -315,7 +319,7 @@ function ns.DiagLines()
         lines[#lines + 1] = string.format(text, ...)
     end
     local s = db.settings
-    add("Version %s, saved file format %d.", ns.VERSION, ns.FORMAT_VERSION)
+    add("Version %s (build %s), saved file format %d.", ns.VERSION, ns.BUILD, ns.FORMAT_VERSION)
     add("Region %s. Auction house %s%s.", ns.RegionCode(), ns.ahOpen and "open" or "closed",
         ns.ahOpen and (" (" .. tostring(ns.currentHouse or "?") .. " house)") or "")
     local state = ns.Scanner and ns.Scanner.state or "idle"

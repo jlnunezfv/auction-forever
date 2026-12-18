@@ -120,7 +120,7 @@ class AddonTest(AddonTestCase):
     def test_load_message_has_name_and_version(self):
         # 2.0.0: one line: loaded + version + what is saved + what was freed (Imported.lua).
         self.assertEqual(len(self.printed()), 1)
-        self.assertIn("Auction Forever Scanner|r v" + toc_version() + " loaded - 0 scans saved",
+        self.assertIn("Auction Forever Scanner|r v" + toc_version() + " (build dev) loaded - 0 scans saved",
                       self.printed()[0])
         self.assertIn("Nothing freed yet", self.printed()[0])
 
@@ -148,7 +148,7 @@ class AddonTest(AddonTestCase):
         lines = self.printed()[before:]
         text = "\n".join(lines)
         self.assertIn("Diagnostics (reads only", lines[0])
-        self.assertIn("Version " + toc_version() + ", saved file format 2.", text)
+        self.assertIn("Version " + toc_version() + " (build dev), saved file format 2.", text)
         self.assertIn("Auction house open (Alliance house)", text)
         self.assertIn("Scanner: idle. Full scan available in 8:", text)
         self.assertIn("The game holds 50 full scan rows now.", text)

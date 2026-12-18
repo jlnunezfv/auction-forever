@@ -1,0 +1,89 @@
+# 43. 10G.4-B (2 of 2): addon build id and the journal ack-load record
+
+Status: **implementation PR, unmerged.** It merges only after an independent review and the
+Product Owner's authorization of the exact SHA, and after 10G.4-A (report 40). No version bump:
+Price Broker stays 2.12.0 and the Scanner 1.10.0 until a release PR.
+
+PO decision (18-12, decision 3, 10G.4-B): include the addons' build identifier and the record of
+when the game loads the journal acknowledgement, so both can be verified from the saved files.
+
+Plan reference: `/mnt/project-files/phase0/pr10g4/PLAN_10G4_G2.md` §2.4, gaps **A-2** and **I-1**.
+
+## 1. A-2: build identity
+
+**Gap.** rc1 to rc4 all said 2.12.0. S1 could not prove from files which candidate was
+installed.
+
+**Change.**
+
+| Where | What |
+|---|---|
+| `.toc` of both addons | New line `## X-Build: dev` (a copy not built by the workflow says `dev`). |
+| `.github/workflows/build-addon.yml` | New step before packing: writes the short commit (`pull_request.head.sha` or `github.sha`, 7 characters) into `## X-Build` of both `.toc`; fails if the line is missing. |
+| Price Broker `Core.lua` | `ns.BUILD` from the `.toc`; `ns.ScannerBuild()` reads the Scanner's version and build. Load line: `Price Broker Forever v2.12.0 (build abc1234) loaded - ...`. |
+| Scanner `Core.lua` | `ns.BUILD`; load line `v1.10.0 (build abc1234) loaded`; `/afs diag` "Version 1.10.0 (build abc1234), saved file format 2." |
+| Diagnostics (`/pbf diag`, `DiagUI.Report` "Copy report") | Price Broker version with its build; the Scanner's version and build; the journal ack-load line of this load. |
+| Test Center records | `run_start` and `session` payloads get the build as their **last** value (new position; earlier values unchanged). |
+| App, Sync & health | `_addon_versions` reads the build from those records; Versions says "newest evidence written by 2.12.0 (build abc1234)". |
+
+The journal's own records are unchanged (record v2, 54 fields): the build of each load is in its
+ack-load line (§2), which carries the session id the records of that load also carry.
+
+**How to verify from files.** In `PriceBrokerForever.lua` (SavedVariables): the last value of
+any `session` or `run_start` tev record, and the last field of each `dj.ackLoads` line. In the
+installed addon folder: `## X-Build` of each `.toc`. In chat: the load line.
+
+## 2. I-1: when the game loads the journal acknowledgement
+
+**Gap.** The game never recorded that it loaded a `journalAck`. The app could only infer it
+from records leaving the ring, and the ring also keeps the newest acknowledged records
+(`KEEP_ACKED`, 7 days).
+
+**Change.** At each load, `Journal.Start` appends one line to `dj.ackLoads` (newest 50 kept):
+
+```
+L|<session>|<at>|<generatedAt>|<acked>|<released>|<ringBefore>|<ringAfter>|<version>|<build>
+```
+
+* `generatedAt`: the Data.lua (app data) whose `journalAck` the load applied; 0 = no app data
+  loaded, nothing could be acknowledged.
+* `acked`: records of the ring that the acknowledgement named; `released`: records removed from
+  the ring at this load; `ringBefore` / `ringAfter`: ring size before and after.
+
+It is **not a journal record**: it is not in the ring, has no sequence number, is never
+acknowledged and changes no record's meaning. The ring logic (`IsAcked`, `KEEP_ACKED`) is
+unchanged.
+
+**App.** `decisionjournal.import_journal` keeps the lines per install in `meta`
+(`dj_ack_loads:<region>:<install>`, newest 200, deduplicated by session + time; no migration).
+`Report.ack_loads` counts the new ones. Sync & health > Decision Journal shows the newest:
+"the game last loaded the journal receipt of the app data of <time> at <time>: N acknowledged,
+N released, N kept (Price Broker 2.12.0, build abc1234)", or "not observed yet".
+
+Stage 7 for the journal is therefore observed late, as for the Test Center: after the game's
+next save and the app's next import.
+
+## 3. Tests
+
+Addon (`addon/tests`, 649 with lupa 2.8):
+
+* `test_build_id.py`: both `.toc` say `dev`; the workflow step writes the commit before packing;
+  a copy with `X-Build: abc1234` prints `(build abc1234)` and sets `ns.BUILD`.
+* `test_journal.py::test_each_load_records_the_receipt_it_applied`: three posts, an ack of 1
+  and 3, a reload 8 days later: the line names the session, the Data.lua `generatedAt`, 2
+  acknowledged, 2 released, ring before / after, build `dev`; no line enters the ring.
+* Load-line, `/afs diag` and Test Center `run_start` tests updated for the build.
+
+App (`downloader/tests`):
+
+* `test_journal_ack_load.py`: parsing and bad lines; repeated import keeps each line once; no
+  journal row is created; Sync & health shows the newest line, or "not observed yet".
+
+Local: app 1,280 passed, 6 skipped; ruff and mypy clean.
+
+## 4. Not in this PR
+
+* Won mails (report 42, PR 144).
+* Reading `dj.ackLoads` in the 10G.4-A week report (criterion C3, "stage 7 seen for every run"):
+  report 40 can read `decisionjournal.ack_loads` once both are merged.
+* No release: the build id first appears in the build of main after the merge.

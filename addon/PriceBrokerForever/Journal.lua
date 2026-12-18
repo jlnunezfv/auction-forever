@@ -96,6 +96,7 @@ Journal.LINK_DAYS = 7           -- previous / parent links kept this long
 Journal.MAX_CLOSED = 400        --   and for at most this many keys
 Journal.TARGET_SECONDS = 10     -- an item clicked while a spell was targeting, kept this long
 Journal.MAX_OVERFLOW = 500      -- overflow strings kept (then folded into one)
+Journal.MAX_ACK_LOADS = 50      -- 10G.4-B: ack-load lines kept (dj.ackLoads, newest last)
 -- The Disenchant spell (13262 in the classic client; in-game case J-15
 -- checks it in Forever). Matched by id, else by the name of that spell.
 Journal.DE_SPELLS = { [13262] = true }
@@ -342,6 +343,7 @@ local function DB()
     dj.waiting = type(dj.waiting) == "table" and dj.waiting or {}
     dj.pending = type(dj.pending) == "table" and dj.pending or {}
     dj.closed = type(dj.closed) == "table" and dj.closed or {}
+    dj.ackLoads = type(dj.ackLoads) == "table" and dj.ackLoads or {}
     return dj
 end
 
@@ -644,6 +646,21 @@ function Journal.Start(now)
         end
     end
     dj.ring = ring
+    -- 10G.4-B (I-1): which receipt this load applied, so "the game loaded the
+    -- journal acknowledgement" is observable from the saved file. A line of
+    -- its own, never a journal record (records are unchanged):
+    -- "L|session|at|generatedAt|acked|released|ringBefore|ringAfter|version|build"
+    -- generatedAt 0 = no app data loaded (nothing could be acknowledged).
+    local before = #isAcked
+    Journal.ackLoad = { gen = app and tonumber(app.generatedAt) or 0, acked = #acked,
+                        released = before - #ring, before = before, after = #ring }
+    local loads = dj.ackLoads
+    loads[#loads + 1] = string.format("L|%s|%d|%d|%d|%d|%d|%d|%s|%s", Journal.session, now,
+        Journal.ackLoad.gen, #acked, before - #ring, before, #ring, tostring(ns.VERSION),
+        tostring(ns.BUILD))
+    while #loads > Journal.MAX_ACK_LOADS do
+        table.remove(loads, 1)
+    end
     -- PR 8: the parent links of PR 6 (dj.rest) become closed entries; old
     -- links are dropped (LINK_DAYS, MAX_CLOSED: links only, never a record)
     -- PR 6 kept only the id: the rest is unknown ("?", review P0-37), the
@@ -667,6 +684,21 @@ function Journal.Start(now)
     Journal.SweepOpen(now, false)
     -- posts sent in an earlier session never got evidence: unknown
     Journal.Sweep(now, true)
+end
+
+-- For the diagnostics report: the receipt this load applied (10G.4-B).
+function Journal.AckLoadText()
+    local a = Journal.ackLoad
+    if not a then
+        return nil
+    end
+    if a.gen == 0 then
+        return "Decision journal: no app data at this load, nothing acknowledged ("
+            .. a.after .. " record(s) kept)."
+    end
+    return string.format("Decision journal: this load applied the receipt of the app data of %s:"
+        .. " %d record(s) acknowledged, %d released, %d kept.",
+        date("%Y-%m-%d %H:%M", a.gen), a.acked, a.released, a.after)
 end
 
 -- Share of CAP waiting for the app's import (0..1+).

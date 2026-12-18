@@ -3,6 +3,7 @@
 ## Notes: Scans the whole auction house and saves it for the Auction Forever desktop app.
 ## Author: Auction Forever
 ## Version: 1.10.0
+## X-Build: dev
 ## SavedVariables: AuctionForeverScannerDB
 ## SavedVariablesPerCharacter: AuctionForeverScannerCheck
 ## OptionalDeps: AuctionForeverScanner_Imported
