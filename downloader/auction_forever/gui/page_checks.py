@@ -1,13 +1,15 @@
-"""Checks of the method: the app's report card.
+"""App accuracy (10G.2-G, G2, report 41): how right the app's numbers are.
 
-What the app said (prices, chances, sales it believed it saw) against what
-really happened, for the auction house you look at. Layout, top to bottom:
-an "at a glance" row with one tile per check (click: go to it), the five
-ideas needed to read the page, the checks grouped by the question they
-answer (each with its data, a short explanation, what it means now and an
-(i) button with the long explanation, and a Reconfigure button when it is
-orange or red: reconfigure_window.py), the decision guide (rows that apply
-now are marked) and a glossary. Texts and readings: checks_guide.py.
+A status strip (last statistics run, recorded forecasts, confirmatory
+evaluations, readiness, link to the Validation Center), then five tabs: Market
+data, Forecasts, Strategy, Economic performance and Model Lab, and Learn with
+the old page's explanations (six ideas, evidence classes, decision guide,
+routine, glossary). Every card comes from the registry in accuracy.py: its
+source, evidence class, freshness and missing-data text. The cards of the old
+"Checks of the method" page keep their readings (checks_guide.py), tables and
+"What would settle this?" / "Reconfigure (operational)" window
+(reconfigure_window.py). Nothing on the page changes a price, a setting, a
+model or a policy; "Compute readiness" runs the readiness gate for display.
 """
 
 from __future__ import annotations
@@ -16,11 +18,11 @@ import html
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QPushButton, QScrollArea, QTextBrowser, QToolButton,
-                               QVBoxLayout, QWidget)
+                               QLabel, QPushButton, QScrollArea, QTabWidget, QTextBrowser,
+                               QToolButton, QVBoxLayout, QWidget)
 
+from .. import accuracy, fmt, reconfigure
 from .. import checks_guide as guide
-from .. import fmt, reconfigure
 from ..fmt import format_money
 from .page import Page
 from .widgets import label
@@ -93,132 +95,164 @@ def _n(v) -> str:
     return fmt.num(int(v or 0))
 
 
-class Tile(QFrame):
-    """One check at a glance: name, number, what it means. Click: go to it."""
+class Badge(QLabel):
+    """An evidence class: neutral border and text, never a warning colour."""
 
-    def __init__(self, title: str, on_click):
-        super().__init__(objectName="Card")
-        self.setProperty("link", True)
-        self.setCursor(Qt.PointingHandCursor)
-        self.on_click = on_click
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 8, 12, 8)
-        layout.setSpacing(2)
-        self.title = QLabel(title, objectName="CardTitle")
-        self.value = QLabel("–", objectName="CardValue")
-        self.value.setStyleSheet("font-size: 12pt;")
-        self.sub = QLabel("", objectName="CardSub")
-        self.sub.setWordWrap(True)
-        for w in (self.title, self.value, self.sub):
-            layout.addWidget(w)
-
-    def set(self, verdict: guide.Verdict) -> None:
-        from .theme import colors
-        color = colors().get(verdict.tone) if verdict.tone else colors()["muted"]
-        self.value.setText(f"{TONE_ICON[verdict.tone]} {verdict.headline}")
-        self.value.setStyleSheet(f"font-size: 12pt; color: {color};")
-        self.sub.setText(verdict.text)
-        self.setToolTip(verdict.text)
-
-    def mousePressEvent(self, event):  # noqa: N802 (Qt name)
-        self.on_click()
-        super().mousePressEvent(event)
+    def __init__(self, evidence: str):
+        super().__init__(evidence.upper())
+        self.setToolTip(accuracy.CLASSES.get(evidence, ""))
+        self.setStyleSheet("border: 1px solid palette(mid); border-radius: 3px;"
+                           " padding: 0 4px; font-size: 8pt;")
 
 
 class Block(QFrame):
-    """One check: title + (i), the question, a short explanation, what it
-    means now, the data and what the columns are."""
+    """One card (accuracy.Card): title, evidence class and (i); the question and
+    a short explanation (cards of the old page); the status line (mark + word,
+    never colour alone); when it was computed; a note; the data and what the
+    columns are; its source."""
 
-    def __init__(self, key: str, page):
+    def __init__(self, card: accuracy.Card, page):
         super().__init__(objectName="Card")
-        title, question, short, columns, detail = guide.BLOCKS[key]
-        self.key = key
+        self.card = card
+        self.key = key = card.key
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 10, 14, 12)
         layout.setSpacing(6)
         head = QHBoxLayout()
-        head.addWidget(QLabel(title, objectName="BlockTitle"))
-        head.addWidget(info_button(title, detail, page))
+        head.addWidget(QLabel(card.title, objectName="BlockTitle"))
+        head.addWidget(Badge(card.evidence))
+        block = guide.BLOCKS.get(card.block) if card.block else None
+        if block:
+            head.addWidget(info_button(block[0], block[4], page))
         head.addStretch(1)
         self.reconfigure = QPushButton(reconfigure.button_label(key))
-        self.reconfigure.setToolTip(
-            "What was observed, why it matters and what would settle it (opens a window that"
-            " stays open)" if key not in reconfigure.OPERATIONAL else
-            "What was observed and the operational settings that address it (opens a window"
-            " that stays open while you go to Settings)")
-        self.reconfigure.clicked.connect(lambda: page.open_reconfigure(key))
+        if key in reconfigure.BUILDERS:
+            self.reconfigure.setToolTip(
+                "What was observed, why it matters and what would settle it (opens a window"
+                " that stays open)" if key not in reconfigure.OPERATIONAL else
+                "What was observed and the operational settings that address it (opens a"
+                " window that stays open while you go to Settings)")
+            self.reconfigure.clicked.connect(lambda: page.open_reconfigure(key))
         self.reconfigure.hide()
         head.addWidget(self.reconfigure)
         layout.addLayout(head)
-        q = label(question, wrap=True)
-        q.setStyleSheet("font-style: italic;")
-        layout.addWidget(q)
-        layout.addWidget(label(short, muted=True, wrap=True))
+        if block:
+            q = label(block[1], wrap=True)
+            q.setStyleSheet("font-style: italic;")
+            layout.addWidget(q)
+            layout.addWidget(label(block[2], muted=True, wrap=True))
         self.verdict = label("", wrap=True, name="Plain")
         layout.addWidget(self.verdict)
+        self.vintage = label("", muted=True, wrap=True)
+        self.vintage.setStyleSheet("font-size: 9pt;")
+        layout.addWidget(self.vintage)
+        if card.note:
+            layout.addWidget(label(card.note, muted=True, wrap=True))
         self.data = label("", wrap=True)
         self.data.setTextFormat(Qt.RichText)
         layout.addWidget(self.data)
-        self.columns = label(columns, muted=True, wrap=True)
+        self.columns = label(block[3] if block else "", muted=True, wrap=True)
         self.columns.setStyleSheet("font-size: 9pt;")
         layout.addWidget(self.columns)
+        source = label("Source: " + card.source, muted=True, wrap=True)
+        source.setStyleSheet("font-size: 8pt;")
+        layout.addWidget(source)
+        self.data.hide()
+        self.columns.hide()
 
-    def set(self, verdict: guide.Verdict, data_html: str) -> None:
-        self.verdict.setObjectName(TONE_STYLE[verdict.tone])
-        self.verdict.setText(f"{TONE_ICON[verdict.tone]}  {verdict.text}")
+    def set(self, st: accuracy.State, data_html: str, show_reconfigure: bool = False) -> None:
+        self.verdict.setObjectName(TONE_STYLE[st.tone])
+        self.verdict.setText(f"{st.mark}  {st.text}")
         self.verdict.style().unpolish(self.verdict)
         self.verdict.style().polish(self.verdict)
-        self.reconfigure.setVisible(reconfigure.available(self.key, verdict))
+        self.vintage.setText(st.vintage)
+        self.vintage.setVisible(bool(st.vintage))
+        self.reconfigure.setVisible(show_reconfigure)
         self.data.setText(data_html)
         self.data.setVisible(bool(data_html))
-        self.columns.setVisible(bool(data_html))
+        self.columns.setVisible(bool(data_html) and bool(self.columns.text()))
 
 
 class ChecksPage(Page):
     key = "checks"
-    title = "Checks of the method"
-    subtitle = ("How often the app was right. The app's report card: what it said (prices, chances, sales it believed it"
-                " saw) against what really happened, for the auction house you look at."
-                " Updated with every statistics run (the backtest at most once a day)."
-                " Press (i) for the full explanation of each part.")
+    title = "App accuracy"
+    subtitle = ("How right the app's numbers are and what its advice produced, for the"
+                " auction house you look at. Every card says where its figure comes from, what"
+                " kind of evidence it is and when it was computed. Nothing on this page changes"
+                " a price, a setting or a model.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
         formulas = QPushButton("Formulas && methodology")
-        formulas.setToolTip("Sections 15 and 16 have the formulas of every check")
+        formulas.setToolTip("Sections 15, 16 and the App accuracy section have the formulas")
         formulas.clicked.connect(lambda: shared.go("methodology"))
         self.head_right.addWidget(formulas)
         self.result: dict = {}
+        self.readiness: dict | None = None
         self.verdicts: dict[str, guide.Verdict] = {}
         self.dialog: InfoDialog | None = None
         self.reconfigure_windows: dict = {}
-
-        body = QWidget()
-        self.body = QVBoxLayout(body)
-        self.body.setContentsMargins(0, 0, 8, 0)
-        self.body.setSpacing(10)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QScrollArea.NoFrame)
-        self.scroll.setWidget(body)
-
-        # at a glance
         self.blocks: dict[str, Block] = {}
-        self.tiles: dict[str, Tile] = {}
-        self._group_head("At a glance", "One tile per check: ● fine, ▲ worth a look,"
-                         " ■ a problem, ○ no data yet. Click a tile to go to its check.")
-        grid = QGridLayout()
-        grid.setSpacing(10)
-        keys = [k for _t, _q, ks in guide.GROUPS for k in ks]
-        for i, key in enumerate(keys):
-            tile = Tile(guide.BLOCKS[key][0], lambda k=key: self.go_to(k))
-            self.tiles[key] = tile
-            grid.addWidget(tile, i // 3, i % 3)
-        for col in range(3):
-            grid.setColumnStretch(col, 1)
-        self.body.addLayout(grid)
 
-        # the ideas
+        # the status strip (report 41 §3.2)
+        strip = QFrame(objectName="Card")
+        sl = QHBoxLayout(strip)
+        sl.setContentsMargins(12, 6, 12, 6)
+        self.strip: dict[str, QLabel] = {}
+        for name, text in accuracy.strip({}):
+            lab = label(f"<b>{html.escape(name)}:</b> {html.escape(text)}", wrap=True)
+            lab.setTextFormat(Qt.RichText)
+            self.strip[name] = lab
+            sl.addWidget(lab, 1)
+        vc = QPushButton("Validation Center")
+        vc.setToolTip("In-game tests, evidence import, journal coverage and sync health")
+        vc.clicked.connect(lambda: shared.go("validation"))
+        sl.addWidget(vc)
+        self.add(strip)
+
+        self.tabs = QTabWidget()
+        self.scrolls: dict[str, QScrollArea] = {}
+        for tab, name, question in accuracy.TABS:
+            body, lay = self._tab(tab, name)
+            lay.addWidget(label(question, muted=True, wrap=True))
+            if tab == "lab":
+                row = QHBoxLayout()
+                self.ready_button = QPushButton("Compute readiness")
+                self.ready_button.setToolTip(
+                    "Runs the readiness gate on the current data (about 15 s). Display only:"
+                    " the reproducible run is done on a backup. Changes nothing.")
+                self.ready_button.clicked.connect(self.compute_readiness)
+                row.addWidget(self.ready_button)
+                row.addStretch(1)
+                lay.addLayout(row)
+            for card in accuracy.cards(tab):
+                block = Block(card, self)
+                self.blocks[card.key] = block
+                lay.addWidget(block)
+            lay.addStretch(1)
+        self._learn()
+        self.add(self.tabs, 1)
+        self._show_decisions(set())
+        self.show_checks({})
+
+    def _tab(self, key: str, name: str):
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 6, 8, 0)
+        lay.setSpacing(10)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidget(body)
+        self.scrolls[key] = scroll
+        self.tabs.addTab(scroll, name)
+        return body, lay
+
+    def _learn(self) -> None:
+        """Learn: the six ideas, the evidence classes, the decision guide, the
+        routine and the glossary (the old page's explanations, unchanged)."""
+        body, lay = self._tab("learn", "Learn")
+        self.body = lay
         self._group_head("Before you read: six ideas",
                          "Everything on this page rests on these. Press (i) for an example.")
         ideas = QFrame(objectName="Card")
@@ -230,17 +264,22 @@ class ChecksPage(Page):
             il.addWidget(label(short, muted=True, wrap=True), row, 1)
             il.addWidget(info_button(title, detail, self), row, 2)
         il.setColumnStretch(1, 1)
-        self.body.addWidget(ideas)
+        lay.addWidget(ideas)
 
-        # the checks
-        for title, text, ks in guide.GROUPS:
-            self._group_head(title, text)
-            for key in ks:
-                block = Block(key, self)
-                self.blocks[key] = block
-                self.body.addWidget(block)
+        self._group_head("Evidence classes", "Every card carries one. Only a Confirmatory"
+                         " evaluation could back a change, and only by a separate decision of"
+                         " the Product Owner; none exists yet.")
+        classes = label(html_table(["Class", "What it means"],
+                                   [[f"<b>{html.escape(k)}</b>", html.escape(v)]
+                                    for k, v in accuracy.CLASSES.items()]), wrap=True)
+        classes.setTextFormat(Qt.RichText)
+        classes.setText(classes.text().replace(" align=right", ""))
+        lay.addWidget(classes)
+        lay.addWidget(label("Status words: [OK] measured, [i] estimated or information, [...] collecting,"
+                            " [!] attention or stale, [X] failed, [?] unknown or not"
+                            " measurable, [-] off. No data is never green.", muted=True,
+                            wrap=True))
 
-        # decision guide, routine, glossary
         self._group_head("What to do: decision guide",
                          "What each reading means and what it does not. Signals that pile up"
                          " are never a reason to change a setting: each check's window says"
@@ -252,7 +291,7 @@ class ChecksPage(Page):
         dl.setContentsMargins(14, 10, 14, 10)
         dl.addWidget(self.decisions)
         dl.addWidget(label("Weekly routine: " + guide.ROUTINE, muted=True, wrap=True))
-        self.body.addWidget(dbox)
+        lay.addWidget(dbox)
 
         self._group_head("Glossary", "")
         gbox = QFrame(objectName="Card")
@@ -264,10 +303,8 @@ class ChecksPage(Page):
         gloss.setTextFormat(Qt.RichText)
         gloss.setText(gloss.text().replace(" align=right", ""))
         gl.addWidget(gloss)
-        self.body.addWidget(gbox)
-        self.body.addStretch(1)
-        self.add(self.scroll, 1)
-        self._show_decisions(set())
+        lay.addWidget(gbox)
+        lay.addStretch(1)
 
     def _group_head(self, title: str, text: str) -> None:
         self.body.addWidget(QLabel(title, objectName="GroupHead"))
@@ -280,7 +317,8 @@ class ChecksPage(Page):
         self.dialog.show()
 
     def open_reconfigure(self, key: str):
-        """The Reconfigure window of a check (one per check, not modal)."""
+        """The window of a check (one per check, not modal): "What would settle
+        this?" or, for the in-game timing only, "Reconfigure (operational)"."""
         from .reconfigure_window import ReconfigureWindow
         plan = reconfigure.plan(key, self.result, verdict=self.verdicts.get(key))
         win = self.reconfigure_windows.get(key)
@@ -296,21 +334,58 @@ class ChecksPage(Page):
 
     def go_to(self, key: str) -> None:
         block = self.blocks.get(key)
-        if block is not None:
-            self.scroll.ensureWidgetVisible(block, 0, 40)
-            self.scroll.verticalScrollBar().setValue(block.y())
+        if block is None:
+            return
+        scroll = self.scrolls[block.card.tab]
+        self.tabs.setCurrentWidget(scroll)
+        scroll.ensureWidgetVisible(block, 0, 40)
+        scroll.verticalScrollBar().setValue(block.y())
 
     def refresh(self) -> None:
-        self.load_async(self.shared.ctx.market, self.shared.data.checks, self.show_checks,
-                        channel="checks")
+        data = self.shared.data
+        load = data.accuracy if hasattr(data, "accuracy") else data.checks
+        self.load_async(self.shared.ctx.market, load, self.show_checks, channel="checks")
+
+    def compute_readiness(self) -> None:
+        from .. import validationcenter
+        self.ready_button.setEnabled(False)
+        region = self.shared.data.region
+
+        def load(region):
+            conn = self.shared.data._connect()
+            if conn is None:
+                raise RuntimeError("no database yet")
+            return validationcenter.readiness(conn, region)
+
+        def done(rep):
+            self.ready_button.setEnabled(True)
+            self.readiness = rep
+            self.show_checks(self.result)
+
+        def failed(message):
+            self.ready_button.setEnabled(True)
+            self.readiness = {"computed": False, "error": str(message), "region": region}
+            self.show_checks(self.result)
+
+        self.load_async(region, load, done, "readiness", channel="readiness", on_error=failed)
 
     # -- showing ---------------------------------------------------------------
     def show_checks(self, result: dict) -> None:
-        self.result = result = result or {}
+        self.result = result = dict(result or {})
+        if self.readiness is not None:
+            result["readiness"] = self.readiness
         self.verdicts = verdicts = guide.verdicts(result)
-        for key, v in verdicts.items():
-            self.tiles[key].set(v)
-            self.blocks[key].set(v, self._data_html(key, result))
+        for key, block in self.blocks.items():
+            card = block.card
+            v = verdicts.get(card.block) if card.block else None
+            st = accuracy.state(card, result, v)
+            block.set(st, self._data_html(key, result) if st.has_data else "",
+                      bool(v) and reconfigure.available(key, v))
+        market = getattr(getattr(self.shared, "ctx", None), "market", "") or ""
+        from .. import markets
+        name = markets.name(market) if market and markets.is_market(market) else market
+        for label_, text in accuracy.strip(result, name):
+            self.strip[label_].setText(f"<b>{html.escape(label_)}:</b> {html.escape(text)}")
         for key, win in self.reconfigure_windows.items():
             if win.isVisible():   # new data: the open windows follow
                 win.set_plan(reconfigure.plan(key, result, verdict=verdicts.get(key)))
@@ -327,7 +402,8 @@ class ChecksPage(Page):
         self.decisions.setText(text.replace(" align=right", ""))
 
     def _data_html(self, key: str, r: dict) -> str:
-        return getattr(self, f"_data_{key}")(r)
+        show = getattr(self, f"_data_{key}", None)
+        return show(r) if show else ""
 
     @staticmethod
     def _data_sale_check(r: dict) -> str:
@@ -491,3 +567,86 @@ class ChecksPage(Page):
               _pct(m.get("sell_through")), format_money(m.get("net")),
               format_money(int(m["gold_per_hour"])) if m.get("gold_per_hour") is not None
               else "–", format_money(m.get("extra"))] for m in rows])
+
+    # -- the cards that are not checks of the old page -----------------------
+    @staticmethod
+    def _data_selling(r: dict) -> str:
+        return ChecksPage._data_by_mode(r)
+
+    @staticmethod
+    def _data_gold(r: dict) -> str:
+        g = r.get("gold") or {}
+        if not g.get("rows"):
+            return ""
+        last = fmt.time_text(g["last_at"]) if g.get("last_at") else "–"
+        return html_table(["", "Value"], [["Ledger rows", _n(g.get("rows"))],
+                                          ["Characters", _n(g.get("characters"))],
+                                          ["Newest row", html.escape(last)]])
+
+    @staticmethod
+    def _data_champion(r: dict) -> str:
+        from .. import checks
+        run = r.get("run") or {}
+        if not run:
+            return ""
+        rows = [["App version of the last statistics run", html.escape(str(run.get(
+                    "app_version") or "–"))],
+                ["Settings hash of that run", html.escape(str(run.get("settings_hash") or "–"))],
+                ["Settings hash in use now", html.escape(str(r.get("settings_hash") or "–"))],
+                ["Demand factor applied (D1)", f"{checks.D1_APPLIED:g} (neutral)"],
+                ["Hidden flow (D4)", "on" if checks.HIDDEN_FLOW else "off"]]
+        return html_table(["", "Value"], rows) + (
+            "<p>The champion is the policy in use. It changes only by a reviewed code change"
+            " approved by the Product Owner: this page has no promote button.</p>")
+
+    @staticmethod
+    def _data_review(r: dict) -> str:
+        from .. import readiness10g as r10
+        rows = []
+        for key, x in r10.RECONFIGURE_REVIEW.items():
+            title = guide.BLOCKS[key][0] if key in guide.BLOCKS else key
+            rows.append([html.escape(title), html.escape(reconfigure.rule_kind(key)),
+                         html.escape(str(x.get("kind") or "")),
+                         html.escape(str(x.get("track") or "–")),
+                         html.escape(str(x.get("evidence_before_any_change") or ""))])
+        return html_table(["Rule", "Window", "Kind", "Track", "Evidence before any change"],
+                          rows).replace(" align=right", "")
+
+    @staticmethod
+    def _data_tracks(r: dict) -> str:
+        from .. import readiness10g as r10
+        status = (r.get("readiness") or {}).get("track_status") or {}
+        rows = [[html.escape(k), html.escape(t.get("name", "")),
+                 html.escape(t.get("evidence", "")),
+                 html.escape(str((status.get(k) or {}).get("status") or "not computed"))]
+                for k, t in r10.TRACKS.items()]
+        return (html_table(["Track", "Measures", "Evidence it needs", "Status"], rows)
+                .replace(" align=right", "")
+                + f"<p>Preregistration design hash {r10.PREREG_DESIGN_SHA256}. Approved"
+                  f" manifests: {len(r10.APPROVED_MANIFESTS) or 'none'}.</p>")
+
+    @staticmethod
+    def _data_readiness(r: dict) -> str:
+        rd = r.get("readiness") or {}
+        if not rd.get("computed"):
+            return ""
+        reasons = rd.get("global_reasons") or []
+        out = html_table(["", "Value"], [
+            ["Project status", html.escape(str(rd.get("project_status") or "–"))],
+            ["Manifest level", html.escape(str(rd.get("manifest_level") or "–"))],
+            ["Report hash", html.escape(str(rd.get("report_sha256") or "–")[:16])],
+            ["Computed on", html.escape(str(rd.get("note") or ""))]])
+        if reasons:
+            out += "<ul>" + "".join(f"<li>{html.escape(str(x))}</li>" for x in reasons) \
+                + "</ul>"
+        return out
+
+    @staticmethod
+    def _data_recorded(r: dict) -> str:
+        rd = r.get("readiness") or {}
+        ts = rd.get("track_status") or {}
+        if not rd.get("computed"):
+            return ""
+        rows = [[k, html.escape(str((ts.get(k) or {}).get("status") or "–")),
+                 html.escape(str((ts.get(k) or {}).get("why") or ""))] for k in ("C", "D")]
+        return html_table(["Track", "Status", "Why"], rows).replace(" align=right", "")

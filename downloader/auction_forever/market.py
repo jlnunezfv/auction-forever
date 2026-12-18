@@ -473,6 +473,24 @@ class MarketData(DashboardData):
         finally:
             conn.close()
 
+    def accuracy(self, market: str) -> dict:
+        """The App accuracy page (accuracy.py): the checks above plus, read only,
+        when each was computed, the last statistics run, the gold ledger summary
+        and the settings hash in use now."""
+        from . import accuracy, kpisnapshot
+        out = self.checks(market)
+        conn = self._connect()
+        if conn is None:
+            return out
+        try:
+            out["vintage"] = accuracy.vintages(conn, self.region, market)
+            out["run"] = accuracy.last_run(conn)
+            out["gold"] = accuracy.gold(conn, self.region)
+        finally:
+            conn.close()
+        out["settings_hash"] = kpisnapshot.settings_hash()
+        return out
+
     def broker_status(self) -> str:
         """One sentence on the Price Broker Forever file (ownresults.status_text)."""
         from . import ownresults
