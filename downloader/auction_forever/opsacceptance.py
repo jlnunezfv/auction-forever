@@ -212,13 +212,16 @@ DETECTORS = {
     },
     "journal_stage7": {
         "measures": "for each journal record imported in the covered part of the week: the"
-                    " first load of the game that read app data made after the import, and"
-                    " what that load did (applied, no acknowledgement, not readable, matched"
-                    " nothing, no app data)",
-        "source": "game: dj.ackLoads (PR 146) and the ring; app: dj_ack_loads kept in meta",
+                    " first load after the import that read app data made after it, and what"
+                    " that load did (applied, no acknowledgement, not readable, matched"
+                    " nothing); a load 3 h after the import that read older or no app data"
+                    " fails it",
+        "source": "game: dj.ackLoads (PR 146); app: dj_ack_loads kept in meta",
         "blind_to": "loads older than the oldest line kept (the game keeps 50, the app 200);"
-                    " which seq a load acknowledged (a line counts them): a record still in"
-                    " the ring after an applied load is the evidence it was not",
+                    " which seq a load acknowledged: applied means the load matched at least"
+                    " one record, not necessarily this one (whether the Data.lua read lists"
+                    " each seq is C3's acknowledgement rule); the ring is no evidence (the"
+                    " addon keeps acknowledged records a while)",
     },
 }
 
@@ -985,7 +988,7 @@ def criteria(game: dict, db: dict | None, instruments: dict,
         out["C3"] = _c3_covered(game, db, acks, cov, nodb + nodata, have)
         out["C4"] = _c4_covered(game, db, cov, nodb, have)
         # a reading of part of the week says so next to its status (review P1-5)
-        for k, src, part in (("C3", "journal_ack_loaded", "the whole criterion"),
+        for k, src, part in (("C3", "journal_ack_loaded", "the journal records"),
                              ("C4", "won_mail_import", "the purchases")):
             c, wh = cov[src], cov["window"]["hours"]
             unc = c["uncovered_hours"]
@@ -1082,10 +1085,11 @@ def _c3_covered(game: dict, db: dict, acks: dict, cov: dict, base_needs: list,
     if db and not any(v is not None for v in since_of.values()):
         needs.append("ack-load lines (PR 146) of this install in the window: the game"
                      " recording which journalAck it loaded")
-    # never a pass without one established stage 7 (P1-1)
-    return _c(_status(needs, denom == 0 or (not_est == 0 and not stage7.get("established")),
-                      share is not None and share >= IMPORTED_SHARE and not_acked == 0
-                      and pending_late == 0 and st7_missing == 0 and not_est == 0),
+    ok = (share is not None and share >= IMPORTED_SHARE and not_acked == 0
+          and pending_late == 0 and st7_missing == 0 and not_est == 0)
+    # a failure is a failure; only what would pass needs one established stage 7
+    # (review of PR 147, P1-1; second review P1-A)
+    return _c(_status(needs, denom == 0 or (ok and not stage7.get("established")), ok),
               {"imported_within_24h": share, "denominator": denom,
                "imported_not_acknowledged_after_3h": not_acked,
                "pending_over_limit_in_game": pending_late,
@@ -1420,7 +1424,12 @@ def main(argv=None) -> int:
     Path(args.out).write_text(json.dumps(rep, indent=1, sort_keys=True, default=str),
                               encoding="utf-8")
     print(json.dumps({"report_sha256": rep["header"]["report_sha256"],
-                      "criteria": {k: v["status"] for k, v in rep["criteria"].items()}}))
+                      "criteria": {k: v["status"] + (f" ({v['scope']['applies_to']}"
+                                                      f" {v['scope']['label']})"
+                                                      if v.get("scope", {}).get("partial")
+                                                      and v["status"] in ("pass", "fail")
+                                                      else "")
+                                   for k, v in rep["criteria"].items()}}))
     return 0
 
 

@@ -495,7 +495,7 @@ def test_c3_is_read_from_the_first_ack_load_line_with_stage7(db):
     assert c3["status"] == "pass", c3
     assert c3["value"]["journal_stage7"] == {"established": 1}
     assert c3["scope"]["partial"] and c3["scope"]["label"].startswith("on 0.2 h of 168 h")
-    assert "pass (the whole criterion on 0.2 h of 168 h)" in ops.render_html(r)
+    assert "pass (the journal records on 0.2 h of 168 h)" in ops.render_html(r)
     assert r["game"]["journal"]["ack_loaded_by_game"]["by_state"] == {"applied": 1,
                                                                        "no_ack": 1}
 
@@ -626,3 +626,28 @@ def test_the_week_report_is_reproducible_and_the_card_shows_coverage(db):
     assert a["header"]["report_sha256"] == b["header"]["report_sha256"]
     html = ops.render_html(a)
     assert "Coverage of the 10G.4-B sources" in html and "won mails" in html.lower()
+
+
+def test_a_failing_c3_stays_a_failure_while_its_stage7_waits(db):
+    # second review of PR 147, P1-A: imported, still not acknowledged by a Data.lua
+    # made 5 h later, stage 7 only awaiting: a failure, never "not enough data"
+    run(db, saved([rec(1)]), now=T0 + 60)
+    loads = [load(T0 - 10, T0 - 600, "no_ack"), load(T0 + 30, T0 - 600, "no_ack")]
+    r = week(db, pbf3([rec(1)], loads), acks={}, gen=T0 + 5 * H)
+    c3 = r["criteria"]["C3"]
+    assert c3["value"]["journal_stage7"] == {"awaiting_a_load": 1}
+    assert c3["value"]["imported_not_acknowledged_after_3h"] == 1
+    assert c3["status"] == "fail"
+
+
+def test_scanner_stubs_and_mails_without_a_key_are_never_a_loss(db):
+    # the Scanner trims an acknowledged mail to a stub (Imported.lua STUB_FIELDS: no
+    # recordedAt): its receivedAt stands in for the read time, which can only miss a loss
+    c = db.conn
+    won_row(c, T0 + 5 * H, imported=T0 + 3 * DAYS)
+    stub = {"mailKey": f"{T0 + 5 * H}:won|x|0|1|||", "signature": "won|x|0|1|||",
+            "receivedAt": T0 + 5 * H, "character": "Tester", "imported": True}
+    nokey = {"signature": "won|x|0|1|||", "receivedAt": T0 + 2 * H, "recordedAt": T0 + 2 * H}
+    r = week(db, pbf3([rec(1)]), scanner([], [stub, nokey]))
+    assert r["criteria"]["C4"]["value"]["won_mails_in_scanner_file"] == {
+        "stored": 1, "without_key_or_character": 1}
