@@ -49,7 +49,11 @@ from . import dbfiles
 from . import decisionjournal as dj
 from .scan_reader import parse_saved_variables
 
-REPORT_VERSION = "10g4a-2"
+REPORT_VERSION = "10g4a-3"
+# The baseline (docs/audit/evidence/10g4_baseline_20261218.json) was sealed by
+# layout 2: ``baseline`` keeps producing it byte for byte (same version, same
+# instrument and detector texts), so its hash stays reproducible.
+BASELINE_REPORT_VERSION = "10g4a-2"
 # The merge of PR 140 (main d6a86699): Price Broker 2.12.0 / Scanner 1.10.0
 # published, 18-12-2026 07:14:07 UTC. The baseline ends here, the week starts.
 BASELINE_CUTOFF = 1797578047
@@ -71,8 +75,8 @@ OVERFLOW_BY_DESIGN = ("unsupported",)   # a capture this client cannot attribute
 
 # The instrumentation each reading needs, and since when it exists. None:
 # not available yet (10G.4-B). A criterion that needs a missing instrument is
-# "not evaluable", never a pass.
-INSTRUMENTS = {
+# "not evaluable", never a pass. Layout 2 (the baseline): frozen.
+INSTRUMENTS_V2 = {
     "journal_ring": ("Decision Journal ring, ids and overflow lines (Price Broker 2.10.0)",
                      "journal activation (activatedAt in the saved file)"),
     "journal_ack": ("journalAck in Data.lua (app 2.0.4xx with the journal)",
@@ -88,8 +92,9 @@ INSTRUMENTS = {
     "journal_ack_loaded": ("The game records which journalAck it loaded (10G.4-B, I-1)", None),
 }
 
-# What each detector measures, its source and what it cannot see.
-DETECTORS = {
+# What each detector measures, its source and what it cannot see. Layout 2
+# (the baseline): frozen; DETECTORS (below) is the week's.
+DETECTORS_V2 = {
     "journal_seq_gap": {
         "measures": "a seq number missing inside a journal session (neither in the ring nor"
                     " acknowledged) while a later one exists",
@@ -163,6 +168,59 @@ DETECTORS = {
     },
 }
 
+
+# Layout 3 (the week, from 10G.4-B on): the instruments of PR 144 / PR 146 are
+# read from their own evidence (``coverage``), never from a declaration: an
+# instrument is available from the first trace it left in the files or the
+# database, and a criterion is evaluated only on the part of the week it covers.
+INSTRUMENTS = {
+    **{k: v for k, v in INSTRUMENTS_V2.items()
+       if k not in ("won_mail_import", "build_id", "journal_ack_loaded")},
+    "won_mail_import": ("Won mails stored by the app as purchase evidence (PR 144,"
+                        " migration 31: my_won_mails)", "evidence"),
+    "build_id": ("Build identity (X-Build) of Price Broker, in its ack-load lines (PR 146)",
+                 "evidence"),
+    "journal_ack_loaded": ("The game records which journalAck each load applied (PR 146:"
+                           " dj.ackLoads, kept by the app)", "evidence"),
+}
+DETECTORS = {
+    **DETECTORS_V2,
+    "journal_pending": {
+        **DETECTORS_V2["journal_pending"],
+        "blind_to": "without the database, whether a pending record was imported and not yet"
+                    " published (whether the game loaded the acknowledgement:"
+                    " journal_stage7)",
+    },
+    "mail_state": {
+        "measures": "each mail result kept by the Scanner: acknowledged or waiting; won mails"
+                    " waiting are not imported by design until the app stores won mails"
+                    " (PR 144)",
+        "source": "game: Scanner mailResults (imported); app my_auction_results /"
+                  " my_mail_skipped / my_won_mails",
+        "blind_to": "mails the Scanner never read (mailbox not opened)",
+    },
+    "purchase_without_buy_record": {
+        "measures": "a won mail of the window stored by the app with no Price Broker purchase"
+                    " linked (wonmails: exactly one purchase fits it and no other mail), by"
+                    " reason; a won mail in the Scanner's file that the app has not stored",
+        "source": "app: my_won_mails (link_state, link_reason) vs my_buys; game: Scanner"
+                  " mailResults (won)",
+        "blind_to": "purchases whose mail was never read (mailbox not opened); a purchase made"
+                    " with another addon or the default UI looks the same as a lost Buy"
+                    " record (its purchase channel is not accredited): listed, counted in C4"
+                    " until explained",
+    },
+    "journal_stage7": {
+        "measures": "for each journal record imported in the covered part of the week: the"
+                    " first load of the game that read app data made after the import, and"
+                    " what that load did (applied, no acknowledgement, not readable, matched"
+                    " nothing, no app data)",
+        "source": "game: dj.ackLoads (PR 146) and the ring; app: dj_ack_loads kept in meta",
+        "blind_to": "loads older than the oldest line kept (the game keeps 50, the app 200);"
+                    " which seq a load acknowledged (a line counts them): a record still in"
+                    " the ring after an applied load is the evidence it was not",
+    },
+}
 
 class OpsError(ValueError):
     """The input cannot be read: nothing is reported."""
@@ -271,7 +329,12 @@ def game_snapshot(pbf_text: str, afs_text: str | None, data_text: str | None) ->
                   "records": records, "malformed": malformed, "overflow": overflow,
                   "open": len(j.get("open") or {}), "generated_at": None, "acks": {},
                   "scans": [], "mails": [], "scanner_read": afs_text is not None,
-                  "data_read": data_text is not None}
+                  "data_read": data_text is not None,
+                  # PR 146: one line per load, what it found (decisionjournal.parse_ack_load)
+                  "ack_loads": [a for a in (dj.parse_ack_load(x)
+                                            for x in _list(j.get("ackLoads"))) if a],
+                  "ack_load_lines_unreadable": sum(1 for x in _list(j.get("ackLoads"))
+                                                   if not dj.parse_ack_load(x))}
     if data_text is not None:
         snap["generated_at"], snap["acks"] = read_acks(data_text)
     if afs_text is not None:
@@ -290,8 +353,22 @@ def game_snapshot(pbf_text: str, afs_text: str | None, data_text: str | None) ->
                 kind = kind.split(":")[-1]
                 snap["mails"].append({"kind": kind if kind in MAIL_KINDS else "other",
                                       "at": m.get("receivedAt"),
-                                      "imported": bool(m.get("imported"))})
+                                      "imported": bool(m.get("imported")),
+                                      "character": m.get("character"),
+                                      "key": m.get("mailKey"),
+                                      "read_at": m.get("recordedAt")})
     return snap
+
+
+def _ack_load_summary(snap: dict, since, until) -> dict:
+    """The ack-load lines of this saved file (PR 146) made in the window."""
+    lines = [a for a in snap.get("ack_loads") or [] if _in(a["at"], since, until)]
+    return {"source": "dj.ackLoads in the saved file (the game keeps the newest 50)",
+            "install": snap.get("install"), "lines": len(lines),
+            "by_state": dict(sorted(Counter(a["state"] for a in lines).items())),
+            "first_at": min((a["at"] for a in lines), default=None),
+            "builds": sorted({f"{a['version']} build {a['build']}" for a in lines}),
+            "unreadable_lines": snap.get("ack_load_lines_unreadable", 0)}
 
 
 def _in(at, since, until) -> bool:
@@ -355,8 +432,11 @@ def _base(cause) -> str:
     return str(cause).split(":")[0]
 
 
-def game_states(snap: dict, since: int | None = None, until: int | None = None) -> dict:
-    """The states of every family, from the game's files only."""
+def game_states(snap: dict, since: int | None = None, until: int | None = None,
+                layout: int = 3, won_stored: bool = False) -> dict:
+    """The states of every family, from the game's files only. ``layout`` 2:
+    the baseline's (frozen); ``won_stored``: the app stores won mails (PR
+    144), so a won mail waiting is pending, no longer not imported by design."""
     gen = snap["generated_at"]
     own = _own_installs(snap)
     acks = {i: s for i, s in snap["acks"].items() if i in own}
@@ -445,7 +525,10 @@ def game_states(snap: dict, since: int | None = None, until: int | None = None) 
                                 " unknown; confirmed then bought back is reversed",
                  "with_a_confirmed_record": with_confirmed,
                  "not_confirmed_by_cause": dict(sorted(exec_why.items()))},
-        "ack_loaded_by_game": "not observable (I-1, 10G.4-B)",
+        "pending_keys": [[f"{r['install']}:{r['session']}:{r['seq']}", r["at"]]
+                         for r in pending],
+        "ack_loaded_by_game": ("not observable (I-1, 10G.4-B)" if layout == 2
+                               else _ack_load_summary(snap, since, until)),
     }
     # -- Scanner scans
     scans = [s for s in snap["scans"] if _in(s["at"], since, until)]
@@ -466,7 +549,7 @@ def game_states(snap: dict, since: int | None = None, until: int | None = None) 
     for m in mails:
         if m["imported"]:
             mail_states[f"{m['kind']}_acknowledged"] += 1
-        elif m["kind"] == "won":
+        elif m["kind"] == "won" and not (layout >= 3 and won_stored):
             mail_states["won_not_imported_by_design"] += 1
         else:
             mail_states[f"{m['kind']}_pending"] += 1
@@ -476,7 +559,8 @@ def game_states(snap: dict, since: int | None = None, until: int | None = None) 
             "won_pending_first": min(won) if won else None,
             "won_pending_last": max(won) if won else None, "read": snap["scanner_read"]}
     return {"journal": journal, "scanner": scanner, "mails": mail,
-            "data_generated_at": gen, "data_read": snap["data_read"]}
+            "data_generated_at": gen, "data_read": snap["data_read"],
+            "_won_mails": [m for m in snap["mails"] if m["kind"] == "won"]}
 
 
 # ---- app database ------------------------------------------------------------------------
@@ -609,16 +693,160 @@ def db_states(conn: sqlite3.Connection, region: str, since: int | None,
         """, (region, lo, hi)),
          lambda rows: {"denominator": "sold mails of the window", "n": rows[0][0],
                        "unpaired": rows[0][1], "not_reconciled": rows[0][2]})
+    # 10G.4-B (PR 146): the game's ack-load lines kept by the app (meta), every
+    # line of these installs whatever its time (coverage starts at the first)
+    try:
+        kept = dj.ack_loads(conn, region)
+        out["ack_loads"] = {"available": True, "lines": [
+            {**a, "install": inst} for inst, v in sorted(kept.items()) if mine(inst)
+            for a in v if isinstance(a, dict)]}
+    except sqlite3.Error as exc:
+        out["ack_loads"] = {"available": False, "why": str(exc)}
+    # 10G.4-B (PR 144): the won mails stored as purchase evidence
+    rows = _q(conn, "SELECT character, mail_key, received_at, imported_at, link_state,"
+                    " COALESCE(link_reason, 'not_checked') FROM my_won_mails WHERE region=?",
+              (region,))
+    if isinstance(rows, OpsError):
+        out["won_mails"] = {"available": False, "why": str(rows)}
+    else:
+        rec = _q(conn, "SELECT value FROM meta WHERE key='won_mails_recovered'")
+        win = [r for r in rows if lo <= r[2] < hi]
+        out["won_mails"] = {
+            "available": True,
+            "denominator": "won mails received in the window and stored by the app",
+            "n": len(win), "linked": sum(1 for r in win if r[4] == "linked"),
+            "unlinked_by_reason": dict(sorted(Counter(r[5] for r in win
+                                                      if r[4] != "linked").items())),
+            "first_import_at": min((r[3] for r in rows), default=None),
+            "last_import_at": max((r[3] for r in rows), default=None),
+            "recovered_at": (int(rec[0][0]) if not isinstance(rec, OpsError) and rec
+                             and str(rec[0][0]).isdigit() else None),
+            "keys": sorted(f"{r[0]}|{r[1]}" for r in rows),
+            "rows": [[r[2], r[4], r[5]] for r in win]}
+    return out
+
+
+# ---- coverage of the 10G.4-B sources (layout 3) ---------------------------------------------
+NO_BUILD = ("dev", "nil", "unknown", "")
+
+
+def coverage(snap: dict, db: dict | None, since: int | None, until: int | None) -> dict:
+    """Since which build and date each 10G.4-B source has evidence, and which
+    part of the window it covers. Read from the evidence itself: the
+    ack-load lines (game file and app), the won mails stored by the app;
+    never from a declaration. Hours are of the window [since, until); an open
+    window (no ``until``) has no hours (the report must not depend on the
+    time it was made)."""
+    lo = since or 0
+    hi = until if until is not None else 2 ** 62
+    hours = None if until is None else max(0, hi - lo) / 3600
+
+    def h(x):
+        return None if x is None else round(x, 2)
+    own = _own_installs(snap)
+    # -- journal ack-load lines (PR 146): the game file's and the app's, once each
+    lines: dict[tuple, dict] = {}
+    for a in snap.get("ack_loads") or []:
+        if snap.get("install"):
+            lines[(str(snap["install"]), a["session"], a["at"])] = {
+                **a, "install": str(snap["install"]), "seen_in": "game"}
+    for a in ((db or {}).get("ack_loads") or {}).get("lines") or []:
+        k = (a["install"], a.get("session"), a.get("at"))
+        lines.setdefault(k, {**a, "seen_in": "app"})
+    ordered = sorted(lines.values(), key=lambda a: (a.get("at") or 0))
+    by_inst: dict[str, dict] = {}
+    for inst in sorted(own):
+        mine = [a for a in ordered if a["install"] == inst]
+        first = mine[0] if mine else None
+        start = None if first is None or first["at"] >= hi else max(lo, first["at"])
+        by_inst[inst] = {
+            "first_line_at": first["at"] if first else None,
+            "first_line_build": (f"{first['version']} build {first['build']}" if first
+                                 else None),
+            "covered_from": start,
+            "uncovered_hours": h(hours if start is None else (start - lo) / 3600)}
+    ack = {"what": INSTRUMENTS["journal_ack_loaded"][0],
+           "available": bool(ordered),
+           "first_at": ordered[0]["at"] if ordered else None,
+           "lines": len(ordered),
+           "lines_in_window": sum(1 for a in ordered if _in(a["at"], since, hi)),
+           "by_state_in_window": dict(sorted(Counter(
+               a["state"] for a in ordered if _in(a["at"], since, hi)).items())),
+           "by_install": by_inst,
+           "uncovered_hours": (None if any(v["uncovered_hours"] is None
+                                           for v in by_inst.values())
+                               else max((v["uncovered_hours"] for v in by_inst.values()),
+                                        default=h(hours))),
+           "window_hours": h(hours),
+           "reading": "a record of an install is covered when made at or after that"
+                      " install's first ack-load line"}
+    # -- build identity (PR 146): Price Broker's X-Build, from the same lines
+    builds: dict[str, dict] = {}
+    for a in ordered:
+        b = builds.setdefault(f"{a['version']} build {a['build']}",
+                              {"first_at": a["at"], "last_at": a["at"], "loads": 0})
+        b["last_at"] = a["at"]
+        b["loads"] += 1
+    real = [a for a in ordered if str(a.get("build")) not in NO_BUILD]
+    build = {"what": INSTRUMENTS["build_id"][0], "available": bool(real),
+             "first_at": real[0]["at"] if real else None,
+             "price_broker": builds,
+             "scanner": "not in the Scanner's saved file: its build shows in its load line"
+                        " and Diagnostics report only"}
+    # -- won mails (PR 144)
+    wm = (db or {}).get("won_mails") or {}
+    acked_won = [m for m in snap.get("mails") or [] if m["kind"] == "won" and m["imported"]]
+    if wm.get("available"):
+        until_ev = max((x for x in (wm.get("recovered_at"), wm.get("last_import_at"))
+                        if x is not None), default=None)
+        start_ev = wm.get("recovered_at") or wm.get("first_import_at")
+        covered_until = None if until_ev is None else min(hi, until_ev)
+        won = {"what": INSTRUMENTS["won_mail_import"][0], "available": until_ev is not None,
+               "first_at": start_ev, "evidence_until": until_ev,
+               "covered_from": lo if until_ev is not None else None,
+               "covered_until": covered_until,
+               "uncovered_hours": h(hours if covered_until is None or hours is None
+                                    else max(0, hi - max(lo, covered_until)) / 3600),
+               "window_hours": h(hours),
+               "reading": "the app reads every won mail the Scanner still holds (the"
+                          " recovery reads the older ones once), so the window is covered up"
+                          " to the newest import the database shows; a won mail read after it"
+                          " is waiting, not lost"}
+    else:
+        won = {"what": INSTRUMENTS["won_mail_import"][0], "available": False,
+               "first_at": None, "covered_from": None, "covered_until": None,
+               "uncovered_hours": h(hours), "window_hours": h(hours),
+               "game_side": {"won_mails_acknowledged_by_the_app": len(acked_won)},
+               "why": ("no database copy" if not db else
+                       wm.get("why") or "my_won_mails not in this database (before"
+                                        " migration 31)")}
+    return {"journal_ack_loaded": ack, "build_id": build, "won_mail_import": won,
+            "window": {"since": since, "until": until, "hours": h(hours)},
+            "_lines": ordered}
+
+
+def instruments_from(snap: dict | None, cov: dict) -> dict:
+    """The instruments of layout 3: as in layout 2, but the 10G.4-B ones are
+    available from the first trace they left (``coverage``), never from a
+    declaration."""
+    out = instruments_since(snap)
+    for name, (what, since) in INSTRUMENTS.items():
+        if since == "evidence":
+            c = cov[name]
+            out[name] = {"what": what, "since": c.get("first_at"), "available": c["available"]}
+        else:
+            out[name]["what"] = what
     return out
 
 
 # ---- criteria -----------------------------------------------------------------------------
 def instruments_since(snap: dict | None, deployed: dict | None = None) -> dict:
-    """Since when each instrument has data. ``deployed``: {name: unix time}
-    for the 10G.4-B instruments once they are in the published addons."""
+    """Layout 2 (the baseline): since when each instrument has data.
+    ``deployed``: {name: unix time}. The week (layout 3) reads the 10G.4-B
+    instruments from their evidence instead (``instruments_from``)."""
     deployed = deployed or {}
     out = {}
-    for name, (what, since) in INSTRUMENTS.items():
+    for name, (what, since) in INSTRUMENTS_V2.items():
         at = deployed.get(name)
         if at is None and since is not None and name.startswith("journal") and snap:
             at = snap.get("activated_at")
@@ -644,10 +872,12 @@ def _status(needs: list, empty: bool, ok: bool) -> str:
 
 
 def criteria(game: dict, db: dict | None, instruments: dict,
-             acks: dict | None = None) -> dict:
+             acks: dict | None = None, cov: dict | None = None) -> dict:
     """C1-C7 (report 40 §5). status: pass / fail / not_evaluable /
     not_enough_data. Never an acceptance, and never a pass without the
-    evidence the rule needs."""
+    evidence the rule needs. ``cov`` (layout 3, ``coverage``): C3 and C4 are
+    read only on the part of the window their 10G.4-B source covers (report
+    40 §9); without it, layout 2 (the baseline's rules)."""
     j, sc, ml = game["journal"], game["scanner"], game["mails"]
     db = db or {}
     have = {k for k, v in db.items() if v.get("available")}
@@ -739,6 +969,9 @@ def criteria(game: dict, db: dict | None, instruments: dict,
     unnamed = (sum(n for k, n in sc["unknown_by_cause"].items()
                    if k.endswith("no reason recorded")) + j["malformed"]
                + j["overflow_window_unknown"]["unreadable_lines"])
+    if cov is not None:
+        out["C3"] = _c3_covered(game, db, acks, cov, nodb + nodata, have)
+        out["C4"] = _c4_covered(game, db, cov, nodb, have)
     out["C5"] = _c(_status(noscan, j["made_in_ring"] == 0 and sc["n"] == 0, unnamed == 0),
                    {"unknown_without_cause": unnamed,
                     "executions_not_confirmed": j["sent"]["not_confirmed_by_cause"],
@@ -756,6 +989,145 @@ def criteria(game: dict, db: dict | None, instruments: dict,
     return out
 
 
+def _c3_covered(game: dict, db: dict, acks: dict, cov: dict, base_needs: list,
+                have: set) -> dict:
+    """C3 on the covered part of the window: the records of an install made
+    at or after its first ack-load line (PR 146). Adds the journal's stage 7:
+    the first load that read app data made after a record's import, and what
+    it did."""
+    j = game["journal"]
+    gen = game["data_generated_at"]
+    ack = cov["journal_ack_loaded"]
+    since_of = {i: v["covered_from"] for i, v in ack["by_install"].items()}
+
+    def covered(inst, at) -> bool:
+        start = since_of.get(inst)
+        return start is not None and at is not None and at >= start
+
+    rows = (db.get("journal_records") or {}).get("rows") or []
+    mine = [r for r in rows if covered(r[0], r[3])]
+    uncovered_records = len(rows) - len(mine)
+    imported = {f"{r[0]}:{r[1]}:{r[2]}": r for r in mine}
+    within = sum(1 for r in mine if r[4] is not None and r[4] - r[3] <= IMPORT_LIMIT_H * 3600)
+    not_acked = 0
+    ring_only_late = 0
+    ring = j.get("ring_keys") or []
+    if gen is not None and "journal_records" in have:
+        for r in mine:
+            if r[4] is not None and r[4] + PUBLISH_LIMIT_H * 3600 < gen and \
+                    r[2] not in acks.get(r[0], {}).get(r[1], ()):
+                not_acked += 1
+        ring_only_late = sum(1 for k, at in ring if k not in imported
+                             and covered(k.split(":")[0], at)
+                             and gen - at > IMPORT_LIMIT_H * 3600)
+    pending_late = sum(1 for k, at in j.get("pending_keys") or []
+                       if covered(k.split(":")[0], at) and _age_h(gen, at) is not None
+                       and _age_h(gen, at) > PUBLISH_LIMIT_H)
+    denom = len(imported) + ring_only_late if "journal_records" in have else 0
+    share = within / denom if denom else None
+    # stage 7 of the journal, per imported record
+    lines = cov.get("_lines") or []
+    game_last = max((a["at"] for a in lines if a.get("seen_in") == "game"), default=None)
+    in_ring = {k for k, _ in ring}
+    stage7: Counter = Counter()
+    for key, r in imported.items():
+        later = [a for a in lines if a["install"] == r[0] and r[4] is not None
+                 and (a.get("generated_at") or 0) >= r[4]]
+        if not later:
+            stage7["awaiting_a_load"] += 1
+            continue
+        first = later[0]
+        if first["state"] != "applied":
+            stage7[f"not_established: {first['state']}"] += 1
+        elif key in in_ring and game_last is not None and first["at"] <= game_last:
+            stage7["not_established: still in the ring after an applied load"] += 1
+        else:
+            stage7["established"] += 1
+    not_est = sum(n for k, n in stage7.items() if k.startswith("not_established"))
+    st7 = db.get("tev_stage7") or {}
+    st7_missing = sum(n for s, n in (st7.get("by_loaded_status") or {}).items()
+                      if s != "established")
+    needs = base_needs + [f"app table for {k}" for k in ("journal_records", "tev_stage7",
+                                                         "ack_loads")
+                          if db and k not in have]
+    missing = [] if ack["available"] else ["journal_ack_loaded"]
+    if db and not any(v is not None for v in since_of.values()):
+        needs.append("ack-load lines (PR 146) of this install in the window: the game"
+                     " recording which journalAck it loaded")
+    return _c(_status(needs, denom == 0,
+                      share is not None and share >= IMPORTED_SHARE and not_acked == 0
+                      and pending_late == 0 and st7_missing == 0 and not_est == 0),
+              {"imported_within_24h": share, "denominator": denom,
+               "imported_not_acknowledged_after_3h": not_acked,
+               "pending_over_limit_in_game": pending_late,
+               "tev_runs_without_stage7": st7_missing,
+               "journal_stage7": dict(sorted(stage7.items())),
+               "coverage": {"covered_from_by_install": since_of,
+                            "uncovered_hours": ack["uncovered_hours"],
+                            "window_hours": ack["window_hours"],
+                            "records_made_before_coverage": uncovered_records}},
+              ">= 95 % imported within 24 h; every imported record acknowledged; tev stage 7"
+              " for every run; journal stage 7 never failed (a record waiting for the next"
+              " load is reported, not failed); read only on the covered part of the window",
+              needs=needs, missing=missing)
+
+
+def _c4_covered(game: dict, db: dict, cov: dict, base_needs: list, have: set) -> dict:
+    """C4 with the purchases (PR 144), read on the part of the window the
+    won mails cover: up to the newest import the database shows."""
+    own = db.get("own_auction_without_post") or {}
+    sale = db.get("sale_without_post") or {}
+    won = cov["won_mail_import"]
+    wm = db.get("won_mails") or {}
+    until = won.get("covered_until")
+    rows = [r for r in wm.get("rows") or [] if until is not None and r[0] < until]
+    unlinked = Counter(r[2] for r in rows if r[1] != "linked")
+    keys = set(wm.get("keys") or [])
+    ev_until = won.get("evidence_until")
+    w = cov["window"]
+    scanner: Counter = Counter()
+    for m in game.get("_won_mails") or []:
+        if not _in(m["at"], w["since"], w["until"]):
+            continue
+        if f"{m['character']}|{m['key']}" in keys:
+            scanner["stored"] += 1
+        elif m["imported"]:
+            scanner["acknowledged_by_the_app_not_in_this_copy"] += 1
+        elif ev_until is not None and m.get("read_at") is not None and m["read_at"] < ev_until:
+            scanner["not_stored_although_read_before_the_newest_import"] += 1
+        else:
+            scanner["awaiting_import"] += 1
+    needs = base_needs + [f"app table for {k}" for k in ("own_auction_without_post",
+                                                          "sale_without_post")
+                          if db and k not in have]
+    missing = [] if won["available"] else ["won_mail_import"]
+    if db and not won["available"]:
+        needs.append("won mails stored by the app (PR 144, migration 31)")
+    lost = scanner.get("not_stored_although_read_before_the_newest_import", 0)
+    return _c(_status(needs, not own.get("seen") and not sale.get("n") and not rows
+                      and not scanner,
+                      own.get("without_post") == 0 and sale.get("unpaired") == 0
+                      and sale.get("not_reconciled") == 0 and not unlinked and lost == 0),
+              {"own_auction_seen": own.get("seen"),
+               "own_auction_without_post": own.get("without_post"),
+               "sold_mails": sale.get("n"), "sold_mail_unpaired": sale.get("unpaired"),
+               "sold_mail_not_reconciled": sale.get("not_reconciled"),
+               "won_mails_covered": len(rows),
+               "won_mails_linked": sum(1 for r in rows if r[1] == "linked"),
+               "won_mails_unlinked_by_reason": dict(sorted(unlinked.items())),
+               "won_mails_in_scanner_file": dict(sorted(scanner.items())),
+               "unlinked_reading": "a won mail with no linked purchase: its purchase channel"
+                                   " is not accredited (another addon, the default UI or a"
+                                   " lost Buy record look the same); counted until explained",
+               "coverage": {"covered_from": won.get("covered_from"), "covered_until": until,
+                            "uncovered_hours": won["uncovered_hours"],
+                            "window_hours": won["window_hours"]}},
+              "every own auction seen has a post record (or an explanation); every sold mail"
+              " pairs with a post or has a stated cause; every won mail of the covered part"
+              " is stored and linked to a purchase (or explained)", needs=needs,
+              missing=missing)
+
+
 # ---- the report ---------------------------------------------------------------------------
 def _seal(body: dict) -> str:
     """sha256 of everything in the report but its own hash and the time it
@@ -770,19 +1142,39 @@ def _seal(body: dict) -> str:
 def report(pbf_text: str, afs_text: str | None = None, data_text: str | None = None,
            conn: sqlite3.Connection | None = None, region: str = "eu",
            since: int | None = BASELINE_CUTOFF, until: int | None = None,
-           deployed: dict | None = None, now: int | None = None) -> dict:
+           now: int | None = None, layout: int = 3) -> dict:
+    """The report of one window. ``layout`` 3 (the week): the 10G.4-B
+    sources are read from their evidence (``coverage``) and C3 / C4 only on
+    the part of the window they cover; 2: the baseline's rules, frozen."""
+    now = int(time.time() if now is None else now)
     snap = game_snapshot(pbf_text, afs_text, data_text)
-    game = game_states(snap, since, until)
     own = _own_installs(snap)
     db = db_states(conn, region, since, until, own) if conn is not None else None
-    inst = instruments_since(snap, deployed)
-    crit = criteria(game, db, inst, {i: s for i, s in snap["acks"].items() if i in own})
+    if layout == 2:
+        game = game_states(snap, since, until, layout=2)
+        inst = instruments_since(snap)
+        cov = None
+    else:
+        cov = coverage(snap, db, since, until)
+        game = game_states(snap, since, until, layout=3,
+                           won_stored=cov["won_mail_import"]["available"])
+        inst = instruments_from(snap, cov)
+    crit = criteria(game, db, inst, {i: s for i, s in snap["acks"].items() if i in own}, cov)
     # bulky working lists stay out of the report (their counts are in it)
     game["journal"].pop("ring_keys", None)
+    game["journal"].pop("pending_keys", None)
+    game.pop("_won_mails", None)
     if db and db.get("journal_records", {}).get("available"):
         db["journal_records"]["n"] = len(db["journal_records"].pop("rows"))
-    head = {"report_version": REPORT_VERSION,
-            "generated_at": int(time.time() if now is None else now),
+    if db and db.get("won_mails", {}).get("available"):
+        db["won_mails"].pop("rows", None)
+        db["won_mails"]["stored_total"] = len(db["won_mails"].pop("keys", []))
+    if db and db.get("ack_loads", {}).get("available"):
+        db["ack_loads"]["lines"] = len(db["ack_loads"]["lines"])
+    if cov is not None:
+        cov.pop("_lines", None)
+    head = {"report_version": BASELINE_REPORT_VERSION if layout == 2 else REPORT_VERSION,
+            "generated_at": now,
             "window": {"since": since, "until": until},
             "inputs": {"price_broker_sha256": sha256_text(pbf_text),
                        "scanner_sha256": sha256_text(afs_text) if afs_text is not None
@@ -791,7 +1183,9 @@ def report(pbf_text: str, afs_text: str | None = None, data_text: str | None = N
                        "database": "given (read only)" if conn is not None else "not given"},
             "reading": "measured values only; acceptance is the Product Owner's decision"}
     body = {"header": head, "game": game, "app": db, "instruments": inst,
-            "criteria": crit, "detectors": DETECTORS}
+            "criteria": crit, "detectors": DETECTORS_V2 if layout == 2 else DETECTORS}
+    if cov is not None:
+        body["coverage"] = cov
     head["report_sha256"] = _seal(body)
     return body
 
@@ -800,7 +1194,7 @@ def baseline(pbf_text: str, afs_text: str | None, data_text: str | None) -> dict
     """The read-only baseline: everything the files held up to the
     publication. Its criteria states describe the history, they are not the
     week's reading."""
-    r = report(pbf_text, afs_text, data_text, since=None, until=BASELINE_CUTOFF)
+    r = report(pbf_text, afs_text, data_text, since=None, until=BASELINE_CUTOFF, layout=2)
     j, sc, ml = r["game"]["journal"], r["game"]["scanner"], r["game"]["mails"]
     r["baseline"] = {
         "cutoff": BASELINE_CUTOFF,
@@ -847,7 +1241,31 @@ def render_html(r) -> str:
         out.append("<tr>" + "".join(f"<td>{e(str(v))}</td>" for v in (
             k, c["status"].replace("_", " "), json.dumps(c["value"], default=str),
             "; ".join(c["needs"]) or "-", c["rule"])) + "</tr>")
-    out.append("</table><p>Not observable yet: " + e(", ".join(
+    out.append("</table>")
+    cov = r.get("coverage")
+    if cov:
+        a, w, b = cov["journal_ack_loaded"], cov["won_mail_import"], cov["build_id"]
+
+        def since(c):
+            return (f"from {_t(c['first_at'])}" if c.get("available")
+                    else "no evidence yet")
+        out.append("<h4>Coverage of the 10G.4-B sources (C3 and C4 are read only where"
+                   " their source has evidence)</h4><table cellpadding='3'><tr><th>Source"
+                   "</th><th>Evidence</th><th>Uncovered part of the window</th></tr>")
+        rows = [("Journal ack-load lines (PR 146)", since(a) + (
+                    f"; {a['lines_in_window']} load(s) in the window" if a["available"]
+                    else ""), a["uncovered_hours"]),
+                ("Won mails stored (PR 144)", since(w) + (
+                    f"; covered to {_t(w['covered_until'])}" if w.get("covered_until")
+                    else ""), w["uncovered_hours"]),
+                ("Price Broker build id (PR 146)", since(b) + (
+                    "; " + ", ".join(b["price_broker"]) if b["price_broker"] else ""), None)]
+        for name, ev, unc in rows:
+            out.append("<tr>" + "".join(f"<td>{e(str(v))}</td>" for v in (
+                name, ev, "-" if unc is None else f"{unc:g} h of {cov['window']['hours']:g} h"
+                if cov["window"]["hours"] is not None else f"{unc:g} h")) + "</tr>")
+        out.append("</table>")
+    out.append("<p>Not observable yet: " + e(", ".join(
         v["what"] for v in r["instruments"].values() if not v["available"]) or "-") + ".</p>")
     return "\n".join(out)
 

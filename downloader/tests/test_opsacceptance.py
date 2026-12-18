@@ -187,7 +187,7 @@ def test_criteria_without_a_database_say_what_is_missing():
 
 def test_a_deployed_instrument_is_no_longer_missing():
     inst = ops.instruments_since(None, {"build_id": T0})
-    assert inst["build_id"] == {"what": ops.INSTRUMENTS["build_id"][0], "since": T0,
+    assert inst["build_id"] == {"what": ops.INSTRUMENTS_V2["build_id"][0], "since": T0,
                                 "available": True}
     assert not inst["won_mail_import"]["available"]
 
@@ -435,3 +435,172 @@ def test_a_malformed_ack_is_skipped_or_refused_never_a_traceback(tmp_path):
     assert ops.main(["--pbf", str(p), "--data", str(d), "--out", str(out)]) == 0   # skipped
     d.write_text("PriceBrokerForever_AppData = {\n  journalAck = {\n    [\"x\"] = { [\"s\"] = \"1-99999999999999999999999\" },\n  },\n}\n")
     assert ops.main(["--pbf", str(p), "--data", str(d), "--out", str(out)]) == 2   # refused
+
+
+# ---- layout 3: the day-7 reading with the 10G.4-B sources (report 40 §9) -------------------
+WEEK = (T0 - 1 * H, T0 + 7 * DAYS - 1 * H)    # a 168 h window around the fixtures
+
+
+def load(at, gen, state, session=SESSION, acked=0, build="82355c1", version="2.12.0"):
+    """One ack-load line as Journal.Start writes it (PR 146)."""
+    return f"L|{session}|{at}|{gen}|{acked}|{acked}|{acked + 1}|1|{version}|{build}|{state}"
+
+
+def pbf3(records, loads=(), activated=T0 - 100):
+    text = pbf(records, activated=activated)
+    lines = ", ".join(json.dumps(x) for x in loads)
+    return text.replace('["ring"]', f'["ackLoads"] = {{ {lines} }}, ["ring"]', 1)
+
+
+def week(db, pb_text, afs=None, acks=None, gen=T0 + 600):
+    return ops.report(pb_text, afs, data(acks or {}, gen), db.conn, "eu", WEEK[0], WEEK[1],
+                      now=T0 + 9 * DAYS)
+
+
+def test_the_baseline_layout_is_frozen_and_the_week_is_layout_3(db):
+    text = pbf([rec(1)])
+    base = ops.report(text, None, data({SESSION: "1"}), since=None, until=T0 + 10, layout=2)
+    assert base["header"]["report_version"] == ops.BASELINE_REPORT_VERSION == "10g4a-2"
+    assert "coverage" not in base and base["detectors"] is ops.DETECTORS_V2
+    assert base["game"]["journal"]["ack_loaded_by_game"] == "not observable (I-1, 10G.4-B)"
+    assert base["instruments"]["won_mail_import"]["since"] is None
+    r = ops.report(text, None, data({SESSION: "1"}), since=None, until=T0 + 10)
+    assert r["header"]["report_version"] == ops.REPORT_VERSION == "10g4a-3"
+    assert set(r["coverage"]) == {"journal_ack_loaded", "build_id", "won_mail_import", "window"}
+
+
+def test_c3_without_ack_load_lines_is_not_evaluable_never_declared(db):
+    run(db, saved([rec(1)]), now=T0 + 60)
+    r = week(db, pbf3([rec(1)]), acks={SESSION: "1"})
+    assert r["coverage"]["journal_ack_loaded"]["available"] is False
+    assert r["coverage"]["journal_ack_loaded"]["uncovered_hours"] == 168.0
+    assert r["criteria"]["C3"]["status"] == "not_evaluable"
+    assert any("ack-load lines" in n for n in r["criteria"]["C3"]["needs"])
+    assert "deployed" not in ops.report.__code__.co_varnames   # no declaration can stand in
+
+
+def test_c3_is_read_from_the_first_ack_load_line_with_stage7(db):
+    # load 1 (before the record) starts the coverage; load 2 reads app data made
+    # after the import and applies it; the record has left the ring
+    loads = [load(T0 - 10, T0 - 600, "no_ack"), load(T0 + 700, T0 + 600, "applied", acked=1)]
+    run(db, saved([rec(1)]), now=T0 + 60)
+    r = week(db, pbf3([], loads), acks={SESSION: "1"})
+    cov = r["coverage"]
+    assert cov["journal_ack_loaded"]["by_install"][INSTALL]["covered_from"] == T0 - 10
+    assert cov["journal_ack_loaded"]["by_install"][INSTALL]["uncovered_hours"] == 1.0
+    assert cov["build_id"]["available"] and cov["build_id"]["first_at"] == T0 - 10
+    assert set(cov["build_id"]["price_broker"]) == {"2.12.0 build 82355c1"}
+    c3 = r["criteria"]["C3"]
+    assert c3["status"] == "pass", c3
+    assert c3["value"]["journal_stage7"] == {"established": 1}
+    assert r["game"]["journal"]["ack_loaded_by_game"]["by_state"] == {"applied": 1,
+                                                                       "no_ack": 1}
+
+
+def test_stage7_fails_when_the_load_after_the_import_did_not_apply(db):
+    run(db, saved([rec(1)]), now=T0 + 60)
+    loads = [load(T0 - 10, T0 - 600, "no_ack"), load(T0 + 700, T0 + 600, "no_match")]
+    r = week(db, pbf3([], loads), acks={SESSION: "1"})
+    assert r["criteria"]["C3"]["status"] == "fail"
+    assert r["criteria"]["C3"]["value"]["journal_stage7"] == {"not_established: no_match": 1}
+    # applied, but the record is still in the ring of the same saved file
+    loads = [load(T0 - 10, T0 - 600, "no_ack"), load(T0 + 700, T0 + 600, "applied", acked=1)]
+    r = week(db, pbf3([rec(1)], loads), acks={SESSION: "1"})
+    assert r["criteria"]["C3"]["value"]["journal_stage7"] == {
+        "not_established: still in the ring after an applied load": 1}
+
+
+def test_a_record_waiting_for_the_next_load_is_reported_not_failed(db):
+    run(db, saved([rec(1)]), now=T0 + 60)
+    r = week(db, pbf3([rec(1)], [load(T0 - 10, T0 - 600, "no_ack")]), acks={SESSION: "1"},
+             gen=T0 + 600)
+    assert r["criteria"]["C3"]["value"]["journal_stage7"] == {"awaiting_a_load": 1}
+    assert r["criteria"]["C3"]["status"] == "pass"
+
+
+def test_records_made_before_the_first_line_are_left_out_and_said(db):
+    run(db, saved([rec(1)]), now=T0 + 60)
+    first = T0 + 2 * H        # the first load with PR 146, two hours into the window
+    r = week(db, pbf3([], [load(first, T0 + 600, "applied", acked=1)]), acks={SESSION: "1"})
+    c3 = r["criteria"]["C3"]
+    assert c3["value"]["coverage"]["records_made_before_coverage"] == 1
+    assert c3["value"]["coverage"]["uncovered_hours"] == 3.0     # since WEEK[0] = T0 - 1 h
+    assert c3["status"] == "not_enough_data"                      # nothing covered to read
+
+
+def test_the_apps_kept_lines_count_once_with_the_game_files(db):
+    loads = [load(T0 - 10, T0 - 600, "no_ack"), load(T0 + 700, T0 + 600, "applied", acked=1)]
+    run(db, pbf3([rec(1)], loads).encode(), now=T0 + 60)      # the app keeps them (meta)
+    r = week(db, pbf3([], loads), acks={SESSION: "1"})
+    assert r["coverage"]["journal_ack_loaded"]["lines"] == 2
+    assert r["app"]["ack_loads"]["lines"] == 2
+
+
+def won_row(conn, at, state="linked", reason="one_purchase", key=None, imported=None):
+    conn.execute("INSERT INTO my_won_mails (region, character, mail_key, received_at,"
+                 " quantity, gross, unit_price, source_sha256, source_path, imported_at,"
+                 " link_state, link_reason) VALUES ('eu', 'Tester', ?, ?, 1, 100, 100, 'x',"
+                 " 'p', ?, ?, ?)", (key or f"{at}:won|x|0|1|||", at, imported or at + 60,
+                                    state, reason))
+
+
+def won_mail(at, imported, read_at):
+    d = mail(at, "won", imported)
+    d.update({"character": "Tester", "recordedAt": read_at})
+    return d
+
+
+def test_c4_without_won_mails_stored_is_not_evaluable(db):
+    db.conn.execute("DROP TABLE my_won_mails")
+    r = week(db, pbf3([rec(1)]))
+    c4 = r["criteria"]["C4"]
+    assert c4["status"] == "not_evaluable"
+    assert "won mails stored by the app (PR 144, migration 31)" in c4["needs"]
+    assert r["coverage"]["won_mail_import"]["uncovered_hours"] == 168.0
+
+
+def test_c4_reads_the_won_mails_up_to_the_newest_import(db):
+    c = db.conn
+    c.execute("INSERT OR REPLACE INTO meta VALUES ('won_mails_recovered', ?)", (str(T0),))
+    won_row(c, T0 + 1 * H, imported=T0 + 3 * DAYS)               # linked
+    won_row(c, T0 + 2 * H, "unlinked", "no_purchase", imported=T0 + 3 * DAYS)
+    afs = scanner([], [won_mail(T0 + 1 * H, True, T0 + 1 * H),
+                       won_mail(T0 + 2 * H, True, T0 + 2 * H),
+                       won_mail(T0 + 4 * DAYS, False, T0 + 4 * DAYS)])   # read after it
+    r = week(db, pbf3([rec(1)]), afs)
+    won = r["coverage"]["won_mail_import"]
+    assert won["available"] and won["first_at"] == T0
+    assert won["covered_until"] == T0 + 3 * DAYS
+    assert won["uncovered_hours"] == 168 - 73.0                  # 3 days + 1 h covered
+    c4 = r["criteria"]["C4"]["value"]
+    assert c4["won_mails_covered"] == 2 and c4["won_mails_linked"] == 1
+    assert c4["won_mails_unlinked_by_reason"] == {"no_purchase": 1}
+    assert c4["won_mails_in_scanner_file"] == {"awaiting_import": 1, "stored": 2}
+    assert r["criteria"]["C4"]["status"] == "fail"               # counted until explained
+    assert "not accredited" in c4["unlinked_reading"]
+    assert r["game"]["mails"]["states"].get("won_pending") == 1   # no longer "by design"
+
+
+def test_a_won_mail_read_before_the_newest_import_and_not_stored_is_a_capture_loss(db):
+    c = db.conn
+    won_row(c, T0 + 1 * H, imported=T0 + 3 * DAYS)
+    afs = scanner([], [won_mail(T0 + 1 * H, True, T0 + 1 * H),
+                       won_mail(T0 + 5 * H, False, T0 + 5 * H)])
+    r = week(db, pbf3([rec(1)]), afs)
+    c4 = r["criteria"]["C4"]
+    assert c4["value"]["won_mails_in_scanner_file"] == {
+        "not_stored_although_read_before_the_newest_import": 1, "stored": 1}
+    assert c4["status"] == "fail"
+    # every won mail stored and linked, nothing else seen: C4 passes on the covered part
+    won_row(c, T0 + 5 * H, imported=T0 + 3 * DAYS)
+    assert week(db, pbf3([rec(1)]), afs)["criteria"]["C4"]["status"] == "pass"
+
+
+def test_the_week_report_is_reproducible_and_the_card_shows_coverage(db):
+    run(db, saved([rec(1)]), now=T0 + 60)
+    a = week(db, pbf3([], [load(T0 - 10, T0 - 600, "no_ack")]), acks={SESSION: "1"})
+    b = ops.report(pbf3([], [load(T0 - 10, T0 - 600, "no_ack")]), None,
+                   data({SESSION: "1"}), db.conn, "eu", WEEK[0], WEEK[1], now=T0 + 99 * DAYS)
+    assert a["header"]["report_sha256"] == b["header"]["report_sha256"]
+    html = ops.render_html(a)
+    assert "Coverage of the 10G.4-B sources" in html and "won mails" in html.lower()

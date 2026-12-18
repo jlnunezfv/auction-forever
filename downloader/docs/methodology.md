@@ -2923,8 +2923,9 @@ unknown when they disagree (never the better of them), reversed when a confirmed
 bought back, otherwise awaiting evidence or failed. Data.lua is shared by every game account:
 only the acknowledgements of the saved file's own installs count for it. Scans are
 complete and acknowledged, complete and waiting, or aborted / failed with the Scanner's
-reason. Won mails are counted apart: the app does not import them yet (10G.4-B), and they are
-never a journal loss.
+reason. Won mails are counted apart and are never a journal loss: before the app stores them
+(section 46) one waiting in the Scanner is not imported by design; once the database
+holds them it is pending until the next import.
 
 **Independent detectors** (with the app's database): an auction of one of your
 characters seen in a scan with no Price Broker post of the same character, item, stack and
@@ -2942,6 +2943,23 @@ it needs is missing) or not enough data; a criterion is never a pass while evide
 app's database, the won mails for C4, the game's record of the acknowledgement it loaded for
 C3), and an empty week is not enough data. The report never says accepted: the operational
 acceptance of the Decision Journal is the Product Owner's decision.
+
+**Coverage of the newer sources (the day-7 reading).** Two sources came after the
+publication: the game's line for each load saying what journal acknowledgement it applied
+(Price Broker with build identity) and the won mails stored by the app (section 46). Neither
+is declared: each is available from the first trace it left. The game's lines start the
+journal's coverage of an install at its first line (with the version and build it names), so
+C3 is read only on the records made from then on; for each of them the first load that read
+app data made after its import says whether the acknowledgement was applied, did not match,
+was missing or unreadable (stage 7 of the journal); a record whose load has not come yet is
+reported, not failed. The won mails cover the window up to the newest import the database
+shows (the older ones are read back once from the Scanner's files); C4 then also needs every
+won mail of that part stored and linked to a purchase or explained: an unlinked one has no
+accredited purchase channel and counts until explained, and a won mail the Scanner read before
+that import but the app did not store is a capture loss. The report states for each source
+since which build and date it has evidence and how many hours of the week it does not cover.
+The baseline (before the publication) keeps its original rules, so its hash stays the
+same.
 
 ## 46. Won auction mails as purchase evidence (10G.4-B)
 

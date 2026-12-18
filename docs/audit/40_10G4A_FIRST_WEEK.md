@@ -5,6 +5,7 @@
 - Engineering proposal by Claude. Not reviewed or accepted until the independent review and the Product Owner say so.
 - Code: `downloader/auction_forever/opsacceptance.py` (read only), the card "First week of real use" on Data & health > Sync & health, the CLI `python -m auction_forever.opsacceptance`, tests `downloader/tests/test_opsacceptance.py`, methodology section 45.
 - No migration, no addon change, no change to pricing, calibration, objective, posting, buying, scanning, receipts or acknowledgements.
+- Revision 2 (the day-7 reading, §9): PR 145 merged at 79a21ed (PO authorization 18-12-2026 17:34). The report now reads the two 10G.4-B sources merged on 18-12-2026, PR 144 (won mails, migration 31, report 42) and PR 146 (build id, journal ack-load lines, report 43), from their own evidence, and reads C3 and C4 only on the part of the week they cover. The baseline keeps its original rules (layout 2), so its hash is unchanged. Revision 2 is unmerged until independent review and the PO's authorization of its SHA.
 - Plan: `PLAN_10G4_G2.md` (PO decision 18-12-2026 07:13, decision 3). The PO approved the order: 10G.4-A and G2 in parallel, then 10G.4-B, then the day-7 reading, then 10G.3 (journal v3) before 10G.5.
 
 ## 1. The question and the window
@@ -101,7 +102,8 @@ Two more rules:
 - The 42 won mails are purchase results the Scanner read. The app does not import them yet (`ingame.MAIL_OUTCOMES` = sold, expired, cancelled), so the Scanner never frees them. They are counted as `won_not_imported_by_design`, in the mail family.
 - They are **not** evidence that a journal record is missing. The Decision Journal records sell-side decisions (post, vendor, disenchant, wait). Purchases are in the Buy log, not in the journal.
 - A journal record is shown to be missing only by the journal's own sequence numbers (§3, journal_seq_gap). In the baseline there are **0** such cases.
-- Linking a won mail to a purchase is 10G.4-B's first PR (migration 31). Until it is deployed, "purchase without a buy record" is **not measured**: it is neither a pass nor a fail.
+- Linking a won mail to a purchase is 10G.4-B's first PR (migration 31, PR 144, merged 18-12-2026). Until the app holding it has stored the won mails, "purchase without a buy record" is **not measured**: it is neither a pass nor a fail.
+- PO record (18-12-2026 18:02): the review evidence of PR 144 is 42 won mails recovered, 5 linked, 37 without a match and 0 added by the second import. The 37 are recorded as won mails with no link to a purchase in the journal's Buy log: **their purchase channel is not accredited** (another addon, the default UI or a lost Buy record look the same). They are history before the cut-off, so none of them is in the week.
 
 ## 5. Criteria C1-C7: today, missing evidence, day 7
 
@@ -111,8 +113,8 @@ The criteria are fixed by the approved plan and are not app settings: a reader c
 |---|---|---|---|---|
 | C1 | 0 journal or tev records lost as detected (each session and seq counted once, game and app sides joined) | **not evaluable**; game side: 0 lost | database copy (`dj_gap`, `tc_event` seq gaps); records lost after a session's last seq (I-2) can never be seen | game files + database copy |
 | C2 | 0 unresolved conflicts, 0 records stored twice | **not evaluable**; game side: 0 | database copy (`dj_conflict`) | game files + database copy |
-| C3 | ≥ 95 % imported within 24 h (denominator: records imported + ring records never imported and older than 24 h); every imported record acknowledged 3 h after its import; nothing pending over 3 h; Test Center stage 7 for every run imported in the window | **not evaluable**; game side: 0 pending over 3 h | database copy with its journal and Test Center tables; the game recording which journalAck it loaded (I-1, 10G.4-B): until I-1 is published C3 cannot pass | measured with the database copy; not evaluable until I-1 is deployed |
-| C4 | own auctions in scans have a post (or an explanation); sold mails pair with a post (none unpaired or not reconciled) | **not evaluable** | database copy; purchases need A-1 (10G.4-B): until A-1 is published C4 cannot pass | own auctions and sold mails measured; not evaluable until A-1 is deployed |
+| C3 | ≥ 95 % imported within 24 h (denominator: records imported + ring records never imported and older than 24 h); every imported record acknowledged 3 h after its import; nothing pending over 3 h; Test Center stage 7 for every run imported in the window | **not evaluable**; game side: 0 pending over 3 h | database copy with its journal and Test Center tables; the game recording which journalAck it loaded (I-1, 10G.4-B): until I-1 is published C3 cannot pass | measured with the database copy, only on the records made from the install's first ack-load line on (§9); not evaluable without such a line |
+| C4 | own auctions in scans have a post (or an explanation); sold mails pair with a post (none unpaired or not reconciled) | **not evaluable** | database copy; purchases need A-1 (10G.4-B): until A-1 is published C4 cannot pass | own auctions and sold mails measured; purchases read on the part covered by stored won mails (§9); not evaluable without them |
 | C5 | every unknown result, aborted scan and overflow has a cause | **pass** (history): 4 aborted scans with reason; 2 unknown and 1 reversed executions, named; 0 unreadable records or lines | – | re-measured |
 | C6 | no pricing, posting, buying or scanning change in the week | **not evaluable from data** | the list of PRs merged in the week and their golden tests | checked on the code: list of merges |
 | C7 | ≥ 3 play sessions and ≥ 30 journal decisions in the week | **pass** (history): 32 sessions, 302 decisions | – | re-measured for the week only (game ring and app joined, so records released from the ring still count); below the threshold reads "not enough data" |
@@ -126,11 +128,11 @@ The criteria are fixed by the approved plan and are not app settings: a reader c
 | Test Center evidence + receipt v2 | first load of Price Broker 2.11.0 | C1, C3 |
 | Scanner scans + note | always | C5 |
 | Scanner sold/expired/cancelled mails + note | always | C4, C5 |
-| Won mails as purchase evidence (A-1) | **not yet** (10G.4-B, PR 1) | C4 purchases |
-| Build identity in the addons (A-2) | **not yet** (10G.4-B, PR 2) | which build made each record |
-| Game records the journalAck it loaded (I-1) | **not yet** (10G.4-B, PR 2) | C3 journal stage 7 |
+| Won mails as purchase evidence (A-1) | from the app's first won-mail import (PR 144; §9) | C4 purchases |
+| Build identity in the addons (A-2) | from the first ack-load line naming a build (PR 146; §9) | which build made each load |
+| Game records the journalAck it loaded (I-1) | from the install's first ack-load line (PR 146; §9) | C3 journal stage 7 |
 
-- `opsacceptance.instruments_since(snap, deployed)` takes the deployment times of the 10G.4-B instruments once they are published.
+- Revision 1 took deployment times as an argument (`deployed`). Revision 2 removes it: a 10G.4-B instrument is available only from the first trace it left in the files or the database (`opsacceptance.coverage`), never from a declaration. The baseline keeps the revision-1 rules (`instruments_since`, layout 2).
 - A criterion part that needs an instrument that is not yet there says so (`instruments_missing`). It is never a pass.
 
 ## 7. The day-7 reading (step 4 of the plan)
@@ -142,6 +144,8 @@ The criteria are fixed by the approved plan and are not app settings: a reader c
 
 ## 8. Limits
 
+- The Scanner's build is not in its saved file: it shows in its load line and Diagnostics report only. The build identity in the report is Price Broker's, from its ack-load lines.
+
 - "Saved" is inferred: the addon cannot read its own file. A record exists for the report only once a save wrote it.
 - A crash before a save loses records that no sequence number reveals (I-2). The independent detectors are the only check.
 - The import time of a record is compared with the record's own time. That is an upper bound of save-to-import, because the save time is not recorded.
@@ -149,3 +153,37 @@ The criteria are fixed by the approved plan and are not app settings: a reader c
 - Two sources of false "lost" are known and must be checked by hand when a gap appears: a capture dropped by a /reload before its record was written, and a Data.lua older than the one the game loaded (its acknowledgements are behind).
 - On day 7 records released from the ring are only in the app's database: without the database copy the game side alone undercounts the week.
 - CLI guards: `--baseline` refuses `--db`, `--since` and `--until`; `--out` may not be an input; `--until` defaults to the cut-off + 7 days; the database path is passed as a proper file URI, read-only.
+
+## 9. The day-7 reading with the 10G.4-B sources (revision 2)
+
+PR 144 and PR 146 were merged on 18-12-2026 (main 1e04f5b and 658b924). The report connects them to C3 and C4 without declaring anything: `opsacceptance.coverage` reads, for each source, since which build and date it has evidence and which part of the window it covers. Report version `10g4a-3`; the baseline stays `10g4a-2` (§2: hash `5817bb42…` reproduced with this code).
+
+### 9.1 Coverage of each source
+
+| Source | Evidence read | Coverage starts | Coverage ends | Builds that carry it |
+|---|---|---|---|---|
+| Journal ack-load lines (I-1, PR 146) | `dj.ackLoads` in the saved file (the game keeps 50) and the lines the app keeps (meta `dj_ack_loads:<region>:<install>`, 200 per install), each line once | per install, at its first line (its version and build are reported) | the window's end | Price Broker built from main ≥ 658b924 (Build addon run 50356516738 #279: package X-Build `658b924`); the app that keeps the lines: first Windows build from ≥ 658b924 |
+| Build identity (A-2, PR 146) | the version and build named by each ack-load line | the first line naming a real build (not `dev`) | – | as above; the Scanner's build is not in its file (§8) |
+| Won mails stored (A-1, PR 144) | `my_won_mails` and meta `won_mails_recovered` in the database copy; the Scanner's won mails (mail key, read time, imported flag) | the window's start: the app reads every won mail the Scanner still holds (it keeps up to 5,000 results and never drops an unacknowledged one), and the recovery reads the older ones once | the newest import the database shows (`won_mails_recovered` or the newest `imported_at`) | the app built from main ≥ 1e04f5b (Windows builds #561 and later) |
+
+The report gives, for each source, the hours of the 168-hour window it does not cover. Until the PO installs those builds, nothing is covered: the published combination (app 2.0.535 / 2.0.550 / 2.0.558, Price Broker 2.12.0 build of fa52bc8) writes no ack-load line and stores no won mail.
+
+### 9.2 C3 on the covered part
+
+- A record of an install is covered when it was made at or after that install's first ack-load line. Records made before it are left out and counted (`records_made_before_coverage`), with the uncovered hours.
+- On the covered records the revision-1 rules apply (≥ 95 % imported within 24 h, acknowledged 3 h after import, nothing pending over 3 h in the game, Test Center stage 7 for every run).
+- Added: the journal's stage 7. For each covered imported record, the first load that read app data made after its import (`generated_at` ≥ import time) says what it did: `applied` and the record left the ring → established; `no_match`, `no_ack`, `ack_invalid`, `no_data`, or `applied` while the record is still in the ring of the same saved file → not established (C3 fails). A record whose load has not come yet is `awaiting_a_load`: reported, not failed.
+- No covered record → "not enough data". No ack-load line for the file's install → "not evaluable".
+
+### 9.3 C4 on the covered part
+
+- Own auctions and sold mails: unchanged (revision 1).
+- Purchases: the won mails received in the window up to the end of coverage. Each one stored and linked to exactly one purchase passes; an unlinked one (with its `wonmails` reason) counts until explained: its purchase channel is not accredited. The PO decides whether an explanation holds.
+- Cross-check with the Scanner's file: a won mail of the window that the app stored (`stored`), acknowledged but absent from this database copy (an older copy), not stored although the Scanner read it before the newest import (**a capture loss**, C4 fails), or read after it (`awaiting_import`, not a loss).
+- No stored won mails in the database (before migration 31, or no copy) → "not evaluable".
+
+### 9.4 What stays as it was
+
+- The operational acceptance of the Decision Journal stays pending until the reading of 25-12-2026; the report never says accepted.
+- C5 and C7 pass on the history; C1, C2, C3, C4 and C6 are not evaluable with the baseline's evidence (PO record 18-12-2026 17:34).
+- Nothing here changes a price, a posting, a purchase, a scan, a receipt or an acknowledgement. Tests: `downloader/tests/test_opsacceptance.py` (layout 3: coverage, stage 7, partial coverage, won-mail cross-check, reproducibility).
