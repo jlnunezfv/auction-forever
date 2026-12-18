@@ -119,7 +119,7 @@ class DataTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         # 2.0.0: one load line, the same shape as the other addons'
         self.assertEqual(self.mock.printed[1], "|cff4fc3f7Price Broker Forever|r vtest loaded - prices 2.0 h old"
-                         " (PvE Horde) - sell queue empty - buy list 0 - Smart, 8 h, duration Auto - /pbf for details.")
+                         " (PvE Horde) - sell queue empty - buy list 0 - Smart, 8 h, duration Auto - tabs AF-Sell / AF-Buy - /pbf for details.")
         self.assertIn("vtest loaded", printed)
         self.assertIn("exported 2025-12-31 22:00 (2.0 h ago), region eu", printed)
         self.assertIn("Items with a price: 5 (PvE Horde 3, PvE Neutral 1, PvP Horde 1)", printed)
@@ -833,7 +833,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.11.0")
+        self.assertEqual(meta["Version"], "2.12.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "AF-Buy")   # PO 17-12: AF- prefix (10G.2-B: "Buy")

@@ -364,6 +364,10 @@ function ns.LoadParts()
     if ns.Journal then
         parts[#parts + 1] = ns.Journal.LoadPart()   -- only at 75 % full or more (PR 6)
     end
+    if ns.TabLabel then
+        -- 10G.2 S1: the load line names the auction house tabs (AF-Sell, AF-Buy).
+        parts[#parts + 1] = "tabs " .. ns.TabLabel("sell") .. " / " .. ns.TabLabel("buy")
+    end
     parts[#parts + 1] = "/pbf for details"
     return parts
 end

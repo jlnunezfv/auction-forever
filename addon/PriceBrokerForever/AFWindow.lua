@@ -399,7 +399,14 @@ function AF.Build()
     local f = CreateFrame("Frame", "AuctionForeverFrame", UIParent)
     f:SetSize(720, 480)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
-    f:SetFrameStrata("DIALOG")
+    -- Above the auction house and Price Broker's own panels (which sit at
+    -- the auction house's strata, raised 300 levels: UI.RaiseOver), below
+    -- the confirmation dialogs (FULLSCREEN_DIALOG). In DIALOG they showed
+    -- through the window (S1 18-12).
+    f:SetFrameStrata("FULLSCREEN")
+    if f.SetToplevel then
+        f:SetToplevel(true)
+    end
     f:SetClampedToScreen(true)
     f:SetMovable(true)
     f:EnableMouse(true)
@@ -408,7 +415,8 @@ function AF.Build()
     f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
     local bg = f:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints()
-    bg:SetColorTexture(0.05, 0.05, 0.06, 0.96)
+    bg:SetColorTexture(0.05, 0.05, 0.06, 1)   -- opaque: nothing behind shows through
+    f.bgTex = bg
     local bar = f:CreateTexture(nil, "ARTWORK")
     bar:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
     bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
