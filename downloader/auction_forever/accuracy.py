@@ -151,7 +151,8 @@ CARDS: tuple[Card, ...] = (
          " source, and costs linked to the items sold", arrives="instrumentation"),
     # 5. Model Lab
     Card("champion", "lab", "Champion (the production policy)", "kpi_snapshot_runs (last"
-         " statistics run), settings", "Registry", 24 * HOUR, "[?] No snapshot yet"),
+         " statistics run of any market), settings", "Registry", 24 * HOUR,
+         "[?] No snapshot yet"),
     Card("tracks", "lab", "Tracks A-E and preregistration", "readiness10g.TRACKS,"
          " PREREG_DESIGN_SHA256, APPROVED_MANIFESTS", "Registry", 7 * DAY,
          "[?] Not computed yet"),
@@ -211,7 +212,7 @@ def _has(card: Card, r: dict) -> bool:
     if k == "gold":
         return bool((r.get("gold") or {}).get("rows"))
     if k == "champion":
-        return bool(r.get("run"))
+        return bool(r.get("global_run"))
     if k in ("recorded", "readiness"):
         return bool((r.get("readiness") or {}).get("computed"))
     if k in ("tracks", "review"):
@@ -235,7 +236,7 @@ def vintage_of(card: Card, r: dict) -> int | None:
     if k == "gold":
         return (r.get("gold") or {}).get("last_at")
     if k == "champion":
-        return (r.get("run") or {}).get("published_at")
+        return (r.get("global_run") or {}).get("published_at")
     if k in ("recorded", "readiness", "tracks"):
         return (r.get("readiness") or {}).get("computed_at")
     return None
@@ -315,7 +316,7 @@ def _reading(card: Card, r: dict, verdict: guide.Verdict | None) -> State:
         return State(OK, f"{g.get('rows', 0)} ledger rows from {g.get('characters', 0)}"
                          " character(s).")
     if k == "champion":
-        run = r.get("run") or {}
+        run = r.get("global_run") or {}
         same = bool(run.get("settings_hash")) and \
             run.get("settings_hash") == r.get("settings_hash")
         return State(INFO, f"Published by app {run.get('app_version') or '?'}; settings hash"
@@ -357,11 +358,18 @@ def strip(r: dict, market_name: str = "", now: float | None = None) -> list[tupl
     run = r.get("run") or {}
     if run.get("published_at"):
         cut = run.get("computed_at")
-        stats = (f"last statistics run of this market {_when(run['published_at'], now)}"
+        stats = ((f"{market_name}: " if market_name else "")
+                 + f"last statistics run {_when(run['published_at'], now)}"
                  + (f", figures computed {time.strftime('%d-%m %H:%M', time.localtime(cut))}"
-                    if cut else "") + (f", market {market_name}" if market_name else ""))
+                    if cut else ""))
     else:
-        stats = "[?] No statistics run yet"
+        stats = "[?] No statistics run yet for this market" + \
+            (f" ({market_name})" if market_name else "")
+    glob = r.get("global_run") or {}
+    if glob.get("published_at"):
+        global_text = f"newest run of any market {_when(glob['published_at'], now)}"
+    else:
+        global_text = "[?] No statistics run yet"
     rd = r.get("readiness") or {}
     if rd.get("error"):
         recorded = readiness = f"[X] Failed: {rd['error']}"
@@ -376,7 +384,7 @@ def strip(r: dict, market_name: str = "", now: float | None = None) -> list[tupl
         readiness = "[?] Not computed yet"
     confirm = "none" if not r10.APPROVED_MANIFESTS else \
         f"none evaluated ({len(r10.APPROVED_MANIFESTS)} approved manifest(s))"
-    return [("Statistics", stats), ("Recorded forecasts", recorded),
+    return [("Statistics", stats), ("Global", global_text), ("Recorded forecasts", recorded),
             ("Confirmatory evaluations", confirm), ("Readiness", readiness)]
 
 
@@ -411,31 +419,38 @@ def vintages(conn: sqlite3.Connection, region: str, scope: str) -> dict:
     return out
 
 
-def last_run(conn: sqlite3.Connection, region: str = "", scope: str = "") -> dict:
-    """The newest published statistics run of a market (kpi_market_runs joined to
-    kpi_snapshot_runs), without its settings; with no market (or no per-market
-    record) the newest run of any market."""
-    row = None
-    if region and scope:
-        try:
-            row = conn.execute(
-                "SELECT r.run_id, r.started_at, m.computed_at, m.published_at, r.app_version,"
-                " r.settings_hash FROM kpi_market_runs m JOIN kpi_snapshot_runs r"
-                " ON r.run_id = m.run_id WHERE m.region=? AND m.scope=?"
-                " ORDER BY m.published_at DESC LIMIT 1", (region, scope)).fetchone()
-        except sqlite3.OperationalError:
-            row = None
+_RUN_KEYS = ("run_id", "started_at", "computed_at", "published_at", "app_version",
+             "settings_hash")
+
+
+def last_run(conn: sqlite3.Connection, region: str, scope: str) -> dict:
+    """The newest published statistics run of ONE market: its kpi_market_runs
+    record joined to kpi_snapshot_runs (without the settings). {} when the
+    market has no record of its own, also when other markets have runs or
+    when the runs are older than the per-market records: a run of another
+    market is never shown as this market's (review R1 of PR 143)."""
     try:
-        row = row or conn.execute(
+        row = conn.execute(
+            "SELECT r.run_id, r.started_at, m.computed_at, m.published_at, r.app_version,"
+            " r.settings_hash FROM kpi_market_runs m JOIN kpi_snapshot_runs r"
+            " ON r.run_id = m.run_id WHERE m.region=? AND m.scope=?"
+            " ORDER BY m.published_at DESC LIMIT 1", (region, scope)).fetchone()
+    except sqlite3.OperationalError:
+        return {}
+    return dict(zip(_RUN_KEYS, row)) if row else {}
+
+
+def global_run(conn: sqlite3.Connection) -> dict:
+    """The newest published statistics run of any market (kpi_snapshot_runs):
+    global context, shown apart and labelled global, and the production policy
+    of the Champion card."""
+    try:
+        row = conn.execute(
             "SELECT run_id, started_at, computed_at, published_at, app_version, settings_hash"
             " FROM kpi_snapshot_runs ORDER BY published_at DESC LIMIT 1").fetchone()
     except sqlite3.OperationalError:
         return {}
-    if not row:
-        return {}
-    keys = ("run_id", "started_at", "computed_at", "published_at", "app_version",
-            "settings_hash")
-    return dict(zip(keys, row))
+    return dict(zip(_RUN_KEYS, row)) if row else {}
 
 
 def gold(conn: sqlite3.Connection, region: str) -> dict:

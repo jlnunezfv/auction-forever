@@ -2876,8 +2876,11 @@ game, added up. Registry: definitions, not a measurement (the champion, the trac
 Reconfigure review). Only a Confirmatory evaluation could back a change, and only through a
 separate decision of the Product Owner.
 
-**Status strip.** The last statistics run of the market in view (when it was published
-and when its figures were computed), the recorded forecasts and the readiness (from the readiness gate,
+**Status strip.** The last statistics run of the market in view, from its own record
+(when it was published and when its figures were computed), or "No statistics run yet for
+this market" when it has none, even if other markets have newer runs or the runs are older
+than the per-market records; apart from it, labelled global, the newest run of any market
+(also the Champion card's production policy); the recorded forecasts and the readiness (from the readiness gate,
 computed on demand in Model Lab on the live database for display; "not computed yet"
 otherwise; a result of another region is never shown; a failed computation says
 "[X] Failed"), and the confirmatory evaluations (none). A button opens the Validation

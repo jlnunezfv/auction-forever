@@ -42,7 +42,8 @@ Spec: report 39 §5–§6 and §8 G2, PO decisions Q2 and Q5 (17-12-2026), plan 
 
 | Item | Source | Missing data |
 |---|---|---|
-| Statistics | the newest run of the market in view (`kpi_market_runs` + `kpi_snapshot_runs`; the newest run of any market when there is no per-market record): published at, figures computed | `[?] No statistics run yet` |
+| Statistics | the newest run of the market in view, from its own `kpi_market_runs` record (+ `kpi_snapshot_runs`): market, published at, figures computed | `[?] No statistics run yet for this market (<market>)`, also when other markets have newer runs and for older runs without per-market records |
+| Global | the newest run of any market (`kpi_snapshot_runs`), shown apart and labelled global; also the Champion card's source | `[?] No statistics run yet` |
 | Recorded forecasts | readiness gate, Track C confirmatory-eligible decisions | `[?] Not computed yet: open Model Lab`; `[X] Failed: …` |
 | Confirmatory evaluations | `readiness10g.APPROVED_MANIFESTS` (empty) | always `none` |
 | Readiness | readiness gate: READY / NOT READY + project status | `[?] Not computed yet` |
@@ -52,7 +53,7 @@ The readiness gate is not stored. It is computed on demand, as in the Validation
 
 ## 3. Cards
 
-These cards follow plan §3.3.
+These cards follow plan §3.3; deviations are listed in §7.
 
 | Tab | Card | Class | Freshness | Source in G2 |
 |---|---|---|---|---|
@@ -147,3 +148,11 @@ Review of 94a681d: `REVIEW_G2_PR143_independent.md` (project files, phase0/pr10g
 - Class labels: Recorded forecasts is labelled Monitoring (the plan: Unknown → Monitoring; its status says Unknown); INGPAH Estimated; Challengers and the champion Registry; Realized AH contribution Measured (Measured / Estimated in the plan).
 - The readiness display stays in the Validation Center too (Q3 move needs `validationcenter.py`, coordinated separately).
 - Tables keep their old green rows (best backtest variant, method in use), so that they stay identical to the old page; section 15's "green fine" wording describes those tables.
+
+### 7.1 Re-review r2 (d776304) and the PO's decision on R1 (18-12-2026)
+
+Re-review: `REVIEW_G2_PR143_independent_r2.md`, approve with remarks R1 (minor), R2 and R3 (nits). The PO asked for R1 to be fixed in G2 before the merge request:
+
+- `accuracy.last_run(conn, region, scope)` now reads **only** the market's own `kpi_market_runs` record; it returns nothing when the market has none, also if another market has a newer run or the runs predate the per-market records. `accuracy.global_run(conn)` is the newest run of any market, shown apart as **Global** in the strip and used by the Champion card.
+- Regression tests: `test_r1_strip_shows_the_run_of_the_market_in_view_or_none` (two markets, one with its own run and one without while a newer global run exists; no global run at all; old runs without per-market records) and `test_r1_switching_markets_on_the_page` (the page switches a → b → a: the strip shows the right date or "No statistics run yet for this market", the 24 cards keep the golden figures, nothing without data is green).
+- R2 (Champion wording when a hash is missing) and R3 (wording) are wording only: left for G3, as the PO decided.

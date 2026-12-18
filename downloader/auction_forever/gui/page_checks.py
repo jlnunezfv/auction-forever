@@ -595,10 +595,10 @@ class ChecksPage(Page):
     @staticmethod
     def _data_champion(r: dict) -> str:
         from .. import checks
-        run = r.get("run") or {}
+        run = r.get("global_run") or {}
         if not run:
             return ""
-        rows = [["App version of the last statistics run", html.escape(str(run.get(
+        rows = [["App version of the newest statistics run (any market)", html.escape(str(run.get(
                     "app_version") or "–"))],
                 ["Settings hash of that run", html.escape(str(run.get("settings_hash") or "–"))],
                 ["Settings hash in use now", html.escape(str(r.get("settings_hash") or "–"))],

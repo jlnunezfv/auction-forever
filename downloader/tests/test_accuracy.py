@@ -25,8 +25,9 @@ READY = {"computed": True, "computed_at": NOW - 3600, "region": "eu",
          "project_status": "not_evaluable", "gate": {"project_ready": False},
          "global_reasons": ["0 journal decisions"], "manifest_level": "design",
          "report_sha256": "ab" * 32, "note": "live database (display only)"}
-FULL = {**RESULT, "run": {"published_at": NOW - 7200, "computed_at": NOW - 7300,
-                          "app_version": "2.0.535", "settings_hash": "h1"},
+RUN = {"published_at": NOW - 7200, "computed_at": NOW - 7300, "app_version": "2.0.535",
+       "settings_hash": "h1"}
+FULL = {**RESULT, "run": RUN, "global_run": RUN,
         "settings_hash": "h1", "gold": {"rows": 120, "characters": 3, "last_at": NOW - 600},
         "readiness": READY}
 
@@ -116,12 +117,14 @@ def test_stale_cards_say_so_with_their_age():
 
 def test_readiness_states_and_the_strip():
     strip = dict(accuracy.strip({}, now=NOW))
-    assert strip["Statistics"] == "[?] No statistics run yet"
+    assert strip["Statistics"] == "[?] No statistics run yet for this market"
+    assert strip["Global"] == "[?] No statistics run yet"
     assert strip["Recorded forecasts"] == "[?] Not computed yet: open Model Lab"
     assert strip["Readiness"] == "[?] Not computed yet"
     assert strip["Confirmatory evaluations"] == "none" and not readiness10g.APPROVED_MANIFESTS
     strip = dict(accuracy.strip(FULL, "Horde", now=NOW))
-    assert "last statistics run" in strip["Statistics"] and "market Horde" in strip["Statistics"]
+    assert strip["Statistics"].startswith("Horde: last statistics run ")
+    assert strip["Global"].startswith("newest run of any market ")
     assert strip["Readiness"].startswith("NOT READY")
     assert strip["Recorded forecasts"].startswith("0 confirmatory-eligible")
     rec = accuracy.state(accuracy.BY_KEY["recorded"], FULL, now=NOW)
@@ -138,7 +141,8 @@ def test_readiness_states_and_the_strip():
 def test_extra_sources_are_read_only_and_tolerate_missing_tables():
     conn = sqlite3.connect(":memory:")
     assert accuracy.vintages(conn, "eu", "m") == {}
-    assert accuracy.last_run(conn) == {} and accuracy.gold(conn, "eu") == {}
+    assert accuracy.last_run(conn, "eu", "m") == {} == accuracy.global_run(conn)
+    assert accuracy.gold(conn, "eu") == {}
     conn.executescript(
         "CREATE TABLE kpi_checks (region, scope, kind, part, cases, value, value2, detail,"
         " computed_at);"
@@ -153,7 +157,8 @@ def test_extra_sources_are_read_only_and_tolerate_missing_tables():
     before = conn.total_changes
     assert accuracy.vintages(conn, "eu", "m") == {"backtest": 200, "grade_tier": 50,
                                                  "tiers": 50}
-    assert accuracy.last_run(conn)["app_version"] == "2.0.2"
+    assert accuracy.global_run(conn)["app_version"] == "2.0.2"
+    assert accuracy.last_run(conn, "eu", "m") == {}     # no per-market records yet
     assert accuracy.gold(conn, "eu") == {"rows": 2, "characters": 2, "last_at": 30}
     assert conn.total_changes == before
     conn.executescript(
@@ -161,7 +166,7 @@ def test_extra_sources_are_read_only_and_tolerate_missing_tables():
         "INSERT INTO kpi_market_runs VALUES ('eu','m','a',2,3);")
     before = conn.total_changes
     assert accuracy.last_run(conn, "eu", "m")["app_version"] == "2.0.1"   # this market's
-    assert accuracy.last_run(conn, "eu", "other")["app_version"] == "2.0.2"
+    assert accuracy.last_run(conn, "eu", "other") == {}   # never another market's run
     assert conn.total_changes == before
 
 
@@ -274,7 +279,8 @@ def test_the_loader_on_a_real_database_adds_only_read_only_extras(tmp_path):
     new = md.accuracy(market)
     for key, value in old.items():          # the same figures as the old page's loader
         assert new[key] == value, key
-    assert set(new) - set(old) == {"vintage", "run", "gold", "settings_hash"}
+    assert set(new) - set(old) == {"vintage", "run", "global_run", "gold",
+                                         "settings_hash"}
     assert new["settings_hash"] == kpisnapshot.settings_hash()
     assert isinstance(new["vintage"], dict) and isinstance(new["gold"], dict)
 
@@ -290,3 +296,87 @@ def test_a_readiness_result_of_another_region_is_not_shown(page):
     Data.region = "eu"
     page.show_checks(RESULT)
     assert page.blocks["readiness"].verdict.text().startswith("[!] Attention: NOT READY")
+
+
+# -- review R1 of PR 143 (PO 18-12-2026): the statistics run of the market in view -------
+def _runs_db(path, global_too=True):
+    """Two markets: 'a' has a run of its own (day 1); 'b' has none, while a newer
+    run of another market exists (day 3, market 'c')."""
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "CREATE TABLE kpi_snapshot_runs (run_id TEXT PRIMARY KEY, started_at, computed_at,"
+        " published_at, app_version, settings_hash, settings, scopes, status);"
+        "CREATE TABLE kpi_market_runs (region, scope, run_id, computed_at, published_at,"
+        " PRIMARY KEY (region, scope, run_id));")
+    day = 86400
+    conn.execute("INSERT INTO kpi_snapshot_runs VALUES ('r1', ?, ?, ?, '2.0.530', 'h1', '{}',"
+                 " '[]', 'published')", (NOW - 3 * day, NOW - 3 * day + 60, NOW - 3 * day + 90))
+    conn.execute("INSERT INTO kpi_market_runs VALUES ('eu', 'a', 'r1', ?, ?)",
+                 (NOW - 3 * day + 60, NOW - 3 * day + 90))
+    if global_too:
+        conn.execute("INSERT INTO kpi_snapshot_runs VALUES ('r3', ?, ?, ?, '2.0.535', 'h3',"
+                     " '{}', '[]', 'published')", (NOW - day, NOW - day + 60, NOW - day + 90))
+        conn.execute("INSERT INTO kpi_market_runs VALUES ('eu', 'c', 'r3', ?, ?)",
+                     (NOW - day + 60, NOW - day + 90))
+    conn.commit()
+    return conn
+
+
+def test_r1_strip_shows_the_run_of_the_market_in_view_or_none(tmp_path):
+    conn = _runs_db(tmp_path / "a.db")
+    a = {"run": accuracy.last_run(conn, "eu", "a"), "global_run": accuracy.global_run(conn)}
+    b = {"run": accuracy.last_run(conn, "eu", "b"), "global_run": accuracy.global_run(conn)}
+    assert a["run"]["run_id"] == "r1" and b["run"] == {}
+    assert a["global_run"]["run_id"] == b["global_run"]["run_id"] == "r3"   # newer, global
+    sa, sb = dict(accuracy.strip(a, "A", now=NOW)), dict(accuracy.strip(b, "B", now=NOW))
+    assert sa["Statistics"].startswith("A: last statistics run ") and "(2 days ago)" in \
+        sa["Statistics"]
+    assert sb["Statistics"] == "[?] No statistics run yet for this market (B)"
+    assert sa["Global"] == sb["Global"] and "(23 h ago)" in sb["Global"]
+    assert sb["Global"].startswith("newest run of any market ")
+    # no global run at all: both say so
+    conn2 = _runs_db(tmp_path / "b.db", global_too=False)
+    conn2.execute("DELETE FROM kpi_market_runs")
+    conn2.execute("DELETE FROM kpi_snapshot_runs")
+    none = {"run": accuracy.last_run(conn2, "eu", "a"), "global_run": accuracy.global_run(conn2)}
+    s = dict(accuracy.strip(none, "A", now=NOW))
+    assert s["Statistics"] == "[?] No statistics run yet for this market (A)"
+    assert s["Global"] == "[?] No statistics run yet"
+    st = accuracy.state(accuracy.BY_KEY["champion"], none, now=NOW)
+    assert st.text == "[?] No snapshot yet" and st.tone is None
+    # older data without per-market records: the same rule (never another market's run)
+    conn2.execute("INSERT INTO kpi_snapshot_runs VALUES ('old', 1, 2, 3, '1.0', 'h', '{}',"
+                  " '[]', 'published')")
+    assert accuracy.last_run(conn2, "eu", "a") == {} and \
+        accuracy.global_run(conn2)["run_id"] == "old"
+
+
+def test_r1_switching_markets_on_the_page(page, tmp_path):
+    from auction_forever import markets
+    conn = _runs_db(tmp_path / "a.db")
+
+    class Ctx:
+        market = ""
+    page.shared.ctx = Ctx()
+    seen = {}
+    for scope in ("a", "b", "a"):
+        Ctx.market = scope
+        result = {**RESULT, "run": accuracy.last_run(conn, "eu", scope),
+                  "global_run": accuracy.global_run(conn)}
+        page.show_checks(result)
+        seen[scope] = page.strip["Statistics"].text()
+        name = markets.name(scope) if markets.is_market(scope) else scope
+        if scope == "a":
+            assert f"{name}: last statistics run" in seen[scope]
+        else:
+            assert "No statistics run yet for this market" in seen[scope]
+            assert "last statistics run" not in seen[scope]
+        assert "newest run of any market" in page.strip["Global"].text()
+        # the 24 cards keep their figures, and nothing without data is green
+        for key, g in GOLDEN["full"].items():
+            if key != "_decisions":
+                assert page.blocks[key].data.text() == g["data"], key
+        for key, block in page.blocks.items():
+            if not block.data.text():
+                assert block.verdict.objectName() != "Good", key
+    assert seen["a"] != seen["b"]
