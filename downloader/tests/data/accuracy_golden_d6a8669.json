@@ -1,0 +1,128 @@
+{
+ "empty": {
+  "_decisions": "<table cellspacing=6><tr><th align=left>Now</th><th>If you see this</th><th>It means</th><th>What to do</th></tr><tr><td></td><td>Sale check: factor above 1.2 with 30+ auctions</td><td>On these auctions the app counted fewer sales than there were</td><td>Nothing to change: a diagnostic, never applied (demand factor 1). See which error dominates</td></tr><tr><td></td><td>Sale check: factor under 0.8</td><td>On these auctions the app counted sales that were not</td><td>Nothing to change: a diagnostic, never applied (demand factor 1). See which error dominates</td></tr><tr><td></td><td>Sale check: big relist -&gt; sold row</td><td>Real sales taken for cancellations</td><td>The cancellation check is too eager: ask for a review</td></tr><tr><td></td><td>Hidden flow high (factor 1.2+)</td><td>Your scans saw listings no API picture held; how many were bought is not known</td><td>Nothing to change: the hidden flow stays off until hidden sales are identified</td></tr><tr><td></td><td>Backtest: a variant earns 10 %+ more gold per moment in today&#x27;s replay</td><td>A question worth testing, not a result: one day, best of several variants</td><td>Nothing to change: What would settle this? (Track E)</td></tr><tr><td></td><td>Backtest: current settings win or tie</td><td>No variant stood out in today&#x27;s replay</td><td>Nothing to change</td></tr><tr><td></td><td>Kept aside: Brier of the &quot;all&quot; row in use above 0.25</td><td>The chances barely hit</td><td>Use the prices, not the percentages</td></tr><tr><td></td><td>Kept aside: Error above 10 points</td><td>Bad calibration on that horizon</td><td>Look at Promised vs achieved: optimistic or pessimistic?</td></tr><tr><td></td><td>Items with grade C</td><td>Their group has low accuracy or few data</td><td>Small stacks, more prudence</td></tr><tr><td></td><td>A/B: an arm ahead in gold per hour, gap above 2 margins</td><td>A pilot reading, not proof (no contrast in Smart mode, repeated looks)</td><td>Nothing to change: a target change needs Track E evidence and the PO&#x27;s decision</td></tr><tr><td></td><td>A/B: few auctions in arm B</td><td>The pilot says nothing yet</td><td>Nothing to change: keep reading it as it comes</td></tr><tr><td style='color:#b45309'>▶</td><td style='color:#b45309'>In-game timing with 0 scans</td><td style='color:#b45309'>The app only sees hourly pictures</td><td style='color:#b45309'>Scan more in game</td></tr><tr><td></td><td>Promised vs achieved red</td><td>The app promises too much on your auctions</td><td>Nothing to change in Settings: What would settle this? (Track C)</td></tr></table>",
+  "ab": {
+   "data": "",
+   "tile_sub": "No results yet: your auctions of each arm need a mailbox result.",
+   "tile_value": "○ –",
+   "verdict": "○  No results yet: your auctions of each arm need a mailbox result."
+  },
+  "abr": {
+   "data": "",
+   "tile_sub": "Pilot, descriptive: no results yet (your posts of each arm need a mailbox result).",
+   "tile_value": "○ –",
+   "verdict": "○  Pilot, descriptive: no results yet (your posts of each arm need a mailbox result)."
+  },
+  "backtest": {
+   "data": "",
+   "tile_sub": "No backtest yet: it runs with the statistics at most once a day.",
+   "tile_value": "○ –",
+   "verdict": "○  No backtest yet: it runs with the statistics at most once a day."
+  },
+  "by_mode": {
+   "data": "",
+   "tile_sub": "No Price Broker posts with a result yet.",
+   "tile_value": "○ –",
+   "verdict": "○  No Price Broker posts with a result yet."
+  },
+  "hidden_flow": {
+   "data": "",
+   "tile_sub": "No in-game scans in the last 30 days: scan in game to measure it.",
+   "tile_value": "○ –",
+   "verdict": "○  No in-game scans in the last 30 days: scan in game to measure it."
+  },
+  "holdout": {
+   "data": "",
+   "tile_sub": "No kept-aside scores yet: they come with the daily replay of the statistics.",
+   "tile_value": "○ –",
+   "verdict": "○  No kept-aside scores yet: they come with the daily replay of the statistics."
+  },
+  "intrahour": {
+   "data": "",
+   "tile_sub": "No in-game scans in the last pass: the app only sees hourly pictures. Scan more in game.",
+   "tile_value": "▲ 0 scans",
+   "verdict": "▲  No in-game scans in the last pass: the app only sees hourly pictures. Scan more in game."
+  },
+  "promised": {
+   "data": "",
+   "tile_sub": "No results yet: it needs your Price Broker posts with mailbox results.",
+   "tile_value": "○ –",
+   "verdict": "○  No results yet: it needs your Price Broker posts with mailbox results."
+  },
+  "sale_check": {
+   "data": "",
+   "tile_sub": "No checked auctions yet: it needs your own auctions with a mailbox result, matched to the API.",
+   "tile_value": "○ –",
+   "verdict": "○  No checked auctions yet: it needs your own auctions with a mailbox result, matched to the API."
+  },
+  "tiers": {
+   "data": "",
+   "tile_sub": "No grades yet: they come with the kept-aside scores.",
+   "tile_value": "○ –",
+   "verdict": "○  No grades yet: they come with the kept-aside scores."
+  }
+ },
+ "full": {
+  "_decisions": "<table cellspacing=6><tr><th align=left>Now</th><th>If you see this</th><th>It means</th><th>What to do</th></tr><tr><td style='color:#b45309'>▶</td><td style='color:#b45309'>Sale check: factor above 1.2 with 30+ auctions</td><td style='color:#b45309'>On these auctions the app counted fewer sales than there were</td><td style='color:#b45309'>Nothing to change: a diagnostic, never applied (demand factor 1). See which error dominates</td></tr><tr><td></td><td>Sale check: factor under 0.8</td><td>On these auctions the app counted sales that were not</td><td>Nothing to change: a diagnostic, never applied (demand factor 1). See which error dominates</td></tr><tr><td style='color:#b45309'>▶</td><td style='color:#b45309'>Sale check: big relist -&gt; sold row</td><td style='color:#b45309'>Real sales taken for cancellations</td><td style='color:#b45309'>The cancellation check is too eager: ask for a review</td></tr><tr><td style='color:#b45309'>▶</td><td style='color:#b45309'>Hidden flow high (factor 1.2+)</td><td style='color:#b45309'>Your scans saw listings no API picture held; how many were bought is not known</td><td style='color:#b45309'>Nothing to change: the hidden flow stays off until hidden sales are identified</td></tr><tr><td style='color:#b45309'>▶</td><td style='color:#b45309'>Backtest: a variant earns 10 %+ more gold per moment in today&#x27;s replay</td><td style='color:#b45309'>A question worth testing, not a result: one day, best of several variants</td><td style='color:#b45309'>Nothing to change: What would settle this? (Track E)</td></tr><tr><td></td><td>Backtest: current settings win or tie</td><td>No variant stood out in today&#x27;s replay</td><td>Nothing to change</td></tr><tr><td></td><td>Kept aside: Brier of the &quot;all&quot; row in use above 0.25</td><td>The chances barely hit</td><td>Use the prices, not the percentages</td></tr><tr><td style='color:#b45309'>▶</td><td style='color:#b45309'>Kept aside: Error above 10 points</td><td style='color:#b45309'>Bad calibration on that horizon</td><td style='color:#b45309'>Look at Promised vs achieved: optimistic or pessimistic?</td></tr><tr><td style='color:#b45309'>▶</td><td style='color:#b45309'>Items with grade C</td><td style='color:#b45309'>Their group has low accuracy or few data</td><td style='color:#b45309'>Small stacks, more prudence</td></tr><tr><td></td><td>A/B: an arm ahead in gold per hour, gap above 2 margins</td><td>A pilot reading, not proof (no contrast in Smart mode, repeated looks)</td><td>Nothing to change: a target change needs Track E evidence and the PO&#x27;s decision</td></tr><tr><td></td><td>A/B: few auctions in arm B</td><td>The pilot says nothing yet</td><td>Nothing to change: keep reading it as it comes</td></tr><tr><td></td><td>In-game timing with 0 scans</td><td>The app only sees hourly pictures</td><td>Scan more in game</td></tr><tr><td></td><td>Promised vs achieved red</td><td>The app promises too much on your auctions</td><td>Nothing to change in Settings: What would settle this? (Track C)</td></tr></table>",
+  "ab": {
+   "data": "<table cellspacing=6><tr><th align=left>Arm</th><th>Auctions</th><th>Sold</th><th>Gold per hour listed</th></tr><tr><td>arm A</td><td align=right>120</td><td align=right>45%</td><td align=right>6s 00c</td></tr><tr><td>arm B</td><td align=right>30</td><td align=right>60%</td><td align=right>8s 00c</td></tr></table>Gap in Sold: 15 points; margin of error about 10 points (2 margins or more is a pilot signal, not proof).",
+   "tile_sub": "Sold 45% (A) against 60% (B): 1.5 margins apart, below the 2-margin pilot signal; exploratory either way.",
+   "tile_value": "○ 1.5 margins",
+   "verdict": "○  Sold 45% (A) against 60% (B): 1.5 margins apart, below the 2-margin pilot signal; exploratory either way."
+  },
+  "abr": {
+   "data": "",
+   "tile_sub": "Pilot, descriptive: no results yet (your posts of each arm need a mailbox result).",
+   "tile_value": "○ –",
+   "verdict": "○  Pilot, descriptive: no results yet (your posts of each arm need a mailbox result)."
+  },
+  "backtest": {
+   "data": "Horizon 8 h, computed 2023-11-14 22:13. The best gold per moment is green.<table cellspacing=6><tr><th align=left>Settings</th><th>Posted</th><th>Sold in time</th><th>Gold per moment</th><th>Price vs current</th><th>Waited</th></tr><tr><td>current settings</td><td align=right>180</td><td align=right>42%</td><td align=right>61s 00c</td><td align=right>–</td><td align=right>20</td></tr><tr><td style='color:#1f7a3a'>chance 90 %</td><td align=right style='color:#1f7a3a'>190</td><td align=right style='color:#1f7a3a'>55%</td><td align=right style='color:#1f7a3a'>69s 00c</td><td align=right style='color:#1f7a3a'>0.93 x</td><td align=right style='color:#1f7a3a'>10</td></tr><tr><td>no floor</td><td align=right>200</td><td align=right>47%</td><td align=right>55s 00c</td><td align=right>–</td><td align=right>0</td></tr></table>",
+   "tile_sub": "\"chance 90 %\" earned 13% more gold per moment than your settings in today's replay: exploratory (one day, best of several variants), not a reason to change a setting.",
+   "tile_value": "▲ chance 90 % +13%",
+   "verdict": "▲  \"chance 90 %\" earned 13% more gold per moment than your settings in today's replay: exploratory (one day, best of several variants), not a reason to change a setting."
+  },
+  "by_mode": {
+   "data": "<table cellspacing=6><tr><th align=left>Mode</th><th>Posts</th><th>Sold</th><th>Net</th><th>Gold per hour listed</th><th>Extra margin</th></tr><tr><td>App</td><td align=right>10</td><td align=right>50%</td><td align=right>10s 00c</td><td align=right>50c</td><td align=right>10c</td></tr><tr><td>Undercut</td><td align=right>5</td><td align=right>80%</td><td align=right>9s 00c</td><td align=right>80c</td><td align=right>0c</td></tr></table>",
+   "tile_sub": "Undercut earned the most gold per hour listed (you pick the button, so the comparison may be biased).",
+   "tile_value": "○ Undercut",
+   "verdict": "○  Undercut earned the most gold per hour listed (you pick the button, so the comparison may be biased)."
+  },
+  "hidden_flow": {
+   "data": "<table cellspacing=6><tr><th align=left></th><th>Value</th></tr><tr><td>Hidden share of the units seen in game</td><td align=right>8%</td></tr><tr><td>In-game scans (last 30 days)</td><td align=right>40</td></tr><tr><td>Units seen / hidden</td><td align=right>100,000 / 8,000</td></tr><tr><td>Demand factor</td><td align=right>1.20</td></tr><tr><td>Used</td><td align=right>no (shown only)</td></tr></table>",
+   "tile_sub": "Factor 1.20 (shown only): many units your scans saw never reached an API picture. How many were bought is not known: a diagnostic, nothing to change.",
+   "tile_value": "▲ 8% hidden · factor 1.20",
+   "verdict": "▲  Factor 1.20 (shown only): many units your scans saw never reached an API picture. How many were bought is not known: a diagnostic, nothing to change."
+  },
+  "holdout": {
+   "data": "Correction in use: <b>platt</b> (lowest Brier score on the kept cases); hazard model in use. Rows of the method in use are green.<table cellspacing=6><tr><th align=left>Horizon and method</th><th>Auctions</th><th>Brier</th><th>Error</th></tr><tr><td>all raw</td><td align=right>400</td><td align=right>0.199</td><td align=right>8%</td></tr><tr><td style='color:#1f7a3a'>all survival</td><td align=right style='color:#1f7a3a'>400</td><td align=right style='color:#1f7a3a'>0.151</td><td align=right style='color:#1f7a3a'>4%</td></tr><tr><td style='color:#1f7a3a'>8h survival</td><td align=right style='color:#1f7a3a'>130</td><td align=right style='color:#1f7a3a'>0.160</td><td align=right style='color:#1f7a3a'>12%</td></tr></table>",
+   "tile_sub": "Good overall, but the error is above 10 points at 8h: check Promised vs achieved.",
+   "tile_value": "▲ Brier 0.151 (survival)",
+   "verdict": "▲  Good overall, but the error is above 10 points at 8h: check Promised vs achieved."
+  },
+  "intrahour": {
+   "data": "<table cellspacing=6><tr><th align=left>Last pass</th><th>Value</th></tr><tr><td>New in-game scans used in this pass</td><td align=right>12</td></tr><tr><td>Auctions still listed</td><td align=right>8,000</td></tr><tr><td>Auctions gone</td><td align=right>1,500</td></tr><tr><td>New auctions seen before the API</td><td align=right>900</td></tr><tr><td>Sale chances changed</td><td align=right>2,100</td></tr><tr><td>Age of the API pictures (measured)</td><td align=right>17 minutes</td></tr><tr><td>Age of the API pictures (used)</td><td align=right>17 minutes</td></tr></table>",
+   "tile_sub": "12 new scans in this pass changed the sale chance of 2,100 auctions; API pictures are about 17 minutes old.",
+   "tile_value": "● 12 new scans",
+   "verdict": "●  12 new scans in this pass changed the sale chance of 2,100 auctions; API pictures are about 17 minutes old."
+  },
+  "promised": {
+   "data": "<table cellspacing=6><tr><th align=left>Horizon / week</th><th>Auctions</th><th>Promised</th><th>Sold in time</th><th>Median time to sell</th></tr><tr><td style='color:#b45309'>8h</td><td align=right style='color:#b45309'>60</td><td align=right style='color:#b45309'>72%</td><td align=right style='color:#b45309'>58%</td><td align=right style='color:#b45309'>3.5 h</td></tr></table>",
+   "tile_sub": "8 h: 14 points under the promise on 60 auctions: the app is optimistic with yours.",
+   "tile_value": "▲ 72% → 58%",
+   "verdict": "▲  8 h: 14 points under the promise on 60 auctions: the app is optimistic with yours."
+  },
+  "sale_check": {
+   "data": "<table cellspacing=6><tr><th align=left>Guess -> truth</th><th>Auctions</th><th>Share</th></tr><tr><td>sold -&gt; sold</td><td align=right>20</td><td align=right>40%</td></tr><tr><td>expired -&gt; expired</td><td align=right>12</td><td align=right>24%</td></tr><tr><td>relist -&gt; sold</td><td align=right>8</td><td align=right>16%</td></tr><tr><td>sold -&gt; expired</td><td align=right>5</td><td align=right>10%</td></tr><tr><td>unknown -&gt; sold</td><td align=right>5</td><td align=right>10%</td></tr></table>",
+   "tile_sub": "Factor 1.32 (recorded before the D1 safety change: applied then unknown, not applied now): the app sees fewer sales than there are, its prices lean prudent. Many real sales were taken for cancellations.",
+   "tile_value": "▲ 64% right · factor 1.32",
+   "verdict": "▲  Factor 1.32 (recorded before the D1 safety change: applied then unknown, not applied now): the app sees fewer sales than there are, its prices lean prudent. Many real sales were taken for cancellations."
+  },
+  "tiers": {
+   "data": "<table cellspacing=6><tr><th align=left>Sales a day</th><th>Auctions</th><th>Error</th><th>Grade</th></tr><tr><td style='color:#1f7a3a'>10-100 a day</td><td align=right style='color:#1f7a3a'>250</td><td align=right style='color:#1f7a3a'>4%</td><td align=right style='color:#1f7a3a'>A</td></tr><tr><td style='color:#b42318'>under 1 a day</td><td align=right style='color:#b42318'>25</td><td align=right style='color:#b42318'>3%</td><td align=right style='color:#b42318'>C</td></tr></table>",
+   "tile_sub": "Reliable for items selling 10-100 a day. Be prudent with under 1 a day (grade C).",
+   "tile_value": "▲ A×1 C×1",
+   "verdict": "▲  Reliable for items selling 10-100 a day. Be prudent with under 1 a day (grade C)."
+  }
+ }
+}

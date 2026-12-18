@@ -304,7 +304,7 @@ def test_read_only_windows_explain_and_offer_no_settings_action(tmp_path):
         before = settings.form_value("sell_target")
         for key in ("backtest", "holdout", "tiers", "promised", "sale_check"):
             block = page.blocks[key]
-            assert block.reconfigure.isVisibleTo(page), key
+            assert not block.reconfigure.isHidden(), key   # G2: cards sit in tabs
             assert block.reconfigure.text() == "What would settle this?"
             win = page.open_reconfigure(key)
             assert not win.isModal() and win.isVisible()
