@@ -62,7 +62,7 @@ python -m auction_forever.opsacceptance --baseline \
 - Run it on copies, never on the files the game writes. The command reads the three files, writes only `--out`, and prints `report_sha256` plus the criteria states.
 - The input hashes in the output are the sha256 of the files' bytes: compare them with the table above.
 - Field by field: `baseline.*` gives the table, `game.journal`, `game.scanner` and `game.mails` give each state with its denominator, and `detectors` gives the rule of each one.
-- The week: the same command without `--baseline`, with `--since 1797578047` (default) and `--until`, and `--db <copy of the app database>` to add the app's side. The database is opened read-only (`mode=ro`).
+- The week: the same command without `--baseline`, with `--since 1797578047` (default) and `--until`, and `--db <history file of a copy of the app database>` to add the app's side. The history file and its addon and stats files (next to it, `addon.db`/`stats.db` or `addon-<time>.db`/`stats-<time>.db` for a backup) are opened read-only (`mode=ro`); a copy whose split files are missing is refused (§7).
 
 ## 3. States and detectors
 
@@ -87,7 +87,7 @@ What each detector measures, and what it cannot see (`opsacceptance.DETECTORS`):
 | execution_unknown | sent decisions without a confirmation | game side: decisions already released from the ring (the app side covers them) |
 | scan_state | each kept scan: acknowledged, waiting, aborted/failed with reason | scans the Scanner no longer keeps (newest 100) |
 | mail_state | each kept mail: acknowledged, waiting, won not imported | mails never read (mailbox not opened) |
-| own_auction_without_post (app) | an own auction in a scan with no Price Broker post of the same character, item, stack, unit price in the 48 h before it (+15 min) | posts made with another addon or the default UI look the same: listed, never counted as lost |
+| own_auction_without_post (app) | an own auction in a scan with no Price Broker post of the same character, item, stack, unit price in the 48 h before it (+15 min) | posts made with another addon or the default UI look the same: listed with examples, never counted as a journal loss (C1); in C4 they count until explained, so C4 can fail on them and the PO decides whether the explanation holds |
 | sale_without_post (app) | a sold mail whose latest reconciliation is `unknown` | sales of auctions posted outside Price Broker |
 | purchase_without_buy_record | a won mail with no Buy record | not measured until A-1 (10G.4-B) |
 | tev_receipt (app) | Test Center stages 4-7 | see Sync & health (report 33) |
@@ -135,8 +135,8 @@ The criteria are fixed by the approved plan and are not app settings: a reader c
 
 ## 7. The day-7 reading (step 4 of the plan)
 
-1. Copy the three game files and the app database on 25-12-2026 after 07:14 UTC. Settings > Back up now gives a verified copy as three files, `history-<time>.db`, `addon-<time>.db` and `stats-<time>.db`; keep them together in one folder. (A copy of the live `history.db` with its `addon.db` and `stats.db` next to it also works.)
-2. Run the CLI with `--db <folder>/history-<time>.db` and `--until 1798182847` (cut-off + 7 days). The CLI opens the history file read-only and attaches its addon and stats files read-only; it refuses a copy whose addon file is missing (the journal, scan and Test Center tables are in it). The app's side is limited to the saved file's own installs (journal and Test Center); scans, own auctions and mails are the region's.
+1. Close the game first, then copy the three game files together, and the app database, on 25-12-2026 after 07:14 UTC. Settings > Back up now gives a verified copy as three files, `history-<time>.db`, `addon-<time>.db` and `stats-<time>.db`; keep them together in one folder. Prefer that backup: a hand copy of the live `history.db`, `addon.db` and `stats.db` is only safe with the app closed, because records still in their `-wal` files would be missing. Opening a copy read-only may create empty `-wal`/`-shm` files next to it; the data is unchanged. The CLI does not check the backup's `check-<time>.json`: use a backup the app reported as verified.
+2. Run the CLI with `--db <folder>/history-<time>.db` and `--until 1798182847` (cut-off + 7 days). The CLI opens the history file read-only and attaches its addon and stats files read-only; it refuses a copy where any file the history file says was split from it (addon or stats) is missing; the names must keep the same suffix (`history-X.db` with `addon-X.db` and `stats-X.db`). The app's side is limited to the saved file's own installs (journal and Test Center); scans, own auctions and mails are the region's.
 3. Record the input hashes and `report_sha256`, and list the PRs merged in the week (C6).
 4. Send it to independent review, then to the PO. Only the PO can decide the operational acceptance of the Decision Journal for record version 2 (the approval manifest that `readiness10g` requires).
 

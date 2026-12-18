@@ -428,8 +428,10 @@ def test_c3_needs_its_own_tables():
     assert "app table for journal_records" in c["C3"]["needs"]
 
 
-def test_a_malformed_ack_is_refused_not_a_traceback(tmp_path):
+def test_a_malformed_ack_is_skipped_or_refused_never_a_traceback(tmp_path):
     p, d, out = tmp_path / "pbf.lua", tmp_path / "data.lua", tmp_path / "o.json"
     p.write_text(pbf([rec(1)]))
     d.write_text("PriceBrokerForever_AppData = {\n  journalAck = {\n    [\"x\"] = { [\"s\"] = \"a-b\" },\n  },\n}\n")
-    assert ops.main(["--pbf", str(p), "--data", str(d), "--out", str(out)]) == 0
+    assert ops.main(["--pbf", str(p), "--data", str(d), "--out", str(out)]) == 0   # skipped
+    d.write_text("PriceBrokerForever_AppData = {\n  journalAck = {\n    [\"x\"] = { [\"s\"] = \"1-99999999999999999999999\" },\n  },\n}\n")
+    assert ops.main(["--pbf", str(p), "--data", str(d), "--out", str(out)]) == 2   # refused

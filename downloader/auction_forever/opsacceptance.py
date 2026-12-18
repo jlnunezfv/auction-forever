@@ -65,6 +65,7 @@ MIN_SESSIONS = 3             # C7
 MIN_DECISIONS = 30           # C7
 IMPORTED_SHARE = 0.95        # C3
 
+MAX_ACK_RANGE = 1_000_000     # Journal ring capacity is far below this
 MAIL_KINDS = ("sold", "expired", "cancelled", "won")
 OVERFLOW_BY_DESIGN = ("unsupported",)   # a capture this client cannot attribute
 
@@ -212,7 +213,10 @@ def read_acks(data_text: str) -> tuple[int | None, dict[str, dict[str, set[int]]
                 for part in str(ranges).split(","):
                     a, _, b = part.partition("-")
                     if a.isdigit():
-                        seqs.update(range(int(a), int(b or a) + 1))
+                        lo, hi = int(a), int(b or a)
+                        if hi - lo > MAX_ACK_RANGE:
+                            raise OpsError(f"journalAck range {part[:40]!r} is not plausible")
+                        seqs.update(range(lo, hi + 1))
     return gen, acks
 
 
