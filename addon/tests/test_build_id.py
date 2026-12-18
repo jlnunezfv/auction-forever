@@ -25,6 +25,10 @@ class TocAndWorkflowTest(unittest.TestCase):
         self.assertLess(step, wf.index("actions/upload-artifact"))
         self.assertIn('sed -i "s/^## X-Build: .*/## X-Build: $BUILD/"', wf)
         self.assertIn('BUILD="${COMMIT:0:7}"', wf)
+        # the packed artifacts are read back and their build checked
+        check = wf.index("Check the build id in the packed addons")
+        self.assertLess(wf.index("actions/download-artifact"), check)
+        self.assertGreater(check, wf.rindex("actions/upload-artifact"))
 
 
 class ScannerBuildTest(AddonTestCase):

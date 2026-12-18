@@ -19,7 +19,7 @@ installed.
 | Where | What |
 |---|---|
 | `.toc` of both addons | New line `## X-Build: dev` (a copy not built by the workflow says `dev`). |
-| `.github/workflows/build-addon.yml` | New step before packing: writes the short commit (`pull_request.head.sha` or `github.sha`, 7 characters) into `## X-Build` of both `.toc`; fails if the line is missing. |
+| `.github/workflows/build-addon.yml` | New step before packing: writes the short commit (`pull_request.head.sha` or `github.sha`, 7 characters) into `## X-Build` of both `.toc`; fails if the line is missing. After the upload (main and manual runs) it downloads both artifacts again and checks each packed `.toc` says the same build, with a notice per file on the run summary; an error otherwise. |
 | Price Broker `Core.lua` | `ns.BUILD` from the `.toc`; `ns.ScannerBuild()` reads the Scanner's version and build. Load line: `Price Broker Forever v2.12.0 (build abc1234) loaded - ...`. |
 | Scanner `Core.lua` | `ns.BUILD`; load line `v1.10.0 (build abc1234) loaded`; `/afs diag` "Version 1.10.0 (build abc1234), saved file format 2." |
 | Diagnostics (`/pbf diag`, `DiagUI.Report` "Copy report") | Price Broker version with its build; the Scanner's version and build; the journal ack-load line of this load. |
@@ -32,6 +32,15 @@ ack-load line (§2), which carries the session id the records of that load also 
 **How to verify from files.** In `PriceBrokerForever.lua` (SavedVariables): the last value of
 any `session` or `run_start` tev record, and the last field of each `dj.ackLoads` line. In the
 installed addon folder: `## X-Build` of each `.toc`. In chat: the load line.
+
+**Checked in a package produced by the workflow (PO 18-12).** Manual run 50347877701 of
+`build-addon.yml` on this branch at `0cde05c`: the step "Check the build id in the packed
+addons" read the `.toc` files from the uploaded artifacts (Price Broker artifact 17250136601,
+Scanner artifact 17248314411) and reported `packed/PriceBrokerForever/PriceBrokerForever/PriceBrokerForever.toc: ## X-Build: 0cde05c`
+and `packed/AuctionForeverScanner/AuctionForeverScanner.toc: ## X-Build: 0cde05c`. An earlier
+manual run (50346118139, `82975a4`) packed with the same write step; its zips could not be
+opened from the container (download host not allowed), which is why the check now runs inside
+the workflow.
 
 ## 2. I-1: when the game loads the journal acknowledgement
 
@@ -118,4 +127,4 @@ are unchanged.
 | P2-2 region-less lookup keyed by install only | fixed: "region:install" without a region |
 | P2-3 metadata of a missing Scanner could raise on some clients | fixed: `pcall`; text "not installed" |
 | P2-4 wording "applied the receipt" when nothing was acknowledged | fixed in game and app; test added |
-| P2-5 workflow guard test is text only | accepted: the CI step fails when the line is missing; the built `.toc` is checked by the first main build |
+| P2-5 workflow guard test is text only | fixed later: the workflow checks the packed `.toc` itself (§1, run 50347877701) |
