@@ -2514,6 +2514,34 @@ app's database, the won mails for C4, the game's record of the acknowledgement i
 C3), and an empty week is not enough data. The report never says accepted: the operational
 acceptance of the Decision Journal is the Product Owner's decision.</p>
 """),
+        ("wonmails", "46. Won auction mails as purchase evidence (10G.4-B)", f"""
+<p>The Scanner reads every auction house mail. The "Auction won" invoices (what you bought) are
+stored as <b>purchase evidence</b>, apart from your purchases: a won mail never creates a
+purchase and never changes a budget, a limit, a cost or a price. Each mail keeps the saved file
+it was first read from (its SHA-256 and path) and the Scanner's own mail key; the same file
+read again, or the same mail in a later file, adds nothing. Once stored, the mail is listed in
+the note that lets the Scanner free its copy, like sold, expired and cancelled mails.</p>
+<p><b>Link to a purchase.</b> A mail is linked to a purchase of the Buy tab (never a paper
+trade) only when exactly one purchase fits it and that purchase fits no other
+mail and names its character (a purchase typed by hand without one could be anyone's: never
+attributed). A purchase fits when it is of the same item and suffix, by the same character (or
+typed by hand without one), of the same quantity, at a unit price within
+{v("won_mail_price_tolerance")} copper of the paid price / quantity, and within
+{v("won_mail_window_hours")} of the mail's time. Otherwise the mail stays unlinked with
+its reason: no purchase near it; purchases near it of another quantity or price; several
+purchases fit; the one purchase that fits also fits another mail or was typed by hand without
+a character; the item is not known; the mail has no quantity or price; the purchase it was linked to was deleted
+or no longer fits. The links are decided again at every in-game import from what is stored
+then and with the current window and tolerance, so which purchase a mail is linked to does
+not depend on the order mails or purchases arrived in: a second mail that also fits undoes a
+link. The reason shown on an unlinked mail can still tell its history (a mail whose purchase
+was deleted says so). The item of a mail is read when the mail is stored.</p>
+<p><b>Older mails.</b> Before this change the app never read won mails, so the Scanner kept
+them. At the first in-game import after the update the app reads, once and read only, the won
+mails still in the Scanner's saved files and in the copies it keeps (data/addon-files).</p>
+<p>Data &amp; health &gt; Sync &amp; health counts them by link state and reason and lists the
+unlinked ones.</p>
+"""),
     ]
 
 

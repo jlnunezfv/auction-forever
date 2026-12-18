@@ -68,14 +68,16 @@ def collect(conn: sqlite3.Connection, region: str, prune: bool = True,
         " AND started_at >= ? ORDER BY started_at DESC LIMIT ?",
         (region, now - SCAN_DAYS * 86400, MAX_SCANS))]
     mails: dict[str, list[str]] = {}
-    try:  # the mails stored, and the second reads of mails skipped (ingame.import_mails)
+    try:  # the mails stored (won mails too, 10G.4-B), and the second reads skipped
         rows = conn.execute(
             "SELECT character, mail_key FROM (SELECT character, mail_key, received_at"
             " FROM my_auction_results WHERE region=? UNION ALL SELECT character, mail_key,"
             " CAST(substr(mail_key, 1, instr(mail_key, ':') - 1) AS INTEGER)"
-            " FROM my_mail_skipped WHERE region=?)"
+            " FROM my_mail_skipped WHERE region=? UNION ALL SELECT character, mail_key,"
+            " received_at FROM my_won_mails WHERE region=?)"
             " WHERE mail_key IS NOT NULL AND mail_key != '' AND character IS NOT NULL"
-            " ORDER BY received_at DESC LIMIT ?", (region, region, MAX_MAIL_KEYS)).fetchall()
+            " ORDER BY received_at DESC LIMIT ?",
+            (region, region, region, MAX_MAIL_KEYS)).fetchall()
     except sqlite3.OperationalError:
         rows = conn.execute(
             "SELECT character, mail_key FROM my_auction_results WHERE region=?"

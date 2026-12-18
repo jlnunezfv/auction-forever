@@ -75,7 +75,7 @@ def test_migration_21_marks_old_ids_and_changes_nothing_else(tmp_path):
     db.conn.commit()
     before = db.conn.execute("SELECT posted_at, item_id, quantity, unit_price, auction_id"
                              " FROM my_posts ORDER BY unit_price").fetchall()
-    assert migrations.apply(db.conn) == [21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+    assert migrations.apply(db.conn) == [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
     rows = db.conn.execute("SELECT unit_price, auction_id, id_match FROM my_posts"
                            " ORDER BY unit_price").fetchall()
     # the two posts a second apart: 'lifo' (ids may be swapped); the lone one: 'legacy'
@@ -284,7 +284,7 @@ def _v21_db(tmp_path):
 def test_migration_22_makes_the_kept_collisions_posts_and_keeps_the_evidence(tmp_path):
     db = _v21_db(tmp_path)
     before = db.conn.execute("SELECT * FROM my_posts ORDER BY posted_at").fetchall()
-    assert migrations.apply(db.conn) == [22, 23, 24, 25, 26, 27, 28, 29, 30]
+    assert migrations.apply(db.conn) == [22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
     c = db.conn
     rows = c.execute("SELECT suffix, name, duration_h, auction_id, id_match, seq, imported_at,"
                      " market, realm, ident, collided FROM my_posts"

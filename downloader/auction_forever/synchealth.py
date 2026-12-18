@@ -720,6 +720,18 @@ def report(conn: sqlite3.Connection, files: list[Path] | None = None,
                              " what the app stored", "kept apart, not acknowledged",
                              ("evidence",), "Nothing to do in the game; see Validation Center,"
                              " Decision Journal.", now))
+    from . import wonmails
+    won = wonmails.summary(conn, region)
+    if won.get("unlinked"):
+        reasons = ", ".join(f"{n} {r.replace('_', ' ')}" for r, n in
+                            sorted(won["by_reason"].items()) if r != "one_purchase")
+        issues.append(_issue("won_mails_unlinked", "info",
+                             f"{won['unlinked']} won auction mail(s) are not linked to a"
+                             f" purchase ({reasons})",
+                             "a mail is linked only when exactly one purchase fits it; the"
+                             " others are kept as evidence with their reason",
+                             ("evidence",), "Nothing to do; see Won auction mails below.",
+                             now))
     order = {s: i for i, s in enumerate(SEVERITIES)}
     issues.sort(key=lambda i: order[i["severity"]])
     stages = _stages(fstates, runs, last_pub, loaded)
@@ -729,7 +741,7 @@ def report(conn: sqlite3.Connection, files: list[Path] | None = None,
             "imports": imports, "publications": pubs[:30], "last_publication": last_pub,
             "last_import_at": last_import, "newest_loaded": newest_loaded,
             "compatibility": compat, "issues": issues, "scanner": scanner,
-            "journal": journal, "conflicts": conflicts,
+            "journal": journal, "conflicts": conflicts, "won_mails": won,
             "rejected": rejected, "stages": stages, "history": history,
             "note": "Each step is shown with the time the app observed it. States 1 and 2"
                     " (recorded, saved) are seen only in the game; state 7 (the game loaded the"
@@ -1003,6 +1015,29 @@ def render_html(r: dict) -> str:
         out.append(f"<p>Unresolved conflicts: {j['conflicts']}.</p>")
     else:
         out.append("<p>Not available in this database.</p>")
+    w = r.get("won_mails") or {}
+    out.append("<h3>Won auction mails (purchase evidence)</h3>")
+    if not w.get("available"):
+        out.append("<p>Not available in this database.</p>")
+    elif not w.get("total"):
+        out.append("<p>No won auction mail imported yet.</p>")
+    else:
+        from .wonmails import REASONS
+        out.append(f"<p>{w['total']} mail(s) from {e(_t(w['first_at']))} to"
+                   f" {e(_t(w['last_at']))}: {w['linked']} linked to a purchase,"
+                   f" {w['unlinked']} not linked. A mail never creates a purchase.</p>")
+        out.append("<table cellpadding='3'><tr><th>Reason</th><th>Mails</th></tr>")
+        for reason, n in sorted(w["by_reason"].items()):
+            out.append(f"<tr><td>{e(REASONS.get(reason, reason))}</td><td>{n}</td></tr>")
+        out.append("</table>")
+        if w["unlinked_rows"]:
+            out.append("<table cellpadding='3'><tr><th>Received</th><th>Character</th>"
+                       "<th>Item</th><th>Qty</th><th>Paid</th><th>Why not linked</th></tr>")
+            for u in w["unlinked_rows"]:
+                out.append("<tr>" + "".join(f"<td>{e(str(v))}</td>" for v in (
+                    _t(u["received_at"]), u["character"], u["item_name"] or u["item_id"],
+                    u["quantity"], u["gross"], REASONS.get(u["reason"], u["reason"]))) + "</tr>")
+            out.append("</table>")
     c = r.get("compatibility") or {}
     reads = c.get("app_reads") or {}
     seen = c.get("newest_seen")

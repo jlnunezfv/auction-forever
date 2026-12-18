@@ -113,7 +113,9 @@ DEFAULTS_SHA256 = "f833ca1bc61c752e94d21f51a77cffecedb0c1078184d2e91be36aacccb4b
 # added by 10G.2-D (Sync & health), not economic: display thresholds of the
 # sync page, left out of the pinned digest and checked by value instead
 SYNC_KEYS = {"sync_import_wait_minutes": 15.0, "sync_receipt_wait_hours": 3.0,
-             "sync_data_old_hours": 24.0, "sync_buffer_warn_share": 0.75}
+             "sync_data_old_hours": 24.0, "sync_buffer_warn_share": 0.75,
+             # 10G.4-B (docs/audit/42): won mail evidence linking, not economic
+             "won_mail_window_hours": 3.0, "won_mail_price_tolerance": 1}
 
 
 def defaults_without_sync() -> dict:

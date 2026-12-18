@@ -29,11 +29,13 @@ def test_lists_what_the_database_holds(tmp_path):
     db = HistoryDB(db_path)
     try:
         line = scanner_note.write(db.conn, "eu", str(addons), now=now)
-        assert "free 1 imported scan(s) and 2 mail result(s)" in line
+        assert "free 1 imported scan(s) and 3 mail result(s)" in line
         text, note = _note(addons)
-        # The aborted scan had no rows and the "won" mail is never imported.
+        # The aborted scan had no rows. 10G.4-B: the "won" mail is stored as
+        # purchase evidence (my_won_mails) and acknowledged like the others.
         assert note["scans"] == [f"{SCAN_AT}-Alliance"]
-        assert sorted(note["mails"]["Tester"]) == ["Tester-Forever-1", "Tester-Forever-2"]
+        assert sorted(note["mails"]["Tester"]) == ["Tester-Forever-1", "Tester-Forever-2",
+                                                  "Tester-Forever-3"]
         assert note["prune"] is True and note["formatVersion"] == 1
         assert note["writtenAt"] == now
         toc = (addons / scanner_note.NOTE_ADDON / f"{scanner_note.NOTE_ADDON}.toc").read_text()
