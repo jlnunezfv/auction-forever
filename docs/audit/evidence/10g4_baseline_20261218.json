@@ -1,0 +1,303 @@
+{
+ "app": null,
+ "baseline": {
+  "cutoff": 1797578047,
+  "journal_records_acknowledged": 423,
+  "journal_records_in_ring": 423,
+  "scans_aborted": 4,
+  "scans_complete_acknowledged": 96,
+  "sent": 118,
+  "sent_with_confirmed_execution": 118,
+  "won_mails_pending": 42
+ },
+ "criteria": {
+  "C1": {
+   "instruments_missing": [
+    "won_mail_import",
+    "build_id",
+    "journal_ack_loaded"
+   ],
+   "needs": [],
+   "rule": "0 journal or tev records lost as detected (gaps with cause unknown)",
+   "status": "pass",
+   "value": {
+    "journal_lost_detected": 0
+   }
+  },
+  "C2": {
+   "instruments_missing": [
+    "won_mail_import",
+    "build_id",
+    "journal_ack_loaded"
+   ],
+   "needs": [],
+   "rule": "0 unresolved conflicts; 0 records stored twice",
+   "status": "pass",
+   "value": {
+    "duplicates_and_conflicts": 0
+   }
+  },
+  "C3": {
+   "instruments_missing": [
+    "won_mail_import",
+    "build_id",
+    "journal_ack_loaded"
+   ],
+   "needs": [
+    "app database copy"
+   ],
+   "rule": ">= 95 % imported within 24 h; every imported record acknowledged; tev stage 7 for every run",
+   "status": "not_evaluable",
+   "value": {
+    "pending_over_limit_in_game": 0
+   }
+  },
+  "C4": {
+   "instruments_missing": [
+    "won_mail_import",
+    "build_id",
+    "journal_ack_loaded"
+   ],
+   "needs": [
+    "app database copy"
+   ],
+   "rule": "own auctions and sold mails explained",
+   "status": "not_evaluable",
+   "value": null
+  },
+  "C5": {
+   "instruments_missing": [
+    "won_mail_import",
+    "build_id",
+    "journal_ack_loaded"
+   ],
+   "needs": [],
+   "rule": "every unknown result, aborted scan and overflow has a cause; none is counted as success",
+   "status": "pass",
+   "value": {
+    "aborted_or_failed_scans": {
+     "aborted: The auction house was closed during the scan.": 4
+    },
+    "overflow": {},
+    "unknown_executions": {},
+    "unknown_without_cause": 0
+   }
+  },
+  "C6": {
+   "instruments_missing": [
+    "won_mail_import",
+    "build_id",
+    "journal_ack_loaded"
+   ],
+   "needs": [
+    "list of merged PRs in the week"
+   ],
+   "rule": "no pricing, posting, buying or scanning change in the week: checked on the code (golden tests and the PR list), not in the data",
+   "status": "not_evaluable",
+   "value": null
+  },
+  "C7": {
+   "instruments_missing": [
+    "won_mail_import",
+    "build_id",
+    "journal_ack_loaded"
+   ],
+   "needs": [],
+   "rule": ">= 3 play sessions and >= 30 journal decisions",
+   "status": "pass",
+   "value": {
+    "decisions": 302,
+    "sessions": 32
+   }
+  }
+ },
+ "detectors": {
+  "execution_unknown": {
+   "blind_to": "on the game side, decisions already released from the ring",
+   "measures": "a sent decision whose execution is not confirmed (awaiting, unknown, failed, reversed)",
+   "source": "game ring (decisions still in it); app dj_decision.exec_status (all imported)"
+  },
+  "journal_duplicate": {
+   "blind_to": "a copy under another id (ids are unique by construction)",
+   "measures": "the same id twice in the ring; the same id with another content (dj_conflict)",
+   "source": "game ring; app dj_conflict"
+  },
+  "journal_overflow": {
+   "blind_to": "nothing the addon did not count",
+   "measures": "records the addon could not write, counted by the addon with a cause",
+   "source": "game: dj.overflow; app: dj_gap causes full / serialize / capture / folded / unsupported"
+  },
+  "journal_pending": {
+   "blind_to": "whether the game loaded the acknowledgement (I-1, 10G.4-B); without the database, whether a pending record was imported and not yet published",
+   "measures": "a record in the ring that the Data.lua read does not acknowledge, with its age at that Data.lua",
+   "source": "game ring vs Data.lua journalAck"
+  },
+  "journal_seq_gap": {
+   "blind_to": "records lost after the last seq of a session (a crash before the save): nothing later shows the gap (I-2); sessions never saved at all",
+   "measures": "a seq number missing inside a journal session (neither in the ring nor acknowledged) while a later one exists",
+   "source": "game: dj.ring + Data.lua journalAck; app: dj_gap cause unknown"
+  },
+  "mail_state": {
+   "blind_to": "mails the Scanner never read (mailbox not opened)",
+   "measures": "each mail result kept by the Scanner: acknowledged, waiting, or not imported by design (won mails until A-1)",
+   "source": "game: Scanner mailResults (imported); app my_auction_results / my_mail_skipped"
+  },
+  "own_auction_without_post": {
+   "blind_to": "posts made with another addon or the default UI look the same as a lost record (they are listed, not counted as lost); auctions no scan saw",
+   "measures": "an auction of one of your characters seen in an in-game scan with no Price Broker post of the same character, item, stack and unit price in the 48 h before it (+15 min)",
+   "source": "app: addon_auctions.seller vs my_posts"
+  },
+  "purchase_without_buy_record": {
+   "blind_to": "everything until A-1 is deployed: not measured",
+   "measures": "a won mail with no Buy record",
+   "source": "needs the won mails (A-1, 10G.4-B)"
+  },
+  "sale_without_post": {
+   "blind_to": "sales of auctions posted outside Price Broker look the same",
+   "measures": "a sold mail that pairs with no post (latest reconciliation unknown)",
+   "source": "app: mail_reconciliation + my_auction_results"
+  },
+  "scan_state": {
+   "blind_to": "scans the Scanner no longer keeps (it keeps the newest 100)",
+   "measures": "each scan kept by the Scanner: complete and acknowledged, complete and waiting, aborted or failed (with the Scanner's reason)",
+   "source": "game: Scanner scans (status, reason, rowsImported); app addon_scans"
+  },
+  "tev_receipt": {
+   "blind_to": "see Sync & health (report 33)",
+   "measures": "Test Center records imported, receipt published and loaded (stages 4-7)",
+   "source": "app: tc_event, sync_import_log, sync_publish_log, receipt records"
+  }
+ },
+ "game": {
+  "data_generated_at": 1797577135,
+  "data_read": true,
+  "journal": {
+   "ack_loaded_by_game": "not observable (I-1, 10G.4-B)",
+   "acknowledged": 423,
+   "by_kind": {
+    "D1": 36,
+    "D2": 266,
+    "E1": 36,
+    "E2": 85
+   },
+   "decisions": 302,
+   "denominator": "journal records made in the window and still in the game's ring",
+   "duplicate_conflicts": 0,
+   "duplicate_copies": 0,
+   "gaps_explained_by_overflow": 0,
+   "lost_counted_by_addon": {},
+   "lost_detected": 0,
+   "lost_detected_list": [],
+   "made_in_ring": 423,
+   "malformed": 0,
+   "not_recorded_by_design": {
+    "journal_off_interruptions": 1,
+    "overflow_unsupported": {
+     "causes": {
+      "unsupported:DISENCHANT": 1
+     },
+     "lines": 1,
+     "records": 48
+    }
+   },
+   "pending": 0,
+   "pending_oldest_h": null,
+   "pending_over_limit": 0,
+   "sent": {
+    "by_evidence": {
+     "confirmed": 118
+    },
+    "confirmed_with_other_records": {
+     "reversed": 1,
+     "unknown": 2
+    },
+    "denominator": "decisions sent to the auction house (dispatch sent) still in the ring",
+    "n": 118
+   },
+   "sessions": 32
+  },
+  "mails": {
+   "denominator": "mail results read in the window and kept by the Scanner",
+   "n": 523,
+   "read": true,
+   "states": {
+    "cancelled_acknowledged": 1,
+    "expired_acknowledged": 182,
+    "sold_acknowledged": 298,
+    "won_not_imported_by_design": 42
+   },
+   "won_pending_first": 1796509198,
+   "won_pending_last": 1797346588
+  },
+  "scanner": {
+   "denominator": "scans started in the window and kept by the Scanner",
+   "n": 100,
+   "read": true,
+   "states": {
+    "aborted": 4,
+    "complete_acknowledged": 96
+   },
+   "unknown_by_cause": {
+    "aborted: The auction house was closed during the scan.": 4
+   }
+  }
+ },
+ "header": {
+  "generated_at": 1797578647,
+  "inputs": {
+   "data_sha256": "2cd176d4e12c770ec57056f441291627475ea4bdd30d0fe27a2381d0111471b3",
+   "database": "not given",
+   "price_broker_sha256": "77bcfe2f18f3ae53db17aa4da37190d0e633dd49b269819e399f18bd367b88fe",
+   "scanner_sha256": "3bcb0a57d793198d7378bb796c849fce7a2ff87779e686bf08a3704794619dd2"
+  },
+  "reading": "measured values only; acceptance is the Product Owner's decision",
+  "report_sha256": "5456d82a0128e5ae6ea4c92a587956189b689adc4dfee1d4c590a10fb6845b15",
+  "report_version": "10g4a-1",
+  "window": {
+   "since": null,
+   "until": 1797578047
+  }
+ },
+ "instruments": {
+  "build_id": {
+   "available": false,
+   "since": null,
+   "what": "Build identity in both addons (10G.4-B, A-2)"
+  },
+  "journal_ack": {
+   "available": true,
+   "since": 1797187618,
+   "what": "journalAck in Data.lua (app 2.0.4xx with the journal)"
+  },
+  "journal_ack_loaded": {
+   "available": false,
+   "since": null,
+   "what": "The game records which journalAck it loaded (10G.4-B, I-1)"
+  },
+  "journal_ring": {
+   "available": true,
+   "since": 1797187618,
+   "what": "Decision Journal ring, ids and overflow lines (Price Broker 2.10.0)"
+  },
+  "scanner_mail_ack": {
+   "available": true,
+   "since": "always",
+   "what": "Scanner sold / expired / cancelled mails and the app's note"
+  },
+  "scanner_scan_ack": {
+   "available": true,
+   "since": "always",
+   "what": "Scanner scans and the app's note (rowsImported)"
+  },
+  "tev_receipt": {
+   "available": true,
+   "since": "first load of 2.11.0",
+   "what": "Test Center evidence and receipt v2 (Price Broker 2.11.0)"
+  },
+  "won_mail_import": {
+   "available": false,
+   "since": null,
+   "what": "Won mails stored by the app as purchase evidence (10G.4-B, A-1)"
+  }
+ }
+}
