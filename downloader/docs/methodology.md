@@ -276,21 +276,26 @@ lot's units at the resale price or above:
 units sold at >= resale price in (t - W, t]  >=  share x units of the lot
 ```
 
-Only units bought count: all the units of an auction gone before its end with no sign
-of a cancellation, and the part bought of one cancelled, expired or still listed (timed when
-it ended, else when last seen). Listings never count, so one cheap listing (the bargain the
-flip buys) neither hides nor fakes the support. A flip without support is not sent to the
-buy list, and Why not and the Recent support column say which of three cases it is:
-**stale** (the newest scan is older than 6 h when the statistics
-are computed, checked first because the listings may be gone; or, for a flip without
-support, fewer than 50 % of the window's hours have a scan, which
-assumes hourly downloads), **insufficient** (fewer units bought than the share above of
-the lot, or fewer than 5 auctions with units bought: too few to
-judge) or **fall** (enough sales, but under the resale price; the median price of the
-window is shown). No other resale price is made up. Measured on the flips the app proposed
-in seven statistics runs of 11-19 Dec 2026 (report 44): on the runs of 11-13 Dec, 23 % of
-the proposals sold their lot above the resale price within 24 h; the supported ones 77 %,
-the others 6 %.
+The sales are inferred from the scans (the game confirms none): all the units of an
+auction gone before its end with no sign of a cancellation, and the part bought of one
+cancelled, expired or still listed (timed when it ended, else when last seen). Listings
+never count, so one cheap listing (the bargain the flip buys) neither hides nor fakes the
+support. A flip without support is not recommended and not sent to the buy list
+automatically; it stays in Flips with the near misses, and Why not and the Recent support
+column say which of three cases it is, with the inferred units bought at the resale price
+and the lot: **data out of date** (the newest scan is older than
+6 h when the statistics are computed, checked first because the
+listings may be gone; or, for a flip without support, fewer than 50 %
+of the window's hours have a scan, which assumes hourly downloads), **too little recent
+activity** (fewer units bought than the share above of the lot, or fewer than
+5 auctions with units bought: too few to judge) or **not enough
+recent volume at the resale price** (enough activity, but not that volume at that price:
+after a crash, or in a stable market whose buyers pay less; the median price of the window
+is shown). No other resale price is made up. What you add to the buy list yourself and
+the crafting reagents are not affected. Measured on the flips the app proposed
+in seven statistics runs of 11-19 Dec 2026 (report 44), as a market indicator (the lot's
+units inferred bought above the resale price within the next 24 h): on the runs of
+11-13 Dec, 23 % of the proposals reached it; the supported ones 77 %, the others 6 %.
 
 **Vendor flips**: listings cheaper than what a vendor pays, with at least
 1s 00c profit. **Between auction houses**: buy here, sell in another

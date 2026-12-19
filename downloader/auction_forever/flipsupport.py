@@ -6,10 +6,14 @@ price within the flip's listing time (flipping.HORIZON). The resale price comes
 from the sell-time model and the sales of the last weeks, so after a crash it
 can still sit at the price of before the crash (Earthroot, 18-19 Dec 2026:
 bought at 37c to post at 1s46c while every sale of the day was under 1s).
+It is a check of the automatic flip recommendation only: a flip that fails it
+stays in Flips (near misses) with the reason, and the buy list keeps what you
+add yourself and the crafting reagents as before.
 
 This check asks whether the same thing happened recently: in the last HOURS
 hours (the flip's own horizon by default), did buyers take at least SHARE x the
-lot's units at the resale price or above? Only units bought count: an auction
+lot's units at the resale price or above? Sales are inferred from the
+API scans (no sale is confirmed by the game). Only units bought count: an auction
 that disappeared before its end with no sign of a cancellation (all its units),
 and the part bought of an auction still listed, expired or cancelled (its
 units bought before), the rule of demandfactors.unknown_share. Listings never
@@ -23,9 +27,11 @@ The answer is one of four states; only ``supported`` keeps the flip:
   flip buys may be gone), or the flip is not supported and fewer than
   MIN_COVERAGE of the window's hours have a scan (sales may be missing);
 * ``supported``: enough units sold at the resale price or above;
-* ``insufficient``: too few recent sales to judge (fewer units than SHARE x
-  the lot, or fewer than MIN_SALES sales);
-* ``fall``: enough recent sales, but under the resale price: the price fell.
+* ``low_activity``: too little recent activity to judge (fewer units bought
+  than SHARE x the lot, or fewer than MIN_SALES auctions with units bought);
+* ``low_volume``: enough recent activity, but not enough volume at the resale
+  price. This is what a crash looks like, but also a stable market whose
+  buyers pay less than the resale price: the check does not say why.
 
 The check never makes up another resale price: a flip without support is
 shown as not supported, with its numbers, and is not sent to the buy list.
@@ -39,12 +45,12 @@ from dataclasses import dataclass
 ENABLED = True
 HOURS = 0             # window (hours); 0 = the flip's listing time (flipping.HORIZON)
 SHARE = 1.0           # units sold at or above the resale price / units of the lot
-MIN_SALES = 5         # genuine sales needed to say the price fell (else: too few sales)
+MIN_SALES = 5         # auctions with units bought needed to judge (else: low activity)
 MIN_COVERAGE = 0.5    # share of the window's hours that must have a scan
 MAX_AGE_H = 6.0       # newest scan older than this (hours) when computed: data out of date
 
-SUPPORTED, FALL, STALE, THIN = "supported", "fall", "stale", "insufficient"
-STATES = (SUPPORTED, FALL, STALE, THIN)
+SUPPORTED, LOW_VOLUME, STALE, LOW_ACTIVITY = "supported", "low_volume", "stale", "low_activity"
+STATES = (SUPPORTED, LOW_VOLUME, STALE, LOW_ACTIVITY)
 
 
 def window_hours() -> int:
@@ -56,9 +62,9 @@ def window_hours() -> int:
 class Support:
     state: str
     hours: int                 # window read
-    units_at_target: float     # genuine units sold at the resale price or above
-    units_sold: float          # genuine units sold at any price
-    sales: int                 # genuine sales (auctions with a sale)
+    units_at_target: float     # inferred units bought at the resale price or above
+    units_sold: float          # inferred units bought at any price
+    sales: int                 # auctions with inferred units bought
     median_price: int | None   # unit-weighted median price of those units
     coverage: float            # share of the window's hours with a scan
     age_h: float | None        # newest scan's age when computed (hours)
@@ -74,16 +80,16 @@ class Support:
             return None
         if self.state == STALE:
             if self.age_h is not None and self.age_h > MAX_AGE_H:
-                return (f"resale price not backed: data out of date (newest scan"
-                        f" {self.age_h:.0f} h old)")
-            return (f"resale price not backed: data out of date (only {self.coverage:.0%} of"
-                    f" the last {h} h scanned)")
-        if self.state == THIN:
-            return (f"resale price not backed: too few recent sales ({_n(self.units_sold)}"
-                    f" units in {self.sales} sales in the last {h} h, lot of {_n(units)})")
-        return (f"resale price not backed: price fell (last {h} h: {_n(self.units_sold)} units"
-                f" sold, median {_money(self.median_price)}; {_n(self.units_at_target)} at"
-                f" {_money(resell)} or more, lot of {_n(units)})")
+                return f"Data out of date: newest scan {self.age_h:.0f} h old"
+            return f"Data out of date: only {self.coverage:.0%} of the last {h} h scanned"
+        if self.state == LOW_ACTIVITY:
+            return (f"Too little recent activity: last {h} h, {_n(self.units_sold)} inferred"
+                    f" units bought in {self.sales} auctions, {_n(self.units_at_target)} at"
+                    f" {_money(resell)} or more, lot of {_n(units)}")
+        return (f"Not enough recent volume at the resale price: last {h} h,"
+                f" {_n(self.units_at_target)} inferred units bought at {_money(resell)} or more,"
+                f" lot of {_n(units)} ({_n(self.units_sold)} bought in all, median"
+                f" {_money(self.median_price)})")
 
     def fields(self) -> dict:
         return {"flip_support": self.state, "flip_support_units": self.units_at_target,
@@ -136,9 +142,9 @@ def evaluate(sales: list[tuple[int, int, float]], scans: list[int], t_end: int,
     elif coverage < MIN_COVERAGE:
         state = STALE
     elif sold < SHARE * units or len(recent) < MIN_SALES:
-        state = THIN
+        state = LOW_ACTIVITY
     else:
-        state = FALL
+        state = LOW_VOLUME
     return Support(state, h, at_target, sold, len(recent), median, coverage,
                    round(age, 2) if age is not None else None)
 

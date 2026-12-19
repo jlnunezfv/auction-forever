@@ -1,14 +1,16 @@
 """Recent support of a flip's resale price (flipsupport.py, report 44).
 
-The scenarios the check must tell apart: a crash with recent sales (fall), a
-gradual decline, an isolated bargain in a stable market (still supported),
-an item that rarely sells (insufficient) and data out of date (stale)."""
+The scenarios the check must tell apart: a crash with recent sales and a
+stable market whose buyers pay less than the resale price (both: not enough
+recent volume at the resale price), a gradual decline, an isolated bargain in
+a stable market (still supported), an item that rarely sells (too little
+recent activity) and data out of date (stale)."""
 
 import sqlite3
 
 import pytest
 
-from auction_forever import broker_export, dbfiles, flipping, flipsupport as fs, kpis, tuning
+from auction_forever import broker_export, dbfiles, market, flipping, flipsupport as fs, kpis, tuning
 from auction_forever.history import HistoryDB
 
 H = 3600
@@ -35,22 +37,47 @@ def test_window_is_the_flip_horizon_unless_set():
     assert fs.window_hours() == 12
 
 
-def test_crash_with_recent_sales_is_a_fall():
+def test_crash_with_recent_sales_lacks_volume_at_the_resale_price():
     # Earthroot: sold at 1s30+ until a few days ago, every sale of the last day under 60c
     sales = sales_every_hour(lambda i: 40 if i < 24 else 130)
     s = fs.evaluate(sales, HOURLY, T_END, T_END + 300, 4302, 146)
-    assert s.state == fs.FALL and not s.ok
+    assert s.state == fs.LOW_VOLUME and not s.ok
     assert s.units_sold == 24 * 200 and s.units_at_target == 0 and s.sales == 24
     assert s.median_price == 40 and s.coverage == 1.0
-    why = s.why(4302, 146)
-    assert why.startswith("resale price not backed: price fell")
-    assert "4,800 units sold, median 40c" in why and "0 at 1s 46c or more, lot of 4,302" in why
+    assert s.why(4302, 146) == (
+        "Not enough recent volume at the resale price: last 24 h, 0 inferred units bought at"
+        " 1s 46c or more, lot of 4,302 (4,800 bought in all, median 40c)")
+
+
+def test_stable_market_without_volume_at_the_target_is_not_recommended():
+    # an active, stable market (95c to 1s 05c every hour, no fall at all) whose buyers
+    # take only a few hundred units a day at 1s 05c: a lot of 2,000 is not backed there
+    sales = sales_every_hour(lambda i: 95 + (i % 11), units=100)
+    s = fs.evaluate(sales, HOURLY, T_END, T_END, 2000, 105)
+    assert s.state == fs.LOW_VOLUME and s.units_sold == 2400 and s.units_at_target == 200
+    assert s.why(2000, 105).startswith("Not enough recent volume at the resale price:")
+    assert "price fell" not in s.why(2000, 105)
+    # the same market backs a target its buyers pay
+    assert fs.evaluate(sales, HOURLY, T_END, T_END, 2000, 96).ok
+
+
+def test_earthroot_at_19_17_stays_blocked():
+    """Earthroot, 18 Dec 2026 19:17 UTC, the flip that was bought (4,302 units to post at
+    1s 46c), with what the scans had shown by then (report 44): 15,234 inferred units bought
+    in 874 auctions in the 24 h before, 225 of them at 1s 46c or more."""
+    sales = [(T_END - (i % 24) * H - 60, 60 + i % 12, 17.0) for i in range(873)]
+    sales.append((T_END - 5 * H, 146, 225.0))
+    scans = [T_END - i * H for i in range(24)]
+    s = fs.evaluate(sales, scans, T_END, 1_797_621_510, 4302, 146)
+    assert s.state == fs.LOW_VOLUME and s.sales == 874
+    assert round(s.units_sold) == 15_066 and s.units_at_target == 225
+    assert "225 inferred units bought at 1s 46c or more, lot of 4,302" in s.why(4302, 146)
 
 
 def test_gradual_decline_blocks_a_target_above_the_recent_prices():
     # 1c lower every hour: 150c two days ago, 127c to 104c in the last day
     sales = sales_every_hour(lambda i: 104 + i)
-    assert fs.evaluate(sales, HOURLY, T_END, T_END, 1000, 145).state == fs.FALL
+    assert fs.evaluate(sales, HOURLY, T_END, T_END, 1000, 145).state == fs.LOW_VOLUME
     # the same market still backs a target its recent buyers paid
     s = fs.evaluate(sales, HOURLY, T_END, T_END, 1000, 115)
     assert s.state == fs.SUPPORTED and s.units_at_target == 13 * 200
@@ -70,23 +97,24 @@ def test_low_liquidity_item_is_insufficient_not_a_fall():
     # gear that sold twice in a day, under the resale price
     s = fs.evaluate([(T_END - 3 * H, 9000, 1), (T_END - 20 * H, 8500, 1)], HOURLY, T_END,
                     T_END, 1, 12000)
-    assert s.state == fs.THIN
-    assert "too few recent sales (2 units in 2 sales in the last 24 h, lot of 1)" in s.why(1, 12000)
+    assert s.state == fs.LOW_ACTIVITY
+    assert s.why(1, 12000) == ("Too little recent activity: last 24 h, 2 inferred units bought"
+                                " in 2 auctions, 0 at 1g 20s 00c or more, lot of 1")
     # nothing sold at all
-    assert fs.evaluate([], HOURLY, T_END, T_END, 1, 12000).state == fs.THIN
+    assert fs.evaluate([], HOURLY, T_END, T_END, 1, 12000).state == fs.LOW_ACTIVITY
     # enough sales but fewer units than the lot
     few = sales_every_hour(lambda i: 50, units=10, hours=24)
-    assert fs.evaluate(few, HOURLY, T_END, T_END, 1000, 100).state == fs.THIN
+    assert fs.evaluate(few, HOURLY, T_END, T_END, 1000, 100).state == fs.LOW_ACTIVITY
 
 
 def test_out_of_date_data_is_stale():
     sales = sales_every_hour(lambda i: 40)
     # the newest scan is 10 h old when the statistics are computed
     s = fs.evaluate(sales, HOURLY, T_END, T_END + 10 * H, 1000, 146)
-    assert s.state == fs.STALE and "newest scan 10 h old" in s.why(1000, 146)
+    assert s.state == fs.STALE and s.why(1000, 146) == "Data out of date: newest scan 10 h old"
     # only 5 of the window's 24 hours were scanned
     s = fs.evaluate(sales, HOURLY[:5], T_END, T_END, 1000, 146)
-    assert s.state == fs.STALE and "only 21% of the last 24 h scanned" in s.why(1000, 146)
+    assert s.why(1000, 146) == "Data out of date: only 21% of the last 24 h scanned"
     # out-of-date data block even a supported target: the listings may be gone
     assert fs.evaluate(sales, HOURLY, T_END, T_END + 10 * H, 1000, 40).state == fs.STALE
     # few scans but the sales are there: supported
@@ -122,8 +150,8 @@ def test_apply_turns_the_flip_off_and_keeps_its_resale_price():
     fs.apply(f, s)
     fields = flipping.to_fields(f, None, None)
     assert fields["flip_ok"] == 0 and fields["flip_resell"] == 146   # no new price made up
-    assert "resale price not backed: price fell" in fields["flip_why"]
-    assert s.fields() == {"flip_support": "fall", "flip_support_units": 0,
+    assert fields["flip_why"].startswith("Not enough recent volume at the resale price")
+    assert s.fields() == {"flip_support": "low_volume", "flip_support_units": 0,
                           "flip_recent_units": 4800, "flip_recent_median": 40}
     ok = flipping.Flip(units=10, resell=40, ok=True)
     fs.apply(ok, fs.evaluate(sales_every_hour(lambda i: 40), HOURLY, T_END, T_END, 10, 40))
@@ -163,7 +191,7 @@ def test_check_reads_only_genuine_sales_of_the_item(tmp_path):
         _auction(conn, 10 + i, 40, 500, T_END - i * H)
     s = fs.check(conn, "eu", (114,), (2449, ""), T_END, T_END, 2000, 146)
     assert (s.state, s.units_sold, s.sales, s.units_at_target, s.coverage) == \
-        (fs.FALL, 3000, 6, 0, 1.0)
+        (fs.LOW_VOLUME, 3000, 6, 0, 1.0)
     # units bought of auctions not counted above: a part bought before a
     # cancellation, a part bought of one that expired, of one still listed
     _auction(conn, 30, 150, 3000, T_END - H, cancel="undercut", bought=400)
@@ -218,12 +246,20 @@ def test_market_flips_carry_the_support_and_stay_off_the_buy_list(tmp_path, monk
                             " flip_support_units, flip_recent_units FROM item_kpis"
                             " WHERE scope='pve_alliance' AND item_id=?", (ORE,)).fetchone()
 
-    targets["resell"] = 100_000            # far above every sale
+    targets["resell"] = 100_000            # far above every sale of a stable market
     row = flip_row()
     assert row["flip_ok"] == 0 and row["flip_resell"] == 100_000
-    assert row["flip_support"] in (fs.FALL, fs.THIN) and row["flip_support_units"] == 0
-    assert "resale price not backed" in row["flip_why"]
+    assert row["flip_support"] == fs.LOW_VOLUME and row["flip_support_units"] == 0
+    assert row["flip_why"].startswith("Not enough recent volume at the resale price: last"
+                                      " 24 h, 0 inferred units bought at 10g 00s 00c or more,"
+                                      " lot of 20")
     assert not on_buy_list()
+    # still shown in Flips with the near misses, with the units and the reason
+    near = market.MarketData(tmp_path / "history.db").opportunities(
+        market.Context("pve_alliance"), grades=tuple("ABCDEF"), near=True)
+    shown = [r for r in near if r["item_id"] == ORE]
+    assert shown and shown[0]["flip_support"] == fs.LOW_VOLUME
+    assert shown[0]["flip_support_units"] == 0 and shown[0]["flip_units"] == 20
     targets["resell"] = 90                 # under the 1s the market sells at
     row = flip_row()
     assert row["flip_support"] == fs.SUPPORTED and row["flip_support_units"] >= 20
