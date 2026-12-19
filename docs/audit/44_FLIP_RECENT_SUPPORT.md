@@ -156,7 +156,8 @@ Scope (product owner, 19 Dec): the check applies to the **automatic** flip
 recommendation only (`flip_ok`, and so `broker_export.shopping` with AUTO_BUY_LIST).
 A flip it turns off stays in Flips with the near misses ("Show near misses"), with
 the state, the inferred units bought at the resale price ("Bought at resale"), the lot
-("Buy units") and the reason in Why not. What the player adds to the buy list
+("Buy units") and the reason in Why not (the low-activity and low-volume texts repeat the
+units at the resale price and the lot; the stale texts give the age or the coverage). What the player adds to the buy list
 (`my_shopping`) and the crafting reagents are not affected. The check never makes up a
 new resale price: the flip keeps its numbers. `low_activity` blocks too (product owner
 decision, 19 Dec).
@@ -247,15 +248,19 @@ window ends at the run's scan, only what the scans had shown by then):
 The Why not text at 19:17 (`pit1917.json`, head code): "Not enough recent volume at the
 resale price: last 24 h, 225 inferred units bought at 1s 46c or more, lot of 4,302
 (15,234 bought in all, median 66c)". The unit test `test_earthroot_at_19_17_stays_blocked`
-keeps this case.
+keeps this case with the same totals (15,234 units in 874 auctions, 225 at the target,
+median 66c, 23 of 24 hours scanned; the individual prices are synthetic) and checks the
+same text.
 
 **Normal path after the update** (`claude-e2e.py`, `e2e-before.json`,
 `e2e-after.json`): on the real databases (read-only, the settings of the app's latest
 run `1797672548-99e732f3a600`, app 2.0.567), the statistics were computed aside in a
 sandbox as the statistics job does (`kpis.compute_kpis(prepare=False)`), then the Price
 Broker Data.lua was written from them (`broker_export.collect` + `write`) into a
-scratch AddOns folder and its automatic buy list read back. Same data, same code, the
-check off and on:
+scratch AddOns folder and its automatic buy list read back. Same data, same code, two
+runs a few minutes apart: with the check on, and with the check off (`claude-e2e.py ...
+off`, which sets `flip_support` False on top of the run's settings; the recorded run set
+the same value by overriding its default, before the switch was added to the script):
 
 | | Earthroot | Briarthorn | Fadeleaf | Mountain Silversage | Data.lua `shopping`, source flip |
 |---|---|---|---|---|---|
@@ -288,8 +293,8 @@ list, a supported one is.
 
 Earthroot, Briarthorn, Fadeleaf and Mountain Silversage are registered as discarded
 flips with the 19 Dec data (all four "not enough recent volume at the resale price"):
-`/mnt/project-files/flipsupport/DISCARDED_FLIPS.md` (project files). The app's
-databases were not changed.
+`docs/audit/evidence/44_flipsupport/DISCARDED_FLIPS.md` (also in the project files). The
+app's databases were not changed.
 
 ## 9. Limitations
 
@@ -348,4 +353,12 @@ An independent review of `b3095b9` approved with remarks (no blocker). Changes m
   API sales named as inferred, inferred partial purchases included.
 * Tests added: stable market with enough activity but not enough volume at the target;
   Earthroot at 19:17. Normal path checked (§7).
+
+Focused review of `93a2ff5` (independent): approve with remarks, no blocker. Fixed in
+the next commit: the Earthroot 19:17 test now uses the real totals and coverage and
+checks the full text; the e2e script has its on/off switch; the docs say which texts
+carry the units and the lot; "genuine" wording in two docstrings; register paths; a
+test that an entry you add to the buy list stays there while the automatic flip of the
+same item is blocked. Kept as is: a busy market whose total bought is just under the
+lot reads "too little recent activity" (the numbers are in the text).
 

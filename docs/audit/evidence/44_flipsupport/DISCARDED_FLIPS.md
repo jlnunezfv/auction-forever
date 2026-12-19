@@ -35,5 +35,5 @@ Mountain Silversage at 13:25 on 18 Dec had really sold above its resale price in
 previous day; the check cannot see a crash that has not happened yet. From 19 Dec it
 is blocked.
 
-Files: results/pit1325.json, results/pit1917.json, results/pit0728.json
-(scripts/claude-fs-check.py, read-only on the history database).
+Files (next to this one in docs/audit/evidence/44_flipsupport/): pit1325.json,
+pit1917.json, pit0728.json (claude-fs-check.py, read-only on the history database).

@@ -27,7 +27,7 @@ def defaults(monkeypatch):
 
 
 def sales_every_hour(price_of_hour, units=200, hours=48):
-    """One genuine sale per hour: (time, unit price, units)."""
+    """One inferred sale per hour: (time, unit price, units)."""
     return [(T_END - i * H, price_of_hour(i), units) for i in range(hours)]
 
 
@@ -63,15 +63,19 @@ def test_stable_market_without_volume_at_the_target_is_not_recommended():
 
 def test_earthroot_at_19_17_stays_blocked():
     """Earthroot, 18 Dec 2026 19:17 UTC, the flip that was bought (4,302 units to post at
-    1s 46c), with what the scans had shown by then (report 44): 15,234 inferred units bought
-    in 874 auctions in the 24 h before, 225 of them at 1s 46c or more."""
-    sales = [(T_END - (i % 24) * H - 60, 60 + i % 12, 17.0) for i in range(873)]
+    1s 46c), with the totals the scans had shown by then (report 44, pit1917.json): 15,234
+    inferred units bought in 874 auctions in the 24 h before, 225 of them at 1s 46c or more,
+    median 66c, 23 of the window's 24 hours scanned. The prices of the other auctions are
+    spread around the median (the real ones are in the history database)."""
+    sales = [(T_END - (i % 24) * H - 60, 60 + i % 13, 15_009 / 873) for i in range(873)]
     sales.append((T_END - 5 * H, 146, 225.0))
-    scans = [T_END - i * H for i in range(24)]
+    scans = [T_END - i * H for i in range(24) if i != 7]
     s = fs.evaluate(sales, scans, T_END, 1_797_621_510, 4302, 146)
-    assert s.state == fs.LOW_VOLUME and s.sales == 874
-    assert round(s.units_sold) == 15_066 and s.units_at_target == 225
-    assert "225 inferred units bought at 1s 46c or more, lot of 4,302" in s.why(4302, 146)
+    assert s.state == fs.LOW_VOLUME and s.sales == 874 and round(s.coverage, 3) == 0.958
+    assert round(s.units_sold) == 15_234 and s.units_at_target == 225 and s.median_price == 66
+    assert s.why(4302, 146) == (   # as pit1917.json shows it for the real data
+        "Not enough recent volume at the resale price: last 24 h, 225 inferred units bought at"
+        " 1s 46c or more, lot of 4,302 (15,234 bought in all, median 66c)")
 
 
 def test_gradual_decline_blocks_a_target_above_the_recent_prices():
@@ -260,6 +264,15 @@ def test_market_flips_carry_the_support_and_stay_off_the_buy_list(tmp_path, monk
     shown = [r for r in near if r["item_id"] == ORE]
     assert shown and shown[0]["flip_support"] == fs.LOW_VOLUME
     assert shown[0]["flip_support_units"] == 0 and shown[0]["flip_units"] == 20
+    # what you add to the buy list yourself stays there: only the automatic flip goes
+    conn.execute("INSERT INTO my_shopping (region, market, item_id, suffix, max_price, units,"
+                 " resell, added_at) VALUES ('eu', 'pve_alliance', ?, '', 80, 5, 120, 1)",
+                 (ORE,))
+    conn.commit()
+    mine = [r for r in broker_export.shopping(conn, "eu") if r["itemID"] == ORE]
+    assert [r["source"] for r in mine] == ["list"]
+    conn.execute("DELETE FROM my_shopping")
+    conn.commit()
     targets["resell"] = 90                 # under the 1s the market sells at
     row = flip_row()
     assert row["flip_support"] == fs.SUPPORTED and row["flip_support_units"] >= 20

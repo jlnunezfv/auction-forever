@@ -3,13 +3,16 @@ real databases: statistics computed aside (sandbox, as statsjob.py does) for a
 few items, then the Price Broker Data.lua written from them (broker_export.collect
 + write) into a scratch folder, and its automatic buy list read back.
 
-usage: claude-e2e.py <code dir> <data dir> <work dir> <out dir> item,item,...
+usage: claude-e2e.py <code dir> <data dir> <work dir> <out dir> item,item,... [off]
+With "off" the recent-support check is turned off (flip_support False on top of the
+run's settings): the "before" run of report 44 §7 (e2e-before.json).
 The real databases are attached with immutable=1 (never written; WAL not read).
 Nothing is published: the sandbox's tables are read in place."""
 import json, sys, time, re
 from pathlib import Path
 code, data, work, out = (Path(a) for a in sys.argv[1:5])
 items = {int(x) for x in sys.argv[5].split(",")}
+CHECK_OFF = len(sys.argv) > 6 and sys.argv[6] == "off"
 sys.path.insert(0, str(code))
 from auction_forever import dbfiles, sandbox, kpis, analysis, broker_export, flipsupport, tuning
 
@@ -50,7 +53,8 @@ with sandbox.open_sandbox(data / "history.db", work) as box:
     srow = box.execute("SELECT run_id, settings, app_version FROM kpi_snapshot_runs"
                        " ORDER BY started_at DESC LIMIT 1").fetchone()
     tuning.apply({**tuning.defaults(), **{k: v for k, v in json.loads(srow[1]).items()
-                                          if k in tuning.defaults()}})
+                                          if k in tuning.defaults()},
+                  **({"flip_support": False} if CHECK_OFF else {})})
     # In the app, opening the database (history.HistoryDB) adds the new item_kpis columns
     # before the statistics run; the real files are read-only here, so the shadow copy gets
     # them the same way (kpis.V2_TYPES).

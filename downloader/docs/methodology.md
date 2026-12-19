@@ -282,8 +282,8 @@ cancelled, expired or still listed (timed when it ended, else when last seen). L
 never count, so one cheap listing (the bargain the flip buys) neither hides nor fakes the
 support. A flip without support is not recommended and not sent to the buy list
 automatically; it stays in Flips with the near misses, and Why not and the Recent support
-column say which of three cases it is, with the inferred units bought at the resale price
-and the lot: **data out of date** (the newest scan is older than
+column say which of three cases it is (for the last two with the inferred units bought at
+the resale price and the lot): **data out of date** (the newest scan is older than
 6 h when the statistics are computed, checked first because the
 listings may be gone; or, for a flip without support, fewer than 50 %
 of the window's hours have a scan, which assumes hourly downloads), **too little recent

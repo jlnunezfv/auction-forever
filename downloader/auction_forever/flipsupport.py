@@ -114,8 +114,8 @@ def _money(copper: int | None) -> str:
 
 def evaluate(sales: list[tuple[int, int, float]], scans: list[int], t_end: int,
              now: int | None, units: int, resell: int) -> Support:
-    """sales: (time noticed, unit price, units) of the genuine sales of the
-    item; scans: times of the market's scans; t_end: the newest scan (the
+    """sales: (time, unit price, units bought) of the inferred sales of the
+    item (recent_sales); scans: times of the market's scans; t_end: the newest scan (the
     time of the statistics); now: when they are computed (None: t_end)."""
     h = window_hours()
     start = t_end - h * 3600
