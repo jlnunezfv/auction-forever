@@ -96,6 +96,7 @@ FR = "auction_forever.freshness"
 PR = "auction_forever.profiling"
 FL = "auction_forever.flipresults"
 FB = "auction_forever.flipbudget"
+FS = "auction_forever.flipsupport"
 SR = "auction_forever.sellresults"
 CK = "auction_forever.checks"
 BT = "auction_forever.backtest"
@@ -639,6 +640,27 @@ PARAMS: tuple[Param, ...] = (
           "Quant review 8: with thousands of items some look cheap by chance. Only flips that"
           " pass a Benjamini-Hochberg test at this false discovery rate stay clear (0 = off).",
           ((F, "FDR", 1),)),
+    Param("flip_support", "flip", "Resale price must have sold recently", True, "bool",
+          help="A flip is shown and sent to the buy list only when, in the recent window"
+               " below, buyers took at least the lot's units at its resale price or above"
+               " (genuine sales, never listings). Otherwise Why not says whether the price"
+               " fell, the data is out of date or there were too few sales to judge.",
+          targets=((FS, "ENABLED", 1),)),
+    Param("flip_support_hours", "flip", "Recent support: window", 0, "hours", 0, 168,
+          "Hours of sales read (0 = the flip's own listing time, Sell again within).",
+          ((FS, "HOURS", 1),)),
+    Param("flip_support_share", "flip", "Recent support: units sold at the resale price", 1.0,
+          "pct", 0.05, 10, "Share of the lot's units that must have sold at the resale price"
+          " or above in the window (100 % = the whole lot).", ((FS, "SHARE", 1),)),
+    Param("flip_support_min_sales", "flip", "Recent support: sales to say the price fell", 5,
+          "int", 1, 1000, "With fewer genuine sales in the window, a flip without support is"
+          " 'too few recent sales' rather than 'price fell'.", ((FS, "MIN_SALES", 1),)),
+    Param("flip_support_coverage", "flip", "Recent support: hours scanned at least", 0.5, "pct",
+          0, 1, "Share of the window's hours that must have a scan; fewer: data out of date.",
+          ((FS, "MIN_COVERAGE", 1),)),
+    Param("flip_support_max_age", "flip", "Recent support: data out of date after", 6.0,
+          "hours", 0.5, 168, "Newest scan older than this when the statistics are computed:"
+          " data out of date.", ((FS, "MAX_AGE_H", 1),)),
     Param("myflip_group_minutes", "flip", "My flips: one flip = purchases within (minutes)",
           60, "int", 0, 1440,
           "Purchases of the same item by the same character this close together are one"

@@ -112,6 +112,11 @@ V2_TYPES = {
     # conditioned on a price; gearprice.COLUMNS gear_chance_src)
     "rec_prob_src": "TEXT",
     "flip_fill": "REAL",
+    # 2026-12-19 recent support of the resale price (flipsupport.py): supported / fall /
+    # stale / insufficient, units sold at the resale price or above, units sold and their
+    # median price in the window
+    "flip_support": "TEXT", "flip_support_units": "REAL", "flip_recent_units": "REAL",
+    "flip_recent_median": "INTEGER",
     # 2026-12-12 pricing phase 1: gear by item + suffix (gearprice.py, section 21)
     **gearprice.COLUMNS,
     # 2026-12-12 pricing phase 3: measured chances (filltable.py, section 23)
@@ -1291,7 +1296,7 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
             market_k = finals.pop(market_key, None) or _finals(pool, now)
             analysis.market_v2(conn, reg, market_key, used, pool, market_k, region_k,
                                note=lambda text, name=name: tick(f"{name}: {text}",
-                                                                 advance=False))
+                                                                 advance=False), now=now)
             tick()
             rows += _rows(reg, market_key, market_k)
         rows += _rows(reg, "all", region_k)

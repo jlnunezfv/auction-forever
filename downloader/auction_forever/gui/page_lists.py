@@ -71,6 +71,12 @@ class OpportunitiesPage(Page):
                 " flip's listing time at that price (calibrated)"),
             Col("flip_profit", "Net profit", "money", "Expected profit after the cut, the"
                 " deposits and the unsold units", 120),
+            Col("flip_support", "Recent support", tip="Did the resale price sell recently?"
+                " supported: buyers took the lot's units at that price or above in the last"
+                " hours; fall: they bought, but cheaper; stale: data out of date; insufficient:"
+                " too few sales to judge (Settings, Flipping, Recent support)", width=110),
+            Col("flip_recent_median", "Recent sales at", "money", "Median price of the units"
+                " sold in the recent support window", 115, pro=True),
             Col("flip_roi", "Return", "signed", "Net profit / cost", pro=True),
             Col("flip_cvar", "Bad case", "money", "Average result of the worst outcomes"
                 " (CVaR): what you lose when it goes wrong", 120, pro=True),

@@ -1,0 +1,64 @@
+{
+ "cut": 1797621439,
+ "now": 1797621510,
+ "db": "/sessions/rcw-01lu5zftz7wefsl2et2qrxw2/mnt/ADDON JLN AUCTION FOREVER/history.db",
+ "scans": 24,
+ "flips": [
+  {
+   "item": 2449,
+   "units": 4302,
+   "resell": 146,
+   "state": "fall",
+   "why": "resale price not backed: price fell (last 24 h: 14,781 units sold, median 65c; 221 at 1s 46c or more, lot of 4,302)",
+   "flip_support": "fall",
+   "flip_support_units": 221,
+   "flip_recent_units": 14781,
+   "flip_recent_median": 65,
+   "sales": 860,
+   "coverage": 1.0,
+   "age_h": 0.02
+  },
+  {
+   "item": 2450,
+   "units": 3637,
+   "resell": 188,
+   "state": "fall",
+   "why": "resale price not backed: price fell (last 24 h: 11,114 units sold, median 86c; 0 at 1s 88c or more, lot of 3,637)",
+   "flip_support": "fall",
+   "flip_support_units": 0,
+   "flip_recent_units": 11114,
+   "flip_recent_median": 86,
+   "sales": 660,
+   "coverage": 1.0,
+   "age_h": 0.02
+  },
+  {
+   "item": 3818,
+   "units": 2022,
+   "resell": 644,
+   "state": "fall",
+   "why": "resale price not backed: price fell (last 24 h: 6,185 units sold, median 3s 80c; 504 at 6s 44c or more, lot of 2,022)",
+   "flip_support": "fall",
+   "flip_support_units": 504,
+   "flip_recent_units": 6185,
+   "flip_recent_median": 380,
+   "sales": 563,
+   "coverage": 1.0,
+   "age_h": 0.02
+  },
+  {
+   "item": 13465,
+   "units": 1902,
+   "resell": 647,
+   "state": "supported",
+   "why": null,
+   "flip_support": "supported",
+   "flip_support_units": 10407,
+   "flip_recent_units": 20466,
+   "flip_recent_median": 748,
+   "sales": 383,
+   "coverage": 1.0,
+   "age_h": 0.02
+  }
+ ]
+}

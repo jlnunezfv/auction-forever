@@ -34,6 +34,12 @@ SKIP_TABLES = ("meta", "kpi_rollup_state", "auction_reopenings", "lifecycle_base
                "my_won_mails")   # 10G.4-B: purchase evidence, read by no statistic or export
 SKIP_COLUMNS = ("computed_at", "download_seconds", "changed_at", "started_at", "published_at",
                 "available_at")
+# item_kpis columns added after the golden commit (additive, report 44: the
+# flips' recent support): left out of the digests, so the comparison checks
+# that every column the golden knows is unchanged
+ADDED_KPI_COLUMNS = ("flip_support", "flip_support_units", "flip_recent_units",
+                     "flip_recent_median")
+LAST_ADDED: dict = {}   # their values in the last run(), per column
 
 
 def _auction(aid, item, qty, time_left, price, bonus=None, suffix=None):
@@ -96,6 +102,8 @@ def run(db_path) -> dict:
     kpis.prepare_kpis(db.conn)
     kpis.compute_kpis(db.conn, "eu", now=last, prepare=False)
     rows = correctionimpact.kpi_rows(db.conn, "eu")
+    LAST_ADDED.clear()
+    LAST_ADDED.update({c: [r.pop(c, None) for r in rows.values()] for c in ADDED_KPI_COLUMNS})
     out = digest(db.conn)
     out["statistics"] = _hash(sorted(rows.items()))
     out["export"] = _hash(sorted(correctionimpact.exported(rows).items()))
@@ -137,7 +145,8 @@ def digest(conn) -> dict:
             if table in SKIP_TABLES:
                 continue
             cols = [r[1] for r in conn.execute(f"PRAGMA {schema}.table_info({table})")
-                    if r[1] not in SKIP_COLUMNS]
+                    if r[1] not in SKIP_COLUMNS
+                    and not (table == "item_kpis" and r[1] in ADDED_KPI_COLUMNS)]
             rows = sorted(tuple(round(x, 9) if isinstance(x, float) else x for x in r)
                           for r in conn.execute(f"SELECT {', '.join(cols)} FROM"
                                                 f" {schema}.{table}"))
