@@ -1,0 +1,173 @@
+{
+ "item": 2449,
+ "cut": 1797621510,
+ "approx": [
+  "outcome / cancel signal / p_sold of the auctions ended before the cut are read as they are now (reclassified later in place)",
+  "units of an auction partly bought later are read as its units left now",
+  "the hour of the cut holds the sales noticed by later scans of that hour",
+  "market-wide hazard model and calibration taken from /sessions/rcw-01lu5zftz7wefsl2et2qrxw2/mnt/ADDON JLN AUCTION FOREVER/stats.db",
+  "capital: your gold and holdings read now"
+ ],
+ "settings_from": {
+  "run": "1797600288-d39dd695306f",
+  "app_version": "2.0.535"
+ },
+ "t_end": 1797621439,
+ "k": {
+  "p25": 89,
+  "p50": 106,
+  "p75": 126,
+  "p90": 145,
+  "floor_price": 89,
+  "velocity_per_hour": 614.1095189367526,
+  "min_price_now": 40,
+  "buy_vwap": 56,
+  "buy_units": 1474,
+  "listed_units": 15133,
+  "sold_units": 203447.48959866934,
+  "ended_auctions": 21660,
+  "auctions_with_sale": 13253,
+  "cancelled_units": 50413,
+  "window_hours": 331.2886111111111
+ },
+ "fair": {
+  "price": 96,
+  "sigma": 0.038807333440332485,
+  "half_life_h": 7.51410922576059,
+  "points": 20,
+  "series": [
+   [
+    20786,
+    147.8
+   ],
+   [
+    20787,
+    152.9
+   ],
+   [
+    20788,
+    131.8
+   ],
+   [
+    20789,
+    134.5
+   ],
+   [
+    20790,
+    128.8
+   ],
+   [
+    20791,
+    137.7
+   ],
+   [
+    20792,
+    21351.3
+   ],
+   [
+    20793,
+    194.7
+   ],
+   [
+    20794,
+    134.6
+   ],
+   [
+    20795,
+    125.4
+   ],
+   [
+    20796,
+    109.1
+   ],
+   [
+    20797,
+    105.4
+   ],
+   [
+    20798,
+    99.5
+   ],
+   [
+    20799,
+    87.8
+   ],
+   [
+    20800,
+    106.6
+   ],
+   [
+    20801,
+    152.8
+   ],
+   [
+    20802,
+    81.4
+   ],
+   [
+    20803,
+    88.5
+   ],
+   [
+    20804,
+    106.6
+   ],
+   [
+    20805,
+    84.1
+   ]
+  ]
+ },
+ "regime": {
+  "value": 0,
+  "days": {
+   "20794": 118.6,
+   "20795": 109.4,
+   "20796": 103.8,
+   "20797": 96.6,
+   "20798": 89.9,
+   "20799": 81.2,
+   "20800": 89.9,
+   "20801": 88.9,
+   "20802": 72.0,
+   "20803": 76.2,
+   "20804": 102.3,
+   "20805": 61.1
+  }
+ },
+ "hazard_from": {
+  "db": "/sessions/rcw-01lu5zftz7wefsl2et2qrxw2/mnt/ADDON JLN AUCTION FOREVER/stats.db",
+  "stored_at": 1797665247
+ },
+ "target_24h": 0.85,
+ "flip": {
+  "fair_value": 96,
+  "fair_sigma": 0.038807333440332485,
+  "flip_z": -13.830311625470232,
+  "half_life_h": 7.51410922576059,
+  "flip_units": 4302,
+  "flip_max_buy": 59,
+  "flip_cost": 248861,
+  "flip_resell": 145,
+  "flip_prob": 0.9096778109098466,
+  "flip_profit": 331048,
+  "flip_roi": 1.330252474867585,
+  "flip_exit_h": 24.0,
+  "flip_cvar": 203225,
+  "flip_kelly": null,
+  "flip_score": 8374.726190476189,
+  "flip_ok": 1,
+  "flip_why": "",
+  "flip_fill": 0.6071428571428571
+ },
+ "demand": {
+  "q24": [
+   10468.73844226157,
+   14342.42515544897,
+   22606.159446056867
+  ],
+  "daily": 14948.44531547796,
+  "n_eff": 42.10116050530823
+ },
+ "price_24h_80": 145
+}

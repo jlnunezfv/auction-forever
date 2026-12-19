@@ -21,6 +21,8 @@ def test_the_flag_off_equals_the_previous_main_commit(tmp_path, monkeypatch):
     ours = flag_off_scenario.run(tmp_path / "history.db")
     assert golden["commit"].startswith("fd7a9a2")
     assert set(ours) == set(golden["digests"])
+    # report 44: the added flip support columns hold nothing in this story (no flip)
+    assert all(v is None for vals in flag_off_scenario.LAST_ADDED.values() for v in vals)
     # D1 safety change (PR 10F): the sale check's total rows record the
     # diagnostic (raw, candidate, applied, status) in their detail; with that
     # detail written as before, every table is the previous main's.

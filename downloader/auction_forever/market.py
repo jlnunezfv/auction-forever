@@ -301,7 +301,8 @@ class MarketData(DashboardData):
         " k.min_price_now, k.buy_vwap, k.fair_value, k.flip_z, k.half_life_h,"
         " k.flip_units, k.flip_max_buy, k.flip_cost, k.flip_resell, k.flip_prob,"
         " k.flip_profit, k.flip_roi, k.flip_exit_h, k.flip_cvar, k.flip_kelly, k.flip_score,"
-        " k.flip_ok, k.flip_why, k.velocity_per_hour, k.days_of_supply, k.top3_share,"
+        " k.flip_ok, k.flip_why, k.flip_support, k.flip_support_units, k.flip_recent_units,"
+        " k.flip_recent_median, k.velocity_per_hour, k.days_of_supply, k.top3_share,"
         " k.price_vs_normal, k.normal_min_price, k.max_price, k.floor_price,"
         " k.price_24h_80, k.computed_at")
 

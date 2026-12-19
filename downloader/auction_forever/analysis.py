@@ -608,11 +608,13 @@ def fair_of(conn, region: str, market: str, key, days: dict, t_end: int,
 
 
 def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
-              faction_k: dict, note=None) -> None:
+              faction_k: dict, note=None, now: int | None = None) -> None:
     """Adds the v2 fields to the KPI dicts of one market (in place): scope is
     its key (markets.py), houses its houses, market their pooled data and
     faction_k the region's statistics it is shrunk toward. note(text) is
-    told what is being done (for the progress shown and the log)."""
+    told what is being done (for the progress shown and the log). now: when
+    the statistics are computed (the age of the data in the flips' recent
+    support check, flipsupport.py)."""
     from . import markets
     houses = tuple(houses)
     started = time.monotonic()
@@ -752,6 +754,9 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
              if flipping.FAIR_SOURCE == 1 else {})
     from . import holdout
     tier_grades = holdout.tier_grades(conn, region, scope) if holdout.GRADE_MODE else {}
+    from . import flipsupport
+    support_scans = (flipsupport.scan_times(conn, region, houses, t_end)
+                     if flipsupport.ENABLED else [])
     stage(f"prices and flips, 0 of {len(active):,} items")
     last_note = time.monotonic()
     for n, key in enumerate(active, 1):
@@ -801,6 +806,12 @@ def market_v2(conn, region: str, scope: str, houses, market, house_k: dict,
                                  top1.get(key),
                                  dep_hour.get(key[0], (deposits.get(key) or 0.0) / 24),
                                  fills.get(key, fills.get(None)))
+            if flipsupport.ENABLED and f.units and f.resell:
+                # the resale price must have sold recently (Earthroot, Dec 2026)
+                support = flipsupport.check(conn, region, houses, key, t_end, now, f.units,
+                                            f.resell, support_scans)
+                flipsupport.apply(f, support)
+                k.update(support.fields())
             k.update(flipping.to_fields(f, fair, z))
         else:
             k.update(fair_value=fair.price if fair else None,

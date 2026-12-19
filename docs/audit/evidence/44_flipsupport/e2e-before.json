@@ -1,0 +1,94 @@
+{
+ "settings_from": "1797672548-99e732f3a600",
+ "app_version_of_that_run": "2.0.567",
+ "rows": 54972,
+ "compute_s": 112.7,
+ "flipsupport_enabled": false,
+ "flips": [
+  {
+   "item": 765,
+   "flip_ok": 0,
+   "units": 7812,
+   "max_buy": 22,
+   "resell": 27,
+   "support": null,
+   "at": null,
+   "sold": null,
+   "median": null,
+   "why": "only -3.0 sd under fair value"
+  },
+  {
+   "item": 2449,
+   "flip_ok": 1,
+   "units": 4166,
+   "max_buy": 58,
+   "resell": 145,
+   "support": null,
+   "at": null,
+   "sold": null,
+   "median": null,
+   "why": "one seller holds most units"
+  },
+  {
+   "item": 2450,
+   "flip_ok": 1,
+   "units": 3901,
+   "max_buy": 88,
+   "resell": 191,
+   "support": null,
+   "at": null,
+   "sold": null,
+   "median": null,
+   "why": ""
+  },
+  {
+   "item": 3818,
+   "flip_ok": 1,
+   "units": 2577,
+   "max_buy": 487,
+   "resell": 998,
+   "support": null,
+   "at": null,
+   "sold": null,
+   "median": null,
+   "why": ""
+  },
+  {
+   "item": 8831,
+   "flip_ok": 0,
+   "units": 1362,
+   "max_buy": 649,
+   "resell": 1416,
+   "support": null,
+   "at": null,
+   "sold": null,
+   "median": null,
+   "why": "price does not come back"
+  },
+  {
+   "item": 13465,
+   "flip_ok": 1,
+   "units": 2107,
+   "max_buy": 447,
+   "resell": 1705,
+   "support": null,
+   "at": null,
+   "sold": null,
+   "median": null,
+   "why": ""
+  }
+ ],
+ "buy_list_flip_items": [
+  2450,
+  2449,
+  3818,
+  13465
+ ],
+ "data_lua_flip_items": [
+  2449,
+  2450,
+  3818,
+  13465
+ ],
+ "data_lua_generatedAt": "1797674222"
+}

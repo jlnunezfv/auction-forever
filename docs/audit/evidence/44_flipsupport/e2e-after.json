@@ -1,0 +1,84 @@
+{
+ "settings_from": "1797672548-99e732f3a600",
+ "app_version_of_that_run": "2.0.567",
+ "rows": 54972,
+ "compute_s": 130.6,
+ "flipsupport_enabled": true,
+ "flips": [
+  {
+   "item": 765,
+   "flip_ok": 0,
+   "units": 7812,
+   "max_buy": 22,
+   "resell": 27,
+   "support": "low_volume",
+   "at": 19.0,
+   "sold": 45252.0,
+   "median": 12,
+   "why": "only -3.0 sd under fair value; Not enough recent volume at the resale price: last 24 h, 19 inferred units bought at 27c or more, lot of 7,812 (45,252 bought in all, median 12c)"
+  },
+  {
+   "item": 2449,
+   "flip_ok": 0,
+   "units": 4166,
+   "max_buy": 58,
+   "resell": 145,
+   "support": "low_volume",
+   "at": 0.0,
+   "sold": 14842.0,
+   "median": 44,
+   "why": "one seller holds most units; Not enough recent volume at the resale price: last 24 h, 0 inferred units bought at 1s 45c or more, lot of 4,166 (14,842 bought in all, median 44c)"
+  },
+  {
+   "item": 2450,
+   "flip_ok": 0,
+   "units": 3901,
+   "max_buy": 88,
+   "resell": 191,
+   "support": "low_volume",
+   "at": 0.0,
+   "sold": 14719.0,
+   "median": 60,
+   "why": "Not enough recent volume at the resale price: last 24 h, 0 inferred units bought at 1s 91c or more, lot of 3,901 (14,719 bought in all, median 60c)"
+  },
+  {
+   "item": 3818,
+   "flip_ok": 0,
+   "units": 2577,
+   "max_buy": 487,
+   "resell": 998,
+   "support": "low_volume",
+   "at": 0.0,
+   "sold": 7531.0,
+   "median": 242,
+   "why": "Not enough recent volume at the resale price: last 24 h, 0 inferred units bought at 9s 98c or more, lot of 2,577 (7,531 bought in all, median 2s 42c)"
+  },
+  {
+   "item": 8831,
+   "flip_ok": 0,
+   "units": 1362,
+   "max_buy": 649,
+   "resell": 1416,
+   "support": "low_volume",
+   "at": 0.0,
+   "sold": 9347.0,
+   "median": 413,
+   "why": "price does not come back; Not enough recent volume at the resale price: last 24 h, 0 inferred units bought at 14s 16c or more, lot of 1,362 (9,347 bought in all, median 4s 13c)"
+  },
+  {
+   "item": 13465,
+   "flip_ok": 0,
+   "units": 2107,
+   "max_buy": 447,
+   "resell": 1705,
+   "support": "low_volume",
+   "at": 0.0,
+   "sold": 30452.0,
+   "median": 410,
+   "why": "Not enough recent volume at the resale price: last 24 h, 0 inferred units bought at 17s 05c or more, lot of 2,107 (30,452 bought in all, median 4s 10c)"
+  }
+ ],
+ "buy_list_flip_items": [],
+ "data_lua_flip_items": [],
+ "data_lua_generatedAt": "1797674084"
+}

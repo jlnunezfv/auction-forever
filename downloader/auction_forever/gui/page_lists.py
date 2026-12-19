@@ -71,6 +71,16 @@ class OpportunitiesPage(Page):
                 " flip's listing time at that price (calibrated)"),
             Col("flip_profit", "Net profit", "money", "Expected profit after the cut, the"
                 " deposits and the unsold units", 120),
+            Col("flip_support", "Recent support", tip="Did the resale price sell recently"
+                " (sales inferred from the scans)? supported: buyers took the lot's units at"
+                " that price or above in the last hours; low_volume: not enough recent volume"
+                " at the resale price; low_activity: too little recent activity to judge;"
+                " stale: data out of date (Settings, Flipping, Recent support)", width=110),
+            Col("flip_support_units", "Bought at resale", "num", "Inferred units bought at"
+                " the resale price or above in the recent support window (compare with Buy"
+                " units, the lot)", 110),
+            Col("flip_recent_median", "Recent sales at", "money", "Median price of the"
+                " inferred units bought in the recent support window", 115, pro=True),
             Col("flip_roi", "Return", "signed", "Net profit / cost", pro=True),
             Col("flip_cvar", "Bad case", "money", "Average result of the worst outcomes"
                 " (CVaR): what you lose when it goes wrong", 120, pro=True),

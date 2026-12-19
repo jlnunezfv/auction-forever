@@ -116,12 +116,18 @@ SYNC_KEYS = {"sync_import_wait_minutes": 15.0, "sync_receipt_wait_hours": 3.0,
              "sync_data_old_hours": 24.0, "sync_buffer_warn_share": 0.75,
              # 10G.4-B (docs/audit/42): won mail evidence linking, not economic
              "won_mail_window_hours": 3.0, "won_mail_price_tolerance": 1}
+# report 44 (flip recent support): economic settings added after the pinned digest,
+# left out of it and pinned here by value
+ADDED_KEYS = {"flip_support": True, "flip_support_hours": 0, "flip_support_share": 1.0,
+              "flip_support_min_sales": 5, "flip_support_coverage": 0.5,
+              "flip_support_max_age": 6.0}
 
 
 def defaults_without_sync() -> dict:
     d = tuning.defaults()
     assert {k: d[k] for k in SYNC_KEYS} == SYNC_KEYS
-    return {k: v for k, v in d.items() if k not in SYNC_KEYS}
+    assert {k: d[k] for k in ADDED_KEYS} == ADDED_KEYS
+    return {k: v for k, v in d.items() if k not in SYNC_KEYS and k not in ADDED_KEYS}
 
 
 def _results():

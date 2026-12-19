@@ -1,0 +1,64 @@
+{
+ "cut": 1797621439,
+ "now": 1797621510,
+ "db": "/sessions/rcw-01lu5zftz7wefsl2et2qrxw2/mnt/ADDON JLN AUCTION FOREVER/history.db",
+ "scans": 24,
+ "flips": [
+  {
+   "item": 2449,
+   "units": 4302,
+   "resell": 146,
+   "state": "low_volume",
+   "why": "Not enough recent volume at the resale price: last 24 h, 225 inferred units bought at 1s 46c or more, lot of 4,302 (15,234 bought in all, median 66c)",
+   "flip_support": "low_volume",
+   "flip_support_units": 225,
+   "flip_recent_units": 15234,
+   "flip_recent_median": 66,
+   "sales": 874,
+   "coverage": 0.958,
+   "age_h": 0.02
+  },
+  {
+   "item": 2450,
+   "units": 3637,
+   "resell": 188,
+   "state": "low_volume",
+   "why": "Not enough recent volume at the resale price: last 24 h, 0 inferred units bought at 1s 88c or more, lot of 3,637 (11,558 bought in all, median 86c)",
+   "flip_support": "low_volume",
+   "flip_support_units": 0,
+   "flip_recent_units": 11558,
+   "flip_recent_median": 86,
+   "sales": 673,
+   "coverage": 0.958,
+   "age_h": 0.02
+  },
+  {
+   "item": 3818,
+   "units": 2022,
+   "resell": 644,
+   "state": "low_volume",
+   "why": "Not enough recent volume at the resale price: last 24 h, 613 inferred units bought at 6s 44c or more, lot of 2,022 (6,360 bought in all, median 4s 00c)",
+   "flip_support": "low_volume",
+   "flip_support_units": 613,
+   "flip_recent_units": 6360,
+   "flip_recent_median": 400,
+   "sales": 577,
+   "coverage": 0.958,
+   "age_h": 0.02
+  },
+  {
+   "item": 13465,
+   "units": 1902,
+   "resell": 647,
+   "state": "supported",
+   "why": null,
+   "flip_support": "supported",
+   "flip_support_units": 10918,
+   "flip_recent_units": 22575,
+   "flip_recent_median": 599,
+   "sales": 397,
+   "coverage": 0.958,
+   "age_h": 0.02
+  }
+ ]
+}

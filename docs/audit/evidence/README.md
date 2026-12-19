@@ -21,3 +21,4 @@ app, are not run by CI, and never write to a database.
 | sample_size.py | Phase 0 review: sample size per economic metric (04 §4.3) |
 | examples.py, sim_hl.py, sim_sigma.py, sim_z.py, sess.py | A4 (selector, Kelly, flip signal, sessions) |
 | exp_consts.py | A5-13 (Lua constant limit) |
+| 44_flipsupport/ (claude-recon.py, claude-pit.py, claude-eval.py, claude-eval2.py, claude-fs-check.py, claude-e2e.py + JSON results, discarded register) | 44 (flip resale price without recent support, Earthroot) |
