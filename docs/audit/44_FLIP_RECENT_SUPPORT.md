@@ -130,15 +130,20 @@ the filter and the slow level keep high, a regime test that needs two flagged da
 `flipsupport.py`, after `flipping.analyse`, for every flip with units and a resale
 price: in the last **W hours** before the newest scan (W = the flip's own listing
 time, `flipping.HORIZON` = 24 h), did buyers take at least **SHARE × the lot's units**
-at the resale price or above? Only genuine sales count (outcome sold, no cancellation
-sign, `sold_quantity` units, the same definition as the fill table); **listings never
-count**, so one cheap listing (the bargain itself) cannot hide or fake the support.
+at the resale price or above? Only **units bought** count, by the rule of
+`demandfactors.unknown_share`: all the units of an auction gone before its end with no
+cancellation sign (`sold_quantity`), the part bought before a cancellation
+(`sold_quantity − quantity`), and the part bought of an auction expired, unknown or
+still listed (`sold_quantity`); timed when the auction ended, else when it was last
+seen. **Listings never count**, so one cheap listing (the bargain itself) cannot hide
+or fake the support.
 
 | State | When | Flip |
 |---|---|---|
-| supported | units sold at ≥ resale ≥ SHARE × lot | kept |
-| stale ("data out of date") | the newest scan is older than MAX_AGE_H when computed, or less than MIN_COVERAGE of the window's hours have a scan | off |
-| insufficient ("too few recent sales") | fewer units sold than SHARE × lot, or fewer than MIN_SALES sales | off |
+| stale ("data out of date") | checked first: the newest scan is older than MAX_AGE_H when computed (the listings the flip buys may be gone) | off |
+| supported | units bought at ≥ resale ≥ SHARE × lot | kept |
+| stale ("data out of date") | not supported and less than MIN_COVERAGE of the window's hours (counted from its start) have a scan | off |
+| insufficient ("too few recent sales") | fewer units bought than SHARE × lot, or fewer than MIN_SALES auctions with units bought | off |
 | fall ("price fell") | enough recent sales, but under the resale price | off |
 
 The check never makes up a new resale price: the flip keeps its numbers, is shown
@@ -156,14 +161,18 @@ absorbed one whole lot at the target in the time the flip needs; a 5-10 % tolera
 under the target changed nothing. MIN_SALES 5 separates a one-off gear item that sold
 once or twice (insufficient) from a real price fall. The scans of house 114 had one
 gap over 6 h (9.6 h on 16 Dec), never at a statistics run: stale is validated on
-synthetic data only.
+synthetic data only. Coverage assumes hourly downloads (the default): with downloads every
+3 h it is 33 %, under the 50 % limit, and every unsupported flip shows as "data out of
+date" instead of "price fell" or "too few recent sales" (it stays off either way).
 
 ## 7. Results
 
 Labels: a proposal "reached" when at least its units of genuine sales happened above
 its resale price in the 24 h after the run (the pricing back-test rule, 89.5 %
 agreement with own posts); runs whose 24 h are not over are censored. All proposals
-with units (1,009 over 7 runs, all items, recommended or not).
+with units (1,006 over 7 runs, all items, recommended or not), computed with the PR's
+own code (`claude-eval2.py`). The 19 Dec run is the newest live run at the time of the
+measurement (08:29 UTC, scan 08:28).
 
 **Design** (runs 11, 12, 13 Dec, used to choose the rule): 378 proposals, 86 reached.
 
@@ -179,23 +188,28 @@ three herbs): 312 uncensored proposals.
 
 | | Proposals | Reached |
 |---|---:|---:|
-| supported (kept) | 30 | 21 (70 %) |
-| blocked | 282 | 19 (7 %) |
-| — fall | 61 | 8 |
+| supported (kept) | 33 | 22 (67 %) |
+| blocked | 279 | 18 (6 %) |
+| — fall | 58 | 7 |
 | — insufficient | 221 | 11 |
 
-**Recommended flips that change** (flip_ok 1, all 7 runs): 28 recommended, **5 kept,
-23 blocked**. Kept: Black Diamond 13 Dec (reached), Silverleaf, Purple Lotus and
-Mountain Silversage 18 Dec 13:25, Waylaid Crate: Artisan Textiles 19 Dec. Blocked:
-the four herbs on 18 Dec (Silversage only from 19 Dec), all 19 Dec herbs, 13 crafting
-writs / crates / gems with 0-3 recent sales (insufficient), two one-unit items. Of
-the uncensored recommended ones (16-17 Dec, 10 flips) none reached; the one blocked
-recommended flip that later reached is item 15662 (1 unit, 18 Dec, censored).
+**Recommended flips that change** (flip_ok 1, all 7 runs): 26 recommended, **4 kept,
+22 blocked**. Kept: Black Diamond 13 Dec (reached), Silverleaf, Purple Lotus and
+Mountain Silversage 18 Dec 13:25. Blocked: Earthroot, Briarthorn and Fadeleaf on
+18 Dec, Earthroot, Briarthorn and Mountain Silversage on 19 Dec (Fadeleaf was no longer
+recommended at 08:29), 14 crafting writs / crates / gems with 0-7 recent units at the
+target, two one-unit items. Of the uncensored recommended ones (16-17 Dec, 9 flips)
+none reached; the one blocked recommended flip that later reached is item 15662
+(1 unit, 18 Dec, censored).
+
+Counting the parts bought of auctions (review finding, §11) adds 2-4 % units to the
+herbs' windows and changed no design result. The test runs went from 30 kept (21
+reached) to 33 kept (22 reached), partly because the 19 Dec run measured is a newer one.
 
 **Hidden legitimate flips** (blocked, reached; none was recommended): design 18, test
-19. A sample: Sealed Expert's Writ 13 Dec (247 units at 10s 94c, 85 sold above it in
-the day before), Sealed Artisan's Writ 16 Dec (588 at 3s 90c, 0 above), Undeath Engine
-11 Dec (71 at 79c, 0 of 330 above), Waylaid Crates 17 Dec (fall with 0-292 units above),
+18. A sample: Sealed Expert's Writ 13 Dec (247 units at 10s 94c, 85 sold above it in
+the day before), Sealed Artisan's Writ 16 Dec (588 at 3s 90c, 12 above), Undeath Engine
+11 Dec (71 at 79s, 0 of 337 above), Waylaid Crates 17 Dec (fall with 0-294 units above),
 and one-unit gear (Worn Dagger, items 6337, 15501, 12027) that sold once or never in
 the day before. They are near misses or illiquid items where "it sold before" is not
 known; the rule cannot tell them from the herbs and hides them.
@@ -205,18 +219,20 @@ window ends at the run's scan, no later observation):
 
 | Run | Before | After | Last 24 h |
 |---|---|---|---|
-| 18 Dec 13:25 | flip 4,103 at ≤ 87c → 1s 46c | price fell | 12,692 units, median 72c, 221 at ≥ 1s 46c |
-| 18 Dec 19:17 (bought) | flip 4,302 at ≤ 59c → 1s 46c | price fell | 14,781 units, median 65c, 221 at ≥ 1s 46c |
-| 19 Dec 07:27 | flip 4,266 at ≤ 57c → 1s 45c | price fell | 13,964 units, median 44c, 0 at ≥ 1s 45c |
+| 18 Dec 13:25 | flip 4,103 at ≤ 87c → 1s 46c | price fell | 13,130 units, median 74c, 225 at ≥ 1s 46c |
+| 18 Dec 19:17 (bought) | flip 4,302 at ≤ 59c → 1s 46c | price fell | 15,234 units, median 66c, 225 at ≥ 1s 46c |
+| 19 Dec 07:27 | flip 4,266 at ≤ 57c → 1s 45c | price fell | 14,506 units, median 44c, 0 at ≥ 1s 45c |
 
-The Why not text at 19:17: "resale price not backed: price fell (last 24 h: 14,781
-units sold, median 65c; 221 at 1s 46c or more, lot of 4,302)".
+The Why not text at 19:17: "resale price not backed: price fell (last 24 h: 15,234
+units sold, median 66c; 225 at 1s 46c or more, lot of 4,302)".
 
 Scenarios (unit tests `tests/test_flipsupport.py`): crash with recent sales → fall;
 gradual decline (1c an hour) → fall at 1s 45c, supported at a target its buyers still
 paid; isolated cheap sale and listing in a stable market → supported; two sales of one
-unit → insufficient; newest scan 10 h old or 5 of 24 hours scanned → stale; cancelled,
-expired, other item / variant / house and out-of-window sales do not count; through
+unit → insufficient; newest scan 10 h old → stale even for a supported target; 5 of 24
+hours scanned → stale unless supported; coverage counted in the window's own hours;
+the parts bought of cancelled, expired and still listed auctions count, the rest of
+those auctions, other items / variants / houses and out-of-window sales do not; through
 the statistics, an unsupported flip is stored with flip_ok 0 and is not on the buy
 list, a supported one is.
 
@@ -234,8 +250,11 @@ databases were not changed.
   hidden legitimate flips above).
 * It blocks most illiquid items (insufficient), including some that would have sold.
   This is the intended answer when "it sold at this price recently" is unknown.
-* Genuine sales are inferred from the API; their outcomes and cancellation signs
-  are read as they are now (§2).
+* Sales are inferred from the API; their outcomes and cancellation signs are read as
+  they are now (§2). A part bought of an auction is known only between two scans and is
+  timed when the auction ended or was last seen, so it can be counted up to a listing's
+  length (48 h) late.
+* "Data out of date" from low coverage assumes hourly downloads (§6).
 * Not changed here, and still the root of the wrong fair value: the 30-day Kalman
   fair value and its narrow sigma, the Hampel filter on the newest days, the
   two-day regime test, and the resale-chance model's demand from before a crash.
@@ -246,7 +265,27 @@ databases were not changed.
 ```
 claude-recon.py <code> <data> 2449 <computed_at>        exact rebuild of a stored run
 claude-pit.py <code> <data> 2449 <cut> <run_id>          point-in-time rebuild (19:17)
-claude-eval.py <label> <stats> <evid hist> <live hist> <out>   proposals + evidence + 24 h outcome
-claude-final.py                                         the rule on the 7 runs (final.json)
+claude-eval.py <label> <stats> <evid hist> <live hist> <out>   design study: windows 6-48 h, tolerances
+claude-eval2.py <label> <stats> <evid hist> <live hist> <out>  the PR's check on every proposal (final2.json)
 claude-fs-check.py <history.db> <cut> <now> item:units:resell ...   the PR's check at a cut
+(claude-eval2.py and claude-fs-check.py load downloader/auction_forever/flipsupport.py
+copied next to them as claude-flipsupport-mod.py.)
 ```
+
+## 11. Independent review
+
+An independent review of `b3095b9` approved with remarks (no blocker). Changes made:
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 (major) | Parts bought of auctions still listed, expired or cancelled were missed | Counted by the `demandfactors.unknown_share` rule (§6); measurement redone (§7) |
+| 2 | SQL errors were swallowed and turned into states | Errors now raise, like the other per-item queries of the statistics |
+| 3 | Out-of-date data still kept a supported flip | The age test comes first; low coverage only blocks unsupported flips |
+| 4 | Coverage counted clock hours (could pass 100 %) | Hours counted from the window's start; download-interval dependence documented |
+| 5 | Text said "fewer units than the lot" | Text says SHARE × lot |
+| 6 | Whether "too few recent sales" should block | Kept as blocking (the product owner decides; §7: of 246 / 221 blocked as insufficient, 13 / 11 reached) |
+| 7 | 48 h listing assumption in the `first_seen` bound | Bound widened to window + 72 h |
+| 8 | New economic settings listed as "not economic" in the test | Own `ADDED_KEYS` dict in `test_reconfigure.py` |
+| 9 | The golden scenario has no flip | Noted; the new path is covered by `test_flipsupport.py` |
+| 10 | Methodology rendered "in the last 0 h" | Text names the effective window |
+

@@ -9,19 +9,22 @@ bought at 37c to post at 1s46c while every sale of the day was under 1s).
 
 This check asks whether the same thing happened recently: in the last HOURS
 hours (the flip's own horizon by default), did buyers take at least SHARE x the
-lot's units at the resale price or above? Only genuine sales count (an auction
-that disappeared before its end with no sign of a cancellation, the sales the
-statistics use); listings never count, so one cheap listing (the bargain the
-flip buys) cannot hide or fake the support.
+lot's units at the resale price or above? Only units bought count: an auction
+that disappeared before its end with no sign of a cancellation (all its units),
+and the part bought of an auction still listed, expired or cancelled (its
+units bought before), the rule of demandfactors.unknown_share. Listings never
+count, so one cheap listing (the bargain the flip buys) cannot hide or fake
+the support.
 
-The answer is one of four states; only the first keeps the flip:
+The answer is one of four states; only ``supported`` keeps the flip:
 
+* ``stale``: the data are out of date: the newest scan is older than
+  MAX_AGE_H when the statistics are computed (checked first: the listings the
+  flip buys may be gone), or the flip is not supported and fewer than
+  MIN_COVERAGE of the window's hours have a scan (sales may be missing);
 * ``supported``: enough units sold at the resale price or above;
-* ``stale``: the data cannot tell: the newest scan is older than MAX_AGE_H
-  when the statistics are computed, or fewer than MIN_COVERAGE of the window's
-  hours were scanned;
-* ``insufficient``: too few recent sales to judge (fewer units than the lot,
-  or fewer than MIN_SALES sales);
+* ``insufficient``: too few recent sales to judge (fewer units than SHARE x
+  the lot, or fewer than MIN_SALES sales);
 * ``fall``: enough recent sales, but under the resale price: the price fell.
 
 The check never makes up another resale price: a flip without support is
@@ -30,7 +33,6 @@ shown as not supported, with its numbers, and is not sent to the buy list.
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 
 # Settings (tuning.py, Flipping)
@@ -122,12 +124,16 @@ def evaluate(sales: list[tuple[int, int, float]], scans: list[int], t_end: int,
             if acc >= sold / 2:
                 median = int(p)
                 break
-    hours_scanned = len({t // 3600 for t in scans if start < t <= t_end})
+    # hours of the window (counted from its start) with at least one scan
+    hours_scanned = len({min((t - start - 1) // 3600, h - 1)
+                         for t in scans if start < t <= t_end})
     coverage = hours_scanned / h if h else 0.0
     age = (now - t_end) / 3600 if now is not None else None
-    if at_target >= SHARE * units:
+    if age is not None and age > MAX_AGE_H:
+        state = STALE
+    elif at_target >= SHARE * units:
         state = SUPPORTED
-    elif (age is not None and age > MAX_AGE_H) or coverage < MIN_COVERAGE:
+    elif coverage < MIN_COVERAGE:
         state = STALE
     elif sold < SHARE * units or len(recent) < MIN_SALES:
         state = THIN
@@ -144,33 +150,35 @@ def _marks(houses) -> str:
 def scan_times(conn, region: str, houses, t_end: int) -> list[int]:
     """Times of the market's scans in the window ending at t_end."""
     houses = tuple(houses)
-    try:
-        return [t for (t,) in conn.execute(
-            f"SELECT taken_at FROM snapshots WHERE region=? AND house_id IN ({_marks(houses)})"
-            " AND taken_at > ? AND taken_at <= ?",
-            (region, *houses, t_end - window_hours() * 3600, t_end))]
-    except sqlite3.OperationalError:
-        return []
+    return [t for (t,) in conn.execute(
+        f"SELECT taken_at FROM snapshots WHERE region=? AND house_id IN ({_marks(houses)})"
+        " AND taken_at > ? AND taken_at <= ?",
+        (region, *houses, t_end - window_hours() * 3600, t_end))]
 
 
 def recent_sales(conn, region: str, houses, item: int, suffix: str,
                  t_end: int) -> list[tuple[int, int, float]]:
-    """(time noticed, unit price, units) of the genuine sales of an item that
-    ended in the window: outcome 'sold' with no cancellation sign (filltable.py),
-    its units the units bought (sold_quantity)."""
+    """(time, unit price, units bought) of the auctions of an item with units
+    bought in the window. An auction gone before its end with no cancellation
+    sign counts all its units bought (sold_quantity); one gone with a
+    cancellation sign only the part bought before (sold_quantity - quantity);
+    one expired, unknown or still listed the part bought (sold_quantity), the
+    rule of demandfactors.unknown_share. The time is when it ended, else when
+    it was last seen (a part bought is known only between two scans, so it
+    can be up to the listing's length early)."""
     houses = tuple(houses)
     h = window_hours()
-    try:
-        return conn.execute(
-            "SELECT ended_at, unit_price, sold_quantity FROM auctions INDEXED BY ix_auctions_item"
-            f" WHERE region=? AND house_id IN ({_marks(houses)}) AND item_id=?"
-            " AND first_seen >= ? AND ended_at > ? AND ended_at <= ?"
-            " AND COALESCE(suffix, '')=? AND outcome='sold' AND COALESCE(cancel_signal, '')=''"
-            " AND unit_price > 0 AND sold_quantity > 0",
-            (region, *houses, item, t_end - (h + 48) * 3600, t_end - h * 3600, t_end,
-             suffix or "")).fetchall()
-    except sqlite3.OperationalError:
-        return []
+    return conn.execute(
+        "SELECT COALESCE(ended_at, last_seen), unit_price,"
+        " CASE WHEN outcome = 'sold' AND COALESCE(cancel_signal, '') = '' THEN sold_quantity"
+        " WHEN outcome = 'sold' THEN MAX(sold_quantity - quantity, 0) ELSE sold_quantity END"
+        " FROM auctions INDEXED BY ix_auctions_item"
+        f" WHERE region=? AND house_id IN ({_marks(houses)}) AND item_id=?"
+        " AND first_seen >= ? AND COALESCE(ended_at, last_seen) > ?"
+        " AND COALESCE(ended_at, last_seen) <= ?"
+        " AND COALESCE(suffix, '')=? AND unit_price > 0 AND sold_quantity > 0",
+        (region, *houses, item, t_end - (h + 72) * 3600, t_end - h * 3600, t_end,
+         suffix or "")).fetchall()
 
 
 def check(conn, region: str, houses, key: tuple, t_end: int, now: int | None,

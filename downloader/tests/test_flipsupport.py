@@ -87,8 +87,19 @@ def test_out_of_date_data_is_stale():
     # only 5 of the window's 24 hours were scanned
     s = fs.evaluate(sales, HOURLY[:5], T_END, T_END, 1000, 146)
     assert s.state == fs.STALE and "only 21% of the last 24 h scanned" in s.why(1000, 146)
-    # a supported target stays supported: the sales are there
-    assert fs.evaluate(sales, HOURLY[:5], T_END, T_END + 10 * H, 1000, 40).state == fs.SUPPORTED
+    # out-of-date data block even a supported target: the listings may be gone
+    assert fs.evaluate(sales, HOURLY, T_END, T_END + 10 * H, 1000, 40).state == fs.STALE
+    # few scans but the sales are there: supported
+    assert fs.evaluate(sales, HOURLY[:5], T_END, T_END, 1000, 40).state == fs.SUPPORTED
+
+
+def test_coverage_counts_hours_of_the_window_not_clock_hours():
+    # hourly scans at :17 fill the 24 hours of a window ending at :17, never more
+    assert fs.evaluate([], HOURLY, T_END, T_END, 1, 100).coverage == 1.0
+    two_per_hour = HOURLY + [t - 1800 for t in HOURLY]
+    assert fs.evaluate([], two_per_hour, T_END, T_END, 1, 100).coverage == 1.0
+    every_3h = HOURLY[::3]
+    assert fs.evaluate([], every_3h, T_END, T_END, 1, 100).coverage == 8 / 24
 
 
 def test_sales_outside_the_window_do_not_count():
@@ -129,13 +140,15 @@ def _db(tmp_path):
 
 
 def _auction(conn, aid, price, qty, ended, outcome="sold", cancel=None, suffix="", item=2449,
-             house=114):
+             house=114, bought=0, last_seen=None):
+    """qty: units left when it was last seen; bought: units bought before (partial)."""
+    sold = bought + (qty if outcome == "sold" else 0)
     conn.execute(
         "INSERT INTO auctions (region, house_id, auction_id, item_id, unit_price,"
         " start_quantity, quantity, sold_quantity, first_seen, last_seen, ended_at, outcome,"
         " suffix, cancel_signal) VALUES ('eu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (house, aid, item, price, qty, qty, qty if outcome == "sold" else 0, ended - 6 * H,
-         ended - 300, ended, outcome, suffix, cancel))
+        (house, aid, item, price, qty + bought, qty, sold, (ended or last_seen) - 6 * H,
+         last_seen or ended - 300, ended, outcome, suffix, cancel))
 
 
 def test_check_reads_only_genuine_sales_of_the_item(tmp_path):
@@ -151,7 +164,15 @@ def test_check_reads_only_genuine_sales_of_the_item(tmp_path):
     s = fs.check(conn, "eu", (114,), (2449, ""), T_END, T_END, 2000, 146)
     assert (s.state, s.units_sold, s.sales, s.units_at_target, s.coverage) == \
         (fs.FALL, 3000, 6, 0, 1.0)
-    _auction(conn, 20, 146, 2000, T_END - 2 * H)
+    # units bought of auctions not counted above: a part bought before a
+    # cancellation, a part bought of one that expired, of one still listed
+    _auction(conn, 30, 150, 3000, T_END - H, cancel="undercut", bought=400)
+    _auction(conn, 31, 150, 3000, T_END - H, outcome="expired", bought=300)
+    _auction(conn, 32, 150, 3000, None, outcome=None, bought=200, last_seen=T_END)
+    _auction(conn, 33, 150, 3000, None, outcome=None, bought=999, last_seen=T_END - 30 * H)
+    s = fs.check(conn, "eu", (114,), (2449, ""), T_END, T_END, 2000, 146)
+    assert (s.units_sold, s.units_at_target, s.sales) == (3900, 900, 9)
+    _auction(conn, 20, 146, 1100, T_END - 2 * H)
     assert fs.check(conn, "eu", (114,), (2449, ""), T_END, T_END, 2000, 146).ok
     # the suffix's own sales
     assert fs.check(conn, "eu", (114,), (2449, "7:1"), T_END, T_END, 3000, 146).ok
