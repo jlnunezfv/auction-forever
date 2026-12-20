@@ -20,7 +20,7 @@ selling recently, or it cannot be checked), in the flip and Smart price modes:
 - the journal records the open check (FLIP_TARGET_UNSUPPORTED,
   SEARCH_INCOMPLETE).
 Items without a flip target, a supported target, and the App mode keep their
-behaviour.
+behaviour (Undercut mode is covered too: independent review P1-1).
 
 Run from the repository root:  python -m unittest discover -s addon/tests
 """
@@ -285,6 +285,24 @@ class SmartModeTest(EarthrootLiveCheckCase):
         self.assertTrue(self.ui.waitSuggested)
 
 
+class UndercutModeTest(EarthrootLiveCheckCase):
+    """Independent review P1-1: Undercut mode also needs the live auctions;
+    before they answer it fell back to the app's 145c ("no other auctions")."""
+    mode = "undercut"
+
+    def test_undercut_mode_waits_for_the_live_market_too(self):
+        ui = self.ui
+        self.select("Earthroot")
+        self.assertIsNone(self.price())
+        self.assertEqual(ui.liveCheck, "pending")
+        self.assertFalse(self.post_enabled())
+        ui.DoPost(ui)
+        self.assertEqual(len(self.mock.posts), 0)
+        self.answer(50)
+        self.assertIsNone(ui.liveCheck)
+        self.assertNotEqual(self.price(), 145)
+
+
 class AppModeTest(EarthrootLiveCheckCase):
     mode = "app"
 
@@ -319,7 +337,7 @@ class LiveCheckRuleTest(EarthrootLiveCheckCase):
         self.assertEqual(live(146, bad, flip, None), "failed")          # no search of it
         self.assertIsNone(live(146, bad, flip, "done"))
         self.assertIsNone(live(146, bad, app, "searching"))
-        self.assertIsNone(live(146, bad, under, "searching"))
+        self.assertEqual(live(146, bad, under, "searching"), "pending")
 
 
 if __name__ == "__main__":

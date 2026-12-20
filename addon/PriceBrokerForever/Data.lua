@@ -814,9 +814,12 @@ end
 -- app price 145c, floor 82c, cheapest auction 50c -> Wait). So no automatic
 -- price is offered while the search runs ("pending") or when it gave no
 -- answer ("failed"); a price you type is still yours to post.
--- Only for the flip and Smart price modes (the App and Undercut modes are
--- your explicit choice of source) and only for items with an original
--- target: other items keep today's behaviour.
+-- Only for items with an original target (other items keep today's
+-- behaviour), in the Flip, Smart and Undercut price modes: Undercut also
+-- needs the live auctions and, before they answer, would fall back to the
+-- app's price as if there were "no other auctions" (independent review
+-- P1-1). Not in the App mode: posting at the app's price without reading
+-- the auction house is what that mode is for, chosen by you in Settings.
 -- searchState: the state of the live search of this item ("done",
 -- "waiting", "searching", "timeout", or nil when there is none).
 -- Returns nil (no live check needed), "pending" or "failed".
@@ -825,7 +828,7 @@ function Data.LiveCheck(flipPrice, flipCheck, settings, searchState)
         return nil
     end
     local mode = settings and settings.priceMode or "smart"
-    if mode ~= "flip" and mode ~= "smart" then
+    if mode == "app" then
         return nil
     end
     if searchState == "done" then
@@ -839,7 +842,7 @@ end
 
 Data.LIVE_CHECK_TEXT = {
     pending = "Checking live market...",
-    failed = "Could not check the live market: no answer from the auction house."
+    failed = "Could not check the live market: the auction house gave no answer or was not searched."
         .. " Type a price to post anyway, or click Refresh",
 }
 
