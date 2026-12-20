@@ -26,10 +26,17 @@ Solo análisis, diseño y propuesta: no cambia código, base de datos ni algorit
 | [17](17_HOJA_DE_RUTA.md) | Hoja de ruta |
 | [18](18_PRUEBAS_Y_ACEPTACION.md) | Plan de pruebas de usabilidad y aceptación |
 | [19](19_REVISION_INDEPENDIENTE.md) | Revisión independiente (revisor F) y respuesta del equipo |
+| [20](20_DECISIONES_PO.md) | Decisiones del PO (UX-PO-01..08, 20-12 10:54) y resumen de la iteración 2 |
+| [21](21_ATAJOS_TRANSICION.md) | Atajos (F1 = Ayuda) y plan de transición Clásica/Nueva |
+| [22](22_PRESET_RIESGO.md) | Preset de riesgo: inventario de parámetros, coherencia y diálogo con diferencias |
+| [23](23_REGISTRO_USO_DISENO.md) | Registro de uso local opcional (solo diseño) |
+| [24](24_PRUEBAS_PO_COMPARATIVAS.md) | Pruebas comparativas con el PO (criterio: cero errores críticos) |
 
 **Material:**
-- [maquetas/prototipo.html](maquetas/prototipo.html): prototipo navegable (doble clic; "Compare with current"); imágenes en [maquetas/png/](maquetas/png/).
+- **Iteración 2:** [maquetas/v2/ABRIR_PROTOTIPO.html](maquetas/v2/ABRIR_PROTOTIPO.html) (49 pantallas, 15 escenarios, resoluciones simuladas en navegador), guía [GUIA.md](maquetas/v2/GUIA.md), cambios [CAMBIOS_V2.md](maquetas/v2/CAMBIOS_V2.md), revisión [REVISION_V2.md](maquetas/v2/REVISION_V2.md), imágenes en [maquetas/v2/png/](maquetas/v2/png/).
+- Iteración 1: [maquetas/prototipo.html](maquetas/prototipo.html): prototipo navegable (doble clic; "Compare with current"); imágenes en [maquetas/png/](maquetas/png/).
 - [capturas/actual/](capturas/actual/): 38 capturas reales de `main e010d83` con base de datos ficticia (1920 oscuro y claro, 1366, 125 %, Pro). Hechas en Linux offscreen: fuentes y escalado pueden diferir de Windows.
+- Informes relacionados: [45 integridad](../45_INTEGRIDAD_DECISIONES/) (incluye [diseño fase 2](../45_INTEGRIDAD_DECISIONES/FASE2_DISENO.md)), [46 exactitud de inversiones / FIFO](../46_EXACTITUD_INVERSIONES/).
 - [especialistas/](especialistas/): informes A (IA), B (UX), C (visual), D (economía), E (escritorio). Se escribieron antes de tener capturas; donde dicen "no verificado en captura", las capturas posteriores confirmaron sus hallazgos principales (ver docs 01–05).
 - [herramientas/](herramientas/): `make_fake_db.py` (base de datos ficticia), `shoot.py` (capturas de todas las páginas), `render_mockups.js` (maquetas a imagen).
 

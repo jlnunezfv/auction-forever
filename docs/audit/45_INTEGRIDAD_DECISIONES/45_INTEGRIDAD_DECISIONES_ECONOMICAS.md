@@ -1176,3 +1176,27 @@ lo resuelve; lo resuelve A2a.
 sincronización), E1 (aceptación de punta a punta). **Iniciativa nueva en el backlog:**
 "Investment monitoring & exit strategy" (ver `docs/audit/desktop-ux/14_BACKLOG_UX.md`, UX-045).
 
+
+---
+
+## 17. Decisiones del PO del 20-12 (10:54 UTC) y cierre de la fase 1
+
+Este apartado prevalece sobre los anteriores donde difieran. Mensaje del PO: diagnóstico de ambas iniciativas aprobado. Antes de autorizar los merges cerró las decisiones I-01 a I-05 y las observaciones R-01 a R-03.
+
+### 17.1 Decisiones de integridad
+| Id | Decisión (resumen fiel) | Estado |
+|---|---|---|
+| I-01 | Exclusiones confirmadas: una entrada eliminada no reaparece hasta que la vuelvas a añadir. Persisten entre reinicios, recálculos, descargas y exportaciones. Son por región, mercado, objeto, sufijo e intención, y no bloquean el crafting. Se pueden consultar (motivo y fecha) y rehabilitar una a una. El objeto sigue visible en Flips | Persistencia y clave: B1 (fase 1). Pantalla de consulta y rehabilitación: B2 (`FASE2_DISENO.md` §2.2) |
+| I-02 | Confirmado: incorporación automática OFF, presupuesto 0, sin envío con 0, 6 h desde los datos, solo mercado propio, solo confianza A, soporte reciente válido. Distinguir: presupuesto por exportación, gasto acumulado por periodo y capital comprometido. No presentar el límite por exportación como garantía de gasto | Fase 1 = solo por exportación, descrito sin falsa garantía. Gasto y exposición: B2 (`FASE2_DISENO.md` §1) |
+| I-03 | Solo las publicaciones hechas desde una entrada de la Sell queue consumen sus unidades. Identidad estable de la entrada; PR independiente de la fase 2 con propuesta técnica previa | Propuesta en `FASE2_DISENO.md` §3 (PR A3) |
+| I-04 | El umbral general de 24 h pasa a ser un ajuste avanzado (24 h por defecto), exportado al addon con respaldo compatible. Nunca anula protecciones más estrictas. Sin ajustes equivalentes | Fase 2, PR A4 (`FASE2_DISENO.md` §4) |
+| I-05 | La app valida los objetivos de reventa de compras recientes y posiciones abiertas, con todos los factores. La evidencia de un lote pequeño no valida una posición mayor. Forma parte de Investment Monitoring & Exit Strategy | `FASE2_DISENO.md` §5; requiere el libro de lotes del informe 46 |
+
+### 17.2 Observaciones y su resolución
+| Id | Observación | Resultado |
+|---|---|---|
+| R-01 | Earthroot / Smart fallback: el precio provisional de 145c se podía publicar antes de leer la subasta | **Corregido** en PR #157 (`5ded2ac`). Sin precio automático mientras se comprueba el mercado en vivo, en los modos Flip, Smart y Undercut, para objetos con objetivo de flip no soportado. Test Earthroot 1-7. Revisión: aprobado con observaciones |
+| R-02 | ¿AF-Buy compra un flip automático con datos de más de 6 h si Data.lua se cargó antes? | **Confirmado**. Corregido en PR #158 (`e64b9a1`): se comprueba la edad al pulsar Ask price y Confirm, solo para flips automáticos. Revisión: aprobado con observaciones |
+| R-03 | Garantías reales de B1 y 5 expected failures | Verificado: B1 solo limita por exportación. Ejemplo 20g / 15g: vuelve a ofrecer 20g. D-flipback afecta a los flips automáticos, así que deben seguir **desactivados hasta B2**. A-addon, A-journal, D-source y D-resave no invalidan garantías de la fase 1 si la app y el addon se publican juntos |
+
+Cierre de la fase 1 (SHA, orden, CI, compatibilidad, riesgos, publicación, reversión y recomendación de merge): `/mnt/project-files/integridad-fase1/CIERRE_FASE1.md`. Diseño de la fase 2: [`FASE2_DISENO.md`](FASE2_DISENO.md). Exactitud del seguimiento de inversiones: [`../46_EXACTITUD_INVERSIONES/46_EXACTITUD_INVERSIONES.md`](../46_EXACTITUD_INVERSIONES/46_EXACTITUD_INVERSIONES.md).

@@ -144,6 +144,8 @@ Detalle en [17](17_HOJA_DE_RUTA.md).
 
 ## 11. Decisiones de producto que necesito de ti
 
+> **Respondidas por el PO el 20-12 a las 10:54:** ver [20_DECISIONES_PO.md](20_DECISIONES_PO.md), que prevalece sobre este apartado.
+
 1. ¿Apruebas la dirección B por fases? ¿O prefieres quedarte en A si no se autoriza Positions?
 2. ¿Autorizas Positions (UX-019) y la iniciativa "Investment monitoring & exit strategy" (UX-045), sabiendo que dependen de ECO-04 (FIFO)?
 3. Cambian 5 de los 8 atajos y Help pasa a F1. ¿Lo aceptas?
