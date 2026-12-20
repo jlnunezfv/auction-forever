@@ -1285,9 +1285,10 @@ CREATE TABLE IF NOT EXISTS my_sell_queue (
     item_id     INTEGER NOT NULL,
     suffix      TEXT NOT NULL DEFAULT '',
     units       INTEGER,              -- NULL = all you hold
-    price       INTEGER,              -- copper per unit; NULL = Price Broker's suggestion
+    price       INTEGER,              -- stored by versions before report 45; not sent (A1)
     position    INTEGER NOT NULL,
     added_at    INTEGER NOT NULL,
+    armed_at    INTEGER,              -- re-added after being posted; NULL = added_at
     PRIMARY KEY (region, market, item_id, suffix)
 ) WITHOUT ROWID;
 

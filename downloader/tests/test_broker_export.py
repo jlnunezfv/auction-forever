@@ -243,13 +243,13 @@ def test_sell_queue_goes_to_the_addon_in_order_and_leaves_once_posted(tmp_path):
     db = make_db(tmp_path)
     assert "my_sell_queue" in dbfiles.ADDON_TABLES
     store = WatchlistStore(tmp_path / "history.db")
-    store.add_to_sell_queue("eu", "pve_horde", 2589, "", 40, 950)
+    store.add_to_sell_queue("eu", "pve_horde", 2589, "", 40)
     store.add_to_sell_queue("eu", "pve_horde", 15000, "of the Bear")
     store.add_to_sell_queue("eu", "pvp_horde", 2589)
-    store.add_to_sell_queue("eu", "pve_horde", 2589, "", 20)   # keeps its place
+    store.add_to_sell_queue("eu", "pve_horde", 2589, "", 20)   # already queued: kept as it is
     md = MarketData(tmp_path / "history.db")
     queue = md.sell_queue("pve_horde")
-    assert [(r["item_id"], r["units"]) for r in queue] == [(2589, 20), (15000, None)]
+    assert [(r["item_id"], r["units"]) for r in queue] == [(2589, 40), (15000, None)]
     assert md.in_sell_queue("pve_horde", 15000, "of the Bear")
     assert len(md.sell_queue()) == 3
 
@@ -259,11 +259,11 @@ def test_sell_queue_goes_to_the_addon_in_order_and_leaves_once_posted(tmp_path):
     lua = be.to_lua(data)
     assert "sellQueue = {" in lua and "budget = 50000000," in lua
 
-    # Price Broker posted 20 Linen Cloth after it was queued: it leaves the queue
+    # Price Broker posted the 40 Linen Cloth after it was queued: it leaves the queue
     added = queue[0]["added_at"]
     db.conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, suffix,"
                     " quantity, unit_price, market, imported_at) VALUES ('eu', 'Me', ?, 2589,"
-                    " '', 20, 950, 'pve_horde', ?)", (added + 5, added + 5))
+                    " '', 40, 950, 'pve_horde', ?)", (added + 5, added + 5))
     db.conn.commit()
     data = be.collect(db.conn, "eu", now=1767225600)
     assert [(r["market"], r["itemID"]) for r in data["sellQueue"]] == [
@@ -284,7 +284,10 @@ def test_sell_queue_is_read_by_the_addon(tmp_path):
     lua = lupa.lua51.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(be.to_lua(data))
     q = lua.globals().PriceBrokerForever_AppData.sellQueue
-    assert (q[1].itemID, q[1].units, q[1].price, q[1].added) == (2589, 10, 990, 1767225000)
+    # a price stored by an earlier version is kept in the database, never sent
+    # (report 45, PO decision 9): the addon decides it live
+    assert (q[1].itemID, q[1].units, q[1].price, q[1].added) == (2589, 10, None, 1767225000)
+    assert sellqueue.entries(db.conn, "eu")[0]["price"] == 990
     assert lua.globals().PriceBrokerForever_AppData.budget == 10_000
 
 

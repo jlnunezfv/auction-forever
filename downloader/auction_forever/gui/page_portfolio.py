@@ -152,7 +152,7 @@ class PortfolioPage(Page):
             Col("updated_at", "Seen", "time"),
         ], self.prefs, row_menu=lambda _r: [
             ("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
-                r["item_id"], r.get("suffix"))),
+                r["item_id"], r.get("suffix"), r.get("units"), market=r.get("sell_market"))),
             ("Sell (posting assistant)", lambda r: shared.open_item(
                 r["item_id"], r.get("suffix"), "assistant"))])
         self.days = DataTable("pf_days", [

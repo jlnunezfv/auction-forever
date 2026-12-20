@@ -134,12 +134,28 @@ sell tab starts from ("Sell within" and the objective above, no undercut) and <b
 example Normal price first(OERealm, DBMarket), Minimum price OERegion.</p>
 <p><b>Sell queue</b> (Price Broker Forever 2.0.0): the items you add with Add to sell queue
 (right-click a row in Today, My auctions or In your bags, the button on the item sheet, or
-Sell, Sell queue in the app, where you can also remove entries or clear it) reach the addon in order with the prices. The Price Broker tab lists the queue first (the
-rest of your bags folded under it), opens its first item and, after each Post, opens the next
-one by itself. An entry with a price posts at that price, otherwise at the price the addon
-suggests. An entry leaves the queue once Price Broker posted its units after it was added
-(all you held when no units were set); in the game it is marked done at the post, in the app
-at the next export after the addon's file is imported. With no queue the tab lists first the
+Sell, Sell queue in the app, where you can also remove entries or clear it after a confirmation
+that says how many go) reach the addon in order, without prices. The Price Broker tab lists the
+queue first (the rest of your bags folded under it), opens its first item and, after each Post,
+opens the next one by itself. Every entry posts at the price the addon decides live (report 45,
+PO decision 9): a price stored in the queue by an earlier version is kept in the app's database
+but not sent or used for now. Each entry belongs to the auction house of the row it was added
+from (the auction's own on My auctions, where the units are held on In your bags and Today, the
+sheet's on the item sheet), never to the auction house the window happens to show; when it is
+not known (units held in two auction houses, or no auction house saved) nothing is added and
+the app says why. The units are those of the row (the auction's units on My auctions, the units
+held on Today and In your bags; all you hold from the item sheet). Adding an item already in the
+queue keeps the entry as it is (units, stored price, place and date) and says "already in the
+queue"; an entry already posted is queued again instead (at the end, with the new units, its
+posts counted from that moment). The Today button "Queue the Sell rows (live price)" takes only
+the Sell rows (items you hold): Buy, Alert, Repost lower, Priced low and "Let it expire, then
+repost" are left out (listed auctions are handled in Sell, My auctions), and a summary (new,
+queued again, kept, kept with other units or a stored price, left out) asks before anything
+changes. An entry leaves the queue once Price Broker posted its units in that auction house
+after it was added or queued again (all you held when no units were set: any post); in the game
+it is marked done at the post, in the app at the next export after the addon's file is imported.
+Any post of the item by Price Broker in that auction house counts, also one not made from the
+queue: the addon does not record which posts came from the queue. With no queue the tab lists first the
 five items of your bags with the most gold expected (price x units held, the ones the app
 says to wait for left out). The item shows one decision line (SELL or WAIT, the price, the
 chance to sell within the "Sell within" time and the gold after the 5 % cut, 15 % in the
