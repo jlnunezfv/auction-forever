@@ -203,15 +203,59 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                         lambda text: (status(text), shared.data_changed.emit()))
 
     def delete_downloads(scan_ids: list[int]):
-        status(f"Deleting {len(scan_ids):,} download(s)...")
+        """Database management > Delete selected... (PO review 20-12): a preview of the
+        real scope (raw files in the data folder, already archived, missing), two
+        confirmations, then download by download: its raw file archived and checked
+        BEFORE its rows are removed (scheduler.delete_downloads)."""
+        from .. import archive
 
-        def work(report):
-            scans, files = scheduler.delete_downloads(db_path, scan_ids, data_dir, report)
-            return (f"Deleted {scans:,} download(s)"
-                    + (f" and {files:,} raw file(s)." if files else "."))
+        title = "Delete downloads"
+        root = archive.archive_folder(data_dir, state["cfg"].archive_dir, base)
 
-        shared.run_task(f"Deleting {len(scan_ids):,} download(s)", work,
-                        lambda text: (status(text), shared.data_changed.emit()))
+        def find(report):
+            if not db_path.exists():
+                return None
+            report("checking the raw files of the selected downloads")
+            return scheduler.preview_delete_downloads(db_path, scan_ids, data_dir, root)
+
+        def ask(preview):
+            if preview is not None:
+                # downloads no longer in the database: an interrupted run had finished them
+                archive.forget_pending(data_dir, preview.not_found_ids)
+            if preview is None or preview.empty:
+                status(f"{title}: nothing to delete.")
+                QMessageBox.information(window, title, preview.text() if preview is not None
+                                        else "There is no database yet.")
+                return
+            if preview.problem:
+                status(f"{title}: refused, {preview.problem}")
+                QMessageBox.warning(window, title, preview.text())
+                return
+            if QMessageBox.warning(
+                    window, title, preview.text() + "\n\nDelete these downloads?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                status(f"{title}: cancelled, nothing deleted.")
+                return
+            if QMessageBox.warning(
+                    window, f"{title}: are you sure?",
+                    f"The prices of up to {len(preview.scans):,} download(s) are removed from"
+                    " the database for good (restoring their raw files later does not bring"
+                    " these records back).\n\nReally delete them?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                status(f"{title}: cancelled, nothing deleted.")
+                return
+
+            def work(report):
+                _n, result = scheduler.delete_downloads(db_path, preview.ids, data_dir, report,
+                                                        archive_root=root, preview=preview)
+                return result.text()
+
+            status(f"Deleting {len(preview.scans):,} download(s)...")
+            shared.run_task(f"Deleting {len(preview.scans):,} download(s)", work,
+                            lambda text: (status(text), shared.data_changed.emit()))
+
+        shared.run_task("Checking downloads to delete", find, ask,
+                        lambda message: status(f"{title}: {message}"))
 
     def delete_other_houses():
         """Manual deletion of the other houses of your factions (UX-PO-05): a
@@ -324,10 +368,12 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 QMessageBox.information(window, title, text)
                 return
             if cfg.keep_snapshots_days > 0:
-                text += (f"\n\nNote: 'Delete raw downloads after' is {cfg.keep_snapshots_days}"
-                         " day(s): restored files older than that are deleted from the data"
-                         " folder again after the next download (the archive keeps them). Set"
-                         " it to keep all (0) first to keep them there.")
+                text += (f"\n\nNote: 'Archive raw downloads after' is {cfg.keep_snapshots_days}"
+                         f" day(s): restored files stay in the data folder for"
+                         f" {archive.RESTORED_GRACE_DAYS} days; after that, those older than"
+                         f" {cfg.keep_snapshots_days} day(s) go back to the archive after the"
+                         " next download. Set it to 0 (keep in the data folder) to keep them"
+                         " there.")
             if QMessageBox.question(
                     window, title, text + "\n\nCopy these files back?",
                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:

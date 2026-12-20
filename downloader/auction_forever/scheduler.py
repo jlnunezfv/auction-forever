@@ -12,6 +12,7 @@ import logging
 import threading
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Callable
 
 from .background import WorkGate
@@ -106,31 +107,69 @@ class Scheduler:
             finally:
                 db.close()
 
-    def delete_downloads(self, db_path, scan_ids: list[int], data_dir=None,
-                         progress=None) -> tuple[int, int]:
-        """Delete stored downloads (scans) and their raw files.
+    def preview_delete_downloads(self, db_path, scan_ids: list[int], data_dir,
+                                 archive_root=None):
+        """What Delete selected... would do (archive.preview_delete_downloads): the
+        downloads still in the database and the state of each raw file. Reads only."""
+        from . import archive
+        from .history import HistoryDB
 
-        Returns (downloads deleted, raw files deleted). progress(text, done,
-        total) reports each step. Blocks while a download runs; call it from
-        a worker thread.
+        root = archive_root or archive.archive_folder(Path(data_dir))
+        db = HistoryDB(db_path)
+        try:
+            return archive.preview_delete_downloads(db.conn, data_dir, root, scan_ids)
+        finally:
+            db.close()
+
+    def delete_downloads(self, db_path, scan_ids: list[int], data_dir=None,
+                         progress=None, archive_root=None, preview=None):
+        """Delete stored downloads (scans) safely (archive.delete_downloads): each
+        raw file is archived and checked (or found in the archive, or confirmed
+        missing) BEFORE the rows of its download are removed; a download whose file
+        cannot be secured keeps its rows and its file. `preview`: the one the user
+        confirmed (never deletes more than it said). Without `data_dir` (no data
+        folder: tests, tools) only the rows are removed.
+
+        Returns (downloads deleted, archive.DeleteResult or None without data_dir).
+        progress(text, done, total) reports each step. Blocks while a download
+        runs; call it from a worker thread.
         """
-        from .history import HistoryDB, delete_raw_files
+        from . import archive
+        from .history import HistoryDB
 
         with self.locked(progress):
             db = HistoryDB(db_path)
             try:
-                scans = []
-                for i in range(0, len(scan_ids), 500):
-                    chunk = list(scan_ids[i:i + 500])
-                    scans += db.conn.execute(
-                        "SELECT id, region, house_id, taken_at FROM snapshots"
-                        f" WHERE id IN ({','.join('?' * len(chunk))})", chunk).fetchall()
-                if scans:
-                    db.delete_scans([s[0] for s in scans], progress)
-                if progress and data_dir:
-                    progress("deleting the raw files", None, None)
-                files = delete_raw_files(data_dir, [s[1:] for s in scans]) if data_dir else 0
-                return len(scans), files
+                if data_dir is None:
+                    ids = [r[0] for i in range(0, len(scan_ids), 500)
+                           for r in db.conn.execute(
+                               "SELECT id FROM snapshots WHERE id IN"
+                               f" ({','.join('?' * len(scan_ids[i:i + 500]))})",
+                               list(scan_ids[i:i + 500]))]
+                    if ids:
+                        db.delete_scans(ids, progress)
+                    return len(ids), None
+                root = Path(archive_root) if archive_root else \
+                    archive.archive_folder(Path(data_dir))
+                fresh = archive.expect_states(
+                    archive.preview_delete_downloads(db.conn, data_dir, root, scan_ids),
+                    preview)
+                hours: set[int] = set()
+
+                def delete_rows(ids):
+                    # rows by chunk (each right after its raw files were secured); the
+                    # totals of all their hours are combined once, at the end
+                    hours.update(db.delete_scans(ids, progress, recompute=False))
+
+                try:
+                    result = archive.delete_downloads(data_dir, root, fresh, delete_rows,
+                                                      progress, chunk=archive.DELETE_CHUNK)
+                finally:
+                    if hours:
+                        db.recompute_after_delete(hours, progress)
+                        if progress:
+                            progress("delete done", len(fresh.scans), len(fresh.scans))
+                return len(result.deleted), result
             finally:
                 db.close()
 

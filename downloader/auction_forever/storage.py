@@ -2,7 +2,8 @@
 
 Layout inside the data folder:
 
-  snapshots/<region>/<YYYY-MM-DD>/<HHMM>_house_<id>.json.gz   raw API data (gzip JSON)
+  snapshots/<region>/<YYYY-MM-DD>/<HHMM>_house_<id>.json.gz   raw API data (gzip JSON); moved
+                                                              to the archive after keep_snapshots_days
   latest/<region>_prices.json                                 per-item summary, all houses
   latest/AuctionForeverData.lua                               same summary as a Lua table
   history.db                                                  price/sales history (see history.py)
@@ -15,11 +16,13 @@ from __future__ import annotations
 
 import gzip
 import json
-import shutil
-from datetime import datetime, timedelta
+import logging
+from datetime import datetime
 from pathlib import Path
 
 from .history import item_id_of as _item_id, unit_price as _price
+
+log = logging.getLogger(__name__)
 
 
 def save_snapshot(data_dir: Path, region: str, house, auctions: list, commodities: list,
@@ -256,16 +259,23 @@ def write_latest(data_dir: Path, region: str, houses: dict, when: datetime,
         _write_atomic(Path(addon_export_path), lua)
 
 
-def prune_snapshots(data_dir: Path, keep_days: int, now: datetime) -> None:
+def prune_snapshots(data_dir: Path, keep_days: int, now: datetime, archive_root=None,
+                    conn=None, **limits):
+    """Retention of the raw downloads ("Archive raw downloads after"): those older
+    than `keep_days` (every house) are MOVED to the archive `archive_root` (default
+    <data>/archive/market-data) with a checked copy and a manifest record, never
+    deleted (product owner decision of 20 Dec 2026). `conn`: the history database,
+    for the market of each house in the manifest (unknown without it). Files the
+    archive cannot take stay where they are. 0 days keeps everything. Never raises:
+    the download it follows is already saved. Returns archive.MoveResult or None."""
     if keep_days <= 0:
-        return
-    cutoff = (now - timedelta(days=keep_days)).strftime("%Y-%m-%d")
-    root = data_dir / "snapshots"
-    if not root.exists():
-        return
-    for region_dir in root.iterdir():
-        if not region_dir.is_dir():
-            continue
-        for day_dir in region_dir.iterdir():
-            if day_dir.is_dir() and day_dir.name < cutoff:
-                shutil.rmtree(day_dir, ignore_errors=True)
+        return None
+    from . import archive
+
+    root = Path(archive_root) if archive_root else archive.archive_folder(Path(data_dir))
+    try:
+        return archive.archive_old_downloads(Path(data_dir), root, keep_days, now,
+                                             archive.house_markets(conn), **limits)
+    except Exception:  # noqa: BLE001 - files stay in place; the download is saved
+        log.exception("Archiving the old raw downloads failed; they stay in the data folder")
+        return None

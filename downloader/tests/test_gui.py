@@ -308,15 +308,12 @@ def test_database_management(window, monkeypatch):
     tools.downloads.view.selectAll()
     assert len(tools.selected_downloads()) == 2 and tools.dl_delete.isEnabled()
     assert "Selected: 2" in tools.dl_summary.text()
-    answers = iter([QMessageBox.Yes, QMessageBox.No])
     asked = []
-    monkeypatch.setattr(QMessageBox, "warning",
-                        lambda *args, **kw: asked.append(args[1]) or next(answers))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kw: asked.append(args[1]))
     tools._confirm_delete_downloads()
-    assert len(asked) == 2 and deleted == []  # the second question said no
-    answers = iter([QMessageBox.Yes, QMessageBox.Yes])
-    tools._confirm_delete_downloads()
-    assert sorted(deleted[0]) == sorted(r["id"] for r in rows)
+    # the app asks, after its preview of the raw files (app.delete_downloads)
+    assert asked == [] and sorted(deleted[0]) == sorted(r["id"] for r in rows)
+    assert not tools.dl_resume.isVisible()
     assert tools.dl_faction.findData("pve_horde") == -1  # only auction houses with data
     tools.dl_house.setCurrentIndex(tools.dl_house.count() - 1)
     assert tools.downloads.rows()

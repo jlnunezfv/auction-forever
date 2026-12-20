@@ -142,7 +142,20 @@ class SettingsPage(Page):
         self.fields["parallel_downloads"] = QSpinBox(minimum=0, maximum=100)
         self.fields["parallel_downloads"].setSpecialValueText("all at once")
         self.fields["keep_snapshots_days"] = QSpinBox(maximum=3650, suffix=" days")
-        self.fields["keep_snapshots_days"].setSpecialValueText("keep all")
+        self.fields["keep_snapshots_days"].setSpecialValueText("never (keep in data folder)")
+        self.fields["keep_snapshots_days"].setToolTip(
+            "Raw downloads (.json.gz) of every auction house (yours included) older than this"
+            " many days are moved after each download to the Archive folder (Settings >"
+            " Files > Archive folder; empty = archive/market-data inside the data folder):"
+            " each file on its own is copied, checked (sha256) and recorded in manifest.jsonl"
+            " there before it leaves the data folder. Nothing is deleted: only day folders"
+            " left empty are removed, and the database (price history) is not changed. If"
+            " the archive cannot take a file (drive missing, no space, no permission) it stays"
+            " in the data folder and is tried again at most once a day (Maintenance shows the"
+            " last run). At most 500 files or about a minute per download, the rest after the"
+            " next ones. Maintenance > Restore from archive puts files back (they then stay 7"
+            " days); it does not rebuild deleted database records. 0 = never archive"
+            " automatically (keep them in the data folder).")
         self.fields["history_enabled"] = QCheckBox("Keep the price and sales history")
         self.fields["keep_auction_days"] = QSpinBox(maximum=3650, suffix=" days")
         self.fields["keep_auction_days"].setSpecialValueText("keep all")
@@ -164,7 +177,7 @@ class SettingsPage(Page):
             " average of its hours). The charts of older days show one point per day.")
         form.addRow("Download every", self.fields["interval_minutes"])
         form.addRow("Houses at the same time", self.fields["parallel_downloads"])
-        form.addRow("Delete raw downloads after", self.fields["keep_snapshots_days"])
+        form.addRow("Archive raw downloads after", self.fields["keep_snapshots_days"])
         form.addRow("", self.fields["history_enabled"])
         form.addRow("Delete single ended auctions after", self.fields["keep_auction_days"])
         form.addRow("Keep whole in-game scans for", self.fields["keep_ingame_days"])
@@ -219,8 +232,10 @@ class SettingsPage(Page):
                                                       " data folder")
         self.fields["archive_dir"].setToolTip(
             "Where Maintenance > Archive historical market data moves the raw downloads of"
-            " the other auction houses (with a manifest and a README on how to put them"
-            " back). Another drive is fine. The app never deletes archived files.")
+            " the other auction houses, and where 'Archive raw downloads after' and Delete"
+            " selected... (Database management) move old or deleted raw downloads (with a"
+            " manifest and a README on how to put them back). Another drive is fine. The app"
+            " never deletes archived files.")
         browse_archive = QPushButton("Browse...")
         browse_archive.clicked.connect(self._browse_archive)
         archive_row = QHBoxLayout()

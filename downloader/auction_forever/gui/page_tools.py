@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDateEdit, QGroupBo
                                QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSpinBox,
                                QVBoxLayout, QWidget)
 
-from .. import fmt, markets, wowhead
+from .. import markets, wowhead
 from .page import Page
 from .widgets import Col, DataTable, label
 
@@ -108,7 +108,7 @@ class ToolsPage(Page):
         self.archive_days.setToolTip("Only the raw downloads older than this (0 = all dates)")
         archive.clicked.connect(
             lambda: shared.action("archive_market_data", self.archive_days.value()))
-        layout.addWidget(_group(
+        archive_box = _group(
             "Archive historical market data",
             "Moves the raw downloads (.json.gz) of the auction houses of a faction that are"
             " not yours (same houses as above: only factions whose house is chosen in"
@@ -117,8 +117,14 @@ class ToolsPage(Page):
             " size, free space there) and asks to confirm. Each file is copied, checked"
             " (sha256) and recorded in manifest.jsonl before its original is removed; nothing"
             " is overwritten and nothing is deleted for good (README.txt in the archive says"
-            " how to put files back). The database is not changed.",
-            archive, self.archive_days))
+            " how to put files back). The database is not changed. Raw downloads of every"
+            " house older than 'Archive raw downloads after' (Settings) are moved there"
+            " automatically after each download.",
+            archive, self.archive_days)
+        self.archive_status = label(muted=True, wrap=True)
+        self.archive_status.setVisible(False)
+        archive_box.layout().addWidget(self.archive_status)
+        layout.addWidget(archive_box)
         self.archive_button = archive
 
         restore = QPushButton("Restore from archive...")
@@ -216,8 +222,8 @@ class ToolsPage(Page):
         Col("size_db", "Size in database", "mb",
             "Estimated space of its price rows in history.db"),
         Col("size_raw", "Raw file", "mb", "Size of its raw .json.gz file in the data folder"
-            " (empty when the file was archived, see Archive historical market data, or"
-            " deleted, see 'Delete raw downloads after' in Settings)"),
+            " (empty when the file was moved to the archive: by Archive historical market"
+            " data, or after the days of 'Archive raw downloads after' in Settings)"),
         Col("size", "Total size", "mb"),
     ]
 
@@ -228,9 +234,14 @@ class ToolsPage(Page):
             "Every download stored in the database: one row per realm house and scan (the app"
             " adds the realm houses of the same server type and faction up into one auction"
             " house; they are only shown separately here). Select"
-            " one or several rows (Ctrl+click, Shift+click) and delete them. Deleting a"
-            " download removes its prices from history.db and its raw .json.gz file; the"
-            " auctions it saw stay (they were also in the scans before and after it).",
+            " one or several rows (Ctrl+click, Shift+click) and delete them. Delete"
+            " selected... first shows what will happen to each raw .json.gz file (in the data"
+            " folder, already archived, or missing). Then, download by download, its raw file"
+            " is moved to the archive folder (Settings > Archive folder; checked copy,"
+            " manifest) BEFORE its prices are removed from history.db; a download whose file"
+            " cannot be archived is not deleted. Restore from archive puts raw files back but"
+            " does not rebuild deleted database records. The auctions it saw stay (they were"
+            " also in the scans before and after it).",
             muted=True, wrap=True))
         row = QHBoxLayout()
         self.dl_faction = QComboBox()
@@ -251,6 +262,13 @@ class ToolsPage(Page):
         for w in (self.dl_faction, self.dl_house, select_all, older, self.dl_days, reload_):
             row.addWidget(w)
         row.addStretch(1)
+        self.dl_resume = QPushButton("Finish interrupted deletion...")
+        self.dl_resume.setToolTip("A Delete selected... was interrupted (power cut, crash):"
+                                  " run it again on the downloads it had not finished. Raw"
+                                  " files already archived are recognised (never copied twice).")
+        self.dl_resume.clicked.connect(self._resume_delete_downloads)
+        self.dl_resume.setVisible(False)
+        row.addWidget(self.dl_resume)
         row.addWidget(self.dl_delete)
         lay.addLayout(row)
         self.downloads = DataTable("stored_downloads", self.DOWNLOAD_COLS, self.prefs,
@@ -353,6 +371,7 @@ class ToolsPage(Page):
         busy = self._database_busy()
         self.dl_delete.setEnabled(not busy and bool(self.selected_downloads()))
         self.dl_delete.setText("Please wait..." if busy else "Delete selected...")
+        self.dl_resume.setEnabled(not busy)
         if self.clear_button is not None:
             self.clear_button.setEnabled(not busy)
         for name in ("archive_button", "restore_button"):
@@ -360,28 +379,18 @@ class ToolsPage(Page):
                 getattr(self, name).setEnabled(not busy)
 
     def _confirm_delete_downloads(self) -> None:
+        """The app shows the preview of the real scope (raw files in the data folder,
+        already archived, missing) and asks to confirm (app.delete_downloads)."""
         picked = self.selected_downloads()
-        if not picked:
-            return
-        first = min(r["taken_at"] for r in picked)
-        last = max(r["taken_at"] for r in picked)
-        houses = len({(r["region"], r["house_id"]) for r in picked})
-        span = fmt.time_text(first) if first == last else \
-            f"{fmt.time_text(first)} to {fmt.time_text(last)}"
-        if QMessageBox.warning(
-                self, "Delete downloads",
-                f"Delete {len(picked):,} download(s) of {houses:,} realm house(s)?\n\n"
-                f"From {span}, {self._size_text(sum(r['size'] for r in picked))}.\n\n"
-                "Their prices are removed from the history and their raw files are deleted.",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
-            return
-        if QMessageBox.warning(
-                self, "Delete downloads: are you sure?",
-                f"This cannot be undone. The {len(picked):,} download(s) will be lost for"
-                " good.\n\nReally delete them?",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
-            return
-        self.shared.action("delete_downloads", [r["id"] for r in picked])
+        if picked:
+            self.shared.action("delete_downloads", [r["id"] for r in picked])
+
+    def _resume_delete_downloads(self) -> None:
+        from .. import archive
+
+        pending = archive.pending_delete(self.data.db_path.parent, running=False)
+        if pending and not self._database_busy():
+            self.shared.action("delete_downloads", pending)
 
     # -- events -------------------------------------------------------------
     def _show_events(self) -> None:
@@ -405,7 +414,24 @@ class ToolsPage(Page):
             self.shared.store.remove_event(*item.data(Qt.UserRole))
             self._show_events()
 
+    def _show_archive_status(self) -> None:
+        """The last automatic archiving (archive-status.json, written by the download)."""
+        from .. import archive
+
+        try:
+            text = archive.status_text(self.data.db_path.parent)
+        except Exception:  # noqa: BLE001 - only a status line
+            text = ""
+        self.archive_status.setText(text)
+        self.archive_status.setVisible(bool(text))
+        try:
+            pending = bool(archive.pending_delete(self.data.db_path.parent, running=False))
+        except Exception:  # noqa: BLE001 - only a button
+            pending = False
+        self.dl_resume.setVisible(pending)
+
     def refresh(self) -> None:
+        self._show_archive_status()
         self._show_crawler()
         self._show_events()
         self._load_downloads()

@@ -90,7 +90,9 @@ class Config:
     # downloads of the other auction houses. Empty = <data>/archive/market-data.
     # Another drive is fine; archived files are never deleted by the app.
     archive_dir: str = ""
-    # Raw snapshots (.json.gz) older than this are deleted. 0 keeps everything.
+    # Raw snapshots (.json.gz) older than this many days are moved to the archive
+    # folder (archive_dir, with a manifest; archive.archive_old_downloads), never
+    # deleted. 0 keeps everything in the data folder.
     keep_snapshots_days: int = 3
     # Price/sales history in data/history.db (SQLite).
     history_enabled: bool = True
@@ -194,7 +196,13 @@ HELP = {
     "data_dir": "Folder for the downloaded data; a relative path is inside the app folder",
     "archive_dir": "Folder for the archive of historical market data (Maintenance > Archive"
                    " historical market data); empty = archive/market-data inside the data folder",
-    "keep_snapshots_days": "Delete raw downloads (.json.gz) older than this many days; 0 = keep all",
+    "keep_snapshots_days": "Archive raw downloads after: raw downloads (.json.gz) of every"
+                           " auction house, yours included, older than this many days are"
+                           " moved one by one to the archive folder (archive_dir, checked copy"
+                           " recorded in its manifest.jsonl), never deleted; only day folders"
+                           " left empty are removed; the database is not changed; restored"
+                           " files stay 7 days; 0 = never archive automatically (keep them in"
+                           " the data folder)",
     "history_enabled": "Keep the price and sales history in data/history.db",
     "keep_auction_days": "Delete single ended auctions from the history after this many days"
                          " (price and sales summaries are kept); 0 = keep all",

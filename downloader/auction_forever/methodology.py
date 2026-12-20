@@ -70,7 +70,38 @@ disk, rights, interruption) the original stays, and a re-run is safe. Nothing is
 overwritten (an identical file is recorded, not copied twice; a different file with the same
 name is kept beside it), the database is not changed and archived files are never deleted by
 the app; README.txt in the archive explains how to put files back (archive.restore checks the
-sha256 of every restored copy). A faction with no in-game scan yet keeps all
+sha256 of every restored copy). <b>Archive raw downloads after</b> (Settings, keep_snapshots_days,
+default 3 days; product owner decision of 20 Dec 2026: archive instead of delete) moves the raw
+downloads of every house, your own market included, older than that many days (by UTC day
+folder; never today's folder, never a .tmp or .part file) to the same archive folder after each
+download, one file at a time with the same checked copy and manifest record (reason: retention);
+a day folder is removed only when it is left empty, never a folder with other files. It never
+changes the database: historical rows stay as they are when their raw files are archived. Each
+run moves at most 500 files or works about a minute, oldest first; the rest follows after the
+next downloads. A file that could not be moved is tried again at most once a day, so that it
+never holds the front of the queue; leftover .tmp/.part files older than two days in old day
+folders are only reported. Files put back by Restore from archive stay in the data folder for
+7 days before the automatic archiving may move them again (then as an identical file, not
+copied twice). 0 keeps every raw download in the data folder. Database management &gt; Delete
+selected... first shows the real scope (downloads per region and market; raw files in the data
+folder, already archived, or missing; a download whose raw file is only an unfinished .tmp or a
+link, or whose archived copy is damaged, keeps its rows) and then, download by download,
+archives and checks its raw file (or checks its archived copy by sha256) BEFORE removing its
+rows from the database; a download whose raw file cannot be secured keeps its rows and its
+file, and an interrupted run is finished by running it again (files already archived are
+recognised by their manifest record; Maintenance offers it only while the archive is not in
+use, and a refused run keeps the list). Each deleted download is listed in
+deleted-downloads.jsonl in the data folder (download, raw file, sha256, how it was secured,
+when). Restoring from the archive puts back raw files only: it does not rebuild the database
+records removed by Delete selected... If the archive cannot take a file (invalid or unavailable
+archive folder: a missing drive, or a drive that held the manifest before and is not mounted,
+remembered by path and by the identity file .archive-id in archive-known.json, which only grows;
+if that list cannot be read, a folder without a manifest is refused; not enough free space, a failed copy or check, a permission error, the original changed during
+the copy, the archive in use by another run) the original stays in the data folder and
+Maintenance shows why: a raw download is never deleted instead. Only one run writes to the
+archive at a time (the download and the maintenance actions never run together, and every
+writer holds an operating-system lock on .archive.lock in the archive folder, released when its
+process ends). A faction with no in-game scan yet keeps all
 its houses together (they are needed to find yours). Thin houses
 borrow strength from their market with a shrinkage weight (12.1):</p>
 {f("x = (n x_house + K x_market) / (n + K)")}

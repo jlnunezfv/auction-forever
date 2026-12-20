@@ -1027,11 +1027,14 @@ class HistoryDB:
                 kept = (auctions, content_hash, signature)
         return duplicates
 
-    def delete_scans(self, scan_ids: list[int], progress=None) -> None:
+    def delete_scans(self, scan_ids: list[int], progress=None,
+                     recompute: bool = True) -> set[int]:
         """Delete scans and combine the faction totals of their hours again.
 
         progress(text, done, total) reports each step (done/total = None
-        when it cannot be counted)."""
+        when it cannot be counted). recompute=False leaves the totals to one
+        recompute_after_delete(hours) call by the caller (deleting in chunks).
+        Returns the hours (epoch, start of hour) of the deleted scans."""
         progress = progress or (lambda *_args: None)
         hours: set[int] = set()
         for i in range(0, len(scan_ids), 500):
@@ -1053,6 +1056,14 @@ class HistoryDB:
             # copied: point them back at a scan that still exists.
             progress("updating the auctions that pointed at them", None, None)
             self._repair_scan_references()
+        if recompute:
+            self.recompute_after_delete(hours, progress)
+        return hours
+
+    def recompute_after_delete(self, hours, progress=None) -> None:
+        """Combines the faction totals of `hours` again and refreshes the latest
+        totals (after delete_scans)."""
+        progress = progress or (lambda *_args: None)
         ordered = sorted(hours)
         for i in range(0, len(ordered), 24):
             progress("combining the faction totals of those hours again", i, len(ordered))
@@ -1350,19 +1361,6 @@ def list_downloads(conn, data_dir: Path | None = None) -> list[dict]:
                 pass
         out.append(d)
     return out
-
-
-def delete_raw_files(data_dir: Path, scans: list[tuple[str, int, int]]) -> int:
-    """Delete the raw files of (region, house_id, taken_at) downloads; returns
-    how many were deleted."""
-    deleted = 0
-    for region, house_id, taken_at in scans:
-        try:
-            raw_file(data_dir, region, house_id, taken_at).unlink()
-            deleted += 1
-        except OSError:
-            pass
-    return deleted
 
 
 # Tables emptied by "Clear database". Item names and API request counts are
