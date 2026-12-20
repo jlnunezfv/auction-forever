@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QMenu, QPushBu
                                QWidget)
 
 from .. import crafting, dbfiles, fmt, matrisk, tsm_data
+from .core import saved_text
 from .page import Page
 from .theme import colors
 from .widgets import Col, DataTable, label
@@ -565,14 +566,14 @@ class CraftingPage(Page):
             return
         batch = self.how_many.currentData() == "batch"
         added = []
-        for row in rows:
-            n = (row.get("batch_crafts") if batch else None) or self.crafts.value()
-            self.shared.store.set_craft(self.data.region, self.shared.ctx.market,
-                                        row["recipe_id"], int(n))
-            added.append(f"{n} x {row['name']}")
+        with self.shared.sync.batch():
+            for row in rows:
+                n = (row.get("batch_crafts") if batch else None) or self.crafts.value()
+                self.shared.store.set_craft(self.data.region, self.shared.ctx.market,
+                                            row["recipe_id"], int(n))
+                added.append(f"{n} x {row['name']}")
         shown = ", ".join(added[:5]) + (f" and {len(added) - 5} more" if len(added) > 5 else "")
-        self.plan_info.setText(f"Added: {shown}. Click Send to addon, then /reload in the"
-                               " game.")
+        self.plan_info.setText(f"Added: {shown}. {saved_text(self.shared.store)}")
         self.tabs.setCurrentIndex(1)
         self.refresh()
 
@@ -654,9 +655,10 @@ class CraftingPage(Page):
                 a.setChecked(not chars)
         self.shared.store.set_craft_buyers(self.data.region, chars)
         self._buyers_text(chars)
-        self.plan_info.setText("Click Send to addon to send the buy list to "
+        self.plan_info.setText("Buy list for "
                                + (", ".join(c.split("-")[0] for c in chars) if chars
-                                  else "every character") + ", then /reload in the game.")
+                                  else "every character") + ". "
+                               + saved_text(self.shared.store))
 
     def _remove(self) -> None:
         row = self.plan.current()
@@ -677,7 +679,7 @@ class CraftingPage(Page):
         self.send_button.setEnabled(False)
         self.plan_info.setText("Sending the craft list to Price Broker Forever...")
 
-        def done(ok: bool, text: str) -> None:
+        def done(ok: bool, text: str, *_kind) -> None:
             self.send_button.setEnabled(True)
             self.plan_info.setText(
                 ("Sent: type /reload in the game. Broker Buy shows what to buy, the chat names"

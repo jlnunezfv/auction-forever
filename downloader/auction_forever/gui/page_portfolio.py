@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QWidget)
 
 from .. import buylist, fmt, markets
+from .core import saved_text
 from .page import Page
 from .theme import colors
 from .widgets import Card, Col, DataTable, MoneyEdit, card_row, label
@@ -442,11 +443,13 @@ class PortfolioPage(Page):
                                     QMessageBox.No) == QMessageBox.Yes
 
     def _remove_entries(self, rows: list[dict]) -> None:
-        for r in rows:
-            self.shared.store.remove_shopping(self.data.region, r["market"], r["item_id"],
-                                              r.get("suffix") or "")
+        with self.shared.sync.batch():   # one export for them all (report 45 C1)
+            for r in rows:
+                self.shared.store.remove_shopping(self.data.region, r["market"], r["item_id"],
+                                                  r.get("suffix") or "")
         if rows:
-            self.shop_info.setText(f"{len(rows)} removed from the buy list.")
+            self.shop_info.setText(f"{len(rows)} removed from the buy list."
+                                   f" {saved_text(self.shared.store)}")
         self.refresh()
 
     def _remove_checked(self) -> None:

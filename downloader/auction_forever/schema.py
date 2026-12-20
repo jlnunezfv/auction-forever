@@ -1116,6 +1116,16 @@ CREATE TABLE IF NOT EXISTS sync_publish_log (
     receipt         TEXT,             -- JSON: install -> what the receipt listed (synchealth)
     receipt_sha256  TEXT              -- of the receipt's Data.lua lines
 );
+-- Report 45 C1 (listsync.py): revisions of what Data.lua is written from.
+-- lists_rev counts every change of the lists sent to Price Broker Forever
+-- (triggers on my_sell_queue, my_shopping, buy_exclusions, craft_queue,
+-- craft_buyers, tc_plan: listsync.ensure_schema); settings_rev is the newest
+-- revision of the window's settings; written_* is what the last Data.lua
+-- written holds. An export whose inputs are older is never written.
+CREATE TABLE IF NOT EXISTS list_sync (
+    key   TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+) WITHOUT ROWID;
 -- In-game test results recorded before the Test Center (testhistory.py):
 -- project reference data (not tests run on this installation) with their
 -- original source and limits, never upgraded, never an acceptance.

@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QMessageBox, QPushButton
 
 from .. import alerts, broker_export, fmt
+from .core import saved_text
 from .page import Page
 from .widgets import Card, Col, DataTable, card_row, label
 
@@ -220,7 +221,8 @@ class HomePage(Page):
             return
         added = self.shared.apply_queue(plan)
         kept = len(plan["kept"]) + len(plan["conflict"])
-        self.shared.status.emit(f"{added} added to the sell queue, {kept} kept as they were.")
+        self.shared.status.emit(f"{added} added to the sell queue, {kept} kept as they were."
+                                f" {saved_text(self.shared.store)}")
 
     def _fill_actions(self) -> None:
         alerts_now = [{"item_id": a.item_id, "suffix": a.suffix, "name": a.name,

@@ -93,7 +93,7 @@ def test_window_write_does_not_wait_for_a_busy_database(tmp_path, monkeypatch):
     monkeypatch.setattr(background, "WINDOW_WRITE_SECONDS", 0.2)
     HistoryDB(tmp_path / "history.db").close()
     done = []
-    store = WatchlistStore(tmp_path / "history.db", LateWrites(lambda: done.append(1)))
+    store = WatchlistStore(tmp_path / "history.db", LateWrites(lambda _ok: done.append(1)))
     # BEGIN IMMEDIATE locks every attached file (the watch list is in addon.db).
     holder = dbfiles.connect(tmp_path / "history.db", isolation_level=None,
                              check_same_thread=False)

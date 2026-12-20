@@ -309,6 +309,10 @@ class HistoryDB:
         self._migrate()
         self.conn.commit()
         migrations.apply(self.conn)
+        # report 45 C1: the revision of the lists sent to the addon (listsync.py)
+        from . import listsync
+        listsync.ensure_schema(self.conn)
+        self.conn.commit()
 
     @property
     def _main_schema(self) -> str:

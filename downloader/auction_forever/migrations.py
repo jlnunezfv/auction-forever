@@ -531,6 +531,19 @@ def _v33(conn: sqlite3.Connection) -> None:
         raise RuntimeError(f"item_kpis has {after} rows, not {before}: nothing changed")
 
 
+@step(34, "count the changes of the lists sent to Price Broker Forever")
+def _v34(conn: sqlite3.Connection) -> None:
+    """Report 45 C1: additive only. list_sync (addon.db) comes with the schema;
+    this step adds its keys and the triggers that raise lists_rev with every
+    change of the sell queue, buy list, exclusions, craft list, craft buyers
+    and test session (listsync.ensure_schema, also run at every start). No
+    list row is changed or deleted."""
+    from . import listsync
+
+    conn.execute("SELECT COUNT(*) FROM list_sync").fetchone()
+    listsync.ensure_schema(conn)
+
+
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
                "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
                "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",

@@ -33,14 +33,14 @@ Matrix (test id -> finding -> fixing PR):
                     with a larger max price / more units                B1  fixed
   E0:B1-notice      methodology does not say the automatic list is off
                     by default                                          B1  fixed
-  E0:C-sq-remove    sell queue remove does not re-export                C1
-  E0:C-sq-clear     sell queue clear does not re-export                 C1
-  E0:C-bl-remove    buy list remove does not re-export                  C1
-  E0:C-bl-add       manual buy list add does not export                 C1
-  E0:F3-budget      manual Send writes Data.lua without the budget      C1
-  E0:F4             late write lands after the export, never re-sent    C1
-  E0:LW-order       LateWrites.pending() ignores the write in flight    C1
-  E0:LW-done        LateWrites.done() also runs after a discarded write C1
+  E0:C-sq-remove    sell queue remove does not re-export                C1  fixed
+  E0:C-sq-clear     sell queue clear does not re-export                 C1  fixed
+  E0:C-bl-remove    buy list remove does not re-export                  C1  fixed
+  E0:C-bl-add       manual buy list add does not export                 C1  fixed
+  E0:F3-budget      manual Send writes Data.lua without the budget      C1  fixed
+  E0:F4             late write lands after the export, never re-sent    C1  fixed
+  E0:LW-order       LateWrites.pending() ignores the write in flight    C1  fixed
+  E0:LW-done        LateWrites.done() also runs after a discarded write C1  fixed
   E0:F9-reexport    data age: re-export                                 A0 (fixed, now a guard)
   E0:F9-recompute   data age: recompute over the same scans             A0 (fixed, now a guard)
   E0:F9-download    data age: download without recompute               A0 (fixed, now a guard)
@@ -63,7 +63,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from auction_forever import (background, broker_export as be, dbfiles, flipping,
-                             flipsupport, methodology, sellqueue, tuning)
+                             flipsupport, listsync, methodology, sellqueue, tuning)
 from auction_forever.history import HistoryDB
 from auction_forever.market import WatchlistStore
 
@@ -131,6 +131,8 @@ def settings_stub(env, sends: list, prefs: dict | None = None):
         sends.append(time.time())
         SettingsPage.send_broker_prices(s, on_done)
     s.send_broker_prices = send
+    s._export_job = lambda: SettingsPage._export_job(s)
+    s.export_now = lambda: SettingsPage.export_now(s)
     return s
 
 
@@ -145,8 +147,14 @@ def shared_stub(env, sends: list, market=HOME, prefs: dict | None = None):
     sh = NS(store=store, data=MarketData(env.path, REGION), ctx=NS(market=market),
             window=window, status=NS(emit=lambda t: sh.said.append(t)), said=[],
             mark_dirty=lambda *_p: None, prefs={})
-    for name in ("queue_to_sell", "queue_plan", "apply_queue", "send_queue"):
+    for name in ("queue_to_sell", "queue_plan", "apply_queue", "send_queue", "settings_changed"):
         setattr(sh, name, (lambda fn: lambda *a, **k: fn(sh, *a, **k))(getattr(core.Shared, name)))
+    # the window's list synchronisation (report 45 C1), with no wait: each
+    # export runs as soon as it is asked for (deterministic); a retry after a
+    # failure is only recorded (sh.retries)
+    sh.retries = []
+    sh.sync = core.make_list_sync(sh, lambda seconds, fn: fn() if seconds < listsync.RETRY_SECONDS
+                                  else sh.retries.append(fn))
     return sh
 
 
@@ -485,12 +493,11 @@ def sent_lists(env):
     return lua_block(env.folder, "sellQueue"), lua_block(env.folder, "shopping")
 
 
-@e0("C-sq-remove", "C1")
 def test_C_removing_from_the_sell_queue_reexports(env):
     from auction_forever.gui.page_sellqueue import SellQueuePage
     kpi(env.conn, 2449, price_24h_80=145, p50=120)
     sh = shared_stub(env, [])
-    sh.queue_to_sell(2449, "", None, None)
+    sh.queue_to_sell(2449, "", None, market=HOME)
     assert "itemID = 2449" in sent_lists(env)[0]
     SellQueuePage._remove(NS(shared=sh, data=NS(region=REGION), refresh=lambda: None),
                           {"market": HOME, "item_id": 2449, "suffix": ""}, refresh=False)
@@ -499,21 +506,19 @@ def test_C_removing_from_the_sell_queue_reexports(env):
     assert "itemID = 2449" not in sent_lists(env)[0]
 
 
-@e0("C-sq-clear", "C1")
 def test_C_clearing_the_sell_queue_reexports(env, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
     from auction_forever.gui.page_sellqueue import SellQueuePage
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *_a, **_k: QMessageBox.Yes))
     kpi(env.conn, 2449, price_24h_80=145, p50=120)
     sh = shared_stub(env, [])
-    sh.queue_to_sell(2449, "", None, None)
+    sh.queue_to_sell(2449, "", None, market=HOME)
     SellQueuePage._clear(NS(shared=sh, data=NS(region=REGION), refresh=lambda: None))
     sh.store.late.wait(10)
     assert queue_rows(env.conn) == []
     assert "itemID = 2449" not in sent_lists(env)[0]
 
 
-@e0("C-bl-remove", "C1")
 def test_C_removing_from_the_buy_list_reexports(env):
     from auction_forever.gui.page_portfolio import PortfolioPage
     kpi(env.conn, 765, price_24h_80=45, p50=44)
@@ -528,7 +533,6 @@ def test_C_removing_from_the_buy_list_reexports(env):
     assert "itemID = 765" not in sent_lists(env)[1]
 
 
-@e0("C-bl-add", "C1")
 def test_C_manual_buy_list_add_is_exported(env, monkeypatch):
     """Add to the buy list (page_portfolio.trade, kind 'shopping') reaches Data.lua."""
     from auction_forever.gui import page_portfolio
@@ -555,7 +559,6 @@ def test_C_manual_buy_list_add_is_exported(env, monkeypatch):
     assert "itemID = 765" in sent_lists(env)[1]
 
 
-@e0("F3-budget", "C1")
 def test_F3_manual_send_keeps_the_budget(env):
     """The automatic export writes the budget of the budget picker; Settings >
     Send (and every send of the GUI) must not drop it."""
@@ -576,7 +579,6 @@ def lock_lists(path: Path):
     return blocker
 
 
-@e0("F4", "C1")
 def test_F4_a_late_write_still_reaches_the_addon(env, monkeypatch):
     """The window's write waits (database busy) while the export runs at once:
     once the write lands, the change must be exported."""
@@ -585,7 +587,7 @@ def test_F4_a_late_write_still_reaches_the_addon(env, monkeypatch):
     env.db.close()
     blocker = lock_lists(env.path)
     sh = shared_stub(env, [])
-    sh.queue_to_sell(2449, "", 50, None)
+    sh.queue_to_sell(2449, "", 50, market=HOME)
     assert "itemID = 2449" not in sent_lists(env)[0]            # exported before the write
     blocker.rollback()
     blocker.close()
@@ -596,7 +598,6 @@ def test_F4_a_late_write_still_reaches_the_addon(env, monkeypatch):
     assert "itemID = 2449" in sent_lists(env)[0]
 
 
-@e0("LW-order", "C1")
 def test_LW_a_write_in_flight_counts_as_pending(env, monkeypatch):
     """Independent review 2.4: pending() is qsize(), 0 while the thread runs the
     write it took: a later change goes straight to the database and can overtake it."""
@@ -617,7 +618,6 @@ def test_LW_a_write_in_flight_counts_as_pending(env, monkeypatch):
         late.wait(15)
 
 
-@e0("LW-done", "C1")
 def test_LW_done_does_not_report_a_discarded_write_as_saved(env, monkeypatch):
     """Independent review 2.4: after 5 failed tries the write is dropped but
     done() runs as after a success; C1 must tell them apart."""

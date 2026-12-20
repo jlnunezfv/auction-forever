@@ -34,7 +34,7 @@ files = [
     "auction_forever/testhistory.py", "auction_forever/validationcenter.py",
     "auction_forever/assertions.py", "auction_forever/verdicts.py",
     "auction_forever/evidencepkg.py", "auction_forever/contamination.py",
-    "auction_forever/ingame.py", "auction_forever/markets.py",
+    "auction_forever/ingame.py", "auction_forever/markets.py", "auction_forever/listsync.py",
     "auction_forever/methodology.py", "auction_forever/migrations.py",
     "auction_forever/ownresults.py", "auction_forever/perflog.py",
     "auction_forever/pitbacktest.py",

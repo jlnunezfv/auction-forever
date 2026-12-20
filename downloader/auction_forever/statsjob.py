@@ -62,11 +62,21 @@ class StatsResult:
 
 
 def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None,
-        force: bool = False, analysis: dict | None = None) -> StatsResult:
+        force: bool = False, analysis: dict | None = None,
+        settings_rev: int | None = None) -> StatsResult:
     """The job (see the module text). progress(text, done, total) reports
-    each step; cancelled() true stops it at the next step (Cancelled)."""
-    from . import broker_export, kpis, sandbox, tuning
+    each step; cancelled() true stops it at the next step (Cancelled).
+    settings_rev: the revision of the settings `cfg` holds (listsync.py),
+    given by the window with them; None: the newest recorded when the run
+    starts. A Data.lua written meanwhile with newer settings is never
+    replaced by this run's export."""
+    from . import broker_export, kpis, listsync, sandbox, tuning
     from .history import OWN_RESULTS_KEY, HistoryDB, consume_stats_pending, own_results_new
+
+    if settings_rev is None and Path(db_path).exists():
+        # report 45 C1: read before the settings are applied, so it is never
+        # newer than them
+        settings_rev = listsync.read_state(Path(db_path)).get("settings_rev")
 
     tuning.apply(analysis if analysis is not None else
                  (getattr(cfg, "analysis", None) if cfg is not None else None))
@@ -170,7 +180,8 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
             progress("sending prices to Price Broker Forever")
             try:
                 broker_export.export_after_download(
-                    db.conn, cfg, Path(base_dir) if base_dir else None, data_dir)
+                    db.conn, cfg, Path(base_dir) if base_dir else None, data_dir,
+                    settings_rev=settings_rev)
             except Exception as exc:  # the statistics are saved anyway
                 log.warning("Could not send the prices to Price Broker Forever: %s", exc)
                 result.broker = str(exc)

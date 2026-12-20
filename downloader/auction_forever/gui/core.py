@@ -64,6 +64,54 @@ class Task:
         return f"{text}  ·  {seconds // 60}:{seconds % 60:02d}"
 
 
+def saved_text(store) -> str:
+    """What to say after a change: saved now (and being sent to the addon),
+    or waiting to be saved (another task is writing to the database)."""
+    # never "saved" before the database confirmed it (report 45 C1)
+    if store.late.pending():
+        return ("Waiting to be saved: another task is writing to the database. It is saved"
+                " and sent to Price Broker Forever as soon as it can be.")
+    return "Saved; sending it to Price Broker Forever..."
+
+
+def _send_lists(shared, on_done) -> None:
+    """The export of the list synchronisation: the Send button's function
+    (Settings, send_broker_prices)."""
+    window = getattr(shared, "window", None)
+    settings = window.pages.get("settings") if window is not None else None
+    if settings is None or not hasattr(settings, "send_broker_prices"):
+        on_done(False, "the window is not ready yet.", "busy")
+        return
+    settings.send_broker_prices(on_done)
+
+
+def make_list_sync(shared, schedule, after_late=None):
+    """The window's ListSync (listsync.py) for shared.store: an export after
+    every saved change of a list (store.on_lists_saved), after the late
+    writes (late.done(ok), back on the window's thread via shared.post when
+    there is one) and after a change of settings (store.settings_changed)."""
+    from .. import listsync
+    db_path = shared.data.db_path
+    known = listsync.read_state(db_path)
+    sync = listsync.ListSync(
+        shared.store.late, lambda on_done: _send_lists(shared, on_done), schedule,
+        lambda text: shared.status.emit(text),
+        read_pending=lambda rev: listsync.read_pending(db_path, rev),
+        save_settings_rev=shared.store.settings_changed,
+        # the settings read at start are the newest saved
+        settings_rev=max(known.get("settings_rev", 0), known.get("written_settings_rev", 0)))
+    shared.store.on_lists_saved = sync.lists_saved
+    post = getattr(shared, "post", None)
+
+    def late_done(ok: bool) -> None:
+        sync.late_done(ok)
+        if after_late is not None:
+            after_late()
+    shared.store.late.done = ((lambda ok: post(lambda: late_done(ok))) if post is not None
+                              else late_done)
+    return sync
+
+
 class Shared(QObject):
     context_changed = Signal()   # the auction house shown changed
     data_changed = Signal()      # a download saved new data, names were found...
@@ -84,8 +132,12 @@ class Shared(QObject):
         self.data.name_source = prefs["names"]
         self.ctx = Context(prefs["market"] or self.data.home_market(prefs["home_market"]))
         self.store = WatchlistStore(self.data.db_path)
-        # A change saved late (a job was writing): the pages read it again.
-        self.store.late.done = lambda: self.post(self.data_changed.emit)
+        # Report 45 C1: every saved change of a list or setting reaches
+        # Data.lua (listsync.py); a change saved late (a job was writing):
+        # the pages read it again.
+        self.sync = make_list_sync(
+            self, lambda seconds, fn: QTimer.singleShot(int(seconds * 1000), fn),
+            after_late=self.data_changed.emit)
         self.alerts: list[Alert] = []
         self.wowhead_seconds: float = 15
         self.crawler = None
@@ -259,7 +311,7 @@ class Shared(QObject):
             self.apply_queue(plan)
             again = " again (it was posted already)" if plan["rearm"] else ""
             text = (f"Added to the sell queue of {where}{again}, at Price Broker's live price."
-                    " In the game type /reload: Price Broker shows the queue first.")
+                    f" {saved_text(self.store)}")
         self.status.emit(text)
         return text
 
@@ -269,31 +321,49 @@ class Shared(QObject):
         return sellqueue.plan(self.data.sell_queue(), wanted)
 
     def apply_queue(self, plan: dict) -> int:
-        """Adds the new and re-armed entries of a plan (each once) and sends
-        the queue to the addon once. Returns how many were written."""
+        """Adds the new and re-armed entries of a plan (each once); Data.lua
+        is written once after them (listsync.py). Returns how many were
+        written (saved now or waiting to be saved: see saved_text)."""
         rows = plan["new"] + plan["rearm"]
-        for r in rows:
-            self.store.add_to_sell_queue(self.data.region, r["market"], int(r["item_id"]),
-                                         r.get("suffix") or "", r.get("units"))
+        with self.sync.batch():
+            for r in rows:
+                self.store.add_to_sell_queue(self.data.region, r["market"], int(r["item_id"]),
+                                             r.get("suffix") or "", r.get("units"))
         if rows:
             self.send_queue()
         return len(rows)
 
     def send_queue(self) -> None:
-        """The Sell queue page and Today read the queue again; Data.lua is
-        written now."""
+        """The Sell queue page and Today read the queue again (Data.lua is
+        written by the list synchronisation once the change is saved)."""
         # The Sell queue page must read the queue again: shown once, it kept the
         # list of its first visit and did not show the items added later.
         self.mark_dirty("home", "portfolio", "sellqueue")
         if self.window is not None and self.window.current_page() is \
                 self.window.pages.get("sellqueue"):
             self.window.refresh_current()
+
+    def settings_changed(self) -> None:
+        """A setting Data.lua is written with changed (budget, your auction
+        house; Settings saved: app.py): newer settings revision, export."""
+        self.sync.settings_changed()
+
+    def quit_check(self, parent=None) -> bool:
+        """Before the app quits: the changes still being saved are waited for
+        and Data.lua is written once more if it misses any (listsync.flush).
+        True to quit; when something is still not saved or not sent, asks."""
         settings = self.window.pages.get("settings") if self.window is not None else None
-        if settings is not None and hasattr(settings, "send_broker_prices"):
-            settings.send_broker_prices(
-                lambda ok, text: self.status.emit(
-                    "Sell queue sent to Price Broker Forever (/reload in the game)." if ok
-                    else f"Sell queue saved; not sent to the addon yet: {text}"))
+        if settings is None or not hasattr(settings, "export_now"):
+            return True
+        problems = self.sync.flush(settings.export_now)
+        if not problems:
+            return True
+        from PySide6.QtWidgets import QMessageBox
+        answer = QMessageBox.warning(
+            parent, "Quit Auction Forever",
+            "\n\n".join(problems) + "\n\nQuit anyway?",
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        return answer == QMessageBox.Yes
 
     def context_text(self) -> str:
         return self.ctx.name + " auction house"
