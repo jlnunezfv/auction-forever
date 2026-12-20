@@ -1,21 +1,21 @@
 # B2a: conciliación de los puntos R-01 a R-07 del segundo asesor
 
 **PR:** #165 (borrador, **sin merge autorizado**). Rama `claude/integrity-b2a-intent-counters`.
-**SHA de esta conciliación:** `1d947a03b866c52d1c69650b74ed5879a2bc19f0` (corto `1d947a0`).
+**SHA de esta conciliación:** `b0cb83d218c5c60f8e0abebc49420c8e598facbb` (corto `b0cb83d`).
 **Orden del PO:** mensaje del 20-12 a las 20:16 (decisión 3 y decisión 4).
 **Bloqueo de flips automáticos:** sigue activo en la app (`autoflip_lock.LOCKED = True`) y en el addon (`Buy.AUTO_FLIPS_LOCKED = true`). B2a no lo levanta.
 
-## Suites en 1d947a0 (local)
+## Suites en b0cb83d (local)
 
 | Suite | Resultado |
 |---|---|
-| Addon (`addon/tests`, unittest) | 826 tests OK, 2 fallos esperados (xfail de E0) |
-| App (`downloader`, pytest) | 1723 passed |
+| Addon (`addon/tests`, unittest) | 831 tests OK, 2 fallos esperados (xfail de E0) |
+| App (`downloader`, pytest) | 1725 passed |
 | ruff | sin errores |
 | mypy | sin errores (61 ficheros) |
 | Evidencia R-07 (`docs/audit/evidence/45_b2a/r07_downgrade.py`) | rc=0 en los 4 pasos, 4 filas, `integrity ok`, índices `ix_my_buys_key` + `ix_my_buys_uid` en `addon.db` |
 
-La CI de GitHub para 1d947a0 está lanzada; el estado final va en el mensaje de entrega y en el PR.
+CI de GitHub: 1d947a0 en verde (Build addon y Build downloader). La de b0cb83d va en el mensaje de entrega y en el PR.
 
 ## Historial de revisiones independientes de B2a
 
@@ -24,8 +24,9 @@ La CI de GitHub para 1d947a0 está lanzada; el estado final va en el mensaje de 
 | 1 | 5c82a5d | REQUEST CHANGES (2 P0, 6 P1) | Corregido en 3b0f664 |
 | 2 | 3b0f664 | APROBADO con observaciones | Corregido en 14fe62f |
 | 3 | 14fe62f | APROBADO con observaciones (0 P0, 3 P1, 9 P2) | Corregido en c6237ba |
-| 4 | 846198c | APROBADO con observaciones (0 P0, 2 P1, 11 P2) | Corregido en 1d947a0 (este documento) |
-| 5 | 1d947a0 | Pendiente (pedida tras esta conciliación) | — |
+| 4 | 846198c | APROBADO con observaciones (0 P0, 2 P1, 11 P2) | Corregido en 1d947a0 |
+| 5 | 1d947a0 | APROBADO con observaciones (0 P0, 0 P1, 7 P2) | Corregido en b0cb83d (este documento) |
+| 6 | b0cb83d | Pendiente (revisión del SHA final) | — |
 
 ---
 
@@ -40,13 +41,14 @@ La CI de GitHub para 1d947a0 está lanzada; el estado final va en el mensaje de 
 - Si después se responde «failed», `Intent.GiveBackLegacy` resta las 20 de la base: quedan 40. También baja el contador antiguo `buyCount`, para que una vuelta atrás a 2.13 vea lo mismo.
 - Si se responde «bought», se escribe la fila de legado sin id y la intención no cambia: quedan 20.
 - Una compra confirmada después de la migración no se resta de la base.
-- Revisión 4, P2-1 (corregido): una compra de 2.13 de otro inicio de contador (otro `since`) no se resta, igual que hacía 2.13.
+- Revisión 4, P2-1 y revisión 5, P2-F (corregidos): solo se resta si se migró un contador de esa fuente con el mismo inicio (`since`), igual que hacía 2.13.
 
 **Pruebas:**
 - `test_intent_b2a.SecondAdvisorTest.test_r01_a_pending_purchase_of_2_13_that_failed_gives_its_units_back` (100/60/20 → 40)
 - `...test_r01_a_pending_purchase_of_2_13_that_arrived_leaves_20` (→ 20)
 - `...test_r01_a_purchase_confirmed_after_the_migration_is_not_taken_from_the_base`
 - `FourthReviewTest.test_p2_1_a_2_13_purchase_of_another_counter_start_is_not_given_back`
+- `FifthReviewTest.test_p2_f_no_give_back_without_a_migrated_counter_of_that_source`
 
 **Estado final: cerrado.**
 
@@ -83,7 +85,7 @@ La CI de GitHub para 1d947a0 está lanzada; el estado final va en el mensaje de 
 - Ese total (`intentUsed`) cuenta las compras de intenciones automáticas y de tus entradas. Cerrar una intención nunca lo baja; solo lo baja una compra respondida «failed» (no se llegó a comprar).
 - La intención nueva nunca autoriza más que la que sustituye: una automática caducada o una entrada tuya borrada (decisión 10: 100 de 100 compradas → 0 para un flip de 4.302).
 - Revisión 4, P1-1 (corregido): una entrada tuya borrada en la app ya no autoriza flips; al aparecer el flip, su intención se cierra y empieza una automática con todo lo comprado.
-- Las compras manuales siguen disponibles: una entrada tuya nueva no queda limitada por intenciones automáticas antiguas.
+- Las compras manuales siguen disponibles: una entrada tuya cuenta solo sus propias compras. Si adopta un flip vivo, cuenta además lo que compró ese mismo flip, nunca lo arrastrado de intenciones anteriores. Una entrada añadida de nuevo después de un flip es una intención nueva (revisión 5, P2-A, P2-B y P2-G).
 - **Posiciones parcialmente vendidas e inventario desconocido:** antes de B2b el addon no lee posiciones. Ventas posteriores o bolsas que no ve **no liberan nada**. Las pruebas meten esos datos a propósito para demostrar que no se usan.
 
 **Pruebas:**
@@ -94,6 +96,9 @@ La CI de GitHub para 1d947a0 está lanzada; el estado final va en el mensaje de 
 - `FourthReviewTest.test_p1_1_a_failed_purchase_still_gives_its_units_back`
 - `FourthReviewTest.test_p1_1_an_early_b2a_file_without_the_total_starts_from_what_it_holds`
 - `test_integrity_addon.BuyCounterTest.test_D_flip_of_the_same_item_does_not_widen_what_was_bought` (decisión 10)
+- `FifthReviewTest.test_p2_a_an_entry_added_again_after_a_flip_is_a_new_intent` (L2 = 100, el flip sigue en 0)
+- `FifthReviewTest.test_p2_b_the_same_entry_back_after_a_flip_keeps_its_own_count` (60)
+- `FifthReviewTest.test_p2_g_an_entry_adopting_a_live_automatic_intent_counts_only_its_purchases` (100)
 
 **Estado final: cerrado.** Liberar unidades queda para B2b (exposición abierta real).
 
@@ -159,13 +164,14 @@ Si dos instalaciones compran automáticamente en la misma ventana, la app pausa 
 - Umbral fijo de 1g, solo en la instalación autorizada y con límite mayor que 0.
 - Una segunda bajada se suma, necesita su propia confirmación y reserva una ventana entera desde esa bajada. La fecha de desbloqueo se calcula desde la última bajada, en el juego y en la app.
 - La app reenvía el incidente abierto en cada exportación, así que restaurar SavedVariables no lo borra.
-- Revisión 4, P1-2 (corregido): un hueco nuevo después de restaurar **continúa** el incidente que la app reenvió (límite 20g, 10g reenviados + 5g nuevos → quedan 5g). Si hay dos incidentes abiertos distintos, ambos reservan. La app guarda cada incidente por su inicio, no lo baja con una importación menor y no lo cuenta dos veces al reimportar.
+- Revisión 4, P1-2 y revisión 5, P2-C/D/E (corregidos): un hueco nuevo después de restaurar reserva **junto** al incidente que la app reenvió (límite 20g, 10g reenviados + 5g nuevos → quedan 5g). La app guarda cada incidente por su inicio y envía esas partes; el addon cuenta cada inicio una sola vez (con su importe mayor). Una importación menor no baja el importe, reimportar no lo cuenta dos veces, un incidente ya confirmado no vuelve a reservar y un valor dañado no detiene la importación.
 - Revisión 4, P2-4 (corregido): la app aplica la ventana retenida (7 días tras acortar a 24 h) al estado del incidente y a la fecha de desbloqueo, igual que el juego.
 
 **Pruebas:**
 - `ThirdReviewTest.test_an_incident_sent_back_by_the_app_survives_a_restored_file`, `test_the_unlock_shown_counts_from_the_last_gap`
 - `FourthReviewTest.test_p1_2_a_new_gap_after_a_restore_never_hides_the_incident_sent_back`, `test_p1_2_two_different_open_incidents_both_reserve`
-- App: `test_p1_2_a_second_incident_after_a_restore_adds_to_the_stored_one`, `test_p1_2_a_later_smaller_import_never_lowers_the_amount`, `test_p1_2_an_incident_after_the_stored_one_ended_starts_again`, `test_p2_4_the_held_window_keeps_the_incident_and_its_unlock_date`, `test_a_gold_incident_is_imported_and_ends_only_when_confirmed`
+- `FifthReviewTest.test_p2_c_the_incident_this_file_holds_is_counted_once`
+- App: `test_p1_2_a_second_incident_after_a_restore_adds_to_the_stored_one`, `test_p2_d_a_confirmed_incident_imported_again_never_reserves_again`, `test_p2_e_damaged_incident_parts_never_stop_an_import`, `test_p1_2_a_later_smaller_import_never_lowers_the_amount`, `test_p1_2_an_incident_after_the_stored_one_ended_starts_again`, `test_p2_4_the_held_window_keeps_the_incident_and_its_unlock_date`, `test_a_gold_incident_is_imported_and_ends_only_when_confirmed`
 
 **Estado final: cerrado.** Límite declarado: un incidente que la app nunca importó se pierde si se restaura el fichero antes (condición 4 de R-05).
 
@@ -202,7 +208,7 @@ Si dos instalaciones compran automáticamente en la misma ventana, la app pausa 
 |---|---|
 | P2-5 B2A_DISENO decía CARRY_DAYS = 30 | Actualizado (§10, §18 y §18.4) |
 | P2-7 exportar sin la GUI no registraba el cambio de ventana | La exportación lo registra antes de escribir Data.lua |
-| P2-9 bajar de versión con una compra abierta de B2a | Guía de reversión |
+| P2-9 bajar de versión con una compra abierta de B2a | Paso 0 de la etapa 10 de `SESION_ACTUALIZACION_GUIADA.md` |
 | P2-10 comentario fuera de sitio en Buy.lua | Movido |
 | P2-11 tests de «parcialmente vendido» e «inventario desconocido» | Comentados: demuestran que esos datos no liberan nada |
 

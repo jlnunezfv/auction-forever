@@ -132,6 +132,7 @@ No hace falta comprar ni publicar para 1, 2, 4, 6 y 7. Para 3 y 5 basta con lleg
 
 ### Etapa 10. Procedimiento de reversión
 Solo si algo falla y tú lo decides.
+0. **Antes de bajar de versión, resuelve cualquier compra abierta** en la pestaña Buy ("It arrived" / "It did not arrive"), con la versión que la abrió. Una compra abierta con una versión y respondida con otra puede descontar unidades que la otra nunca sumó (revisión 4 de B2a, P2-9). Después, abre la app y deja que importe.
 1. **App:** cierra la app. Sustituye `AuctionForever.exe` por `AuctionForever-2.0.572.exe` (renombrado) y repón `config.json` de la etapa 2.
 2. **Base de datos:**
    - Opción ligera: la 2.0.572 abre una base en esquema 34 (las migraciones solo añaden columnas/tablas que ignora). Úsala si el problema es solo de la app.
