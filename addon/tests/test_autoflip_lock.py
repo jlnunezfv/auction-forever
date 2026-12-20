@@ -81,6 +81,7 @@ class ConfirmTest(LockCase):
         self.scan_age(10 * 60)
         self.select(2589, "flip")
         self.buy.AUTO_FLIPS_LOCKED = False
+        self.allow_auto_spend()     # report 45 B2a: a spending limit that fits
         ok, msg = self.buy.Start(self.buy, "10")
         self.assertTrue(ok, msg)
         self.quote(800, 10)

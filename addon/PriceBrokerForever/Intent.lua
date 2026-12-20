@@ -1,0 +1,559 @@
+-- Price Broker Forever: purchase identity, buy intents and the automatic
+-- spending limit (report 45 B2a, product owner decisions of 20-12-2026).
+--
+-- * Every purchase sent from the Buy tab gets an id "<install>:<seq>" at
+--   Confirm (before the game answers), kept in buyOpen and in its buyLog row.
+--   The app stores purchases by that id and acknowledges them
+--   (AppData.buyAck, like the journal's journalAck): a row with an id is never
+--   trimmed from buyLog before the app has stored it.
+-- * Buy intents: the units of a resale entry (your buy list or an automatic
+--   flip) count per intent, keyed by market + item + suffix (Intent.Key), not
+--   per start time. Editing an entry, re-exporting, /reload, the source
+--   changing (yours -> automatic) or an automatic flip leaving the list and
+--   coming back within AUTO_DAYS of valid data keep the intent and what was
+--   bought. Removing an entry in the app and adding it again is a new intent
+--   (the app sends a new intentId). An automatic flip never widens the units
+--   of an intent you opened (decision 10), and a later, larger recommendation
+--   never widens its own first authorisation.
+-- * Automatic spending limit (decision Q4): automatic purchases of the last
+--   24 h (or 7 days) on one account and region, whatever the character,
+--   market, session, export or /reload. A purchase counts once (a union by id
+--   of the app's list, this addon's log and the open purchase); the one being
+--   decided is left out by its id and added by its total. Purchases waiting
+--   for an answer, and gold that left a character without a record (a crash
+--   before the game saved), reserve the limit. Automatic purchases are only
+--   allowed on the one installation the app names (several installations
+--   cannot share a limit strictly between two exports).
+--
+-- Crafting materials keep their own counter (Buy.Counter, decision Q3).
+-- Automatic flips are still locked (Buy.AUTO_FLIPS_LOCKED, report 45 §18):
+-- these rules decide nothing while the lock is on.
+local _, ns = ...
+
+local Intent = {}
+ns.Intent = Intent
+
+Intent.AUTO_DAYS = 7            -- an automatic intent ends this long after its last valid sighting
+Intent.CARRY_DAYS = 30          -- ...but carries what it bought when it bought within this
+Intent.LOG_HARD = 2000          -- unacknowledged purchase rows that stop automatic purchases
+Intent.CLOCK_SLACK = 300        -- the game clock may be this far behind the newest purchase
+Intent.KEEP_DAYS = 8            -- acknowledged rows kept at least this long (the 7-day window + 1)
+Intent.VALID_DATA_H = 24        -- a load counts as a valid sighting with app data this fresh
+Intent.GAP_MIN = 10000          -- 1g: smaller unexplained gold drops are ignored
+Intent.GAP_SHARE = 0.02         -- ...and drops under 2 % of the gold
+
+local function DB()
+    return ns.db
+end
+
+local function Ranges(text)
+    local out = {}
+    for a, b in tostring(text or ""):gmatch("(%d+)%-?(%d*)") do
+        out[#out + 1] = { tonumber(a), tonumber(b ~= "" and b or a) }
+    end
+    return out
+end
+
+-- Identity --------------------------------------------------------------------------------
+
+-- The id of this installation: the decision journal's (one per account
+-- SavedVariables file), else one of its own.
+function Intent.Install()
+    local db = DB()
+    if not db then
+        return nil
+    end
+    local dj = db.dj
+    if type(dj) == "table" and type(dj.install) == "string" and dj.install ~= "" then
+        return dj.install
+    end
+    if type(db.buyInstall) ~= "string" or db.buyInstall == "" then
+        local parts = {}
+        for _ = 1, 4 do
+            parts[#parts + 1] = string.format("%02x", math.random(0, 255))
+        end
+        db.buyInstall = table.concat(parts) .. string.format("%x", (time() or 0) % 65536)
+    end
+    return db.buyInstall
+end
+
+function Intent.NewBuyId(seq)
+    local install = Intent.Install()
+    if not (install and seq) then
+        return nil
+    end
+    return install .. ":" .. tostring(seq)
+end
+
+-- The id the app gives a purchase row of 2.13 (no id): the same text on both
+-- sides, so a legacy automatic purchase counts once too.
+function Intent.LegacyId(b)
+    return string.format("legacy:%s:%s:%s:%s", tostring(b.at or 0), tostring(b.itemID or 0),
+        tostring(b.quantity or 0), tostring(b.unitPrice or 0))
+end
+
+function Intent.SplitId(id)
+    local install, seq = tostring(id or ""):match("^([^:]+):(%d+)$")
+    return install, tonumber(seq)
+end
+
+-- Was purchase `id` stored by the app (AppData.buyAck[install] = "1-57,59")?
+function Intent.IsAcked(id, app)
+    local install, seq = Intent.SplitId(id)
+    app = app or ns.Data:App()
+    local acks = app and type(app.buyAck) == "table" and app.buyAck[install] or nil
+    if not (seq and acks) then
+        return false
+    end
+    for _, r in ipairs(Ranges(acks)) do
+        if seq >= r[1] and seq <= r[2] then
+            return true
+        end
+    end
+    return false
+end
+
+local function MaxAcked(app, install)
+    local acks = app and type(app.buyAck) == "table" and app.buyAck[install] or nil
+    local top = 0
+    for _, r in ipairs(Ranges(acks)) do
+        top = math.max(top, r[2] or 0)
+    end
+    return top
+end
+
+-- The purchase log may only drop rows the app has stored: legacy rows (no
+-- id; automatic ones only past KEEP_DAYS, they still count in the spending
+-- window) and acknowledged rows older than KEEP_DAYS go first. Rows the app has
+-- not stored are kept; past LOG_HARD of them automatic purchases stop
+-- (db.buyLogPressure) until the app imports them.
+function Intent.Trim(log, cap, now)
+    now = now or time()
+    local app = ns.Data:App()
+    local old = now - Intent.KEEP_DAYS * 86400
+    local i = 1
+    while #log > cap and i <= #log do
+        local b = log[i]
+        local legacy = not b.id and (b.source ~= "flip" or (b.at or 0) < old)
+        if legacy or (b.id and Intent.IsAcked(b.id, app) and (b.at or 0) < old) then
+            table.remove(log, i)
+        else
+            i = i + 1
+        end
+    end
+    local unacked = 0
+    for _, b in ipairs(log) do
+        if b.id and not Intent.IsAcked(b.id, app) then
+            unacked = unacked + 1
+        end
+    end
+    local db = DB()
+    if db then
+        db.buyLogPressure = unacked > Intent.LOG_HARD and unacked or nil
+    end
+end
+
+-- Buy intents -----------------------------------------------------------------------------
+
+-- The intent key of an entry: market + item + suffix + "resale" for your buy
+-- list and automatic flips; nil for crafting materials (their own counter).
+function Intent.Key(e)
+    if not e or e.source == "craft" then
+        return nil
+    end
+    return string.format("%s:%s:%s:resale", e.market or "", tostring(e.itemID), e.suffix or "")
+end
+
+local function Store()
+    local db = DB()
+    if not db then
+        return nil
+    end
+    if type(db.intents) ~= "table" then
+        Intent.Migrate()
+    end
+    db.intentPast = type(db.intentPast) == "table" and db.intentPast or {}
+    return db.intents
+end
+
+local function Close(ik, rec, now)
+    local db = DB()
+    db.intentPast[ik] = { id = rec.id, n = (rec.base or 0) + (rec.n or 0), lastBuy = rec.lastBuy,
+                          closed = now, origin = rec.origin }
+    db.intents[ik] = nil
+end
+
+-- The current intent of entry `e` (made when missing); nil for crafting.
+function Intent.For(e, now)
+    local ik = Intent.Key(e)
+    local intents = ik and Store()
+    if not intents then
+        return nil
+    end
+    now = now or time()
+    local rec = intents[ik]
+    if e.source == "list" then                 -- your buy list: the app names the intent
+        local id = e.intentId or "list"        -- an older app sends none: one intent per key
+        if rec and rec.id ~= id then
+            if rec.expired or (rec.origin == "list" and rec.id ~= "legacy" and rec.id ~= "list") then
+                Close(ik, rec, now)            -- removed and added again in the app: a new one
+                rec = nil
+            else
+                rec.id = id                    -- migrated, unnamed or automatic so far: the
+            end                                -- same units (changing the source keeps them)
+        end
+        if not rec then
+            rec = { id = id, origin = "list", opened = now, n = 0, base = 0 }
+            intents[ik] = rec
+        end
+        rec.origin = "list"
+        rec.expired = nil
+        rec.authorised = e.units
+        rec.lastSeen = now
+        return rec
+    end
+    -- an automatic flip
+    if rec and rec.expired then
+        Close(ik, rec, now)
+        rec = nil
+    end
+    if not rec then
+        local past = DB().intentPast[ik]
+        local carry = 0
+        if past and past.lastBuy and now - past.lastBuy < Intent.CARRY_DAYS * 86400 then
+            carry = past.n or 0                -- Q2: an expiry alone never authorises a full buy again
+        end
+        rec = { id = "auto:" .. ik .. ":" .. now, origin = "flip", opened = now, n = 0, base = carry,
+                authorised = e.units, lastSeen = now }
+        intents[ik] = rec
+    end
+    if rec.origin == "flip" and e.units and (not rec.authorised or e.units < rec.authorised) then
+        rec.authorised = rec.authorised or e.units   -- never widened by a later, larger recommendation
+    end
+    return rec
+end
+
+function Intent.Consumed(rec)
+    return (rec and ((rec.base or 0) + (rec.n or 0))) or 0
+end
+
+-- Units still wanted of a resale entry (nil = no limit). Your entry: its
+-- units minus what its intent bought. An automatic flip: what is left of the
+-- intent's authorisation (yours when you opened it), and never more than
+-- the units recommended now.
+function Intent.Remaining(e)
+    if not e.units then
+        return nil
+    end
+    local rec = Intent.For(e)
+    if not rec then
+        return e.units
+    end
+    local used = Intent.Consumed(rec)
+    if e.source == "flip" then
+        return math.max(0, math.min((rec.authorised or e.units) - used, e.units))
+    end
+    return math.max(0, e.units - used)
+end
+
+function Intent.Count(e, units, now)
+    local rec = Intent.For(e, now)
+    if rec then
+        rec.n = math.max(0, (rec.n or 0) + units)
+        if units > 0 then
+            rec.lastBuy = now or time()
+        end
+    end
+end
+
+-- Gives back the units of a failed open purchase, to the intent it was sent for.
+function Intent.GiveBack(o)
+    local intents = Store()
+    local rec = intents and o and o.ik and intents[o.ik]
+    if rec and rec.id == o.intentId then
+        rec.n = math.max(0, (rec.n or 0) - (o.quantity or 0))
+        return true
+    end
+    return false
+end
+
+-- A valid sighting: app data at most VALID_DATA_H old. Missing data, a failed
+-- export or no export at all never count as an automatic flip having left.
+function Intent.ValidLoad(app, now)
+    now = now or time()
+    local at = app and tonumber(app.generatedAt)
+    return at ~= nil and now - at <= Intent.VALID_DATA_H * 3600 and now >= at - Intent.CLOCK_SLACK
+end
+
+-- At every load: sightings of the entries of the list and the end of the
+-- automatic intents not seen for AUTO_DAYS of valid data.
+function Intent.Seen(now)
+    local intents = Store()
+    if not intents then
+        return
+    end
+    now = now or time()
+    local app = ns.Data:App()
+    if not Intent.ValidLoad(app, now) then
+        return
+    end
+    local present = {}
+    for _, e in ipairs(app.shopping or {}) do
+        local ik = Intent.Key(e)
+        if ik then
+            present[ik] = true
+            local rec = intents[ik]
+            if rec and not rec.expired then
+                rec.lastSeen = now
+            end
+        end
+    end
+    for ik, rec in pairs(intents) do
+        if not present[ik] and rec.origin == "flip" and now - (rec.lastSeen or rec.opened or now)
+            >= Intent.AUTO_DAYS * 86400 then
+            rec.expired = true
+        end
+    end
+end
+
+-- First load with B2a: the counters of 2.13 (buyCount, per start time) are
+-- carried over as the base of the intents, never added to the purchase log
+-- again (rows without an id are legacy). buyCount itself is kept, so an
+-- older addon still works after a downgrade.
+function Intent.Migrate()
+    local db = DB()
+    if not db or type(db.intents) == "table" then
+        return
+    end
+    db.intents = {}
+    db.intentPast = type(db.intentPast) == "table" and db.intentPast or {}
+    for key, c in pairs(db.buyCount or {}) do
+        local market, item, suffix, source = tostring(key):match("^([^:]*):([^:]*):([^:]*):([^:]*)$")
+        if (source == "list" or source == "flip") and type(c) == "table" then
+            local ik = string.format("%s:%s:%s:resale", market, item, suffix)
+            local rec = db.intents[ik] or { id = "legacy", origin = source, opened = c.since or time(),
+                                            n = 0, base = 0 }
+            rec.base = (rec.base or 0) + (c.n or 0)
+            if source == "list" then
+                rec.origin = "list"
+            end
+            db.intents[ik] = rec
+        end
+    end
+    db.buyMigratedSeq = db.buyOpenSeq or 0
+end
+
+-- Automatic spending limit ----------------------------------------------------------------
+
+-- The limit the app sends (AppData.autoSpend): cap in copper, window in
+-- hours, the one installation allowed. nil from an older app.
+function Intent.SpendConfig(app)
+    app = app or ns.Data:App()
+    local a = app and app.autoSpend
+    if type(a) ~= "table" then
+        return nil
+    end
+    return a
+end
+
+-- The window in seconds. A shorter window set in the app never frees the
+-- limit at once: the longer one applies until it has passed since the change.
+function Intent.WindowSeconds(now, cfg)
+    now = now or time()
+    cfg = cfg or Intent.SpendConfig()
+    local h = tonumber(cfg and cfg.windowH) or 24
+    local db = DB()
+    if not db then
+        return h * 3600
+    end
+    local w = type(db.autoWindow) == "table" and db.autoWindow or nil
+    if not w then
+        db.autoWindow = { h = h, changed = now }
+        return h * 3600
+    end
+    if w.h ~= h then
+        w.prev, w.h, w.changed = w.h, h, now
+    end
+    if w.prev and w.prev > h and now < (w.changed or now) + w.prev * 3600 then
+        return w.prev * 3600
+    end
+    return h * 3600
+end
+
+-- Gold that left a character without a record (Ledger, at login): reserves the
+-- limit and stops automatic purchases until the window has passed or you
+-- confirm in the app that no automatic purchase was lost. The first time is
+-- kept: logging in again does not start it again.
+function Intent.MoneyGap(charName, delta, money, now)
+    local db = DB()
+    if not db or not delta or delta >= 0 then
+        return
+    end
+    local drop = -delta
+    local o = db.buyOpen                       -- a purchase still open explains its own gold
+    if type(o) == "table" and tonumber(o.total) then
+        drop = drop - tonumber(o.total)
+    end
+    if drop <= 0 or drop < math.max(Intent.GAP_MIN, ((money or 0) + drop) * Intent.GAP_SHARE) then
+        return
+    end
+    now = now or time()
+    local inc = db.autoIncident
+    if type(inc) == "table" and not Intent.IncidentOver(inc, now) then
+        inc.amount = (inc.amount or 0) + drop    -- a second gap adds to the open one
+        return
+    end
+    db.autoIncident = { at = now, char = charName, amount = drop }
+end
+
+function Intent.IncidentOver(inc, now, cfg)
+    if type(inc) ~= "table" then
+        return true
+    end
+    now = now or time()
+    cfg = cfg or Intent.SpendConfig()
+    if cfg and tonumber(cfg.incidentAck) and tonumber(cfg.incidentAck) >= (inc.at or 0) then
+        return true
+    end
+    return now >= (inc.at or 0) + Intent.WindowSeconds(now, cfg)
+end
+
+function Intent.OpenIncident(now)
+    local db = DB()
+    local inc = db and db.autoIncident
+    if type(inc) == "table" and not Intent.IncidentOver(inc, now) then
+        return inc
+    end
+    return nil
+end
+
+-- Automatic purchases of the window: the app's list, this addon's log and the
+-- open purchase, each id once, without `exclude`; an open incident reserves its
+-- amount. (total spent, newest purchase time)
+function Intent.AutoSpent(now, exclude)
+    now = now or time()
+    local cfg = Intent.SpendConfig()
+    local from = now - Intent.WindowSeconds(now, cfg)
+    local seen, spent, newest = {}, 0, 0
+    local function add(id, at, total)
+        at, total = tonumber(at) or 0, tonumber(total) or 0
+        newest = math.max(newest, at)
+        if not id or id == exclude or seen[id] then
+            return
+        end
+        seen[id] = true
+        if at >= from then
+            spent = spent + total
+        end
+    end
+    for _, b in ipairs(cfg and type(cfg.buys) == "table" and cfg.buys or {}) do
+        add(b.id, b.at, b.total)
+    end
+    local db = DB()
+    for _, b in ipairs(db and db.buyLog or {}) do
+        if b.auto and b.id then
+            add(b.id, b.at, b.total or (b.quantity or 0) * (b.unitPrice or 0))
+        elseif not b.id and b.source == "flip" then   -- a 2.13 row: automatic, no id yet
+            add(Intent.LegacyId(b), b.at, (b.quantity or 0) * (b.unitPrice or 0))
+        end
+    end
+    local o = db and db.buyOpen
+    if o and o.auto and o.id then
+        add(o.id, o.at, o.total)
+    end
+    local inc = Intent.OpenIncident(now)
+    if inc then
+        spent = spent + (inc.amount or 0)
+    end
+    return spent, newest
+end
+
+-- What is left of the limit now (copper, never negative), or nil without one.
+function Intent.AutoLeft(now)
+    local cfg = Intent.SpendConfig()
+    if not cfg then
+        return nil
+    end
+    local spent = Intent.AutoSpent(now)
+    return math.max(0, (tonumber(cfg.cap) or 0) - spent), spent, tonumber(cfg.cap) or 0
+end
+
+-- Why an automatic purchase of `total` copper (nil: only that some limit is
+-- left) may not be made now: (text, trace code) or nil. `exclude` is the id
+-- of the purchase being decided, so it never counts twice.
+function Intent.AutoSpendBlocked(e, total, exclude, now)
+    if not (e and e.source == "flip") then
+        return nil
+    end
+    now = now or time()
+    local app = ns.Data:App()
+    local cfg = Intent.SpendConfig(app)
+    if not cfg then
+        return "Automatic flip: this app data has no spending limit (an older app). Not bought.",
+            "autoNoLimit"
+    end
+    local install = Intent.Install()
+    if not cfg.install or cfg.install == "" or cfg.install ~= install then
+        return string.format("Automatic purchases are allowed only on the installation chosen in the"
+            .. " app (this one is %s). Not bought.", tostring(install)), "autoInstall"
+    end
+    if cfg.blocked then
+        return "Automatic purchases are paused by the app: " .. tostring(cfg.blocked), "autoAppBlocked"
+    end
+    local db = DB()
+    if db and db.buyLogPressure then
+        return string.format("Automatic purchases are paused: %d purchases are not in the app yet."
+            .. " Let the app import them (/reload, then wait for the import).", db.buyLogPressure),
+            "autoLogFull"
+    end
+    if db then
+        db.buyAckSeen = type(db.buyAckSeen) == "table" and db.buyAckSeen or {}
+        local seenTop, nowTop = db.buyAckSeen[install] or 0, MaxAcked(app, install)
+        if nowTop < seenTop then
+            return "Automatic purchases are paused: the app acknowledges fewer purchases than before"
+                .. " (a restored database?). Let the app import again.", "autoAckBack"
+        end
+    end
+    local inc = Intent.OpenIncident(now)
+    if inc then
+        return string.format("Automatic purchases paused: %s left %s without a record on %s (the game"
+            .. " may have closed before saving). Resumes on %s or when you confirm in the app.",
+            ns.MoneyString(inc.amount or 0), tostring(inc.char or "?"), date("%d-%m %H:%M", inc.at or now),
+            date("%d-%m %H:%M", (inc.at or now) + Intent.WindowSeconds(now, cfg))), "autoIncident"
+    end
+    local spent, newest = Intent.AutoSpent(now, exclude)
+    if newest > now + Intent.CLOCK_SLACK then
+        return "Automatic purchases are paused: the game clock is behind the newest purchase.", "autoClock"
+    end
+    local cap = tonumber(cfg.cap) or 0
+    local hours = Intent.WindowSeconds(now, cfg) / 3600
+    if spent + (total or 1) > cap then
+        return string.format("Automatic flips: %s of %s spent in the last %s%s.",
+            ns.MoneyString(spent), ns.MoneyString(cap), hours >= 48 and (hours / 24 .. " days") or (hours .. " h"),
+            total and (": this purchase (" .. ns.MoneyString(total) .. ") does not fit") or ""), "autoSpend"
+    end
+    return nil
+end
+
+-- At load: remember the highest acknowledgement seen (a later file that
+-- acknowledges fewer purchases is not trusted) and apply the window change.
+function Intent.Load(now)
+    local db = DB()
+    if not db then
+        return
+    end
+    local app = ns.Data:App()
+    local install = Intent.Install()
+    db.buyAckSeen = type(db.buyAckSeen) == "table" and db.buyAckSeen or {}
+    local top = MaxAcked(app, install)
+    if top > (db.buyAckSeen[install] or 0) then
+        db.buyAckSeen[install] = top
+    end
+    Intent.WindowSeconds(now)
+    Intent.Seen(now)
+end
+
+ns.On("DB_READY", function()
+    Intent.Migrate()
+    Intent.Load()
+end)

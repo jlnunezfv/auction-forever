@@ -23,6 +23,7 @@ Ledger.lua
 TSM.lua
 UI.lua
 Buy.lua
+Intent.lua
 BuyUI.lua
 Diag.lua
 AFWindow.lua

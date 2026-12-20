@@ -538,6 +538,11 @@ function Buy:Start(quantity)
         if not a then
             return false, "No listing at or under your limit right now."
         end
+        local over, overCode = Buy.AutoBlocked(s.entry, nil, a.buyout)
+        if over then
+            Buy.Trace("refused", { item = s.entry.itemID, why = overCode })
+            return false, over
+        end
         self.pending = { kind = "item", entry = s.entry, auctionID = a.auctionID, quantity = a.quantity,
                          unitPrice = a.unitPrice, total = a.buyout, state = "quoted", at = time() }
         Buy.Trace("pick", TraceOf(self.pending, { auction = a.auctionID }))
@@ -557,6 +562,11 @@ function Buy:Start(quantity)
     if quantity > under then
         Buy.Trace("refused", { item = s.entry.itemID, qty = quantity, why = "underLimit", under = under })
         return false, string.format("Only %d listed at or under your limit: type %d or fewer.", under, under)
+    end
+    local over, overCode = Buy.AutoBlocked(s.entry, nil, expected)
+    if over then
+        Buy.Trace("refused", { item = s.entry.itemID, qty = quantity, why = overCode })
+        return false, over
     end
     self.pending = { kind = "commodity", entry = s.entry, quantity = quantity, state = "quoting",
                      at = time(), expected = expected }
@@ -604,7 +614,9 @@ function Buy.AutoLocked(e)
 end
 
 -- Every refusal of an automatic flip, the lock first: (text, trace code) or nil.
-function Buy.AutoBlocked(e, now)
+-- total / exclude (B2a): the cost of the purchase being decided and its id,
+-- for the automatic spending limit (Intent.AutoSpendBlocked).
+function Buy.AutoBlocked(e, now, total, exclude)
     local locked = Buy.AutoLocked(e)
     if locked then
         return locked, "autoLocked"
@@ -612,6 +624,9 @@ function Buy.AutoBlocked(e, now)
     local tooOld = Buy.AutoExpired(e, now)
     if tooOld then
         return tooOld, "autoAge"
+    end
+    if ns.Intent then
+        return ns.Intent.AutoSpendBlocked(e, total, exclude, now)
     end
     return nil
 end
@@ -627,9 +642,10 @@ function Buy:Confirm()
         why = "The price went over your limit."
     elseif p.kind ~= "item" and time() - (p.at or 0) > Buy.QUOTE_MAX_AGE then
         why = string.format("The price was asked more than %d s ago: click Ask price again.", Buy.QUOTE_MAX_AGE)
-    elseif Buy.AutoBlocked(p.entry) then
-        -- report 45 §18 lock first; review R-02: it may have aged since Ask price
-        why, whyCode = Buy.AutoBlocked(p.entry)
+    elseif Buy.AutoBlocked(p.entry, nil, p.total, p.buyId) then
+        -- report 45 §18 lock first; review R-02: it may have aged since Ask price;
+        -- B2a: the spending limit with this purchase's total, never counted twice
+        why, whyCode = Buy.AutoBlocked(p.entry, nil, p.total, p.buyId)
     else
         local remaining = Buy.Remaining(p.entry)
         if remaining and p.quantity > remaining then
@@ -678,10 +694,18 @@ end
 function Buy.Open(p)
     local e = p.entry
     ns.db.buyOpenSeq = (ns.db.buyOpenSeq or 0) + 1
+    -- report 45 B2a: the purchase's id exists before the game answers, so an
+    -- UNKNOWN purchase or one resolved by hand keeps it (and counts once)
+    local I = ns.Intent
+    local rec = I and I.For(e)
+    p.buyId = I and I.NewBuyId(ns.db.buyOpenSeq) or nil
+    p.ik, p.intentId, p.auto = I and I.Key(e) or nil, rec and rec.id or nil, e.source == "flip" or nil
     ns.db.buyOpen = { seq = ns.db.buyOpenSeq, at = time(), kind = p.kind, itemID = e.itemID, suffix = e.suffix,
                       name = Buy.Name(e), resell = e.resell, source = e.source, market = e.market,
                       key = Buy.EntryKey(e), since = Buy.Since(e), quantity = p.quantity,
-                      unitPrice = p.unitPrice, total = p.total, auctionID = p.auctionID }
+                      unitPrice = p.unitPrice, total = p.total, auctionID = p.auctionID,
+                      id = p.buyId, ik = p.ik, intentId = p.intentId, auto = p.auto }
+    p.openAt = ns.db.buyOpen.at
 end
 
 function Buy.Unknown(p, why)
@@ -739,10 +763,12 @@ function Buy.Resolve(outcome, expectedId)
         return false, "The game may still answer: wait a minute, then try again."
     end
     if outcome == "bought" then
-        Buy.Log(o, o.quantity, o.unitPrice)
+        Buy.Log(o, o.quantity, o.unitPrice, o)
     elseif outcome == "failed" then
         local c = ns.db.buyCount and ns.db.buyCount[o.key]
-        if c and c.since == o.since then
+        if o.ik and ns.Intent then
+            ns.Intent.GiveBack(o)          -- B2a: to the intent it was sent for
+        elseif c and c.since == o.since then
             c.n, c.at = math.max(0, (c.n or 0) - (o.quantity or 0)), time()
         end
     else
@@ -822,19 +848,32 @@ local function Settled(p)
     end
 end
 
-function Buy.Log(entry, quantity, unitPrice)
+-- `sent` (B2a): the purchase as sent (Buy.pending/inflight or the saved
+-- buyOpen): its id, the time of Confirm, its intent and whether it was
+-- automatic. Rows with an id are never dropped before the app stored them.
+function Buy.Log(entry, quantity, unitPrice, sent, total)
     local db = ns.db
     db.buyLog = db.buyLog or {}
     local log = db.buyLog
+    local now = time()
+    local id = sent and (sent.buyId or sent.id) or nil
     log[#log + 1] = {
-        at = time(), itemID = entry.itemID, suffix = entry.suffix ~= "" and entry.suffix or nil,
+        at = id and (sent.openAt or sent.at) or now, itemID = entry.itemID,
+        suffix = entry.suffix ~= "" and entry.suffix or nil,
         name = Buy.Name(entry), quantity = quantity, unitPrice = unitPrice,
         resell = entry.resell, source = entry.source,
         market = (ns.Data:CurrentMarket()), realm = GetRealmName and GetRealmName() or nil,
         character = UnitName and UnitName("player") or nil,
+        id = id, resolvedAt = id and now or nil, ik = sent and sent.ik or nil,
+        intentId = sent and sent.intentId or nil, auto = sent and sent.auto or nil,
+        total = id and (total or (sent and sent.total) or quantity * unitPrice) or nil,
     }
-    while #log > Buy.MAX_LOG do
-        table.remove(log, 1)
+    if ns.Intent then
+        ns.Intent.Trim(log, Buy.MAX_LOG, now)
+    else
+        while #log > Buy.MAX_LOG do
+            table.remove(log, 1)
+        end
     end
 end
 
@@ -960,6 +999,10 @@ function Buy.Counter(e)
 end
 
 function Buy.Count(e, units)
+    if ns.Intent and ns.Intent.Key(e) then   -- report 45 B2a: resale entries count per intent
+        ns.Intent.Count(e, units)
+        return
+    end
     local c = Buy.Counter(e)
     if c then
         c.n, c.at = math.max(0, (c.n or 0) + units), time()
@@ -974,6 +1017,9 @@ end
 function Buy.Remaining(e)
     if not e.units then
         return nil
+    end
+    if ns.Intent and ns.Intent.Key(e) then   -- report 45 B2a: resale entries count per intent
+        return ns.Intent.Remaining(e)
     end
     local c = Buy.Counter(e)
     if not c then
@@ -1235,7 +1281,7 @@ ns.RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", function(_, auctionID)
     end
     local late = p.state == "unknown"
     Settled(p)
-    Buy.Log(p.entry, p.quantity, p.unitPrice)
+    Buy.Log(p.entry, p.quantity, p.unitPrice, p)
     Buy.Trace("bought", TraceOf(p, { late = late or nil, cancelAsked = p.cancelAsked }))
     Buy.lastMessage = string.format("Bought %d x %s for %s.", p.quantity, Buy.Name(p.entry),
         ns.MoneyText(p.total))
@@ -1329,7 +1375,7 @@ ns.RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED", function()
     end
     local late = p.state == "unknown"
     Settled(p)
-    Buy.Log(p.entry, p.quantity, p.unitPrice)
+    Buy.Log(p.entry, p.quantity, p.unitPrice, p)
     Buy.Trace("bought", TraceOf(p, { late = late or nil, cancelAsked = p.cancelAsked }))
     Buy.lastMessage = string.format("Bought %d x %s at %s each.", p.quantity, Buy.Name(p.entry),
         ns.MoneyText(p.unitPrice))
@@ -1348,7 +1394,11 @@ ns.RegisterEvent("COMMODITY_PURCHASE_FAILED", function()
         return
     end
     Settled(p)
-    Buy.Count(p.entry, -p.quantity)
+    if p.ik and ns.Intent then
+        ns.Intent.GiveBack(p)              -- B2a: to the intent it was sent for
+    else
+        Buy.Count(p.entry, -p.quantity)
+    end
     Buy.Trace("failed", TraceOf(p, { cancelAsked = p.cancelAsked }))
     Buy.lastMessage = "The purchase failed (someone may have bought the units first)."
     if Buy.current then

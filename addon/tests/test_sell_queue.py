@@ -377,10 +377,11 @@ class BuyBudgetTest(tpb.BrokerTestCase):
         self.buy.Select(self.buy, linen)
         self.results(2589, "{ unitPrice = 5000, quantity = 3 }")
         self.assertEqual(self.buy.Status(linen), "|cffff8040Above your limit|r")
+        # report 45 B2a: the units of a resale entry count per intent (Buy.Count at
+        # Confirm), not from rows of the purchase log
+        self.lua.globals().ns_ = self.ns
         self.lua.execute("""local e = PriceBrokerForever_AppData.shopping[1]
-            e.since = Mock.now - 10
-            PriceBrokerForeverDB.buyLog = { { at = Mock.now, itemID = 2589, quantity = 30, unitPrice = 800,
-                                              source = "flip" } }""")
+            ns_.Buy.Count(e, 30)""")
         self.assertEqual(self.buy.Status(linen), "|cff4dff4dBought 30/30|r")
 
 
