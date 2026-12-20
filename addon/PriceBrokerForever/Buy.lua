@@ -45,6 +45,17 @@ Buy.MAX_TRACE = 300     -- entries of the buy trace (PriceBrokerForeverDB.buyTra
 -- AppData.autoFlip.maxAgeH (Settings, Flipping), 6 h when the file has none.
 -- This is the age of the economic evidence, not the 30 s of a game quote.
 Buy.AUTO_MAX_AGE_H = 6
+-- Report 45 §18 (product owner decision, 20-12): automatic flips (source
+-- "flip") are LOCKED until the phase 2 protections are accepted and the
+-- product owner lifts the lock. An automatic entry of an older Data.lua still
+-- loaded cannot be asked for or confirmed. A constant of the addon on
+-- purpose: no Data.lua, setting or slash command can lift it (lifting it is a
+-- code change). Your own entries and crafting materials are not affected, and
+-- an automatic entry is never turned into one of yours.
+Buy.AUTO_FLIPS_LOCKED = true
+Buy.LOCKED_TEXT = "Automatic flips are locked for now (the app no longer sends them):"
+    .. " this entry comes from an older Data.lua and is not bought. Add the item to your"
+    .. " buy list in the app if you want it, then /reload."
 
 -- The buy trace (2.4.1, Phase 0 PR 2): every step of a purchase and every
 -- refusal of a guard, in the order the game answered, so a manual test can be
@@ -517,10 +528,10 @@ function Buy:Start(quantity)
     if s.state ~= "done" then
         return false, "Still searching the auction house."
     end
-    local tooOld = Buy.AutoExpired(s.entry)
-    if tooOld then
-        Buy.Trace("refused", { item = s.entry.itemID, why = "autoAge" })
-        return false, tooOld
+    local blocked, code = Buy.AutoBlocked(s.entry)
+    if blocked then
+        Buy.Trace("refused", { item = s.entry.itemID, why = code })
+        return false, blocked
     end
     if s.isCommodity == false then
         local a = Buy.CheapestItemAuction(s)
@@ -584,6 +595,27 @@ function Buy.AutoExpired(e, now)
     return nil
 end
 
+-- Report 45 §18: why an automatic entry may not be bought while the lock is on.
+function Buy.AutoLocked(e)
+    if Buy.AUTO_FLIPS_LOCKED and e and e.source == "flip" then
+        return Buy.LOCKED_TEXT
+    end
+    return nil
+end
+
+-- Every refusal of an automatic flip, the lock first: (text, trace code) or nil.
+function Buy.AutoBlocked(e, now)
+    local locked = Buy.AutoLocked(e)
+    if locked then
+        return locked, "autoLocked"
+    end
+    local tooOld = Buy.AutoExpired(e, now)
+    if tooOld then
+        return tooOld, "autoAge"
+    end
+    return nil
+end
+
 -- Step 2: buy at the quoted price (only when it is within the limit).
 function Buy:Confirm()
     local p = self.pending
@@ -595,9 +627,9 @@ function Buy:Confirm()
         why = "The price went over your limit."
     elseif p.kind ~= "item" and time() - (p.at or 0) > Buy.QUOTE_MAX_AGE then
         why = string.format("The price was asked more than %d s ago: click Ask price again.", Buy.QUOTE_MAX_AGE)
-    elseif Buy.AutoExpired(p.entry) then
-        why = Buy.AutoExpired(p.entry)   -- review R-02: it may have aged since Ask price
-        whyCode = "autoAge"
+    elseif Buy.AutoBlocked(p.entry) then
+        -- report 45 §18 lock first; review R-02: it may have aged since Ask price
+        why, whyCode = Buy.AutoBlocked(p.entry)
     else
         local remaining = Buy.Remaining(p.entry)
         if remaining and p.quantity > remaining then

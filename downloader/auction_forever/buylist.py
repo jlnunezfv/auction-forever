@@ -11,8 +11,10 @@ The Buy tab of the game gets, in this order of precedence:
 * "For crafting" (crafting.shopping_entries): the auction house reagents of
   the craft list. A separate intent: never blocked by a flip check or by an
   exclusion of the resale intent.
-* "Flips (automatic)": only with Settings > Flipping > "Send clear flips to
-  the Buy tab by themselves" on (off by default since PR B1, also for
+* "Flips (automatic)": LOCKED for now (autoflip_lock.py, report 45 §18): none
+  is sent whatever the settings say; each candidate is held back with the
+  lock as its reason. The rules below apply once the lock is lifted. Only
+  with Settings > Flipping > "Send clear flips to the Buy tab by themselves" on (off by default since PR B1, also for
   existing installations). A flip goes only when it passes every guarantee
   at once (auto_checks): your own auction house, confidence A, flip_ok,
   recent support of the resale price (flipsupport, PR #148) confirmed,
@@ -42,7 +44,7 @@ from __future__ import annotations
 import sqlite3
 import time
 
-from . import markets
+from . import autoflip_lock, markets
 
 # Settings (tuning.py, Flipping)
 AUTO_MAX_AGE_H = 6.0   # automatic flips: market data no older than this (hours)
@@ -190,7 +192,9 @@ def plan(conn: sqlite3.Connection, region: str, home: str = "",
         left = budget
         for f in _flip_candidates(conn, region):
             key = (f["market"], f["itemID"], f["suffix"])
-            why = auto_checks(f, home, now, f["data_at"])
+            # the lock first (report 45 §18): nothing else can let a flip through
+            why = (autoflip_lock.LOCKED_REASON if autoflip_lock.LOCKED
+                   else auto_checks(f, home, now, f["data_at"]))
             if why is None and key in out:
                 why = ("You have your own entry for this item: an automatic flip never widens"
                        " a limit you set")
@@ -238,6 +242,8 @@ def plan(conn: sqlite3.Connection, region: str, home: str = "",
         r["name"] = names.get(r["itemID"]) or r.get("name") or ""
     for r in rows:
         r.pop("note", None)   # Data.lua does not carry the note (B2)
+    if autoflip_lock.LOCKED:   # report 45 §18: a second guard, whatever happened above
+        rows = [r for r in rows if r.get("source") != "flip"]
     return rows, blocked
 
 
@@ -251,7 +257,9 @@ def prepared(conn: sqlite3.Connection, region: str, home: str = "",
     for r in rows:
         groups.get(r.get("source") or "list", groups["list"]).append(r)
     groups["blocked"] = blocked
-    return {"rows": rows, "groups": groups, "auto": bool(flipping.AUTO_BUY_LIST),
+    return {"rows": rows, "groups": groups,
+            "auto": autoflip_lock.allowed(flipping.AUTO_BUY_LIST),
+            "auto_setting": bool(flipping.AUTO_BUY_LIST), "locked": autoflip_lock.LOCKED,
             "last_written": last_written(conn)}
 
 
@@ -278,10 +286,9 @@ NOTICE_TEXT = (
     " Some of them were not supported by recent sales.\n\n"
     "Unchanged: what you add to the buy list yourself (including flips you add from Buy,"
     " Flips) and the crafting reagents are sent as before.\n\n"
-    "To turn it on again: Settings, Flipping, \"Send clear flips to the Buy tab by"
-    " themselves\", and set \"Automatic flips: budget\". Only flips of your own auction"
-    " house with confidence A, recent support of the resale price and fresh market data are"
-    " then sent.\n\n"
+    "Automatic flips are now locked: none is sent, whatever the setting says, until the"
+    " protections of the next phase are built and accepted. Your setting is kept. Flips"
+    " stays available to look at, and you can add any flip you want yourself.\n\n"
     "The game keeps the old list until it gets new data: click Send to addon (Settings,"
     " Addons) or wait for the next download, then type /reload in the game.\n\n"
     "Buy, Buy list, \"Prepared for addon\" shows exactly what the next export sends.")

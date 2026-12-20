@@ -45,6 +45,12 @@ def toc(field=None):
 
 class BrokerTestCase(unittest.TestCase):
     app_data = APP_DATA
+    # Report 45 §18: automatic flips are locked in the addon (Buy.AUTO_FLIPS_LOCKED).
+    # Most tests drive the buy mechanics with automatic ("flip") entries and check
+    # the rules that apply once the lock is lifted, so the lock is lifted for them
+    # after loading. test_autoflip_lock.py keeps the real value (False here) and
+    # checks the lock itself.
+    lift_auto_flip_lock = True
 
     def setUp(self):
         self.lua = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -64,6 +70,8 @@ class BrokerTestCase(unittest.TestCase):
                 (ADDON / name).read_text(), name)
             chunk("PriceBrokerForever", self.ns)
         self.mock = self.lua.globals().Mock
+        if self.lift_auto_flip_lock and self.ns.Buy:
+            self.ns.Buy.AUTO_FLIPS_LOCKED = False
         self.lua.execute('Mock.FireEvent("ADDON_LOADED", "PriceBrokerForever")')
 
     def run_lua(self, code):

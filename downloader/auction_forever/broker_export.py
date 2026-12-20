@@ -328,8 +328,8 @@ def auto_flip_settings() -> dict:
     checked again by Price Broker at Ask price and at Confirm, so an automatic
     flip cannot be bought after its market data grew older than the limit while
     the Data.lua stayed loaded."""
-    from . import buylist
-    return {"maxAgeH": float(buylist.AUTO_MAX_AGE_H)}
+    from . import autoflip_lock, buylist
+    return {"maxAgeH": float(buylist.AUTO_MAX_AGE_H), "locked": bool(autoflip_lock.LOCKED)}
 
 
 def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
@@ -575,7 +575,8 @@ def to_lua(data: dict) -> str:
         lines.append(f"  flipTarget = {{ maxAgeH = {float(ft['maxAgeH']):g} }},")
     af = data.get("autoFlip")
     if af:
-        lines.append(f"  autoFlip = {{ maxAgeH = {float(af['maxAgeH']):g} }},")
+        lines.append(f"  autoFlip = {{ maxAgeH = {float(af['maxAgeH']):g},"
+                     + (" locked = true," if af.get("locked") else "") + " },")
     lines.append("  markets = {")
     for key in sorted(data["markets"], key=markets.order):
         m = data["markets"][key]
@@ -595,7 +596,10 @@ def to_lua(data: dict) -> str:
         lines.append("    } },")
     lines.append("  },")
     lines.append("  shopping = {")
+    from . import autoflip_lock
     for r in data.get("shopping", []):
+        if autoflip_lock.LOCKED and r.get("source") == "flip":
+            continue   # report 45 §18: never an automatic flip while locked (second guard)
         lines.append(
             f"    {{ market = {_lua_string(r['market'])}, itemID = {int(r['itemID'])},"
             f" suffix = {_lua_string(r.get('suffix') or '')},"

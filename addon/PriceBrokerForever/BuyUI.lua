@@ -213,6 +213,11 @@ function BuyUI.Decision(s, now)
     if s.state ~= "done" then
         return { verb = "SEARCHING", kind = "pending", why = "Searching the auction house", sub = "" }
     end
+    local locked = Buy.AutoLocked(e)
+    if locked then   -- report 45 §18
+        return { verb = "LOCKED", kind = "warning", why = locked,
+                 sub = "Your own entries and crafting materials are not affected." }
+    end
     local tooOld = Buy.AutoExpired(e, now)
     if tooOld then   -- review R-02
         return { verb = "TOO OLD", kind = "warning", why = tooOld,
@@ -970,7 +975,7 @@ function BuyUI:Refresh()
         local itemAuction = s.state == "done" and s.isCommodity == false and Buy.CheapestItemAuction(s) or nil
         local base = s.state == "done" and not p and not locked and
             ((s.isCommodity == true and #s.auctions > 0) or itemAuction ~= nil)
-        local problem = base and (BuyUI.QtyProblem(s, d.qty:GetText()) or Buy.AutoExpired(s.entry, now)) or nil
+        local problem = base and (BuyUI.QtyProblem(s, d.qty:GetText()) or Buy.AutoBlocked(s.entry, now)) or nil
         d.buy:SetEnabled(base and not problem)
         d.buy:SetText("Ask price")
         local show = { buy = true, hint = true }

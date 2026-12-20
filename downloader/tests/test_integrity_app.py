@@ -70,7 +70,17 @@ import pytest
 from auction_forever import (background, broker_export as be, buylist, dbfiles, flipping,
                              flipsupport, listsync, methodology, sellqueue, tuning)
 from auction_forever.history import HistoryDB
+
 from auction_forever.market import WatchlistStore
+
+
+@pytest.fixture
+def unlocked(monkeypatch):
+    """Report 45 §18: automatic flips are locked (autoflip_lock.LOCKED). These
+    tests check the rules that apply once the lock is lifted, so they lift it
+    here, for the test only."""
+    from auction_forever import autoflip_lock
+    monkeypatch.setattr(autoflip_lock, "LOCKED", False)
 
 REGION, HOME, OTHER = "eu", "pve_horde", "pvp_alliance"
 NOW = 1_797_700_000
@@ -464,7 +474,7 @@ def test_B_automatic_buy_list_is_off_by_default():
     assert tuning.clean({})["flip_auto_buy_list"] is False
 
 
-def test_B_automatic_buy_list_when_on_takes_only_home_market_confidence_A(env, auto_on):
+def test_B_automatic_buy_list_when_on_takes_only_home_market_confidence_A(env, auto_on, unlocked):
     """Decision 2: when turned on, only what passes every guarantee at once:
     own market, confidence A, flip_ok, recent support, fresh data, budget. The
     three flips are supported and fresh: market and confidence decide."""
@@ -489,7 +499,7 @@ def test_B_automatic_buy_list_holds_back_a_flip_missing_one_guarantee(env, auto_
     assert exported(env.conn, "flip") == []
 
 
-def test_D_deleted_manual_entry_does_not_come_back_as_a_flip(env, auto_on):
+def test_D_deleted_manual_entry_does_not_come_back_as_a_flip(env, auto_on, unlocked):
     """Decision 10: deleting an entry means 'I no longer want this trade':
     the automatic flip of the same key does not reappear (59c x 4,302 after a
     manual 40c x 100). The flip is confidence A, supported and fresh here, and
