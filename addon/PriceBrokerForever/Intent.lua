@@ -263,9 +263,24 @@ function Intent.For(e, now)
             if rec.expired or readded or (rec.origin == "list" and not unnamed) then
                 Close(ik, rec, now)            -- removed and added again in the app: a new one
                 rec = nil
+            elseif rec.origin == "flip" and tostring(rec.id):sub(1, 5) == "auto:" then
+                if rec.fromList and rec.fromList ~= id then
+                    -- the automatic intent that followed a removed entry of
+                    -- yours, and now a new entry: a new intent (fifth review P2-A)
+                    Close(ik, rec, now)
+                    rec = nil
+                else
+                    -- an automatic flip becoming yours keeps what this intent
+                    -- bought, never what earlier intents bought (carried only
+                    -- for automatic purchases); the same entry back keeps its
+                    -- own count (fifth review P2-B)
+                    local closed = DB().intentClosed
+                    rec.base = closed and closed[id] or 0
+                    rec.id = id
+                end
             else
-                rec.id = id                    -- migrated, unnamed or automatic so far: the
-            end                                -- same units (changing the source keeps them)
+                rec.id = id                    -- migrated or unnamed so far: the same
+            end                                -- units (changing the source keeps them)
         end
         if not rec then
             local closed = DB().intentClosed
@@ -287,9 +302,10 @@ function Intent.For(e, now)
     -- widens it: an entry of yours (decision 10: 100 of 100 bought, 0 left for a
     -- flip of 4,302) or an expired automatic intent (decision 3; fourth review
     -- P2-8: an export without flips that looked like an absence widens nothing)
-    local cap
+    local cap, fromList
     if rec and (rec.expired or rec.origin == "list") then
         cap = tonumber(rec.authorised)
+        fromList = rec.origin == "list" and rec.id or nil
         Close(ik, rec, now)
         rec = nil
     end
@@ -307,7 +323,7 @@ function Intent.For(e, now)
             authorised = cap
         end
         rec = { id = "auto:" .. ik .. ":" .. now, origin = "flip", opened = now, n = 0, base = carry,
-                carriedBuy = carriedBuy, authorised = authorised, lastSeen = now }
+                carriedBuy = carriedBuy, authorised = authorised, lastSeen = now, fromList = fromList }
         intents[ik] = rec
     end
     if rec.origin == "flip" and e.units and (not rec.authorised or e.units < rec.authorised) then
@@ -383,8 +399,8 @@ function Intent.GiveBackLegacy(o)
     -- fourth review P2-1: only a purchase the migrated counter held (2.13
     -- gave units back only to the counter of the same start time, as Buy does)
     local since = rec.legacySince and rec.legacySince[source]
-    if since and tonumber(o.since) ~= since then
-        return false
+    if since == nil or tonumber(o.since) ~= since then
+        return false                 -- fifth review P2-F: no counter of that start migrated
     end
     rec.base = math.max(0, (rec.base or 0) - (o.quantity or 0))
     NoteUsed(ik, -(o.quantity or 0))
@@ -563,14 +579,8 @@ function Intent.MoneyGap(charName, delta, money, now)
         inc.last = now                           -- ...and needs its own acknowledgement
         return
     end
-    -- fourth review P1-2: the open incident the app sent back (this file was
-    -- restored without it) is continued, never hidden by the new gap
-    local sent = cfg.incident
-    if type(sent) == "table" and tonumber(sent.at) and not Intent.IncidentOver(sent, now, cfg) then
-        db.autoIncident = { at = tonumber(sent.at), last = now, char = charName,
-                            amount = (tonumber(sent.amount) or 0) + drop }
-        return
-    end
+    -- a new incident. One the app sent back (this file was restored without
+    -- it) still reserves beside it: OpenIncident joins them (fourth review P1-2)
     db.autoIncident = { at = now, last = now, char = charName, amount = drop }
 end
 
@@ -601,14 +611,30 @@ function Intent.OpenIncident(now)
     if not (mine and sent) then
         return mine or sent
     end
-    -- both open (fourth review P1-2). The same incident (same start): the
-    -- larger amount. Two incidents (a file restored before a new gap): both
-    -- reserve, so the new one never hides the one the app kept
-    local amount
-    if tonumber(sent.at) == tonumber(mine.at) then
-        amount = math.max(tonumber(mine.amount) or 0, tonumber(sent.amount) or 0)
+    -- both open (fourth review P1-2): every incident once, by its start, with
+    -- its larger amount. The app sends the incidents it holds (parts; an older
+    -- app one total), so the one this file holds is never counted twice
+    -- (fifth review P2-C) and the one the app kept is never hidden by a new gap
+    local parts = {}
+    local function add(at, amount)
+        at, amount = tonumber(at), tonumber(amount) or 0
+        if at then
+            parts[at] = math.max(parts[at] or 0, amount)
+        end
+    end
+    if type(sent.parts) == "table" and #sent.parts > 0 then
+        for _, p in ipairs(sent.parts) do
+            if type(p) == "table" then
+                add(p.at, p.amount)
+            end
+        end
     else
-        amount = (tonumber(mine.amount) or 0) + (tonumber(sent.amount) or 0)
+        add(sent.at, sent.amount)
+    end
+    add(mine.at, mine.amount)
+    local amount = 0
+    for _, a in pairs(parts) do
+        amount = amount + a
     end
     return { at = math.min(tonumber(mine.at), tonumber(sent.at)),
              last = math.max(tonumber(mine.last or mine.at), tonumber(sent.last or sent.at)),

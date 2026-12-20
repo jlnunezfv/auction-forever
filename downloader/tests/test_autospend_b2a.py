@@ -331,6 +331,7 @@ def test_a_gold_incident_is_imported_and_ends_only_when_confirmed(env):
     import_buys(db, [], autoIncident={"at": NOW - H, "char": "Alt", "amount": 10 * G})
     inc = autospend.incident(db.conn, REGION, NOW)
     assert inc == {"at": NOW - H, "amount": 10 * G, "char": "Alt", "last": NOW - H,
+                   "parts": [{"at": NOW - H, "amount": 10 * G}],
                    "acknowledged": False, "over": False}
     assert autospend.incident(db.conn, REGION, NOW + 24 * H)["over"]
     import_buys(db, [], autoIncident={"at": NOW - H, "last": NOW + 20 * H, "char": "Alt",
@@ -491,8 +492,10 @@ def test_an_open_gold_incident_is_sent_back_to_the_game(env):
     import_buys(db, [], autoIncident={"at": NOW - H, "last": NOW - 600, "char": "Alt",
                                       "amount": 10 * G})
     game = autospend.for_game(db.conn, REGION, NOW)
-    assert game["incident"] == {"at": NOW - H, "last": NOW - 600, "amount": 10 * G, "char": "Alt"}
-    assert f'incident = {{ at = {NOW - H}, last = {NOW - 600}, amount = {10 * G}, char = "Alt" }}' \
+    assert game["incident"] == {"at": NOW - H, "last": NOW - 600, "amount": 10 * G, "char": "Alt",
+                                "parts": [{"at": NOW - H, "amount": 10 * G}]}
+    assert (f'incident = {{ at = {NOW - H}, last = {NOW - 600}, amount = {10 * G}, char = "Alt",'
+            f' parts = {{ {{ at = {NOW - H}, amount = {10 * G} }} }} }}') \
         in "\n".join(autospend.to_lua(game, {}))
     assert "until" in autospend.summary(db.conn, REGION, NOW)       # the unlock is shown
     autospend.acknowledge_incident(db.conn, REGION, confirmed=True, now=NOW)
@@ -564,10 +567,29 @@ def test_p1_2_a_second_incident_after_a_restore_adds_to_the_stored_one(env):
     import_buys(db, [], autoIncident={"at": NOW - H, "char": "Main", "amount": 5 * G})
     assert autospend.incident(db.conn, REGION, NOW)["amount"] == 15 * G
     assert autospend.for_game(db.conn, REGION, NOW)["incident"]["amount"] == 15 * G
-    # the addon continues the one sent back (same start): its larger amount
-    import_buys(db, [], autoIncident={"at": NOW - 2 * H, "last": NOW - H, "char": "Main",
-                                      "amount": 15 * G})
-    assert autospend.incident(db.conn, REGION, NOW)["amount"] == 20 * G
+    # a later gap adds to the addon's own incident (same start): 3g more, 18g in all
+    import_buys(db, [], autoIncident={"at": NOW - H, "last": NOW - 600, "char": "Main",
+                                      "amount": 8 * G})
+    game = autospend.for_game(db.conn, REGION, NOW)["incident"]
+    assert game["amount"] == 18 * G
+    assert game["parts"] == [{"at": NOW - 2 * H, "amount": 10 * G}, {"at": NOW - H, "amount": 8 * G}]
+
+
+def test_p2_d_a_confirmed_incident_imported_again_never_reserves_again(env):
+    db, _folder, _clock = env
+    import_buys(db, [], autoIncident={"at": NOW - 3 * H, "char": "Alt", "amount": 10 * G})
+    autospend.acknowledge_incident(db.conn, REGION, confirmed=True, now=NOW)
+    import_buys(db, [], autoIncident={"at": NOW - H, "char": "Alt", "amount": 2 * G})
+    import_buys(db, [], autoIncident={"at": NOW - 3 * H, "char": "Alt", "amount": 10 * G})  # restored
+    assert autospend.incident(db.conn, REGION, NOW)["amount"] == 2 * G
+
+
+def test_p2_e_damaged_incident_parts_never_stop_an_import(env):
+    db, _folder, _clock = env
+    import_buys(db, [], autoIncident={"at": NOW - H, "char": "Alt", "amount": 10 * G})
+    db.conn.execute("UPDATE auto_spend_state SET value='{\"1\": 5}' WHERE key='incident_parts'")
+    import_buys(db, [], autoIncident={"at": NOW - H, "char": "Alt", "amount": 10 * G})
+    assert autospend.incident(db.conn, REGION, NOW)["amount"] == 10 * G
 
 
 def test_p1_2_a_later_smaller_import_never_lowers_the_amount(env):

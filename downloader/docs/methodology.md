@@ -445,14 +445,16 @@ recommendation. An automatic intent ends after 7 days of data at most 24 h old w
 only the time between two valid loads (at most 24 h apart) that both lacked it counts, so
 missing data, a failed export, no export or a long gap without valid data never count as it
 staying away. Every unit bought on the same item (by automatic intents and by your own
-entries, a total that closing an intent never lowers; only a purchase answered "It did not
-arrive" gives units back) is carried into the next automatic intent of that item, over any
+entries, a total that closing an intent never lowers; only a purchase that did not happen,
+answered "It did not arrive" or failed in the game, gives units back) is carried into the next automatic intent of that item, over any
 number of expiries and however long ago it bought (30, 60, 180 days: product owner decision
 of 20 Dec 2026), until B2b can show the position was closed; and the new intent never
 authorises more than the one it replaces (an expired automatic intent, or an entry of yours
 removed in the app, which then stops authorising anything). So an expiry, time passing or a
 larger recommendation never authorises a purchase again. Your own entries and manual
-purchases are not limited by it. An entry of before B2a removed and
+purchases are not limited by it: an entry of yours counts only its own purchases and, when a
+flip becomes yours, what that same flip bought; an entry added again after a flip is a new
+intent. An entry of before B2a removed and
 added again in the app (a newer date added) is a new intent; an intent id once closed never
 opens again at 0. **Spending limit**: automatic flips may spend at most
 0 (none) in 1 days (1 = the last 24 h, 7 = the last
@@ -484,9 +486,10 @@ of the same character still open explains its own total) pauses automatic purcha
 window has passed or you confirm in Prepared for addon that it was no automatic purchase;
 logging in again does not start it again, and a later gap adds to it, needs its own
 confirmation and reserves for a whole window from that gap (the pause shows that date). The
-app keeps every open incident it imported and sends them back with every export, so a
-SavedVariables file restored after the app imported it does not end it, and a new gap after
-such a restore adds to it (it never hides it). An incident the app never imported (the file
+app keeps every open incident it imported, each by its start, and sends them back with
+every export, so a SavedVariables file restored after the app imported it does not end it, a
+new gap after such a restore reserves beside it (it never hides it) and each incident counts
+once; one already confirmed never reserves again. An incident the app never imported (the file
 was restored before any import) is lost with that file. **What the limit does not guarantee** (report 45, third review): it is strict on
 the one installation allowed to buy automatically, with one app and one database, as long as
 the app imports every session before any SavedVariables file is restored. It can be exceeded,

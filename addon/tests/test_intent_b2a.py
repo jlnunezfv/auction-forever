@@ -938,8 +938,7 @@ class FourthReviewTest(B2aCase):
         self.assertEqual(self.left(), 10 * G)
         self.lua.execute(f"Mock.now = Mock.now + {H}")
         self.intent.MoneyGap("Tester", -5 * G, 50 * G)
-        self.assertEqual(self.left(), 5 * G)
-        self.assertEqual(self.db().autoIncident.at, sent["at"])           # the same incident, continued
+        self.assertEqual(self.left(), 5 * G)                              # both reserve
 
     def test_p1_2_two_different_open_incidents_both_reserve(self):
         self.limit(cap=20 * G, incident={"at": NOW - H, "last": NOW - H, "amount": 10 * G, "char": "A"})
@@ -962,6 +961,74 @@ class FourthReviewTest(B2aCase):
         self.assertTrue(ok, msg)
         self.assertEqual(self.db().intents[self.IK].base, 80)
         self.assertEqual(self.intent.Used(self.IK), 80)
+
+
+class FifthReviewTest(B2aCase):
+    """Fifth independent review of 1d947a0: P2-A, P2-B (regressions of the
+    P1-1 fix), P2-C (incident counted twice), P2-F, P2-G (own entry adopting a
+    live automatic intent)."""
+
+    GONE = "table.remove(PriceBrokerForever_AppData.shopping, 1)\n"
+    IK = "pve_horde:2589::resale"
+
+    def list_entry(self, units, intent):
+        return self.lua.eval(f'{{ market = "pve_horde", itemID = 2589, suffix = "", maxPrice = 12000,'
+                             f' units = {units}, source = "list", intentId = "{intent}" }}')
+
+    def test_p2_a_an_entry_added_again_after_a_flip_is_a_new_intent(self):
+        e1 = self.list_entry(100, "L1")
+        self.buy.Count(e1, 100)
+        self.assertEqual(self.remaining(self.pick()), 0)           # decision 10
+        self.assertEqual(self.buy.Remaining(self.list_entry(100, "L2")), 100)   # Q1
+        self.assertEqual(self.intent.Used(self.IK), 100)          # automatic flips still see it
+        self.assertEqual(self.remaining(self.pick()), 0)
+
+    def test_p2_b_the_same_entry_back_after_a_flip_keeps_its_own_count(self):
+        self.limit(cap=40 * G)
+        self.pick()
+        self.bought(30)
+        for _ in range(8):
+            self.reload(later=D, app=self.GONE)
+        e1 = self.list_entry(100, "L1")
+        self.assertEqual(self.buy.Remaining(e1), 100)
+        self.buy.Count(e1, 40)
+        self.reload(later=D)                                       # the flip shows once
+        self.remaining(self.pick())
+        self.assertEqual(self.buy.Remaining(self.list_entry(100, "L1")), 60)
+
+    def test_p2_g_an_entry_adopting_a_live_automatic_intent_counts_only_its_purchases(self):
+        self.limit(cap=40 * G)
+        self.pick()
+        self.bought(30)
+        for _ in range(8):
+            self.reload(later=D, app=self.GONE)
+        self.reload(later=D)
+        self.assertEqual(self.remaining(self.pick()), 0)           # the live one: 30 carried
+        self.assertEqual(self.buy.Remaining(self.list_entry(100, "L1")), 100)
+
+    def test_p2_c_the_incident_this_file_holds_is_counted_once(self):
+        self.limit(cap=30 * G, incident={"at": NOW - 2 * H, "last": NOW - H, "amount": 15 * G, "char": "A",
+                                         "parts": [{"at": NOW - 2 * H, "amount": 10 * G},
+                                                   {"at": NOW - H, "amount": 5 * G}]})
+        self.lua.execute(f"PriceBrokerForeverDB.autoIncident = {{ at = {NOW - H}, last = {NOW - H},"
+                         f" amount = {5 * G}, char = 'B' }}")
+        self.assertEqual(self.left(), 15 * G)
+        self.lua.execute(f"PriceBrokerForeverDB.autoIncident.amount = {8 * G}")   # a later gap here
+        self.assertEqual(self.left(), 12 * G)
+        self.limit(incidentAck=NOW - H)
+        self.assertEqual(self.left(), 30 * G)
+
+    def test_p2_f_no_give_back_without_a_migrated_counter_of_that_source(self):
+        self.lua.execute(f"""local db = PriceBrokerForeverDB; db.intents = nil; db.intentUsed = nil
+            db.buyCount = {{ ["pve_horde:2589::flip"] = {{ n = 30, since = {NOW - 5 * D}, at = {NOW - 4 * D} }} }}
+            db.buyOpen = {{ seq = 7, at = {NOW - 2 * D}, kind = "commodity", itemID = 2589, suffix = "",
+                name = "Linen", source = "list", market = "pve_horde", key = "pve_horde:2589::list",
+                since = {NOW - 40 * D}, quantity = 20, unitPrice = {G}, total = {20 * G}, unknown = "reload" }}""")
+        self.lua.execute(f"Mock.now = {NOW}")
+        self.intent.Migrate()
+        ok, msg = self.buy.Resolve("failed")
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.db().intents[self.IK].base, 30)
 
 
 class StatusTest(B2aCase):

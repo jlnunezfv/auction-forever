@@ -366,9 +366,13 @@ def _incident_parts(conn, region: str) -> dict[int, list]:
     raw = _get(conn, region, "incident_parts")
     if raw:
         try:
-            return {int(k): v for k, v in json.loads(raw).items()}
-        except (ValueError, TypeError, AttributeError):
-            pass
+            parts = {int(k): [int(v[0]), int(v[1]), str(v[2] or "")]
+                     for k, v in json.loads(raw).items()}
+            if parts:
+                return parts
+        except (ValueError, TypeError, AttributeError, IndexError, KeyError):
+            # fifth review P2-E: a damaged value never stops an import
+            log.warning("auto_spend_state incident_parts unreadable: the single incident is used")
     old = _get(conn, region, "incident")
     if not old:
         return {}
@@ -396,6 +400,8 @@ def note_incident(conn, region: str, inc: dict | None, now: float | None = None)
     except (TypeError, ValueError):
         last = at
     char = str(inc.get("char") or "")
+    if last <= int(_get(conn, region, "incident_ack") or 0):
+        return                        # already confirmed (fifth review P2-D: a restored file)
     cur = incident(conn, region, now)
     parts = _incident_parts(conn, region)
     if cur and at not in parts and (cur["acknowledged"] or cur["over"]):
@@ -422,7 +428,9 @@ def incident(conn, region: str, now: float | None = None) -> dict | None:
     at, amount, char, last = (raw.split("|") + ["", "", ""])[:4]
     last_at = int(last or at)
     ack = int(_get(conn, region, "incident_ack") or 0)
+    parts = _incident_parts(conn, region)
     return {"at": int(at), "amount": int(amount or 0), "char": char, "last": last_at,
+            "parts": [{"at": k, "amount": int(v[0])} for k, v in sorted(parts.items())],
             "acknowledged": ack >= last_at,
             "over": int(now or time.time()) >= last_at + effective_window_h(conn, region, now) * 3600}
 
@@ -558,6 +566,7 @@ def for_game(conn, region: str, now: float | None = None) -> dict:
         # third review P1-A: sent back so a restored SavedVariables file cannot
         # erase an open gold incident
         out["incident"] = {"at": inc["at"], "last": inc["last"], "amount": inc["amount"],
+                           "parts": inc["parts"],
                            "char": inc["char"]}
     return out
 
@@ -618,7 +627,11 @@ def to_lua(spend: dict, acks: dict) -> list[str]:
         inc = spend.get("incident")
         if inc:
             extra += (f", incident = {{ at = {int(inc['at'])}, last = {int(inc['last'])},"
-                      f" amount = {int(inc['amount'])}, char = {_lua_string(inc.get('char') or '')} }}")
+                      f" amount = {int(inc['amount'])}, char = {_lua_string(inc.get('char') or '')}"
+                      + "".join(f"{', parts = { ' if i == 0 else ', '}{{ at = {int(p['at'])},"
+                                f" amount = {int(p['amount'])} }}"
+                                for i, p in enumerate(inc.get("parts") or []))
+                      + (" }" if inc.get("parts") else "") + " }")
         lines.append(f"  autoSpend = {{ cap = {_lua_scalar(int(spend.get('cap') or 0))},"
                      f" windowH = {int(spend.get('windowH') or 24)},"
                      f" install = {_lua_string(spend.get('install') or '')}{extra},"
