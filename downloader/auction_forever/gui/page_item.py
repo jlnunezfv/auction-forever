@@ -161,9 +161,10 @@ class ItemPage(Page):
         queue = QPushButton("Add to sell queue", objectName="Primary")
         queue.setToolTip("Price Broker Forever shows the sell queue first in the game and"
                          " moves to the next item after each Post (Sell, Sell queue). All the"
-                         " units you hold, at Price Broker's suggested price.")
+                         " units you hold, in the auction house of this sheet, at Price"
+                         " Broker's live price.")
         queue.clicked.connect(lambda: self.item_id and shared.queue_to_sell(
-            self.item_id, self.suffix or ""))
+            self.item_id, self.suffix or "", market=shared.ctx.market))
         for w in (self.modifier, queue, self.follow, self.alert_button, trade, wh):
             self.head_right.addWidget(w)
         self.sub = label(muted=True)

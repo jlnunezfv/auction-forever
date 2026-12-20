@@ -237,13 +237,54 @@ class Shared(QObject):
         self.context_changed.emit()
 
     def queue_to_sell(self, item_id: int, suffix: str | None = "", units: int | None = None,
-                      price: int | None = None) -> None:
+                      *, market: str | None) -> str:
         """Put an item in the sell queue of Price Broker Forever (it shows the
-        queue first in the game) and send it to the addon now."""
-        self.store.add_to_sell_queue(self.data.region, self.ctx.market, int(item_id),
-                                     suffix or "", units, price)
-        self.status.emit("Added to the sell queue. In the game type /reload: Price Broker"
-                         " shows the queue first.")
+        queue first in the game) and send it to the addon now. `market` is
+        the market of the row it comes from (report 45, PO decision 14): never
+        the market the window shows; an unknown market adds nothing. An item
+        already queued is kept as it is. Returns the message shown."""
+        from .. import markets, sellqueue
+        what = {"item_id": int(item_id), "suffix": suffix or "", "units": units,
+                "market": market or ""}
+        plan = sellqueue.plan(self.data.sell_queue(), [what])
+        where = markets.name(market) if market and markets.is_market(market) else ""
+        if plan["skipped"]:
+            text = ("Not added to the sell queue: the auction house of this row is not known."
+                    " Add it from a row of its own auction house (My auctions, In your bags)"
+                    " or from the item sheet.")
+        elif plan["kept"] or plan["conflict"]:
+            text = (f"Already in the sell queue of {where}: kept as it is (remove it in Sell,"
+                    " Sell queue to change it).")
+        else:
+            again = " again (it was posted already)" if plan["rearm"] else ""
+            text = (f"Added to the sell queue of {where}{again}, at Price Broker's live price."
+                    " In the game type /reload: Price Broker shows the queue first.")
+            # the message of the send (it comes later) repeats where it went
+            self.apply_queue(plan, said=f"Added to the sell queue of {where}{again}.")
+        self.status.emit(text)
+        return text
+
+    def queue_plan(self, wanted: list[dict]) -> dict:
+        """What adding these rows would do to the sell queue (sellqueue.plan)."""
+        from .. import sellqueue
+        return sellqueue.plan(self.data.sell_queue(), wanted)
+
+    def apply_queue(self, plan: dict, said: str = "") -> int:
+        """Adds the new and re-armed entries of a plan (each once) and sends
+        the queue to the addon once. Returns how many were written. `said`
+        starts the message of the send (what was added, and where)."""
+        rows = plan["new"] + plan["rearm"]
+        for r in rows:
+            self.store.add_to_sell_queue(self.data.region, r["market"], int(r["item_id"]),
+                                         r.get("suffix") or "", r.get("units"))
+        if rows:
+            self.send_queue(said)
+        return len(rows)
+
+    def send_queue(self, said: str = "") -> None:
+        """The Sell queue page and Today read the queue again; Data.lua is
+        written now. `said` starts the message shown when it is sent."""
+        lead = f"{said} " if said else ""
         # The Sell queue page must read the queue again: shown once, it kept the
         # list of its first visit and did not show the items added later.
         self.mark_dirty("home", "portfolio", "sellqueue")
@@ -254,8 +295,8 @@ class Shared(QObject):
         if settings is not None and hasattr(settings, "send_broker_prices"):
             settings.send_broker_prices(
                 lambda ok, text: self.status.emit(
-                    "Sell queue sent to Price Broker Forever (/reload in the game)." if ok
-                    else f"Sell queue saved; not sent to the addon yet: {text}"))
+                    lead + ("Sell queue sent to Price Broker Forever (/reload in the game)."
+                            if ok else f"Sell queue saved; not sent to the addon yet: {text}")))
 
     def context_text(self) -> str:
         return self.ctx.name + " auction house"

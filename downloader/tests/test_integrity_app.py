@@ -151,9 +151,12 @@ def shared_stub(env, sends: list, market=HOME, prefs: dict | None = None):
     settings = settings_stub(env, sends, prefs)
     window = NS(pages={"settings": settings}, current_page=lambda: None,
                 refresh_current=lambda: None)
-    sh = NS(store=store, data=NS(region=REGION), ctx=NS(market=market), window=window,
-            status=NS(emit=lambda _t: None), mark_dirty=lambda *_p: None, prefs={})
-    sh.queue_to_sell = lambda *a, **k: core.Shared.queue_to_sell(sh, *a, **k)
+    from auction_forever.market import MarketData
+    sh = NS(store=store, data=MarketData(env.path, REGION), ctx=NS(market=market),
+            window=window, status=NS(emit=lambda t: sh.said.append(t)), said=[],
+            mark_dirty=lambda *_p: None, prefs={})
+    for name in ("queue_to_sell", "queue_plan", "apply_queue", "send_queue"):
+        setattr(sh, name, (lambda fn: lambda *a, **k: fn(sh, *a, **k))(getattr(core.Shared, name)))
     return sh
 
 
@@ -185,12 +188,24 @@ def no_dialogs(monkeypatch):
     return asked
 
 
+@pytest.fixture
+def yes_dialogs(monkeypatch):
+    """Every confirmation is answered Yes; the questions asked are recorded."""
+    from PySide6.QtWidgets import QMessageBox
+    asked: list = []
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(
+        lambda *a, **_k: (asked.append(a), QMessageBox.Yes)[1]))
+    return asked
+
+
 # -- A / A-b / E: the sell queue ----------------------------------------------------------
 def today_rows():
     """Today rows as page_home.actions builds them (held at the 24 h price)."""
     from auction_forever.gui import page_home
-    held = [{"item_id": 2449, "name": "Earthroot", "units": 4302, "price": 145, "value": 59000},
-            {"item_id": 765, "name": "Silverleaf", "units": 20, "price": 45, "value": 900}]
+    held = [{"item_id": 2449, "name": "Earthroot", "units": 4302, "price": 145, "value": 59000,
+             "sell_market": HOME},
+            {"item_id": 765, "name": "Silverleaf", "units": 20, "price": 45, "value": 900,
+             "sell_market": HOME}]
     listed = [
         {"item_id": 2772, "name": "Iron Ore", "quantity": 5, "advice": "Let it expire, then repost",
          "tone": "amber", "suggested": 610, "market_key": OTHER, "character": "Alt"},
@@ -214,7 +229,6 @@ def queue_all(env, sends, rows=None):
     return sh
 
 
-@e0("A", "A1")
 def test_A_queue_price_is_kept_but_not_exported(env):
     """Decision 9: the app stops sending the queue prices (Live); they stay in
     the database, neither deleted nor converted."""
@@ -226,8 +240,7 @@ def test_A_queue_price_is_kept_but_not_exported(env):
     assert "price = nil" in lua_block(env.folder, "sellQueue")
 
 
-@e0("A-b-rows", "A1")
-def test_Ab_today_bulk_button_queues_only_sell_rows(env):
+def test_Ab_today_bulk_button_queues_only_sell_rows(env, yes_dialogs):
     """Decision 11: the bulk button leaves out Buy, Alert, Repost lower, Priced
     low, "Let it expire, then repost": only inventory to sell."""
     kpi(env.conn, 2449, price_24h_80=145, p50=120)
@@ -236,8 +249,7 @@ def test_Ab_today_bulk_button_queues_only_sell_rows(env):
     assert sorted(r[1] for r in queue_rows(env.conn)) == [765, 2449]
 
 
-@e0("A-b-price", "A1")
-def test_Ab_today_bulk_button_does_not_send_the_holding_price(env):
+def test_Ab_today_bulk_button_does_not_send_the_holding_price(env, yes_dialogs):
     """Decision 9: rows queued by the button go to the addon without a frozen
     price (the holding's price_24h_80); the addon decides live."""
     kpi(env.conn, 2449, price_24h_80=145, p50=120, rec_price=60, sell_when="later")
@@ -248,8 +260,7 @@ def test_Ab_today_bulk_button_does_not_send_the_holding_price(env):
     assert "price = nil" in lua_entry(block, 2449)          # Live, no other frozen price
 
 
-@e0("A-b-overwrite", "A1")
-def test_Ab_today_bulk_button_keeps_an_earlier_decision(env):
+def test_Ab_today_bulk_button_keeps_an_earlier_decision(env, yes_dialogs):
     """An entry chosen earlier (765 at 50 from My auctions) is not silently
     overwritten by the bulk button (45 = the holding's 24 h price)."""
     kpi(env.conn, 765, price_24h_80=45, p50=44)
@@ -259,7 +270,6 @@ def test_Ab_today_bulk_button_keeps_an_earlier_decision(env):
     assert (row[2], row[3]) == (10, 50)
 
 
-@e0("A-b-confirm", "A1")
 def test_Ab_today_bulk_button_asks_before_changing_the_queue(env, no_dialogs):
     """Decision 11: a summary (new, kept, left out, in conflict) before any
     change; answering No changes nothing."""
@@ -269,8 +279,7 @@ def test_Ab_today_bulk_button_asks_before_changing_the_queue(env, no_dialogs):
     assert queue_rows(env.conn) == []
 
 
-@e0("A-b-double", "A1")
-def test_Ab_today_bulk_button_adds_the_first_row_once(env):
+def test_Ab_today_bulk_button_adds_the_first_row_once(env, yes_dialogs):
     from auction_forever.gui import page_home
     calls: list = []
     sh = shared_stub(env, [])
@@ -316,7 +325,6 @@ def today_menu(monkeypatch, sh) -> object:
     return menu["fn"]
 
 
-@e0("F2", "A1")
 def test_F2_today_alert_or_buy_row_is_not_queued_at_its_price(env, monkeypatch):
     """Report 45 F2: right-click "Add to sell queue" on an Alert row of Today
     queued the item at the alert's price (the price now, 12c), and on a Buy
@@ -333,7 +341,6 @@ def test_F2_today_alert_or_buy_row_is_not_queued_at_its_price(env, monkeypatch):
     assert queue_rows(env.conn) == []
 
 
-@e0("E", "A1")
 def test_E_adding_again_does_not_silently_overwrite(env):
     """Report 45 E: the upsert replaced price and units and kept position and
     added_at. A second add of a pending entry keeps the user's decision."""
@@ -343,14 +350,13 @@ def test_E_adding_again_does_not_silently_overwrite(env):
     assert (row[2], row[3]) == (100, 145)
 
 
-@e0("E2", "A1")
 def test_E2_readding_an_item_already_posted_reaches_the_addon(env):
     """The entry was posted (my_posts after added_at): re-adding it is a new
     decision that must reach Data.lua, not stay 'done' and be pruned."""
     kpi(env.conn, 2449, price_24h_80=145, p50=120)
     sends: list = []
     sh = shared_stub(env, sends)
-    sh.queue_to_sell(2449, "", None, None)
+    sh.queue_to_sell(2449, "", market=HOME)
     # added an hour ago and posted 5 s later (no sleep: the clock of the
     # posts and of the queue has a resolution of one second)
     env.conn.execute("UPDATE my_sell_queue SET added_at = added_at - 3600")
@@ -362,12 +368,11 @@ def test_E2_readding_an_item_already_posted_reaches_the_addon(env):
     env.conn.commit()
     manual_send(env)
     assert "itemID = 2449" not in lua_block(env.folder, "sellQueue")   # done: left out
-    sh.queue_to_sell(2449, "", None, None)    # sell the 3,902 left
+    sh.queue_to_sell(2449, "", market=HOME)    # sell the 3,902 left
     sh.store.late.wait(10)
     assert "itemID = 2449" in lua_block(env.folder, "sellQueue")
 
 
-@e0("F7", "A1")
 def test_F7_clearing_the_queue_asks_first(env, no_dialogs):
     from auction_forever.gui.page_sellqueue import SellQueuePage
     sellqueue.add(env.conn, REGION, HOME, 2449, "", None, None, now=T0)
@@ -377,7 +382,6 @@ def test_F7_clearing_the_queue_asks_first(env, no_dialogs):
     assert no_dialogs and len(queue_rows(env.conn)) == 1
 
 
-@e0("market", "A1")
 def test_market_queue_entry_belongs_to_the_row_market(env):
     """Decision 14: a My auctions row of an Alliance character (market_key
     pvp_alliance) queued while the app shows PvE Horde."""

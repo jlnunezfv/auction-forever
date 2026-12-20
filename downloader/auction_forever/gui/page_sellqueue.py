@@ -4,8 +4,9 @@ your bags and the item sheet."""
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QHBoxLayout, QPushButton
+from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QPushButton
 
+from .. import markets
 from .page import Page
 from .widgets import Col, DataTable, label
 
@@ -17,8 +18,9 @@ class SellQueuePage(Page):
                 " Price Broker tab shows the queue first and moves to the next item after each"
                 " Post; an item leaves the queue once it is posted. Add items with \"Add to"
                 " sell queue\" (right-click a row on Today, My auctions or In your bags, or"
-                " the button on Today and on the item sheet). Empty price = the price Price"
-                " Broker suggests; empty units = all you hold.")
+                " the button on Today and on the item sheet). Each entry belongs to the auction"
+                " house of the row it came from; an item already in the queue is kept as it"
+                " is. Price Broker posts at its live price; empty units = all you hold.")
 
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
@@ -26,9 +28,10 @@ class SellQueuePage(Page):
             Col("position", "#", "num"),
             Col("name", "Item", width=240),
             Col("units", "Units", "num", "Units to post (empty = all you hold)"),
-            Col("price", "Price / unit", "money", "Price to post at (empty = Price Broker's"
-                " suggestion)", 120),
-            Col("posted", "Posted", "num", "Units Price Broker posted since it was added"),
+            Col("price", "Stored price", "money", "A price saved by an earlier version of the"
+                " app. Kept, but not used for now: Price Broker posts at its live price", 120),
+            Col("posted", "Posted", "num", "Units Price Broker posted in this auction house"
+                " since it was added (or queued again)"),
             Col("added_at", "Added", "time"),
             Col("item_id", "Item ID", "id", hidden=True),
         ], self.prefs, row_menu=lambda _r: [
@@ -50,6 +53,11 @@ class SellQueuePage(Page):
                         " /reload to load them)")
         send.clicked.connect(self._send)
         self.note = label(muted=True)
+        # PO decision 9 (report 45): stored prices are kept, not sent
+        self.prices_note = label("Stored prices are kept but not used for now: the live price"
+                                 " is used.", muted=True)
+        self.prices_note.hide()
+        self.add(self.prices_note)
         for w in (remove, clear):
             bar.addWidget(w)
         bar.addStretch(1)
@@ -65,6 +73,7 @@ class SellQueuePage(Page):
             r["name"] = f"{name} {r['suffix']}" if r.get("suffix") else name
         self.table.set_rows(rows)
         self.note.setText(f"{len(rows)} in the queue" if rows else "")
+        self.prices_note.setVisible(any(r.get("price") for r in rows))
 
     def _remove(self, row: dict, refresh: bool = True) -> None:
         self.shared.store.remove_from_sell_queue(self.data.region, row["market"],
@@ -73,7 +82,26 @@ class SellQueuePage(Page):
             self.refresh()
 
     def _clear(self) -> None:
-        self.shared.store.clear_sell_queue(self.data.region, self.shared.ctx.market)
+        """Empties the queue of the market shown, after a confirmation that
+        names how many entries go (report 45 F7)."""
+        from .. import sellqueue
+        market = self.shared.ctx.market
+        rows = self.shared.data.sell_queue(market)
+        count = len(rows)
+        if not count:
+            self.refresh()
+            return
+        done = sum(1 for r in rows if sellqueue.is_done(r))
+        posted = (f" ({done} of them already posted, no longer sent to the addon)"
+                  if done else "")
+        answer = QMessageBox.question(
+            self, "Clear the sell queue",
+            f"Remove all {count} item(s) from the sell queue of {markets.name(market)}"
+            f"{posted}?",
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        if answer != QMessageBox.Yes:
+            return
+        self.shared.store.clear_sell_queue(self.data.region, market)
         self.refresh()
 
     def _send(self) -> None:

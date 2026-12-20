@@ -40,6 +40,9 @@ SKIP_COLUMNS = ("computed_at", "download_seconds", "changed_at", "started_at", "
 ADDED_KPI_COLUMNS = ("flip_support", "flip_support_units", "flip_recent_units",
                      "flip_recent_median")
 LAST_ADDED: dict = {}   # their values in the last run(), per column
+# other columns added after the golden commit (additive, report 45 PR A1: when
+# a sell queue entry already posted was queued again), left out the same way
+ADDED_COLUMNS = {"my_sell_queue": ("armed_at",)}
 
 
 def _auction(aid, item, qty, time_left, price, bonus=None, suffix=None):
@@ -146,7 +149,8 @@ def digest(conn) -> dict:
                 continue
             cols = [r[1] for r in conn.execute(f"PRAGMA {schema}.table_info({table})")
                     if r[1] not in SKIP_COLUMNS
-                    and not (table == "item_kpis" and r[1] in ADDED_KPI_COLUMNS)]
+                    and not (table == "item_kpis" and r[1] in ADDED_KPI_COLUMNS)
+                    and r[1] not in ADDED_COLUMNS.get(table, ())]
             rows = sorted(tuple(round(x, 9) if isinstance(x, float) else x for x in r)
                           for r in conn.execute(f"SELECT {', '.join(cols)} FROM"
                                                 f" {schema}.{table}"))
