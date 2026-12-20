@@ -201,7 +201,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         """Manual deletion of the other houses of your factions (UX-PO-05): a
         preview first, two confirmations, then exactly what the preview listed."""
         cfg = state["cfg"]
-        title = "Delete other auction houses"
+        title = "Remove other auction houses from the database"
 
         def find(report):
             if not db_path.exists():
@@ -216,17 +216,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 status(f"{title}: nothing to delete.")
                 QMessageBox.information(window, title, text)
                 return
+            # one confirmation (PO 20-12): the rows can be restored from the checked
+            # backup and the raw downloads are kept, so no typed confirmation here
             if QMessageBox.warning(
-                    window, title, preview.text() + "\n\nDelete this?",
-                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
-                status(f"{title}: cancelled, nothing deleted.")
-                return
-            if QMessageBox.warning(
-                    window, f"{title}: are you sure?",
-                    f"{preview.total_rows:,} rows and {len(preview.raw_files):,} raw"
-                    f" download(s) of the houses {', '.join(map(str, preview.house_ids))}"
-                    " will be deleted. The raw downloads cannot be recovered.\n\n"
-                    "Really delete them?",
+                    window, title, preview.text() + "\n\nRemove these rows from the database?",
                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
                 status(f"{title}: cancelled, nothing deleted.")
                 return

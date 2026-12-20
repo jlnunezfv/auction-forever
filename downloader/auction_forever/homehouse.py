@@ -278,7 +278,7 @@ class DeletionPreview:
     rows: dict[str, int] = field(default_factory=dict)   # table -> rows
     first_at: int | None = None                # oldest / newest download of those houses
     last_at: int | None = None
-    raw_files: list[str] = field(default_factory=list)   # raw .json.gz downloads
+    raw_files: list[str] = field(default_factory=list)   # raw .json.gz downloads: KEPT
     raw_bytes: int = 0
     cache_files: list[str] = field(default_factory=list)  # statistics cache (rebuilt)
     db_bytes: int | None = None                # space of the rows, when SQLite can tell
@@ -327,19 +327,20 @@ class DeletionPreview:
         lines.append(f"Period: {period}.")
         lines.append(f"Deleted from the database: {self.total_rows:,} rows: " + ", ".join(
             f"{t} {n:,}" for t, n in sorted(self.rows.items()) if n) + ".")
-        lines.append(f"Raw downloads (.json.gz) deleted: {len(self.raw_files):,} file(s),"
-                     f" {self.raw_bytes / 1e6:,.1f} MB; statistics cache files deleted:"
-                     f" {len(self.cache_files):,} (rebuilt when needed).")
+        lines.append(f"Raw downloads (.json.gz) of these houses: {len(self.raw_files):,} file(s),"
+                     f" {self.raw_bytes / 1e6:,.1f} MB: KEPT where they are (never deleted by"
+                     " this action; they stay available for back-tests and audits).")
+        lines.append(f"Statistics cache files deleted: {len(self.cache_files):,} (rebuilt when"
+                     " needed).")
         space = (f"about {(self.db_bytes or 0) / 1e6:,.1f} MB in the database"
                  if self.db_bytes is not None else "database space: not measurable here")
-        lines.append(f"Space freed: {space} (given back at the next start of the app) +"
-                     f" {self.raw_bytes / 1e6:,.1f} MB of raw files.")
+        lines.append(f"Space freed: {space} (given back at the next start of the app).")
         lines.append(f"Copy first: a checked backup of the databases (history, stats, addon)"
                      f" in {self.backup_folder}. Nothing is deleted if it fails.")
         lines.append("Recovery: the deleted rows can be restored from that backup (the last"
                      f" {_keep()} such backups are kept there; the hourly automatic backups do"
-                     " not rotate it). The raw .json.gz files are NOT in the backup: once"
-                     " deleted they cannot be recovered.")
+                     " not rotate it). The raw .json.gz files are not touched, so nothing"
+                     " of them needs recovering.")
         return "\n".join(lines)
 
 
@@ -473,17 +474,21 @@ def delete_other_houses(db_path, preview: DeletionPreview, overrides: dict | Non
         rows = delete_houses(db, preview.region, preview.house_ids, progress)
     finally:
         db.close()
-    files = 0
-    for path in preview.raw_files + preview.cache_files:
+    # The raw .json.gz downloads are kept (PO decision 20-12: archive, never lose
+    # them; a later version archives them with a manifest). Only the statistics
+    # cache, which is rebuilt from the database, is removed.
+    for path in preview.cache_files:
+        if path.endswith(".json.gz"):   # never, whatever the preview says
+            continue
         try:
             Path(path).unlink()
-            files += path.endswith(".json.gz")
         except FileNotFoundError:
             pass
         except OSError as exc:
             log.warning("Could not delete %s: %s", path, exc)
-    text = (f"Deleted {rows:,} rows and {files:,} raw download(s) of the auction houses"
-            f" {names} (backup first: {result.path}). The database space is given back at"
-            " the next start of the app.")
+    text = (f"Deleted {rows:,} database rows of the auction houses {names} (backup first:"
+            f" {result.path}). Their {len(preview.raw_files):,} raw download(s) (.json.gz) were"
+            " kept where they are. The database space is given back at the next start of the"
+            " app.")
     log.info(text)
     return text

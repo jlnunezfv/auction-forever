@@ -87,16 +87,18 @@ class ToolsPage(Page):
 
         layout.addWidget(self._downloads_group())
 
-        others = QPushButton("Delete other auction houses...", objectName="Danger")
+        others = QPushButton("Remove other auction houses from the database...",
+                             objectName="Danger")
         others.clicked.connect(lambda: shared.action("delete_other_houses"))
         layout.addWidget(_group(
             "Other auction houses of your faction",
-            "Deletes the stored history of the auction houses of a faction that are not"
-            " yours (market Other). Only for the factions whose house is chosen in Settings >"
-            " Your auction houses (never from the automatic detection). Shows first what"
-            " would be deleted (houses, rows, period, raw files, space, backup) and asks to"
-            " confirm; a checked backup of the database is made first. The raw .json.gz"
-            " downloads are not in the backup. Settings never delete this by themselves.",
+            "Removes from the active database the stored history of the auction houses of a"
+            " faction that are not yours (market Other). Only for the factions whose house is"
+            " chosen in Settings > Your auction houses (never from the automatic detection)."
+            " Shows first exactly what would be removed (houses, rows, period, space, backup)"
+            " and asks to confirm; a checked backup of the database is made first. Their raw"
+            " .json.gz downloads are always kept where they are. Settings never remove this"
+            " by themselves.",
             others))
 
         clear = QPushButton("Clear database...", objectName="Danger")

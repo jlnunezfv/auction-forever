@@ -237,7 +237,7 @@ def test_manual_deletion_needs_confirmation_and_deletes_only_the_preview(tmp_pat
     assert preview.first_at == preview.last_at == int(T0.timestamp())
     text = preview.text()
     for words in ("113, 120", "Horde 114", "Period: 2026-12-04", "snapshots 2",
-                  "2 file(s)", "before-deleting-other-houses", "cannot be recovered"):
+                  "2 file(s)", "KEPT where they are", "before-deleting-other-houses"):
         assert words in text, words
 
     before = _stored(tmp_path, db_path)
@@ -258,15 +258,19 @@ def test_manual_deletion_needs_confirmation_and_deletes_only_the_preview(tmp_pat
 
     text = homehouse.delete_other_houses(db_path, preview, choice, tmp_path / "backups",
                                          confirmed=True)
-    assert f"Deleted {preview.total_rows:,} rows and 2 raw" in text
+    assert f"Deleted {preview.total_rows:,} database rows" in text
+    assert "2 raw download(s) (.json.gz) were kept" in text
     folder = tmp_path / "backups" / homehouse.DELETE_BACKUP_FOLDER
     assert list(folder.glob("history-*.db"))  # backup first, in its own folder
     rows, files = _stored(tmp_path, db_path)
     for table, n in preview.rows.items():
         key = table if "." in table else f"main.{table}"
         assert rows[key] == before[0][key] - n, table
+    # PO decision 20-12: every raw download is kept, also those of the removed houses
     assert sorted(f.rsplit("/", 1)[-1] for f in files) == \
-        ["0542_house_110.json.gz", "0542_house_114.json.gz"]
+        ["0542_house_110.json.gz", "0542_house_113.json.gz", "0542_house_114.json.gz",
+         "0542_house_120.json.gz"]
+    assert (raw / "0542_house_113.json.gz").read_bytes() == b"x" * 100   # untouched
     assert not (tmp_path / "work" / "house-cache" / "eu-113.pickle").exists()
     db = HistoryDB(db_path)
     assert {r[0] for r in db.conn.execute("SELECT DISTINCT house_id FROM snapshots")} == \
@@ -306,3 +310,20 @@ def test_the_download_skips_the_other_houses_of_your_faction(tmp_path):
             assert sorted(d.catalog) == [110, 111, 112]  # still listed, to notice changes
         finally:
             d.close()
+
+
+def test_only_the_manual_action_can_remove_other_houses():
+    """Review P2 (PR 156): the deletion at the start of the app must not come
+    back. delete_houses has exactly one caller, the confirmed manual action,
+    and no code removes a raw .json.gz of another house."""
+    import re
+    from pathlib import Path
+
+    root = Path(homehouse.__file__).resolve().parent
+    callers = [str(p.relative_to(root)) for p in root.rglob("*.py")
+               if re.search(r"\bdelete_houses\(", p.read_text(encoding="utf-8"))
+               and p.name != "homehouse.py"]
+    assert callers == []
+    src = Path(homehouse.__file__).read_text(encoding="utf-8")
+    assert src.count("delete_houses(") == 2   # its definition and the manual action
+    assert "keep_only_yours" not in src
