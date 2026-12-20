@@ -84,12 +84,14 @@ class BrokerTestCase(unittest.TestCase):
             Mock.FireEvent("AUCTION_HOUSE_SHOW")
         """)
 
-    def suggest(self, entry_lua, auctions_lua="{}", flip="nil", flip_from="nil", **settings):
+    def suggest(self, entry_lua, auctions_lua="{}", flip="nil", flip_from="nil", check="nil",
+                **settings):
         s = {"sellWithin": 8, "priceMode": "smart", "undercutPercent": 0, "respectFloor": True}
         s.update(settings)
         fields = ", ".join(f"{k} = {self.lua_value(v)}" for k, v in s.items())
         price, reason, *_ = self.lua.eval(f"(function() return ns_Data.Suggest({entry_lua}, {auctions_lua},"
-                                          f" {{ {fields} }}, {flip}, {flip_from}) end)()")
+                                          f" {{ {fields} }}, {flip}, {flip_from}, nil, nil, nil,"
+                                          f" {check}) end)()")
         return price, reason
 
     @staticmethod
@@ -244,14 +246,16 @@ class DataTest(BrokerTestCase):
 
     def test_suggest_flip_mode(self):
         entry = "{ p8 = 1000, floor = 800 }"
-        price, reason = self.suggest(entry, flip=1300, flip_from='"bought"', priceMode="flip")
+        ok = '{ ok = true, status = "supported" }'      # Data:FlipCheck: still selling (decision 12)
+        price, reason = self.suggest(entry, flip=1300, flip_from='"bought"', check=ok, priceMode="flip")
         self.assertEqual(price, 1300)
         self.assertIn("flip resale price the app calculated when you bought it", reason)
         # cheaper auctions do not pull a flip price down ...
-        price, _ = self.suggest(entry, "{ { unitPrice = 1100 } }", flip=1300, priceMode="flip")
+        price, _ = self.suggest(entry, "{ { unitPrice = 1100 } }", flip=1300, check=ok, priceMode="flip")
         self.assertEqual(price, 1300)
         # ... but it is never far below the cheapest auction on sale
-        price, reason = self.suggest(entry, "{ { unitPrice = 1500 } }", flip=1300, priceMode="flip")
+        price, reason = self.suggest(entry, "{ { unitPrice = 1500 } }", flip=1300, check=ok,
+                                     priceMode="flip")
         self.assertEqual(price, 1499)
         self.assertIn("above the flip resale price", reason)
         # not a flip: the smart price
@@ -933,17 +937,25 @@ class BuyAndInventoryTest(BrokerTestCase):
     def test_flip_resale_price_reaches_the_sell_tab(self):
         data, sell = self.ns.Data, self.ns.UI
         now = self.lua.eval("time()")
+        def flip_price(item, suffix, market):
+            out = data.FlipPrice(data, item, suffix, market)
+            return out[:2] if out else out
         # on the app's buy list: its resale price, per market
-        self.assertEqual(data.FlipPrice(data, 2589, "", "pve_horde"), (1200, "list"))
-        self.assertEqual(data.FlipPrice(data, 2589, "", "pvp_horde"), (2000, "list"))
-        self.assertIsNone(data.FlipPrice(data, 2592, "", "pve_horde"))      # no resale price
-        self.assertEqual(data.FlipPrice(data, 15000, "of the Bandit", "pve_horde"), (31494, "list"))
+        self.assertEqual(flip_price(2589, "", "pve_horde"), (1200, "list"))
+        self.assertEqual(flip_price(2589, "", "pvp_horde"), (2000, "list"))
+        self.assertIsNone(flip_price(2592, "", "pve_horde"))      # no resale price
+        self.assertEqual(flip_price(15000, "of the Bandit", "pve_horde"), (31494, "list"))
         # bought in Broker Buy: the price of that purchase, also once off the list
         self.lua.execute(f"""PriceBrokerForeverDB.buyLog[1] = {{ at = {now} - 3600, itemID = 2589,
             quantity = 5, unitPrice = 800, resell = 1350, market = "pve_horde" }}
             PriceBrokerForever_AppData.shopping = {{}}""")
-        self.assertEqual(data.FlipPrice(data, 2589, "", "pve_horde"), (1350, "bought"))
-        self.assertIsNone(data.FlipPrice(data, 2589, "", "pvp_horde"))
+        self.assertEqual(flip_price(2589, "", "pve_horde"), (1350, "bought"))
+        self.assertIsNone(flip_price(2589, "", "pvp_horde"))
+        # report 45 decision 12: the app's evidence says the target still sells
+        self.lua.execute(f"""local app = PriceBrokerForever_AppData
+            app.fields[10], app.fields[11], app.fields[12] = "fs", "fsR", "fsAt"
+            local e = app.markets.pve_horde.items[2589]
+            e[10], e[11], e[12] = "supported", 1400, {now} - 1800""")
         # the sell tab: the Flip price button and the Flip mode
         sell.tab.Click(sell.tab)
         rows = sell.bagList.data
@@ -951,12 +963,13 @@ class BuyAndInventoryTest(BrokerTestCase):
                     if rows[i].item and rows[i].item.name == "Linen Cloth")
         sell.SelectItem(sell, item)
         self.assertEqual(sell.d.money.Get(sell.d.money), 1000)          # smart: app 8 h price
-        self.assertIn("Flip: resell at", sell.d.owned.text)
+        self.assertIn("Original target of the flip: M(1350)|r (bought in Broker Buy; selling recently)",
+                      sell.d.owned.text)
         self.assertTrue(sell.d.flipButton.enabled)
         sell.d.flipButton.Click(sell.d.flipButton)
         self.assertEqual(sell.d.money.Get(sell.d.money), 1350)
         # 10G.2-F1: a price you chose is named in the ticket; the recommendation stays
-        self.assertIn("flip resale price", sell.d.vsApp.text)
+        self.assertIn("original target of the flip", sell.d.vsApp.text)
         self.assertIn("vs the suggestion M(1000)", sell.d.vsApp.text)
         self.lua.globals().PriceBrokerForeverDB.settings.priceMode = "flip"
         sell.priceEdited = False
@@ -964,7 +977,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertEqual(sell.d.money.Get(sell.d.money), 1350)
         # too old: no longer offered
         self.lua.execute(f"PriceBrokerForeverDB.buyLog[1].at = {now} - 15 * 86400")
-        self.assertIsNone(data.FlipPrice(data, 2589, "", "pve_horde"))
+        self.assertIsNone(flip_price(2589, "", "pve_horde"))
         sell.RefreshDetail(sell)
         self.assertFalse(sell.d.flipButton.enabled)
 

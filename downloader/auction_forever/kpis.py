@@ -117,6 +117,9 @@ V2_TYPES = {
     # units bought and their median price in the window
     "flip_support": "TEXT", "flip_support_units": "REAL", "flip_recent_units": "REAL",
     "flip_recent_median": "INTEGER",
+    # report 45 decision 12 (PR A2a): the newest scan that check read (unix time), the
+    # age of the evidence Price Broker uses to validate a flip's original resale target
+    "flip_support_at": "INTEGER",
     # 2026-12-12 pricing phase 1: gear by item + suffix (gearprice.py, section 21)
     **gearprice.COLUMNS,
     # 2026-12-12 pricing phase 3: measured chances (filltable.py, section 23)

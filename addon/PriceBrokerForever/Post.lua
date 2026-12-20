@@ -169,11 +169,14 @@ function Post.Plan(item, quantity, unitPrice, durationIndex, suggested)
     return p
 end
 
-function Post:Post(item, quantity, unitPrice, durationIndex, suggested, rec)
+-- flipTarget: the flip's original target when you chose it with the "Flip
+-- price" button (the journal records that choice, report 45 decision 12).
+function Post:Post(item, quantity, unitPrice, durationIndex, suggested, rec, flipTarget)
     local p, why = Post.Plan(item, quantity, unitPrice, durationIndex, suggested)
     if not p then
         return false, why
     end
+    p.flipTarget = flipTarget
     quantity, unitPrice = p.quantity, p.unitPrice
     -- The cheapest other auction now (read before posting: ours joins the list).
     p.market = Post.Market(item)

@@ -384,9 +384,25 @@ the ticked ones, the ones not listed, or all of them.</p>
 <p><b>Selling a flip in the game</b> (Price Broker tab, Price Broker Forever 1.6.0 or newer): every buy
 list entry carries the resale price of its flip (Resell at: the price that sells the lot
 within {v("flip_horizon")} with the target chance, step 3). The addon keeps it with each
-purchase made in Broker Buy, for 14 days, and offers it when you post the item: the Flip
-price button fills it in, and the price mode Flip uses it for every flip (other items get
-the Smart price). The Smart, App and Undercut prices stay available for the same item.</p>
+purchase made in Broker Buy, for 14 days, and offers it when you post the item. That price
+is the flip's <b>original target</b>: a reference of the investment, not by itself the
+price to post at now (report 45, decision 12, Dec 2026). The app sends with every item the
+evidence of the recent support check above (its state, the resale price it checked and the
+newest scan it read; no statistics are made in the game). The price mode Flip uses the
+original target only when that check is "supported", at the target's price or above, and
+its newest scan is at most {v("flip_target_max_age")} old:</p>
+{f("Flip mode posts at the original target only if:  state = supported,  checked price >= target,  max age >= now - scan")}
+<p>Otherwise it suggests the current recommendation (the Smart price, with the floor, the
+Wait and the crafting cost as for any item) and the reason says that the original target
+was not used and why: <b>not selling recently</b> (the check found not enough volume or
+activity at that price) or <b>cannot be checked</b> (no check for the item, e.g. it is no
+longer a flip candidate, the check is off or the app is older; the app's data were out of
+date; or the evidence is older than the limit). The same applies to the resale price of
+the buy list. The Sell tab shows "Original target of the flip" (green only while it still
+sells) and My history lists it as a reference. The Flip price button still fills it in:
+your choice, recorded in the decision journal (section 28) as USER_FLIP_TARGET. The Smart,
+App and Undercut prices stay available for the same item. Limit: the check was made for the
+app's own lot of the flip; a lot of yours bigger than that is not checked again.</p>
 <p><b>Broker Buy budget</b> (Price Broker Forever 2.0.0): the gold typed in the budget picker
 (Buy, Flips) goes to the addon with the buy list. The Broker Buy header shows the budget left today
 (budget minus what Broker Buy bought since midnight, game time of your computer) and the
@@ -1671,7 +1687,11 @@ A decision is OVERRIDE when there was no recommended price, or you changed the p
 listing time, the units of a recommendation that had a quantity, or the pricing settings or
 mode changed in between. The chance shown is recorded only when the app estimated it for exactly
 that decision; units listed below and at the recommended price come only from the search already
-on screen. Anything unknown is left empty, never 0. Waiting, vendoring, disenchanting and doing
+on screen. For a flip (report 45, decision 12) the reasons tell the original target from the
+current exit price: FLIP_RESALE = the recommendation was the original target, checked as still
+selling; FLIP_TARGET_UNSUPPORTED = price mode Flip, but the original target was not supported
+or could not be checked, so the recommendation was the current price; USER_FLIP_TARGET = you
+posted at the original target with the Flip price button instead of the recommendation. Anything unknown is left empty, never 0. Waiting, vendoring, disenchanting and doing
 nothing are recorded from PR 8 on (section 31).</p>
 <p><b>Execution evidence.</b> "Sent" means only that the post call returned without error: it is
 never shown as a listing. Later evidence is written as separate execution records: confirmed

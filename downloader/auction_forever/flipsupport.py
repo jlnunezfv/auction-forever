@@ -48,6 +48,10 @@ SHARE = 1.0           # units sold at or above the resale price / units of the l
 MIN_SALES = 5         # auctions with units bought needed to judge (else: low activity)
 MIN_COVERAGE = 0.5    # share of the window's hours that must have a scan
 MAX_AGE_H = 6.0       # newest scan older than this (hours) when computed: data out of date
+# Report 45, decision 12: Price Broker uses a flip's original resale target as the
+# recommended price only while this check, exported with the newest scan it read
+# (flip_support_at), says it still sells and that evidence is at most this old (hours).
+TARGET_MAX_AGE_H = 6.0
 
 SUPPORTED, LOW_VOLUME, STALE, LOW_ACTIVITY = "supported", "low_volume", "stale", "low_activity"
 STATES = (SUPPORTED, LOW_VOLUME, STALE, LOW_ACTIVITY)
@@ -68,6 +72,7 @@ class Support:
     median_price: int | None   # unit-weighted median price of those units
     coverage: float            # share of the window's hours with a scan
     age_h: float | None        # newest scan's age when computed (hours)
+    at: int | None = None      # the newest scan the check read (t_end)
 
     @property
     def ok(self) -> bool:
@@ -93,7 +98,8 @@ class Support:
 
     def fields(self) -> dict:
         return {"flip_support": self.state, "flip_support_units": self.units_at_target,
-                "flip_recent_units": self.units_sold, "flip_recent_median": self.median_price}
+                "flip_recent_units": self.units_sold, "flip_recent_median": self.median_price,
+                "flip_support_at": self.at}
 
 
 def _n(x: float) -> str:
@@ -146,7 +152,7 @@ def evaluate(sales: list[tuple[int, int, float]], scans: list[int], t_end: int,
     else:
         state = LOW_VOLUME
     return Support(state, h, at_target, sold, len(recent), median, coverage,
-                   round(age, 2) if age is not None else None)
+                   round(age, 2) if age is not None else None, int(t_end))
 
 
 def _marks(houses) -> str:

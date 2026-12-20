@@ -102,11 +102,19 @@ FIELDS = (
     # PR 4 (truthful display): what c2 / c8 / c24 are (model / market / market+own /
     # variant[+own][+default-timing], kpis.V2_TYPES rec_prob_src)
     ("cs", "rec_prob_src"),
+    # report 45 decision 12 (PR A2a): the evidence Price Broker checks a flip's
+    # original resale target against (flipsupport.py): the recent support state,
+    # the resale price it was checked at and the newest scan it read. Sent only
+    # with a state; kept last so items without a check carry none of them.
+    ("fs", "flip_support"),
+    ("fsR", "flip_resell"),
+    ("fsAt", "flip_support_at"),
 )
+FLIP_EVIDENCE = ("fs", "fsR", "fsAt")
 INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow", "l2", "l8", "l24",
               "at", "then", "unsold", "expired", "cancelled", "sold", "listed",
               "p25", "rec", "recL", "up", "mine", "res", "gpr", "gref", "gcap", "gvend",
-              "gde", "gst", "p75"}
+              "gde", "gst", "p75", "fsR", "fsAt"}
 OBJECTIVE_NAMES = {0: "chance", 1: "gold per hour", 2: "balanced"}
 JOURNAL = True        # T3: keep what the app told the addon, for the items you follow
 JOURNAL_DAYS = 90     # T3: days kept
@@ -295,6 +303,24 @@ def _scan_of(snapshot_at, computed_at) -> int | None:
     return at
 
 
+_FS = [i for i, (short, _) in enumerate(FIELDS) if short in FLIP_EVIDENCE]
+
+
+def _flip_evidence(entry: list) -> None:
+    """The flip-target evidence goes as a whole or not at all: a state with the
+    price it was checked at and the time of its scan (decision 12). Without
+    them Price Broker says the original target "cannot be checked"."""
+    if any(entry[i] is None for i in _FS):
+        for i in _FS:
+            entry[i] = None
+
+
+def flip_target_settings() -> dict:
+    """Report 45 decision 12: how old the evidence may be in the game (hours)."""
+    from . import flipsupport
+    return {"maxAgeH": float(flipsupport.TARGET_MAX_AGE_H)}
+
+
 def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
             now: float | None = None, budget: int = 0) -> dict:
     """Everything Data.lua holds, as a dict."""
@@ -314,6 +340,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         entry = [_value(short, v) for (short, _), v in zip(FIELDS, values)]
         if not any(entry[i] for i in range(5)):  # no price at all
             continue
+        _flip_evidence(entry)
         while entry and entry[-1] is None:      # the addon reads a missing value as nil
             entry.pop()
         m = by_market.setdefault(scope, {"name": markets.name(scope), "dataAt": 0,
@@ -348,6 +375,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "objective": OBJECTIVE_NAMES.get(int(sm.OBJECTIVE), "chance"),
         "gear": gear_settings(),
         "wall": wall_settings(),
+        "flipTarget": flip_target_settings(),
         "markets": by_market,
         "shopping": shopping(conn, region, preferred_home, now),
         "craftVendor": craft_vendor(conn, region),
@@ -518,6 +546,9 @@ def to_lua(data: dict) -> str:
                  f" vendorAdvice = {'true' if g['vendorAdvice'] else 'false'},"
                  f" minMargin = {int(g['minMargin'])}, dump = {float(g['dump']):g},"
                  f" stepAfter = {int(g['stepAfter'])} }},")
+    ft = data.get("flipTarget")
+    if ft:
+        lines.append(f"  flipTarget = {{ maxAgeH = {float(ft['maxAgeH']):g} }},")
     lines.append("  markets = {")
     for key in sorted(data["markets"], key=markets.order):
         m = data["markets"][key]

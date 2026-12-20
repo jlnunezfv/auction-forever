@@ -540,8 +540,9 @@ function UI:CreateSettingsBar(panel)
         smart = "Smart: the app's price, but undercut the cheapest other auction when it is cheaper.",
         app = "App: always the app's recommended price.",
         undercut = "Undercut: always undercut the cheapest other auction.",
-        flip = "Flip: the resale price the app calculated for the flip (items you bought from"
-            .. " the buy list). Items that are not a flip get the Smart price.",
+        flip = "Flip: the flip's original target (the resale price the app calculated when you"
+            .. " bought it from the buy list), only while the app's recent sales still support it."
+            .. " Otherwise, and for items that are not a flip, the Smart price.",
     }
     for _, b in ipairs(mode.buttons) do
         Tooltip(b, help[b.value])
@@ -1302,6 +1303,7 @@ function UI:CreateTicket(panel)
     local money = MoneyInput(post, function()
         UI.priceEdited = true
         UI.priceSource = "your price"
+        UI.flipTargetChosen = nil
         UI:RefreshTotals()
     end)
     money:SetPoint("TOPLEFT", post, "TOPLEFT", 72, -52)
@@ -1319,18 +1321,25 @@ function UI:CreateTicket(panel)
     end)
     last:SetPoint("LEFT", suggested, "RIGHT", 2, 0)
     Tooltip(last, "The unit price you posted this item at last time.")
+    -- Report 45, decision 12: the flip's original target is a reference of the
+    -- investment; this button is the conscious manual use of it (recorded in
+    -- the journal as USER_FLIP_TARGET when it is not the recommendation).
     local flip = Button(post, "Flip price", 70, function()
         local item = UI.selected
-        local price, from = nil, nil
+        local price, from, check = nil, nil, nil
         if item then
-            price, from = ns.Data:FlipPrice(item.itemID, item.suffix)
+            price, from, check = ns.Data:FlipPrice(item.itemID, item.suffix)
         end
         if price then
-            UI:SetPrice(ns.RoundPrice(price), ns.Data.FLIP_REASON[from], true)
+            price = ns.RoundPrice(price)
+            UI:SetPrice(price, UI.FlipTargetSource(from, check), true)
+            UI.flipTargetChosen = price
         end
     end)
     flip:SetPoint("LEFT", last, "RIGHT", 2, 0)
-    Tooltip(flip, "The resale price the app calculated when you bought this item as a flip.")
+    Tooltip(flip, "The flip's original target: the resale price the app calculated when you bought"
+        .. " it. A reference of the investment, not a recommendation unless the app's recent sales"
+        .. " still support it. Using it is your choice (recorded in the decision journal).")
 
     -- Duration of this post: Auto (the Settings duration, the app's advice
     -- when it is Auto) or one of the game's three. Another item starts
@@ -1749,6 +1758,7 @@ end
 -- auction, Last price, Flip price) is named in the ticket instead, so the
 -- recommendation stays what the add-on recommends (10G.2-F1).
 function UI:SetPrice(copper, reason, byUser)
+    self.flipTargetChosen = nil
     self.d.money:Set(copper)
     if byUser then
         self.priceSource = reason
@@ -1807,10 +1817,10 @@ function UI:ApplySuggestion()
     end
     local search = ns.Search.current
     local auctions = search and search.item and search.item.key == item.key and search.auctions or {}
-    local flip, flipFrom = ns.Data:FlipPrice(item.itemID, item.suffix)
+    local flip, flipFrom, flipCheck = ns.Data:FlipPrice(item.itemID, item.suffix)
     local craft = ns.CraftCost and ns.CraftCost.Floor(item.itemID, UI.DepositPerUnit(item)) or nil
     local price, reason, estimate = ns.Data.Suggest(item.entry, auctions, ns.settings, flip, flipFrom,
-        craft, nil, UI.SuggestContext(item, tonumber(self.d.qty:GetText())))
+        craft, nil, UI.SuggestContext(item, tonumber(self.d.qty:GetText())), flipCheck)
     if search and search.state ~= "done" and price then
         reason = reason .. " (still reading the auctions)"
     end
@@ -2113,11 +2123,11 @@ function UI:RefreshDetail()
         self.qtyFor = item.key
     end
     d.lastButton:SetEnabled(ns.db.lastPrices[item.key] ~= nil)
-    local flipPrice, flipFrom = ns.Data:FlipPrice(item.itemID, item.suffix)
+    local flipPrice, flipFrom, flipCheck = ns.Data:FlipPrice(item.itemID, item.suffix)
     d.flipButton:SetEnabled(flipPrice ~= nil)
     if flipPrice then
-        d.owned:SetText(string.format("In your bags: %d   |cff40ff40Flip: resell at %s|r (%s)", item.count,
-            ns.MoneyString(flipPrice), flipFrom == "bought" and "bought in Broker Buy" or "on the buy list"))
+        d.owned:SetText(string.format("In your bags: %d   %s", item.count, UI.FlipTargetLine(flipPrice,
+            flipFrom, flipCheck)))
     end
     self:RefreshAuctions()
     if not self.priceEdited then
@@ -2143,7 +2153,26 @@ end
 
 -- My history: your auctions of the item, the last price you used and a
 -- flip's resale price, or a note that there is none yet.
-function UI.HistoryBlocks(history, last, flipPrice, flipFrom)
+-- The flip's original target in one line (decision 12): green only while
+-- the app's evidence says it still sells, else neutral with why it is not
+-- the recommendation now.
+function UI.FlipTargetLine(price, from, check)
+    local where = from == "bought" and "bought in Broker Buy" or "on the buy list"
+    if check and check.ok then
+        return string.format("|cff40ff40Original target of the flip: %s|r (%s; selling recently)",
+            ns.MoneyString(price), where)
+    end
+    return string.format("Original target of the flip: %s (%s; %s)", ns.MoneyString(price), where,
+        ns.Data.FlipCheckShort(check))
+end
+
+-- How the ticket names a price set with the "Flip price" button.
+function UI.FlipTargetSource(from, check)
+    return string.format("the original target of the flip (%s; %s)",
+        from == "bought" and "bought in Broker Buy" or "buy list", ns.Data.FlipCheckShort(check))
+end
+
+function UI.HistoryBlocks(history, last, flipPrice, flipFrom, flipCheck)
     local blocks = { { kind = "header", text = "Your history with this item", icon = "clock" } }
     for _, b in ipairs(history or {}) do
         blocks[#blocks + 1] = b
@@ -2153,8 +2182,11 @@ function UI.HistoryBlocks(history, last, flipPrice, flipFrom)
         rows[#rows + 1] = { label = "Last price you posted", value = ns.MoneyString(last.price) }
     end
     if flipPrice then
-        rows[#rows + 1] = { label = flipFrom == "bought" and "Flip resale (bought in Buy)" or "Flip resale (buy list)",
-                            value = ns.MoneyString(flipPrice), color = "purple" }
+        -- a reference of the investment (decision 12), with whether it still sells
+        rows[#rows + 1] = { label = flipFrom == "bought" and "Original flip target (bought in Buy)"
+                                or "Original flip target (buy list)",
+                            value = ns.MoneyString(flipPrice) .. " (" .. ns.Data.FlipCheckShort(flipCheck) .. ")",
+                            color = flipCheck and flipCheck.ok and "purple" or "gray" }
     end
     if #rows > 0 then
         blocks[#blocks + 1] = { kind = "grid", columns = 1, rows = rows }
@@ -2346,7 +2378,7 @@ function UI:DoPost()
     self.advanced = false          -- only this post's AfterPost may set it (review B1)
     self:SetPostStatus("sending")
     local ok, message = ns.Post:Post(item, tonumber(self.d.qty:GetText()), self.d.money:Get(),
-        self:PostDurationIndex(item), self.suggested, self.journalRec)
+        self:PostDurationIndex(item), self.suggested, self.journalRec, self.flipTargetChosen)
     ns.Print(message)
     local w = self.postWatch
     if self.advanced then

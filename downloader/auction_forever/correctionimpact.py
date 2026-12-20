@@ -535,6 +535,11 @@ def exported(rows: dict[str, dict]) -> dict[str, list]:
         if not markets.is_market(scope):
             continue
         entry = [broker_export._value(short, r.get(col)) for short, col in broker_export.FIELDS]
+        broker_export._flip_evidence(entry)
+        if all(entry[i] is None for i in broker_export._FS):
+            # report 45 decision 12: the flip-target evidence fields are the last
+            # ones; Data.lua leaves them out when there is none (trailing nils)
+            entry = entry[:min(broker_export._FS)]
         if any(entry[i] for i in range(5)):
             out[key] = entry
     return out
