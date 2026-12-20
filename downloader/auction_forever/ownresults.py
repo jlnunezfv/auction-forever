@@ -488,7 +488,9 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
         buy_for = str(e["source"]) if e.get("source") in BUY_FOR else None
         # report 45 B2a: the purchase's id (at = the time of Confirm, resolvedAt = the answer)
         uid = str(e["id"]) if e.get("id") else None
-        bought_at = (_num(e.get("resolvedAt")) or at) if uid else at
+        # the time of Confirm, as every app version stores it: an older app
+        # importing the same file finds the row (R-07)
+        bought_at = at
         buys.append((region, e.get("market"), str(e.get("character") or ""), bought_at, item,
                      str(e.get("suffix") or ""), qty, unit, "buy tab", _num(e.get("resell")),
                      buy_for, uid, str(e["intentId"]) if e.get("intentId") else None,
@@ -527,12 +529,16 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                          b[5], b[6], b[7])).rowcount
                     if adopted:
                         continue
+                    # two purchases with ids sharing the old key (same second, item,
+                    # units, price): the later one takes the next free second (R-07)
+                    b = b[:3] + (autospend.free_second(conn, (b[0], b[2], b[3], b[4], b[6], b[7],
+                                                              b[8])),) + b[4:]
                 fresh.append(b)
-            conn.executemany(
-                "INSERT OR IGNORE INTO my_buys (region, market, character, bought_at, item_id,"
-                " suffix, quantity, unit_price, source, paper, target_price, buy_for,"
-                " buy_uid, intent_id, auto, sent_at, total)"
-                " VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?)", fresh)
+                conn.execute(
+                    "INSERT OR IGNORE INTO my_buys (region, market, character, bought_at, item_id,"
+                    " suffix, quantity, unit_price, source, paper, target_price, buy_for,"
+                    " buy_uid, intent_id, auto, sent_at, total)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?)", b)
             # purchases imported before PR 5 get what they were for (nothing else changes)
             conn.executemany(
                 "UPDATE my_buys SET buy_for = ? WHERE region=? AND character=? AND bought_at=?"

@@ -549,9 +549,9 @@ def _v35(conn: sqlite3.Connection) -> None:
     """Report 45 B2a: additive only. my_buys (addon.db) gains buy_uid,
     intent_id, auto, sent_at and total (NULL for every purchase imported before: they
     keep their old key), with a unique index on (region, buy_uid) for the
-    rows that have one; the old key (ix_my_buys_key) now applies to rows
-    without an id only (ix_my_buys_key_noid), so two purchases with ids are
-    never taken for one. my_shopping gains intent_id (NULL for
+    rows that have one; the old key (ix_my_buys_key) stays on every row, so
+    an older app still opens the database (R-07), and two purchases with ids
+    that would share it are stored one second apart. my_shopping gains intent_id (NULL for
     the entries already on the list: the addon keeps counting them as one
     intent per item; no id is invented). auto_spend_state and buy_audit come
     with the schema. No row is changed or deleted (row counts checked)."""

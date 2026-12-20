@@ -1270,7 +1270,8 @@ CREATE TABLE IF NOT EXISTS my_buys (
 -- Unique keys (autospend.ensure_schema, report 45 B2a): a purchase with an id
 -- by (region, buy_uid); one without (imported before B2a, typed by hand,
 -- paper) by (region, character, bought_at, item_id, quantity, unit_price,
--- source): ix_my_buys_key until migration 35, ix_my_buys_key_noid after.
+-- source): ix_my_buys_key, on every row (an older app opens the database and
+-- dedupes against it; report 45 B2a R-07).
 
 -- Buy list sent to the Buy tab of Price Broker Forever: the most to pay per
 -- unit and how many to buy (added from Opportunities or by hand).

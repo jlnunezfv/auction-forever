@@ -399,8 +399,8 @@ its note. <b>Prepared for addon</b> (Buy, Buy list) lists exactly what the next 
 to Data.lua, grouped as added by you, for crafting and automatic flips, and what is held back
 with the reason, with the time the app last wrote Data.lua (written is not loaded: the game
 reads it at the next /reload).</p>
-<p><b>Buy intents and the automatic spending limit</b> (report 45 B2a, Dec 2026, the Price
-Broker Forever release after 2.13.0; automatic flips stay locked, so these rules decide
+<p><b>Buy intents and the automatic spending limit</b> (report 45 B2a, Dec 2026, Price
+Broker Forever 2.14.0; automatic flips stay locked, so these rules decide
 nothing until the product owner lifts the lock). <b>Purchase ids</b>: every purchase gets an id (installation +
 number) when you click Confirm, before the game answers; the app stores each id once (a
 repeated or reordered import adds nothing; the same id with other content is a conflict, kept
@@ -411,11 +411,14 @@ exporting again, /reload, or an entry changing from automatic to yours keeps the
 what it bought: 100 authorised and 60 bought leave 40, and 200 after an edit leave 140.
 Removing an entry and adding it again is a new intent (a new id). An automatic flip never
 widens an intent: neither yours (100 bought of 100 leave 0) nor its own first
-recommendation. An automatic intent ends after 7 days of data at most 24 h old without it,
-counted from the first such load that lacked it (missing data, a failed export or no export
-never count as it leaving); one that bought in the last 30 days, or whose purchase date is not
-known (counters of 2.13), passes what it bought to the next one, also over several expiries,
-so an expiry alone never authorises a full purchase again. An entry of before B2a removed and
+recommendation. An automatic intent ends after 7 days of data at most 24 h old without it:
+only the time between two valid loads (at most 24 h apart) that both lacked it counts, so
+missing data, a failed export, no export or a long gap without valid data never count as it
+staying away. Whatever it bought passes to the next automatic intent of the same item, over
+any number of expiries and however long ago it bought (30, 60, 180 days: product owner
+decision of 20 Dec 2026), until B2b can show the position was closed; an expiry or time
+passing never authorises a full purchase again. Your own entries and manual purchases are
+not limited by it. An entry of before B2a removed and
 added again in the app (a newer date added) is a new intent; an intent id once closed never
 opens again at 0. <b>Spending limit</b>: automatic flips may spend at most
 {v("flip_auto_spend_cap")} in {v("flip_auto_spend_window")} (1 = the last 24 h, 7 = the last

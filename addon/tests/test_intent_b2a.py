@@ -750,6 +750,111 @@ class ThirdReviewTest(B2aCase):
         self.assertIsNone(self.db().buyAudit)
 
 
+class SecondAdvisorTest(B2aCase):
+    """PO 20-12 20:16: R-01 (a 2.13 purchase still open at the migration),
+    R-02 (gaps without valid data), decision 3 (CARRY_DAYS removed)."""
+
+    GONE = "table.remove(PriceBrokerForever_AppData.shopping, 1)\n"
+
+    def legacy_open(self, n_counted, pending, since):
+        self.lua.execute(f"""local db = PriceBrokerForeverDB; db.intents = nil
+            db.buyCount = {{ ["pve_horde:2589::list"] = {{ n = {n_counted}, since = {since}, at = {NOW - H} }} }}
+            db.buyOpen = {{ seq = 7, at = {NOW - H}, kind = "commodity", itemID = 2589, suffix = "",
+                name = "Linen", source = "list", market = "pve_horde", key = "pve_horde:2589::list",
+                since = {since}, quantity = {pending}, unitPrice = {G}, total = {pending * G},
+                unknown = "reload" }}""")
+        self.lua.execute(f"Mock.now = {NOW}")
+        self.intent.Migrate()
+
+    def entry(self, since):
+        return self.lua.eval(f'{{ market = "pve_horde", itemID = 2589, suffix = "", maxPrice = 12000,'
+                             f' units = 100, source = "list", added = {since} }}')
+
+    # R-01: 100 authorised, 60 bought, 20 pending with 2.13, update to B2a
+    def test_r01_a_pending_purchase_of_2_13_that_failed_gives_its_units_back(self):
+        since = NOW - D
+        self.legacy_open(80, 20, since)        # 2.13 counted the 20 at Confirm
+        e = self.entry(since)
+        self.assertEqual(self.buy.Remaining(e), 20)
+        ok, msg = self.buy.Resolve("failed")
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.buy.Remaining(e), 40)
+        self.assertEqual(self.db().buyCount["pve_horde:2589::list"].n, 60)   # the old counter too
+
+    def test_r01_a_pending_purchase_of_2_13_that_arrived_leaves_20(self):
+        since = NOW - D
+        self.legacy_open(80, 20, since)
+        e = self.entry(since)
+        ok, msg = self.buy.Resolve("bought")
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.buy.Remaining(e), 20)
+        self.assertEqual(self.log()[-1].quantity, 20)
+
+    def test_r01_a_purchase_confirmed_after_the_migration_is_not_taken_from_the_base(self):
+        since = NOW - D
+        self.legacy_open(80, 20, since)
+        self.lua.execute(f"PriceBrokerForeverDB.buyOpen.at = {NOW + 60}")   # an older addon after
+        self.buy.Resolve("failed")
+        self.assertEqual(self.buy.Remaining(self.entry(since)), 20)
+
+    # R-02: one valid absence, 8 days without valid data, a new valid absence
+    def test_r02_days_without_valid_data_are_not_absence(self):
+        self.pick()
+        self.bought(10)
+        self.reload(later=D, app=self.GONE)             # first valid load without it
+        self.reload(later=8 * D, fresh=False, app=self.GONE)   # 8 days: old data only
+        self.reload(later=600, app=self.GONE)           # valid again, still absent
+        rec = self.db().intents["pve_horde:2589::resale"]
+        self.assertFalse(rec.expired)
+        self.assertEqual(rec.absentFor, 0)
+        for day in range(6):
+            self.reload(later=D, app=self.GONE)
+            self.assertFalse(self.db().intents["pve_horde:2589::resale"].expired, day)
+        self.reload(later=D, app=self.GONE)             # 7 days of valid data without it
+        self.assertTrue(self.db().intents["pve_horde:2589::resale"].expired)
+
+    # decision 3: elapsed time never re-authorises a full automatic purchase
+    def check_carried_after(self, days, sold=0, inventory_known=True):
+        self.limit(cap=40 * G)
+        self.pick()
+        self.bought(30)
+        if sold:
+            self.lua.execute(f"PriceBrokerForeverDB.sellLog = {{ {{ itemID = 2589, quantity = {sold} }} }}")
+        if not inventory_known:
+            self.lua.execute("PriceBrokerForeverDB.inventory = nil")
+        for _ in range(8):                               # the intent expires
+            self.reload(later=D, app=self.GONE)
+        self.assertTrue(self.db().intents["pve_horde:2589::resale"].expired)
+        self.reload(later=max(0, days - 8) * D + 600)    # `days` after the purchase, back again
+        self.assertEqual(self.remaining(self.pick()), 0, days)
+
+    def test_carry_30_days(self):
+        self.check_carried_after(30)
+
+    def test_carry_31_days(self):
+        self.check_carried_after(31)
+
+    def test_carry_60_days_partly_sold(self):
+        self.check_carried_after(60, sold=10)
+
+    def test_carry_90_days_inventory_unknown(self):
+        self.check_carried_after(90, inventory_known=False)
+
+    def test_carry_180_days(self):
+        self.check_carried_after(180)
+
+    def test_a_manual_entry_is_never_limited_by_an_old_automatic_intent(self):
+        self.limit(cap=40 * G)
+        self.pick()
+        self.bought(30)
+        for _ in range(8):                               # the automatic intent expires
+            self.reload(later=D, app=self.GONE)
+        self.reload(later=30 * D)
+        e = self.lua.eval('{ market = "pve_horde", itemID = 2589, suffix = "", maxPrice = 12000,'
+                          ' units = 50, source = "list", intentId = "L1" }')
+        self.assertEqual(self.buy.Remaining(e), 50)
+
+
 class StatusTest(B2aCase):
     def test_pbf_buy_shows_this_installation_and_the_limit(self):
         self.bought(5)

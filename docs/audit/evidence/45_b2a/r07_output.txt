@@ -1,0 +1,18 @@
+--- /tmp/old/downloader rc=0
+old schema 34 rows 1
+
+--- /home/user/wt/b2a/downloader rc=0
+B2a schema 35 rows 4 spent 300000
+[(None, 1767216600, 1), ('A:1', 1767218400, 10), ('A:2', 1767222000, 10), ('A:3', 1767222001, 10)]
+
+--- /tmp/old/downloader rc=0
+downgraded opens, schema 35
+indexes []
+rows 4 [('-', 1767216600, 1), ('A:1', 1767218400, 10), ('A:2', 1767222000, 10), ('A:3', 1767222001, 10)]
+integrity ok
+
+--- /home/user/wt/b2a/downloader rc=0
+B2a again schema 35 rows 4 spent 300000
+[('-', 1767216600, 1), ('A:1', 1767218400, 10), ('A:2', 1767222000, 10), ('A:3', 1767222001, 10)]
+integrity ok
+

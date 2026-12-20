@@ -112,7 +112,6 @@ def test_migration_35_adds_the_columns_and_changes_no_row(tmp_path):
     db.close()
     conn = dbfiles.connect(path)
     conn.execute("DROP INDEX addon.ix_my_buys_uid")
-    conn.execute("DROP INDEX addon.ix_my_buys_key_noid")
     _rebuild(conn, "my_buys", BUYS_V34, BUYS_V34_SQL.format(extra=""))
     conn.execute("CREATE UNIQUE INDEX addon.ix_my_buys_key ON my_buys (region, character,"
                  " bought_at, item_id, quantity, unit_price, source)")
@@ -127,20 +126,33 @@ def test_migration_35_adds_the_columns_and_changes_no_row(tmp_path):
     assert db.conn.execute("SELECT intent_id FROM my_shopping").fetchall() == [(None,)]
     idx = db.conn.execute("SELECT sql FROM addon.sqlite_master WHERE name='ix_my_buys_uid'")
     assert "buy_uid IS NOT NULL" in idx.fetchone()[0]
+    names = {r[0] for r in db.conn.execute("SELECT name FROM addon.sqlite_master"
+                                           " WHERE type='index' AND tbl_name='my_buys'")}
+    assert {"ix_my_buys_key", "ix_my_buys_uid"} <= names     # the old key stays (R-07)
     db.close()
-    conn = dbfiles.connect(path)       # migrated by an early build of B2a: no total column
+    # migrated by an early build of B2a: no total column, the old key replaced by one
+    # for rows without an id, and two purchases with ids sharing it
+    conn = dbfiles.connect(path)
     conn.execute("DROP INDEX addon.ix_my_buys_uid")
-    conn.execute("DROP INDEX addon.ix_my_buys_key_noid")
     _rebuild(conn, "my_buys", BUYS_V34 + ["buy_uid", "intent_id", "auto", "sent_at"],
              BUYS_V34_SQL.format(extra=", buy_uid TEXT, intent_id TEXT, auto INTEGER,"
                                        " sent_at INTEGER"))
+    conn.execute("CREATE UNIQUE INDEX addon.ix_my_buys_key_noid ON my_buys (region, character,"
+                 " bought_at, item_id, quantity, unit_price, source) WHERE buy_uid IS NULL")
+    for uid in ("e:1", "e:2"):
+        conn.execute("INSERT INTO my_buys (region, market, character, bought_at, item_id, suffix,"
+                     " quantity, unit_price, source, paper, buy_uid, auto) VALUES"
+                     " (?, ?, 'Tester', ?, ?, '', 3, ?, 'buy tab', 0, ?, 1)",
+                     (REGION, HOME, NOW, ITEM, G, uid))
     conn.commit()
     conn.close()
     db = HistoryDB(path)
     assert "total" in {r[1] for r in db.conn.execute("PRAGMA table_info(my_buys)")}
     names = {r[0] for r in db.conn.execute("SELECT name FROM addon.sqlite_master"
                                            " WHERE type='index' AND tbl_name='my_buys'")}
-    assert "ix_my_buys_key" not in names and "ix_my_buys_key_noid" in names
+    assert "ix_my_buys_key" in names and "ix_my_buys_key_noid" not in names
+    assert db.conn.execute("SELECT buy_uid, bought_at FROM my_buys WHERE buy_uid LIKE 'e:%'"
+                           " ORDER BY buy_uid").fetchall() == [("e:1", NOW), ("e:2", NOW + 1)]
     db.close()
 
 
@@ -202,8 +214,8 @@ def test_each_purchase_is_stored_once_by_its_id(env):
     a, b = buy_row("inst1:1", at=NOW - 2 * H), buy_row("inst1:2", at=NOW - H, qty=5)
     import_buys(db, [a, b])
     import_buys(db, [b, a, a])                                    # repeated, out of order
-    assert buys(db) == [("inst1:1", NOW - 2 * H + 5, NOW - 2 * H, 1, "auto:x", 10),
-                        ("inst1:2", NOW - H + 5, NOW - H, 1, "auto:x", 5)]
+    assert buys(db) == [("inst1:1", NOW - 2 * H, NOW - 2 * H, 1, "auto:x", 10),
+                        ("inst1:2", NOW - H, NOW - H, 1, "auto:x", 5)]
     assert autospend.ack_ranges(db.conn, REGION) == {"inst1": "1-2"}
     assert autospend.conflicts(db.conn, REGION) == []
 
@@ -496,7 +508,7 @@ def test_a_purchase_stored_without_its_id_by_an_older_app_is_adopted_not_doubled
               if k not in ("id", "resolvedAt", "auto", "total", "intentId")}
     import_buys(db, [legacy])                    # what the app before B2a stored
     import_buys(db, [row])                       # B2a imports the same purchase with its id
-    assert buys(db) == [("abc:1", NOW - H + 5, NOW - H, 1, "auto:x", 10)]
+    assert buys(db) == [("abc:1", NOW - H, NOW - H, 1, "auto:x", 10)]
     assert autospend.spent(db.conn, REGION, NOW) == 10 * G
     import_buys(db, [row])                       # and only once
     assert len(buys(db)) == 1
@@ -510,3 +522,31 @@ def test_an_answer_that_freed_the_limit_in_the_game_is_audited_once(env):
     import_buys(db, [], buyAudit=[entry])
     (row,) = autospend.audit_rows(db.conn, REGION)
     assert (row["action"], row["before"], row["after"]) == ("game:failed_auto", "100000", "0")
+
+
+def test_r07_going_back_to_the_app_before_b2a_and_forward_again(env):
+    """PO R-07 (CI side; the run with the real code of beec461 is the evidence
+    script docs/audit/evidence/45_b2a/r07_downgrade.py): purchases after the
+    migration, two identical in the same second, the file imported again by the
+    older app (its own key and statement) and by B2a again."""
+    db, _folder, _clock = env
+    rows = [buy_row("A:1", at=NOW - 2 * H), buy_row("A:2", at=NOW - H), buy_row("A:3", at=NOW - H),
+            buy_row(at=NOW - 3 * H, qty=1)]
+    import_buys(db, rows)
+    assert [r[:2] for r in buys(db)] == [(None, NOW - 3 * H), ("A:1", NOW - 2 * H),
+                                         ("A:2", NOW - H), ("A:3", NOW - H + 1)]
+    # the older app at start: its schema statement (the same name) finds the key
+    db.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS addon.ix_my_buys_key ON my_buys (region,"
+                    " character, bought_at, item_id, quantity, unit_price, source)")
+    # ... and its import (no id; bought_at = the time of Confirm), twice
+    for _ in range(2):
+        db.conn.executemany(
+            "INSERT OR IGNORE INTO my_buys (region, market, character, bought_at, item_id, suffix,"
+            " quantity, unit_price, source, paper) VALUES (?, ?, 'Tester', ?, ?, '', ?, ?,"
+            " 'buy tab', 0)", [(REGION, HOME, r["at"], ITEM, r["quantity"], r["unitPrice"])
+                               for r in rows])
+    assert len(buys(db)) == 4
+    import_buys(db, rows)                                          # B2a again
+    assert len(buys(db)) == 4
+    assert autospend.spent(db.conn, REGION, NOW) == 31 * G       # 3 x 10g + the 2.13 flip row
+    assert db.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

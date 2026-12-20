@@ -35,7 +35,6 @@ local Intent = {}
 ns.Intent = Intent
 
 Intent.AUTO_DAYS = 7            -- an automatic intent ends this long after its last valid sighting
-Intent.CARRY_DAYS = 30          -- ...but carries what it bought when it bought within this
 Intent.LOG_HARD = 2000          -- unacknowledged purchase rows that stop automatic purchases
 Intent.CLOCK_SLACK = 300        -- the game clock may be this far behind the newest purchase
 Intent.KEEP_DAYS = 8            -- acknowledged rows kept at least this long (the 7-day window + 1)
@@ -261,10 +260,11 @@ function Intent.For(e, now)
     if not rec then
         local past = DB().intentPast[ik]
         local carry, carriedBuy = 0, nil
-        -- Q2: an expiry alone never authorises a full buy again; a count of
-        -- unknown date (migrated) is carried too (review P1-1, P1-2)
-        if past and (past.n or 0) > 0 and (not past.lastBuy
-                or now - past.lastBuy < Intent.CARRY_DAYS * 86400) then
+        -- Q2 + PO decision 3 (20-12 20:16): an expiry, or any time passing (30,
+        -- 60, 180 days...), never authorises a full buy again. What earlier
+        -- intents bought stays consumed until B2b can show the position was
+        -- closed (exposure); your own entries and manual buys are not limited
+        if past and (past.n or 0) > 0 then
             carry, carriedBuy = past.n or 0, past.lastBuy
         end
         rec = { id = "auto:" .. ik .. ":" .. now, origin = "flip", opened = now, n = 0, base = carry,
@@ -321,6 +321,27 @@ function Intent.GiveBack(o)
     return false
 end
 
+-- R-01: a purchase confirmed with Price Broker 2.13 (no intent) that was still
+-- open when B2a migrated the counters, answered "failed" afterwards: its units
+-- were moved into the migrated intent's base, so they go back there.
+function Intent.GiveBackLegacy(o)
+    local intents = Store()
+    if not (intents and o and not o.ik and o.key) then
+        return false
+    end
+    local market, item, suffix, source = tostring(o.key):match("^([^:]*):([^:]*):([^:]*):([^:]*)$")
+    if source ~= "list" and source ~= "flip" then
+        return false
+    end
+    local rec = intents[string.format("%s:%s:%s:resale", market, item, suffix)]
+    local migrated = rec and tonumber(rec.migratedAt)
+    if not (migrated and (tonumber(o.at) or 0) <= migrated and (rec.base or 0) > 0) then
+        return false                 -- confirmed after the migration: not in the base
+    end
+    rec.base = math.max(0, (rec.base or 0) - (o.quantity or 0))
+    return true
+end
+
 -- A valid sighting: app data at most VALID_DATA_H old. Missing data, a failed
 -- export or no export at all never count as an automatic flip having left.
 function Intent.ValidLoad(app, now)
@@ -352,17 +373,26 @@ function Intent.Seen(now)
             end
         end
     end
-    -- an automatic intent ends after AUTO_DAYS of valid data without it,
-    -- counted from the first valid load that lacked it: days with no valid
-    -- data are never counted as gone (review P2-3)
+    -- an automatic intent ends after AUTO_DAYS of valid data without it. Only
+    -- the time between two valid loads both lacking it counts, and a gap with no
+    -- valid data longer than VALID_DATA_H counts as nothing: days without
+    -- information are never evidence that it stayed away (review P2-3, R-02)
+    local db = DB()
+    local prev = tonumber(db.intentValidAt)
     for ik, rec in pairs(intents) do
         if not present[ik] and rec.origin == "flip" and not rec.expired then
-            rec.absentFrom = rec.absentFrom or math.max(now, rec.lastSeen or 0)
-            if now - rec.absentFrom >= Intent.AUTO_DAYS * 86400 then
+            if rec.absentFrom == nil then
+                rec.absentFrom, rec.absentFor = math.max(now, rec.lastSeen or 0), 0
+            elseif prev and prev >= rec.absentFrom and now > prev
+                    and now - prev <= Intent.VALID_DATA_H * 3600 then
+                rec.absentFor = (rec.absentFor or 0) + (now - prev)
+            end
+            if (rec.absentFor or 0) >= Intent.AUTO_DAYS * 86400 then
                 rec.expired = true
             end
         end
     end
+    db.intentValidAt = now
 end
 
 -- First load with B2a: the counters of 2.13 (buyCount, per start time) are
@@ -381,7 +411,7 @@ function Intent.Migrate()
         if (source == "list" or source == "flip") and type(c) == "table" then
             local ik = string.format("%s:%s:%s:resale", market, item, suffix)
             local rec = db.intents[ik] or { id = "legacy", origin = source, opened = c.since or time(),
-                                            n = 0, base = 0 }
+                                            n = 0, base = 0, migratedAt = time() }
             rec.base = (rec.base or 0) + (c.n or 0)
             if (c.n or 0) > 0 then           -- 2.13 stamps c.at at every count
                 local when = tonumber(c.at) or tonumber(c.since)

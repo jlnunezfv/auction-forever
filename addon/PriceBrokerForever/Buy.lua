@@ -814,8 +814,14 @@ function Buy.Resolve(outcome, expectedId, confirmed)
         local c = ns.db.buyCount and ns.db.buyCount[o.key]
         if o.ik and ns.Intent then
             ns.Intent.GiveBack(o)          -- B2a: to the intent it was sent for
-        elseif c and c.since == o.since then
-            c.n, c.at = math.max(0, (c.n or 0) - (o.quantity or 0)), time()
+        else
+            if c and c.since == o.since then
+                c.n, c.at = math.max(0, (c.n or 0) - (o.quantity or 0)), time()
+            end
+            -- R-01: opened with 2.13 and migrated meanwhile: also out of the intent
+            if ns.Intent and ns.Intent.GiveBackLegacy then
+                ns.Intent.GiveBackLegacy(o)
+            end
         end
     else
         return false, "Type /pbf buy bought or /pbf buy failed."

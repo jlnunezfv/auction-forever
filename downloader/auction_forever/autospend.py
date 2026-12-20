@@ -62,13 +62,25 @@ MAX_WINDOW_H = 168      # the purchases sent cover the longest window
 
 UID_INDEX = ("CREATE UNIQUE INDEX IF NOT EXISTS {s}.ix_my_buys_uid ON my_buys (region, buy_uid)"
              " WHERE buy_uid IS NOT NULL")
-# the key of a purchase without an id; two purchases with ids are never one
-# because they share a second, an item, a quantity and a price
-NOID_INDEX = ("CREATE UNIQUE INDEX IF NOT EXISTS {s}.ix_my_buys_key_noid ON my_buys (region,"
-              " character, bought_at, item_id, quantity, unit_price, source)"
-              " WHERE buy_uid IS NULL")
+# the key every app version uses (also the one before B2a, which recreates it at
+# start): it stays on every row, so going back to an older app always opens the
+# database and its import of the same SavedVariables adds nothing (R-07). Two
+# purchases with ids that share a second, an item, a quantity and a price get
+# the next free second (ownresults.import_broker).
 OLD_INDEX = ("CREATE UNIQUE INDEX IF NOT EXISTS {s}.ix_my_buys_key ON my_buys (region, character,"
              " bought_at, item_id, quantity, unit_price, source)")
+KEY_COLS = ("region", "character", "bought_at", "item_id", "quantity", "unit_price", "source")
+
+
+def free_second(conn, row_key: tuple) -> int:
+    """The first second at or after bought_at where `row_key` (KEY_COLS values)
+    is not taken: a purchase with an id never collides with another one."""
+    region, character, at, item, qty, unit, source = row_key
+    while conn.execute("SELECT 1 FROM my_buys WHERE region=? AND character=? AND bought_at=?"
+                       " AND item_id=? AND quantity=? AND unit_price=? AND source=?",
+                       (region, character, at, item, qty, unit, source)).fetchone():
+        at += 1
+    return at
 
 
 class NeedsConfirmation(Exception):
@@ -103,9 +115,11 @@ def split_uid(uid: str) -> tuple[str, int] | None:
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    """The unique keys of my_buys. Before migration 35 (no buy_uid): the old
-    key. After: one per purchase id, and the old key for rows without an id
-    only (the old index is replaced; no row changes). Run at every start and
+    """The unique keys of my_buys: the old key on every row (an older app opens
+    the database and dedupes against it, R-07) and, after migration 35, one per
+    purchase id. A database changed by an early build of B2a (the old key replaced
+    by one for rows without an id) gets the old key back: a purchase with an id
+    sharing it with another moves to the next free second. Run at every start and
     by migration 35; idempotent."""
     from .dbfiles import schema_of
     try:
@@ -115,14 +129,22 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     if not cols:
         return
     where = schema_of(conn, "my_buys")
-    if "buy_uid" not in cols:
-        conn.execute(OLD_INDEX.format(s=where))
-        return
-    if "total" not in cols:     # a database migrated by an early build of B2a (review N2)
-        conn.execute(f"ALTER TABLE {where}.my_buys ADD COLUMN total INTEGER")
-    conn.execute(UID_INDEX.format(s=where))
-    conn.execute(NOID_INDEX.format(s=where))
-    conn.execute(f"DROP INDEX IF EXISTS {where}.ix_my_buys_key")
+    if "buy_uid" in cols:
+        if "total" not in cols:     # a database migrated by an early build of B2a (review N2)
+            conn.execute(f"ALTER TABLE {where}.my_buys ADD COLUMN total INTEGER")
+        conn.execute(UID_INDEX.format(s=where))
+        have = {r[0] for r in conn.execute(f"SELECT name FROM {where}.sqlite_master"
+                                           " WHERE type='index' AND tbl_name='my_buys'")}
+        if "ix_my_buys_key" not in have:
+            twins = conn.execute(
+                "SELECT rowid, " + ", ".join(KEY_COLS) + " FROM my_buys b WHERE buy_uid IS NOT NULL"
+                " AND EXISTS (SELECT 1 FROM my_buys o WHERE o.rowid < b.rowid AND "
+                + " AND ".join(f"o.{c} IS b.{c}" for c in KEY_COLS) + ") ORDER BY rowid").fetchall()
+            for rowid, *key in twins:
+                conn.execute("UPDATE my_buys SET bought_at=? WHERE rowid=?",
+                             (free_second(conn, tuple(key)), rowid))
+        conn.execute(f"DROP INDEX IF EXISTS {where}.ix_my_buys_key_noid")
+    conn.execute(OLD_INDEX.format(s=where))
 
 
 # -- state and audit ----------------------------------------------------------------------
