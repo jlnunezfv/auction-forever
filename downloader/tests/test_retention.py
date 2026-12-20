@@ -4,7 +4,7 @@ verified archive with a manifest; a file the archive cannot take stays in place.
 
 import gzip
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from test_homehouse import _fixture
@@ -142,10 +142,14 @@ def test_copy_error_keeps_the_original(tmp_path, monkeypatch):
     assert _originals(raw) == ["0542_house_113.json.gz"]
     assert (raw / "0542_house_113.json.gz").read_bytes() == data
     assert result.removed_dirs == 0
-    # the next run, without the problem, moves it and removes the folder
+    # the next run, without the problem, leaves it for a day (failures never hold the
+    # front of the queue), then moves it and removes the folder
     monkeypatch.undo()
-    again = _prune(tmp_path, db_path, root)
+    soon = _prune(tmp_path, db_path, root, now=NOW + timedelta(hours=1))
+    assert soon.archived == 0 and soon.waiting_retry == 1 and raw.exists()
+    again = _prune(tmp_path, db_path, root, now=NOW + timedelta(hours=25))
     assert again.archived == 1 and not raw.exists()
+    assert archive.read_status(tmp_path)["retention"]["failed_at"] == {}
 
 
 def test_an_unexpected_error_never_deletes_or_fails_the_download(tmp_path, monkeypatch):
@@ -228,8 +232,15 @@ def test_restore_round_trip_of_a_pruned_file(tmp_path):
     restored = archive.restore(root, tmp_path, {"region": "eu", "house_id": 113})
     assert len(restored.restored) == 1 and not restored.refused
     assert (raw / "0542_house_113.json.gz").read_bytes() == data["0542_house_113.json.gz"]
-    # the next prune moves it back without copying it twice
-    again = _prune(tmp_path, db_path, root)
+    # restored files are left alone for RESTORED_GRACE_DAYS (a restore is never undone by
+    # the next download), then moved back without copying them twice
+    when = datetime.fromisoformat(
+        archive.read_restored(tmp_path)["snapshots/eu/2026-12-04/0542_house_113.json.gz"])
+    soon = _prune(tmp_path, db_path, root, now=when + timedelta(hours=1))
+    assert soon.restored_kept == 1 and (raw / "0542_house_113.json.gz").exists()
+    assert "restored from the archive" in soon.text()
+    later = when + timedelta(days=archive.RESTORED_GRACE_DAYS, hours=1)
+    again = _prune(tmp_path, db_path, root, now=later)
     assert again.duplicates == 1 and again.archived == 0 and not raw.exists()
     assert archive.verify(root).clean
 
@@ -260,19 +271,6 @@ def test_delete_downloads_archives_raw_files_and_removes_rows(tmp_path):
     assert record["house_id"] == 114 and record["market"].endswith("_horde")
     assert "deleted" in record["reason"]
     assert (root / record["file"]).read_bytes() == b"deleted download"
-
-
-def test_delete_downloads_keeps_the_raw_file_when_the_archive_cannot_take_it(tmp_path):
-    from auction_forever.history import delete_raw_files, raw_file
-
-    path = raw_file(tmp_path, "eu", 114, int(NOW.timestamp()))
-    path.parent.mkdir(parents=True)
-    path.write_bytes(b"x")
-    result = delete_raw_files(tmp_path, [("eu", 114, int(NOW.timestamp())),
-                                         ("eu", 999, 0)], archive_root=tmp_path)
-    assert result.moved == 0 and result.problem and result.missing == 1
-    assert path.read_bytes() == b"x"
-    assert "Delete selected" in archive.status_text(tmp_path)
 
 
 def test_download_moves_old_raw_files_to_the_configured_archive(tmp_path):

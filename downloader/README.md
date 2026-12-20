@@ -623,8 +623,9 @@ mailbox. **Analyse again** reads them again (a task with progress).
   whether it disappeared and the estimated result), the item's market in
   that scan, its estimated sales in the hour the auction disappeared, the
   item's selling statistics in that house, the raw auction exactly as
-  Blizzard sent it (read from the raw scan file while it is kept on disk,
-  `keep_snapshots_days`), and at the end **Why this result**: step by step,
+  Blizzard sent it (read from the raw scan file while it is in the data
+  folder; after `keep_snapshots_days` it is in the archive, and **Restore from
+  archive** puts it back), and at the end **Why this result**: step by step,
   how the result was decided. **Copy** copies it as text, **Item sheet**
   opens the item, **Book at that time** (or double-click the auction) opens
   the order book of the item in that house in the scan the auction was last
@@ -772,12 +773,37 @@ methodology, sections 15 and 16, has the formulas.
   in `history.db`, the size of its raw `.json.gz` file and the total. Filter
   by auction house or realm house, select rows (Ctrl+click, Shift+click, **Select all
   shown**, or **Select older than** N days) and **Delete selected...**: it
-  asks twice, then removes their prices from the history (the auction house
-  totals of those hours are combined again) and deletes their raw files. The
+  first shows the real scope (downloads per region and market, and for each
+  raw `.json.gz` file whether it is in the data folder, already in the
+  archive, or missing) and asks twice. Then, download by download, its raw
+  file is copied to the archive folder, checked (sha256) and recorded in the
+  archive's `manifest.jsonl` (or its archived copy is checked again) BEFORE
+  its prices are removed from the history (the auction house totals of those
+  hours are combined again). A download whose raw file cannot be archived
+  (no space, no permission, archive drive missing, failed check, file changed
+  meanwhile) is not deleted: its rows and its file stay. A download with no
+  raw file anywhere loses only its rows (the preview says how many). If the
+  app stops in the middle, **Finish interrupted deletion...** runs it again:
+  files already archived are recognised, nothing is copied twice. The
   auctions they saw are kept (they were also in the scans before and after),
   so the selling statistics do not change. If a download is running, it
   waits for it to finish. The status bar shows how far it got; the delete
   and Clear database buttons wait until it ends.
+- **Raw downloads and the archive:** raw downloads are never deleted by the
+  app. **Archive raw downloads after** (Settings, `keep_snapshots_days`)
+  moves those older than that many days, of every auction house (yours
+  included), to the archive folder after each download, one file at a time
+  with the same checked copy and manifest record; only day folders left
+  empty are removed. 0 keeps them in the data folder. The archiving never
+  changes the database. Files it could not move are tried again at most once
+  a day (the others go first); leftover `.tmp`/`.part` files are only
+  reported. **Archive historical market data** moves the raw downloads of
+  the other houses of your faction on demand. **Restore from archive...**
+  copies archived files back to the data folder (checked, never
+  overwriting); restored files stay there for 7 days before the automatic
+  archiving may move them again. Restoring puts back **files only**: it
+  does not rebuild database records removed with Delete selected....
+  **Verify archive** checks every archived file against the manifest.
 - **Clear database...** deletes all price, auction and sales history after
   asking twice. Item names, the watchlist and API request counts are kept.
   If a download is running, it waits for it to finish.
@@ -1004,7 +1030,7 @@ bottom right to stop that.
 | `rulesets` | `pve`, `pvp`, `rp`, `rp_pvp`, `other` (any new kind of ruleset Blizzard adds later): `true` to download | PvE, PvP and other |
 | `factions` | `alliance`, `horde`, `neutral`: `true` to download | all |
 | `data_dir` | Where data is saved (change it with **Move data...** in Settings, which copies the data there first) | `data` (next to the .exe) |
-| `keep_snapshots_days` | Delete raw snapshots older than this (0 = never) | `3` |
+| `keep_snapshots_days` | Archive raw downloads after: move raw snapshots older than this to the archive folder, never deleted (0 = keep them in the data folder) | `3` |
 | `history_enabled` | Keep price and sales history in `data/history.db` | `true` |
 | `keep_auction_days` | Delete single ended auctions from the history after this many days (summaries are kept forever, 0 = never) | `30` |
 | `keep_ingame_days` | Keep in-game scans whole this many days, then only the auctions with a seller (yours); 0 = never trim | `7` |

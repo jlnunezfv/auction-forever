@@ -1344,29 +1344,6 @@ def list_downloads(conn, data_dir: Path | None = None) -> list[dict]:
     return out
 
 
-def delete_raw_files(data_dir: Path, scans: list[tuple[str, int, int]], archive_root=None,
-                     houses: dict | None = None, progress=None):
-    """The raw files of deleted (region, house_id, taken_at) downloads: MOVED to the
-    archive (default <data>/archive/market-data) with a checked copy and a manifest
-    record, never deleted (product owner decision of 20 Dec 2026). A file the
-    archive cannot take stays in the data folder. `houses`: archive.house_markets,
-    for the market in the manifest. Returns archive.MoveResult (also written to
-    <data>/archive-status.json)."""
-    from . import archive
-
-    data_dir = Path(data_dir)
-    root = Path(archive_root) if archive_root else archive.archive_folder(data_dir)
-    result = archive.MoveResult(
-        "delete_downloads", at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
-    items, result.missing = archive.raw_items(data_dir, scans, houses)
-    archive.move_to_archive(data_dir, root, items, result,
-                            reason="download deleted (Maintenance > Database management)",
-                            progress=progress)
-    if items:
-        archive.write_status(data_dir, result)
-    return result
-
-
 # Tables emptied by "Clear database". Item names and API request counts are
 # kept: names would cost thousands of API requests to look up again, and the
 # request counts are needed to stay under Blizzard's hourly limit.

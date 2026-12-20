@@ -21,8 +21,11 @@ with the same verified copy (move_to_archive, at the end of this module):
      by age only): archive_old_downloads, run by the download process after each
      download (storage.prune_snapshots), at most RETENTION_MAX_FILES files /
      RETENTION_MAX_SECONDS per run, the rest on the next download.
-  F. Database management > Delete selected...: the rows are removed from the
-     database, the raw files are archived (history.delete_raw_files).
+  F. Database management > Delete selected... (delete_downloads): a preview of
+     the real scope first; then, download by download, its raw file is archived and
+     checked (or its archived copy checked, or its absence confirmed as the preview
+     said) BEFORE its rows are removed; a failure keeps the rows and the file.
+     Restoring afterwards puts files back only, never the deleted rows.
 
 If the archive cannot take a file (invalid archive folder, no space, a failed
 copy, the archive in use) the original stays in the data folder; it is never
@@ -84,7 +87,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from . import homehouse, markets
 
@@ -176,6 +179,40 @@ def archive_root_problem(data_dir, root) -> str:
             return (f"{a} in the archive is the data folder's {b} (a link or junction);"
                     " choose another folder.")
     return ""
+
+
+def archive_unavailable(data_dir, root) -> str:
+    """Why the archive folder `root` cannot be used right now ("" when it can): an
+    archive folder outside the data folder whose parent folder does not exist (the
+    archive drive is not connected, a network share is not reachable), or one that
+    held a manifest before (remembered in <data>/archive-status.json) and has none
+    now (a removable drive not mounted: its empty mount point must never become a
+    new archive). Checked before anything is moved; the originals then stay."""
+    data_dir, root = Path(data_dir), Path(root)
+    try:
+        if _inside(root.resolve(), (data_dir / "archive").resolve()):
+            return ""   # the default archive inside the data folder: always created
+    except (OSError, RuntimeError):
+        pass
+    if root.exists() and not root.is_dir():
+        return f"the archive folder {root} is not a folder."
+    if not root.exists() and not root.parent.is_dir():
+        return (f"the archive folder {root} is not available ({root.parent} does not exist:"
+                " is the archive drive connected?).")
+    if str(root) in read_status(data_dir).get("archives", []) \
+            and not (root / MANIFEST).is_file():
+        return (f"the archive folder {root} was used before but its {MANIFEST} is not there"
+                " now (is the archive drive connected and mounted?).")
+    return ""
+
+
+def _remember_archive(data_dir, root) -> None:
+    """Remembers that `root` holds a manifest (archive_unavailable). Never raises."""
+    doc = read_status(data_dir)
+    known = [str(x) for x in doc.get("archives", []) if isinstance(x, str)]
+    if str(root) not in known:
+        doc["archives"] = known + [str(root)]
+        _write_status_doc(data_dir, doc)
 
 
 def sha256_of(path: Path) -> str:
@@ -388,7 +425,7 @@ def preview_archive(db_path, region: str, overrides: dict | None, archive_root,
                                      house_id, faction, market, natural, day_dir.name,
                                      f"{m.group(1)}:{m.group(2)}", path.stat().st_size))
     preview.files = files
-    preview.problem = archive_root_problem(data_dir, root)
+    preview.problem = archive_root_problem(data_dir, root) or archive_unavailable(data_dir, root)
     preview.free = free_bytes(root)
     if files:
         same_drive = _device(root) is not None and _device(root) == _device(data_dir)
@@ -541,10 +578,17 @@ record). Check it with any sha256 tool (for example `certutil -hashfile <file>
 SHA256` on Windows or `sha256sum <file>`): it must equal the sha256 of its
 record.
 
-Note: raw downloads in the data folder older than the setting "Archive raw
-downloads after" (keep_snapshots_days) are moved back here after the next
-download (recognised as already archived, not copied twice). Set it to 0 (keep
-in the data folder) before putting old files back to keep them there.
+Restoring puts back FILES only. It does not rebuild historical database
+records: the prices of a download removed with Delete selected... (reason
+"download deleted" in its record) are not imported into history.db again by
+putting its raw file back.
+
+Note: files restored by the app stay in the data folder for 7 days (listed in
+<data folder>/archive-restored.json). After that, raw downloads older than the
+setting "Archive raw downloads after" (keep_snapshots_days) are moved back here
+after the next download (recognised as already archived, not copied twice). Set
+it to 0 (keep in the data folder) to keep them there for good. Files put back
+by hand are not listed there and are moved back after the next download.
 
 .archive.lock
       held while the app writes to this folder (harmless; never remove it while
@@ -583,6 +627,11 @@ class FileOutcome:
     status: str          # archived | duplicate | kept (copy failed or not removable)
     target: str = ""
     message: str = ""
+    # the content of the original is in the archive, checked (sha256) and recorded in
+    # the manifest, even if the original could not be removed afterwards (Delete
+    # selected... may then remove the rows of its download)
+    secured: bool = False
+    sha256: str = ""
 
 
 def _record(item: RawFile, target_rel: str, sha: str, root: Path, note: str = "",
@@ -735,8 +784,9 @@ def archive_file(item: RawFile, root: Path, known: dict[tuple[str, str], dict],
         pass
     except OSError as exc:
         return FileOutcome(item.path, "kept", rel,
-                           f"archived and checked, but the original could not be removed: {exc}")
-    return FileOutcome(item.path, status, rel)
+                           f"archived and checked, but the original could not be removed: {exc}",
+                           secured=True, sha256=sha)
+    return FileOutcome(item.path, status, rel, secured=True, sha256=sha)
 
 
 @dataclass
@@ -795,7 +845,8 @@ def archive_market_data(db_path, preview: ArchivePreview, overrides: dict | None
                           f" ({_mb(again.free)} free, {_mb(again.needed)} needed).")
         return result
     root = Path(preview.archive_root)
-    problem = archive_root_problem(preview.data_dir, root)
+    problem = archive_root_problem(preview.data_dir, root) or \
+        archive_unavailable(preview.data_dir, root)
     if problem:
         result.refused = problem
         return result
@@ -836,6 +887,8 @@ def _archive_listed(root: Path, preview: ArchivePreview, result: ArchiveResult,
             result.kept.append(outcome)
             log.warning("Not archived: %s: %s", item.path, outcome.message)
     backup_manifest(root)
+    if result.archived or result.duplicates:
+        _remember_archive(preview.data_dir, root)
     progress("archive done", total, total)
     log.info(result.text(str(root)))
     return result
@@ -949,6 +1002,14 @@ class RestorePreview:
         if todo:
             lines.append("The archive keeps its files; every copy is checked (sha256) and"
                          " nothing in the data folder is overwritten.")
+            lines.append("Restoring only puts the raw files back in the data folder. It does"
+                         " NOT rebuild historical database records: downloads deleted with"
+                         " Delete selected... stay deleted from the history (their prices are"
+                         " not imported again).")
+            lines.append(f"The automatic archiving leaves restored files in the data folder"
+                         f" for {RESTORED_GRACE_DAYS} days; after that, if they are older than"
+                         " 'Archive raw downloads after', they go back to the archive"
+                         " (recognised as already archived, not copied twice).")
         return "\n".join(lines)
 
 
@@ -1082,6 +1143,9 @@ def restore(archive_root, data_dir, filter=None, progress: Callable | None = Non
     try:
         with archive_lock(archive_root, lock_wait):
             _restore_items(todo, result, progress)
+            done = set(result.restored)
+            note_restored(data_dir, [str(i.record.get("restore_to")) for i in todo
+                                     if i.target in done])
     except ArchiveBusy as exc:
         result.refused = f"{exc}."
     except OSError as exc:
@@ -1284,6 +1348,21 @@ STATUS = "archive-status.json"          # in the data folder: last runs, for Mai
 RETENTION_MAX_FILES = 500
 RETENTION_MAX_SECONDS = 60.0
 UNKNOWN_MARKET = "unknown"
+# A file that the automatic archiving could not move (copy failed, permission, the
+# original changed...) is not tried again for this long, so that a few stubborn files
+# never stay at the front of the queue and hold back the others (retried at most
+# once a day; recorded in archive-status.json, retention.failed_at).
+RETRY_FAILED_HOURS = 24
+# Files copied back by Restore from archive stay in the data folder this many days
+# before the automatic archiving may move them again (archive-restored.json): a
+# restore is never undone by the next download. After that they go back to the
+# archive as an identical file (no second copy); 0 in Settings keeps them for good.
+RESTORED_GRACE_DAYS = 7
+RESTORED = "archive-restored.json"
+# Leftover temporary files (.tmp of an interrupted download, .part of an interrupted
+# copy) older than this in the old day folders are reported in Maintenance; they are
+# never deleted by the app (their day folder then stays).
+STALE_TEMP_DAYS = 2
 
 
 def house_markets(conn) -> dict[tuple[str, int], tuple[str, str, str]]:
@@ -1362,10 +1441,27 @@ def retention_candidates(data_dir, keep_days: int, now: datetime,
     return files, days
 
 
+def stale_temporary_files(day_dirs: list[Path], now: datetime,
+                          days: int = STALE_TEMP_DAYS) -> list[str]:
+    """Leftover temporary files (*.tmp, *.part) older than `days` in the old day folders
+    of the automatic archiving: reported, never touched."""
+    out: list[str] = []
+    limit = now.timestamp() - days * 86400
+    for day in day_dirs:
+        try:
+            for path in sorted(day.iterdir()):
+                if path.name.endswith((".tmp", ".part")) and not _is_link(path) \
+                        and path.is_file() and path.stat().st_mtime < limit:
+                    out.append(str(path))
+        except OSError:
+            continue
+    return out
+
+
 @dataclass
 class MoveResult:
-    """What one run of the automatic archiving (or of Delete selected...) did."""
-    source: str                     # retention | delete_downloads
+    """What one run of the automatic archiving did."""
+    source: str                     # retention
     at: str = ""
     archive_root: str = ""
     keep_days: int = 0
@@ -1375,10 +1471,14 @@ class MoveResult:
     bytes: int = 0
     kept: list[FileOutcome] = field(default_factory=list)   # stayed in the data folder
     remaining: int = 0              # not tried in this run (per-run cap): next run
-    removed_dirs: int = 0           # empty day folders removed
-    missing: int = 0                # (delete) no raw file on disk
+    removed_dirs: int = 0           # empty day folders removed (os.rmdir)
     stopped: str = ""               # the run stopped (no space): the rest stays
     problem: str = ""               # nothing moved: invalid archive folder, in use...
+    waiting_retry: int = 0          # failed in a run of the last RETRY_FAILED_HOURS: later
+    restored_kept: int = 0          # restored in the last RESTORED_GRACE_DAYS: left alone
+    stale_temp: list[str] = field(default_factory=list)     # old .tmp/.part, reported only
+    failed_at: dict[str, str] = field(default_factory=dict)  # rel -> last failure (UTC)
+    moved_rels: set[str] = field(default_factory=set)        # this run (not saved)
 
     @property
     def moved(self) -> int:
@@ -1403,9 +1503,21 @@ class MoveResult:
         if self.kept:
             parts.append(f"{len(self.kept):,} stayed in the data folder: "
                          + "; ".join(f"{Path(k.path).name}: {k.message}" for k in self.kept[:3])
-                         + (" ..." if len(self.kept) > 3 else "") + ".")
+                         + (" ..." if len(self.kept) > 3 else "")
+                         + f" (tried again after {RETRY_FAILED_HOURS} hours).")
         if self.remaining:
             parts.append(f"{self.remaining:,} more are moved after the next download(s).")
+        if self.waiting_retry:
+            parts.append(f"{self.waiting_retry:,} that could not be moved recently wait for"
+                         f" their next try (at most once every {RETRY_FAILED_HOURS} hours).")
+        if self.restored_kept:
+            parts.append(f"{self.restored_kept:,} restored from the archive in the last"
+                         f" {RESTORED_GRACE_DAYS} days were left in the data folder.")
+        if self.stale_temp:
+            parts.append(f"{len(self.stale_temp):,} leftover temporary file(s) (.tmp/.part,"
+                         f" older than {STALE_TEMP_DAYS} days) in old day folders were left"
+                         f" untouched, e.g. {self.stale_temp[0]}; remove them by hand if no"
+                         " download or copy is running.")
         if self.left_in_place and (self.problem or self.stopped or self.kept):
             parts.append(f"{self.left_in_place:,} raw download(s) are still in the data"
                          " folder; nothing was deleted.")
@@ -1420,8 +1532,10 @@ class MoveResult:
                 "bytes": self.bytes, "kept": len(self.kept),
                 "kept_files": [{"path": k.path, "message": k.message} for k in self.kept[:20]],
                 "remaining": self.remaining, "removed_dirs": self.removed_dirs,
-                "missing": self.missing, "stopped": self.stopped, "problem": self.problem,
-                "text": self.text()}
+                "stopped": self.stopped, "problem": self.problem,
+                "waiting_retry": self.waiting_retry, "restored_kept": self.restored_kept,
+                "stale_temp": len(self.stale_temp), "stale_temp_files": self.stale_temp[:20],
+                "failed_at": self.failed_at, "text": self.text()}
 
 
 def _backup_due(root: Path, hours: float = 24) -> bool:
@@ -1458,59 +1572,79 @@ def move_to_archive(data_dir, root, items: list[RawFile], result: MoveResult,
                     reason: str, wait: float = LOCK_WAIT_SECONDS,
                     max_files: int | None = None, max_seconds: float | None = None,
                     clock: Callable[[], float] = time.monotonic,
-                    progress: Callable | None = None) -> MoveResult:
+                    progress: Callable | None = None,
+                    finish: Callable[[], None] | None = None) -> MoveResult:
     """Moves `items` (raw files of the data folder) to the archive `root` with
-    archive_file, in order, under archive_lock. Never deletes a file that is not
-    archived and checked: with an invalid archive folder (archive_root_problem),
-    the archive in use, no space or any copy error the originals stay where they
-    are (logged, and in `result`). Stops taking new files after `max_files` files
-    or `max_seconds` (at least one file per run); the rest is result.remaining."""
+    archive_file, one by one, in order, under archive_lock. Never deletes a file
+    that is not archived and checked: with an invalid or unavailable archive folder
+    (archive_root_problem, archive_unavailable), the archive in use, no space or any
+    copy error the originals stay where they are (logged, and in `result`). Stops
+    taking new files after `max_files` files or `max_seconds` (at least one file per
+    run); the rest is result.remaining. `finish` runs at the end, still under the
+    lock (or without it when nothing could be tried)."""
     progress = progress or (lambda *_a: None)
     data_dir, root = Path(data_dir), Path(root)
     result.archive_root = str(root)
     result.eligible += len(items)
     if not items:
+        if finish:
+            finish()
         return result
-    result.problem = archive_root_problem(data_dir, root)
+    result.problem = archive_root_problem(data_dir, root) or archive_unavailable(data_dir, root)
     if result.problem:
         log.warning("Raw downloads not archived (they stay in the data folder): %s",
                     result.problem)
+        if finish:
+            finish()
         return result
     try:
         with archive_lock(root, wait):
-            _write_readme(root)
-            known = _LazyManifest(root)
-            started = clock()
-            for n, item in enumerate(items):
-                if n and ((max_files is not None and n >= max_files)
-                          or (max_seconds is not None and clock() - started >= max_seconds)):
-                    result.remaining = len(items) - n
-                    break
-                progress(f"archiving {item.rel}", n, len(items))
-                try:
-                    outcome = archive_file(item, root, known, reason=reason)
-                except ArchiveStop as exc:
-                    result.stopped = str(exc)
-                    log.warning("Archiving raw downloads stopped, the rest stays in the data"
-                                " folder: %s", exc)
-                    break
-                if outcome.status == "archived":
-                    result.archived += 1
-                    result.bytes += item.bytes
-                elif outcome.status == "duplicate":
-                    result.duplicates += 1
-                else:
-                    result.kept.append(outcome)
-                    log.warning("Not archived, kept in the data folder: %s: %s", item.path,
-                                outcome.message)
-            if result.moved and (result.source != "retention" or _backup_due(root)):
-                backup_manifest(root)
+            try:
+                _write_readme(root)
+                known = _LazyManifest(root)
+                started = clock()
+                for n, item in enumerate(items):
+                    if n and ((max_files is not None and n >= max_files)
+                              or (max_seconds is not None
+                                  and clock() - started >= max_seconds)):
+                        result.remaining = len(items) - n
+                        break
+                    progress(f"archiving {item.rel}", n, len(items))
+                    try:
+                        outcome = archive_file(item, root, known, reason=reason)
+                    except ArchiveStop as exc:
+                        result.stopped = str(exc)
+                        log.warning("Archiving raw downloads stopped, the rest stays in the"
+                                    " data folder: %s", exc)
+                        break
+                    if outcome.status in ("archived", "duplicate"):
+                        result.moved_rels.add(item.rel)
+                    if outcome.status == "archived":
+                        result.archived += 1
+                        result.bytes += item.bytes
+                    elif outcome.status == "duplicate":
+                        result.duplicates += 1
+                    else:
+                        result.kept.append(outcome)
+                        log.warning("Not archived, kept in the data folder: %s: %s",
+                                    item.path, outcome.message)
+                if result.moved:
+                    _remember_archive(data_dir, root)
+                    if result.source != "retention" or _backup_due(root):
+                        backup_manifest(root)
+            finally:
+                if finish:
+                    finish()
     except ArchiveBusy as exc:
         result.problem = str(exc)
         log.warning("Raw downloads not archived this time: %s", exc)
+        if finish:
+            finish()
     except OSError as exc:
         result.problem = f"the archive folder cannot be written ({exc})"
         log.warning("Raw downloads not archived (they stay in the data folder): %s", exc)
+        if finish:
+            finish()
     return result
 
 
@@ -1528,6 +1662,16 @@ def _remove_empty(day_dirs: list[Path]) -> int:
     return removed
 
 
+def _age_hours(when: str, now: datetime) -> float:
+    try:
+        then = datetime.fromisoformat(str(when))
+    except ValueError:
+        return float("inf")
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    return (now - then).total_seconds() / 3600
+
+
 def archive_old_downloads(data_dir, root, keep_days: int, now: datetime,
                           houses: dict | None = None,
                           max_files: int | None = RETENTION_MAX_FILES,
@@ -1535,64 +1679,494 @@ def archive_old_downloads(data_dir, root, keep_days: int, now: datetime,
                           clock: Callable[[], float] = time.monotonic) -> MoveResult:
     """The automatic retention ("Archive raw downloads after", keep_snapshots_days):
     run by the download process at the end of each download, after its raw files
-    were renamed to their final names. Moves the raw downloads of every house older
-    than `keep_days` (retention_candidates) to the archive `root`, oldest first,
-    within the per-run cap; then removes the old day folders that are empty. Does
-    not wait for the archive lock: when another run holds it, this run moves nothing
-    and the next download tries again. 0 days keeps everything in the data folder.
-    The outcome is written to <data>/archive-status.json (Maintenance shows it)."""
+    were renamed to their final names. Moves the raw downloads of every house (your
+    own market included) older than `keep_days` (retention_candidates) to the
+    archive `root`, each file on its own (archive_file), oldest first, within the
+    per-run cap; then removes the old day folders that are empty (os.rmdir only).
+    Left alone: files restored in the last RESTORED_GRACE_DAYS (archive-restored.json)
+    and files that failed in a run of the last RETRY_FAILED_HOURS (so they never
+    block the queue); old leftover .tmp/.part files are only reported. Does not wait
+    for the archive lock: when another run holds it, this run moves nothing and the
+    next download tries again. Never changes the database. 0 days keeps everything
+    in the data folder. The outcome is written to <data>/archive-status.json."""
     data_dir = Path(data_dir)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
     result = MoveResult("retention", at=now.isoformat(timespec="seconds"),
                         archive_root=str(root), keep_days=max(0, keep_days))
     if keep_days <= 0:
         return result
+    previous = read_status(data_dir).get("retention")
+    failed = dict(previous.get("failed_at") or {}) if isinstance(previous, dict) else {}
+    restored = read_restored(data_dir)
     items, days = retention_candidates(data_dir, keep_days, now, houses)
-    move_to_archive(data_dir, root, items, result,
+    result.stale_temp = stale_temporary_files(days, now)
+    todo = []
+    for item in items:
+        if item.rel in restored and \
+                _age_hours(restored[item.rel], now) < RESTORED_GRACE_DAYS * 24:
+            result.restored_kept += 1
+        elif item.rel in failed and _age_hours(failed[item.rel], now) < RETRY_FAILED_HOURS:
+            result.waiting_retry += 1
+        else:
+            todo.append(item)
+    present = {item.rel for item in items}
+    by_path = {item.path: item.rel for item in todo}
+
+    def finish():
+        result.removed_dirs = _remove_empty(days)
+        failed_now = {by_path[k.path] for k in result.kept if k.path in by_path}
+        stamp = now.isoformat(timespec="seconds")
+        # still waiting: earlier failures not moved by this run and still in the data folder
+        result.failed_at = {rel: when for rel, when in failed.items()
+                            if rel in present and rel not in result.moved_rels}
+        result.failed_at.update({rel: stamp for rel in failed_now})
+        if result.moved or result.kept or result.problem or result.stopped \
+                or result.remaining or result.stale_temp:
+            log.info("Automatic archiving of raw downloads: %s", result.text())
+        write_status(data_dir, result)
+
+    move_to_archive(data_dir, root, todo, result,
                     reason=f"older than {keep_days} day(s) (Archive raw downloads after)",
-                    wait=0, max_files=max_files, max_seconds=max_seconds, clock=clock)
-    result.removed_dirs = _remove_empty(days)
-    if result.moved or result.kept or result.problem or result.stopped or result.remaining:
-        log.info("Automatic archiving of raw downloads: %s", result.text())
-    write_status(data_dir, result)
+                    wait=0, max_files=max_files, max_seconds=max_seconds, clock=clock,
+                    finish=finish)
     return result
 
 
-def raw_items(data_dir, scans: list[tuple[str, int, int]],
-              houses: dict | None = None) -> tuple[list[RawFile], int]:
-    """The raw files on disk of (region, house_id, taken_at) downloads, and how many
-    have none."""
+# -- restored files: left in the data folder for a while ------------------------------------
+def read_restored(data_dir) -> dict[str, str]:
+    """restore_to (relative to the data folder) -> when it was restored (UTC)."""
+    try:
+        doc = json.loads((Path(data_dir) / RESTORED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in doc.items()} if isinstance(doc, dict) else {}
+
+
+def note_restored(data_dir, rels: list[str], now: datetime | None = None) -> None:
+    """Records files just restored (archive_old_downloads leaves them alone for
+    RESTORED_GRACE_DAYS); drops expired entries. Never raises."""
+    now = now or datetime.now(timezone.utc)
+    doc = {rel: when for rel, when in read_restored(data_dir).items()
+           if _age_hours(when, now) < RESTORED_GRACE_DAYS * 24}
+    stamp = now.isoformat(timespec="seconds")
+    doc.update({rel: stamp for rel in rels if rel})
+    _write_json(Path(data_dir) / RESTORED, doc)
+
+
+# -- Database management > Delete selected... -----------------------------------------------
+# PO review of 20 Dec 2026: a preview of the real scope first; then, download by
+# download, its raw file is archived and checked (or found already in the archive with a
+# matching sha256, or confirmed missing as the preview said) BEFORE its rows are removed
+# from the database. A download whose raw file cannot be secured keeps its rows and its
+# file. Restoring from the archive afterwards puts back the FILE only: it does not rebuild
+# the deleted database rows.
+DELETE_REASON = "download deleted (Maintenance > Database management > Delete selected...)"
+PENDING_DELETE = "delete-downloads-pending.json"   # in the data folder, while one runs
+DELETE_CHUNK = 100
+
+
+@dataclass
+class DeleteScan:
+    """One selected download and the state of its raw file."""
+    scan_id: int
+    region: str
+    house_id: int
+    taken_at: int
+    rel: str                 # snapshots/<region>/<day>/<HHMM>_house_<id>.json.gz
+    faction: str
+    market: str
+    natural_market: str
+    state: str               # available | archived | missing | damaged
+    bytes: int = 0
+
+
+_STATE_TEXT = {
+    "available": "in the data folder: copied to the archive, checked (sha256) and recorded"
+                 " in its manifest BEFORE the download's rows are removed",
+    "archived": "already in the archive (its sha256 is checked again before the rows are"
+                " removed)",
+    "missing": "missing (neither in the data folder nor in the archive): only the database"
+               " rows are removed, no raw data of them can be kept",
+    "damaged": "in the archive manifest but the archived copy is missing or damaged: these"
+               " downloads are NOT deleted (rows kept)",
+}
+
+
+@dataclass
+class DeletePreview:
+    """What Delete selected... would do (preview_delete_downloads). Reads only."""
+    data_dir: str
+    archive_root: str
+    scans: list[DeleteScan] = field(default_factory=list)
+    not_found: int = 0       # ids no longer in the database
+    not_found_ids: list[int] = field(default_factory=list)
+    problem: str = ""        # the archive cannot be used now: nothing is deleted
+
+    def of(self, state: str) -> list[DeleteScan]:
+        return [s for s in self.scans if s.state == state]
+
+    @property
+    def ids(self) -> list[int]:
+        return [s.scan_id for s in self.scans]
+
+    @property
+    def empty(self) -> bool:
+        return not self.scans
+
+    def text(self) -> str:
+        if not self.scans:
+            return "Nothing to delete: the selected downloads are no longer in the database."
+        first = min(s.taken_at for s in self.scans)
+        last = max(s.taken_at for s in self.scans)
+
+        def when(t: int) -> str:
+            return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+        houses = {(s.region, s.house_id) for s in self.scans}
+        lines = [f"Delete {len(self.scans):,} download(s) of {len(houses):,} auction"
+                 f" house(s), from {when(first)} to {when(last)} UTC."]
+        groups: dict[tuple[str, str], list[DeleteScan]] = {}
+        for s in self.scans:
+            groups.setdefault((s.region, s.market), []).append(s)
+        for (region, market), scans in sorted(groups.items()):
+            lines.append(f"  {region} {market}: {len(scans):,} download(s) of"
+                         f" {len({s.house_id for s in scans}):,} house(s)")
+        lines.append(f"Their raw files (.json.gz), archive folder {self.archive_root}:")
+        for state in ("available", "archived", "missing", "damaged"):
+            scans = self.of(state)
+            if scans:
+                size = f" ({_mb(sum(s.bytes for s in scans))})" if state == "available" else ""
+                lines.append(f"  - {len(scans):,}{size} {_STATE_TEXT[state]}.")
+        if self.problem:
+            lines.append(f"Nothing can be deleted now: {self.problem} (the states above could"
+                         " not all be checked against the archive).")
+            return "\n".join(lines)
+        lines.append("Each download is handled on its own: if its raw file cannot be archived"
+                     " (no space, no permission, archive drive missing, copy check failed, the"
+                     " file changed meanwhile) that download is NOT deleted: its rows and its"
+                     " file stay.")
+        lines.append("Removed for good: the prices of the deleted downloads in history.db."
+                     " Restore from archive can later put their raw FILES back in the data"
+                     " folder, but it does NOT rebuild these database records (it imports"
+                     " nothing into the history).")
+        return "\n".join(lines)
+
+
+def _by_restore_to(records: list[dict]) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for r in records:
+        if not _bad_record(r):
+            out.setdefault(str(r["restore_to"]), []).append(r)
+    return out
+
+
+def preview_delete_downloads(conn, data_dir, root, scan_ids: list[int],
+                             houses: dict | None = None) -> DeletePreview:
+    """The selected downloads (any regions and markets) and the state of each raw
+    file: in the data folder, already in the archive (by its manifest record), missing,
+    or archived but damaged. Reads only."""
     from .history import raw_file
 
-    data_dir = Path(data_dir)
-    houses = houses or {}
-    out: list[RawFile] = []
-    missing = 0
-    for region, house_id, taken_at in scans:
+    data_dir, root = Path(data_dir), Path(root)
+    preview = DeletePreview(str(data_dir), str(root))
+    rows = []
+    ids = list(dict.fromkeys(int(i) for i in scan_ids))
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        rows += conn.execute("SELECT id, region, house_id, taken_at FROM snapshots"
+                             f" WHERE id IN ({','.join('?' * len(chunk))})", chunk).fetchall()
+    preview.not_found = len(ids) - len(rows)
+    present = {int(r[0]) for r in rows}
+    preview.not_found_ids = [i for i in ids if i not in present]
+    houses = house_markets(conn) if houses is None else houses
+    preview.problem = archive_root_problem(data_dir, root) or archive_unavailable(data_dir, root)
+    index = _by_restore_to(read_manifest(root)) if not preview.problem else {}
+    for scan_id, region, house_id, taken_at in sorted(rows, key=lambda r: (r[3], r[1], r[2])):
         path = raw_file(data_dir, region, int(house_id), int(taken_at))
+        rel = path.relative_to(data_dir).as_posix()
+        faction, market, natural = houses.get((str(region), int(house_id)),
+                                              ("", UNKNOWN_MARKET, UNKNOWN_MARKET))
+        size = 0
+        if not _is_link(path) and path.is_file():
+            state = "available"
+            try:
+                size = path.stat().st_size
+            except OSError:
+                pass
+        elif rel in index:
+            good = False
+            for r in index[rel]:
+                try:
+                    good = good or (root / r["file"]).stat().st_size == int(r.get("bytes") or -1)
+                except (OSError, ValueError):
+                    continue
+            state = "archived" if good else "damaged"
+        else:
+            state = "missing"
+        preview.scans.append(DeleteScan(int(scan_id), str(region), int(house_id),
+                                        int(taken_at), rel, faction, market, natural,
+                                        state, size))
+    return preview
+
+
+def expect_states(fresh: DeletePreview, shown: DeletePreview | None) -> DeletePreview:
+    """`fresh` (read again under the lock) limited to the downloads the user saw in
+    `shown`, and never deleting more than they were told: a download whose raw file
+    was there (or archived) in `shown` and is missing now keeps its rows (state
+    'changed'); one shown as damaged stays damaged."""
+    if shown is None:
+        return fresh
+    before = {s.scan_id: s.state for s in shown.scans}
+    fresh.scans = [s for s in fresh.scans if s.scan_id in before]
+    for s in fresh.scans:
+        if s.state == "missing" and before[s.scan_id] != "missing":
+            s.state = "changed"
+        elif before[s.scan_id] == "damaged" and s.state != "available":
+            s.state = "damaged"
+    return fresh
+
+
+@dataclass
+class DeleteResult:
+    """What Delete selected... did. `deleted`: the downloads whose rows were removed
+    (each only after its raw file was secured); `kept`: (scan id, raw file, why) of
+    the downloads NOT deleted (their rows and their file stay)."""
+    source: str = "delete_downloads"
+    at: str = ""
+    archive_root: str = ""
+    requested: int = 0
+    deleted: list[int] = field(default_factory=list)
+    archived: int = 0           # copied to the archive by this run
+    duplicates: int = 0         # the original was already in the archive (same sha256)
+    already: int = 0            # no original: its archived copy checked
+    missing: int = 0            # no raw file at all (as the preview said)
+    bytes: int = 0
+    kept: list[tuple[int, str, str]] = field(default_factory=list)
+    stopped: str = ""
+    refused: str = ""
+
+    def text(self) -> str:
+        if self.refused:
+            return (f"Nothing was deleted: {self.refused} The {self.requested:,} download(s)"
+                    " and their raw files are unchanged.")
+        parts = [f"Deleted {len(self.deleted):,} of {self.requested:,} download(s) from the"
+                 " database."]
+        files = []
+        if self.archived:
+            files.append(f"{self.archived:,} moved to the archive {self.archive_root}"
+                         f" ({_mb(self.bytes)}, checked)")
+        if self.duplicates:
+            files.append(f"{self.duplicates:,} were already in the archive (same sha256)")
+        if self.already:
+            files.append(f"{self.already:,} had been archived before (checked)")
+        if self.missing:
+            files.append(f"{self.missing:,} had no raw file")
+        if files:
+            parts.append("Raw files: " + "; ".join(files) + ".")
+        if self.stopped:
+            parts.append(f"Stopped: {self.stopped}.")
+        if self.kept:
+            parts.append(f"{len(self.kept):,} download(s) were NOT deleted (rows and raw file"
+                         " kept): " + "; ".join(f"{Path(rel).name}: {why}"
+                                                for _i, rel, why in self.kept[:3])
+                         + (" ..." if len(self.kept) > 3 else "") + ".")
+        return " ".join(parts)
+
+    def to_dict(self) -> dict:
+        return {"source": self.source, "at": self.at, "archive_root": self.archive_root,
+                "requested": self.requested, "deleted": len(self.deleted),
+                "archived": self.archived, "duplicates": self.duplicates,
+                "already": self.already, "missing": self.missing, "bytes": self.bytes,
+                "kept": len(self.kept),
+                "kept_files": [{"scan_id": i, "path": rel, "message": why}
+                               for i, rel, why in self.kept[:20]],
+                "stopped": self.stopped, "problem": self.refused, "text": self.text()}
+
+
+def _secure_scan(data_dir: Path, root: Path, scan: DeleteScan, index: dict, known: dict,
+                 result: DeleteResult) -> str:
+    """Makes sure the raw data of one download is in the archive before its rows go:
+    returns "" when its rows may be removed, else why not. Raises ArchiveStop."""
+    path = data_dir / scan.rel
+    if scan.state == "damaged":
+        return "its archived copy is missing or damaged (see Verify archive)"
+    if not _is_link(path) and path.is_file():
         m = _NAME.match(path.name)
-        if m is None or _is_link(path) or not path.is_file():
-            missing += 1
-            continue
+        if m is None:
+            return "unexpected raw file name"
         try:
-            out.append(_raw_item(data_dir, path, region, path.parent.name, m, houses))
+            item = _raw_item(data_dir, path, scan.region, path.parent.name, m,
+                             {(scan.region, scan.house_id): (scan.faction, scan.market,
+                                                             scan.natural_market)})
+        except OSError as exc:
+            return f"cannot read the raw file: {exc}"
+        outcome = archive_file(item, root, known, reason=DELETE_REASON)
+        if not outcome.secured:
+            return outcome.message or "not archived"
+        if outcome.status == "duplicate":
+            result.duplicates += 1
+        else:
+            result.archived += 1
+            result.bytes += item.bytes
+        index.setdefault(scan.rel, []).append(
+            {"file": outcome.target, "sha256": outcome.sha256, "restore_to": scan.rel})
+        return ""
+    records = index.get(scan.rel, [])
+    for r in reversed(records):
+        try:
+            if sha256_of(root / r["file"]) == r["sha256"]:
+                result.already += 1
+                return ""
         except OSError:
-            missing += 1
-    return out, missing
+            continue
+    if records:
+        return "its raw file is not in the data folder and its archived copy is missing or" \
+               " damaged (sha256); see Verify archive"
+    if scan.state == "missing":
+        result.missing += 1
+        return ""
+    return "its raw file disappeared since the preview (not in the data folder nor in the" \
+           " archive)"
+
+
+def delete_downloads(data_dir, root, preview: DeletePreview,
+                     delete_rows: Callable[[list[int]], None],
+                     progress: Callable | None = None,
+                     lock_wait: float = LOCK_WAIT_SECONDS,
+                     chunk: int = DELETE_CHUNK) -> DeleteResult:
+    """Delete selected... (Database management), safely: for each download of
+    `preview` (read again under the database lock, see expect_states), its raw file is
+    archived and checked, or its archived copy checked, or its absence confirmed as
+    the preview said; only then its rows are removed (delete_rows, by chunks of
+    `chunk` downloads, in order). A download whose file cannot be secured keeps its
+    rows and its file. Holds archive_lock throughout.
+
+    Interrupted (power cut, crash): <data>/delete-downloads-pending.json still lists
+    the selection; nothing is lost (a file is removed from the data folder only once
+    archived and recorded, rows only after that) and running Delete selected... on the
+    same downloads again finishes the job: files already archived are recognised by
+    their manifest record and sha256, never copied twice or overwritten."""
+    progress = progress or (lambda *_a: None)
+    data_dir, root = Path(data_dir), Path(root)
+    result = DeleteResult(at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                          archive_root=str(root), requested=len(preview.scans))
+    forget_pending(data_dir, preview.not_found_ids)    # finished before an interruption
+    if not preview.scans:
+        return result
+    result.refused = preview.problem or archive_root_problem(data_dir, root) \
+        or archive_unavailable(data_dir, root)
+    if result.refused:
+        write_status(data_dir, result)
+        return result
+    _pending(data_dir, add=preview.ids)
+    _RUNNING.update(preview.ids)
+    try:
+        with archive_lock(root, lock_wait):
+            _write_readme(root)
+            known = _LazyManifest(root)
+            index = _by_restore_to(read_manifest(root))
+            total = len(preview.scans)
+            for start in range(0, total, max(1, chunk)):
+                ok: list[int] = []
+                for n, scan in enumerate(preview.scans[start:start + chunk], start):
+                    progress(f"securing the raw file {scan.rel}", n, total)
+                    if result.stopped:
+                        result.kept.append((scan.scan_id, scan.rel,
+                                            f"not tried ({result.stopped})"))
+                        continue
+                    try:
+                        why = _secure_scan(data_dir, root, scan, index, known, result)
+                    except ArchiveStop as exc:
+                        result.stopped = str(exc)
+                        why = f"not archived ({exc})"
+                    if why:
+                        result.kept.append((scan.scan_id, scan.rel, why))
+                        log.warning("Download %s not deleted, its raw file %s could not be"
+                                    " secured: %s", scan.scan_id, scan.rel, why)
+                    else:
+                        ok.append(scan.scan_id)
+                if ok:
+                    # only downloads whose raw data is safe (or was confirmed missing)
+                    delete_rows(ok)
+                    result.deleted += ok
+            if result.archived or result.duplicates:
+                _remember_archive(data_dir, root)
+                backup_manifest(root)
+    except ArchiveBusy as exc:
+        result.refused = f"{exc}."
+    except OSError as exc:
+        if not result.deleted and not result.archived:
+            result.refused = f"the archive folder cannot be written ({exc})."
+        else:
+            result.stopped = f"the archive folder cannot be written ({exc})"
+    finally:
+        _RUNNING.difference_update(preview.ids)
+    _pending(data_dir, remove=preview.ids)
+    progress("delete done", len(preview.scans), len(preview.scans))
+    write_status(data_dir, result)
+    log.info("Delete selected downloads: %s", result.text())
+    return result
+
+
+_RUNNING: set[int] = set()     # downloads a delete_downloads of this process works on now
+
+
+def forget_pending(data_dir, ids: Iterable[int]) -> None:
+    """Drops downloads from the interrupted-deletion list (they are no longer in the
+    database: that deletion had finished them)."""
+    ids = list(ids)
+    if ids and pending_delete(data_dir):
+        _pending(data_dir, remove=ids)
+
+
+def _pending(data_dir, add: Iterable[int] = (), remove: Iterable[int] = ()) -> None:
+    path = Path(data_dir) / PENDING_DELETE
+    ids = set(pending_delete(data_dir)) | set(add)
+    ids -= set(remove)
+    if ids:
+        _write_json(path, {"ids": sorted(ids),
+                           "since": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    else:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("Could not remove %s: %s", path, exc)
+
+
+def pending_delete(data_dir, running: bool = True) -> list[int]:
+    """The downloads of a Delete selected... that did not finish (empty when none).
+    running=False leaves out those a deletion of this process works on right now
+    (what Maintenance offers to finish)."""
+    try:
+        doc = json.loads((Path(data_dir) / PENDING_DELETE).read_text(encoding="utf-8"))
+        ids = sorted(int(i) for i in doc.get("ids", []))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return []
+    return ids if running else [i for i in ids if i not in _RUNNING]
 
 
 # -- status for Maintenance --------------------------------------------------------------------
-def write_status(data_dir, result: MoveResult) -> None:
-    """Keeps the last outcome of each source in <data>/archive-status.json (through a
-    temporary file and an atomic replace). Never raises."""
-    path = Path(data_dir) / STATUS
+def _write_json(path: Path, doc) -> None:
+    """Through a temporary file and an atomic replace. Never raises."""
     try:
-        doc = read_status(data_dir)
-        doc[result.source] = result.to_dict()
-        tmp = path.with_name(f".{STATUS}.{os.getpid()}.part")
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.part")
         tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
     except OSError as exc:
         log.warning("Could not write %s: %s", path, exc)
+
+
+def _write_status_doc(data_dir, doc: dict) -> None:
+    _write_json(Path(data_dir) / STATUS, doc)
+
+
+def write_status(data_dir, result) -> None:
+    """Keeps the last outcome of each source (MoveResult, DeleteResult) in
+    <data>/archive-status.json. Never raises."""
+    doc = read_status(data_dir)
+    doc[result.source] = result.to_dict()
+    _write_status_doc(data_dir, doc)
 
 
 def read_status(data_dir) -> dict:
@@ -1604,8 +2178,9 @@ def read_status(data_dir) -> dict:
 
 
 def status_text(data_dir) -> str:
-    """One or two lines for Maintenance: the last automatic archiving and, when it
-    left files in place, the last Delete selected... ("" before the first run)."""
+    """A few lines for Maintenance: the last automatic archiving, the last Delete
+    selected... when it left downloads in place, and an interrupted one ("" before
+    the first run)."""
     doc = read_status(data_dir)
     lines = []
     last = doc.get("retention")
@@ -1618,4 +2193,9 @@ def status_text(data_dir) -> str:
                                       or deleted.get("stopped")):
         lines.append(f"Last Delete selected... ({str(deleted.get('at'))[:16].replace('T', ' ')}"
                      f" UTC): {deleted.get('text', '')}")
+    pending = pending_delete(data_dir, running=False)
+    if pending:
+        lines.append(f"A Delete selected... of {len(pending):,} download(s) was interrupted:"
+                     " 'Finish interrupted deletion...' runs it again (files already archived"
+                     " are recognised, nothing is copied twice).")
     return "\n".join(lines)
