@@ -31,8 +31,11 @@ Solo análisis, diseño y propuesta: no cambia código, base de datos ni algorit
 | [22](22_PRESET_RIESGO.md) | Preset de riesgo: inventario de parámetros, coherencia y diálogo con diferencias |
 | [23](23_REGISTRO_USO_DISENO.md) | Registro de uso local opcional (solo diseño) |
 | [24](24_PRUEBAS_PO_COMPARATIVAS.md) | Pruebas comparativas con el PO (criterio: cero errores críticos) |
+| [14 · UX-046](14_BACKLOG_UX.md) | Backlog: gestión del almacenamiento (solo backlog, 20-12) |
 
 **Material:**
+- **Iteración 2.2 (20-12, actual):** [maquetas/v2_2/ABRIR_PROTOTIPO.html](maquetas/v2_2/ABRIR_PROTOTIPO.html), cambios [CAMBIOS_V2_2.md](maquetas/v2_2/CAMBIOS_V2_2.md): refleja la fase 1 en producción (`beec461`: flips automáticos LOCKED, archivado de descargas) y B2a (límite de gasto automático, instalación autorizada, confirmación antes/después, "Bought before"). Sin cambio de estructura de menús. Imágenes de las pantallas cambiadas en [maquetas/v2_2/png/](maquetas/v2_2/png/).
+- Iteración 2.1: [maquetas/v2_1/ABRIR_PROTOTIPO.html](maquetas/v2_1/ABRIR_PROTOTIPO.html) (decisiones P-01..P-13).
 - **Iteración 2:** [maquetas/v2/ABRIR_PROTOTIPO.html](maquetas/v2/ABRIR_PROTOTIPO.html) (49 pantallas, 15 escenarios, resoluciones simuladas en navegador), guía [GUIA.md](maquetas/v2/GUIA.md), cambios [CAMBIOS_V2.md](maquetas/v2/CAMBIOS_V2.md), revisión [REVISION_V2.md](maquetas/v2/REVISION_V2.md), imágenes en [maquetas/v2/png/](maquetas/v2/png/).
 - Iteración 1: [maquetas/prototipo.html](maquetas/prototipo.html): prototipo navegable (doble clic; "Compare with current"); imágenes en [maquetas/png/](maquetas/png/).
 - [capturas/actual/](capturas/actual/): 38 capturas reales de `main e010d83` con base de datos ficticia (1920 oscuro y claro, 1366, 125 %, Pro). Hechas en Linux offscreen: fuentes y escalado pueden diferir de Windows.
