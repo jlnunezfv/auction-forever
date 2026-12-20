@@ -75,6 +75,34 @@ def export(path, folder) -> str:
     return (folder / "Data.lua").read_text()
 
 
+def _rebuild(conn, table: str, keep: list[str], create: str) -> None:
+    """The table as an older version made it (DROP COLUMN is not reliable on
+    every SQLite: columns followed by comments in the CREATE text)."""
+    conn.execute(f"ALTER TABLE addon.{table} RENAME TO {table}_new")
+    conn.execute(create)
+    cols = ", ".join(keep)
+    conn.execute(f"INSERT INTO addon.{table} ({cols}) SELECT {cols} FROM addon.{table}_new")
+    conn.execute(f"DROP TABLE addon.{table}_new")
+
+
+BUYS_V34 = ["id", "region", "market", "character", "bought_at", "item_id", "suffix", "quantity",
+            "unit_price", "source", "paper", "target_price", "note", "closed_at", "paper_result",
+            "buy_for"]
+BUYS_V34_SQL = (
+    "CREATE TABLE addon.my_buys (id INTEGER PRIMARY KEY, region TEXT NOT NULL, market TEXT,"
+    " character TEXT, bought_at INTEGER NOT NULL, item_id INTEGER NOT NULL,"
+    " suffix TEXT NOT NULL DEFAULT '', quantity INTEGER NOT NULL, unit_price INTEGER NOT NULL,"
+    " source TEXT NOT NULL, paper INTEGER NOT NULL DEFAULT 0, target_price INTEGER, note TEXT,"
+    " closed_at INTEGER, paper_result INTEGER, buy_for TEXT{extra})")
+SHOP_V34 = ["region", "market", "item_id", "suffix", "max_price", "units", "resell", "note",
+            "added_at"]
+SHOP_V34_SQL = (
+    "CREATE TABLE addon.my_shopping (region TEXT NOT NULL, market TEXT NOT NULL,"
+    " item_id INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT '', max_price INTEGER NOT NULL,"
+    " units INTEGER, resell INTEGER, note TEXT, added_at INTEGER NOT NULL,"
+    " PRIMARY KEY (region, market, item_id, suffix)) WITHOUT ROWID")
+
+
 # -- migration 35 -----------------------------------------------------------------------
 def test_migration_35_adds_the_columns_and_changes_no_row(tmp_path):
     path = tmp_path / "history.db"
@@ -85,11 +113,10 @@ def test_migration_35_adds_the_columns_and_changes_no_row(tmp_path):
     conn = dbfiles.connect(path)
     conn.execute("DROP INDEX addon.ix_my_buys_uid")
     conn.execute("DROP INDEX addon.ix_my_buys_key_noid")
+    _rebuild(conn, "my_buys", BUYS_V34, BUYS_V34_SQL.format(extra=""))
     conn.execute("CREATE UNIQUE INDEX addon.ix_my_buys_key ON my_buys (region, character,"
                  " bought_at, item_id, quantity, unit_price, source)")
-    for col in ("buy_uid", "intent_id", "auto", "sent_at", "total"):
-        conn.execute(f"ALTER TABLE addon.my_buys DROP COLUMN {col}")
-    conn.execute("ALTER TABLE addon.my_shopping DROP COLUMN intent_id")
+    _rebuild(conn, "my_shopping", SHOP_V34, SHOP_V34_SQL)
     conn.execute("UPDATE meta SET value='34' WHERE key='schema_version'")
     conn.commit()
     conn.close()
@@ -102,7 +129,11 @@ def test_migration_35_adds_the_columns_and_changes_no_row(tmp_path):
     assert "buy_uid IS NOT NULL" in idx.fetchone()[0]
     db.close()
     conn = dbfiles.connect(path)       # migrated by an early build of B2a: no total column
-    conn.execute("ALTER TABLE addon.my_buys DROP COLUMN total")
+    conn.execute("DROP INDEX addon.ix_my_buys_uid")
+    conn.execute("DROP INDEX addon.ix_my_buys_key_noid")
+    _rebuild(conn, "my_buys", BUYS_V34 + ["buy_uid", "intent_id", "auto", "sent_at"],
+             BUYS_V34_SQL.format(extra=", buy_uid TEXT, intent_id TEXT, auto INTEGER,"
+                                       " sent_at INTEGER"))
     conn.commit()
     conn.close()
     db = HistoryDB(path)
