@@ -492,6 +492,45 @@ def _v31(conn: sqlite3.Connection) -> None:
     conn.execute("SELECT COUNT(*) FROM my_won_mails").fetchone()
 
 
+@step(32, "let an item of the sell queue you already posted be queued again")
+def _v32(conn: sqlite3.Connection) -> None:
+    """Report 45, PR A1 (E2): additive only. my_sell_queue (addon.db) gains
+    the nullable column armed_at: when an entry already posted was added
+    again (NULL = added_at, so every existing entry counts its posts as
+    before). No row is changed or deleted; the stored prices are kept
+    (PO decision 9: kept, not sent)."""
+    from .dbfiles import schema_of
+
+    if "armed_at" not in _columns(conn, "my_sell_queue"):
+        before = conn.execute("SELECT COUNT(*) FROM my_sell_queue").fetchone()[0]
+        conn.execute(f"ALTER TABLE {schema_of(conn, 'my_sell_queue')}.my_sell_queue"
+                     " ADD COLUMN armed_at INTEGER")
+        after = conn.execute("SELECT COUNT(*) FROM my_sell_queue").fetchone()[0]
+        if after != before:
+            raise RuntimeError(f"my_sell_queue has {after} rows, not {before}: nothing changed")
+
+
+@step(33, "remember which auction scan the statistics of each market were computed from")
+def _v33(conn: sqlite3.Connection) -> None:
+    """Report 45 F9 (PR A0): additive only. item_kpis (stats.db) gains the
+    nullable column snapshot_at, the newest scan the statistics run read for
+    the market. Rows computed before stay NULL (unknown): their scan is not
+    guessed from the database (a later scan would make old figures look
+    fresh); the next statistics run fills it. No row is changed or deleted
+    (row count checked)."""
+    from .dbfiles import schema_of
+
+    have = _columns(conn, "item_kpis")
+    if not have or "snapshot_at" in have:
+        return
+    before = conn.execute("SELECT COUNT(*) FROM item_kpis").fetchone()[0]
+    conn.execute(f"ALTER TABLE {schema_of(conn, 'item_kpis')}.item_kpis"
+                 " ADD COLUMN snapshot_at INTEGER")
+    after = conn.execute("SELECT COUNT(*) FROM item_kpis").fetchone()[0]
+    if after != before:
+        raise RuntimeError(f"item_kpis has {after} rows, not {before}: nothing changed")
+
+
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
                "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
                "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",

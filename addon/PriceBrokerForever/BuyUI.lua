@@ -753,9 +753,11 @@ function BuyUI:Refresh()
     local d, s, p = self.d, Buy.current, Buy.pending
     d.budget:SetText(Buy.BudgetText(Buy.Budget(market)))
     local app = ns.Data:App()
-    local ageS = app and app.generatedAt and (now - app.generatedAt) or nil
-    d.age:SetText(ageS and ((ageS > 86400 and C("warning", "[!] app data ") or C("muted", "app data "))
-        .. ns.FormatAge(ageS) .. " old") or C("muted", "[?] no app data"))
+    local ageS, ageKind = ns.Data:MarketAge(market, now)   -- PR A0: this market's scan
+    d.age:SetText(not app and C("muted", "[?] no app data")
+        or ageKind == "unknown" and C("warning", "[?] app data age ?")
+        or ((ageS > 86400 and C("warning", "[!] app ") or C("muted", "app "))
+            .. ns.Data.AgeWords(ageS, ageKind, true)))
     local strip, kind
     if ns.TestUI and ns.TestUI.StripLine then
         strip, kind = ns.TestUI.StripLine()

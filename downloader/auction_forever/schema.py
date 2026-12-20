@@ -345,6 +345,9 @@ CREATE TABLE IF NOT EXISTS item_kpis (
     sold_units REAL, expired_units REAL, cancelled_units INTEGER,
     str_low REAL, str_high REAL, listed_units INTEGER, normal_min_price INTEGER,
     curve_max INTEGER, queue_max INTEGER,
+    -- report 45 F9 (PR A0): the newest auction scan the statistics run read for
+    -- this market (the age of the data); NULL = unknown (a run before PR A0)
+    snapshot_at INTEGER,
     PRIMARY KEY (region, scope, item_id, suffix)
 ) WITHOUT ROWID;
 
@@ -1262,6 +1265,21 @@ CREATE TABLE IF NOT EXISTS my_shopping (
     PRIMARY KEY (region, market, item_id, suffix)
 ) WITHOUT ROWID;
 
+-- Buy list exclusions (buylist.py, report 45 decision 10): removing an entry of
+-- the buy list means "I no longer want this trade". The automatic flip of the
+-- same market + item + suffix + intent is not sent again until you add the
+-- item yourself again or the exclusion runs out (Settings, Flipping).
+CREATE TABLE IF NOT EXISTS buy_exclusions (
+    region      TEXT NOT NULL,
+    market      TEXT NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    intent      TEXT NOT NULL DEFAULT 'resale',  -- resale (manual and flips) or craft
+    excluded_at INTEGER NOT NULL,
+    reason      TEXT,
+    PRIMARY KEY (region, market, item_id, suffix, intent)
+) WITHOUT ROWID;
+
 -- Sell queue sent to the sell tab of Price Broker Forever (sellqueue.py): what
 -- to post next in the game, in order. Leaves the queue once posted.
 CREATE TABLE IF NOT EXISTS my_sell_queue (
@@ -1270,9 +1288,10 @@ CREATE TABLE IF NOT EXISTS my_sell_queue (
     item_id     INTEGER NOT NULL,
     suffix      TEXT NOT NULL DEFAULT '',
     units       INTEGER,              -- NULL = all you hold
-    price       INTEGER,              -- copper per unit; NULL = Price Broker's suggestion
+    price       INTEGER,              -- stored by versions before report 45; not sent (A1)
     position    INTEGER NOT NULL,
     added_at    INTEGER NOT NULL,
+    armed_at    INTEGER,              -- re-added after being posted; NULL = added_at
     PRIMARY KEY (region, market, item_id, suffix)
 ) WITHOUT ROWID;
 

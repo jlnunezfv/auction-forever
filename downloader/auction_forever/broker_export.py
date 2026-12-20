@@ -259,43 +259,30 @@ def item_names(conn: sqlite3.Connection) -> dict[int, str]:
     return names
 
 
-def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
-    """The buy list: what you added (my_shopping), when the setting is on
-    every clear flip (flipping.py) of every market, and the auction house
-    reagents of the craft list (crafting.py, source "craft"; a craft entry
-    is added next to a list or flip entry of the same item)."""
-    from . import flipping
-    out: dict = {}
+def shopping(conn: sqlite3.Connection, region: str, preferred_home: str = "",
+             now: float | None = None) -> list[dict]:
+    """The buy list (buylist.plan): what you added (my_shopping, source
+    "list"), the auction house reagents of the craft list (crafting.py,
+    source "craft"; next to a list or flip entry of the same item) and, only
+    when Settings allow it, the automatic flips of your own auction house
+    that pass every guarantee (source "flip"; off by default, PR B1)."""
+    from . import buylist
+    return buylist.plan(conn, region, preferred_home, now)[0]
+
+
+def _scan_of(snapshot_at, computed_at) -> int | None:
+    """Report 45 F9 (PR A0): the newest auction scan the statistics run read for
+    a row (item_kpis.snapshot_at, written by that run). None = unknown: a row
+    computed before PR A0, or a value that cannot be the run's (after the run
+    computed it). Never looked up among the scans of the database: a scan
+    downloaded later is not the one the figures were computed from."""
     try:
-        if flipping.AUTO_BUY_LIST:
-            for market, item, sfx, max_buy, units, resell in conn.execute(
-                    "SELECT scope, item_id, suffix, flip_max_buy, flip_units, flip_resell"
-                    " FROM item_kpis WHERE region = ? AND flip_ok = 1 AND flip_max_buy > 0",
-                    (region,)):
-                if markets.is_market(market):
-                    out[(market, item, sfx)] = {"market": market, "itemID": item,
-                                                "suffix": sfx, "maxPrice": int(max_buy),
-                                                "units": units, "resell": resell,
-                                                "source": "flip"}
-        for market, item, sfx, max_price, units, resell, added in conn.execute(
-                "SELECT market, item_id, suffix, max_price, units, resell, added_at"
-                " FROM my_shopping WHERE region = ?", (region,)):
-            out[(market, item, sfx)] = {"market": market, "itemID": item, "suffix": sfx,
-                                        "maxPrice": int(max_price), "units": units,
-                                        "resell": resell, "source": "list", "added": added}
-    except sqlite3.Error:
-        return []
-    names = item_names(conn)
-    try:
-        from . import crafting
-        for e in crafting.shopping_entries(conn, region)[0]:
-            out[(e["market"], e["itemID"], "craft")] = e
-    except sqlite3.Error as exc:
-        log.warning("The craft list could not be read: %s", exc)
-    rows = sorted(out.values(), key=lambda r: (r["market"], names.get(r["itemID"]) or ""))
-    for r in rows:
-        r["name"] = names.get(r["itemID"]) or r.get("name") or ""
-    return rows
+        at = int(snapshot_at or 0)
+    except (TypeError, ValueError):
+        return None
+    if at <= 0 or (computed_at and at > int(computed_at)):
+        return None
+    return at
 
 
 _FS = [i for i, (short, _) in enumerate(FIELDS) if short in FLIP_EVIDENCE]
@@ -323,12 +310,13 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
     cols = ", ".join(c for _, c in FIELDS)
     by_market: dict[str, dict] = {}
     try:
-        cur = conn.execute(f"SELECT scope, item_id, suffix, computed_at, {cols} FROM item_kpis"
-                           " WHERE region = ?", (region,))
+        cur = conn.execute(f"SELECT scope, item_id, suffix, computed_at, snapshot_at, {cols}"
+                           " FROM item_kpis WHERE region = ?", (region,))
         rows = cur.fetchall()
     except sqlite3.Error as exc:
         raise ExportError(f"The selling statistics could not be read: {exc}") from exc
-    for scope, item_id, suffix, computed_at, *values in rows:
+    scans: dict[str, set] = {}
+    for scope, item_id, suffix, computed_at, snapshot_at, *values in rows:
         if not markets.is_market(scope):
             continue
         entry = [_value(short, v) for (short, _), v in zip(FIELDS, values)]
@@ -340,6 +328,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         m = by_market.setdefault(scope, {"name": markets.name(scope), "dataAt": 0,
                                          "items": {}, "variants": {}})
         m["dataAt"] = max(m["dataAt"], int(computed_at or 0))
+        scans.setdefault(scope, set()).add(_scan_of(snapshot_at, computed_at))
         if suffix:
             m["variants"].setdefault(int(item_id), {})[suffix] = entry
         else:
@@ -347,9 +336,16 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
     for scope, m in by_market.items():   # review P1-22: this market's own run
         m.update(_journal_part(lambda c, r, s=scope, at=m["dataAt"]:
                                decisionjournal.market_provenance(c, r, s, at), conn, region, {}))
+        # report 45 F9: the scan behind every exported value of the market,
+        # recorded by the run that computed them; unknown for any -> none sent
+        if None not in scans[scope]:
+            m["marketSnapshotAt"] = min(scans[scope])
     return {
         "formatVersion": FORMAT_VERSION,
         "generatedAt": int(now or time.time()),
+        # PR A0: this file states each market's scan time whenever it is known;
+        # a market without marketSnapshotAt then has an unknown age
+        "snapshotTimes": True,
         "region": region,
         "homeMarket": home_market(conn, region, preferred_home),
         "realms": realm_types(conn, region),
@@ -363,7 +359,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "wall": wall_settings(),
         "flipTarget": flip_target_settings(),
         "markets": by_market,
-        "shopping": shopping(conn, region),
+        "shopping": shopping(conn, region, preferred_home, now),
         "craftVendor": craft_vendor(conn, region),
         "craftList": craft_list(conn, region),
         "ledger": ledger_settings(),
@@ -504,6 +500,7 @@ def to_lua(data: dict) -> str:
         "PriceBrokerForever_AppData = {",
         f"  formatVersion = {data['formatVersion']},",
         f"  generatedAt = {data['generatedAt']},",
+        *(["  snapshotTimes = true,"] if data.get("snapshotTimes") else []),
         f"  region = {_lua_string(data['region'])},",
         f"  homeMarket = {_lua_string(data['homeMarket'])},",
         "  realms = {",
@@ -539,6 +536,8 @@ def to_lua(data: dict) -> str:
         m = data["markets"][key]
         lines.append(f"    [{_lua_string(key)}] = {{ name = {_lua_string(m['name'])},"
                      f" dataAt = {m['dataAt']},"
+                     + (f" marketSnapshotAt = {int(m['marketSnapshotAt'])},"
+                        if m.get("marketSnapshotAt") else "")
                      + "".join(f" {k} = {_lua_scalar(m[k])}," for k in MARKET_PROV if k in m)
                      + " items = {")
         for item_id, entry in sorted(m["items"].items()):

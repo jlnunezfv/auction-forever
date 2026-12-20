@@ -128,12 +128,28 @@ example Normal price first(OERealm, DBMarket), Minimum price OERegion.
 
 **Sell queue** (Price Broker Forever 2.0.0): the items you add with Add to sell queue
 (right-click a row in Today, My auctions or In your bags, the button on the item sheet, or
-Sell, Sell queue in the app, where you can also remove entries or clear it) reach the addon in order with the prices. The Price Broker tab lists the queue first (the
-rest of your bags folded under it), opens its first item and, after each Post, opens the next
-one by itself. An entry with a price posts at that price, otherwise at the price the addon
-suggests. An entry leaves the queue once Price Broker posted its units after it was added
-(all you held when no units were set); in the game it is marked done at the post, in the app
-at the next export after the addon's file is imported. With no queue the tab lists first the
+Sell, Sell queue in the app, where you can also remove entries or clear it after a confirmation
+that says how many go) reach the addon in order, without prices. The Price Broker tab lists the
+queue first (the rest of your bags folded under it), opens its first item and, after each Post,
+opens the next one by itself. Every entry posts at the price the addon decides live (report 45,
+PO decision 9): a price stored in the queue by an earlier version is kept in the app's database
+but not sent or used for now. Each entry belongs to the auction house of the row it was added
+from (the auction's own on My auctions, where the units are held on In your bags and Today, the
+sheet's on the item sheet), never to the auction house the window happens to show; when it is
+not known (units held in two auction houses, or no auction house saved) nothing is added and
+the app says why. The units are those of the row (the auction's units on My auctions, the units
+held on Today and In your bags; all you hold from the item sheet). Adding an item already in the
+queue keeps the entry as it is (units, stored price, place and date) and says "already in the
+queue"; an entry already posted is queued again instead (at the end, with the new units, its
+posts counted from that moment). The Today button "Queue the Sell rows (live price)" takes only
+the Sell rows (items you hold): Buy, Alert, Repost lower, Priced low and "Let it expire, then
+repost" are left out (listed auctions are handled in Sell, My auctions), and a summary (new,
+queued again, kept, kept with other units or a stored price, left out) asks before anything
+changes. An entry leaves the queue once Price Broker posted its units in that auction house
+after it was added or queued again (all you held when no units were set: any post); in the game
+it is marked done at the post, in the app at the next export after the addon's file is imported.
+Any post of the item by Price Broker in that auction house counts, also one not made from the
+queue: the addon does not record which posts came from the queue. With no queue the tab lists first the
 five items of your bags with the most gold expected (price x units held, the ones the app
 says to wait for left out). The item shows one decision line (SELL or WAIT, the price, the
 chance to sell within the "Sell within" time and the gold after the 5 % cut, 15 % in the
@@ -310,12 +326,39 @@ table header's right-click menu or Settings > Window) also shows the analyst col
 return, bad case, exit, signal (z), fair value, half-life, stake, sales per hour and
 confidence. The numbers are the same in both views.
 
-Flips that pass every check go to the buy list of Price Broker Forever
-(on) and, after a download, to a Windows notice when they make at
-least 5g 00s 00c (on).
+Flips that pass every check show in Buy, Flips and, after a download, in a Windows
+notice when they make at least 5g 00s 00c (on).
 
-**Buying in the game** (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (flips,
-the items you add with Add to the buy list and craft reagents) reaches the addon with the
+**Buy list: automatic flips** (PR B1, Dec 2026). Sending flips to the buy list of
+Price Broker Forever by themselves is **off by default** (off), also
+for installations where it was on: the setting kept only values that differ from the default,
+so an earlier choice cannot be told apart, and the first start of this version turns it off
+once and says so. Why: those flips reached the game's Buy tab without showing in the app's
+buy list, for every auction house, every confidence and data of any age. Flips is where you
+accept a flip (Add to the buy list). What you add yourself and the crafting reagents are
+always sent and never blocked by a flip check. Turned on again, a flip is sent only when it
+passes every guarantee at once: your own auction house ("My auction house"), confidence A,
+clear (flip_ok), recent support of the resale price confirmed (below; with that check off no
+flip is sent), market data no older than 6 h (the newest scan of the
+auction house at or before the statistics run, the strictest measure until the app records
+the exact scan a run used; unknown: not sent), a known number of units, within
+0 (none) (most to pay x units, highest expected profit first; 0 = none is
+sent), no entry of yours for the same auction house + item + suffix (an automatic flip never
+widens a limit you set: your entry is sent, the flip is not) and no exclusion. **Exclusion**:
+removing an entry of the buy list means you no longer want that trade, so the automatic flip
+of the same auction house + item + suffix (resale intent) is not sent for
+7 days (0 = until you add it again) or until you add the item again
+yourself. A new statistics run does not end it: new numbers are not a decision of yours.
+Crafting reagents are a separate intent and never excluded. **Add anyway**: adding a flip
+that Flips marks Skip is a manual exception; the entry keeps the reason it was skipped in
+its note. **Prepared for addon** (Buy, Buy list) lists exactly what the next export writes
+to Data.lua, grouped as added by you, for crafting and automatic flips, and what is held back
+with the reason, with the time the app last wrote Data.lua (written is not loaded: the game
+reads it at the next /reload).
+
+**Buying in the game** (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (the
+items you add with Add to the buy list, craft reagents and, only when turned on, automatic
+flips) reaches the addon with the
 price data after a download; type /reload in the game to load it. Choosing an item searches
 the auction house by item ID; when that finds nothing (gear with a random suffix such as
 "of the Bandit" has other item keys) the item is looked up by name and each variant listed
@@ -3053,3 +3096,37 @@ mails still in the Scanner's saved files and in the copies it keeps (data/addon-
 
 Data & health > Sync & health counts them by link state and reason and lists the
 unlinked ones.
+
+## 47. How old the prices sent to Price Broker Forever are (report 45 F9, PR A0)
+
+A market's prices are as old as the newest **auction scan** they were computed from, not
+as the moment they were computed or the moment the price file was written. Five times are kept
+apart:
+
+- **Market scan** (marketSnapshotAt, per market): the newest scan of the market's
+realm houses that the statistics run read. The run writes it next to every figure it computes
+(item_kpis.snapshot_at); it is never looked up later among the scans of the database, so a
+scan downloaded after the run is not taken for the one the figures came from.
+
+- **Computed** (computedAt, and dataAt as before): when the run computed the
+market's statistics.
+
+- **Published** (publishedAt): when that run's statistics became available in the
+app (section 27).
+
+- **Written** (generatedAt): when Data.lua was written.
+
+- **Loaded**: when Price Broker Forever loaded the file (the game session's load; shown in
+/pbf and kept in the decision journal).
+
+So writing Data.lua again, computing the statistics again over the same scans, downloading
+a scan without computing it yet, or updating another market never makes a market's prices look
+younger. Price Broker Forever shows the age of the market scan in the top bar, the load line,
+/pbf, the Buy tab and the diagnostics, and calls the prices stale after one day.
+
+**Unknown.** When the app does not know the scan behind a market's figures (statistics
+computed before this version, or any figure of the market without it) it sends no scan time;
+Price Broker Forever then says the age is **unknown** ("[?]") and treats it as stale, never
+as fresh. The next statistics run records it. A price file written by an app before this
+version says nothing about scans: Price Broker Forever then shows, as before, when the file was
+written, labelled "exported ... ago".

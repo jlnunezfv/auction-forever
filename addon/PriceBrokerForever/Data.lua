@@ -8,7 +8,10 @@
 --   realms = { ["Realm"] = "pve" },      -- realm name -> server type
 --   suffixes = { [bonusID] = "of the Bear" },
 --   fields = { "p2", "p8", ... },        -- order of the values of each item
+--   snapshotTimes = true,                -- PR A0: markets state their scan time
 --   markets = { pve_horde = { name = "PvE Horde", dataAt = unix time,
+--       marketSnapshotAt = unix time,    -- newest auction scan behind the prices
+--       computedAt = .., publishedAt = .., -- the statistics run (when known)
 --       items = { [itemID] = { values in the order of fields } },
 --       variants = { [itemID] = { ["of the Bear"] = { values } } } } }
 local _, ns = ...
@@ -39,6 +42,51 @@ function Data:Problem()
         return "The app's price file is newer than this addon. Update Price Broker Forever."
     end
     return nil
+end
+
+-- Report 45 F9 (PR A0): how old a market's prices are. Returns
+--   age (seconds, or nil when unknown), kind, at:
+--   "scan"    the newest auction scan the app's statistics of the market
+--             were computed from (marketSnapshotAt). Re-exporting or
+--             recomputing over the same scans does not change it.
+--   "file"    a file of an app before PR A0 (no snapshotTimes): only when the
+--             file was written is known (generatedAt, the old behaviour),
+--             always labelled as such ("exported ... ago").
+--   "unknown" the file states scan times but not this market's, or the
+--             market has no statistics time at all: never shown as fresh.
+function Data.MarketAgeOf(app, market, now)
+    now = now or time()
+    local m = type(app) == "table" and type(app.markets) == "table" and app.markets[market] or nil
+    local at = type(m) == "table" and tonumber(m.marketSnapshotAt) or nil
+    if at and at > 0 then
+        return math.max(0, now - at), "scan", at
+    end
+    local written = type(app) == "table" and tonumber(app.generatedAt) or nil
+    if type(m) == "table" and not app.snapshotTimes and written and written > 0
+        and (m.dataAt == nil or (tonumber(m.dataAt) or 0) > 0) then
+        return math.max(0, now - written), "file", written
+    end
+    return nil, "unknown", nil
+end
+
+function Data:MarketAge(market, now)
+    return Data.MarketAgeOf(self:App(), market or (self:CurrentMarket()), now)
+end
+
+-- The age as words: "2.0 h old", "exported 2.0 h ago", "of unknown age";
+-- `short` (narrow places): "data 2.0 h old", "file 2.0 h old", "data age ?".
+function Data.AgeWords(age, kind, short)
+    if kind == "scan" then
+        return (short and "data " or "") .. ns.FormatAge(age) .. " old"
+    elseif kind == "file" then
+        return short and ("file " .. ns.FormatAge(age) .. " old") or ("exported " .. ns.FormatAge(age) .. " ago")
+    end
+    return short and "data age ?" or "of unknown age"
+end
+
+-- Stale for the warnings: older than `limit`, or of unknown age.
+function Data.AgeStale(age, limit)
+    return age == nil or age > (limit or 86400)
 end
 
 function Data:StatusText()
@@ -136,7 +184,25 @@ function Data:LoadReport()
         lines[#lines + 1] = string.format("Craft materials: %d %s for your other characters (app, Crafting page, \"Buy list for\").",
             others, others == 1 and "entry is" or "entries are")
     end
-    if time() - (app.generatedAt or 0) > 86400 then
+    local market = self:CurrentMarket()
+    local age, kind, at = self:MarketAge(market)
+    local m = app.markets[market]
+    if m then   -- PR A0: the times behind this market's prices, each one apart
+        local function When(t)
+            t = tonumber(t)
+            return t and t > 0 and (date("%Y-%m-%d %H:%M", t) .. " (" .. ns.FormatAge(time() - t) .. " ago)")
+                or "unknown"
+        end
+        local loaded = ns.Journal and ns.Journal.loadedAt
+        lines[#lines + 1] = string.format("Data of %s: newest scan %s; statistics computed %s, published %s; file written %s%s.",
+            self.MarketName(market), kind == "scan" and When(at) or "unknown",
+            When(m.computedAt or m.dataAt), When(m.publishedAt), When(app.generatedAt),
+            loaded and ("; loaded " .. When(loaded)) or "")
+    end
+    if kind == "unknown" then
+        lines[#lines + 1] = "|cffff8040The age of the prices of " .. self.MarketName(market)
+            .. " is unknown: run the app, then /reload.|r"
+    elseif age > 86400 then
         lines[#lines + 1] = "|cffff8040The prices are more than a day old: run the app, then /reload.|r"
     end
     return lines

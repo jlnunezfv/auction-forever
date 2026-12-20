@@ -26,13 +26,13 @@ Matrix (test id -> finding -> fixing PR):
   E0:F7             "Clear the queue" without confirmation              A1
   E0:market         queue entry saved for the shown market, not the
                     row's market                                        A1  (decision 14)
-  E0:B-default      automatic buy list ON by default                    B1  (decision 2)
+  E0:B-default      automatic buy list ON by default                    B1  fixed
   E0:B-filter       automatic buy list exports every flip_ok of every
-                    market, confidence B/C included                     B1  (decision 2)
+                    market, confidence B/C included                     B1  fixed
   E0:D              deleted manual entry reappears as an automatic flip
-                    with a larger max price / more units                B1  (decision 10)
+                    with a larger max price / more units                B1  fixed
   E0:B1-notice      methodology does not say the automatic list is off
-                    by default                                          B1  (decision 13)
+                    by default                                          B1  fixed
   E0:C-sq-remove    sell queue remove does not re-export                C1
   E0:C-sq-clear     sell queue clear does not re-export                 C1
   E0:C-bl-remove    buy list remove does not re-export                  C1
@@ -41,10 +41,10 @@ Matrix (test id -> finding -> fixing PR):
   E0:F4             late write lands after the export, never re-sent    C1
   E0:LW-order       LateWrites.pending() ignores the write in flight    C1
   E0:LW-done        LateWrites.done() also runs after a discarded write C1
-  E0:F9-reexport    data age: re-export                                 A0
-  E0:F9-recompute   data age: recompute over the same scans             A0
-  E0:F9-download    data age: download without recompute               A0
-  E0:F9-other       data age: another market's update                   A0
+  E0:F9-reexport    data age: re-export                                 A0 (fixed, now a guard)
+  E0:F9-recompute   data age: recompute over the same scans             A0 (fixed, now a guard)
+  E0:F9-download    data age: download without recompute               A0 (fixed, now a guard)
+  E0:F9-other       data age: another market's update                   A0 (fixed, now a guard)
 
 Guards (pass today): PR #148 keeps an Earthroot-like flip off the buy list;
 craft reagents are not blocked by the flip checks; a manual entry is exported
@@ -141,9 +141,12 @@ def shared_stub(env, sends: list, market=HOME, prefs: dict | None = None):
     settings = settings_stub(env, sends, prefs)
     window = NS(pages={"settings": settings}, current_page=lambda: None,
                 refresh_current=lambda: None)
-    sh = NS(store=store, data=NS(region=REGION), ctx=NS(market=market), window=window,
-            status=NS(emit=lambda _t: None), mark_dirty=lambda *_p: None, prefs={})
-    sh.queue_to_sell = lambda *a, **k: core.Shared.queue_to_sell(sh, *a, **k)
+    from auction_forever.market import MarketData
+    sh = NS(store=store, data=MarketData(env.path, REGION), ctx=NS(market=market),
+            window=window, status=NS(emit=lambda t: sh.said.append(t)), said=[],
+            mark_dirty=lambda *_p: None, prefs={})
+    for name in ("queue_to_sell", "queue_plan", "apply_queue", "send_queue"):
+        setattr(sh, name, (lambda fn: lambda *a, **k: fn(sh, *a, **k))(getattr(core.Shared, name)))
     return sh
 
 
@@ -175,12 +178,24 @@ def no_dialogs(monkeypatch):
     return asked
 
 
+@pytest.fixture
+def yes_dialogs(monkeypatch):
+    """Every confirmation is answered Yes; the questions asked are recorded."""
+    from PySide6.QtWidgets import QMessageBox
+    asked: list = []
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(
+        lambda *a, **_k: (asked.append(a), QMessageBox.Yes)[1]))
+    return asked
+
+
 # -- A / A-b / E: the sell queue ----------------------------------------------------------
 def today_rows():
     """Today rows as page_home.actions builds them (held at the 24 h price)."""
     from auction_forever.gui import page_home
-    held = [{"item_id": 2449, "name": "Earthroot", "units": 4302, "price": 145, "value": 59000},
-            {"item_id": 765, "name": "Silverleaf", "units": 20, "price": 45, "value": 900}]
+    held = [{"item_id": 2449, "name": "Earthroot", "units": 4302, "price": 145, "value": 59000,
+             "sell_market": HOME},
+            {"item_id": 765, "name": "Silverleaf", "units": 20, "price": 45, "value": 900,
+             "sell_market": HOME}]
     listed = [
         {"item_id": 2772, "name": "Iron Ore", "quantity": 5, "advice": "Let it expire, then repost",
          "tone": "amber", "suggested": 610, "market_key": OTHER, "character": "Alt"},
@@ -204,7 +219,6 @@ def queue_all(env, sends, rows=None):
     return sh
 
 
-@e0("A", "A1")
 def test_A_queue_price_is_kept_but_not_exported(env):
     """Decision 9: the app stops sending the queue prices (Live); they stay in
     the database, neither deleted nor converted."""
@@ -216,8 +230,7 @@ def test_A_queue_price_is_kept_but_not_exported(env):
     assert "price = nil" in lua_block(env.folder, "sellQueue")
 
 
-@e0("A-b-rows", "A1")
-def test_Ab_today_bulk_button_queues_only_sell_rows(env):
+def test_Ab_today_bulk_button_queues_only_sell_rows(env, yes_dialogs):
     """Decision 11: the bulk button leaves out Buy, Alert, Repost lower, Priced
     low, "Let it expire, then repost": only inventory to sell."""
     kpi(env.conn, 2449, price_24h_80=145, p50=120)
@@ -226,8 +239,7 @@ def test_Ab_today_bulk_button_queues_only_sell_rows(env):
     assert sorted(r[1] for r in queue_rows(env.conn)) == [765, 2449]
 
 
-@e0("A-b-price", "A1")
-def test_Ab_today_bulk_button_does_not_send_the_holding_price(env):
+def test_Ab_today_bulk_button_does_not_send_the_holding_price(env, yes_dialogs):
     """Decision 9: rows queued by the button go to the addon without a frozen
     price (the holding's price_24h_80); the addon decides live."""
     kpi(env.conn, 2449, price_24h_80=145, p50=120, rec_price=60, sell_when="later")
@@ -237,8 +249,7 @@ def test_Ab_today_bulk_button_does_not_send_the_holding_price(env):
     assert "price = 145" not in block and "price = 45," not in block
 
 
-@e0("A-b-overwrite", "A1")
-def test_Ab_today_bulk_button_keeps_an_earlier_decision(env):
+def test_Ab_today_bulk_button_keeps_an_earlier_decision(env, yes_dialogs):
     """An entry chosen earlier (765 at 50 from My auctions) is not silently
     overwritten by the bulk button (45 = the holding's 24 h price)."""
     kpi(env.conn, 765, price_24h_80=45, p50=44)
@@ -248,7 +259,6 @@ def test_Ab_today_bulk_button_keeps_an_earlier_decision(env):
     assert (row[2], row[3]) == (10, 50)
 
 
-@e0("A-b-confirm", "A1")
 def test_Ab_today_bulk_button_asks_before_changing_the_queue(env, no_dialogs):
     """Decision 11: a summary (new, kept, left out, in conflict) before any
     change; answering No changes nothing."""
@@ -258,8 +268,7 @@ def test_Ab_today_bulk_button_asks_before_changing_the_queue(env, no_dialogs):
     assert queue_rows(env.conn) == []
 
 
-@e0("A-b-double", "A1")
-def test_Ab_today_bulk_button_adds_the_first_row_once(env):
+def test_Ab_today_bulk_button_adds_the_first_row_once(env, yes_dialogs):
     from auction_forever.gui import page_home
     calls: list = []
     sh = shared_stub(env, [])
@@ -271,7 +280,6 @@ def test_Ab_today_bulk_button_adds_the_first_row_once(env):
     assert sorted(calls) == sorted(r["item_id"] for r in rows)
 
 
-@e0("E", "A1")
 def test_E_adding_again_does_not_silently_overwrite(env):
     """Report 45 E: the upsert replaced price and units and kept position and
     added_at. A second add of a pending entry keeps the user's decision."""
@@ -281,14 +289,17 @@ def test_E_adding_again_does_not_silently_overwrite(env):
     assert (row[2], row[3]) == (100, 145)
 
 
-@e0("E2", "A1")
 def test_E2_readding_an_item_already_posted_reaches_the_addon(env):
     """The entry was posted (my_posts after added_at): re-adding it is a new
     decision that must reach Data.lua, not stay 'done' and be pruned."""
     kpi(env.conn, 2449, price_24h_80=145, p50=120)
     sends: list = []
     sh = shared_stub(env, sends)
-    sh.queue_to_sell(2449, "", None, None)
+    sh.queue_to_sell(2449, "", market=HOME)
+    # added an hour ago and posted 5 s later (no sleep: the clock of the
+    # posts and of the queue has a resolution of one second)
+    env.conn.execute("UPDATE my_sell_queue SET added_at = added_at - 3600")
+    env.conn.commit()
     added = env.conn.execute("SELECT added_at FROM my_sell_queue").fetchone()[0]
     env.conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, suffix,"
                      " quantity, unit_price, imported_at, market) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -296,13 +307,11 @@ def test_E2_readding_an_item_already_posted_reaches_the_addon(env):
     env.conn.commit()
     manual_send(env)
     assert "itemID = 2449" not in lua_block(env.folder, "sellQueue")   # done: left out
-    time.sleep(1.1)                       # added_at has a resolution of one second
-    sh.queue_to_sell(2449, "", None, None)    # sell the 3,902 left
+    sh.queue_to_sell(2449, "", market=HOME)    # sell the 3,902 left
     sh.store.late.wait(10)
     assert "itemID = 2449" in lua_block(env.folder, "sellQueue")
 
 
-@e0("F7", "A1")
 def test_F7_clearing_the_queue_asks_first(env, no_dialogs):
     from auction_forever.gui.page_sellqueue import SellQueuePage
     sellqueue.add(env.conn, REGION, HOME, 2449, "", None, None, now=T0)
@@ -312,7 +321,6 @@ def test_F7_clearing_the_queue_asks_first(env, no_dialogs):
     assert no_dialogs and len(queue_rows(env.conn)) == 1
 
 
-@e0("market", "A1")
 def test_market_queue_entry_belongs_to_the_row_market(env):
     """Decision 14: a My auctions row of an Alliance character (market_key
     pvp_alliance) queued while the app shows PvE Horde."""
@@ -335,21 +343,49 @@ def test_guard_queue_entry_without_price_travels_without_price(env):
 
 
 # -- B / D: the automatic buy list --------------------------------------------------------
-def flips(conn):
-    kpi(conn, 2449, grade="C", price_24h_80=145, p50=120, flip_ok=1, flip_max_buy=59,
-        flip_units=4302, flip_resell=146, flip_profit=400000)
+def fresh_markets(conn, at=NOW - H):
+    """Both markets scanned at `at` (the data age of the automatic flips)."""
+    for house, faction, kind in ((1, "horde", "pve"), (2, "alliance", "pvp")):
+        conn.execute("INSERT OR REPLACE INTO houses (region, house_id, name, faction,"
+                     " server_type) VALUES (?,?,?,?,?)", (REGION, house, f"H{house}", faction,
+                                                          kind))
+        conn.execute("INSERT INTO snapshots (region, house_id, taken_at, auctions)"
+                     " VALUES (?,?,?,1)", (REGION, house, at))
+    conn.commit()
+
+
+def flips(conn, earthroot_grade="C"):
+    """Three clear flips with recent support, computed after a scan of an hour
+    ago: an Earthroot-like lot (grade C by default), a B of another market and
+    an A of the home market."""
+    fresh_markets(conn)
+    at = NOW - H // 2
+    kpi(conn, 2449, grade=earthroot_grade, price_24h_80=145, p50=120, flip_ok=1,
+        flip_max_buy=59, flip_units=4302, flip_resell=146, flip_profit=400000,
+        flip_support="supported", computed_at=at)
     kpi(conn, 3818, scope=OTHER, grade="B", price_24h_80=600, p50=580, flip_ok=1,
-        flip_max_buy=300, flip_units=900, flip_resell=590, flip_profit=200000)
+        flip_max_buy=300, flip_units=900, flip_resell=590, flip_profit=200000,
+        flip_support="supported", computed_at=at)
     kpi(conn, 2447, grade="A", price_24h_80=20, p50=18, flip_ok=1, flip_max_buy=10,
-        flip_units=50, flip_resell=19, flip_profit=4000)
+        flip_units=50, flip_resell=19, flip_profit=4000, flip_support="supported",
+        computed_at=at)
+
+
+@pytest.fixture
+def auto_on(monkeypatch):
+    """The automatic list turned on, with a budget that fits every flip."""
+    from auction_forever import buylist
+    monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
+    monkeypatch.setattr(buylist, "AUTO_BUDGET", 10**9)
+    monkeypatch.setattr(flipsupport, "ENABLED", True)
 
 
 def exported(conn, source=None):
     return [(r["market"], r["itemID"], r["maxPrice"], r["units"], r["source"])
-            for r in be.shopping(conn, REGION) if source is None or r["source"] == source]
+            for r in be.shopping(conn, REGION, HOME, NOW)
+            if source is None or r["source"] == source]
 
 
-@e0("B-default", "B1")
 def test_B_automatic_buy_list_is_off_by_default():
     """Decision 2: off by default, also in existing installations (a config
     without the key, see the guard below, gets the default)."""
@@ -357,22 +393,20 @@ def test_B_automatic_buy_list_is_off_by_default():
     assert tuning.clean({})["flip_auto_buy_list"] is False
 
 
-@e0("B-filter", "B1")
-def test_B_automatic_buy_list_when_on_takes_only_home_market_confidence_A(env, monkeypatch):
+def test_B_automatic_buy_list_when_on_takes_only_home_market_confidence_A(env, auto_on):
     """Decision 2: when turned on, only what passes every guarantee at once:
     own market, confidence A, flip_ok (and recent support, fresh data...)."""
-    monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
     flips(env.conn)
     assert [(m, i) for m, i, *_ in exported(env.conn, "flip")] == [(HOME, 2447)]
 
 
-@e0("D", "B1")
-def test_D_deleted_manual_entry_does_not_come_back_as_a_flip(env, monkeypatch):
+def test_D_deleted_manual_entry_does_not_come_back_as_a_flip(env, auto_on):
     """Decision 10: deleting an entry means 'I no longer want this trade':
     the automatic flip of the same key does not reappear (59c x 4,302 after a
-    manual 40c x 100)."""
-    monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
-    flips(env.conn)
+    manual 40c x 100). The flip is confidence A here, so only the exclusion
+    keeps it away."""
+    flips(env.conn, earthroot_grade="A")
+    assert (HOME, 2449, 59, 4302, "flip") in exported(env.conn)
     store = WatchlistStore(env.path)
     store.add_shopping(REGION, HOME, 2449, "", 40, 100, 80, note="my decision")
     assert (HOME, 2449, 40, 100, "list") in exported(env.conn)
@@ -380,15 +414,13 @@ def test_D_deleted_manual_entry_does_not_come_back_as_a_flip(env, monkeypatch):
     assert not [r for r in exported(env.conn) if r[1] == 2449]
 
 
-def test_guard_manual_entry_wins_over_the_flip_of_the_same_key(env, monkeypatch):
+def test_guard_manual_entry_wins_over_the_flip_of_the_same_key(env, auto_on):
     """Guard (decision 10): while the manual entry exists the flip never widens it."""
-    monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
-    flips(env.conn)
+    flips(env.conn, earthroot_grade="A")
     WatchlistStore(env.path).add_shopping(REGION, HOME, 2449, "", 40, 100, 80)
     assert [r for r in exported(env.conn) if r[1] == 2449] == [(HOME, 2449, 40, 100, "list")]
 
 
-@e0("B1-notice", "B1")
 def test_B1_methodology_says_the_automatic_list_is_off_by_default():
     """Decisions 2 and 13: the methodology explains the change where it
     describes the flips sent to the buy list."""
@@ -628,10 +660,13 @@ def run(conn, scope, computed_at, started_at=None):
 
 
 def aged_market(conn, scan_at, computed_at, scope=HOME, house_id=1, item=2589):
+    """A market whose statistics run (computed_at) read scans up to scan_at;
+    the run records that scan in its rows (item_kpis.snapshot_at, PR A0)."""
     faction = scope.split("_")[1]
     house(conn, house_id, faction, scope.split("_")[0])
     scan(conn, house_id, scan_at)
-    kpi(conn, item, scope=scope, computed_at=computed_at, price_8h_80=1000, p50=1000)
+    kpi(conn, item, scope=scope, computed_at=computed_at, price_8h_80=1000, p50=1000,
+        snapshot_at=scan_at)
     run(conn, scope, computed_at)
     conn.commit()
 
@@ -640,7 +675,6 @@ def snapshot_at(conn, scope=HOME, now=NOW):
     return be.collect(conn, REGION, HOME, now=now)["markets"][scope].get("marketSnapshotAt")
 
 
-@e0("F9-reexport", "A0")
 def test_F9_reexport_does_not_make_the_data_younger(env):
     """Report 45 F9: the market's age is the scan its statistics used; writing
     Data.lua again changes generatedAt only."""
@@ -652,7 +686,6 @@ def test_F9_reexport_does_not_make_the_data_younger(env):
     assert again["markets"][HOME].get("marketSnapshotAt") == T0 - 600
 
 
-@e0("F9-recompute", "A0")
 def test_F9_recompute_over_the_same_scans_does_not_make_the_data_younger(env):
     """The statistics computed now (computed_at = now) from scans 3 days old."""
     aged_market(env.conn, scan_at=T0 - 600, computed_at=NOW - 60)
@@ -660,7 +693,6 @@ def test_F9_recompute_over_the_same_scans_does_not_make_the_data_younger(env):
     assert snapshot_at(env.conn) == T0 - 600
 
 
-@e0("F9-download", "A0")
 def test_F9_download_without_recompute_does_not_make_the_data_younger(env):
     """A scan downloaded after the run is not the run's: never the newest scan
     of the database when it is newer than the run."""
@@ -670,7 +702,6 @@ def test_F9_download_without_recompute_does_not_make_the_data_younger(env):
     assert snapshot_at(env.conn) == T0 - 600
 
 
-@e0("F9-other", "A0")
 def test_F9_another_market_update_does_not_make_this_market_younger(env):
     aged_market(env.conn, scan_at=T0 - 600, computed_at=T0, scope=HOME, house_id=1)
     aged_market(env.conn, scan_at=NOW - 900, computed_at=NOW - 300, scope=OTHER, house_id=2,

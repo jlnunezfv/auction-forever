@@ -517,9 +517,23 @@ class MarketData(DashboardData):
             r["for_sale"] = "no" if not low else ("yes" if low <= r["max_price"] else "above")
         return rows
 
+    def prepared_for_addon(self, home: str = "") -> dict:
+        """What the next export sends to the Buy tab of Price Broker Forever,
+        grouped, and what is held back with the reason (buylist.prepared)."""
+        from . import buylist
+        conn = self._connect()
+        if conn is None:
+            return {"rows": [], "groups": {k: [] for k, _ in buylist.GROUPS}, "auto": False,
+                    "last_written": None}
+        try:
+            return buylist.prepared(conn, self.region, home)
+        finally:
+            conn.close()
+
     def sell_queue(self, market: str | None = None) -> list[dict]:
         """The sell queue in order (sellqueue.entries): market, item_id, suffix,
-        name, units, price, position, added_at, posted (units posted since)."""
+        name, units, price (stored, not sent), position, added_at, armed_at,
+        posted (units posted since it was armed)."""
         from . import sellqueue
         conn = self._connect()
         if conn is None:
@@ -742,25 +756,36 @@ class WatchlistStore:
     def add_shopping(self, region: str, market: str, item_id: int, suffix: str,
                      max_price: int, units: int | None = None, resell: int | None = None,
                      note: str = "") -> None:
-        """Put an item on the buy list sent to the Buy tab of Price Broker Forever."""
+        """Put an item on the buy list sent to the Buy tab of Price Broker Forever.
+        Adding it yourself ends an exclusion of the same key (buylist.py)."""
+        from . import buylist
+        self._write(buylist.UNEXCLUDE_SQL,
+                    buylist.unexclude_args(region, market, item_id, suffix or ""))
         self._write("INSERT OR REPLACE INTO my_shopping (region, market, item_id, suffix,"
                     " max_price, units, resell, note, added_at) VALUES (?,?,?,?,?,?,?,?,?)",
                     (region, market, item_id, suffix or "", int(max_price),
                      units, resell, note, int(time.time())))
 
     def remove_shopping(self, region: str, market: str, item_id: int, suffix: str = "") -> None:
+        """Take an entry off the buy list. It means "I no longer want this
+        trade": the automatic flip of the same key is excluded (buylist.py,
+        report 45 decision 10)."""
+        from . import buylist
+        self._write(buylist.EXCLUDE_SQL,
+                    buylist.exclude_args(region, market, item_id, suffix or ""))
         self._write("DELETE FROM my_shopping WHERE region = ? AND market = ? AND item_id = ?"
                     " AND suffix = ?", (region, market, item_id, suffix or ""))
 
     # -- sell queue (sellqueue.py), sent to the sell tab of Price Broker Forever
     def add_to_sell_queue(self, region: str, market: str, item_id: int, suffix: str = "",
-                          units: int | None = None, price: int | None = None) -> None:
-        """Put an item at the end of the sell queue (units None = all you hold,
-        price None = the price Price Broker suggests). An item already queued
-        keeps its place and gets the new units and price."""
+                          units: int | None = None) -> None:
+        """Put an item at the end of the sell queue of `market` (units None =
+        all you hold; never a price: the addon decides it live). An item
+        already queued is kept as it is, unless it was posted already: then
+        it is queued again (sellqueue.ADD_SQL)."""
         from . import sellqueue
         self._write(sellqueue.ADD_SQL,
-                    sellqueue.add_args(region, market, item_id, suffix, units, price))
+                    sellqueue.add_args(region, market, item_id, suffix, units))
 
     def remove_from_sell_queue(self, region: str, market: str, item_id: int,
                                suffix: str = "") -> None:

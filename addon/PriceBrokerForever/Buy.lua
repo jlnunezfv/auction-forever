@@ -200,9 +200,12 @@ function Buy.InfoBlocks(e, now)
     local app = ns.Data:App()
     local entry = ns.Data:Entry(e.itemID, e.suffix or "", e.market)
     local blocks = {}
-    local age = app and app.generatedAt and ns.FormatAge(now - app.generatedAt) or "?"
+    local age, kind = nil, "unknown"
+    if app then   -- PR A0: the age of the newest scan of this entry's market
+        age, kind = ns.Data:MarketAge(e.market, now)
+    end
     blocks[#blocks + 1] = { kind = "header", text = "What the app knows", icon = "market",
-                            right = ns.Data.MarketName(e.market) .. ", data " .. age .. " old" }
+                            right = ns.Data.MarketName(e.market) .. ", " .. ns.Data.AgeWords(age, kind, true) }
     local seen = entry and entry.minNow and entry.minNow > 0 and entry.minNow or nil
     local function m(v)
         return v and v > 0 and money(v) or "-"
