@@ -23,8 +23,9 @@ The Buy tab of the game gets, in this order of precedence:
 Exclusions (buy_exclusions): removing an entry of the buy list records
 "I no longer want this trade" for its market + item + suffix + intent. The
 automatic flip of that key is not sent while the exclusion lasts. It ends
-when you add the item again yourself, or after EXCLUDE_DAYS (0 = only when
-you add it again). It does NOT end when the statistics change: a new run of
+when you add the item again yourself (EXCLUDE_DAYS = 0, the default: it
+never ends by itself, report 45 decisions 7 and 10), or after EXCLUDE_DAYS
+when that setting is above 0. It does NOT end when the statistics change: a new run of
 the statistics is not new evidence you have seen and accepted (decision 7:
 what you turned down never comes back by itself as a recommendation).
 
@@ -45,7 +46,7 @@ from . import markets
 AUTO_MAX_AGE_H = 6.0   # automatic flips: market data no older than this (hours)
 AUTO_BUDGET = 0        # automatic flips: most gold in total (copper); 0 = none is sent
 AUTO_GRADES = ("A",)   # fixed (decision 2): confidence A only
-EXCLUDE_DAYS = 7       # a removed entry keeps its automatic flip away this long; 0 = until re-added
+EXCLUDE_DAYS = 0       # a removed entry keeps its automatic flip away this long; 0 = until re-added
 
 RESALE, CRAFT = "resale", "craft"
 
@@ -57,6 +58,17 @@ UNEXCLUDE_SQL = ("DELETE FROM buy_exclusions WHERE region = ? AND market = ? AND
 # The groups of the "Prepared for addon" view, in order.
 GROUPS = (("list", "Added by you"), ("craft", "For crafting"), ("flip", "Flips (automatic)"),
           ("blocked", "Held back (not sent)"))
+
+
+def exclusion_note() -> str:
+    """What removing an entry does to its automatic flip, for the remove
+    dialogs and messages of the buy list (independent review of PR B1, P2-4)."""
+    days = float(EXCLUDE_DAYS or 0)
+    until = (f"until you add the item again yourself or for {days:g} days" if days > 0
+             else "until you add the item again yourself")
+    return ("Removing an entry means you no longer want that trade: an automatic flip of the"
+            f" same item is not sent again {until} (Settings, Flipping). Crafting reagents"
+            " are not affected.")
 
 
 def exclude_args(region: str, market: str, item_id: int, suffix: str = "",

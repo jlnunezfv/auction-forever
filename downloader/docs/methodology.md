@@ -346,13 +346,14 @@ clear (flip_ok), recent support of the resale price confirmed (below; with that 
 flip is sent), market data no older than 6 h (the newest scan of the
 auction house at or before the statistics run, the strictest measure until the app records
 the exact scan a run used; unknown: not sent), a known number of units, within
-0 (none) (most to pay x units, highest expected profit first; 0 = none is
-sent), no entry of yours for the same auction house + item + suffix (an automatic flip never
+0 (none) (most to pay x units of the automatic flips on the list at one time,
+highest expected profit first; it caps what is on the list at once, not a daily spend; 0 = none
+is sent), no entry of yours for the same auction house + item + suffix (an automatic flip never
 widens a limit you set: your entry is sent, the flip is not) and no exclusion. **Exclusion**:
 removing an entry of the buy list means you no longer want that trade, so the automatic flip
-of the same auction house + item + suffix (resale intent) is not sent for
-7 days (0 = until you add it again) or until you add the item again
-yourself. A new statistics run does not end it: new numbers are not a decision of yours.
+of the same auction house + item + suffix (resale intent) is not sent again until you add
+the item again yourself (0 days; 0, the default, = it never ends by
+itself; above 0 it ends after that many days). A new statistics run does not end it: new numbers are not a decision of yours.
 Crafting reagents are a separate intent and never excluded. **Add anyway**: adding a flip
 that Flips marks Skip is a manual exception; the entry keeps the reason it was skipped in
 its note. **Prepared for addon** (Buy, Buy list) lists exactly what the next export writes
