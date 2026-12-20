@@ -1,0 +1,58 @@
+CASE queue_price=None app=FLOOR live=500
+  queue_price: None
+  selectedQueue: False
+  suggested: None
+  waitSuggested: True
+  box_price: None
+  reason_line: Why: Wait: the app's floor (M(800)) is above the cheapest auction (M(500)); 50 units are listed under M(800); buyers take about 10 an hour. Type a price to post anyway.
+  postTone: wait
+  button: Type a price
+------------------------------------------------------------
+CASE queue_price=1450 app=FLOOR live=500
+  queue_price: 1450
+  selectedQueue: True
+  suggested: 1450
+  waitSuggested: False
+  box_price: 1450
+  reason_line: Why: the price you set in the app's sell queue.
+  postTone: None
+  button: Post
+  journal_last: 2|3255c447b900:6955b900-1-8d:1|3255c447b900:6955b900-1-8d:o1||1767225600|0|Tester-Testrealm|1767225600|pve_horde|2589||499|1767225600|POST|1450|8||smart|8743a242|APP_QUEUE_PRICE|POST|1450|27|8|smart|8743a242|1|sent|||test||1767222000|0|||1767225600|1//00001505//|50|0|0|||0|explicit|post|27|27|0|0||1767225600|0|
+  posts_sent: 1
+------------------------------------------------------------
+CASE queue_price=600 app=FLOOR live=500
+  queue_price: 600
+  selectedQueue: True
+  suggested: 600
+  waitSuggested: False
+  box_price: 600
+  reason_line: Why: the price you set in the app's sell queue.
+  postTone: None
+  button: Post
+  journal_last: 2|7aa05d83b900:6955b900-1-f3:1|7aa05d83b900:6955b900-1-f3:o1||1767225600|0|Tester-Testrealm|1767225600|pve_horde|2589||499|1767225600|POST|600|8||smart|8743a242|APP_QUEUE_PRICE|POST|600|27|8|smart|8743a242|1|sent|||test||1767222000|0|||1767225600|1//00001505//|50|0|0|||0|explicit|post|27|27|0|0||1767225600|0|
+  posts_sent: 1
+------------------------------------------------------------
+CASE queue_price=None app=WAIT_TIMING live=950
+  queue_price: None
+  selectedQueue: False
+  suggested: 949
+  waitSuggested: False
+  box_price: 949
+  reason_line: Why: the cheapest auction is below the app price: undercut it.
+  postTone: wait
+  button: Post
+  journal_last: 2|eaa2b724b900:6955b900-1-9b:1|eaa2b724b900:6955b900-1-9b:o1||1767225600|1|Tester-Testrealm|1767225600|pve_horde|2589||949|1767225600|POST|949|8||smart|8743a242|BASE_UNDERCUT|POST|949|27|8|smart|8743a242|1|sent|||test||1767222000|0|||1767225600|1//00001505//|0|0|0|||0|explicit|post|27|27|0|0||1767225600|0|
+  posts_sent: 1
+------------------------------------------------------------
+CASE queue_price=700 app=WAIT_TIMING live=950
+  queue_price: 700
+  selectedQueue: True
+  suggested: 700
+  waitSuggested: False
+  box_price: 700
+  reason_line: Why: the price you set in the app's sell queue.
+  postTone: wait
+  button: Post
+  journal_last: 2|043e23cdb900:6955b900-1-28:1|043e23cdb900:6955b900-1-28:o1||1767225600|0|Tester-Testrealm|1767225600|pve_horde|2589||949|1767225600|POST|700|8||smart|8743a242|APP_QUEUE_PRICE|POST|700|27|8|smart|8743a242|1|sent|||test||1767222000|0|||1767225600|1//00001505//|0|0|0|||0|explicit|post|27|27|0|0||1767225600|0|
+  posts_sent: 1
+------------------------------------------------------------

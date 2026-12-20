@@ -1,0 +1,40 @@
+
+=== A/E: Today 'Add the Sell rows to the sell queue' over existing entries ===
+before : [('pve_horde', 2449, None, None, 1, 0, 0), ('pve_horde', 765, None, 50, 2, 60, 0)] (market, item, units, price, position, added-T0 s, posted)
+Today rows: [('Let it expire, then repost', 2772, 5, 610), ('Sell', 2449, 4302, 145), ('Sell', 765, 20, 45)]
+after  : [('pve_horde', 2449, None, 145, 1, 0, 0), ('pve_horde', 765, None, 45, 2, 60, 0), ('pve_horde', 2772, None, 610, 3, 259200, 0)]
+exports triggered by the button: 1
+Data.lua sellQueue:
+   { market = "pve_horde", itemID = 2449, suffix = "", units = nil, price = 145, added = 1797492633, name = "" },
+       { market = "pve_horde", itemID = 765, suffix = "", units = nil, price = 45, added = 1797492693, name = "" },
+       { market = "pve_horde", itemID = 2772, suffix = "", units = nil, price = 610, added = 1797751833, name = "" },
+
+=== E2: re-adding an item already posted (added_at kept) ===
+queue in DB after a manual send: [('pve_horde', 2449, None, 145, 1, 259200, 400)]
+Data.lua sellQueue: (empty)
+after re-adding at 46c: [('pve_horde', 2449, None, 46, 1, 259200, 400)] -> is_done: [True]
+Data.lua sellQueue after the re-add (sent): (empty)
+
+=== C: remove / clear in the Sell queue and the Buy list do not re-send Data.lua ===
+sends after add_shopping (manual buy list add): 0 (0 = not sent)
+DB after remove: [] (0,)
+exports triggered by the removals: 0
+Data.lua unchanged after removal: True
+  sellQueue: { market = "pve_horde", itemID = 2449, suffix = "", units = nil, price = 145, added = 1797751833, name = "" },
+  shopping : { market = "pve_horde", itemID = 765, suffix = "", maxPrice = 40, units = 100, resell = 80, name = "", source = "list", added = 1797751833 },
+
+=== D: removing a manual buy entry lets the automatic flip of the same key reappear ===
+  with manual  : {'market': 'pve_horde', 'itemID': 2449, 'maxPrice': 40, 'units': 100, 'resell': 80, 'source': 'list'}
+  with manual  : {'market': 'pvp_alliance', 'itemID': 3818, 'maxPrice': 300, 'units': 900, 'resell': 590, 'source': 'flip'}
+  after remove : {'market': 'pve_horde', 'itemID': 2449, 'maxPrice': 59, 'units': 4302, 'resell': 146, 'source': 'flip'}
+  after remove : {'market': 'pvp_alliance', 'itemID': 3818, 'maxPrice': 300, 'units': 900, 'resell': 590, 'source': 'flip'}
+  app Buy list rows (my_shopping): 0 | exported shopping rows: 2
+
+=== Budget line and market of queue entries ===
+after automatic export, 'budget =' in Data.lua: True
+after manual send, 'budget =' in Data.lua: False
+queue entry stored for the auction of pvp_alliance: [('pve_horde', 2772, None, 610, 1, 259200, 0)]
+
+=== Race: a list change queued as a late write, export runs first ===
+late writes unfinished: 1 | Data.lua sellQueue: (empty)
+DB after the late write landed: [(2449, 145)] | new exports: 0

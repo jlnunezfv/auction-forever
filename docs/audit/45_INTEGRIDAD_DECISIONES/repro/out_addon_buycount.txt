@@ -1,0 +1,6 @@
+manual entry: remaining before buying = 100
+manual entry: remaining after buying 100 = 0
+same item now as flip: remaining = 4302 (units already bought of this item: 100)
+manual entry re-saved (new added): remaining = 100
+flip 2592 after buying its 50: remaining = 0
+flip 2592 back at the next load: remaining = 50
