@@ -77,8 +77,8 @@ viejo o bajo el suelo) y comprar grandes lotes automáticos sin revalidar. **Ear
 causó la Sell queue.** Las publicaciones del 18-12 llevan los códigos `USER_MODE, FLIP_RESALE`,
 no `APP_QUEUE_PRICE` (doc 44 §2). La compra sí vino del flip automático, que PR #148 habría
 bloqueado. **Impacto histórico real (§9.1, solo lectura):** 0 publicaciones con precio de la
-cola registrado (cota inferior); 3 compras automáticas (4.495 uds, 42g 10s 86c), ninguna de grado
-C (Earthroot era B); ninguna pérdida realizada demostrable. Earthroot cuesta hoy 86s 04c de
+cola registrado (cota inferior); 3 compras automáticas (4.495 uds, 42g 10s 86c); ninguna de grado C
+entre las 2 con evidencia de confianza (Earthroot era B; 12027 sin foto); ninguna pérdida realizada demostrable. Earthroot cuesta hoy 86s 04c de
 depósitos y tiene ≈15g 92s inmovilizados (4.302 uds sin vender).
 
 **Hoy, sin código (§12; el orden importa).**
@@ -694,7 +694,7 @@ Earthroot (el código del repositorio no se llevó a la VM) y `flipresults` por 
 | Cola y lista de compra actuales | `my_sell_queue` vacía, `my_shopping` vacía | Foto del momento |
 | Motivos de las decisiones | `FLOOR_WAIT`/WAIT 212; `BASE_UNDERCUT` POST 36; `USER_MODE,FLIP_RESALE` POST 21 (Earthroot); `APP_PRICE` POST 13; resto menores | — |
 | Compras por origen | craft 2 (176 uds, 17g 75s 44c); lista manual 1 (2 uds, 28c); **flip automático 3 (4.495 uds, 42g 10s 86c)** | `buy_for` |
-| Grado de confianza de las compras automáticas | 7971: **A** (192 @ 11s86c, objetivo 15s53c); 12027: sin foto; **Earthroot 2449: B** (4.302 @ 37c, objetivo 1s46c). **Ninguna compra automática fue de grado C** | Una foto de `kpi_snapshots` por día |
+| Grado de confianza de las compras automáticas | 7971: **A** (192 @ 11s86c, objetivo 15s53c); 12027: sin foto; **Earthroot 2449: B** (4.302 @ 37c, objetivo 1s46c). **No se ha identificado ninguna compra C entre las que tienen evidencia de confianza** (12027 no tiene foto: su grado es desconocido; corrección F11) | Una foto de `kpi_snapshots` por día |
 | Compras con recomendaciones obsoletas | No medible: `my_buy_tries` con `result='bought'` no tiene `data_at` | — |
 | Bloqueadas por PR #148 | Earthroot: sí (`low_volume`, ya reconstruido en el doc 44). 7971 y 12027: **no evaluado** | — |
 
@@ -706,7 +706,16 @@ Earthroot (el código del repositorio no se llevó a la VM) y `flipresults` por 
 | 7971 | No separable | 3g 03s 50c (de todo el artículo) | Parte de lo no vendido | Mezclado con existencias anteriores: 134 vendidas (neto 23g 09s 37c), 895 expiradas, 98 canceladas |
 | Earthroot 2449 | **0 hasta hoy** (nada vendido) | **86s 04c** (20 publicaciones, 8.604 uds, todas a 1s46c, 2 h, `price_mode` flip; 38 correos de expiración) | **≈15g 92s** (las 4.302 siguen: 300 en bolsas, 4.002 en el correo) | Ninguna venta a 1s46c |
 
-No hay pérdida realizada demostrable en ninguna de las tres. El coste real de Earthroot hoy es
+No hay pérdida realizada demostrable en ninguna de las tres. **Corrección F11:** el script
+`queries/retro_readonly.py` sumaba antes `loss` y `unsold` en una sola cifra de "pérdida"; un
+flip `unsold` puede conservar unidades y tener `closed_at = None` (`flipresults.py:194-218`). Ahora
+se separan pérdida realizada en cierres, depósitos, capital pendiente (coste de lo que sigue en
+posesión) y unidades pendientes; el valor estimado del inventario y la pérdida potencial no se
+suman a ninguna de ellas. La evaluación de PR #148 forzaba antigüedad cero (`bought_at` como fin
+de ventana y como `now`): ahora distingue "al recomendar" (escaneo usado, si se recupera) y "al
+comprar" (último escaneo antes de la compra) y marca como aproximación lo que no se conoce. Las
+cifras de esta sección se obtuvieron con consultas directas, no con esa función, así que no
+cambian; la reevaluación de 7971 y 12027 sigue pendiente. El coste real de Earthroot hoy es
 depósitos (≈86s) más capital bloqueado (≈15g 92s, a coste); si se vende por debajo de 37c habrá
 pérdida realizada, todavía no.
 
@@ -1007,7 +1016,7 @@ automática.
 
 ---
 
-## 13. Decisiones de producto necesarias
+## 13. Decisiones de producto (preguntas originales; respuestas del PO en §16)
 
 1. ¿Aprobar el **principio** de §1?
 2. Flips automáticos: ¿**desactivados por defecto** (recomendado) y bandeja con aceptación? ¿Se
@@ -1097,3 +1106,73 @@ Los puntos débiles estaban en el plan, las medidas provisionales y la coherenci
 Las objeciones propias previas (no independientes) se integraron en §5-§8.
 
 ---
+
+---
+
+## 16. Decisiones del PO y observaciones de su revisión (2026-12-20 07:49 UTC)
+
+El PO aprobó el diagnóstico de A–E y autorizó la **fase 1** de correcciones en ramas y PR
+independientes, **sin merge, sin publicación, sin instalación y sin tocar sus datos reales ni su
+configuración**. Este apartado prevalece sobre §5–§8, §11 y §13 donde difieran.
+
+### 16.1 Decisiones (resumen fiel)
+
+| # | Decisión |
+|---|---|
+| 1 | Principio de §1 aprobado. Toda decisión conserva procedencia, antigüedad, intención y condiciones económicas; nada automático sustituye en silencio una decisión expresa |
+| 2 | Lista automática **desactivada por defecto, también en instalaciones existentes**, con aviso único; no se intenta deducir un ON explícito. Flips es la bandeja principal (no hay segunda bandeja). Si se reactiva, solo entra lo que cumpla a la vez: mercado propio, confianza A, `flip_ok`, soporte reciente PR #148 válido, datos vigentes, límites de cantidad y presupuesto, y ninguna exclusión vigente del usuario. Si faltan garantías, la opción queda deshabilitada o limitada con explicación. B sigue disponible para aceptación manual |
+| 3 | Modos de cola: **Live** (predeterminado), **Minimum**, **Manual**. Suggested es solo referencia. Sin más modos sin justificación |
+| 4 | Con Wait, suelo vulnerado o incompatibilidad: caja vacía; mostrar recomendación, motivo del Wait, precio manual, su edad, diferencia con el mercado y riesgo; "Use my price" = intervención consciente **registrada**. Minimum bajo el recomendado → Wait + diferencia + "Use minimum price"; nunca prerrelleno silencioso ni suponer demanda |
+| 5 | Caducidades provisionales: flip automático 6 h desde los datos de mercado; flip aceptado revalidado en cada exportación y aviso a 12 h; referencia de venta aviso 24 h; precio manual aviso 72 h y reconfirmación a 14 d; entre mercados 6 h (ambos mercados); límites y cantidades manuales se conservan; cotizaciones en vivo 30 s. La pérdida de soporte invalida una recomendación automática antes de su límite |
+| 6 | Precio manual antiguo: se conserva; aviso a 72 h; reconfirmación explícita pasados 14 d; nunca pasa a Live ni se rebaja en silencio |
+| 7 | Skip: "Add anyway" como decisión manual diferenciada, con el motivo del bloqueo conservado en app y addon. Lo bloqueado por PR #148 nunca reaparece como recomendación positiva sin nueva evaluación válida. Se distinguen recomendación automática, aceptada, compra manual deliberada y excepción manual frente a una recomendación negativa. Los controles de flip no se aplican a materiales ni crafting |
+| 8 | Contador compartido por mercado + objeto + sufijo + intención. Reventa manual y flip comparten; crafting es otra intención. Editar precio, cambiar origen, borrar y re-añadir o recalcular estadísticas no reinicia lo comprado; solo una nueva intención explícita |
+| 9 | A1 deja de exportar los precios de cola existentes; se **conservan** en la BD, sin borrar ni convertir; se informa de que se usa Live. Con los modos nuevos, un precio antiguo no pasa a Manual activo sin evidencia de elección expresa |
+| 10 | **Modifica la propuesta:** un flip automático nunca amplía un límite manual. Autorizadas 100, compradas 40, flip de 4.302 → quedan 60; compradas 100 → quedan 0; el usuario amplía a 200 → quedan 100; 100 reventa + 50 crafting → desglose y consumo por intención. Se distinguen cantidad recomendada, autorizada, comprada, autorizada restante y adicional potencial. Borrar una entrada = "ya no quiero esta operación": política de exclusión que evite la reaparición automática sin bloquear decisiones futuras |
+| 11 | El botón masivo de Today excluye Buy, Alert, Repost lower, Priced low, "Let it expire, then repost" y todo lo que no sea vender inventario disponible. Lo relativo a subastas publicadas lleva a My auctions con su contexto. Resumen previo con nuevas, conservadas, omitidas y en conflicto |
+| 12 | FLIP_RESALE, urgente: el objetivo original es una referencia histórica de la inversión; no actúa como precio recomendado sin soporte reciente o sin datos para validarlo; se conserva el uso manual consciente; la app distingue objetivo original y recomendación de salida actual |
+| 13 | Aviso único al actualizar sobre B1 (qué, por qué, dónde se configura, cómo actualizar el addon, que lo manual y crafting se conserva) y explicación en Settings |
+| 14 | Cada operación pertenece al mercado de la fila; el mercado mostrado no la sustituye; si no se puede determinar, pedir selección o impedir la incorporación explicando el motivo |
+
+### 16.2 Observaciones de la revisión del PO
+
+**F9 — `dataAt` no es el escaneo [Verificado en código].** `broker_export.py:300-315` toma
+`max(computed_at)` de `item_kpis` como `markets[m].dataAt`; `kpis.py:924` pone
+`computed_at = now` y `kpis.py:1208` toma `now` del reloj de la ejecución; el Journal recupera
+`computedAt` de la ejecución (`decisionjournal.py:990-1009`). Cambiar `generatedAt` por
+`dataAt` (A0 original) evita el rejuvenecimiento al reexportar, pero **no** al recalcular sobre
+escaneos viejos. **A0 corregido:** distinguir `marketSnapshotAt` (último escaneo realmente usado
+por esa ejecución, por mercado), `computedAt`, `publishedAt`, `generatedAt` y `loadedAt` (cuando
+el addon lo pueda observar). Nunca tomar el último escaneo de la BD si es posterior a la
+ejecución; si no se conoce, antigüedad **desconocida**. Tests obligatorios: reexportar, recalcular
+con los mismos escaneos, descargar sin recalcular, actualizar otro mercado y procedencia
+desconocida: ninguno rejuvenece.
+
+**F10 — Rutas de FLIP_RESALE [Verificado en código].** `Data:FlipPrice` (`Data.lua:336-360`)
+mira primero `buyLog` (14 días) y, si no, `app.shopping` **sin caducidad propia**. Se usa en el
+modo de precio "flip" (`Data.lua:711-713`), en el botón "Flip price" (`UI.lua:1314-1325`), en
+la línea verde "Flip: resell at" (`UI.lua:2105-2109`), en el historial (`UI.lua:2085, 2095`), en
+`UI.lua:1802` y en el Journal (`FLIP_RESALE`, `Journal.lua:232-233`). Todas deben revalidarse
+igual (PR A2a). Además, una entrada de cola **sin precio** (Live) con el modo "flip" del addon
+seleccionado sigue publicando al objetivo de reventa: dejar de exportar el precio de cola (A1) no
+lo resuelve; lo resuelve A2a.
+
+**F11 — Retrospectiva y pérdidas.** Corregido en §9.1 (ver arriba) y en
+`queries/retro_readonly.py`.
+
+### 16.3 Fase 1 autorizada (sin merge)
+
+| PR | Alcance | Decisiones |
+|---|---|---|
+| E0 | Arnés de regresión: A–E y F1–F11 reproducibles como tests; fallos conocidos como `xfail(strict=True)` con id y PR que los resuelve | — |
+| A1 | Seguridad de la Sell queue: no exportar precios antiguos, sin sobrescrituras silenciosas, cantidades, re-altas, mercado de la fila, confirmación de alta masiva y de vaciado, conservar el original, sin doble alta de la primera fila de Today; investigar la atribución de publicaciones ajenas a una entrada | 9, 11, 14 |
+| B1 | Lista automática desactivada por defecto + aviso único + vista veraz "Prepared for addon" (no "Sent") con manual / crafting / flips / bloqueadas / estado de exportación conocido; sin reaparición de borrados; sin arquitectura de navegación nueva | 2, 7 (parte), 10 (parte), 13 |
+| A0 | Antigüedad real de los datos según F9, app + addon si hace falta, compatible con versiones antiguas sin inventar antigüedad | 5 (parte) |
+| A2a | Precio de reventa de flip seguro (decisión 12 + F10): referencia histórica salvo validación; recomendación actual con las protecciones existentes; la app exporta la evidencia (sin estadística compleja en Lua); uso manual consciente | 12 |
+| C1 | Sincronización fiable de listas (después de A0 o condicionado): todas las mutaciones, escrituras diferidas y en curso, fallos definitivos, orden, GUI frente a statsjob, dos procesos, ajustes viejos, presupuesto, recuperación, cierre con pendientes; una exportación obsoleta nunca puede quedar como la última efectiva; no decir Saved / Exported / Loaded sin evidencia | 1, 14 |
+
+**Fase 2 (diseñada, no autorizada):** B2 (revalidación completa, intención y contadores), A2b
+(editor Manual/Minimum y Journal ampliado), D (procedencia completa, revisiones y estados de
+sincronización), E1 (aceptación de punta a punta). **Iniciativa nueva en el backlog:**
+"Investment monitoring & exit strategy" (ver `docs/audit/desktop-ux/14_BACKLOG_UX.md`, UX-045).
+

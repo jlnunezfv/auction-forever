@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Auction Forever – UX audit prototype (fictitious data)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* Design tokens: docs/audit/desktop-ux/10_SISTEMA_VISUAL.md (from specialist C §5) */
+:root[data-theme="dark"]{
+ --bg-window:#17191e;--bg-surface:#1f2228;--bg-surface-alt:#24282f;--bg-sidebar:#111317;--bg-sidebar-sel:#2a2f39;
+ --border:#363b45;--border-strong:#767d8a;--text:#e6e8eb;--text-muted:#9aa1ac;--text-disabled:#6b7280;--text-on-sidebar:#c9cdd4;
+ --accent:#e0a93b;--accent-fg:#17191e;--accent-text:#e0a93b;--selection-bg:#3a3020;--pick-bg:#5c4a0a;
+ --positive:#5cc77a;--positive-bg:#1d3a26;--warning:#f0a03c;--warning-bg:#3f2c12;--negative:#f27066;--negative-bg:#43201e;
+ --info:#7aa7ff;--info-bg:#1e2a44;--chart-1:#338ced;--chart-2:#e76624;--chart-3:#00a888;--chart-volume:#5a6170}
+:root[data-theme="light"]{
+ --bg-window:#f4f5f7;--bg-surface:#fff;--bg-surface-alt:#f7f8fa;--bg-sidebar:#20242c;--bg-sidebar-sel:#343a46;
+ --border:#d9dce1;--border-strong:#8c929c;--text:#1d2129;--text-muted:#5f6673;--text-disabled:#8c929c;--text-on-sidebar:#d6d9df;
+ --accent:#c8922a;--accent-fg:#1d2129;--accent-text:#8a5a00;--selection-bg:#fbe7b5;--pick-bg:#ffe680;
+ --positive:#1f7a3a;--positive-bg:#e3f4e7;--warning:#a14a00;--warning-bg:#fdebd3;--negative:#b42318;--negative-bg:#fde2e0;
+ --info:#1d5fd1;--info-bg:#e6eefc;--chart-1:#2563eb;--chart-2:#c2410c;--chart-3:#0f766e;--chart-volume:#8c929c}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.35 "Segoe UI",system-ui,sans-serif;background:#0b0c0f;color:var(--text)}
+.proto{display:flex;min-height:100vh}
+/* prototype navigator (not part of the product) */
+.nav{width:250px;flex:none;background:#0b0c0f;color:#cfd3da;padding:10px 10px 30px;font-size:12px;overflow:auto;max-height:100vh;position:sticky;top:0}
+.nav h1{font-size:13px;margin:4px 0 2px;color:#fff}.nav p{margin:0 0 8px;color:#8a909a}
+.nav h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#e0a93b;margin:14px 0 4px}
+.nav a{display:block;color:#cfd3da;text-decoration:none;padding:3px 6px;border-radius:3px}
+.nav a.on,.nav a:hover{background:#2a2f39;color:#fff}
+.nav .tools{display:flex;gap:6px;margin:8px 0}.nav button{font:inherit;background:#1f2228;color:#ddd;border:1px solid #444;border-radius:3px;padding:2px 8px;cursor:pointer}
+.stage{flex:1;padding:16px;overflow:auto}
+.cap{color:#9aa1ac;font-size:12px;margin:0 0 8px;max-width:1440px}.cap b{color:#fff}
+/* app window */
+.win{width:1440px;height:880px;background:var(--bg-window);border:1px solid #000;display:flex;flex-direction:column;position:relative;overflow:hidden;box-shadow:0 6px 30px #0008}
+.fict{position:absolute;right:8px;bottom:6px;font-size:10px;letter-spacing:.08em;color:var(--text-muted);opacity:.85;border:1px dashed var(--border-strong);padding:1px 6px;border-radius:3px;z-index:9}
+.titlebar{height:28px;background:var(--bg-sidebar);color:var(--text-on-sidebar);display:flex;align-items:center;padding:0 10px;font-size:12px;flex:none}
+.titlebar .dots{margin-left:auto;letter-spacing:6px;color:#777}
+.topbar{height:40px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--border);background:var(--bg-surface)}
+.search{flex:0 0 330px;height:26px;border:1px solid var(--border-strong);border-radius:4px;padding:3px 8px;color:var(--text-muted);background:var(--bg-window)}
+.chip{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border:1px solid var(--border-strong);border-radius:10px;font-size:11.5px;white-space:nowrap}
+.chip.house{height:26px;border-radius:4px;font-weight:600}
+.ctx{margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.d-ok{background:var(--positive)}.d-warn{background:var(--warning)}.d-bad{background:var(--negative)}.d-info{background:var(--info)}
+.body{flex:1;display:flex;min-height:0}
+.side{width:200px;flex:none;background:var(--bg-sidebar);color:var(--text-on-sidebar);padding:8px 0;display:flex;flex-direction:column}
+.side .grp{font-size:10px;letter-spacing:.08em;color:#7d838e;padding:10px 14px 3px}
+.side .it{padding:6px 14px;display:flex;justify-content:space-between;font-size:13.5px;border-left:3px solid transparent}
+.side .it.on{background:var(--bg-sidebar-sel);border-left-color:var(--accent);color:#fff}
+.side .it small{color:#7d838e;font-size:10.5px}.side .badge{background:var(--accent);color:#17191e;border-radius:8px;padding:0 6px;font-size:10.5px;font-weight:700}
+.side .foot{margin-top:auto;padding:8px 14px;font-size:11px;color:#8a909a;border-top:1px solid #2a2f39}
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.subnav{display:flex;gap:2px;padding:0 14px;border-bottom:1px solid var(--border);background:var(--bg-surface);flex:none}
+.subnav span{padding:8px 12px;color:var(--text-muted);border-bottom:2px solid transparent}
+.subnav span.on{color:var(--accent-text);border-bottom-color:var(--accent);font-weight:600}
+.page{flex:1;padding:12px 16px 8px;overflow:hidden;display:flex;flex-direction:column;gap:8px;min-height:0}
+.h1{font-size:17px;font-weight:600;margin:0}.sub{color:var(--text-muted);margin:0}.sub a{color:var(--accent-text)}
+.row{display:flex;gap:8px;align-items:center}.grow{flex:1}.col{display:flex;flex-direction:column;gap:8px}
+.btn{height:26px;padding:0 12px;border-radius:4px;border:1px solid var(--border-strong);background:var(--bg-surface);color:var(--text);font:inherit;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.p{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);font-weight:600}
+.btn.d{color:var(--negative)}.btn.g{border-color:transparent;background:none;color:var(--accent-text)}
+.btn[disabled]{color:var(--text-disabled)}
+.banner{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:4px;border:1px solid}
+.b-warn{background:var(--warning-bg);border-color:var(--warning);color:var(--text)}.b-bad{background:var(--negative-bg);border-color:var(--negative)}
+.b-info{background:var(--info-bg);border-color:var(--info)}.b-ok{background:var(--positive-bg);border-color:var(--positive)}
+.banner .ic{font-weight:700}.b-warn .ic{color:var(--warning)}.b-bad .ic{color:var(--negative)}.b-info .ic{color:var(--info)}.b-ok .ic{color:var(--positive)}
+.banner .btn{margin-left:auto}
+.kpis{display:flex;gap:18px;padding:6px 10px;background:var(--bg-surface);border:1px solid var(--border);border-radius:4px;flex-wrap:wrap}
+.kpis div{white-space:nowrap}.kpis span{color:var(--text-muted);font-size:12px;margin-right:6px}.kpis b{font-weight:600}
+.card{background:var(--bg-surface);border:1px solid var(--border);border-radius:4px;padding:10px 12px}
+.card h3{margin:0 0 6px;font-size:13.5px}.card .muted{color:var(--text-muted)}
+table{border-collapse:collapse;width:100%;background:var(--bg-surface);font-variant-numeric:tabular-nums}
+.tw{border:1px solid var(--border);border-radius:4px;overflow:hidden;flex:none}
+th{background:var(--bg-surface-alt);color:var(--text-muted);font-weight:600;font-size:12px;text-align:left;padding:5px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:4px 8px;border-bottom:1px solid var(--border);height:26px;white-space:nowrap}
+td.n,th.n{text-align:right}tr.sel td{background:var(--selection-bg)}tr.sel td:first-child{box-shadow:inset 3px 0 var(--accent)}
+tr.dim td{color:var(--text-muted)}
+.pos{color:var(--positive)}.neg{color:var(--negative)}.warn{color:var(--warning)}.info{color:var(--info)}.muted{color:var(--text-muted)}
+.v{display:inline-block;min-width:54px;text-align:center;font-weight:700;font-size:11px;padding:1px 6px;border-radius:3px;border:1px solid}
+.v.buy,.v.sell{color:var(--positive);border-color:var(--positive);background:var(--positive-bg)}
+.v.wait,.v.repost{color:var(--warning);border-color:var(--warning);background:var(--warning-bg)}
+.v.skip{color:var(--negative);border-color:var(--negative);background:var(--negative-bg)}
+.v.keep,.v.hold{color:var(--info);border-color:var(--info);background:var(--info-bg)}
+.conf{display:inline-block;width:18px;text-align:center;border:1px solid var(--border-strong);border-radius:3px;font-size:11px;font-weight:700}
+.conf.A{color:var(--positive);border-color:var(--positive)}.conf.B{color:var(--info);border-color:var(--info)}.conf.C{color:var(--warning);border-color:var(--warning)}
+.split{display:flex;gap:10px;flex:1;min-height:0}.split>.left{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.panel{width:370px;flex:none;background:var(--bg-surface);border:1px solid var(--border);border-radius:4px;padding:10px 12px;overflow:hidden;display:flex;flex-direction:column;gap:8px}
+.panel h2{font-size:15px;margin:0}.panel .lv{font-size:10px;letter-spacing:.08em;color:var(--text-muted);text-transform:uppercase;margin-top:2px}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:3px 8px;font-size:12.5px}.kv div:nth-child(odd){color:var(--text-muted)}
+.bar{height:8px;background:var(--bg-surface-alt);border-radius:4px;overflow:hidden;border:1px solid var(--border)}.bar i{display:block;height:100%;background:var(--positive)}
+.steps{display:flex;gap:0;align-items:center;font-size:12px}
+.steps span{padding:3px 8px;border:1px solid var(--border-strong);color:var(--text-muted)}.steps span:first-child{border-radius:4px 0 0 4px}.steps span:last-child{border-radius:0 4px 4px 0}
+.steps span.done{color:var(--positive);border-color:var(--positive)}.steps span.now{color:var(--accent-fg);background:var(--accent);border-color:var(--accent);font-weight:600}
+.steps span.bad{color:var(--negative);border-color:var(--negative)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.nba{border:1px solid var(--accent);background:linear-gradient(90deg,var(--selection-bg),var(--bg-surface) 60%);border-radius:4px;padding:10px 12px;display:flex;gap:12px;align-items:center}
+.nba .t{font-size:15px;font-weight:600}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--border)}.tabs span{padding:5px 10px;color:var(--text-muted);border-bottom:2px solid transparent}.tabs span.on{color:var(--text);border-bottom-color:var(--accent);font-weight:600}
+.sect{font-size:11px;letter-spacing:.07em;color:var(--text-muted);text-transform:uppercase;margin:4px 0 0}
+.toast{position:absolute;right:20px;bottom:36px;background:var(--bg-surface);border:1px solid var(--positive);border-radius:4px;padding:7px 12px;box-shadow:0 4px 18px #0007}
+.modal-bg{position:absolute;inset:0;background:#0009;display:flex;align-items:center;justify-content:center;z-index:5}
+.modal{width:560px;background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.chart{height:150px;border:1px solid var(--border);border-radius:4px;background:var(--bg-surface)}
+.cur img{width:1440px;display:block;border:1px solid #000}
+.statusbar{height:22px;flex:none;border-top:1px solid var(--border);background:var(--bg-surface);font-size:11.5px;color:var(--text-muted);display:flex;align-items:center;gap:16px;padding:0 10px}
+/* alt C */
+.modes{display:flex;gap:2px}.modes span{padding:6px 14px;border-radius:4px;color:var(--text-muted);font-weight:600}.modes span.on{background:var(--selection-bg);color:var(--accent-text)}
+.lens{display:flex;gap:6px;flex-wrap:wrap}.lens span{padding:3px 10px;border:1px solid var(--border-strong);border-radius:12px;font-size:12px}.lens span.on{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);font-weight:600}
+.palette{position:absolute;left:50%;top:70px;transform:translateX(-50%);width:620px;background:var(--bg-surface);border:1px solid var(--accent);border-radius:6px;box-shadow:0 10px 40px #000a;z-index:6}
+.palette input{width:100%;border:0;border-bottom:1px solid var(--border);background:none;color:var(--text);font:inherit;font-size:15px;padding:10px 12px}
+.palette div{padding:6px 12px}.palette div.sel{background:var(--selection-bg)}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:12px}.cmp img{width:100%;border:1px solid #000}
+</style>
+</head>
+<body>
+<div class="proto">
+ <nav class="nav" id="nav">
+  <h1>Auction Forever · UX audit</h1>
+  <p>Navigable prototype. ALL DATA IS FICTITIOUS. Not production code.</p>
+  <div class="tools"><button id="theme">Light / Dark</button><button id="cmpbtn">Compare with current</button></div>
+ </nav>
+ <main class="stage"><p class="cap" id="cap"></p><div id="screen"></div></main>
+</div>
+<script>
+"use strict";
+/* ---------- fictitious data (labelled) ---------- */
+const g=c=>{c=Math.round(c);const s=c<0?"-":"";c=Math.abs(c);const G=Math.floor(c/10000),S=Math.floor(c%10000/100),C=c%100;
+ return s+(G?G+"g "+String(S).padStart(2,"0")+"s":S?S+"s "+String(C).padStart(2,"0")+"c":C+"c")};
+const DEALS=[
+ {id:8836,name:"Arthas' Tears",v:"buy",conf:"A",buy:182,max:190,resell:265,units:220,gain:14980,days:"~1 d",sup:"Sold at resale: 1,240 units / 24 h",state:"ok"},
+ {id:11176,name:"Vision Dust",v:"buy",conf:"B",buy:410,max:425,resell:520,units:60,gain:4710,days:"~2 d",sup:"Sold at resale: 180 units / 24 h",state:"ok"},
+ {id:3820,name:"Stranglekelp",v:"buy",conf:"B",buy:96,max:99,resell:118,units:300,gain:3920,days:"~2 d",sup:"Sold at resale: 610 units / 24 h",state:"marginal",note:"Marginal: gain after cut 6 %"},
+ {id:2449,name:"Earthroot",v:"skip",conf:"B",buy:37,max:59,resell:146,units:4302,gain:null,days:"—",sup:"Not enough recent volume at the resale price",state:"blocked"},
+ {id:3355,name:"Wild Steelbloom",v:"skip",conf:"C",buy:61,max:70,resell:118,units:900,gain:null,days:"—",sup:"Price falling for 2 days",state:"blocked"},
+ {id:4306,name:"Silk Cloth",v:"wait",conf:"C",buy:52,max:55,resell:71,units:400,gain:5010,days:"~4 d",sup:"Low confidence: 3 days of data",state:"lowconf"}];
+const AUCTIONS=[
+ {name:"Silk Cloth",q:"20 × 6",price:71,low:69,v:"repost",why:"Undercut by 2c · 40 min left",left:"40 min"},
+ {name:"Mageweave Cloth",q:"20 × 10",price:118,low:118,v:"keep",why:"You are the cheapest",left:"11 h"},
+ {name:"Arthas' Tears",q:"5 × 20",price:265,low:261,v:"keep",why:"Within 2 % of cheapest; sells in ~6 h",left:"18 h"},
+ {name:"Elixir of Agility",q:"1 × 8",price:4200,low:3900,v:"wait",why:"Expires in 2 h; reposting now costs 18s deposit",left:"2 h"},
+ {name:"Earthroot",q:"402 × 10",price:146,low:41,v:"repost",why:"Target 1s46 has no recent sales · market 41c",left:"1 h"}];
+const QUEUE=[
+ {name:"Mageweave Cloth",units:200,mode:"Live",price:"Price Broker decides at the AH",state:"Loaded in game",ok:1},
+ {name:"Arthas' Tears",units:100,mode:"Minimum",price:"never below 2s 40c",state:"Loaded in game",ok:1},
+ {name:"Elixir of Agility",units:8,mode:"Manual",price:"42s 00c (set 3 d ago)",state:"Pending /reload",ok:0,warn:"Price 3 days old"},
+ {name:"Earthroot",units:4302,mode:"Live",price:"Price Broker decides at the AH",state:"Loaded in game",ok:1,note:"Advice now: WAIT (falling)"}];
+/* ---------- chrome ---------- */
+const SIDE={
+ cur:[["Today","Ctrl+1"],["Sell","Ctrl+2"],["Buy","Ctrl+3"],["Results","Ctrl+4"],["Explore","Ctrl+5"],"APP",["Data & health",""],["Settings",""],["Help",""]],
+ A:[["Today","Ctrl+1"],["Sell","Ctrl+2"],["Buy","Ctrl+3"],["Results","Ctrl+4"],["Explore","Ctrl+5"],"APP",["Data & health","Ctrl+6"],["Settings","Ctrl+7"],["Help","Ctrl+8"]],
+ B:[["Today","Ctrl+1"],["Sell","Ctrl+2"],["Buy","Ctrl+3"],["Craft","Ctrl+4"],["Results","Ctrl+5"],["Market","Ctrl+6"],"APP",["Data","Ctrl+7"],["Settings","Ctrl+8"],["Help","F1"]]};
+function side(alt,on,badges={}){
+ let h='<div class="side">';
+ for(const it of SIDE[alt]){ if(it==="APP"){h+='<div class="grp">APP</div>';continue}
+  const b=badges[it[0]]?`<span class="badge">${badges[it[0]]}</span>`:`<small>${it[1]}</small>`;
+  h+=`<div class="it ${it[0]===on?"on":""}"><span>${it[0]}</span>${b}</div>`}
+ return h+'<div class="foot">Price Broker 2.12.0 ✓<br>Scanner 1.10.0 ✓</div></div>';}
+function ctx(state="ok"){
+ const S={ok:['d-ok','Data 12 min','In-game 13:40','Sent to game 14:07 ✓'],
+  stale:['d-warn','Data 3 h 40 min old','In-game 10:02','Sent to game 10:05 ✓'],
+  sync:['d-bad','Data 12 min','In-game 13:40','Not sent: Data.lua write failed ✕'],
+  pend:['d-ok','Data 12 min','In-game 13:40','Saved · waiting for /reload …']}[state];
+ return `<div class="ctx"><span class="dot ${S[0]}"></span><b>${S[1]}</b><span class="muted">·</span>${S[2]}<span class="muted">·</span><span class="${state==="sync"?"neg":state==="pend"?"info":""}">${S[3]}</span></div>`;}
+function win({alt="B",on="Today",subs=null,subOn=null,content="",state="ok",badges={},extra=""}){
+ const top= alt==="C"? "" : `<div class="topbar"><span class="muted">◀ ▶</span><div class="search">Search items, pages, settings…  ${alt==="B"?"Ctrl+K":"Ctrl+F"}</div><span class="chip house">PvE Horde · EU ▾</span>${ctx(state)}</div>`;
+ const sn= subs? `<div class="subnav">${subs.map(s=>`<span class="${s===subOn?"on":""}">${s}</span>`).join("")}</div>`:"";
+ return `<div class="win"><div class="titlebar">Auction Forever 2.0 — ${alt==="A"?"Alternative A (conservative)":alt==="B"?"Alternative B (recommended)":"Alternative C (cockpit)"}<span class="dots">● ● ●</span></div>${top}
+ <div class="body">${side(alt,on,badges)}<div class="main">${sn}<div class="page">${content}</div></div></div>${extra}<div class="fict">FICTITIOUS DATA</div></div>`;}
+const v=x=>`<span class="v ${x}">${x.toUpperCase()}</span>`;
+const conf=c=>`<span class="conf ${c}" title="Confidence ${c}">${c}</span>`;
+/* ---------- tables ---------- */
+function dealsTable(sel=0,opts={}){
+ const list=opts.held?DEALS.filter(d=>d.state==="blocked"||d.state==="lowconf"):DEALS.filter(d=>opts.all||d.state!=="blocked");const c=!!opts.compact;
+ const rows=list.map((d,i)=>`<tr class="${i===sel?"sel":""} ${d.state==="blocked"?"dim":""}">
+ <td>${v(d.v)}</td><td><b>${d.name}</b>${d.note?` <span class="warn">· ${d.note}</span>`:""}</td><td>${conf(d.conf)}</td>
+ <td class="n">${g(d.buy)}</td><td class="n">${g(d.max)}</td><td class="n">${g(d.resell)}</td><td class="n">${d.units.toLocaleString("en")}</td>
+ <td class="n ${d.gain?"pos":"muted"}">${d.gain?g(d.gain):"— not shown"}</td>${c?"":`<td>${d.days}</td><td class="${d.state==="blocked"?"neg":d.state==="lowconf"?"warn":"muted"}">${d.sup}</td>`}</tr>`).join("");
+ return `<div class="tw"><table><tr><th>Decision</th><th>Item</th><th title="Confidence">Conf.</th><th class="n">Cheapest now</th><th class="n">Pay at most</th><th class="n">Resell at</th><th class="n">Units</th><th class="n">Gain after cut</th>${c?"":"<th>Back in</th><th>Recent sales at resale price</th>"}</tr>${rows}</table></div>`;}
+function flipPanel(d,blocked){
+ if(blocked) return `<div class="panel"><div class="lv">Detail · L2</div><h2>Earthroot ${conf("B")}</h2>
+ <div>${v("skip")} <b class="neg">Not enough recent volume at the resale price</b></div>
+ <div class="banner b-bad"><span class="ic">✕</span><span>Blocked by the recent-support check (since app 2.0.572). Nothing is sent to the game.</span></div>
+ <div class="kv"><div>Pay at most</div><div>59c · lot 4,302</div><div>Resell target</div><div>1s 46c <span class="muted">(P90 of 14 days)</span></div>
+ <div>Sold ≥ 1s 46c, 24 h</div><div class="neg">0 units</div><div>Median sale, 24 h</div><div>44c</div>
+ <div>Price trend</div><div class="neg">1s 01c → 63c → 29c (3 days)</div><div>Data age</div><div>12 min</div></div>
+ <div class="sect">What would change this</div><div class="muted">Enough units sold at ≥ 1s 46c in the last 24 h to cover the lot, or a lower resale target that still pays.</div>
+ <div class="sect">Your exposure</div><div>You hold 4,302 Earthroot bought at 37c (15g 92s). See <a class="info">Sell › Positions</a>.</div>
+ <div class="row" style="margin-top:auto"><button class="btn" disabled>Add to shopping list</button><button class="btn g">Open item sheet (L3) ›</button></div></div>`;
+ return `<div class="panel"><div class="lv">Detail · L2</div><h2>${d.name} ${conf(d.conf)}</h2>
+ <div>${v("buy")} <b class="pos">Buy up to ${d.units} at ≤ ${g(d.max)}, resell at ${g(d.resell)}</b></div>
+ <div class="kv"><div>Why</div><div>Listed ${Math.round((1-d.buy/d.resell)*100)} % under its usual price; sells back in ${d.days}</div>
+ <div>Need</div><div>${g(d.max*d.units)} gold, 1 bag slot per 20</div><div>Gain after cut</div><div class="pos">${g(d.gain)} <span class="muted">(80 % chance ≥ ${g(d.gain*0.6)})</span></div>
+ <div>Worst case</div><div class="warn">Resell at cost after 7 days: −${g(d.max*d.units*0.05)} (deposits + cut)</div>
+ <div>Recent sales</div><div>${d.sup}</div><div>Changes if</div><div>Cheapest rises above ${g(d.max)} or volume drops by half</div>
+ <div>Data age</div><div>12 min · checked again before export</div></div>
+ <div class="bar"><i style="width:80%"></i></div><div class="muted" style="font-size:12px">Chance to sell all within ${d.days}: 80 %</div>
+ <div class="row" style="margin-top:auto"><button class="btn p">Add to shopping list</button><button class="btn g">Item sheet ›</button></div></div>`;}
+/* ---------- screens ---------- */
+const S={};const CAP={};const NAV=[];
+function def(group,key,label,cap,fn){NAV.push([group,key,label]);CAP[key]=cap;S[key]=fn}
+/* current state */
+const curImg=(f,l)=>`<div class="cur"><img src="../capturas/actual/1920-oscuro/${f}.webp" alt="${l}"></div>`;
+[["today_today","Today"],["buy_flips","Buy › Flips"],["sell_queue","Sell › Sell queue"],["sell_auctions","Sell › My auctions"],["item_earthroot_0_sell","Item sheet: Earthroot"],["data_synchealth","Data & health › Sync & health"],["settings_settings","Settings"]].forEach(([f,l])=>
+ def("Current (main e010d83)","cur_"+f,l,`<b>Current state</b> — real screenshot of main (e010d83) with the fictitious test database, 1920×1080 dark. ${l}.`,()=>curImg(f,l)));
+/* ---- Alternative A ---- */
+def("Alternative A · conservative","A_main","Main window + Today",
+ "<b>A · Main window / Today</b>. Same five destinations; context bar on top; Today table with homogeneous Gain column and a separate Fix now block.",
+ ()=>win({alt:"A",on:"Today",content:`<div class="row"><p class="h1">Today</p><span class="sub">What to do now, sorted by gold at stake.</span></div>
+ <div class="banner b-warn"><span class="ic">[!]</span>Fix now: 1 sell-queue entry has a price 3 days old (Elixir of Agility).<button class="btn">Review</button></div>
+ <div class="kpis"><div><span>Gold now</span><b>412g 18s</b></div><div><span>Realised profit 7 d</span><b class="pos">+38g 40s</b></div><div><span>Capital at work</span><b>61g 05s</b></div><div><span>Listed now</span><b>14 auctions</b></div></div>
+ <div class="tw"><table><tr><th>Decision</th><th>Item</th><th>Why</th><th class="n">Gain</th><th></th></tr>
+ <tr><td>${v("repost")}</td><td>Silk Cloth</td><td>Undercut by 2c · 40 min left</td><td class="n pos">+12s</td><td><button class="btn">Open</button></td></tr>
+ <tr><td>${v("buy")}</td><td>Arthas' Tears</td><td>Listed 31 % under usual; resale volume OK</td><td class="n pos">+1g 49s</td><td><button class="btn">Open</button></td></tr>
+ <tr><td>${v("sell")}</td><td>Mageweave Cloth (200 in bags)</td><td>Sells in ~8 h at 1s 18c</td><td class="n pos">+2g 36s</td><td><button class="btn">Open</button></td></tr>
+ <tr><td>${v("wait")}</td><td>Earthroot (4,302 held)</td><td>Price falling; target 1s 46c not selling</td><td class="n muted">—</td><td><button class="btn">Open</button></td></tr></table></div>
+ <div class="row"><button class="btn p">Review sell list…</button><span class="muted">Opens a checklist; nothing is queued without your tick.</span></div>`}));
+def("Alternative A · conservative","A_buy","Buy › Flips",
+ "<b>A · Buy</b>. Same Buy destination with sub-pages, but blocked rows never show profit and the automatic list is visible.",
+ ()=>win({alt:"A",on:"Buy",subs:["Flips","Buy list","Purchases","Crafting","Crafting Shuffle","Watchlist"],subOn:"Flips",
+ content:`<div class="row"><p class="h1">Flips</p><span class="sub">Cheap listings you can resell. <a>More</a></span><span class="grow"></span><span class="chip">Budget 60g ▾</span><span class="chip">Hide low confidence ✓</span></div>
+ <div class="banner b-info"><span class="ic">[i]</span>4 flips are sent to the game automatically (Settings › Flipping). <button class="btn">See what is sent</button></div>
+ ${dealsTable(0,{all:true})}`}));
+def("Alternative A · conservative","A_sell","Sell › My auctions",
+ "<b>A · Sell</b>. My auctions with one decision column; repost advice explains its cause.",
+ ()=>win({alt:"A",on:"Sell",subs:["My auctions","In your bags","Sell queue"],subOn:"My auctions",content:aucContent()}));
+/* ---- Alternative B (recommended) ---- */
+function aucContent(){return `<div class="row"><p class="h1">My auctions</p><span class="sub">What you have listed and what to do with each.</span></div>
+ <div class="kpis"><div><span>Listed</span><b>14</b></div><div><span>Value at your prices</span><b>78g 20s</b></div><div><span>To repost</span><b class="warn">2</b></div><div><span>Expire in 2 h</span><b>3</b></div></div>
+ <div class="tw"><table><tr><th>Decision</th><th>Item</th><th>Stacks</th><th class="n">Your price</th><th class="n">Cheapest now</th><th>Why</th><th>Time left</th></tr>
+ ${AUCTIONS.map((a,i)=>`<tr class="${i===4?"sel":""}"><td>${v(a.v)}</td><td>${a.name}</td><td>${a.q}</td><td class="n">${g(a.price)}</td><td class="n">${g(a.low)}</td><td class="${a.v==="repost"?"warn":""}">${a.why}</td><td>${a.left}</td></tr>`).join("")}</table></div>`;}
+def("Alternative B · recommended","B_main","Main window + Today",
+ "<b>B · Main window / Today</b>. Eight destinations, context bar with three sync signals, next best action, Fix now, business strip.",
+ ()=>win({alt:"B",on:"Today",badges:{Today:3},content:`<div class="row"><p class="h1">Today</p><span class="sub">Saturday 20 Dec · Zuljin (Horde)</span></div>
+ <div class="nba"><span class="v sell">SELL</span><div class="grow"><div class="t">Post 200 Mageweave Cloth at the AH</div><div class="muted">Sells in ~8 h at about 1s 18c · +2g 36s after cut · already in your sell queue</div></div><button class="btn p">Show in game list</button></div>
+ <div class="grid2"><div class="card"><h3>Fix now <span class="warn">(2)</span></h3>
+ <div class="row"><span class="warn">[!]</span><span class="grow">Elixir of Agility: queue price set 3 days ago</span><button class="btn">Review</button></div>
+ <div class="row" style="margin-top:6px"><span class="warn">[!]</span><span class="grow">Earthroot: 4,302 held, target 1s 46c not selling</span><button class="btn">Decide</button></div></div>
+ <div class="card"><h3>Business</h3><div class="kv"><div>Gold now</div><div><b>412g 18s</b></div><div>Realised profit 7 d</div><div class="pos">+38g 40s</div><div>Capital at work</div><div>61g 05s <span class="muted">(6 positions)</span></div><div>Cash flow 7 d</div><div>+12g 10s</div></div></div></div>
+ <div class="row"><div class="sect grow">Sell now (3)</div><button class="btn">Review sell list…</button></div><div class="tw"><table><tr><th>Decision</th><th>Item</th><th>Why</th><th class="n">Gain after cut</th><th></th></tr>
+ <tr><td>${v("repost")}</td><td>Silk Cloth</td><td>Undercut by 2c · 40 min left</td><td class="n pos">+12s</td><td><button class="btn">Add to queue (live price)</button></td></tr>
+ <tr><td>${v("sell")}</td><td>Arthas' Tears (100 in bags)</td><td>Sells in ~6 h</td><td class="n pos">+1g 10s</td><td><button class="btn">Add to queue (live price)</button></td></tr></table></div>
+ <div class="sect">Buy (2 ready · 4 held back)</div><div class="tw"><table><tr><th>Decision</th><th>Item</th><th>Why</th><th class="n">Gain after cut</th><th></th></tr>
+ <tr><td>${v("buy")}</td><td>Arthas' Tears ${conf("A")}</td><td>31 % under usual · 1,240 sold at resale price / 24 h</td><td class="n pos">+1g 49s</td><td><button class="btn">Details</button></td></tr>
+ <tr><td>${v("buy")}</td><td>Vision Dust ${conf("B")}</td><td>21 % under usual</td><td class="n pos">+47s</td><td><button class="btn">Details</button></td></tr></table></div>`}));
+def("Alternative B · recommended","B_buy","Buy › Deals (flip detail)",
+ "<b>B · Buy › Deals</b> with the L2 detail panel: why, need, worst case, what would change the advice. Excellent (A), marginal and low-confidence examples.",
+ ()=>win({alt:"B",on:"Buy",subs:["Deals","Shopping list"],subOn:"Deals",content:`<div class="row"><p class="h1">Deals</p><span class="sub">Cheap listings you can resell. Checked again before they are sent to the game.</span><span class="grow"></span><span class="chip">Flips ▾</span><span class="chip">Budget 60g · 3 picked</span></div>
+ <div class="split"><div class="left">${dealsTable(0,{compact:1})}<div class="banner b-info"><span class="ic">[i]</span>2 deals held back (blocked or falling). <button class="btn">Show held back</button></div></div>${flipPanel(DEALS[0])}</div>`}));
+def("Alternative B · recommended","B_blocked","Flip detail: blocked (Earthroot)",
+ "<b>B · Blocked flip</b> (Earthroot case). No profit figure, explicit reason, numbers that explain it, exposure link. Shown under Held back.",
+ ()=>win({alt:"B",on:"Buy",subs:["Deals","Shopping list"],subOn:"Deals",content:`<div class="row"><p class="h1">Deals › Held back</p><span class="sub">Why each one is not offered.</span></div>
+ <div class="split"><div class="left">${dealsTable(0,{held:1,compact:1})}</div>${flipPanel(DEALS[3],true)}</div>`}));
+def("Alternative B · recommended","B_sell","Sell › My auctions",
+ "<b>B · Sell › My auctions</b>. Earthroot row selected: repost advice explains that the target has no recent sales.",
+ ()=>win({alt:"B",on:"Sell",subs:["My auctions","Inventory","Positions","Sell queue"],subOn:"My auctions",content:aucContent()}));
+def("Alternative B · recommended","B_queue","Sell › Sell queue",
+ "<b>B · Sell queue</b>. Price mode per entry (Live / Minimum / Manual), age of a manual price, and the app → game state of each entry.",
+ ()=>win({alt:"B",on:"Sell",subs:["My auctions","Inventory","Positions","Sell queue"],subOn:"Sell queue",state:"pend",content:`<div class="row"><p class="h1">Sell queue</p><span class="sub">What Price Broker offers first at the AH. By default the price is decided live in the game.</span></div>
+ <div class="banner b-info"><span class="ic">[…]</span>Saved and sent 14:07. Type <b>/reload</b> in the game to load it. <button class="btn">Why?</button></div>
+ <div class="tw"><table><tr><th>#</th><th>Item</th><th class="n">Units</th><th>Price mode</th><th>Price</th><th>Advice now</th><th>In game</th><th></th></tr>
+ ${QUEUE.map((q,i)=>`<tr><td>${i+1}</td><td>${q.name}</td><td class="n">${q.units.toLocaleString("en")}</td><td><span class="chip">${q.mode} ▾</span></td><td>${q.price}${q.warn?` <span class="warn">[!] ${q.warn}</span>`:""}</td><td>${q.note?`<span class="warn">${q.note}</span>`:'<span class="pos">SELL</span>'}</td><td class="${q.ok?"pos":"info"}">${q.ok?"✓ ":"… "}${q.state}</td><td><button class="btn g">Remove</button></td></tr>`).join("")}</table></div>
+ <div class="card"><h3>Price modes</h3><div class="kv"><div>Live</div><div>Price Broker prices at the AH with live data. It can still say WAIT.</div><div>Minimum</div><div>Live, but never below your minimum.</div><div>Manual</div><div>Your exact price. Shows its age; warns after 72 h and asks again after 14 days. The game shows it as “your price”, with the live advice next to it.</div></div></div>`}));
+def("Alternative B · recommended","B_inventory","Sell › Inventory",
+ "<b>B · Inventory</b> (was In your bags). Origin, cost and age of what you hold; no Period selector; paper value labelled as not gold.",
+ ()=>win({alt:"B",on:"Sell",subs:["My auctions","Inventory","Positions","Sell queue"],subOn:"Inventory",content:`<div class="row"><p class="h1">Inventory</p><span class="sub">What you hold on all characters, and whether to sell it.</span></div>
+ <div class="kpis"><div><span>Items</span><b>38</b></div><div><span>At cost</span><b>61g 05s</b></div><div><span>Paper value <span title="Not gold: an estimate at today's prices">(?)</span></span><b class="muted">74g 30s</b></div></div>
+ <div class="tw"><table><tr><th>Decision</th><th>Item</th><th>Where</th><th class="n">Units</th><th>From</th><th class="n">Cost / unit</th><th class="n">Sell now at</th><th>Age</th></tr>
+ <tr><td>${v("sell")}</td><td>Mageweave Cloth</td><td>Bags</td><td class="n">200</td><td>Looted</td><td class="n muted">—</td><td class="n">1s 18c</td><td>2 d</td></tr>
+ <tr><td>${v("sell")}</td><td>Arthas' Tears</td><td>Bags</td><td class="n">100</td><td>Flip 18-12</td><td class="n">1s 80c</td><td class="n">2s 61c</td><td>2 d</td></tr>
+ <tr class="sel"><td>${v("wait")}</td><td>Earthroot</td><td>Mail 4,002 · Bags 300</td><td class="n">4,302</td><td>Flip 18-12</td><td class="n">37c</td><td class="n warn">41c (falling)</td><td>2 d</td></tr>
+ <tr><td>${v("keep")}</td><td>Fadeleaf</td><td>Bank</td><td class="n">40</td><td>For crafting</td><td class="n">22c</td><td class="n muted">reserved</td><td>5 d</td></tr></table></div>`}));
+def("Alternative B · recommended","B_positions","Sell › Positions (investments)",
+ "<b>B · Positions</b> (new). Every open investment from purchase to sale, with capital, age and exit. Loss and stuck examples.",
+ ()=>win({alt:"B",on:"Sell",subs:["My auctions","Inventory","Positions","Sell queue"],subOn:"Positions",content:`<div class="row"><p class="h1">Positions</p><span class="sub">Open investments: bought to resell, not yet sold.</span><span class="grow"></span><span class="chip">All ▾</span><span class="chip">Stuck only</span></div>
+ <div class="kpis"><div><span>Capital at work</span><b>61g 05s</b></div><div><span>Open positions</span><b>6</b></div><div><span>Stuck &gt; 3 d</span><b class="warn">1</b></div><div><span>Deposits lost so far</span><b class="neg">−3g 41s</b></div></div>
+ <div class="tw"><table><tr><th>Item</th><th>Stage</th><th class="n">Bought</th><th class="n">Cost</th><th class="n">Target</th><th>Target status</th><th class="n">If sold now</th><th>Age</th></tr>
+ <tr><td>Arthas' Tears</td><td><div class="steps"><span class="done">Bought</span><span class="now">Posted</span><span>Sold</span></div></td><td class="n">220</td><td class="n">40g 04s</td><td class="n">2s 65c</td><td class="pos">✓ selling</td><td class="n pos">+13g 90s</td><td>2 d</td></tr>
+ <tr class="sel"><td>Earthroot</td><td><div class="steps"><span class="done">Bought</span><span class="bad">Expired ×2</span><span>Sold</span></div></td><td class="n">4,302</td><td class="n">15g 92s</td><td class="n">1s 46c</td><td class="neg">✕ no sales at target</td><td class="n neg">−1g 08s</td><td>2 d</td></tr>
+ <tr><td>Vision Dust</td><td><div class="steps"><span class="now">Bought</span><span>Posted</span><span>Sold</span></div></td><td class="n">60</td><td class="n">2g 46s</td><td class="n">5s 20c</td><td class="pos">✓ selling</td><td class="n pos">+47s</td><td>6 h</td></tr></table></div>
+ <div class="card"><h3>Earthroot · what to do</h3><div class="muted">Target 1s 46c had 0 sales in 24 h; market 41c and falling. Options: keep in mail (no cost), post at the live price (≈ break-even after deposits), or wait for recovery. The app does not decide for you.</div></div>`}));
+def("Alternative B · recommended","B_shopping","Buy › Shopping list + purchases",
+ "<b>B · Shopping list</b> (= AF-Buy in the game). Three origins, exactly what the game receives, and purchase tracking.",
+ ()=>win({alt:"B",on:"Buy",subs:["Deals","Shopping list"],subOn:"Shopping list",content:`<div class="row"><p class="h1">Shopping list</p><span class="sub">Exactly what AF-Buy shows in the game.</span><span class="grow"></span><span class="muted">In game: ✓ loaded 14:09</span></div>
+ <div class="tabs"><span class="on">To buy (5)</span><span>Purchases</span></div>
+ <div class="sect">Added by you (1)</div><div class="tw"><table><tr><th>Item</th><th class="n">Pay at most</th><th class="n">Units</th><th class="n">Bought</th><th>Expires</th><th></th></tr>
+ <tr><td>Swiftthistle</td><td class="n">55c</td><td class="n">40</td><td class="n">10</td><td>in 2 d</td><td><button class="btn g">Edit</button> <button class="btn g">Remove</button></td></tr></table></div>
+ <div class="sect">Deals you accepted (2)</div><div class="tw"><table><tr><th>Item</th><th>Conf.</th><th class="n">Pay at most</th><th class="n">Units</th><th class="n">Bought</th><th>Checked</th><th>Expires</th></tr>
+ <tr><td>Arthas' Tears</td><td>${conf("A")}</td><td class="n">1s 90c</td><td class="n">220</td><td class="n">0</td><td class="pos">✓ 14:05</td><td>in 5 h</td></tr>
+ <tr><td>Vision Dust</td><td>${conf("B")}</td><td class="n">4s 25c</td><td class="n">60</td><td class="n">60 ✓</td><td class="pos">✓ 14:05</td><td>done</td></tr></table></div>
+ <div class="sect">For crafting (2) <span class="muted">· never blocked by flip checks</span></div><div class="tw"><table><tr><th>Item</th><th>For</th><th class="n">Pay at most</th><th class="n">Units</th><th class="n">Bought</th></tr>
+ <tr><td>Fadeleaf</td><td>Elixir of Agility ×8</td><td class="n">30c</td><td class="n">16</td><td class="n">0</td></tr><tr><td>Empty Vial</td><td>Elixir of Agility ×8</td><td class="n">vendor</td><td class="n">8</td><td class="n">0</td></tr></table></div>`}));
+def("Alternative B · recommended","B_item","Item sheet (Earthroot)",
+ "<b>B · Item sheet</b> (L3). One decision line that agrees with every tab; terms strip always visible.",
+ ()=>win({alt:"B",on:"Market",subs:["Items","Watchlist"],subOn:"Items",content:`<div class="row"><p class="h1">Earthroot</p>${conf("B")}<span class="chip">Following</span><span class="chip">Herb · commodity</span></div>
+ <div class="banner b-warn"><span class="ic">${"WAIT"}</span><b>Wait: price falling for 3 days and your target (1s 46c) has no recent sales.</b><button class="btn">Add to sell queue (live price)</button></div>
+ <div class="kpis"><div><span>Cheapest now</span><b>41c</b></div><div><span>Usual (30 d)</span><b>92c</b></div><div><span>Median sale 24 h</span><b>44c</b></div><div><span>Sold 24 h</span><b>13,964 u.</b></div><div><span>Sells within 8 h at</span><b>43c</b></div><div><span>You hold</span><b>4,302 @ 37c</b></div></div>
+ <div class="tabs"><span class="on">Sell</span><span>Chart</span><span>Order book</span><span>Analysis</span><span>Compare</span></div>
+ <div class="chart"><svg width="100%" height="100%" viewBox="0 0 1000 150" preserveAspectRatio="none"><rect x="0" y="40" width="1000" height="34" fill="var(--chart-1)" opacity=".08"/>
+ <polyline fill="none" stroke="var(--chart-1)" stroke-width="2" points="0,52 80,50 160,55 240,48 320,53 400,50 480,49 560,57 640,60 700,72 760,95 820,112 880,120 940,124 1000,122"/>
+ <line x1="0" x2="1000" y1="30" y2="30" stroke="var(--accent)" stroke-dasharray="6 4"/><text x="8" y="24" fill="var(--text-muted)" font-size="12">target 1s 46c (no sales)</text></svg></div>
+ <div class="tw"><table><tr><th>Sell within</th><th class="n">Price</th><th class="n">Chance</th><th>Advice</th></tr>
+ <tr><td>2 h</td><td class="n">41c</td><td class="n">70 %</td><td class="warn">below your cost after deposit</td></tr><tr><td>8 h</td><td class="n">43c</td><td class="n">65 %</td><td>break-even</td></tr><tr><td>24 h</td><td class="n">46c</td><td class="n">55 %</td><td>+2c / unit</td></tr></table></div>`}));
+def("Alternative B · recommended","B_craft","Craft › Recipes",
+ "<b>B · Craft</b>. Simple 8-column view, cost uncertainty and a craft list that feeds the shopping list.",
+ ()=>win({alt:"B",on:"Craft",subs:["Recipes","Shuffle","Craft list"],subOn:"Recipes",content:`<div class="row"><p class="h1">Recipes</p><span class="sub">What your characters can craft for profit.</span><span class="grow"></span><span class="chip">Zuljin · Alchemy 225</span></div>
+ <div class="tw"><table><tr><th>Decision</th><th>Recipe</th><th class="n">Cost</th><th class="n">Sells at</th><th class="n">Profit (80 %)</th><th class="n">Sells / day</th><th>Materials</th><th></th></tr>
+ <tr><td>${v("buy")}</td><td>Elixir of Agility</td><td class="n">1s 85c</td><td class="n">4s 10c</td><td class="n pos">+1g 52s / 8</td><td class="n">14</td><td class="pos">All priced</td><td><button class="btn">Add to craft list</button></td></tr>
+ <tr><td>${v("wait")}</td><td>Greater Healing Potion</td><td class="n">95c</td><td class="n">1s 02c</td><td class="n muted">+3c</td><td class="n">40</td><td class="pos">All priced</td><td></td></tr>
+ <tr><td>${v("skip")}</td><td>Elixir of Fortitude</td><td class="n">2s 40c</td><td class="n">2s 20c</td><td class="n neg">−20c</td><td class="n">3</td><td class="warn">[!] 1 price 2 d old</td><td></td></tr></table></div>`}));
+def("Alternative B · recommended","B_watch","Market › Watchlist",
+ "<b>B · Watchlist</b> under Market. Alerts feed Today.",
+ ()=>win({alt:"B",on:"Market",subs:["Items","Watchlist"],subOn:"Watchlist",content:`<div class="row"><p class="h1">Watchlist</p><span class="sub">Items you follow. Alerts appear in Today.</span></div>
+ <div class="tw"><table><tr><th>Item</th><th class="n">Cheapest</th><th class="n">Usual</th><th>Trend 7 d</th><th>Alert</th><th>Status</th></tr>
+ <tr><td>Black Lotus</td><td class="n">38g 00s</td><td class="n">41g 50s</td><td>— stable</td><td>below 36g</td><td class="muted">waiting</td></tr>
+ <tr><td>Earthroot</td><td class="n">41c</td><td class="n">92c</td><td class="neg">▼ −58 %</td><td>above 90c</td><td class="muted">waiting</td></tr>
+ <tr><td>Arcane Crystal</td><td class="n">9g 80s</td><td class="n">12g 10s</td><td class="pos">▲ +4 %</td><td>below 10g</td><td class="pos">✓ triggered 13:52</td></tr></table></div>`}));
+def("Alternative B · recommended","B_results","Results › Overview",
+ "<b>B · Results › Overview</b>. One figure per concept; losses and deposits shown; reliability summary.",
+ ()=>win({alt:"B",on:"Results",subs:["Overview","Trades","Profit","Gold ledger"],subOn:"Overview",content:`<div class="row"><p class="h1">Overview</p><span class="sub">Last 30 days · all characters</span></div>
+ <div class="grid3"><div class="card"><h3>Realised profit</h3><div style="font-size:20px" class="pos">+112g 30s</div><div class="muted">sales − cost − cut − deposits</div></div>
+ <div class="card"><h3>Cash flow</h3><div style="font-size:20px">+64g 05s</div><div class="muted">gold in − gold out</div></div>
+ <div class="card"><h3>Capital at work</h3><div style="font-size:20px">61g 05s</div><div class="muted">6 positions, at cost</div></div></div>
+ <div class="grid2"><div class="card"><h3>Trades closed (30 d)</h3><div class="tw"><table><tr><th>Item</th><th class="n">Result</th><th>Days</th></tr><tr><td>Arthas' Tears</td><td class="n pos">+9g 80s</td><td>1.5</td></tr><tr><td>Silk Cloth</td><td class="n pos">+2g 10s</td><td>3</td></tr><tr><td>Wild Steelbloom</td><td class="n neg">−1g 22s</td><td>6</td></tr><tr><td>Mithril Ore (paper trade)</td><td class="n muted">+40s (not real)</td><td>2</td></tr></table></div></div>
+ <div class="card"><h3>How reliable were the forecasts?</h3><div class="kv"><div>Sold when said</div><div>71 % <span class="muted">(target 80 %)</span></div><div>Price reached</div><div>64 %</div><div>Deposits lost</div><div class="neg">−3g 41s</div></div><div class="muted" style="margin-top:6px">Details in Lab › App accuracy.</div></div></div>`}));
+def("Alternative B · recommended","B_market","Market › Items (Explore)",
+ "<b>B · Market › Items</b> (was Explore › Market). Saved filters; stale rows marked.",
+ ()=>win({alt:"B",on:"Market",subs:["Items","Watchlist"],subOn:"Items",content:`<div class="row"><p class="h1">Items</p><span class="sub">Every item on your auction house.</span><span class="grow"></span><span class="chip">Herbs ▾</span><span class="chip">Sold &gt; 100 / day</span></div>
+ <div class="tw"><table><tr><th>Item</th><th class="n">Cheapest</th><th class="n">Usual</th><th class="n">Sold / day</th><th>Trend</th><th>Data</th></tr>
+ <tr><td>Earthroot</td><td class="n">41c</td><td class="n">92c</td><td class="n">13,964</td><td class="neg">▼ falling 3 d</td><td>12 min</td></tr>
+ <tr><td>Peacebloom</td><td class="n">18c</td><td class="n">20c</td><td class="n">8,210</td><td>— stable</td><td>12 min</td></tr>
+ <tr><td>Briarthorn</td><td class="n">33c</td><td class="n">71c</td><td class="n">6,050</td><td class="neg">▼ falling 2 d</td><td>12 min</td></tr>
+ <tr class="dim"><td>Ghost Mushroom</td><td class="n">1s 20c</td><td class="n">1s 31c</td><td class="n">90</td><td>—</td><td class="warn">[!] 2 d old</td></tr></table></div>`}));
+def("Alternative B · recommended","B_data","Data › Status",
+ "<b>B · Data › Status</b>. The three directions of the loop with one state each.",
+ ()=>win({alt:"B",on:"Data",subs:["Status","Downloads","In-game scans","Addon sync","Log","Maintenance"],subOn:"Status",content:`<div class="row"><p class="h1">Status</p><span class="sub">Is everything flowing?</span></div>
+ <div class="grid3"><div class="card"><h3><span class="dot d-ok"></span> Blizzard → app</h3><div>Prices downloaded 14:02 (12 min)</div><div class="muted">Next in 48 min · 1,204 requests today</div></div>
+ <div class="card"><h3><span class="dot d-ok"></span> Game → app</h3><div>Imported 13:40 (scan + mail + journal)</div><div class="muted">425 decisions · 0 gaps</div></div>
+ <div class="card"><h3><span class="dot d-info"></span> App → game</h3><div>Sent 14:07 · rev 42</div><div class="info">Loaded in game: rev 41 (13:38) — /reload pending</div></div></div>
+ <div class="tw"><table><tr><th>List</th><th>Saved in app</th><th>Sent</th><th>Loaded in game</th><th>State</th></tr>
+ <tr><td>Sell queue</td><td>rev 12 · 14:06</td><td>14:07</td><td>rev 11</td><td class="info">… waiting for /reload</td></tr>
+ <tr><td>Shopping list</td><td>rev 30 · 13:30</td><td>13:31</td><td>rev 30</td><td class="pos">✓ loaded</td></tr>
+ <tr><td>Craft list</td><td>rev 4 · 12-19</td><td>12-19</td><td>rev 4</td><td class="pos">✓ loaded</td></tr></table></div>`}));
+def("Alternative B · recommended","B_settings","Settings › Essentials",
+ "<b>B · Settings › Essentials</b>. About ten choices in plain words; the rest in Advanced with search.",
+ ()=>win({alt:"B",on:"Settings",subs:["Essentials","Preferences","Strategy","Advanced","Files & addons"],subOn:"Essentials",content:`<div class="row"><p class="h1">Essentials</p><span class="sub">The settings most players change. Everything else is in Advanced.</span></div>
+ <div class="card col"><div class="row"><b style="width:280px">Your auction house</b><span class="chip house">PvE Horde · EU ▾</span></div>
+ <div class="row"><b style="width:280px">Risk</b><span class="chip">Careful</span><span class="chip" style="background:var(--accent);color:var(--accent-fg)">Normal</span><span class="chip">Bold</span><span class="muted">changes 8 flip settings</span></div>
+ <div class="row"><b style="width:280px">Deals sent to the game</b><span class="chip">Off</span><span class="chip" style="background:var(--accent);color:var(--accent-fg)">Only ones I accept</span><span class="chip">Confidence A automatically</span></div>
+ <div class="row"><b style="width:280px">Flip budget</b><span class="chip">60g</span></div>
+ <div class="row"><b style="width:280px">Sell queue price by default</b><span class="chip" style="background:var(--accent);color:var(--accent-fg)">Live</span><span class="chip">Minimum</span></div>
+ <div class="row"><b style="width:280px">Theme</b><span class="chip">Dark</span><span class="chip">Light</span><span class="chip">System</span></div>
+ <div class="row"><b style="width:280px">WoW folder</b><span class="muted">D:\\World of Warcraft\\_forever_ ✓</span></div></div>`}));
+def("Alternative B · recommended","B_accuracy","Lab › App accuracy",
+ "<b>B · Lab › App accuracy</b>. Visible only with Developer tools; no placeholders.",
+ ()=>win({alt:"B",on:"Results",subs:["Overview","Trades","Profit","Gold ledger"],subOn:"Overview",content:`<div class="row"><p class="h1">Lab › App accuracy</p><span class="chip">Developer tools</span></div>
+ <div class="kpis"><div><span>Forecasts checked</span><b>1,204</b></div><div><span>Sold within forecast</span><b>71 %</b></div><div><span>Calibration error</span><b class="warn">9 pts</b></div><div><span>Data</span><b>16–20 Dec</b></div></div>
+ <div class="chart"><svg width="100%" height="100%" viewBox="0 0 1000 150" preserveAspectRatio="none"><line x1="0" y1="150" x2="1000" y2="0" stroke="var(--border-strong)" stroke-dasharray="5 4"/><polyline fill="none" stroke="var(--chart-2)" stroke-width="2" points="0,140 200,118 400,95 600,80 800,58 1000,40"/></svg></div>
+ <div class="muted">Forecast chance (x) vs observed share sold (y). Dashed line = perfect.</div>`}));
+def("Alternative B · recommended","B_syncerr","State: sync error",
+ "<b>B · Sync error state</b>. Data.lua could not be written: banner with cause and recovery, the game keeps the old list.",
+ ()=>win({alt:"B",on:"Sell",subs:["My auctions","Inventory","Positions","Sell queue"],subOn:"Sell queue",state:"sync",content:`<div class="row"><p class="h1">Sell queue</p></div>
+ <div class="banner b-bad"><span class="ic">[X]</span><div><b>Your changes are saved in the app but NOT sent to the game.</b><br><span class="muted">Data.lua could not be written (file in use). The game still has the list from 10:05 (rev 11), which includes Earthroot at a manual price.</span></div><button class="btn p">Retry now</button></div>
+ <div class="tw"><table><tr><th>Item</th><th>In app (rev 12)</th><th>In game (rev 11)</th><th>Difference</th></tr>
+ <tr><td>Mageweave Cloth</td><td>200 · Live</td><td>200 · Live</td><td class="muted">—</td></tr>
+ <tr><td>Earthroot</td><td class="muted">removed</td><td>4,302 · Manual 1s 46c</td><td class="neg">still offered in game</td></tr></table></div>
+ <div class="muted">Retrying every 30 s. If it keeps failing: close WoW's AddOns folder in other programs, or see Data › Log.</div>`}));
+def("Alternative B · recommended","B_stale","State: old / insufficient data",
+ "<b>B · Old data state</b>. 3 h 40 min old prices: banner, muted derived values, decisions suffixed, buy actions disabled with reason.",
+ ()=>win({alt:"B",on:"Buy",subs:["Deals","Shopping list"],subOn:"Deals",state:"stale",content:`<div class="row"><p class="h1">Deals</p></div>
+ <div class="banner b-warn"><span class="ic">[!]</span><b>Prices are 3 h 40 min old.</b> Deals are not sent to the game until new prices arrive.<button class="btn p">Download now</button></div>
+ <div class="tw"><table><tr><th>Decision</th><th>Item</th><th class="n">Cheapest (old)</th><th class="n">Resell at</th><th class="n">Gain after cut</th><th></th></tr>
+ ${DEALS.slice(0,3).map(d=>`<tr class="dim"><td>${v(d.v)} <span class="muted">(old data)</span></td><td>${d.name}</td><td class="n">${g(d.buy)}</td><td class="n">${g(d.resell)}</td><td class="n">~${g(d.gain)}</td><td><button class="btn" disabled title="Prices too old">Add</button></td></tr>`).join("")}
+ <tr><td><span class="conf C">?</span></td><td>Silk Cloth</td><td colspan="3" class="muted">Not enough data: 3 days of history (needs 7)</td><td></td></tr></table></div>`}));
+/* ---- Alternative C ---- */
+function cwin(mode,content,extra=""){return `<div class="win"><div class="titlebar">Auction Forever 2.0 — Alternative C (cockpit)<span class="dots">● ● ●</span></div>
+ <div class="topbar"><div class="modes">${["Now","Workbench","Book","Insights"].map(m=>`<span class="${m===mode?"on":""}">${m}</span>`).join("")}</div><div class="search" style="flex-basis:280px">⌘K  Type a command or item…</div><span class="chip house">PvE Horde ▾</span>${ctx("ok")}<span class="chip">⚙ System ▾</span></div>
+ <div class="body"><div class="main"><div class="page">${content}</div></div></div>${extra}<div class="fict">FICTITIOUS DATA</div></div>`}
+def("Alternative C · cockpit","C_main","Main window (Now + palette)",
+ "<b>C · Main window</b>. No sidebar: four modes and a command palette.",
+ ()=>cwin("Now",`<p class="h1">Now</p><div class="tw"><table><tr><th>Decision</th><th>Item</th><th>Why</th><th class="n">Gain</th></tr><tr><td>${v("sell")}</td><td>Mageweave Cloth</td><td>Sells ~8 h</td><td class="n pos">+2g 36s</td></tr><tr><td>${v("buy")}</td><td>Arthas' Tears</td><td>31 % under usual</td><td class="n pos">+1g 49s</td></tr></table></div>`,
+ `<div class="palette"><input value="earth"><div class="sel"><b>Earthroot</b> — open item</div><div>Earthroot › Add to sell queue (live)</div><div>Earthroot › Follow</div><div>Help › Recent-support check</div></div>`));
+def("Alternative C · cockpit","C_today","Now (inbox)",
+ "<b>C · Now</b>. Action inbox grouped by type, item panel docked.",
+ ()=>cwin("Now",`<div class="split"><div class="left"><div class="lens"><span class="on">All 9</span><span>Fix 2</span><span>Sell 3</span><span>Buy 2</span><span>Watch 2</span></div>
+ <div class="tw"><table><tr><th>Decision</th><th>Item</th><th>Why</th><th class="n">Gain</th></tr>
+ <tr><td>${v("wait")}</td><td>Elixir of Agility</td><td>Queue price 3 days old</td><td class="n muted">—</td></tr><tr class="sel"><td>${v("repost")}</td><td>Silk Cloth</td><td>Undercut by 2c</td><td class="n pos">+12s</td></tr>
+ <tr><td>${v("sell")}</td><td>Mageweave Cloth</td><td>Sells ~8 h</td><td class="n pos">+2g 36s</td></tr><tr><td>${v("buy")}</td><td>Arthas' Tears</td><td>31 % under usual</td><td class="n pos">+1g 49s</td></tr></table></div></div>
+ <div class="panel"><div class="lv">Item panel</div><h2>Silk Cloth</h2><div>${v("repost")} Undercut by 2c</div><div class="kv"><div>Your price</div><div>71c</div><div>Cheapest</div><div>69c</div><div>Time left</div><div>40 min</div></div><button class="btn p">Add to sell queue (live)</button></div></div>`));
+def("Alternative C · cockpit","C_buy","Workbench (Deals lens)",
+ "<b>C · Workbench</b>. One master table with lenses; the Deals lens replaces Buy.",
+ ()=>cwin("Workbench",`<div class="lens"><span class="on">Deals</span><span>Sell</span><span>Held back</span><span>Craft</span><span>Shuffle</span><span>Watchlist</span><span>Vendor</span><span>Cross-AH</span><span>All items</span></div><div class="split"><div class="left">${dealsTable(1,{compact:1})}</div>${flipPanel(DEALS[1])}</div>`));
+def("Alternative C · cockpit","C_sell","Book (sell side)",
+ "<b>C · Book</b>. Positions, sell queue and shopping list in one ledger.",
+ ()=>cwin("Book",`<div class="tabs"><span class="on">Positions</span><span>Trades</span><span>Shopping list</span><span>Sell queue</span><span>Purchases</span><span>Capital</span></div>
+ <div class="tw"><table><tr><th>Item</th><th class="n">Units</th><th class="n">Cost</th><th>Status</th><th class="n">If sold now</th></tr><tr><td>Arthas' Tears</td><td class="n">220</td><td class="n">40g 04s</td><td class="pos">posted</td><td class="n pos">+13g 90s</td></tr><tr><td>Earthroot</td><td class="n">4,302</td><td class="n">15g 92s</td><td class="neg">stuck</td><td class="n neg">−1g 08s</td></tr></table></div>`));
+/* ---------- router ---------- */
+const nav=document.getElementById("nav");let lastGroup="";
+for(const [grp,key,label] of NAV){ if(grp!==lastGroup){nav.insertAdjacentHTML("beforeend",`<h2>${grp}</h2>`);lastGroup=grp}
+ const a=document.createElement("a");a.href="#"+key;a.textContent=label;a.dataset.k=key;nav.appendChild(a)}
+const CMP={B_main:"today_today",B_buy:"buy_flips",B_blocked:"buy_flips",B_queue:"sell_queue",B_sell:"sell_auctions",B_inventory:"sell_bags",B_item:"item_earthroot_0_sell",B_shopping:"buy_list",B_craft:"buy_crafting",B_watch:"buy_watchlist",B_results:"results_profit",B_market:"explore_market",B_data:"data_synchealth",B_settings:"settings_settings",B_accuracy:"results_accuracy",A_main:"today_today",A_buy:"buy_flips",A_sell:"sell_auctions",C_today:"today_today",C_buy:"buy_flips",C_sell:"results_myflips",C_main:"today_today"};
+let compare=false;
+function show(){const k=(location.hash||"#B_main").slice(1);const key=S[k]?k:"B_main";
+ document.querySelectorAll(".nav a").forEach(a=>a.classList.toggle("on",a.dataset.k===key));
+ document.getElementById("cap").innerHTML=CAP[key];
+ const html=S[key]();
+ document.getElementById("screen").innerHTML= compare&&CMP[key]? `<div class="cmp"><div><p class="cap"><b>Current</b></p><img src="../capturas/actual/1920-oscuro/${CMP[key]}.webp"></div><div><p class="cap"><b>Proposed</b></p><div style="transform:scale(.62);transform-origin:0 0;width:1440px;height:560px">${html}</div></div></div>`:html;}
+window.addEventListener("hashchange",show);
+document.getElementById("theme").addEventListener("click",()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==="dark"?"light":"dark"});
+document.getElementById("cmpbtn").addEventListener("click",()=>{compare=!compare;show()});
+const q=new URLSearchParams(location.search);if(q.get("theme"))document.documentElement.dataset.theme=q.get("theme");if(q.get("bare"))document.querySelector(".nav").style.display="none";
+show();
+</script>
+</body>
+</html>

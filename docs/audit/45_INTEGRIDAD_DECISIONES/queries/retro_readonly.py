@@ -61,9 +61,16 @@ def houses_of(conn, region: str, market: str) -> list[int]:
 
 
 def pr148(conn, region: str, rows: list[dict]) -> list[dict]:
-    """¿Habría bloqueado flipsupport (PR #148) cada compra automática, con los datos de
-    entonces? Aproximación: ventana que acaba en la compra, casas del mercado (todas las de
-    ese tipo y facción), unidades = las compradas, reventa = target_price."""
+    """¿Habría bloqueado flipsupport (PR #148) cada compra automática? (corrección F11)
+
+    Se separan dos evaluaciones y ninguna fuerza una antigüedad cero:
+    - "al_recomendar": la ventana acaba en el escaneo que usó la recomendación (`data_at` de la
+      fila, si la consulta lo recupera) y la antigüedad se mide en la compra.
+    - "al_comprar": la ventana acaba en el último escaneo disponible antes de la compra y la
+      antigüedad es compra − ese escaneo.
+    Si no se conoce el escaneo, el resultado se marca como aproximación. Casas = todas las del
+    mercado; unidades = las compradas; reventa = target_price; ventas inferidas tal como están
+    hoy en la base de datos."""
     from auction_forever import flipsupport
     out = []
     for r in rows:
@@ -71,15 +78,29 @@ def pr148(conn, region: str, rows: list[dict]) -> list[dict]:
         if not houses:
             out.append({**r, "state": "sin_casas"})
             continue
+        bought = int(r["bought_at"])
+        key = (r["item_id"], r["suffix"] or "")
+        res = {**r}
         try:
-            s = flipsupport.check(conn, region, houses, (r["item_id"], r["suffix"] or ""),
-                                  int(r["bought_at"]), int(r["bought_at"]), int(r["quantity"]),
-                                  int(r["target_price"]))
-            out.append({**r, "state": s.state, "units_at_target": s.units_at_target,
-                        "units_sold": s.units_sold, "median": s.median_price,
-                        "coverage": round(s.coverage, 3)})
+            scans = flipsupport.scan_times(conn, region, houses, bought)
+            evals = {}
+            rec_end = r.get("data_at")
+            if rec_end:
+                evals["al_recomendar"] = (int(rec_end), False)
+            if scans:
+                evals["al_comprar"] = (max(scans), False)
+            if not evals:
+                evals["aproximacion"] = (bought, True)
+            for name, (t_end, approx) in evals.items():
+                s = flipsupport.check(conn, region, houses, key, t_end, bought,
+                                      int(r["quantity"]), int(r["target_price"]))
+                res[name] = {"t_end": t_end, "age_s": bought - t_end, "approx": approx,
+                             "state": s.state, "units_at_target": s.units_at_target,
+                             "units_sold": s.units_sold, "median": s.median_price,
+                             "coverage": round(s.coverage, 3)}
         except sqlite3.Error as exc:
-            out.append({**r, "state": f"error: {exc}"})
+            res["state"] = f"error: {exc}"
+        out.append(res)
     return out
 
 
@@ -90,18 +111,26 @@ def flips(conn, region: str, home: str) -> dict:
     by: dict = {}
     for f in res.flips:
         k = f.get("buy_for") or "?"
-        a = by.setdefault(k, {"flips": 0, "cost": 0, "result_closed_loss": 0, "deposits": 0,
-                              "pending_cost_left": 0, "pending": 0, "status": {}})
+        a = by.setdefault(k, {"flips": 0, "cost": 0, "deposits": 0, "status": {},
+                              # corrección F11: magnitudes separadas, nada sumado entre sí
+                              "realised_loss_closed": 0,      # result < 0 de flips cerrados (closed_at)
+                              "realised_gain_closed": 0,
+                              "capital_pending_cost": 0,      # coste de las unidades aún en posesión
+                              "units_pending": 0})
         a["flips"] += 1
         a["cost"] += f.get("cost") or 0
         a["deposits"] += f.get("deposits") or 0
         a["status"][f["status"]] = a["status"].get(f["status"], 0) + 1
-        if f["status"] in ("loss", "unsold") and (f.get("result") or 0) < 0:
-            a["result_closed_loss"] += f["result"]
-        if f["status"] == "pending" and f.get("units"):
-            left = f.get("left") or 0
-            a["pending_cost_left"] += int(left * (f.get("cost") or 0) / max(1, f["units"]))
-            a["pending"] += 1
+        closed = f.get("closed_at") is not None and not (f.get("left") or 0)
+        res = f.get("result") or 0
+        if closed and res < 0:
+            a["realised_loss_closed"] += res
+        elif closed and res > 0:
+            a["realised_gain_closed"] += res
+        left = f.get("left") or 0
+        if left and f.get("units"):
+            a["capital_pending_cost"] += int(left * (f.get("cost") or 0) / max(1, f["units"]))
+            a["units_pending"] += left
     return by
 
 
