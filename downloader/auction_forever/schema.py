@@ -1120,8 +1120,9 @@ CREATE TABLE IF NOT EXISTS sync_publish_log (
 -- lists_rev counts every change of the lists sent to Price Broker Forever
 -- (triggers on my_sell_queue, my_shopping, buy_exclusions, craft_queue,
 -- craft_buyers, tc_plan: listsync.ensure_schema); settings_rev is the newest
--- revision of the window's settings; written_* is what the last Data.lua
--- written holds. An export whose inputs are older is never written.
+-- revision of the window's settings; stats_rev counts the publications of the
+-- statistics (a counter, never the clock); written_* is what the last
+-- Data.lua written holds. An export whose inputs are older is never written.
 CREATE TABLE IF NOT EXISTS list_sync (
     key   TEXT PRIMARY KEY,
     value INTEGER NOT NULL

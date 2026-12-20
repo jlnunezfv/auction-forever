@@ -67,16 +67,12 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
     """The job (see the module text). progress(text, done, total) reports
     each step; cancelled() true stops it at the next step (Cancelled).
     settings_rev: the revision of the settings `cfg` holds (listsync.py),
-    given by the window with them; None: the newest recorded when the run
-    starts. A Data.lua written meanwhile with newer settings is never
-    replaced by this run's export."""
+    read before they were loaded and given with them; None: unknown, the
+    oldest, so this run's export never replaces a Data.lua written with
+    known settings. A Data.lua written meanwhile with newer settings is
+    never replaced by this run's export."""
     from . import broker_export, kpis, listsync, sandbox, tuning
     from .history import OWN_RESULTS_KEY, HistoryDB, consume_stats_pending, own_results_new
-
-    if settings_rev is None and Path(db_path).exists():
-        # report 45 C1: read before the settings are applied, so it is never
-        # newer than them
-        settings_rev = listsync.read_state(Path(db_path)).get("settings_rev")
 
     tuning.apply(analysis if analysis is not None else
                  (getattr(cfg, "analysis", None) if cfg is not None else None))
@@ -173,6 +169,16 @@ def run(progress, cancelled, db_path: str, cfg=None, base_dir: str | None = None
                     log.warning("Statistics run not recorded per market: %s", exc)
 
             sandbox.publish(box, db_file, before_commit=finish)
+        # report 45 C1: the statistics revision (a counter, not the clock), raised
+        # right after the publication, in addon.db's own short transaction (the
+        # publication holds history.db and stats.db only). An export that reads
+        # the new revision therefore reads the new statistics too.
+        try:
+            from .dbtx import addon_tx
+            with addon_tx(db.conn):
+                listsync.bump_stats(db.conn)
+        except sqlite3.Error as exc:
+            log.warning("The statistics revision was not raised: %s", exc)
         result.more_pending = left.get("pending") is not None
 
         # 5. Price Broker Forever reads the new prices.

@@ -2731,14 +2731,27 @@ the app tries again every {v("list_sync_retry_seconds")} seconds until it is wri
 the statistics run (a separate process, which keeps the settings it started with to the end) and a
 second copy of the app. Every export carries a stamp: the revision of the lists (raised by the
 database itself with every change, whoever makes it), the revision of the settings it was made
-with, and the time the statistics it reads were published. It reads its stamp first and then
+with, and the revision of the statistics it reads (a count of their publications, raised each
+time new statistics are published: a counter, not the clock, so setting the computer's clock
+back never makes newer statistics look older). It reads its stamp first and then
 the data, in one read transaction. Right before the file is replaced it takes the write lock of
 the database (a lock between processes), compares its stamp with the one of the last Data.lua
-written and, if any part is older, leaves the newer file in place and writes nothing; otherwise
+written (and its settings revision with the newest one saved) and, if any part is older, leaves
+the newer file in place and writes nothing; otherwise
 it replaces the file and records its stamp (and the next generation) in the same transaction.
+A process reads the settings revision <i>before</i> it loads its settings and keeps it with them
+(the window, a statistics run it starts, the console mode): a change saved meanwhile makes that
+process's exports count as older, never newer. An export whose settings revision is unknown
+counts as the oldest.
 So a statistics run that started before you changed a setting cannot overwrite the Data.lua
 written with the new setting; the window then writes the run's new statistics with the new
 settings itself. The stamp is also in Data.lua (exportRev).</p>
+<p><b>When the window's export is left out.</b> It then checks whether the newer file already
+holds your changes: if so, the status bar says your lists are sent (with the time that file was
+written); if not, it sends again. Left out {v("list_sync_stale_warn_after")} times in a row with
+your changes still missing, the status bar says "NOT sent to the addon yet" and the app tries
+again every {v("list_sync_retry_seconds")} seconds. Quit says "NOT sent" when its last export
+was left out and Data.lua still misses something.</p>
 <p><b>Quitting.</b> Quit waits up to {v("list_sync_quit_wait_seconds")} seconds for changes
 still waiting to be saved and writes Data.lua once more if it misses anything; what is still not
 saved or not sent is named and you choose whether to quit. Changes saved but not sent are sent

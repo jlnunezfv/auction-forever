@@ -919,6 +919,13 @@ PARAMS: tuple[Param, ...] = (
           " game holds the file, the database is busy, the statistics are being prepared),"
           " the status bar says so and the app tries again this often until it is written.",
           ((LS, "RETRY_SECONDS", 1),)),
+    Param("list_sync_stale_warn_after", "work", "Say a send to the addon was left out after"
+          " (times in a row)", 3, "int", 1, 100, "An export is left out when another one made"
+          " from newer data (the statistics, another copy of the app) was written meanwhile;"
+          " the app then checks whether your changes are in that file and sends them again if"
+          " not. Left out this many times in a row with your changes still missing, the status"
+          " bar says so and the app tries again only every \"Try a failed send to the addon"
+          " again after\" seconds.", ((LS, "STALE_WARN_AFTER", 1),)),
     Param("list_sync_quit_wait_seconds", "work", "On Quit, wait for changes being saved up to"
           " (seconds)", 10.0, "float", 0, 120, "Quitting while a change of yours waits for the"
           " database (another task is writing) waits this long for it, then writes Data.lua"

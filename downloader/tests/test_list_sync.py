@@ -41,10 +41,13 @@ def export_rev(folder: Path) -> str:
     return line.strip()
 
 
-def stats(conn, at: int) -> None:
-    """A statistics run published at `at` (what statsjob.finish records)."""
+def stats(conn, at: int) -> int:
+    """A statistics run published at `at` (what statsjob.finish records: the
+    time, and stats_rev raised in the same transaction). Returns stats_rev."""
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('kpis_v2_computed_at', ?)", (str(at),))
+    listsync.bump_stats(conn)
     conn.commit()
+    return written(conn)["stats_rev"]
 
 
 # -- the database counts every change of a list ----------------------------------------------
@@ -391,6 +394,12 @@ def test_a_waiting_change_is_said_to_wait_and_quit_names_it(env, monkeypatch):
         blocker.rollback()
         blocker.close()
     assert sh.store.late.wait(15)
+    # late.done runs on the writer's thread right after wait() returns (no
+    # window thread to post to here): wait for its export, never a race
+    deadline = time.monotonic() + 15
+    while "itemID = 2449" not in lua_block(env.folder, "sellQueue") \
+            and time.monotonic() < deadline:
+        time.sleep(0.02)
     assert "itemID = 2449" in lua_block(env.folder, "sellQueue")
     assert sh.sync.flush(sh.window.pages["settings"].export_now, timeout=1) == []
 
@@ -461,18 +470,18 @@ def test_new_statistics_left_out_are_sent_by_the_window(env):
     """The run's export was left out (older settings); the window sees the
     newer statistics and writes them with its own settings."""
     kpi(env.conn, 2449, price_24h_80=145, p50=120)
-    stats(env.conn, T0)
+    first = stats(env.conn, T0)
     sh = shared_stub(env, [])
     rev = sh.sync.settings_changed()
-    assert export_rev(env.folder) == f"exportRev = {{ lists = 0, settings = {rev}, stats = {T0} }},"
-    stats(env.conn, T0 + 600)                                  # a run published...
+    assert export_rev(env.folder) == f"exportRev = {{ lists = 0, settings = {rev}, stats = {first} }},"
+    second = stats(env.conn, T0 + 600)                         # a run published...
     cfg = NS(broker_enabled=True, broker_data_path=str(env.folder), wow_addons_path="",
              region=REGION)
     assert be.export_after_download(env.conn, cfg, None, env.root, settings_rev=rev - 1) is None
-    assert f"stats = {T0} " in export_rev(env.folder)          # ...its export left out
+    assert f"stats = {first} " in export_rev(env.folder)       # ...its export left out
     assert listsync.read_pending(env.path, rev) == ["statistics"]
     sh.sync.check()                                            # app.py: stats_finished
-    assert f"stats = {T0 + 600} " in export_rev(env.folder)
+    assert f"stats = {second} " in export_rev(env.folder)
     assert listsync.read_pending(env.path, rev) == []
 
 
@@ -486,7 +495,7 @@ def test_an_older_statistics_read_never_replaces_newer_ones(env, monkeypatch):
         data = real(*a, **k)
         if not state["inside"]:
             state["inside"] = True
-            stats(env.conn, T0 + 60)
+            state["rev"] = stats(env.conn, T0 + 60)
             manual_send(env)
         return data
     monkeypatch.setattr(be, "collect", collect_then_publish)
@@ -497,7 +506,7 @@ def test_an_older_statistics_read_never_replaces_newer_ones(env, monkeypatch):
     finally:
         conn.close()
     assert exc.value.parts == ["statistics"]
-    assert f"stats = {T0 + 60} " in export_rev(env.folder)
+    assert f"stats = {state['rev']} " in export_rev(env.folder)
 
 
 def test_a_failed_replace_keeps_the_old_file_and_records_nothing(env, monkeypatch):
@@ -614,6 +623,167 @@ def sqlite_lock(db_path: Path):
     conn = sqlite3.connect(dbfiles.addon_path(db_path), isolation_level=None)
     conn.execute("BEGIN IMMEDIATE")
     return conn
+
+
+# -- independent review of C1 (C1_revision.md) -------------------------------------------------------
+def test_a_clock_set_back_never_blocks_the_lists(env, monkeypatch):
+    """P1-1: statistics published with the clock an hour ahead, then with the
+    clock set back: the stats part is a counter, so the next change of a list
+    still reaches Data.lua (no refusal, no loop)."""
+    import datetime as dt
+    from auction_forever import history, kpis
+    kpi(env.conn, 2449, price_24h_80=145, p50=120)
+    monkeypatch.setattr(kpis, "compute_kpis", lambda *a, **k: 0)
+
+    class Ahead(dt.datetime):
+        shift = 3600
+
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime.fromtimestamp(T0 + cls.shift, tz)
+    monkeypatch.setattr(history, "datetime", Ahead)
+    env.db.compute_kpis()                                      # published at T0 + 1 h
+    sh = shared_stub(env, [])
+    sh.sync.settings_changed()
+    first = written(env.conn)["written_stats_rev"]
+    Ahead.shift = 0
+    env.db.compute_kpis()                                      # the clock set back
+    assert written(env.conn)["stats_rev"] == first + 1         # still newer
+    sh.queue_to_sell(2449, "", None, market=HOME)
+    assert "itemID = 2449" in lua_block(env.folder, "sellQueue")
+    assert written(env.conn)["written_stats_rev"] == first + 1
+    assert listsync.read_pending(env.path, sh.sync.settings_rev) == []
+    assert not any("NOT sent" in t for t in sh.said)
+
+
+def test_the_statistics_job_raises_the_statistics_revision(tmp_path):
+    from test_background import _db_with_market, _never, _quiet
+    from auction_forever import statsjob
+    db_path = tmp_path / "history.db"
+    _db_with_market(db_path)
+    before = listsync.read_state(db_path).get("stats_rev", 0)
+    assert statsjob.run(_quiet, _never, str(db_path), force=True).ran
+    assert listsync.read_state(db_path)["stats_rev"] == before + 1
+
+
+def test_refused_again_and_again_says_so_and_backs_off():
+    """P1-1: refused exports with changes still not in Data.lua: after
+    STALE_WARN_AFTER in a row the status bar says so and the next try waits
+    RETRY_SECONDS (no silent loop every DELAY_SECONDS)."""
+    stale = (False, "newer", listsync.STALE)
+    t = make_sync([stale] * 10, pending=lambda _rev: ["lists"])
+    t.sync.request()
+    t.clock.run(listsync.DELAY_SECONDS)                        # every short wait, in turn
+    assert len(t.sends) == listsync.STALE_WARN_AFTER
+    assert len(t.said) == 1                                    # said once, at the last
+    assert "NOT sent to the addon yet" in t.said[-1] and t.sync.problem
+    assert [d[0] for d in t.clock.due] == [listsync.RETRY_SECONDS]   # backed off
+    t.clock.run(listsync.DELAY_SECONDS)
+    assert len(t.sends) == listsync.STALE_WARN_AFTER                 # nothing before it
+
+
+def test_a_refusal_with_nothing_left_confirms_what_is_sent():
+    """P2-4: the newer file already holds the change: say it is sent."""
+    t = make_sync([(False, "newer", listsync.STALE)], pending=lambda _rev: [],
+                  read_state=lambda: {"written_at": T0})
+    t.sync.request()
+    t.clock.run()
+    assert "Your lists are sent" in t.said[-1] and "already holds" in t.said[-1]
+    assert time.strftime("%H:%M:%S", time.localtime(T0)) in t.said[-1]
+    assert not t.sync.problem and t.clock.due == []
+
+
+def test_quit_after_a_refused_export_is_not_a_success():
+    """P1-1: Quit never reports success when its export was refused and
+    Data.lua still misses something."""
+    left = {"parts": ["lists"]}
+    t = make_sync(pending=lambda _rev: left["parts"])
+    problems = t.sync.flush(lambda: (False, "newer", listsync.STALE))
+    assert problems and "NOT sent" in problems[0] and "lists" in problems[0]
+    left["parts"] = []
+    t.sync.request()
+    assert t.sync.flush(lambda: (False, "newer", listsync.STALE)) == []
+
+
+def test_late_writes_done_never_leave_a_change_without_a_timer():
+    """P2-3: _fire left a saved change for the late writes; when they end and
+    the check fails, the change is still exported."""
+    import sqlite3
+
+    def broken(_rev):
+        raise sqlite3.OperationalError("database is locked")
+    t = make_sync([OK], pending=broken)
+    t.late.waiting = 1
+    t.sync.request()
+    t.clock.run()
+    assert t.sends == [] and t.sync.dirty
+    t.late.waiting = 0
+    t.sync.late_done(True)
+    t.clock.run()
+    assert len(t.sends) == 1
+
+
+def test_a_process_with_old_settings_is_refused_and_the_newer_file_stays(env):
+    """P1-2: a process (console mode, a second copy) loaded its settings
+    before the window saved newer ones. Its export (the revision it read
+    before loading them, or none at all) never replaces the window's file."""
+    kpi(env.conn, 2449, price_24h_80=145, p50=120)
+    cfg_file = env.root / "config.json"
+    cfg_file.write_text("old")
+    loads: list = []
+
+    def load(path):
+        loads.append(Path(path).read_text())
+        return NS(text=loads[-1]), []
+    old_cfg, problems, old_rev = listsync.load_settings(load, cfg_file, lambda _c: env.path)
+    assert problems == [] and old_rev == 0 and len(loads) == 2   # read before the settings
+    sh = shared_stub(env, [], prefs={"flip_budget": 111})        # the window
+    new_rev = sh.sync.settings_changed()
+    assert "budget = 111" in (env.folder / "Data.lua").read_text()
+    cfg = NS(broker_enabled=True, broker_data_path=str(env.folder), wow_addons_path="",
+             region=REGION)
+    (env.root / "prefs.json").write_text('{"flip_budget": 999}')
+    for rev in (old_rev, None):                                  # known old, or unknown
+        assert be.export_after_download(env.conn, cfg, env.root, env.root,
+                                        settings_rev=rev) is None
+        assert "budget = 111" in (env.folder / "Data.lua").read_text()
+    assert written(env.conn)["written_settings_rev"] == new_rev
+    assert listsync.read_settings_rev(env.path) == new_rev       # a new process: the newest
+
+
+def test_the_revision_is_read_before_the_settings():
+    """P1-2: a change saved while a process loads its settings makes its
+    revision older than its settings, never newer."""
+    order: list = []
+
+    def load(_path):
+        order.append("settings")
+        return NS(), []
+    import auction_forever.listsync as ls
+    real = ls.read_settings_rev
+    try:
+        ls.read_settings_rev = lambda _p: order.append("revision") or 7
+        _cfg, _problems, rev = ls.load_settings(load, Path("config.json"), lambda _c: Path("x"))
+    finally:
+        ls.read_settings_rev = real
+    assert rev == 7 and order == ["settings", "revision", "settings"]
+
+
+def test_the_guard_refuses_settings_older_than_the_newest_recorded(env):
+    """P2-1: the window recorded newer settings whose export is not written
+    yet: an export with older settings is refused, not written before it."""
+    kpi(env.conn, 2449, price_24h_80=145, p50=120)
+    store = WatchlistStore(env.path)
+    store.settings_changed(2_000)                              # recorded, not written yet
+    conn = dbfiles.connect_ro(env.path)
+    try:
+        with pytest.raises(listsync.StaleExport) as exc:
+            be.export(conn, REGION, env.folder, HOME, settings_rev=1_500)
+        assert exc.value.settings
+        be.export(conn, REGION, env.folder, HOME, settings_rev=2_000)   # the window's
+    finally:
+        conn.close()
+    assert written(env.conn)["written_settings_rev"] == 2_000
 
 
 def test_methodology_explains_the_list_synchronisation():

@@ -17,16 +17,19 @@ The rule: an export made from older inputs never replaces a newer one.
   window raises it (to at least the time in milliseconds) when you save
   Settings or change the budget or your auction house, and gives it to the
   statistics run it starts: a run started with settings read before a change
-  keeps its old revision to the end.
-* stats_at is the publication time of the statistics (meta
-  kpis_v2_computed_at).
+  keeps its old revision to the end. A process reads the revision BEFORE it
+  loads its settings and keeps it with them (read_settings_rev): a process
+  that does not know its revision counts as the oldest (0), never the newest.
+* stats_rev counts the publications of the statistics: raised (bump_stats)
+  in the same transaction that publishes them. A counter, not a time, so a
+  clock set back never makes newer statistics look older.
 
 An export reads its stamp (lists_rev, settings_rev, stats_at) first and then
 the data, in one read transaction (a snapshot), so Data.lua holds at least
 what its stamp says. Right before the files are replaced, commit_guard takes
 addon.db's write lock (a lock between processes), compares the stamp with
-the one of the last Data.lua written and refuses (StaleExport) when any part
-is older; otherwise it replaces the files and records the new stamp and
+the one of the last Data.lua written (and its settings revision with the
+newest recorded) and refuses (StaleExport) when any part is older; otherwise it replaces the files and records the new stamp and
 generation in the same transaction. A refused export leaves the newer file
 in place: an obsolete export can never become the last one written.
 
@@ -52,13 +55,15 @@ log = logging.getLogger(__name__)
 # -- settings (tuning.py, group "work") ----------------------------------------
 DELAY_SECONDS = 2.0       # after a change, wait this long, then export once
 RETRY_SECONDS = 30.0      # a failed export is tried again after this long
+STALE_WARN_AFTER = 3      # refused this many times in a row with changes still not sent:
+#                           say so and wait RETRY_SECONDS between tries
 QUIT_WAIT_SECONDS = 10.0  # on Quit, wait this long for changes still being saved
 
 # The lists Data.lua is written from (a change of any of them raises lists_rev).
 LIST_TABLES = ("my_sell_queue", "my_shopping", "buy_exclusions", "craft_queue", "craft_buyers",
                "tc_plan")
-KEYS = ("lists_rev", "settings_rev", "written_lists_rev", "written_settings_rev",
-        "written_stats_at", "written_gen", "written_at")
+KEYS = ("lists_rev", "settings_rev", "stats_rev", "written_lists_rev", "written_settings_rev",
+        "written_stats_rev", "written_gen", "written_at")
 SETTINGS_SQL = "UPDATE list_sync SET value = MAX(value, ?) WHERE key = 'settings_rev'"
 GUARD_SECONDS = 30.0      # how long an export waits for addon.db's write lock
 
@@ -99,7 +104,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
 @dataclass(frozen=True)
 class Stamp:
     """What an export is made from: the list revision, the settings revision
-    and the statistics publication time."""
+    and the statistics revision (publications counted)."""
     lists: int = 0
     settings: int = 0
     stats: int = 0
@@ -134,28 +139,34 @@ def _values(conn: sqlite3.Connection) -> dict[str, int] | None:
         return None   # a database without list_sync (older layout): no stamps
 
 
-def _stats_at(conn: sqlite3.Connection) -> int:
+def bump_stats(conn: sqlite3.Connection) -> None:
+    """New statistics are published: raise stats_rev. Call it inside the
+    transaction that publishes them (statsjob, HistoryDB.compute_kpis).
+    Nothing without list_sync (an older layout)."""
+    from .dbfiles import schema_of
     try:
-        row = conn.execute("SELECT value FROM meta WHERE key = 'kpis_v2_computed_at'").fetchone()
-        return int(row[0]) if row and row[0] else 0
-    except (sqlite3.OperationalError, ValueError, TypeError):
-        return 0
+        where = schema_of(conn, "list_sync")
+        conn.execute(f"INSERT OR IGNORE INTO {where}.list_sync (key, value) VALUES ('stats_rev', 0)")
+        conn.execute(f"UPDATE {where}.list_sync SET value = value + 1 WHERE key = 'stats_rev'")
+    except sqlite3.OperationalError as exc:
+        log.info("The statistics revision was not raised: %s", exc)
 
 
 def read_stamp(conn: sqlite3.Connection, settings_rev: int | None = None) -> Stamp | None:
     """The stamp of the data `conn` reads now (call it first in the export's
-    read transaction). settings_rev None: the newest one recorded (a process
-    that does not know its own). None without list_sync."""
+    read transaction). settings_rev: the revision of the settings this
+    process loaded (read_settings_rev); None: unknown, the oldest (0), so an
+    export made with settings of unknown age never replaces one made with
+    known settings. None without list_sync."""
     values = _values(conn)
     if values is None:
         return None
-    settings = values.get("settings_rev", 0) if settings_rev is None else int(settings_rev)
-    return Stamp(values.get("lists_rev", 0), settings, _stats_at(conn))
+    return Stamp(values.get("lists_rev", 0), int(settings_rev or 0), values.get("stats_rev", 0))
 
 
 def written_stamp(values: dict[str, int]) -> Stamp:
     return Stamp(values.get("written_lists_rev", 0), values.get("written_settings_rev", 0),
-                 values.get("written_stats_at", 0))
+                 values.get("written_stats_rev", 0))
 
 
 def state(conn: sqlite3.Connection) -> dict[str, int]:
@@ -169,7 +180,7 @@ def pending_parts(conn: sqlite3.Connection, settings_rev: int) -> list[str]:
     values = _values(conn)
     if values is None:
         return []
-    now = Stamp(values.get("lists_rev", 0), int(settings_rev), _stats_at(conn))
+    now = Stamp(values.get("lists_rev", 0), int(settings_rev), values.get("stats_rev", 0))
     return written_stamp(values).older_parts(now)
 
 
@@ -188,7 +199,10 @@ def commit_guard(conn: sqlite3.Connection, stamp: Stamp | None,
     """Hold addon.db's write lock (between processes) around the replacement
     of Data.lua: refuse (StaleExport) when the last file written has a newer
     stamp; after the block, record this stamp and the next generation in the
-    same transaction. Without a stamp (older database), only the block."""
+    same transaction. Also refused: settings older than the newest settings
+    revision recorded (a process with settings read before a change, while
+    the export with the new settings is not written yet). Without a stamp
+    (older database), only the block."""
     path = _file_of(conn, "list_sync") if stamp is not None else None
     if stamp is None or path is None:
         yield
@@ -201,11 +215,13 @@ def commit_guard(conn: sqlite3.Connection, stamp: Stamp | None,
             values = _values(guard) or {}
             before = written_stamp(values)
             older = stamp.older_parts(before)
+            if "settings" not in older and stamp.settings < values.get("settings_rev", 0):
+                older.insert(1 if "lists" in older else 0, "settings")
             if older:
                 raise StaleExport(older, before, stamp)
             yield
             rows = {"written_lists_rev": stamp.lists, "written_settings_rev": stamp.settings,
-                    "written_stats_at": stamp.stats,
+                    "written_stats_rev": stamp.stats,
                     "written_gen": values.get("written_gen", 0) + 1,
                     "written_at": int(time.time())}
             guard.executemany("INSERT OR REPLACE INTO list_sync (key, value) VALUES (?, ?)",
@@ -242,6 +258,29 @@ def read_state(db_path: Path) -> dict[str, int]:
         conn.close()
 
 
+def read_settings_rev(db_path: Path) -> int:
+    """The newest settings revision recorded, for a process about to load its
+    settings: read it BEFORE loading them (a change saved in between then
+    makes this process's exports older, never newer, than they are). 0 when
+    unknown."""
+    return int(read_state(Path(db_path)).get("settings_rev", 0) or 0)
+
+
+def load_settings(load: Callable, cfg_file: Path, db_path_of: Callable) -> tuple:
+    """(cfg, problems, settings_rev): the settings and the revision read
+    before them. The database's place is in the settings, so they are read
+    once to find it, then the revision, then the settings again (those are
+    the ones used)."""
+    cfg, _problems = load(cfg_file)
+    try:
+        rev = read_settings_rev(db_path_of(cfg))
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        log.info("The settings revision could not be read: %s", exc)
+        rev = 0
+    again, problems = load(cfg_file)
+    return again, problems, rev
+
+
 def new_settings_rev(previous: int) -> int:
     """A settings revision newer than `previous` and than any made before
     now (milliseconds), so two copies of the app order theirs by time."""
@@ -263,7 +302,7 @@ class ListSync:
     def __init__(self, late, send: Callable, schedule: Callable[[float, Callable], None],
                  say: Callable[[str], None], read_pending: Callable[[int], list[str]] | None = None,
                  save_settings_rev: Callable[[int], object] | None = None,
-                 settings_rev: int = 0):
+                 settings_rev: int = 0, read_state: Callable[[], dict] | None = None):
         self.late = late
         self.send = send
         self.schedule = schedule
@@ -271,6 +310,8 @@ class ListSync:
         self.read_pending = read_pending
         self.save_settings_rev = save_settings_rev
         self.settings_rev = int(settings_rev)
+        self.read_state = read_state
+        self.stale = 0            # exports refused in a row (a newer Data.lua was there)
         self.dirty = False        # a change saved that no export started since has
         self.exporting = False
         self.problem = ""         # the last failure, shown until an export succeeds
@@ -299,6 +340,8 @@ class ListSync:
                             " stayed busy): it is neither in the app nor sent to the addon."
                             " Make it again.")
             self.say(self.problem)
+        if self.dirty:     # _fire left it for these writes: never left without a timer
+            self.request()
         self.check()
 
     def settings_changed(self) -> int:
@@ -326,6 +369,39 @@ class ListSync:
             return
         if parts:
             self.request()
+
+    def _after_stale(self) -> None:
+        """After a refused export: export again if this window still has
+        something newer than the file written; otherwise the file written
+        already holds everything: say so."""
+        if self.read_pending is None:
+            if self.dirty:
+                self.request()
+            return
+        try:
+            parts = self.read_pending(self.settings_rev)
+        except sqlite3.Error as exc:
+            log.info("Could not check what Data.lua is missing: %s", exc)
+            self.dirty = True
+            self._later(RETRY_SECONDS, self._fire)
+            return
+        if parts:
+            self.request()
+            return
+        self.stale = 0
+        self.problem = ""
+        if self.dirty or self.exporting or self.late.pending():
+            return
+        written_at = 0
+        if self.read_state is not None:
+            try:
+                written_at = int(self.read_state().get("written_at", 0) or 0)
+            except (sqlite3.Error, ValueError, TypeError):
+                written_at = 0
+        when = (f" was written at {time.strftime('%H:%M:%S', time.localtime(written_at))}"
+                if written_at else " written last")
+        self.say(f"Your lists are sent: Price Broker Forever's Data.lua{when} and already holds"
+                 " your changes. Type /reload in the game to load them.")
 
     @contextmanager
     def batch(self) -> Iterator[None]:
@@ -376,6 +452,8 @@ class ListSync:
     def _sent(self, ok: bool, text: str, kind: str = "") -> None:
         self.exporting = False
         kind = kind or (WRITTEN if ok else FAILED)
+        if kind != STALE:
+            self.stale = 0
         if kind == WRITTEN:
             self.problem = ""
             self._said_setup = ""
@@ -388,7 +466,18 @@ class ListSync:
         elif kind == STALE:
             # another export with newer inputs was written meanwhile: see
             # whether this window still has something newer to send
-            self._later(DELAY_SECONDS, self.check)
+            self.stale += 1
+            if self.stale >= STALE_WARN_AFTER:
+                self.problem = (
+                    "Saved in the app; NOT sent to the addon yet: another export (the statistics,"
+                    f" another copy of the app) was newer {self.stale} times in a row, so yours"
+                    " was left out. Trying again in"
+                    f" {RETRY_SECONDS:.0f} s (or press Send to Price Broker now).")
+                self.say(self.problem)
+                self._later(RETRY_SECONDS, self._after_stale)
+            else:
+                self._later(DELAY_SECONDS, self._after_stale)
+            return
         elif kind == STALE_SETTINGS:
             self.problem = ("Saved in the app; NOT sent to the addon: the Data.lua written holds"
                             " newer settings (saved in another copy of the app). Restart this"
@@ -429,7 +518,21 @@ class ListSync:
                 need = True
         if need:
             ok, text, kind = export_now()
-            if kind not in (WRITTEN, STALE, SETUP):
+            if kind == STALE:
+                # refused: a success only if the file written holds everything
+                try:
+                    left = (self.read_pending(self.settings_rev)
+                            if self.read_pending is not None else ["lists"])
+                except sqlite3.Error:
+                    left = ["lists"]
+                if left:
+                    problems.append(
+                        "Your lists are saved in the app but NOT sent to the addon: a newer"
+                        " Data.lua was written and yours was left out (" + ", ".join(left)
+                        + " still not in it). They are sent when the app starts again.")
+                else:
+                    self.dirty = False
+            elif kind not in (WRITTEN, SETUP):
                 problems.append("Your lists are saved in the app but NOT sent to the addon: "
                                 + text + " They are sent when the app starts again.")
             else:

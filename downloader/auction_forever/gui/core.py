@@ -85,11 +85,13 @@ def _send_lists(shared, on_done) -> None:
     settings.send_broker_prices(on_done)
 
 
-def make_list_sync(shared, schedule, after_late=None):
+def make_list_sync(shared, schedule, after_late=None, settings_rev: int | None = None):
     """The window's ListSync (listsync.py) for shared.store: an export after
     every saved change of a list (store.on_lists_saved), after the late
     writes (late.done(ok), back on the window's thread via shared.post when
-    there is one) and after a change of settings (store.settings_changed)."""
+    there is one) and after a change of settings (store.settings_changed).
+    settings_rev: the revision read before the window's settings were loaded
+    (listsync.load_settings); None (tests): the newest recorded."""
     from .. import listsync
     db_path = shared.data.db_path
     known = listsync.read_state(db_path)
@@ -98,8 +100,9 @@ def make_list_sync(shared, schedule, after_late=None):
         lambda text: shared.status.emit(text),
         read_pending=lambda rev: listsync.read_pending(db_path, rev),
         save_settings_rev=shared.store.settings_changed,
-        # the settings read at start are the newest saved
-        settings_rev=max(known.get("settings_rev", 0), known.get("written_settings_rev", 0)))
+        read_state=lambda: listsync.read_state(db_path),
+        settings_rev=(int(settings_rev) if settings_rev is not None else
+                      max(known.get("settings_rev", 0), known.get("written_settings_rev", 0))))
     shared.store.on_lists_saved = sync.lists_saved
     post = getattr(shared, "post", None)
 
@@ -123,7 +126,7 @@ class Shared(QObject):
     _call = Signal(object)
 
     def __init__(self, db_path: Path, prefs: Prefs, actions: dict[str, Callable] | None = None,
-                 region: str = "eu"):
+                 region: str = "eu", settings_rev: int | None = None):
         super().__init__()
         self._pool = None  # threads that read for the pages (see background)
         self.data = MarketData(Path(db_path), region)
@@ -137,7 +140,7 @@ class Shared(QObject):
         # the pages read it again.
         self.sync = make_list_sync(
             self, lambda seconds, fn: QTimer.singleShot(int(seconds * 1000), fn),
-            after_late=self.data_changed.emit)
+            after_late=self.data_changed.emit, settings_rev=settings_rev)
         self.alerts: list[Alert] = []
         self.wowhead_seconds: float = 15
         self.crawler = None

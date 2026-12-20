@@ -165,6 +165,8 @@ def shared_stub(env, sends: list, market=HOME, prefs: dict | None = None):
     sh.retries = []
     sh.sync = core.make_list_sync(sh, lambda seconds, fn: fn() if seconds < listsync.RETRY_SECONDS
                                   else sh.retries.append(fn))
+    # the Settings page exports with the window's settings revision (as in the app)
+    settings.shared.sync = sh.sync
     return sh
 
 

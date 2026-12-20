@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from .. import (addonjob, background, backup, compact, dbfiles, fmt, freshness,
-                homehouse, statsjob)
+                homehouse, listsync, statsjob)
 from .. import settings as settings_paths
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
@@ -59,7 +59,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     app.setWindowIcon(icon)
 
     state = {}
-    state["cfg"], state["problems"] = load_valid_config(cfg_file)
+    # report 45 C1: the settings revision is read before the settings and kept
+    # with them (listsync.load_settings)
+    state["cfg"], state["problems"], settings_rev = listsync.load_settings(
+        load_valid_config, cfg_file, lambda c: c.data_path(base) / "history.db")
     cfg = state["cfg"]
     # Three independent background jobs, each in its own process
     # (background.py): downloads, statistics, addon import.
@@ -87,7 +90,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     apply_theme(app, prefs["theme"])
 
     tray_ok = QSystemTrayIcon.isSystemTrayAvailable()
-    shared = Shared(db_path, prefs, region=cfg.region)
+    shared = Shared(db_path, prefs, region=cfg.region, settings_rev=settings_rev)
     logging.getLogger("auction_forever").addHandler(UiLogHandler(shared))  # the Log page
     shared.wowhead_seconds = cfg.wowhead_seconds
     window: MainWindow | None = None
