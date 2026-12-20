@@ -699,6 +699,19 @@ def today_start() -> int:
     return int(datetime(now.year, now.month, now.day).timestamp())
 
 
+# The buy list write of add_shopping: a new entry gets added_at = now; an edit
+# of an existing one keeps its added_at (report 45 D-resave, interim protection
+# before the per-intent counter of PR B2a) and its note when the new one is empty
+# (the "Manual exception" note stays with the date it explains).
+UPSERT_SHOPPING_SQL = (
+    "INSERT INTO my_shopping (region, market, item_id, suffix, max_price, units,"
+    " resell, note, added_at) VALUES (?,?,?,?,?,?,?,?,?)"
+    " ON CONFLICT (region, market, item_id, suffix) DO UPDATE SET"
+    " max_price = excluded.max_price, units = excluded.units,"
+    " resell = excluded.resell,"
+    " note = COALESCE(NULLIF(excluded.note, ''), my_shopping.note)")
+
+
 class WatchlistStore:
     """Adds, changes and removes watched items (the window's only writes).
 
@@ -778,13 +791,19 @@ class WatchlistStore:
                      max_price: int, units: int | None = None, resell: int | None = None,
                      note: str = "") -> bool:
         """Put an item on the buy list sent to the Buy tab of Price Broker Forever.
-        Adding it yourself ends an exclusion of the same key (buylist.py)."""
+        Adding it yourself ends an exclusion of the same key (buylist.py).
+
+        Editing an entry that is already on the list (a new max price, units,
+        resale price or note) keeps its added_at: the addon counts purchases
+        against the entry's units from `added` (Buy.Since), so a new added_at
+        would start the count again and authorise the units already bought a
+        second time (report 45, finding D-resave). Only removing the entry and
+        adding it again starts a new count."""
         from . import buylist
         return self._list_write([
             (buylist.UNEXCLUDE_SQL, buylist.unexclude_args(region, market, item_id,
                                                            suffix or "")),
-            ("INSERT OR REPLACE INTO my_shopping (region, market, item_id, suffix,"
-             " max_price, units, resell, note, added_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (UPSERT_SHOPPING_SQL,
              (region, market, item_id, suffix or "", int(max_price), units, resell, note,
               int(time.time())))], "an addition to the buy list")
 

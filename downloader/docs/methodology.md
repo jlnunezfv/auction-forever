@@ -405,7 +405,12 @@ which keeps only the last 500 purchases: an entry never gets its units back when
 purchases leave the log. A new counter starts from the purchases of the entry still in the
 log (what was bought with 2.4.0 or before; flips, which had no start time in 2.4.0, start at
 their oldest logged purchase); purchases that had already left the log cannot be found
-again. An entry added again (a new date) starts a new count. Units count when the purchase
+again. Adding an item that is already on your buy list ("Add to the buy list..." or the
+budget picker again, for instance with a new max price) changes that entry and keeps the date
+it was added, so the units already bought stay counted: 100 authorised and 60 bought leave 40
+after the change, and 100 bought leave 0. To start a new count, remove the entry first and add
+it again: an entry removed and added again (a new date) starts a new count (report 45
+D-resave, until the per-decision counter of phase 2). Units count when the purchase
 is sent and are given back only when the game says it failed. Only one purchase is open at a
 time, because the game's answers do not say which purchase they are about: its answer goes
 to it even if you choose another item, click Refresh or Cancel, or close the auction house
