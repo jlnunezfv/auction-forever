@@ -144,7 +144,11 @@ from (the auction's own on My auctions, where the units are held on In your bags
 sheet's on the item sheet), never to the auction house the window happens to show; when it is
 not known (units held in two auction houses, or no auction house saved) nothing is added and
 the app says why. The units are those of the row (the auction's units on My auctions, the units
-held on Today and In your bags; all you hold from the item sheet). Adding an item already in the
+held on Today and In your bags; all you hold from the item sheet). The app sends each entry's
+units in full with the moment it was added or queued again, and the addon subtracts the units it
+posted since then, so a post is counted once. Rows of auctions you have listed (Repost lower,
+Priced low, "Let it expire, then repost") offer no Add to sell queue on a right-click: their
+auction is still up, so Today offers Open in My auctions instead. Adding an item already in the
 queue keeps the entry as it is (units, stored price, place and date) and says "already in the
 queue"; an entry already posted is queued again instead (at the end, with the new units, its
 posts counted from that moment). The Today button "Queue the Sell rows (live price)" takes only
