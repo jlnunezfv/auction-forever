@@ -1018,6 +1018,13 @@ class FifthReviewTest(B2aCase):
         self.limit(incidentAck=NOW - H)
         self.assertEqual(self.left(), 30 * G)
 
+    def test_r6_p2_2_damaged_parts_never_lower_the_amount_sent(self):
+        self.limit(cap=30 * G, incident={"at": NOW - 2 * H, "last": NOW - H, "amount": 15 * G, "char": "A",
+                                         "parts": [{}]})
+        self.lua.execute(f"PriceBrokerForeverDB.autoIncident = {{ at = {NOW - H}, last = {NOW - H},"
+                         f" amount = {5 * G}, char = 'B' }}")
+        self.assertLessEqual(self.left(), 15 * G)
+
     def test_p2_f_no_give_back_without_a_migrated_counter_of_that_source(self):
         self.lua.execute(f"""local db = PriceBrokerForeverDB; db.intents = nil; db.intentUsed = nil
             db.buyCount = {{ ["pve_horde:2589::flip"] = {{ n = 30, since = {NOW - 5 * D}, at = {NOW - 4 * D} }} }}

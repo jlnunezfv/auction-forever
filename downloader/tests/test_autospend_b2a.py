@@ -661,3 +661,14 @@ def test_p2_3_a_row_of_another_source_is_never_adopted(env):
     db.conn.commit()
     import_buys(db, [buy_row("A:1", at=NOW - H)])
     assert db.conn.execute("SELECT COUNT(*) FROM my_buys").fetchone()[0] == 2
+
+
+def test_r6_p2_1_a_later_gap_of_one_part_never_brings_confirmed_parts_back(env):
+    db, _folder, _clock = env
+    import_buys(db, [], autoIncident={"at": NOW - 3 * H, "char": "Alt", "amount": 10 * G})
+    import_buys(db, [], autoIncident={"at": NOW - 2 * H, "char": "Main", "amount": 4 * G})
+    autospend.acknowledge_incident(db.conn, REGION, confirmed=True, now=NOW)
+    import_buys(db, [], autoIncident={"at": NOW - 2 * H, "last": NOW - H, "char": "Main",
+                                      "amount": 6 * G})
+    inc = autospend.incident(db.conn, REGION, NOW)
+    assert (inc["amount"], inc["acknowledged"]) == (6 * G, False)

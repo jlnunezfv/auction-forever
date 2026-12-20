@@ -404,8 +404,10 @@ def note_incident(conn, region: str, inc: dict | None, now: float | None = None)
         return                        # already confirmed (fifth review P2-D: a restored file)
     cur = incident(conn, region, now)
     parts = _incident_parts(conn, region)
-    if cur and at not in parts and (cur["acknowledged"] or cur["over"]):
-        parts = {}                    # the stored one ended: this is a new incident
+    if cur and (cur["acknowledged"] or cur["over"]):
+        # the stored one ended: only this one is open (a later gap of one of its
+        # parts never brings the other, confirmed parts back: sixth review P2-1)
+        parts = {at: parts[at]} if at in parts else {}
     old = parts.get(at)
     if old:
         parts[at] = [max(int(old[0]), amount), max(int(old[1]), last), old[2] or char]

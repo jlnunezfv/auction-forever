@@ -636,6 +636,8 @@ function Intent.OpenIncident(now)
     for _, a in pairs(parts) do
         amount = amount + a
     end
+    -- never less than the total the app sent (sixth review P2-2: damaged parts)
+    amount = math.max(amount, tonumber(sent.amount) or 0)
     return { at = math.min(tonumber(mine.at), tonumber(sent.at)),
              last = math.max(tonumber(mine.last or mine.at), tonumber(sent.last or sent.at)),
              char = mine.char or sent.char, amount = amount }
