@@ -122,7 +122,7 @@ ADDED_KEYS = {"flip_support": True, "flip_support_hours": 0, "flip_support_share
               "flip_support_min_sales": 5, "flip_support_coverage": 0.5,
               "flip_support_max_age": 6.0,
               # report 45, PR B1: the automatic buy list's guarantees and exclusions
-              "flip_auto_budget": 0, "flip_auto_max_age": 6.0, "flip_exclude_days": 7}
+              "flip_auto_budget": 0, "flip_auto_max_age": 6.0, "flip_exclude_days": 0}
 # report 45, PR B1 (decision 2): defaults changed on purpose after the pinned digest,
 # pinned here by value; the digest is taken with the value it had
 CHANGED_KEYS = {"flip_auto_buy_list": (True, False)}   # key: (pinned, now)

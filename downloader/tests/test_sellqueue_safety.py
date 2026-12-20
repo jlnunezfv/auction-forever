@@ -5,13 +5,18 @@ Clear. The scenarios of report 45 itself are in test_integrity_app.py."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace as NS
+
+import pytest
 
 from auction_forever import dbfiles, migrations, portfolio, sellqueue
 from auction_forever.history import HistoryDB
 import test_integrity_app as harness
 from test_integrity_app import (HOME, OTHER, REGION, T0, kpi, lua_block, queue_all, queue_rows,
                                 shared_stub, today_rows)
+
+ADDON = Path(__file__).resolve().parents[2] / "addon" / "PriceBrokerForever"
 
 # the fixtures of the report 45 harness
 env, no_dialogs, yes_dialogs = harness.env, harness.no_dialogs, harness.yes_dialogs
@@ -175,10 +180,101 @@ def test_today_menu_offers_the_queue_only_on_rows_you_can_sell(env):
         offered[r["decision"]] = "Add to sell queue (Price Broker)" in menu
         if r["item_id"] == 2449:
             menu["Add to sell queue (Price Broker)"](r)
-    assert offered == {"Repost lower": True, "Let it expire, then repost": True,
-                       "Priced low": True, "Alert": False, "Sell": True, "Buy": False}
+    assert offered == {"Repost lower": False, "Let it expire, then repost": False,
+                       "Priced low": False, "Alert": False, "Sell": True, "Buy": False}
     assert [(r[0], r[1], r[2], r[3]) for r in queue_rows(env.conn)] == [
         (HOME, 2449, 4302, None)]                       # the row's market and units
+
+
+def test_listed_auction_rows_lead_to_my_auctions_instead_of_the_queue(env):
+    """Decision 11 (review of PR A1, P2-1): an auction still up (Repost lower,
+    Priced low, "Let it expire, then repost") is not queued from a right-click
+    in Today or in My auctions; Today leads to My auctions instead."""
+    from auction_forever.gui import page_home
+    from auction_forever.gui.page_myauctions import MyAuctionsPage
+    sh = shared_stub(env, [])
+    went: list = []
+    sh.go = went.append
+    for r in (r for r in today_rows() if r["go"] == "auctions"):
+        menu = dict(page_home.row_menu(sh, r))
+        assert "Add to sell queue (Price Broker)" not in menu
+        menu["Open in My auctions"](r)
+    assert went == ["sell/auctions"] * 3
+    page = NS(shared=sh, _open=lambda _r: None)
+    for advice, offered in (("Repost lower", False), ("Priced low", False),
+                            ("Let it expire, then repost", False), ("Keep", True),
+                            ("Wait", True)):
+        row = {"item_id": 2772, "suffix": "", "quantity": 5, "advice": advice,
+               "market_key": OTHER}
+        menu = dict(MyAuctionsPage._menu(page, row))
+        assert ("Add to sell queue (Price Broker)" in menu) is offered, advice
+    assert queue_rows(env.conn) == []
+
+
+def test_the_message_of_the_send_names_where_the_item_went(env):
+    """Review of PR A1, P2-3: the send's message (it comes after the add's)
+    still says which auction house's queue the item went to."""
+    kpi(env.conn, 2449, price_24h_80=145, p50=120)
+    sh = shared_stub(env, [])
+    sh.queue_to_sell(2449, "", 10, market=OTHER)
+    sent = [t for t in sh.said if "Sell queue sent to Price Broker Forever" in t]
+    assert sent and sent[0].startswith("Added to the sell queue of PvP Alliance."), sh.said
+
+
+def test_a_stored_price_is_never_put_on_a_rearmed_entry(env):
+    """Review of PR A1, P2-5: `price` is for a new entry only."""
+    sellqueue.add(env.conn, REGION, HOME, 2449, "", 10, None, now=T0)
+    post(env.conn, 2449, 10, T0 + 5)
+    sellqueue.add(env.conn, REGION, HOME, 2449, "", 10, 99, now=T0 + 600)
+    assert entry(env.conn, 2449)["price"] is None
+
+
+def addon_queue(lua_text: str, post_log: list[tuple[int, int]]):
+    """The real Queue.lua of Price Broker Forever on the exported Data.lua,
+    with `post_log` = (time, quantity) posts of the addon."""
+    lupa = pytest.importorskip("lupa")
+    lua = lupa.lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(lua_text)
+    lua.execute("""
+        ns = { db = { postLog = {} } }
+        ns.Data = {}
+        function ns.Data:App() return PriceBrokerForever_AppData end
+        function ns.Data:CurrentMarket() return "pve_horde" end
+    """)
+    source = (ADDON / "Queue.lua").read_text(encoding="utf-8")
+    lua.eval("function(src) return assert(loadstring(src, 'Queue.lua')) end")(source)(
+        "PriceBrokerForever", lua.globals().ns)
+    log = lua.globals().ns.db.postLog
+    for i, (at, qty) in enumerate(post_log, 1):
+        log[i] = lua.table_from({"itemID": 2449, "suffix": "", "at": at, "quantity": qty,
+                                 "status": "posted", "market": HOME})
+    return lua.globals().ns.Queue, lua.globals().PriceBrokerForever_AppData.sellQueue
+
+
+def test_posted_units_are_counted_once_by_app_and_addon(env):
+    """Review of PR A1, P1-1: the app sent the units LEFT with the original
+    `added`, and Queue.lua subtracted the same posts again (10 queued, 4
+    posted: the addon showed 2 left and took the entry as done after 6). Now
+    the app sends the total and the addon subtracts once."""
+    from auction_forever import broker_export as be
+    sellqueue.add(env.conn, REGION, HOME, 2449, "", 10, None, now=T0)
+    post(env.conn, 2449, 4, T0 + 60)                  # imported from the addon's file
+    (sent,) = sellqueue.export_entries(env.conn, REGION)
+    assert (sent["units"], sent["added"]) == (10, T0)
+    lua_text = be.to_lua(be.collect(env.conn, REGION, HOME, now=T0 + 120))
+    queue, entries = addon_queue(lua_text, [(T0 + 60, 4)])
+    assert queue.UnitsLeft(entries[1]) == 6
+    assert not queue.IsDone(entries[1])
+    queue, entries = addon_queue(lua_text, [(T0 + 60, 4), (T0 + 200, 2)])
+    assert (queue.UnitsLeft(entries[1]), queue.IsDone(entries[1])) == (4, False)
+    queue, entries = addon_queue(lua_text, [(T0 + 60, 4), (T0 + 200, 6)])
+    assert (queue.UnitsLeft(entries[1]), queue.IsDone(entries[1])) == (0, True)
+    # the app agrees: done after 10, not before
+    post(env.conn, 2449, 2, T0 + 200)
+    assert not sellqueue.is_done(entry(env.conn, 2449))
+    assert sellqueue.export_entries(env.conn, REGION)[0]["units"] == 10
+    post(env.conn, 2449, 4, T0 + 300)
+    assert sellqueue.is_done(entry(env.conn, 2449))
 
 
 def test_today_button_summary_names_every_group(env, yes_dialogs):

@@ -13,9 +13,9 @@ decorator. Tests without it are guards that pass today.
 Matrix (test id -> finding -> fixing PR):
 
   E0:A-addon         a queue price hides the app's floor Wait and is
-                     prefilled for a one-click Post                 A2 (phase 2) (decision 4)
+                     prefilled for a one-click Post                 A2b (phase 2) (decision 4)
   E0:A-journal       the journal records the queue price as the
-                     recommendation followed (APP_QUEUE_PRICE, POST) A2 (phase 2) (decision 4)
+                     recommendation followed (APP_QUEUE_PRICE, POST) A2b (phase 2) (decision 4)
   E0:D-source        the unit counter starts again when the same item
                      arrives with another source (manual -> flip)    B2 (phase 2) (decisions 8, 10)
   E0:D-resave        re-saving a manual entry (new added) starts the
@@ -43,7 +43,7 @@ Matrix (test id -> finding -> fixing PR):
 The addon-side A tests feed a Data.lua that still carries a queue price (an
 app before PR A1). PR A1 stops exporting those prices (decision 9, app test
 E0:A); what the addon does with one it still receives is the precedence work
-of PR A2 (phase 2). Decision 10's counter (100 authorised, 100 bought, then a
+of PR A2b (phase 2). Decision 10's counter (100 authorised, 100 bought, then a
 flip of 4,302: 0 left) needs a counter per market + item + suffix + intent in
 the addon: phase 2 (PR B2), not the minimal PR B1.
 
@@ -117,7 +117,7 @@ class QueuePriceTest(QueuePriceCase):
         self.assertTrue(ui.selectedQueue)
         return ui
 
-    @e0("E0:A-addon fixed by PR A2 (phase 2)")
+    @e0("E0:A-addon fixed by PR A2b (phase 2)")
     def test_A_queue_price_does_not_hide_the_floor_wait(self):
         """Decision 4: with a Wait, the box stays empty; the recommendation, the
         Wait's reason and the manual price are shown; using it is a choice."""
@@ -126,7 +126,7 @@ class QueuePriceTest(QueuePriceCase):
         self.assertIsNone(ui.d.money.Get(ui.d.money))
         self.assertNotEqual(ui.d.postButton.text, "Post")
 
-    @e0("E0:A-journal fixed by PR A2 (phase 2)")
+    @e0("E0:A-journal fixed by PR A2b (phase 2)")
     def test_A_journal_records_the_wait_not_the_queue_price_as_followed(self):
         """The decision journal keeps what the analysis recommended (WAIT); a post
         at the queue price (typed or kept by the user) is recorded as the

@@ -78,7 +78,7 @@ def test_off_by_default_nothing_automatic_is_exported(env):
 def test_tuning_targets_the_new_settings():
     d = tuning.defaults()
     assert d["flip_auto_buy_list"] is False and d["flip_auto_budget"] == 0
-    assert d["flip_auto_max_age"] == 6.0 and d["flip_exclude_days"] == 7
+    assert d["flip_auto_max_age"] == 6.0 and d["flip_exclude_days"] == 0
     keep = (buylist.AUTO_BUDGET, buylist.AUTO_MAX_AGE_H, buylist.EXCLUDE_DAYS,
             flipping.AUTO_BUY_LIST)
     try:
@@ -367,3 +367,64 @@ def test_portfolio_buy_list_has_the_prepared_for_addon_tab(tmp_path):
         assert page.main_table() is page.prepared
     finally:
         window.close()
+
+
+# -- independent review of PR B1 ------------------------------------------------------------
+def test_by_default_an_exclusion_never_ends_by_itself(env, auto_on, monkeypatch):
+    """Review P1-1 (decisions 7 and 10): a flip you removed does not come back
+    by itself after some days; only adding the item again ends the exclusion."""
+    monkeypatch.setattr(buylist, "EXCLUDE_DAYS", tuning.defaults()["flip_exclude_days"])
+    assert buylist.EXCLUDE_DAYS == 0
+    store = WatchlistStore(env.path)
+    store.add_shopping(REGION, HOME, 10, "", 40, 100)
+    store.remove_shopping(REGION, HOME, 10, "")
+    (at,) = env.conn.execute("SELECT excluded_at FROM buy_exclusions").fetchone()
+    later = at + 400 * 86400
+    scan(env.conn, later - 60)
+    flip(env.conn, 10, computed_at=later - 30)
+    assert sent(env.conn, later) == []
+    assert "You removed it" in held(env.conn, later)[10]
+    store.add_shopping(REGION, HOME, 10, "", 40, 100)       # your new decision
+    store.remove_shopping(REGION, HOME, 10, "")
+    env.conn.execute("DELETE FROM buy_exclusions")
+    env.conn.commit()
+    assert sent(env.conn, later) == [(HOME, 10, "flip")]
+
+
+def test_the_remove_messages_say_the_flip_stays_away(monkeypatch):
+    """Review P2-4: every way of removing entries says what it does to the
+    automatic flip of the same item."""
+    monkeypatch.setattr(buylist, "EXCLUDE_DAYS", 0)
+    assert "until you add the item again yourself (Settings" in buylist.exclusion_note()
+    monkeypatch.setattr(buylist, "EXCLUDE_DAYS", 7)
+    assert "or for 7 days" in buylist.exclusion_note()
+    from auction_forever.gui.page_portfolio import PortfolioPage
+    asked: list = []
+    removed: list = []
+    rows = [{"market": HOME, "item_id": 10, "suffix": "", "for_sale": "no"}]
+    page = NS(shopping=NS(rows=lambda: rows), _remove_entries=removed.extend,
+              _confirm=lambda title, text: asked.append(text) or True)
+    PortfolioPage._remove_unlisted(page)
+    PortfolioPage._clear_shopping(page)
+    assert len(asked) == 2 and all(buylist.exclusion_note() in t for t in asked)
+    info: list = []
+    page = NS(shared=NS(store=NS(remove_shopping=lambda *a: None)), data=NS(region=REGION),
+              shop_info=NS(setText=info.append), refresh=lambda: None)
+    PortfolioPage._remove_entries(page, rows)
+    assert buylist.exclusion_note() in info[0]
+
+
+def test_settings_say_when_the_support_check_turns_the_automatic_list_into_nothing():
+    """Review P2-7 (decision 2): with "Resale price must have sold recently"
+    off, the automatic list sends nothing, and Settings says so next to it."""
+    from PySide6.QtWidgets import QApplication
+    from auction_forever.gui.settings_analysis import AnalysisTab
+    QApplication.instance() or QApplication([])
+    tab = AnalysisTab("flip", "Flipping.")
+    note = tab.notes["flip_auto_buy_list"]
+    tab.set_values({"flip_auto_buy_list": True})
+    assert note.isHidden()
+    tab.set_values({"flip_auto_buy_list": True, "flip_support": False})
+    assert not note.isHidden() and "no flip is sent" in note.text()
+    tab.set_value("flip_support", True)
+    assert note.isHidden()

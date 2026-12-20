@@ -19,6 +19,8 @@ Matrix (test id -> finding -> fixing PR):
   E0:A-b-confirm    Today bulk button changes the queue without a
                     summary / confirmation                              A1  (decision 11)
   E0:A-b-double     Today bulk button adds the first row twice          A1
+  E0:F2             Today right-click on an Alert / Buy row queues the
+                    item at the alert or buy price                      A1  (decision 9)
   E0:E              queue upsert overwrites price/units, keeps
                     position/added_at                                   A1
   E0:E2             re-adding an item already posted never reaches
@@ -29,6 +31,8 @@ Matrix (test id -> finding -> fixing PR):
   E0:B-default      automatic buy list ON by default                    B1  fixed
   E0:B-filter       automatic buy list exports every flip_ok of every
                     market, confidence B/C included                     B1  fixed
+  E0:B-guarantees   automatic buy list exports a flip with data older
+                    than 6 h / without recent support / over budget     B1  fixed
   E0:D              deleted manual entry reappears as an automatic flip
                     with a larger max price / more units                B1  fixed
   E0:B1-notice      methodology does not say the automatic list is off
@@ -45,6 +49,7 @@ Matrix (test id -> finding -> fixing PR):
   E0:F9-recompute   data age: recompute over the same scans             A0 (fixed, now a guard)
   E0:F9-download    data age: download without recompute               A0 (fixed, now a guard)
   E0:F9-other       data age: another market's update                   A0 (fixed, now a guard)
+  E0:F9-unknown     data age: unknown provenance is not shown as recent A0 (fixed, now a guard)
 
 Guards (pass today): PR #148 keeps an Earthroot-like flip off the buy list;
 craft reagents are not blocked by the flip checks; a manual entry is exported
@@ -62,7 +67,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from auction_forever import (background, broker_export as be, dbfiles, flipping,
+from auction_forever import (background, broker_export as be, buylist, dbfiles, flipping,
                              flipsupport, methodology, sellqueue, tuning)
 from auction_forever.history import HistoryDB
 from auction_forever.market import WatchlistStore
@@ -101,6 +106,11 @@ def kpi(conn, item, scope=HOME, suffix="", grade="A", computed_at=None, **cols):
     conn.execute(f"INSERT OR REPLACE INTO item_kpis ({','.join(base)}) VALUES"
                  f" ({','.join('?' * len(base))})", tuple(base.values()))
     conn.commit()
+
+
+def lua_entry(block: str, item: int) -> str:
+    """The line of one item in a list of Data.lua ("" when absent)."""
+    return next((line for line in block.splitlines() if f"itemID = {item}," in line), "")
 
 
 def lua_block(folder: Path, name: str) -> str:
@@ -247,6 +257,7 @@ def test_Ab_today_bulk_button_does_not_send_the_holding_price(env, yes_dialogs):
     block = lua_block(env.folder, "sellQueue")
     assert "itemID = 2449" in block
     assert "price = 145" not in block and "price = 45," not in block
+    assert "price = nil" in lua_entry(block, 2449)          # Live, no other frozen price
 
 
 def test_Ab_today_bulk_button_keeps_an_earlier_decision(env, yes_dialogs):
@@ -278,6 +289,56 @@ def test_Ab_today_bulk_button_adds_the_first_row_once(env, yes_dialogs):
     page_home.HomePage._queue_all(NS(table=NS(rows=lambda: rows), shared=sh,
                                      data=NS(region=REGION)))
     assert sorted(calls) == sorted(r["item_id"] for r in rows)
+
+
+def today_menu(monkeypatch, sh) -> object:
+    """The right-click menu of Today's table, as HomePage builds it: the page
+    is built until its "today_actions" table (no window shown)."""
+    from PySide6.QtCore import QObject, Signal
+    from PySide6.QtWidgets import QApplication
+    from auction_forever.gui import page_home
+
+    class Built(Exception):
+        pass
+
+    class Signals(QObject):
+        my_auctions_changed = Signal()
+
+    QApplication.instance() or QApplication([])
+    real, menu = page_home.DataTable, {}
+
+    def table(name, *a, **k):
+        if name == "today_actions":
+            menu["fn"] = k.get("row_menu")
+            raise Built
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(page_home, "DataTable", table)
+    monkeypatch.setattr(page_home.HomePage, "_fill_push", lambda _self: None)
+    signals = Signals()
+    sh.my_auctions_changed = signals.my_auctions_changed
+    sh.go = sh.open_item = lambda *_a, **_k: None
+    try:
+        page_home.HomePage(sh)
+    except Built:
+        pass
+    return menu["fn"]
+
+
+def test_F2_today_alert_or_buy_row_is_not_queued_at_its_price(env, monkeypatch):
+    """Report 45 F2: right-click "Add to sell queue" on an Alert row of Today
+    queued the item at the alert's price (the price now, 12c), and on a Buy
+    row at the flip's buy side. These rows are nothing you hold: no sell queue
+    entry at all, never one at an alert or buy price (decision 9)."""
+    sh = shared_stub(env, [])
+    sh.prefs = {}
+    menu_for = today_menu(monkeypatch, sh)
+    for row in (r for r in today_rows() if r["decision"] in ("Alert", "Buy")):
+        action = dict(menu_for(row)).get("Add to sell queue (Price Broker)")
+        if action:
+            action(row)
+    sh.store.late.wait(10)
+    assert queue_rows(env.conn) == []
 
 
 def test_E_adding_again_does_not_silently_overwrite(env):
@@ -374,7 +435,6 @@ def flips(conn, earthroot_grade="C"):
 @pytest.fixture
 def auto_on(monkeypatch):
     """The automatic list turned on, with a budget that fits every flip."""
-    from auction_forever import buylist
     monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
     monkeypatch.setattr(buylist, "AUTO_BUDGET", 10**9)
     monkeypatch.setattr(flipsupport, "ENABLED", True)
@@ -395,16 +455,33 @@ def test_B_automatic_buy_list_is_off_by_default():
 
 def test_B_automatic_buy_list_when_on_takes_only_home_market_confidence_A(env, auto_on):
     """Decision 2: when turned on, only what passes every guarantee at once:
-    own market, confidence A, flip_ok (and recent support, fresh data...)."""
+    own market, confidence A, flip_ok, recent support, fresh data, budget. The
+    three flips are supported and fresh: market and confidence decide."""
     flips(env.conn)
     assert [(m, i) for m, i, *_ in exported(env.conn, "flip")] == [(HOME, 2447)]
+
+
+@pytest.mark.parametrize("missing", ["data older than 6 h", "no recent support", "over budget"])
+def test_B_automatic_buy_list_holds_back_a_flip_missing_one_guarantee(env, auto_on,
+                                                                      monkeypatch, missing):
+    """Decisions 2 and 5: a home-market, confidence A flip that misses a single
+    guarantee is not sent: market data older than 6 h, resale price without
+    recent support (PR #148), or beyond the budget of automatic flips."""
+    fresh_markets(env.conn, at=NOW - 7 * H if missing == "data older than 6 h" else NOW - H)
+    kpi(env.conn, 2447, grade="A", price_24h_80=20, p50=18, flip_ok=1, flip_max_buy=10,
+        flip_units=50, flip_resell=19, flip_profit=4000, computed_at=NOW - H // 2,
+        flip_support="low_volume" if missing == "no recent support" else "supported")
+    if missing == "over budget":
+        monkeypatch.setattr(buylist, "AUTO_BUDGET", 10 * 50 - 1)   # costs 10c x 50
+    assert exported(env.conn, "flip") == []
 
 
 def test_D_deleted_manual_entry_does_not_come_back_as_a_flip(env, auto_on):
     """Decision 10: deleting an entry means 'I no longer want this trade':
     the automatic flip of the same key does not reappear (59c x 4,302 after a
-    manual 40c x 100). The flip is confidence A here, so only the exclusion
-    keeps it away."""
+    manual 40c x 100). The flip is confidence A, supported and fresh here, and
+    it IS exported before the manual entry, so only the exclusion can keep it
+    away."""
     flips(env.conn, earthroot_grade="A")
     assert (HOME, 2449, 59, 4302, "flip") in exported(env.conn)
     store = WatchlistStore(env.path)
@@ -625,14 +702,16 @@ def test_LW_done_does_not_report_a_discarded_write_as_saved(env, monkeypatch):
     env.db.close()
     blocker = lock_lists(env.path)
     calls: list = []
-    late = background.LateWrites(done=lambda *a: calls.append(a))
+    late = background.LateWrites(done=lambda *a, **k: calls.append((a, k)))
     late.put(env.path, sellqueue.REMOVE_SQL, (REGION, HOME, 2449, ""))
     try:
         assert late.wait(20)
     finally:
         blocker.rollback()
         blocker.close()
-    assert all(False in a or {"ok": False} in a for a in calls), calls
+    # done() must run (an empty list would pass vacuously) and say "not saved"
+    assert calls, "done() was never called"
+    assert all(False in a or k.get("ok") is False for a, k in calls), calls
 
 
 # -- F9: the age of the data --------------------------------------------------------------
@@ -708,6 +787,23 @@ def test_F9_another_market_update_does_not_make_this_market_younger(env):
                 item=2590)
     assert snapshot_at(env.conn, HOME) == T0 - 600
     assert snapshot_at(env.conn, OTHER) == NOW - 900
+
+
+def test_F9_unknown_provenance_is_not_shown_as_recent(env):
+    """Report 45 section 16.2, F9 "unknown provenance": statistics rows that do
+    not say which scan they used (rows written before the fix, no
+    kpi_market_runs, no scan at or before the run) and a scan downloaded
+    later: the age is unknown, never the newest scan of the database. The
+    other market, whose run is known, keeps its own scan (so the export does
+    carry marketSnapshotAt where it is known)."""
+    aged_market(env.conn, scan_at=NOW - 900, computed_at=NOW - 300, scope=OTHER, house_id=2,
+                item=2590)
+    house(env.conn, 1, "horde", "pve")
+    kpi(env.conn, 2589, scope=HOME, computed_at=T0, price_8h_80=1000, p50=1000)
+    scan(env.conn, 1, NOW - 600)                   # downloaded after the run, not its scan
+    env.conn.commit()
+    assert snapshot_at(env.conn, OTHER) == NOW - 900
+    assert snapshot_at(env.conn, HOME) is None
 
 
 def test_guard_dataAt_is_per_market_and_stable_on_reexport(env):
