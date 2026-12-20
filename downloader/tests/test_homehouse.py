@@ -268,7 +268,7 @@ def test_manual_deletion_needs_confirmation_and_deletes_only_the_preview(tmp_pat
         key = table if "." in table else f"main.{table}"
         assert rows[key] == before[0][key] - n, table
     # PO decision 20-12: every raw download is kept, also those of the removed houses
-    assert sorted(f.rsplit("/", 1)[-1] for f in files) == \
+    assert sorted(os.path.basename(f) for f in files) == \
         ["0542_house_110.json.gz", "0542_house_113.json.gz", "0542_house_114.json.gz",
          "0542_house_120.json.gz"]
     assert (raw / "0542_house_113.json.gz").read_bytes() == b"x" * 100   # untouched
