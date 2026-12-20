@@ -450,7 +450,7 @@ added again in the app (a newer date added) is a new intent; an intent id once c
 opens again at 0. **Spending limit**: automatic flips may spend at most
 0 (none) in 1 days (1 = the last 24 h, 7 = the last
 7 days, rolling) on the account and region: every character, auction house, session,
-installation and export counts, and nothing starts it again. Each purchase counts once (a
+installation and export counts, and no reset, session or export starts it again. Each purchase counts once (a
 union by id and time of Confirm of the purchases the app holds and those the addon has not
 exported yet; the higher total when both hold it), the purchase waiting for the game's answer
 counts by its id with the most it may still cost, and the purchase being decided, not open
@@ -460,9 +460,11 @@ SavedVariables file sets its counter back); the same id imported with another co
 time is a conflict: never acknowledged, and automatic purchases pause until you confirm in
 Prepared for addon that you checked it. What is left is
 never negative and never widened by a new export. Price Broker checks it at Ask price and
-again at Confirm. A shorter window set in the app frees nothing at once: the longer one
-applies until it has passed since the change; a game clock behind the newest purchase pauses
-automatic purchases. Your own entries and crafting reagents never use the limit. **One
+again at Confirm. A shorter window set in the app frees nothing at once: the app records the
+change and sends the longer window with each export until it has passed since the change (a
+new or restored SavedVariables file keeps it), and an export without the limit (an older app,
+an export error) never counts as a change of the window; a game clock behind the newest
+purchase pauses automatic purchases. Your own entries and crafting reagents never use the limit. **One
 installation**: two installations see each other's purchases only after an import and an
 export, so together they could spend twice the limit; automatic purchases are made only on
 the installation chosen in Buy, Buy list, Prepared for addon (none by default), and automatic
@@ -474,12 +476,26 @@ have closed before saving a purchase; at least 1g, whatever the character holds;
 of the same character still open explains its own total) pauses automatic purchases until the
 window has passed or you confirm in Prepared for addon that it was no automatic purchase;
 logging in again does not start it again, and a later gap adds to it, needs its own
-confirmation and reserves for a whole window from that gap.
+confirmation and reserves for a whole window from that gap (the pause shows that date). The
+app sends an open incident back with every export, so a restored SavedVariables file does not
+end it. **What the limit does not guarantee** (report 45, third review): it is strict on
+the one installation allowed to buy automatically, with one app and one database, as long as
+the app imports every session before any SavedVariables file is restored. It can be exceeded,
+by up to one limit per event, when the game closes without saving after an automatic
+purchase and gold also came in during that session (the net gold at the next login does not
+drop, so no incident opens), when a SavedVariables file is restored with automatic purchases
+the app never imported, when two computers each run their own app and database (they never
+see each other's purchases), or when the computer clock is moved forward (the rolling window
+slides). Automatic flips stay locked (report 45 §18) until B2b and the product owner's
+decision.
 **Audit**: every change of the installation, the limit or the window, every confirmed
 incident and every checked conflict is written to an audit log with the value before and
 after; a change that makes more buying possible (a higher limit or, with a limit, a shorter
 window in Settings, an installation
-chosen, an incident or conflict confirmed) asks for a confirmation that shows both. History
+chosen, an incident or conflict confirmed, or "It did not arrive" answered in the game for an
+automatic purchase, which frees what it reserved) asks for a confirmation that shows both; the
+game's answer is imported to the same log. A limit changed outside Settings is audited when
+the app starts. History
 is never deleted. Your buy list shows the units bought for each entry and those of the same
 item bought in the 30 days before it was added.
 

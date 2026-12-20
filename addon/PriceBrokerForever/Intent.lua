@@ -416,23 +416,35 @@ end
 function Intent.WindowSeconds(now, cfg)
     now = now or time()
     cfg = cfg or Intent.SpendConfig()
-    local h = tonumber(cfg and cfg.windowH) or 24
+    local h = tonumber(cfg and cfg.windowH)
+    -- the app's record of a shortened window (third review P1-B): it survives a
+    -- restored or new SavedVariables file and a Data.lua without autoSpend
+    local hold = 0
+    if cfg and tonumber(cfg.holdH) and now < (tonumber(cfg.holdUntil) or 0) then
+        hold = tonumber(cfg.holdH)
+    end
     local db = DB()
+    if not h then
+        -- no limit sent (older app, export error): nothing is recorded, so a
+        -- missing value never looks like a change of the window
+        local w = db and type(db.autoWindow) == "table" and db.autoWindow or nil
+        return math.max(w and w.h or 24, hold) * 3600
+    end
     if not db then
-        return h * 3600
+        return math.max(h, hold) * 3600
     end
     local w = type(db.autoWindow) == "table" and db.autoWindow or nil
     if not w then
         db.autoWindow = { h = h, changed = now }
-        return h * 3600
+        return math.max(h, hold) * 3600
     end
     if w.h ~= h then
         w.prev, w.h, w.changed = w.h, h, now
     end
     if w.prev and w.prev > h and now < (w.changed or now) + w.prev * 3600 then
-        return w.prev * 3600
+        return math.max(w.prev, hold) * 3600
     end
-    return h * 3600
+    return math.max(h, hold) * 3600
 end
 
 -- Gold that left a character without a record (Ledger, at login): reserves the
@@ -487,6 +499,13 @@ function Intent.OpenIncident(now)
     local inc = db and db.autoIncident
     if type(inc) == "table" and not Intent.IncidentOver(inc, now) then
         return inc
+    end
+    -- the one the app imported and sends back (third review P1-A): a restored
+    -- SavedVariables file without it keeps the pause
+    local cfg = Intent.SpendConfig()
+    local sent = cfg and cfg.incident
+    if type(sent) == "table" and tonumber(sent.at) and not Intent.IncidentOver(sent, now, cfg) then
+        return sent
     end
     return nil
 end
@@ -593,7 +612,8 @@ function Intent.AutoSpendBlocked(e, total, exclude, now)
         return string.format("Automatic purchases paused: %s left %s without a record on %s (the game"
             .. " may have closed before saving). Resumes on %s or when you confirm in the app.",
             ns.MoneyString(inc.amount or 0), tostring(inc.char or "?"), date("%d-%m %H:%M", inc.at or now),
-            date("%d-%m %H:%M", (inc.at or now) + Intent.WindowSeconds(now, cfg))), "autoIncident"
+            -- a later gap reserves a whole window too: the unlock counts from it (third review P2-1)
+            date("%d-%m %H:%M", (inc.last or inc.at or now) + Intent.WindowSeconds(now, cfg))), "autoIncident"
     end
     local spent, newest = Intent.AutoSpent(now, exclude)
     if newest > now + Intent.CLOCK_SLACK then

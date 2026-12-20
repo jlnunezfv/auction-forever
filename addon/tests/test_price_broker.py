@@ -1339,6 +1339,11 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertFalse(ok)
         self.assertIn("/pbf buy bought or /pbf buy failed", msg)
         self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("buy failed")')
+        # report 45 B2a (third review P2-2): it frees part of the automatic
+        # spending limit, so the before/after is shown and must be confirmed
+        self.assertEqual(self.remaining(entry), 20)
+        self.assertIsNotNone(self.db().buyOpen)
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("buy failed confirm")')
         self.assertEqual(self.remaining(entry), 30)
         self.assertIsNone(self.db().buyOpen)
         self.assertTrue(self.buy.Start(self.buy, 1)[0])
@@ -1370,7 +1375,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertEqual(self.remaining(entry), 20)              # still counted
         self.assertIsNotNone(self.db().buyOpen)
         # a purchase of an unrelated tab with nothing open is ignored
-        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("buy failed")')
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("buy failed confirm")')
         self.lua.execute("C_AuctionHouse.ConfirmCommoditiesPurchase(2592, 3)")
         self.lua.execute('Mock.FireEvent("COMMODITY_PURCHASE_SUCCEEDED")')
         self.assertEqual(len(self.db().buyLog), 0)

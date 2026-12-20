@@ -756,7 +756,39 @@ end
 -- the purchase the player looked at when choosing the answer; when the open
 -- purchase is no longer that one, nothing is recorded. The one resolution
 -- implementation: the Buy tab, Diagnostics and /pbf buy all call this.
-function Buy.Resolve(outcome, expectedId)
+-- Q7 (third review P2-2): answering "failed" for an automatic purchase frees
+-- its reserve in the spending limit. The before/after the confirmation shows;
+-- nil when the answer does not raise what can be bought automatically.
+function Buy.ResolveImpact(outcome, o)
+    o = o or Buy.OpenPurchase()
+    if outcome ~= "failed" or not (o and o.auto) or not (ns.Intent and ns.Intent.AutoSpent) then
+        return nil
+    end
+    local before = ns.Intent.AutoSpent()
+    local after = ns.Intent.AutoSpent(nil, o.id or o.buyId)
+    if after >= before then
+        return nil
+    end
+    return string.format("Automatic spending in the window: %s now, %s after this answer (%s can be"
+        .. " bought automatically again). The answer is kept in the audit log.",
+        ns.MoneyString(before), ns.MoneyString(after), ns.MoneyString(before - after)), before, after
+end
+
+local function Audit(action, o, before, after)
+    local db = ns.db
+    if not db then
+        return
+    end
+    db.buyAudit = type(db.buyAudit) == "table" and db.buyAudit or {}
+    table.insert(db.buyAudit, { at = time(), action = action, id = o and (o.id or o.buyId),
+                                item = o and o.itemID, qty = o and o.quantity, total = o and o.total,
+                                before = before, after = after })
+    while #db.buyAudit > 200 do
+        table.remove(db.buyAudit, 1)
+    end
+end
+
+function Buy.Resolve(outcome, expectedId, confirmed)
     local o = Buy.OpenPurchase()
     if not o then
         return false, "No purchase is waiting to be resolved."
@@ -772,6 +804,13 @@ function Buy.Resolve(outcome, expectedId)
     if outcome == "bought" then
         Buy.Log(o, o.quantity, o.unitPrice, o)
     elseif outcome == "failed" then
+        local impact, before, after = Buy.ResolveImpact("failed", o)
+        if impact and not confirmed then
+            return false, impact .. " Answer again to confirm (/pbf buy failed confirm)."
+        end
+        if impact then
+            Audit("failed_auto", o, before, after)
+        end
         local c = ns.db.buyCount and ns.db.buyCount[o.key]
         if o.ik and ns.Intent then
             ns.Intent.GiveBack(o)          -- B2a: to the intent it was sent for

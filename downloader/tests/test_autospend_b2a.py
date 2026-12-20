@@ -456,3 +456,57 @@ def test_the_addon_reads_the_apps_limit_and_counts_each_purchase_once(env):
     why, code = s.ns.Intent.AutoSpendBlocked(flip, 10 * G + 1)
     assert code == "autoSpend"
     assert s.ns.Intent.IsAcked(f"{install}:1")
+
+
+# -- third independent review (B2A_revision_3_final.md) ------------------------------------
+def test_a_shortened_window_is_held_by_the_app_until_the_longer_one_has_passed(env, monkeypatch):
+    db, _folder, _clock = env
+    monkeypatch.setattr(autospend, "WINDOW_DAYS", 7)
+    autospend.note_settings(db.conn, REGION, now=NOW - 10 * 24 * H)
+    monkeypatch.setattr(autospend, "WINDOW_DAYS", 1)
+    autospend.note_settings(db.conn, REGION, now=NOW)            # 7 d -> 24 h now
+    game = autospend.for_game(db.conn, REGION, NOW + H)
+    assert (game["windowH"], game["holdH"], game["holdUntil"]) == (24, 168, NOW + 168 * H)
+    lua = "\n".join(autospend.to_lua(game, {}))
+    assert f"holdH = 168, holdUntil = {NOW + 168 * H}" in lua
+    assert "holdH" not in autospend.for_game(db.conn, REGION, NOW + 168 * H)   # passed
+    monkeypatch.setattr(autospend, "WINDOW_DAYS", 7)               # longer again: no hold needed
+    assert "holdH" not in autospend.for_game(db.conn, REGION, NOW + H)
+
+
+def test_an_open_gold_incident_is_sent_back_to_the_game(env):
+    db, _folder, _clock = env
+    import_buys(db, [], autoIncident={"at": NOW - H, "last": NOW - 600, "char": "Alt",
+                                      "amount": 10 * G})
+    game = autospend.for_game(db.conn, REGION, NOW)
+    assert game["incident"] == {"at": NOW - H, "last": NOW - 600, "amount": 10 * G, "char": "Alt"}
+    assert f'incident = {{ at = {NOW - H}, last = {NOW - 600}, amount = {10 * G}, char = "Alt" }}' \
+        in "\n".join(autospend.to_lua(game, {}))
+    assert "until" in autospend.summary(db.conn, REGION, NOW)       # the unlock is shown
+    autospend.acknowledge_incident(db.conn, REGION, confirmed=True, now=NOW)
+    assert "incident" not in autospend.for_game(db.conn, REGION, NOW)
+    import_buys(db, [], autoIncident={"at": NOW - 30 * H, "char": "Alt", "amount": G})
+    assert "incident" not in autospend.for_game(db.conn, REGION, NOW)   # its window has passed
+
+
+def test_a_purchase_stored_without_its_id_by_an_older_app_is_adopted_not_doubled(env):
+    db, _folder, _clock = env
+    row = buy_row(uid="abc:1", qty=10)
+    legacy = {k: v for k, v in row.items()
+              if k not in ("id", "resolvedAt", "auto", "total", "intentId")}
+    import_buys(db, [legacy])                    # what the app before B2a stored
+    import_buys(db, [row])                       # B2a imports the same purchase with its id
+    assert buys(db) == [("abc:1", NOW - H + 5, NOW - H, 1, "auto:x", 10)]
+    assert autospend.spent(db.conn, REGION, NOW) == 10 * G
+    import_buys(db, [row])                       # and only once
+    assert len(buys(db)) == 1
+
+
+def test_an_answer_that_freed_the_limit_in_the_game_is_audited_once(env):
+    db, _folder, _clock = env
+    entry = {"at": NOW - H, "action": "failed_auto", "id": "abc:1", "item": ITEM, "qty": 10,
+             "total": 10 * G, "before": 10 * G, "after": 0}
+    import_buys(db, [], buyAudit=[entry])
+    import_buys(db, [], buyAudit=[entry])
+    (row,) = autospend.audit_rows(db.conn, REGION)
+    assert (row["action"], row["before"], row["after"]) == ("game:failed_auto", "100000", "0")

@@ -97,7 +97,9 @@ class B2aCase(AutoFlipAgeCase):
         snap = (f"PriceBrokerForever_AppData.markets.pve_horde.marketSnapshotAt = {at - 600}\n"
                 f"PriceBrokerForever_AppData.markets.pvp_horde.marketSnapshotAt = {at - 600}\n")
         self.extra_mock = f"Mock.now = {at}"
-        self.app_extra = FLIP_1G + gen + snap + app
+        # the new Data.lua carries the limit when the addon loads (as in the game)
+        spend = f"PriceBrokerForever_AppData.autoSpend = {lua_value(self.spend)}\n" if self.spend else ""
+        self.app_extra = FLIP_1G + gen + snap + spend + app
         self.setUp()
 
     # -- buying --------------------------------------------------------------------------
@@ -670,6 +672,82 @@ class ReviewFindingsTest(B2aCase):
         self.assertTrue(ok, msg)
         self.quote(G - 1000, 10)          # cheaper after Confirm: the reserve stays at the search's cost
         self.assertEqual(self.left(), 10 * G)
+
+
+class ThirdReviewTest(B2aCase):
+    """Third independent review (B2A_revision_3_final.md): P1-A (the app sends
+    the gold incident back), P1-B (a shortened window held by the app, a
+    missing autoSpend records nothing), P2-1 (unlock from the last gap), P2-2
+    (an answer that frees the limit is confirmed and audited)."""
+
+    def test_a_data_file_without_autospend_never_looks_like_a_shorter_window(self):
+        self.limit(windowH=168, buys=[{"id": "x:1", "at": NOW - 3 * D, "total": 20 * G}])
+        self.intent.Load()
+        self.assertEqual(self.left(), 0)
+        self.lua.execute("PriceBrokerForever_AppData.autoSpend = nil")   # older app / export error
+        self.intent.Load()
+        self.assertEqual(self.intent.WindowSeconds(), 168 * H)
+        self.lua.execute(f"Mock.now = Mock.now + {8 * D}")
+        self.spend = {"cap": self.cap, "windowH": 24, "install": self.install,
+                      "buys": [{"id": "x:2", "at": NOW + 6 * D, "total": 20 * G}]}
+        self.apply_spend()
+        self.intent.Load()
+        self.assertEqual(self.left(), 0)     # 7 days still apply after the real change
+
+    def test_the_app_keeps_a_shortened_window_after_a_restored_file(self):
+        self.limit(windowH=168, buys=[{"id": "x:1", "at": NOW - 3 * D, "total": 20 * G}])
+        self.intent.Load()
+        self.lua.execute("PriceBrokerForeverDB.autoWindow = nil")   # restored / new WTF
+        self.limit(windowH=24, holdH=168, holdUntil=NOW + 6 * D)
+        self.assertEqual(self.left(), 0)
+        self.lua.execute(f"Mock.now = Mock.now + {6 * D + 1}")     # the hold has passed
+        self.assertEqual(self.left(), 20 * G)
+
+    def test_an_incident_sent_back_by_the_app_survives_a_restored_file(self):
+        self.intent.MoneyGap("Tester", -10 * G, 50 * G)
+        inc = self.db().autoIncident
+        sent = {"at": inc.at, "last": inc.last, "amount": inc.amount, "char": "Tester"}
+        self.lua.execute("PriceBrokerForeverDB.autoIncident = nil")
+        self.assertEqual(self.left(), 20 * G)               # what the review found
+        self.limit(incident=sent)
+        self.assertEqual(self.left(), 10 * G)
+        why, code = self.intent.AutoSpendBlocked(self.lua.eval('{source="flip"}'), 1, None)
+        self.assertEqual(code, "autoIncident")
+        self.limit(incidentAck=inc.last)                   # confirmed in the app
+        self.assertEqual(self.left(), 20 * G)
+
+    def test_the_unlock_shown_counts_from_the_last_gap(self):
+        self.intent.MoneyGap("Tester", -10 * G, 50 * G)
+        self.lua.execute(f"Mock.now = Mock.now + {23 * H}")
+        self.intent.MoneyGap("Tester", -5 * G, 50 * G)
+        last = int(self.db().autoIncident.last)
+        why = self.intent.AutoSpendBlocked(self.lua.eval('{source="flip"}'), 1, None)[0]
+        shown = self.lua.eval(f'date("%d-%m %H:%M", {last + 24 * H})')
+        self.assertIn("Resumes on " + shown, why)
+
+    def test_failed_on_an_automatic_purchase_is_confirmed_and_audited(self):
+        self.send(10)
+        self.lua.execute("Mock.RunTimers()")
+        self.assertEqual(self.left(), 10 * G)
+        ok, msg = self.buy.Resolve("failed")
+        self.assertFalse(ok)
+        self.assertIn("after this answer", msg)
+        self.assertIn("/pbf buy failed confirm", msg)
+        self.assertEqual(self.left(), 10 * G)               # nothing changed
+        ok, msg = self.buy.Resolve("failed", None, True)
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.left(), 20 * G)
+        audit = self.db().buyAudit
+        self.assertEqual(audit[1].action, "failed_auto")
+        self.assertEqual(int(audit[1].before) - int(audit[1].after), 10 * G)
+
+    def test_bought_answer_needs_no_extra_confirmation(self):
+        self.send(10)
+        self.lua.execute("Mock.RunTimers()")
+        ok, msg = self.buy.Resolve("bought")
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.left(), 10 * G)
+        self.assertIsNone(self.db().buyAudit)
 
 
 class StatusTest(B2aCase):

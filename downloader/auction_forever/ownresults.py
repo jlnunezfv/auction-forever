@@ -514,6 +514,19 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                             autospend.record_conflict(conn, region, uid, now, content)
                         continue      # stored once by its id (a repeated or reordered import)
                     batch[uid] = content
+                    # third review P2-4: the same purchase imported earlier without
+                    # its id (an older app, or after going back to one) is adopted,
+                    # never stored a second time. The older app stored bought_at =
+                    # the time of Confirm.
+                    adopted = conn.execute(
+                        "UPDATE my_buys SET buy_uid=?, intent_id=?, auto=?, sent_at=?, total=?,"
+                        " bought_at=? WHERE rowid = (SELECT rowid FROM my_buys WHERE region=?"
+                        " AND character=? AND bought_at=? AND item_id=? AND suffix=?"
+                        " AND quantity=? AND unit_price=? AND buy_uid IS NULL LIMIT 1)",
+                        (uid, b[12], b[13], b[14], b[15], b[3], region, b[2], b[14], b[4],
+                         b[5], b[6], b[7])).rowcount
+                    if adopted:
+                        continue
                 fresh.append(b)
             conn.executemany(
                 "INSERT OR IGNORE INTO my_buys (region, market, character, bought_at, item_id,"
@@ -529,6 +542,12 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
         from . import autospend
         with addon_tx(conn):
             autospend.note_incident(conn, region, db["autoIncident"])
+    audits = [e for e in _list(db.get("buyAudit")) if isinstance(e, dict) and _num(e.get("at"))]
+    if audits:
+        from . import autospend
+        with addon_tx(conn):
+            for e in audits:
+                autospend.import_audit(conn, region, e)
     tries = []
     for e in _list(db.get("buyTries")):
         if not isinstance(e, dict):

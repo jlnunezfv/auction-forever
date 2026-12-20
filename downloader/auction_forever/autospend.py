@@ -152,6 +152,23 @@ def audit(conn, region: str, action: str, before, after, detail: str = "",
                   detail or None))
 
 
+def import_audit(conn, region: str, e: dict) -> None:
+    """One answer recorded in the game that raised what can be bought
+    automatically (Buy.Resolve "failed" on an automatic purchase, third review
+    P2-2), stored once in buy_audit."""
+    try:
+        at = int(e["at"])
+    except (KeyError, TypeError, ValueError):
+        return
+    action = "game:" + str(e.get("action") or "?")
+    detail = (f"id {e.get('id') or '?'}, item {e.get('item') or '?'} x {e.get('qty') or '?'},"
+              f" total {e.get('total') or '?'}")
+    if conn.execute("SELECT 1 FROM buy_audit WHERE region=? AND at=? AND action=? AND detail=?",
+                    (region, at, action, detail)).fetchone():
+        return
+    audit(conn, region, action, e.get("before"), e.get("after"), detail, now=at)
+
+
 def audit_rows(conn, region: str, limit: int = 200) -> list[dict]:
     try:
         rows = conn.execute("SELECT at, action, before, after, detail FROM buy_audit"
@@ -218,6 +235,14 @@ def note_settings(conn, region: str, now: float | None = None) -> None:
     if before != cur:
         _set(conn, region, "settings", cur)
         audit(conn, region, "limit", before, cur, "cap copper | window h", now=now)
+        try:
+            old_h = int(before.split("|")[1])
+        except (IndexError, ValueError):
+            old_h = 24
+        if window_h() < old_h:
+            # third review P1-B: the app, not the addon's own memory, keeps the
+            # longer window in force until it has passed since the change
+            _set(conn, region, "window_hold", f"{old_h}|{int(now or time.time())}")
     elif _get(conn, region, "settings") is None:
         _set(conn, region, "settings", cur)
 
@@ -448,7 +473,32 @@ def for_game(conn, region: str, now: float | None = None) -> dict:
     ack = _get(conn, region, "incident_ack")
     if ack:
         out["incidentAck"] = int(ack)
+    hold = window_hold(conn, region, now)
+    if hold:
+        out["holdH"], out["holdUntil"] = hold
+    inc = incident(conn, region, now)
+    if inc and not inc["acknowledged"] and not inc["over"]:
+        # third review P1-A: sent back so a restored SavedVariables file cannot
+        # erase an open gold incident
+        out["incident"] = {"at": inc["at"], "last": inc["last"], "amount": inc["amount"],
+                           "char": inc["char"]}
     return out
+
+
+def window_hold(conn, region: str, now: float | None = None) -> tuple[int, int] | None:
+    """(hours, until) of a longer window that still applies after the window
+    was shortened in Settings (third review P1-B), else None."""
+    raw = _get(conn, region, "window_hold")
+    if not raw:
+        return None
+    try:
+        h, at = (int(x) for x in raw.split("|")[:2])
+    except ValueError:
+        return None
+    until = at + h * 3600
+    if h <= window_h() or int(now or time.time()) >= until:
+        return None
+    return h, until
 
 
 def summary(conn, region: str, now: float | None = None) -> str:
@@ -466,9 +516,11 @@ def summary(conn, region: str, now: float | None = None) -> str:
         parts.append(f"paused: {why}")
     inc = incident(conn, region, now)
     if inc and not inc["acknowledged"] and not inc["over"]:
+        resumes = inc["last"] + window_h() * 3600
         parts.append(f"gold left {inc['char'] or 'a character'} without a record"
-                     f" ({fmt.format_money(inc['amount'])}, {fmt.time_text(inc['at'])}):"
-                     " paused in the game until the window has passed or you confirm")
+                     f" ({fmt.format_money(inc['amount'])}, {fmt.time_text(inc['at'])}"
+                     + (f", again {fmt.time_text(inc['last'])}" if inc["last"] != inc["at"] else "")
+                     + f"): paused in the game until {fmt.time_text(resumes)} or until you confirm")
     return "  ·  ".join(parts)
 
 
@@ -484,6 +536,12 @@ def to_lua(spend: dict, acks: dict) -> list[str]:
             extra += f", blocked = {_lua_string(spend['blocked'])}"
         if spend.get("incidentAck"):
             extra += f", incidentAck = {int(spend['incidentAck'])}"
+        if spend.get("holdH"):
+            extra += f", holdH = {int(spend['holdH'])}, holdUntil = {int(spend['holdUntil'])}"
+        inc = spend.get("incident")
+        if inc:
+            extra += (f", incident = {{ at = {int(inc['at'])}, last = {int(inc['last'])},"
+                      f" amount = {int(inc['amount'])}, char = {_lua_string(inc.get('char') or '')} }}")
         lines.append(f"  autoSpend = {{ cap = {_lua_scalar(int(spend.get('cap') or 0))},"
                      f" windowH = {int(spend.get('windowH') or 24)},"
                      f" install = {_lua_string(spend.get('install') or '')}{extra},"

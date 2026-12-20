@@ -484,6 +484,7 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
     elseif text == "buy" or text:match("^buy ") then
         -- what happened to a Broker Buy purchase with no known outcome
         local outcome = text:match("^buy%s+(%S+)")
+        local confirm = text:match("^buy%s+%S+%s+confirm$") ~= nil
         local o = ns.Buy.OpenPurchase()
         if not outcome then
             ns.Print(o and string.format("Open purchase: %d x %s (%s). Check your bags and mail, then"
@@ -493,7 +494,7 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
                 ns.Print("This installation: " .. tostring(ns.Intent.Install()) .. ". " .. ns.Intent.StatusLine())
             end
         else
-            local _, message = ns.Buy.Resolve(outcome)
+            local _, message = ns.Buy.Resolve(outcome, nil, confirm)
             ns.Print(message)
         end
     elseif text == "journal on" or text == "journal off" then
