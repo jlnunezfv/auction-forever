@@ -13,6 +13,15 @@ import pytest
 from auction_forever import broker_export, dbfiles, market, flipping, flipsupport as fs, kpis, tuning
 from auction_forever.history import HistoryDB
 
+
+@pytest.fixture
+def unlocked(monkeypatch):
+    """Report 45 §18: automatic flips are locked (autoflip_lock.LOCKED). These
+    tests check the rules that apply once the lock is lifted, so they lift it
+    here, for the test only."""
+    from auction_forever import autoflip_lock
+    monkeypatch.setattr(autoflip_lock, "LOCKED", False)
+
 H = 3600
 T_END = 1_797_621_439          # Earthroot, 18 Dec 2026 19:17 UTC (the scan the flip was made at)
 HOURLY = [T_END - i * H for i in range(24)]
@@ -219,7 +228,7 @@ def test_tuning_has_the_settings():
         assert key in keys and keys[key].group == "flip"
 
 
-def test_market_flips_carry_the_support_and_stay_off_the_buy_list(tmp_path, monkeypatch):
+def test_market_flips_carry_the_support_and_stay_off_the_buy_list(tmp_path, monkeypatch, unlocked):
     """Through the statistics: a flip whose resale price did not sell in the
     last day is stored with flip_ok 0, its state and its reason."""
     from test_analysis import make

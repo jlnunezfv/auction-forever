@@ -6,7 +6,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from .. import tuning
+from .. import autoflip_lock, tuning
 from .theme import colors
 from .widgets import MoneyEdit, label
 
@@ -75,6 +75,9 @@ def _get(p: tuning.Param, w: QWidget):
     return w.value()
 
 
+# Settings that autoflip_lock.LOCKED makes inert: shown disabled with the reason
+LOCKED_KEYS = ("flip_auto_buy_list", "flip_auto_budget", "flip_auto_max_age")
+
 # key -> (other key, text shown under it while the other bool setting is off)
 LIMITED_BY = {
     "flip_auto_buy_list": (
@@ -135,7 +138,16 @@ class AnalysisTab(QWidget):
             row.addStretch(1)
             lay.addLayout(row)
             lay.addWidget(label(p.help, muted=True, wrap=True))
-            if p.key in LIMITED_BY:
+            if p.key in LOCKED_KEYS and autoflip_lock.LOCKED:
+                # report 45 §18: kept visible, disabled, with the reason; the value is kept
+                w.setEnabled(False)
+                locked = label(autoflip_lock.LOCKED_TEXT if p.key == LOCKED_KEYS[0] else
+                               "Locked with \"Send clear flips to the Buy tab by themselves\""
+                               " (see there); your value is kept.", wrap=True)
+                locked.setStyleSheet(f"color: {colors()['orange']};")
+                locked.setObjectName("autoflip_locked")
+                lay.addWidget(locked)
+            if p.key in LIMITED_BY and not (p.key in LOCKED_KEYS and autoflip_lock.LOCKED):
                 note = label(wrap=True)
                 note.setStyleSheet(f"color: {colors()['orange']};")
                 note.hide()

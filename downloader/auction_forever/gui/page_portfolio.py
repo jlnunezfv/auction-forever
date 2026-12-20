@@ -395,7 +395,10 @@ class PortfolioPage(Page):
                                       + (f" {r['suffix']}" if r.get("suffix") else "")),
                              "reason": r.get("reason") or ""})
         self.prepared.set_rows(rows)
-        auto = ("Automatic flips: on (only those that pass every guarantee)"
+        auto = ("Automatic flips: locked (product owner decision, report 45): none is sent,"
+                " whatever the setting says; candidates are listed as held back"
+                if prepared.get("locked") else
+                "Automatic flips: on (only those that pass every guarantee)"
                 if prepared.get("auto") else
                 "Automatic flips: off (Settings, Flipping, \"Send clear flips to the Buy tab"
                 " by themselves\")")

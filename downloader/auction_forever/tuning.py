@@ -596,7 +596,10 @@ PARAMS: tuple[Param, ...] = (
           " value (24 h price for a few days of sales, then the floor; after the cut).", ((F, "UNSOLD_VALUE", 1),)),
     Param("flip_auto_buy_list", "flip", "Send clear flips to the Buy tab by themselves", False,
           "bool",
-          help="Off by default since this version, also if it was on before (a one-time"
+          help="LOCKED for now (report 45, product owner decision): no automatic flip is"
+               " sent, whatever this says, until the phase 2 protections are accepted and the"
+               " lock is lifted; the value is kept. What follows applies after that."
+               " Off by default since PR B1, also if it was on before (a one-time"
                " notice said so). Your own buy list entries, the flips you add from Buy,"
                " Flips and the crafting reagents are always sent. On: a flip the app finds"
                " also goes to the Buy tab of Price Broker Forever by itself, but only when it"

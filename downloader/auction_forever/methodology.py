@@ -305,6 +305,19 @@ return, bad case, exit, signal (z), fair value, half-life, stake, sales per hour
 confidence. The numbers are the same in both views.</p>
 <p>Flips that pass every check show in Buy, Flips and, after a download, in a Windows
 notice when they make at least {v("notify_min_profit")} ({v("notify_flips")}).</p>
+<p><b>Automatic flips are locked</b> (report 45 §18, product owner decision of 20 Dec
+2026). No automatic flip is sent to Price Broker Forever, whatever the settings below say,
+until the phase 2 protections (counters per intent, total spend, capital committed) are built,
+merged, checked and accepted and the product owner lifts the lock; merging them does not lift
+it. The lock is part of the code (autoflip_lock.py), not a setting: no setting, imported or
+old configuration, config.json edit, preset, background or headless run changes it. The
+settings are kept with their values and shown disabled with the reason. Prepared for addon lists
+the candidates as held back with the lock as reason. Data.lua carries autoFlip.locked, and
+Price Broker Forever has its own lock: an automatic entry of an older Data.lua still loaded
+cannot be asked for (Ask price) or confirmed; a Data.lua cannot lift it. Flips as an analysis
+page, your own buy list (also the flips you add yourself), crafting reagents, the budget picker
+and the watchlist are not affected. The rest of this section describes the rules that apply
+once the lock is lifted.</p>
 <p><b>Buy list: automatic flips</b> (PR B1, Dec 2026). Sending flips to the buy list of
 Price Broker Forever by themselves is <b>off by default</b> ({v("flip_auto_buy_list")}), also
 for installations where it was on: the setting kept only values that differ from the default,

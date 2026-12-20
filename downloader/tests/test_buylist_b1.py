@@ -15,6 +15,15 @@ from auction_forever import buylist, flipping, flipsupport, tuning
 from auction_forever.history import HistoryDB
 from auction_forever.market import WatchlistStore
 
+
+@pytest.fixture(autouse=True)
+def unlocked(monkeypatch):
+    """Report 45 §18: automatic flips are locked (autoflip_lock.LOCKED). These
+    tests check the rules that apply once the lock is lifted, so they lift it
+    here, for the test only."""
+    from auction_forever import autoflip_lock
+    monkeypatch.setattr(autoflip_lock, "LOCKED", False)
+
 REGION, HOME, OTHER = "eu", "pve_horde", "pvp_alliance"
 NOW = 1_797_700_000
 H = 3600
@@ -299,7 +308,7 @@ def test_migrate_turns_it_off_once_and_a_later_on_sticks():
 
 def test_notice_text_says_what_why_where_and_reload():
     t = buylist.NOTICE_TEXT
-    for part in ("turns off", "Why", "Settings, Flipping", "Send to addon", "/reload",
+    for part in ("turns off", "Why", "locked", "Send to addon", "/reload",
                  "crafting reagents are sent as before", "Prepared for addon"):
         assert part in t
 

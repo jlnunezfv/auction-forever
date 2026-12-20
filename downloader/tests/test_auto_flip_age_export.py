@@ -13,11 +13,11 @@ def test_the_limit_is_exported_from_settings(tmp_path):
     db = make_db(tmp_path)
     try:
         data = broker_export.collect(db.conn, "eu", now=1767225600)
-        assert data["autoFlip"] == {"maxAgeH": 6.0}
+        assert data["autoFlip"] == {"maxAgeH": 6.0, "locked": True}
         tuning.apply({"flip_auto_max_age": 3})
         assert buylist.AUTO_MAX_AGE_H == 3
         data = broker_export.collect(db.conn, "eu", now=1767225600)
-        assert "  autoFlip = { maxAgeH = 3 }," in broker_export.to_lua(data).splitlines()
+        assert "  autoFlip = { maxAgeH = 3, locked = true, }," in broker_export.to_lua(data).splitlines()
     finally:
         tuning.apply({})
         db.close()
