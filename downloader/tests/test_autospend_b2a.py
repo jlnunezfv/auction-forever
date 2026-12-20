@@ -100,6 +100,13 @@ def test_migration_35_adds_the_columns_and_changes_no_row(tmp_path):
     assert db.conn.execute("SELECT intent_id FROM my_shopping").fetchall() == [(None,)]
     idx = db.conn.execute("SELECT sql FROM addon.sqlite_master WHERE name='ix_my_buys_uid'")
     assert "buy_uid IS NOT NULL" in idx.fetchone()[0]
+    db.close()
+    conn = dbfiles.connect(path)       # migrated by an early build of B2a: no total column
+    conn.execute("ALTER TABLE addon.my_buys DROP COLUMN total")
+    conn.commit()
+    conn.close()
+    db = HistoryDB(path)
+    assert "total" in {r[1] for r in db.conn.execute("PRAGMA table_info(my_buys)")}
     names = {r[0] for r in db.conn.execute("SELECT name FROM addon.sqlite_master"
                                            " WHERE type='index' AND tbl_name='my_buys'")}
     assert "ix_my_buys_key" not in names and "ix_my_buys_key_noid" in names
@@ -283,13 +290,16 @@ def test_a_gold_incident_is_imported_and_ends_only_when_confirmed(env):
     assert inc == {"at": NOW - H, "amount": 10 * G, "char": "Alt", "last": NOW - H,
                    "acknowledged": False, "over": False}
     assert autospend.incident(db.conn, REGION, NOW + 24 * H)["over"]
+    import_buys(db, [], autoIncident={"at": NOW - H, "last": NOW + 20 * H, "char": "Alt",
+                                      "amount": 15 * G})
+    assert not autospend.incident(db.conn, REGION, NOW + 24 * H)["over"]   # a later gap
     assert "without a record" in autospend.summary(db.conn, REGION, NOW)
     with pytest.raises(autospend.NeedsConfirmation):
         autospend.acknowledge_incident(db.conn, REGION)
     autospend.acknowledge_incident(db.conn, REGION, confirmed=True, now=NOW)
     db.conn.commit()
     assert autospend.incident(db.conn, REGION)["acknowledged"]
-    assert f"incidentAck = {NOW - H}" in export(db.path, folder)
+    assert f"incidentAck = {NOW + 20 * H}" in export(db.path, folder)   # up to its last gap
     assert autospend.audit_rows(db.conn, REGION)[0]["action"] == "incident"
 
 
@@ -313,7 +323,10 @@ def test_settings_ask_before_a_higher_limit():
     assert autospend.capacity_raised({}, {"flip_auto_spend_cap": 50 * G}) == (
         autospend_text(0, "24 h"), autospend_text(50 * G, "24 h"))
     assert autospend.capacity_raised({"flip_auto_spend_cap": 50 * G}, {}) is None   # lower
-    assert autospend.capacity_raised({}, {"flip_auto_spend_window": 7}) is None    # window only
+    assert autospend.capacity_raised({}, {"flip_auto_spend_window": 7}) is None    # longer window
+    week = {"flip_auto_spend_cap": 50 * G, "flip_auto_spend_window": 7}
+    assert autospend.capacity_raised(week, {"flip_auto_spend_cap": 50 * G})  # shorter: asks
+    assert autospend.capacity_raised({"flip_auto_spend_window": 7}, {}) is None   # cap 0
 
 
 def autospend_text(cap, span):
@@ -336,8 +349,12 @@ def test_the_same_id_at_another_time_or_twice_in_one_file_is_a_conflict(env):
     assert autospend.conflicts(db.conn, REGION) == []
     assert "blocked" not in autospend.for_game(db.conn, REGION, NOW)
     assert autospend.ack_ranges(db.conn, REGION) == {}
+    import_buys(db, [buy_row("i:1", at=NOW - H)])                  # the same file again: still checked
+    assert autospend.conflicts(db.conn, REGION) == []
     import_buys(db, [buy_row("i:3", at=NOW - H, qty=4), buy_row("i:3", at=NOW - 60, qty=4)])
     assert autospend.conflicts(db.conn, REGION) == ["i:3"]          # a new one pauses again
+    import_buys(db, [buy_row("i:1", at=NOW - 30)])                 # a third content of a checked id
+    assert autospend.conflicts(db.conn, REGION) == ["i:1", "i:3"]
 
 
 def test_the_total_recorded_by_the_addon_is_sent(env):

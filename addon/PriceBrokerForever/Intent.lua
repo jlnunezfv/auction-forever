@@ -384,7 +384,10 @@ function Intent.Migrate()
                                             n = 0, base = 0 }
             rec.base = (rec.base or 0) + (c.n or 0)
             if (c.n or 0) > 0 then           -- 2.13 stamps c.at at every count
-                rec.lastBuy = math.max(rec.lastBuy or 0, tonumber(c.at) or tonumber(c.since) or 0)
+                local when = tonumber(c.at) or tonumber(c.since)
+                if when then                 -- no date: unknown, always carried (review N3)
+                    rec.lastBuy = math.max(rec.lastBuy or 0, when)
+                end
             end
             if source == "list" then
                 rec.origin = "list"
@@ -475,7 +478,8 @@ function Intent.IncidentOver(inc, now, cfg)
     if cfg and tonumber(cfg.incidentAck) and tonumber(cfg.incidentAck) >= (inc.last or inc.at or 0) then
         return true
     end
-    return now >= (inc.at or 0) + Intent.WindowSeconds(now, cfg)
+    -- a later gap reserves for a whole window too (second review N1)
+    return now >= (inc.last or inc.at or 0) + Intent.WindowSeconds(now, cfg)
 end
 
 function Intent.OpenIncident(now)

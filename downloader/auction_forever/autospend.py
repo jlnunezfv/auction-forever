@@ -118,6 +118,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     if "buy_uid" not in cols:
         conn.execute(OLD_INDEX.format(s=where))
         return
+    if "total" not in cols:     # a database migrated by an early build of B2a (review N2)
+        conn.execute(f"ALTER TABLE {where}.my_buys ADD COLUMN total INTEGER")
     conn.execute(UID_INDEX.format(s=where))
     conn.execute(NOID_INDEX.format(s=where))
     conn.execute(f"DROP INDEX IF EXISTS {where}.ix_my_buys_key")
@@ -223,7 +225,9 @@ def note_settings(conn, region: str, now: float | None = None) -> None:
 def needs_confirmation(old_cap: int, new_cap: int, old_days: float, new_days: float) -> bool:
     """A higher limit makes more buying possible; a shorter window frees it
     only after the longer one has passed (the addon), so it needs none."""
-    return int(new_cap) > int(old_cap)
+    # a shorter window lets the same limit be spent more often (review N5)
+    shorter = window_h(new_days) < window_h(old_days) and int(new_cap) > 0
+    return int(new_cap) > int(old_cap) or shorter
 
 
 def _setting(analysis: dict, key: str):
@@ -247,11 +251,24 @@ def capacity_raised(old_analysis: dict, new_analysis: dict) -> tuple[str, str] |
 
 
 # -- purchases ----------------------------------------------------------------------------
-def record_conflict(conn, region: str, uid: str, now: float | None = None) -> None:
+def record_conflict(conn, region: str, uid: str, now: float | None = None,
+                    content=None) -> None:
+    """The same purchase id with another content. Each different content is
+    recorded once (the addon's row is imported again at every import); a new
+    one reopens an id you had checked (second review N4)."""
+    import hashlib
+    sig = f"{uid}#{hashlib.sha1(repr(content).encode()).hexdigest()[:10]}"
+    seen = (_get(conn, region, "conflict_sigs") or "").split()
+    if sig in seen:
+        return
+    _set(conn, region, "conflict_sigs", " ".join(seen + [sig]))
     known = (_get(conn, region, "conflicts") or "").split()
     if uid not in known:
         _set(conn, region, "conflicts", " ".join(known + [uid]))
-        audit(conn, region, "conflict", None, uid, "same purchase id, other content", now=now)
+    checked = (_get(conn, region, "conflicts_checked") or "").split()
+    if uid in checked:
+        _set(conn, region, "conflicts_checked", " ".join(u for u in checked if u != uid) or None)
+    audit(conn, region, "conflict", None, uid, "same purchase id, other content", now=now)
 
 
 def conflicts(conn, region: str) -> list[str]:
@@ -312,7 +329,7 @@ def incident(conn, region: str, now: float | None = None) -> dict | None:
     ack = int(_get(conn, region, "incident_ack") or 0)
     return {"at": int(at), "amount": int(amount or 0), "char": char, "last": last_at,
             "acknowledged": ack >= last_at,
-            "over": int(now or time.time()) >= int(at) + window_h() * 3600}
+            "over": int(now or time.time()) >= last_at + window_h() * 3600}
 
 
 def incident_ack_change(region: str, inc: dict | None, confirmed: bool = False,

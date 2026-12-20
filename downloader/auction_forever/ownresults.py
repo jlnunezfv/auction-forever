@@ -511,7 +511,7 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                     first = tuple(old) if old else batch.get(uid)
                     if first is not None:
                         if first != content:
-                            autospend.record_conflict(conn, region, uid, now)
+                            autospend.record_conflict(conn, region, uid, now, content)
                         continue      # stored once by its id (a repeated or reordered import)
                     batch[uid] = content
                 fresh.append(b)

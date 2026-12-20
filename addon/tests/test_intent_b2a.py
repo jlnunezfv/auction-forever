@@ -569,6 +569,25 @@ class ReviewFindingsTest(B2aCase):
         self.limit(incidentAck=self.db().autoIncident.last)
         self.assertIsNone(self.intent.OpenIncident())
 
+    def test_a_later_gap_reserves_for_a_whole_window(self):
+        self.intent.MoneyGap("Tester", -10 * G, 50 * G)
+        self.lua.execute(f"Mock.now = Mock.now + {23 * H}")
+        self.intent.MoneyGap("Tester", -5 * G, 50 * G)
+        self.lua.execute(f"Mock.now = Mock.now + {2 * H}")      # 25 h after the first gap
+        self.assertIsNotNone(self.intent.OpenIncident())
+        self.assertEqual(self.spent(), 15 * G)
+
+    def test_a_migrated_count_without_dates_is_carried(self):
+        self.lua.execute("""local db = PriceBrokerForeverDB; db.intents = nil
+            db.buyCount = { ["pve_horde:2589::flip"] = { n = 30 } }""")
+        self.intent.Migrate()
+        self.assertIsNone(self.db().intents["pve_horde:2589::resale"].lastBuy)
+        gone = "table.remove(PriceBrokerForever_AppData.shopping, 1)\n"
+        for _ in range(8):
+            self.reload(later=D, app=gone)
+        self.reload(later=600)
+        self.assertEqual(self.remaining(self.pick()), 0)
+
     def test_two_expiries_still_carry_what_was_bought(self):
         self.limit(cap=40 * G)
         self.pick()

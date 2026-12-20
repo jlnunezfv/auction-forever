@@ -443,10 +443,12 @@ limit above 0, gold that left a character without a record at login or /reload (
 have closed before saving a purchase; at least 1g, whatever the character holds; a purchase
 of the same character still open explains its own total) pauses automatic purchases until the
 window has passed or you confirm in Prepared for addon that it was no automatic purchase;
-logging in again does not start it again, and a later gap needs its own confirmation.
+logging in again does not start it again, and a later gap adds to it, needs its own
+confirmation and reserves for a whole window from that gap.
 <b>Audit</b>: every change of the installation, the limit or the window, every confirmed
 incident and every checked conflict is written to an audit log with the value before and
-after; a change that makes more buying possible (a higher limit in Settings, an installation
+after; a change that makes more buying possible (a higher limit or, with a limit, a shorter
+window in Settings, an installation
 chosen, an incident or conflict confirmed) asks for a confirmation that shows both. History
 is never deleted. Your buy list shows the units bought for each entry and those of the same
 item bought in the 30 days before it was added.</p>
