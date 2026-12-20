@@ -39,7 +39,10 @@ def _run(db_path, root, **kw):
 
 def test_archive_folder_setting():
     assert archive.archive_folder(archive.Path("/d")) == archive.Path("/d/archive/market-data")
-    assert archive.archive_folder(archive.Path("/d"), "/x/y") == archive.Path("/x/y")
+    # an absolute folder of this system ("/x/y" on Linux, "<drive>:\\x\\y" on Windows,
+    # where "/x/y" has no drive and is not absolute)
+    absolute = archive.Path(archive.Path.cwd().anchor) / "x" / "y"
+    assert archive.archive_folder(archive.Path("/d"), str(absolute)) == absolute
 
 
 def test_preview_lists_exactly_the_other_houses_files(tmp_path):
