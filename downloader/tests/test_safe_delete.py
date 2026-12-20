@@ -206,8 +206,14 @@ def test_permission_failure_on_the_original_after_a_checked_copy(tmp_path, monke
 
     monkeypatch.setattr(archive.Path, "unlink", no_unlink)
     deleted, result = _delete(tmp_path, db_path, root, [target[0]])
-    assert deleted == 1 and result.archived == 1 and target[4].exists()
+    assert deleted == 1 and target[4].exists()
+    # counted apart: archived and checked, but the original is still in the data folder
+    assert result.archived == 0 and result.left_in_data == 1 and result.bytes == 0
+    assert "still in the data folder" in result.text() and "moved to" not in result.text()
     assert target[0] not in _ids_in_db(db_path)
+    logged = archive.read_deleted_log(tmp_path)
+    assert [(e["scan_id"], e["state"]) for e in logged] == [(target[0],
+                                                             "archived_original_kept")]
     monkeypatch.undo()
     later = storage.prune_snapshots(tmp_path, 3, NOW, root)
     assert later.duplicates >= 1 and not target[4].exists()
@@ -382,7 +388,7 @@ def test_interruption_between_archiving_and_the_database(tmp_path, monkeypatch):
     finds every file already archived and only removes the rows."""
     db_path, root, scans = _setup(tmp_path, hours=1)
 
-    def crash(self, ids, progress=None):
+    def crash(self, ids, progress=None, recompute=True):
         raise Crash()
 
     monkeypatch.setattr(HistoryDB, "delete_scans", crash)
@@ -586,7 +592,7 @@ def test_pending_deletion_is_not_offered_while_it_runs_and_forgotten_when_done(t
     listed, offered, text = seen[0]
     assert listed == [scans[0][0]] and offered == [] and "interrupted" not in text
     # a journal left by a run whose rows were already removed: forgotten by the next look
-    archive._pending(tmp_path, add=[987654])
+    archive._pending(tmp_path, None, add=[987654])
     assert archive.pending_delete(tmp_path, running=False) == [987654]
     deleted, _result = _delete(tmp_path, db_path, root, [987654])
     assert deleted == 0 and archive.pending_delete(tmp_path) == []

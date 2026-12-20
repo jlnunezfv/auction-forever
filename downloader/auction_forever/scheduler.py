@@ -154,9 +154,21 @@ class Scheduler:
                 fresh = archive.expect_states(
                     archive.preview_delete_downloads(db.conn, data_dir, root, scan_ids),
                     preview)
-                result = archive.delete_downloads(
-                    data_dir, root, fresh, lambda ids: db.delete_scans(ids, progress),
-                    progress)
+                hours: set[int] = set()
+
+                def delete_rows(ids):
+                    # rows by chunk (each right after its raw files were secured); the
+                    # totals of all their hours are combined once, at the end
+                    hours.update(db.delete_scans(ids, progress, recompute=False))
+
+                try:
+                    result = archive.delete_downloads(data_dir, root, fresh, delete_rows,
+                                                      progress, chunk=archive.DELETE_CHUNK)
+                finally:
+                    if hours:
+                        db.recompute_after_delete(hours, progress)
+                        if progress:
+                            progress("delete done", len(fresh.scans), len(fresh.scans))
                 return len(result.deleted), result
             finally:
                 db.close()

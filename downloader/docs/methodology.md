@@ -54,14 +54,19 @@ folders are only reported. Files put back by Restore from archive stay in the da
 7 days before the automatic archiving may move them again (then as an identical file, not
 copied twice). 0 keeps every raw download in the data folder. Database management > Delete
 selected... first shows the real scope (downloads per region and market; raw files in the data
-folder, already archived, or missing) and then, download by download, archives and checks its
-raw file (or checks its archived copy by sha256) BEFORE removing its rows from the database; a
-download whose raw file cannot be secured keeps its rows and its file, and an interrupted run
-is finished by running it again (files already archived are recognised by their manifest
-record). Restoring from the archive puts back raw files only: it does not rebuild the database
+folder, already archived, or missing; a download whose raw file is only an unfinished .tmp or a
+link, or whose archived copy is damaged, keeps its rows) and then, download by download,
+archives and checks its raw file (or checks its archived copy by sha256) BEFORE removing its
+rows from the database; a download whose raw file cannot be secured keeps its rows and its
+file, and an interrupted run is finished by running it again (files already archived are
+recognised by their manifest record; Maintenance offers it only while the archive is not in
+use, and a refused run keeps the list). Each deleted download is listed in
+deleted-downloads.jsonl in the data folder (download, raw file, sha256, how it was secured,
+when). Restoring from the archive puts back raw files only: it does not rebuild the database
 records removed by Delete selected... If the archive cannot take a file (invalid or unavailable
-archive folder: a missing drive, or a drive that held the manifest before and is not mounted;
-not enough free space, a failed copy or check, a permission error, the original changed during
+archive folder: a missing drive, or a drive that held the manifest before and is not mounted,
+remembered by path and by the identity file .archive-id in archive-known.json, which only grows;
+if that list cannot be read, a folder without a manifest is refused; not enough free space, a failed copy or check, a permission error, the original changed during
 the copy, the archive in use by another run) the original stays in the data folder and
 Maintenance shows why: a raw download is never deleted instead. Only one run writes to the
 archive at a time (the download and the maintenance actions never run together, and every

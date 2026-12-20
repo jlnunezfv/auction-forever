@@ -1019,11 +1019,14 @@ class HistoryDB:
                 kept = (auctions, content_hash, signature)
         return duplicates
 
-    def delete_scans(self, scan_ids: list[int], progress=None) -> None:
+    def delete_scans(self, scan_ids: list[int], progress=None,
+                     recompute: bool = True) -> set[int]:
         """Delete scans and combine the faction totals of their hours again.
 
         progress(text, done, total) reports each step (done/total = None
-        when it cannot be counted)."""
+        when it cannot be counted). recompute=False leaves the totals to one
+        recompute_after_delete(hours) call by the caller (deleting in chunks).
+        Returns the hours (epoch, start of hour) of the deleted scans."""
         progress = progress or (lambda *_args: None)
         hours: set[int] = set()
         for i in range(0, len(scan_ids), 500):
@@ -1045,6 +1048,14 @@ class HistoryDB:
             # copied: point them back at a scan that still exists.
             progress("updating the auctions that pointed at them", None, None)
             self._repair_scan_references()
+        if recompute:
+            self.recompute_after_delete(hours, progress)
+        return hours
+
+    def recompute_after_delete(self, hours, progress=None) -> None:
+        """Combines the faction totals of `hours` again and refreshes the latest
+        totals (after delete_scans)."""
+        progress = progress or (lambda *_args: None)
         ordered = sorted(hours)
         for i in range(0, len(ordered), 24):
             progress("combining the faction totals of those hours again", i, len(ordered))
