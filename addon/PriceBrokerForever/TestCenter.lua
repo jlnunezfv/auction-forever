@@ -715,11 +715,21 @@ TC.CHECKS = {
     merchant_open = function() return TC.merchantOpen == true, "no merchant window is open", "verified" end,
     mailbox_open = function() return TC.mailOpen == true, "the mailbox is not open", "verified" end,
     app_data = function() local p = ns.Data:Problem(); return p == nil, p, "verified" end,
+    -- report 45 F9 (PR A0): the age of the market scan behind the prices
+    -- (unknown age: not met); a file of an older app without scan times
+    -- falls back to when it was written, labelled as such
     app_data_age_max_h = function(h)
         local app = ns.Data:App()
-        local age = app and (Now() - (app.generatedAt or 0)) or nil
-        return age ~= nil and age <= (tonumber(h) or 0) * 3600,
-            age and ("the app's data is " .. ns.FormatAge(age) .. " old") or "no app data", "verified"
+        if not app then
+            return false, "no app data", "verified"
+        end
+        local age, kind = ns.Data:MarketAge(nil, Now())
+        if age == nil then
+            return false, "the age of the app's prices is unknown", "verified"
+        end
+        return age <= (tonumber(h) or 0) * 3600, kind == "file"
+            and ("the app's data was exported " .. ns.FormatAge(age) .. " ago (older app: scan time not known)")
+            or ("the app's prices are " .. ns.FormatAge(age) .. " old (market scan)"), "verified"
     end,
     addon_version_min = function(v)
         return VersionKey(ns.VERSION) >= VersionKey(v), "Price Broker " .. tostring(ns.VERSION) .. " is older", "verified"

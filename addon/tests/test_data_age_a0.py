@@ -143,3 +143,12 @@ class OldFileTest(AgeCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiagReportTest(AgeCase):
+    def test_report_line_names_the_age_in_full_words(self):
+        """Review of PR A0, P2-1: the third value of MarketAge (the time) no
+        longer reaches AgeWords' `short` parameter."""
+        report = self.ns.DiagUI.Report(self.now)
+        self.assertIn("prices of PvE Horde 3 days old.", report)
+        self.assertNotIn("data 3 days old", report)

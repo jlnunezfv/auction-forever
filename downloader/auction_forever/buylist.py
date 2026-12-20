@@ -23,15 +23,18 @@ The Buy tab of the game gets, in this order of precedence:
 Exclusions (buy_exclusions): removing an entry of the buy list records
 "I no longer want this trade" for its market + item + suffix + intent. The
 automatic flip of that key is not sent while the exclusion lasts. It ends
-when you add the item again yourself, or after EXCLUDE_DAYS (0 = only when
-you add it again). It does NOT end when the statistics change: a new run of
+when you add the item again yourself (EXCLUDE_DAYS = 0, the default: it
+never ends by itself, report 45 decisions 7 and 10), or after EXCLUDE_DAYS
+when that setting is above 0. It does NOT end when the statistics change: a new run of
 the statistics is not new evidence you have seen and accepted (decision 7:
 what you turned down never comes back by itself as a recommendation).
 
-Data age: the market data a flip was computed from is measured, until PR A0
-records the scan each statistics run used, by the newest scan of the flip's
-auction house at or before the run (never a later one). Unknown: the flip is
-held back. This is the strictest measure available today.
+Data age (report 45 F9, PR A0): the scan the statistics run that computed
+the flip read (item_kpis.snapshot_at, through broker_export._scan_of, the
+same value Data.lua carries as marketSnapshotAt). Never looked up among the
+scans of the database afterwards: a scan downloaded after the run, even one
+taken before it, is not the run's. Unknown (rows computed before PR A0): the
+flip is held back.
 """
 
 from __future__ import annotations
@@ -45,7 +48,7 @@ from . import markets
 AUTO_MAX_AGE_H = 6.0   # automatic flips: market data no older than this (hours)
 AUTO_BUDGET = 0        # automatic flips: most gold in total (copper); 0 = none is sent
 AUTO_GRADES = ("A",)   # fixed (decision 2): confidence A only
-EXCLUDE_DAYS = 7       # a removed entry keeps its automatic flip away this long; 0 = until re-added
+EXCLUDE_DAYS = 0       # a removed entry keeps its automatic flip away this long; 0 = until re-added
 
 RESALE, CRAFT = "resale", "craft"
 
@@ -57,6 +60,17 @@ UNEXCLUDE_SQL = ("DELETE FROM buy_exclusions WHERE region = ? AND market = ? AND
 # The groups of the "Prepared for addon" view, in order.
 GROUPS = (("list", "Added by you"), ("craft", "For crafting"), ("flip", "Flips (automatic)"),
           ("blocked", "Held back (not sent)"))
+
+
+def exclusion_note() -> str:
+    """What removing an entry does to its automatic flip, for the remove
+    dialogs and messages of the buy list (independent review of PR B1, P2-4)."""
+    days = float(EXCLUDE_DAYS or 0)
+    until = (f"until you add the item again yourself or for {days:g} days" if days > 0
+             else "until you add the item again yourself")
+    return ("Removing an entry means you no longer want that trade: an automatic flip of the"
+            f" same item is not sent again {until} (Settings, Flipping). Crafting reagents"
+            " are not affected.")
 
 
 def exclude_args(region: str, market: str, item_id: int, suffix: str = "",
@@ -88,21 +102,6 @@ def exclusions(conn: sqlite3.Connection, region: str, now: float | None = None) 
     return out
 
 
-def market_data_at(conn: sqlite3.Connection, region: str, market: str,
-                   computed_at: int) -> int | None:
-    """The newest scan of the market's auction houses at or before the
-    statistics run (computed_at); None when unknown. Never a later scan: the
-    run could not have used it (report 45, F9)."""
-    try:
-        row = conn.execute(
-            "SELECT MAX(s.taken_at) FROM snapshots s JOIN houses h ON h.region = s.region"
-            f" AND h.house_id = s.house_id WHERE s.region = ? AND {markets.MARKET_SQL} = ?"
-            " AND s.taken_at <= ?", (region, market, int(computed_at or 0))).fetchone()
-    except sqlite3.Error:
-        return None
-    return int(row[0]) if row and row[0] else None
-
-
 def _hours(seconds: float) -> str:
     h = seconds / 3600
     return f"{h:.1f} h" if h < 10 else f"{h:.0f} h"
@@ -130,7 +129,8 @@ def auto_checks(row: dict, home: str, now: int, data_at: int | None) -> str | No
     if row.get("support") != flipsupport.SUPPORTED:
         return f"Recent support of the resale price not confirmed ({row.get('support') or 'unknown'})"
     if data_at is None:
-        return "Age of the market data unknown"
+        return ("Age of the market data unknown (computed before the app recorded the scan"
+                " each statistics run used; the next run records it)")
     age = now - data_at
     if age > float(AUTO_MAX_AGE_H) * 3600:
         return (f"Market data {_hours(age)} old (automatic flips: at most"
@@ -141,20 +141,24 @@ def auto_checks(row: dict, home: str, now: int, data_at: int | None) -> str | No
 
 
 def _flip_candidates(conn, region: str) -> list[dict]:
+    from .broker_export import _scan_of
     try:
         rows = conn.execute(
             "SELECT scope, item_id, suffix, flip_max_buy, flip_units, flip_resell, grade,"
-            " flip_support, computed_at, flip_profit FROM item_kpis WHERE region = ?"
-            " AND flip_ok = 1 AND flip_max_buy > 0", (region,)).fetchall()
+            " flip_support, computed_at, flip_profit, snapshot_at FROM item_kpis"
+            " WHERE region = ? AND flip_ok = 1 AND flip_max_buy > 0", (region,)).fetchall()
     except sqlite3.Error:
         return []
     out = []
-    for market, item, sfx, max_buy, units, resell, grade, support, computed, profit in rows:
+    for (market, item, sfx, max_buy, units, resell, grade, support, computed, profit,
+         snapshot) in rows:
         if markets.is_market(market):
             out.append({"market": market, "itemID": int(item), "suffix": sfx or "",
                         "maxPrice": int(max_buy), "units": units, "resell": resell,
                         "grade": grade, "support": support, "computed_at": computed,
-                        "profit": profit or 0})
+                        "profit": profit or 0,
+                        # the scan this run read (report 45 F9), None = unknown
+                        "data_at": _scan_of(snapshot, computed)})
     out.sort(key=lambda r: (-(r["profit"] or 0), r["market"], r["itemID"], r["suffix"]))
     return out
 
@@ -184,13 +188,9 @@ def plan(conn: sqlite3.Connection, region: str, home: str = "",
     if flipping.AUTO_BUY_LIST:
         budget = max(0, int(AUTO_BUDGET or 0))
         left = budget
-        data_at: dict = {}
         for f in _flip_candidates(conn, region):
             key = (f["market"], f["itemID"], f["suffix"])
-            if (f["market"], f["computed_at"]) not in data_at:
-                data_at[(f["market"], f["computed_at"])] = market_data_at(
-                    conn, region, f["market"], f["computed_at"])
-            why = auto_checks(f, home, now, data_at[(f["market"], f["computed_at"])])
+            why = auto_checks(f, home, now, f["data_at"])
             if why is None and key in out:
                 why = ("You have your own entry for this item: an automatic flip never widens"
                        " a limit you set")

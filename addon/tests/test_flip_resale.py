@@ -296,3 +296,49 @@ class FlipJournalTest(FlipResaleCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+EARTHROOT = """
+PriceBrokerForever_AppData = {
+  formatVersion = 1, generatedAt = Mock.now - 1800, region = "eu", homeMarket = "pve_horde",
+  realms = {}, suffixes = {},
+  fields = { "p2", "p8", "p24", "floor", "p50", "max", "grade", "vel", "stack", "fs", "fsR", "fsAt" },
+  markets = { pve_horde = { name = "PvE Horde", dataAt = Mock.now - 1800, items = {
+      [2449] = { 145, 145, 145, 82, 66, 200, "B", 36, 200, "low_volume", 145, Mock.now - 1800 } },
+      variants = {} } },
+  shopping = {},
+}
+"""
+
+
+class EarthrootRegressionTest(tpb.BrokerTestCase):
+    """Report 45 section 9.4 (independent review of PR A2a, P2-6): the
+    Earthroot lot bought to resell at 1s46c (146c), whose resale price had no
+    recent support (low_volume, checked at 145c), app floor 82c, cheapest
+    auction 50c. In flip price mode the addon must not post at 146c: it waits
+    (floor above the cheapest) and says the original target is not used."""
+    app_data = EARTHROOT
+
+    def setUp(self):
+        super().setUp()
+        self.bag(0, 1, 2449, 200, name="Earthroot")
+        self.lua.execute("Mock.commodity[2449] = true")
+        self.lua.execute("""PriceBrokerForeverDB.buyLog[1] = { at = time() - 3600, itemID = 2449,
+            quantity = 4302, unitPrice = 59, resell = 146, market = "pve_horde" }""")
+        self.open_ah()
+        self.ui = self.ns.UI
+        self.lua.globals().PriceBrokerForeverDB.settings.priceMode = "flip"
+
+    def test_flip_mode_waits_and_never_posts_at_the_unsupported_target(self):
+        _price, _source, check = self.ns.Data.FlipPrice(self.ns.Data, 2449, "", "pve_horde")
+        self.assertEqual(_price, 146)
+        self.assertEqual(check.status, "unsupported")
+        ui = self.ui
+        ui.tab.Click(ui.tab)
+        tpb.FlowTest.select(type("S", (), {"ui": ui})(), "Earthroot")
+        self.lua.execute(tpb_live(2449, 50))
+        self.assertTrue(ui.waitSuggested)
+        self.assertNotEqual(ui.d.money.Get(ui.d.money), 146)
+        self.assertIn("original target of the flip (M(146)) not used: not selling recently",
+                      ui.d.reason.text)
+        self.assertIn("FLIP_TARGET_UNSUPPORTED", self.ns.Journal.Codes(ui.d.reason.text))

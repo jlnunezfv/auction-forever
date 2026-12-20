@@ -124,7 +124,9 @@ ADDED_KEYS = {"flip_support": True, "flip_support_hours": 0, "flip_support_share
               # report 45 decision 12 (PR A2a): age limit of the flip-target evidence
               "flip_target_max_age": 6.0,
               # report 45, PR B1: the automatic buy list's guarantees and exclusions
-              "flip_auto_budget": 0, "flip_auto_max_age": 6.0, "flip_exclude_days": 7,
+              "flip_auto_budget": 0, "flip_auto_max_age": 6.0, "flip_exclude_days": 0,
+              # report 45, PR A0: clock skew between Blizzard's scan time and this PC
+              "scan_clock_tolerance": 0.25,
               # report 45, PR C1: when a changed list is sent to the addon
               "list_sync_delay_seconds": 2.0, "list_sync_retry_seconds": 30.0,
               "list_sync_quit_wait_seconds": 10.0}

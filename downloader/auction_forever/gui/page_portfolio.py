@@ -448,29 +448,33 @@ class PortfolioPage(Page):
                 self.shared.store.remove_shopping(self.data.region, r["market"], r["item_id"],
                                                   r.get("suffix") or "")
         if rows:
+            from .. import buylist
             self.shop_info.setText(f"{len(rows)} removed from the buy list."
-                                   f" {saved_text(self.shared.store)}")
+                                   f" {saved_text(self.shared.store)} "
+                                   + buylist.exclusion_note())
         self.refresh()
 
     def _remove_checked(self) -> None:
         self._remove_entries(self.shopping.checked())
 
     def _remove_unlisted(self) -> None:
+        from .. import buylist
         rows = [r for r in self.shopping.rows() if r.get("for_sale") == "no"]
         if rows and self._confirm(
                 "Remove not for sale",
                 f"Remove the {len(rows)} entries that were not listed in their auction house"
-                " at the last download?\n\nEntries listed above your limit are kept."):
+                " at the last download?\n\nEntries listed above your limit are kept.\n\n"
+                + buylist.exclusion_note()):
             self._remove_entries(rows)
 
     def _clear_shopping(self) -> None:
+        from .. import buylist
         rows = self.shopping.rows()
         if rows and self._confirm(
                 "Clear buy list",
-                f"Remove all {len(rows)} entries of the buy list?\n\nRemoving an entry means"
-                " you no longer want that trade: an automatic flip of the same item is not"
-                " sent either for a while (Settings, Flipping). Crafting reagents are not"
-                " affected. Buy list, Prepared for addon shows what the next export sends."):
+                f"Remove all {len(rows)} entries of the buy list?\n\n"
+                + buylist.exclusion_note()
+                + " Buy list, Prepared for addon shows what the next export sends."):
             self._remove_entries(rows)
 
     def _add_buy(self) -> None:

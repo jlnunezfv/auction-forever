@@ -354,6 +354,11 @@ PARAMS: tuple[Param, ...] = (
           " up to this share of a day of sales (at least 1 unit), so one cheap bait unit"
           " does not look like a deal. 0 = the single lowest price.",
           ((K, "BAIT_SHARE", 1),)),
+    Param("scan_clock_tolerance", "classic", "Data age: clock tolerance", 0.25, "hours", 0, 2,
+          "The age of the data is the time of the auction scan the statistics used (Blizzard's"
+          " clock). A scan time up to this much after the run that read it is taken as this"
+          " PC's clock being behind and counts as the run's time; beyond it the age is unknown"
+          " (and the log says so).", ((BE, "CLOCK_TOLERANCE_H", 1),)),
     # -- calibration and own results ---------------------------------------------------
     Param("dp_scope", "timing", "Price / listing / wait plan for", 1, "int", 0, 2,
           "Quant review 9: plan the price, listing time and waiting together (dynamic"
@@ -600,25 +605,28 @@ PARAMS: tuple[Param, ...] = (
                " data no older than \"Automatic flips: market data at most\", a known number"
                " of units, within \"Automatic flips: budget\" (0 = none is sent), no entry of"
                " yours for the same item (an automatic flip never widens a limit you set) and"
-               " not removed by you recently. Buy, Buy list, Prepared for addon shows what goes"
-               " and what is held back, with the reason. After a change click Send to addon"
-               " and type /reload in the game.",
+               " not removed by you (until you add it again). Buy, Buy list, Prepared for"
+               " addon shows what goes and what is held back, with the reason. After a"
+               " change click Send to addon and type /reload in the game.",
           targets=((F, "AUTO_BUY_LIST", 1),)),
     Param("flip_auto_budget", "flip", "Automatic flips: budget", 0, "money", 0, 1e12,
-          "Most gold all automatic flips together may cost (most to pay x units). The"
-          " flips with the highest expected profit go first. 0 = no automatic flip is sent.",
+          "Most gold the automatic flips on the buy list at one time may cost together (most"
+          " to pay x units): it caps what is on the list at once, it is not a daily limit."
+          " The flips with the highest expected profit go first. 0 = no automatic flip is"
+          " sent.",
           ((BL, "AUTO_BUDGET", 1),)),
     Param("flip_auto_max_age", "flip", "Automatic flips: market data at most", 6.0, "hours",
-          0.5, 48, "An automatic flip goes only when the newest scan of its auction house"
-          " at or before the statistics run is at most this old. Until the app records the"
-          " exact scan each run used, this is the strictest measure available; unknown age:"
-          " not sent.", ((BL, "AUTO_MAX_AGE_H", 1),)),
+          0.5, 48, "An automatic flip goes only when the auction scan its statistics run"
+          " read is at most this old (the same age Price Broker shows). Unknown age (data"
+          " computed before the app recorded it): not sent.",
+          ((BL, "AUTO_MAX_AGE_H", 1),)),
     Param("flip_exclude_days", "flip", "Removed from the buy list: keep its flip away for",
-          7, "days", 0, 365,
+          0, "days", 0, 365,
           "Removing an entry of the buy list means you no longer want that trade: the"
-          " automatic flip of the same auction house + item + suffix is not sent for this"
-          " many days, or until you add the item again yourself. A new statistics run does"
-          " not end it. 0 = only when you add it again. Crafting reagents are not affected.",
+          " automatic flip of the same auction house + item + suffix is not sent again"
+          " until you add the item again yourself (0, the default), or for at most this"
+          " many days. A new statistics run does not end it. Crafting reagents are not"
+          " affected.",
           ((BL, "EXCLUDE_DAYS", 1),)),
     Param("vendor_min_profit", "flip", "Vendor flips: minimum profit", 100, "money", 0, 1e9,
           "Buying below what a vendor pays: profit per unit needed.",
