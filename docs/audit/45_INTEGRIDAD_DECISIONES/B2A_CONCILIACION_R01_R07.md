@@ -26,7 +26,7 @@ CI de GitHub: 1d947a0 en verde (Build addon y Build downloader). La de b0cb83d v
 | 3 | 14fe62f | APROBADO con observaciones (0 P0, 3 P1, 9 P2) | Corregido en c6237ba |
 | 4 | 846198c | APROBADO con observaciones (0 P0, 2 P1, 11 P2) | Corregido en 1d947a0 |
 | 5 | 1d947a0 | APROBADO con observaciones (0 P0, 0 P1, 7 P2) | Corregido en b0cb83d (este documento) |
-| 6 | b0cb83d | Pendiente (revisión del SHA final) | — |
+| 6 | b0cb83d | APROBADO con observaciones (0 P0, 0 P1, 3 P2) | Corregido en el SHA final (ver PR #165) |
 
 ---
 
@@ -82,7 +82,7 @@ CI de GitHub: 1d947a0 en verde (Build addon y Build downloader). La de b0cb83d v
 
 **Evidencia:**
 - `CARRY_DAYS` eliminado. La intención automática nueva arrastra **todo lo comprado en ese objeto**, sin límite de tiempo.
-- Ese total (`intentUsed`) cuenta las compras de intenciones automáticas y de tus entradas. Cerrar una intención nunca lo baja; solo lo baja una compra respondida «failed» (no se llegó a comprar).
+- Ese total (`intentUsed`) cuenta las compras de intenciones automáticas y de tus entradas. Cerrar una intención nunca lo baja; solo lo baja una compra que no llegó a hacerse: respondida «failed» o fallida según el propio juego.
 - La intención nueva nunca autoriza más que la que sustituye: una automática caducada o una entrada tuya borrada (decisión 10: 100 de 100 compradas → 0 para un flip de 4.302).
 - Revisión 4, P1-1 (corregido): una entrada tuya borrada en la app ya no autoriza flips; al aparecer el flip, su intención se cierra y empieza una automática con todo lo comprado.
 - Las compras manuales siguen disponibles: una entrada tuya cuenta solo sus propias compras. Si adopta un flip vivo, cuenta además lo que compró ese mismo flip, nunca lo arrastrado de intenciones anteriores. Una entrada añadida de nuevo después de un flip es una intención nueva (revisión 5, P2-A, P2-B y P2-G).

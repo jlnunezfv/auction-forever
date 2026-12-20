@@ -378,7 +378,7 @@ La conciliación punto por punto (veredicto, evidencia, pruebas y estado) está 
 - **R-07:** la clave antigua `ix_my_buys_key` se mantiene en todas las filas; dos compras con id iguales al segundo pasan al segundo siguiente libre; `bought_at` = hora de Confirm.
 - **Cuarta revisión (APROBADO CON OBSERVACIONES, 0 P0 / 2 P1 / 11 P2), corregida:**
   - P1-1: una entrada tuya borrada ya no autoriza flips; el total comprado por objeto (`intentUsed`) solo baja por una compra fallida.
-  - P1-2: un hueco nuevo después de restaurar SavedVariables continúa el incidente que la app reenvía (nunca lo oculta); la app guarda cada incidente abierto por su inicio y suma los distintos.
+  - P1-2: un hueco nuevo después de restaurar SavedVariables reserva junto al incidente que la app reenvía (nunca lo oculta); la app guarda cada incidente abierto por su inicio, envía esas partes y el addon cuenta cada inicio una vez (desde b0cb83d).
   - P2-1, P2-2, P2-3, P2-4, P2-6, P2-7, P2-8, P2-10, P2-11 corregidos; P2-5 (este documento) actualizado; P2-9 (bajar de versión con una compra abierta) queda en la guía de reversión.
 
 - **Quinta revisión (sobre 1d947a0: APROBADO CON OBSERVACIONES, 0 P0 / 0 P1 / 7 P2), corregida:**
@@ -386,3 +386,4 @@ La conciliación punto por punto (veredicto, evidencia, pruebas y estado) está 
   - P2-C: la app envía las partes del incidente y el addon suma cada inicio una sola vez.
   - P2-D: un incidente ya confirmado no vuelve a reservar al reimportarlo. P2-E: un valor dañado no detiene la importación. P2-F: `GiveBackLegacy` exige un contador migrado de esa fuente y de ese inicio.
   - P2-G: textos corregidos (metodología, este documento, conciliación) y paso 0 de la reversión en la sesión guiada (P2-9).
+- **Sexta revisión (sobre b0cb83d: APROBADO CON OBSERVACIONES, 0 P0 / 0 P1 / 3 P2), corregida:** un hueco posterior de una parte ya no devuelve a la reserva las partes confirmadas; unas partes dañadas en Data.lua nunca bajan el importe enviado por la app; textos ajustados.
