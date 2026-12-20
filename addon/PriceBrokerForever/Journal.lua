@@ -241,6 +241,9 @@ Journal.REASON_CODES = {
     { "sell queue", "APP_QUEUE_PRICE" },
     { "^No app price and no auctions", "NO_DATA" },
     { "still reading the auctions", "SEARCH_INCOMPLETE" },
+    -- review R-01: no automatic price until the live auctions answer
+    { "^Checking live market", "SEARCH_INCOMPLETE" },
+    { "^Could not check the live market", "SEARCH_INCOMPLETE" },
 }
 
 -- What a reason sentence stands for, as up to 3 codes (nil: none known).

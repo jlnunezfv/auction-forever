@@ -4,7 +4,12 @@ local _, ns = ...
 local Search = {}
 ns.Search = Search
 
-Search.current = nil   -- { item, itemKey, isCommodity, state, auctions, at }
+Search.current = nil   -- { item, itemKey, isCommodity, state, auctions, at, startedAt }
+
+-- Seconds without an answer after which a search counts as failed (state
+-- "timeout"): the Sell tab then says the live market could not be checked
+-- (review R-01). A late answer still arrives and is used (state "done").
+Search.TIMEOUT = 20
 
 local function SameKey(a, b)
     if not a or not b then
@@ -56,12 +61,36 @@ end
 -- Starts a search for the auctions of `item` (a row of ns.Bags:Scan()).
 function Search:Query(item)
     local itemKey = C_AuctionHouse.GetItemKeyFromItem(item.location)
-    self.current = {
+    local s = {
         item = item, itemKey = itemKey, isCommodity = Search.IsCommodity(item.location),
-        state = "waiting", auctions = {},
+        state = "waiting", auctions = {}, startedAt = time(),
     }
-    ns.Fire("SEARCH_UPDATED", self.current)
+    self.current = s
+    ns.Fire("SEARCH_UPDATED", s)
     Send()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(Search.TIMEOUT, function() Search.CheckTimeout(s) end)
+    end
+end
+
+-- Marks search `s` as "timeout" when it is still the current one, has no
+-- answer yet and has run for Search.TIMEOUT seconds (one second of slack
+-- for the whole-second clock). Called too early, it checks again later.
+function Search.CheckTimeout(s, now)
+    now = now or time()
+    if Search.current ~= s or s.state == "done" or s.state == "timeout" then
+        return false
+    end
+    local left = Search.TIMEOUT - 1 - (now - (s.startedAt or now))
+    if left > 0 then
+        if C_Timer and C_Timer.After then
+            C_Timer.After(left + 1, function() Search.CheckTimeout(s) end)
+        end
+        return false
+    end
+    s.state = "timeout"
+    ns.Fire("SEARCH_UPDATED", s)
+    return true
 end
 
 function Search:Refresh()
