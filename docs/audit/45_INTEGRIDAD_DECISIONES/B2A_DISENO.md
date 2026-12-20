@@ -274,7 +274,7 @@ Restante:   max(0, cap − AutoSpent(now, nil))
 - Ajuste de la app `flip_auto_install` (id de instalación, elegido de las instalaciones que la app ya ha visto importar). Vacío = **ninguna** autorizada → las compras automáticas no se permiten en ninguna (falla cerrado).
 - Data.lua exporta `autoSpend.install`. El addon cuya `db.dj.install` no coincide rechaza Ask/Confirm automáticos con "Automatic purchases are allowed only on installation <id corto>". Las manuales y crafting no cambian.
 - **Estado incompatible → bloqueo:** si la app importa compras automáticas de **dos** instalaciones distintas dentro de la ventana, o dos filas con el mismo `buyId` y contenido distinto (SavedVariables copiadas a otro PC: mismo `install` dos veces), exporta `cap` efectivo 0 hasta que lo resuelvas en la app (acción con auditoría).
-- **Garantía real que se declara:** el límite es estricto **dentro de la instalación autorizada**, salvo una compra perdida por un cuelgue antes de escribir (§14, se bloquea al detectarlo). Copiar la carpeta WTF a otro PC se detecta **después**, al importar; se documenta como límite.
+- **Garantía real que se declara (corregida tras la 3.ª revisión):** el límite es estricto **en la instalación autorizada, con una sola app y una sola base de datos, mientras la app importe cada sesión antes de cualquier restauración de SavedVariables**. **No está garantizado** y se puede superar en hasta un límite por suceso cuando: (1) el juego se cierra sin guardar tras una compra automática y en esa misma sesión entró oro (el oro neto no baja y no se abre incidente); (2) se restauran SavedVariables con compras automáticas que la app no había importado; (3) dos PCs usan cada uno su app y su base de datos (nunca ven las compras del otro); (4) se adelanta el reloj del ordenador (la ventana se desliza). Copiar la carpeta WTF a otro PC conserva el id de instalación: se documenta como límite. Por eso los flips automáticos siguen **bloqueados** (#159) hasta B2b y tu decisión.
 
 ## 13. Cambios de ventana, de presupuesto y de reloj
 - **Bajar el presupuesto por debajo de lo gastado:** restante 0, nunca negativo.
@@ -348,3 +348,21 @@ Rama `claude/integrity-b2a-intent-counters`, PR #165 en borrador. Los flips auto
 - **Carpeta WTF copiada a otro ordenador.** Conserva el mismo id de instalación y no se puede distinguir. El límite solo es estricto si compra automáticamente uno de los dos.
 - **Varias regiones en una misma cuenta.** Las filas de la otra región no se confirman nunca y pueden llegar a provocar la pausa por registro lleno.
 - **Volver a una versión anterior de la app.** Una app anterior volvería a crear el índice completo `ix_my_buys_key` y reimportaría las filas que tienen id como filas sin id.
+
+
+### 18.3 Tercera revisión independiente (final) y correcciones
+
+Informe: `revisiones/B2A_revision_3_final.md` (veredicto **APROBADO CON OBSERVACIONES**: 0 P0, 3 P1, 9 P2; 801 + 1710 tests verdes en la copia del revisor).
+
+| Hallazgo | Corrección |
+|---|---|
+| P1-A compra automática perdida por cuelgue con ingresos o por restaurar SavedVariables; una restauración borra el incidente | Mitigado en parte: la app **reenvía el incidente abierto** en cada exportación (`autoSpend.incident`), así que una restauración ya no lo borra. **Sin solución completa** con SavedVariables: queda declarado como no garantizado (§12) y en la guía de reversión ("dejar que la app importe antes de restaurar"). B2b: conciliación de inventario. |
+| P1-B la regla 7 d → 24 h se perdía con un Data.lua sin `autoSpend` o con SavedVariables nuevas | Un Data.lua sin límite ya no cuenta como cambio de ventana; la app guarda el cambio (`window_hold`) y envía `holdH`/`holdUntil` hasta que pasa la ventana larga. |
+| P1-C garantías redactadas más fuertes que el código | Metodología, ayuda de Settings y §12 dicen ahora qué **no** está garantizado. |
+| P2-1 fecha de desbloqueo calculada desde la primera bajada | Se calcula desde la última (`inc.last`), en el juego y en la app. |
+| P2-2 "It did not arrive" en una compra automática liberaba presupuesto sin confirmación ni auditoría | `/pbf buy failed` muestra antes/después y pide `/pbf buy failed confirm`; la pestaña Buy y Diagnostics muestran el antes/después en su segundo paso; se registra en `buyAudit` y la app lo importa a `buy_audit` (una vez). |
+| P2-4 app antigua + addon nuevo guardaban la compra dos veces | Al importar con id, la app adopta la fila sin id equivalente en vez de insertar otra. |
+| P2-5 límite cambiado a mano en la configuración sin auditoría hasta el siguiente guardado | Se audita también al arrancar la app. |
+| P2-3, P2-6, P2-7, P2-8, P2-9 | Documentados como riesgos residuales (P2-3 requiere prueba en el juego; P2-6 `GetServerTime()` y P2-7 consumo por intención desde la app, para B2b). |
+
+Orden de actualización cuando se publique B2a: **primero la app** (o ambas con el juego cerrado); antes de restaurar SavedVariables, abrir la app y dejar que importe.
