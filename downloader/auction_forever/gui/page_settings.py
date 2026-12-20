@@ -255,8 +255,8 @@ class SettingsPage(Page):
                           " as Other. Automatic = the house your in-game scans match.",
                           wrap=True))
         self.fields["only_my_house"] = QCheckBox(
-            "Keep only my house (the others are not downloaded; their stored data is deleted"
-            " at the next start, after a backup)")
+            "Download only my house (the others are no longer downloaded; their stored"
+            " history is kept: deleting it is a separate action in Maintenance)")
         form.addRow(self.fields["only_my_house"])
         self.home_houses: dict[str, QComboBox] = {}
         for faction in FACTIONS:

@@ -197,6 +197,52 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         shared.run_task(f"Deleting {len(scan_ids):,} download(s)", work,
                         lambda text: (status(text), shared.data_changed.emit()))
 
+    def delete_other_houses():
+        """Manual deletion of the other houses of your factions (UX-PO-05): a
+        preview first, two confirmations, then exactly what the preview listed."""
+        cfg = state["cfg"]
+        title = "Delete other auction houses"
+
+        def find(report):
+            if not db_path.exists():
+                return None
+            report("listing what would be deleted")
+            return homehouse.preview_other_houses(db_path, cfg.region, cfg.home_houses,
+                                                  backup_dir())
+
+        def ask(preview):
+            if preview is None or preview.empty:
+                text = preview.text() if preview is not None else "There is no database yet."
+                status(f"{title}: nothing to delete.")
+                QMessageBox.information(window, title, text)
+                return
+            if QMessageBox.warning(
+                    window, title, preview.text() + "\n\nDelete this?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                status(f"{title}: cancelled, nothing deleted.")
+                return
+            if QMessageBox.warning(
+                    window, f"{title}: are you sure?",
+                    f"{preview.total_rows:,} rows and {len(preview.raw_files):,} raw"
+                    f" download(s) of the houses {', '.join(map(str, preview.house_ids))}"
+                    " will be deleted. The raw downloads cannot be recovered.\n\n"
+                    "Really delete them?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                status(f"{title}: cancelled, nothing deleted.")
+                return
+
+            def work(report):
+                with scheduler.locked(report):
+                    return homehouse.delete_other_houses(db_path, preview, cfg.home_houses,
+                                                         backup_dir(), confirmed=True,
+                                                         progress=report)
+
+            shared.run_task("Deleting other auction houses", work,
+                            lambda text: (status(text), shared.data_changed.emit()))
+
+        shared.run_task("Listing other auction houses", find, ask,
+                        lambda message: status(f"{title}: {message}"))
+
     def unify_database():
         status("Unify auction houses: checking the stored downloads (waits for a running"
                " download to finish)...")
@@ -597,6 +643,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "delete_old_data": delete_old_data,
         "clear_db": clear_database,
         "delete_downloads": delete_downloads,
+        "delete_other_houses": delete_other_houses,
         "unify": unify_database,
         "theme": set_theme,
         "toggle_theme": toggle_theme,
@@ -702,24 +749,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 text = backup.split_database(db_path, backup_dir(), report)
                 log.info(text)
                 shared.post(lambda: status(text))
-            # Only your own auction house is kept (homehouse.py): the data of the
-            # other houses of your factions is deleted, after a checked backup.
-            if getattr(state["cfg"], "only_my_house", False):
-                try:
-                    text = homehouse.keep_only_yours(db_path, state["cfg"].region,
-                                                     state["cfg"].home_houses, backup_dir(),
-                                                     report)
-                except (sqlite3.Error, OSError) as exc:
-                    log.exception("Deleting the other auction houses failed")
-                    text = f"The other auction houses were not deleted ({exc})."
-                if text:
-                    log.info(text)
-                    shared.post(lambda t=text: status(t))
-                    if compact.vacuum_pending(db_path):
-                        text = compact.give_space_back(db_path, report)
-                        if text:
-                            log.info(text)
-                            shared.post(lambda t=text: status(t))
+            # "Download only my house" never deletes anything here (UX-PO-05): it only
+            # filters the downloads. Deleting the other houses is a manual action
+            # with a preview (Maintenance, homehouse.delete_other_houses).
             db = HistoryDB(db_path)
             try:
                 report("checking the stored totals")
