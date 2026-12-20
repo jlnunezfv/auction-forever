@@ -5,9 +5,10 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QMessageBox, QPushButton
 
 from .. import alerts, broker_export, fmt
+from .core import saved_text
 from .page import Page
 from .widgets import Card, Col, DataTable, card_row, label
 
@@ -36,7 +37,7 @@ def actions(listed: list[dict], held: list[dict], flips: list[dict],
             why.append(f"{r['undercut']} above the cheapest")
         rows.append({"decision": r.get("advice"), "item_id": r.get("item_id"),
                      "suffix": r.get("suffix"), "name": r.get("name"),
-                     "units": r.get("quantity"),
+                     "units": r.get("quantity"), "market": r.get("market_key"),
                      "why": ", ".join(w for w in why if w) or "your auction",
                      "price": r.get("suggested"),
                      "gold": r.get("repost_net") or r.get("expected_net"), "go": "auctions"})
@@ -47,6 +48,7 @@ def actions(listed: list[dict], held: list[dict], flips: list[dict],
     for h in held:
         rows.append({"decision": "Sell", "item_id": h["item_id"], "suffix": h.get("suffix"),
                      "name": h.get("name"), "units": h.get("units"),
+                     "market": h.get("sell_market"),
                      "why": "in your bags, bank or mail", "price": h.get("price"),
                      "gold": h.get("value"), "go": "assistant"})
     for f in flips:
@@ -58,6 +60,59 @@ def actions(listed: list[dict], held: list[dict], flips: list[dict],
                      "go": "item"})
     rows.sort(key=lambda r: (ACTION_ORDER.get(r["decision"], 3), -(r.get("gold") or 0)))
     return rows
+
+
+def row_menu(shared, row: dict | None) -> list:
+    """The right-click menu of a Today row. Add to sell queue uses the row's
+    own market and units, never a price (report 45, PO decisions 9 and 14);
+    a Buy or Alert row sells nothing you hold, so it has none. A row of an
+    auction you have listed (Repost lower, Priced low, "Let it expire, then
+    repost") has none either: that auction is still up, so it leads to My
+    auctions instead (decision 11)."""
+    go = (row or {}).get("go")
+    if go == "auctions":
+        first = [("Open in My auctions", lambda _r: shared.go("sell/auctions"))]
+    elif (row or {}).get("decision") in ("Buy", "Alert"):
+        first = []
+    else:
+        first = [("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
+            r["item_id"], r.get("suffix"), r.get("units"), market=r.get("market")))]
+    return first + [
+        ("Open the item sheet", lambda r: shared.open_item(r["item_id"], r.get("suffix"))),
+        ("Sell (posting assistant)", lambda r: shared.open_item(
+            r["item_id"], r.get("suffix"), "assistant"))]
+
+
+def queue_summary(plan: dict) -> str:
+    """The summary shown before the Today button changes the sell queue."""
+    def names(rows, limit=5):
+        shown = ", ".join(str(r.get("name") or r["item_id"]) for r in rows[:limit])
+        return shown + (f" and {len(rows) - limit} more" if len(rows) > limit else "")
+
+    add = len(plan["new"]) + len(plan["rearm"])
+    lines = [f"Queue {add} item(s) at Price Broker's live price (no price is sent: the"
+             " addon decides it in the game)?"]
+    if plan["new"]:
+        lines.append(f"New: {len(plan['new'])} ({names(plan['new'])}).")
+    if plan["rearm"]:
+        lines.append(f"Posted before, queued again: {len(plan['rearm'])}"
+                     f" ({names(plan['rearm'])}).")
+    if plan["kept"]:
+        lines.append(f"Already in the queue, kept as they are: {len(plan['kept'])}"
+                     f" ({names(plan['kept'])}).")
+    if plan["conflict"]:
+        lines.append(f"In the queue with other units or a stored price, kept as they are:"
+                     f" {len(plan['conflict'])} ({names(plan['conflict'])}). Remove them in"
+                     " Sell, Sell queue to queue them again.")
+    if plan["skipped"]:
+        why: dict[str, int] = {}
+        for r in plan["skipped"]:
+            why[r["why"]] = why.get(r["why"], 0) + 1
+        lines.append(f"Left out: {len(plan['skipped'])} ("
+                     + ", ".join(f"{k} {n}" for k, n in why.items())
+                     + "). Only items you hold are queued; your listed auctions are handled"
+                     " in Sell, My auctions.")
+    return "\n".join(lines)
 
 
 class HomePage(Page):
@@ -117,22 +172,19 @@ class HomePage(Page):
             Col("gold", "Expected gold", "money", "After the cut: worth of the units (Sell),"
                 " gold if posted again (Repost), net profit (Buy)", 130),
             Col("item_id", "Item ID", "id", hidden=True),
-        ], self.prefs, row_menu=lambda _r: [
-            ("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
-                r["item_id"], r.get("suffix"), None,
-                r.get("price") if r.get("decision") != "Buy" else None)),
-            ("Open the item sheet", lambda r: shared.open_item(r["item_id"], r.get("suffix"))),
-            ("Sell (posting assistant)", lambda r: shared.open_item(
-                r["item_id"], r.get("suffix"), "assistant"))])
+        ], self.prefs, row_menu=lambda row: row_menu(shared, row))
         self.table.activated.connect(self._act)
         self.table.set_empty("Nothing to do now. Your auctions are fine, no alert fired and"
                              " nothing in your bags or on the market pays enough. Log in with"
                              " Price Broker Forever so the app sees your bags.")
         self.add(self.table, 1)
-        queue = QPushButton("Add the Sell rows to the sell queue", objectName="Primary")
-        queue.setToolTip("Every Sell and Repost row goes to the sell queue of Price Broker"
-                         " Forever at its price: in the game it shows them first and moves"
-                         " to the next one after each Post")
+        queue = QPushButton("Queue the Sell rows (live price)", objectName="Primary")
+        queue.setToolTip("Every Sell row (items in your bags, bank or mail) goes to the sell"
+                         " queue of Price Broker Forever, in its own auction house, without a"
+                         " price: in the game the addon decides the price live, shows them"
+                         " first and moves to the next one after each Post. Items already in"
+                         " the queue are kept as they are; your listed auctions are handled in"
+                         " Sell, My auctions. You see a summary before anything changes.")
         queue.clicked.connect(self._queue_all)
         self.head_right.addWidget(queue)
         self.days = DataTable("today_days", [
@@ -156,18 +208,30 @@ class HomePage(Page):
             self.shared.open_item(row["item_id"], row.get("suffix"))
 
     def _queue_all(self) -> None:
-        rows = [r for r in self.table.rows()
-                if r.get("decision") in ("Sell", "Repost lower", "Priced low",
-                                         "Let it expire, then repost")]
-        for r in rows:
-            self.shared.store.add_to_sell_queue(self.data.region, self.shared.ctx.market,
-                                                int(r["item_id"]), r.get("suffix") or "",
-                                                None, r.get("price"))
-        if rows:
-            self.shared.queue_to_sell(rows[0]["item_id"], rows[0].get("suffix"), None,
-                                      rows[0].get("price"))   # sends the queue
-        else:
-            self.shared.status.emit("Nothing to sell in the list now.")
+        """Report 45 (PO decision 11): only the rows that sell what you hold
+        (Sell) go to the queue, each in its own market, without a price; a
+        summary is shown first and nothing changes without Confirm."""
+        wanted = [{"item_id": r["item_id"], "suffix": r.get("suffix") or "",
+                   "units": r.get("units"), "market": r.get("market"),
+                   "name": r.get("name") or f"Item {r['item_id']}",
+                   "skip": None if r.get("decision") == "Sell" else r.get("decision") or "other"}
+                  for r in self.table.rows()]
+        plan = self.shared.queue_plan(wanted)
+        text = queue_summary(plan)
+        if not (plan["new"] or plan["rearm"]):
+            self.shared.status.emit(" ".join(["Nothing to add to the sell queue."]
+                                             + text.splitlines()[1:]))
+            return
+        answer = QMessageBox.question(
+            self, "Queue the Sell rows", text,
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        if answer != QMessageBox.Yes:
+            self.shared.status.emit("Sell queue not changed.")
+            return
+        added = self.shared.apply_queue(plan)
+        kept = len(plan["kept"]) + len(plan["conflict"])
+        self.shared.status.emit(f"{added} added to the sell queue, {kept} kept as they were."
+                                f" {saved_text(self.shared.store)}")
 
     def _fill_actions(self) -> None:
         alerts_now = [{"item_id": a.item_id, "suffix": a.suffix, "name": a.name,

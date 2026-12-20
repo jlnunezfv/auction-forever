@@ -13,6 +13,15 @@ import pytest
 from auction_forever import broker_export, dbfiles, market, flipping, flipsupport as fs, kpis, tuning
 from auction_forever.history import HistoryDB
 
+
+@pytest.fixture
+def unlocked(monkeypatch):
+    """Report 45 §18: automatic flips are locked (autoflip_lock.LOCKED). These
+    tests check the rules that apply once the lock is lifted, so they lift it
+    here, for the test only."""
+    from auction_forever import autoflip_lock
+    monkeypatch.setattr(autoflip_lock, "LOCKED", False)
+
 H = 3600
 T_END = 1_797_621_439          # Earthroot, 18 Dec 2026 19:17 UTC (the scan the flip was made at)
 HOURLY = [T_END - i * H for i in range(24)]
@@ -156,7 +165,8 @@ def test_apply_turns_the_flip_off_and_keeps_its_resale_price():
     assert fields["flip_ok"] == 0 and fields["flip_resell"] == 146   # no new price made up
     assert fields["flip_why"].startswith("Not enough recent volume at the resale price")
     assert s.fields() == {"flip_support": "low_volume", "flip_support_units": 0,
-                          "flip_recent_units": 4800, "flip_recent_median": 40}
+                          "flip_recent_units": 4800, "flip_recent_median": 40,
+                          "flip_support_at": T_END}   # report 45 decision 12: the scan read
     ok = flipping.Flip(units=10, resell=40, ok=True)
     fs.apply(ok, fs.evaluate(sales_every_hour(lambda i: 40), HOURLY, T_END, T_END, 10, 40))
     assert ok.ok and ok.why == []
@@ -218,7 +228,7 @@ def test_tuning_has_the_settings():
         assert key in keys and keys[key].group == "flip"
 
 
-def test_market_flips_carry_the_support_and_stay_off_the_buy_list(tmp_path, monkeypatch):
+def test_market_flips_carry_the_support_and_stay_off_the_buy_list(tmp_path, monkeypatch, unlocked):
     """Through the statistics: a flip whose resale price did not sell in the
     last day is stored with flip_ok 0, its state and its reason."""
     from test_analysis import make
@@ -239,10 +249,13 @@ def test_market_flips_carry_the_support_and_stay_off_the_buy_list(tmp_path, monk
     conn.row_factory = sqlite3.Row
 
     monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
+    from auction_forever import buylist
+    monkeypatch.setattr(buylist, "AUTO_BUDGET", 10**9)
 
     def on_buy_list():
-        return any(r["itemID"] == ORE and r.get("source") == "flip"
-                   for r in broker_export.shopping(conn, "eu"))
+        # PR B1: the automatic list takes only the home market's flips with fresh data
+        sent, held = buylist.plan(conn, "eu", "pve_alliance", now)
+        return any(r["itemID"] == ORE and r.get("source") == "flip" for r in sent)
 
     def flip_row():
         kpis.compute_kpis(conn, "eu", now=now)
@@ -276,5 +289,10 @@ def test_market_flips_carry_the_support_and_stay_off_the_buy_list(tmp_path, monk
     targets["resell"] = 90                 # under the 1s the market sells at
     row = flip_row()
     assert row["flip_support"] == fs.SUPPORTED and row["flip_support_units"] >= 20
-    assert row["flip_ok"] == 1 and on_buy_list()
+    assert row["flip_ok"] == 1
+    # PR B1: the automatic list also needs confidence A (this small fixture grades C)
+    conn.execute("UPDATE item_kpis SET grade = 'A' WHERE scope = 'pve_alliance' AND item_id = ?",
+                 (ORE,))
+    conn.commit()
+    assert on_buy_list()
     conn.close()

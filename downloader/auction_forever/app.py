@@ -63,7 +63,12 @@ def run_window(base: Path, cfg_file: Path) -> int:
 
 
 def run_console(base: Path, cfg_file: Path, once: bool) -> int:
-    cfg, problems = load_valid_config(cfg_file)
+    from . import listsync
+
+    # report 45 C1: the settings revision is read before the settings and kept
+    # with them: this process's exports never pass for newer settings
+    cfg, problems, settings_rev = listsync.load_settings(
+        load_valid_config, cfg_file, lambda c: c.data_path(base) / "history.db")
     if problems:
         print(f"Please edit {cfg_file} and run again.")
         return 2
@@ -98,7 +103,8 @@ def run_console(base: Path, cfg_file: Path, once: bool) -> int:
         """The console has no separate processes: the statistics run here."""
         try:
             statsjob.run(lambda text, done=None, total=None: log.info("Statistics: %s", text),
-                         lambda: False, str(db_path), cfg, str(base))
+                         lambda: False, str(db_path), cfg, str(base),
+                         settings_rev=settings_rev)
         except Exception:
             log.exception("Statistics failed")
 

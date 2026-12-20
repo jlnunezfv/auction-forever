@@ -97,6 +97,7 @@ PR = "auction_forever.profiling"
 FL = "auction_forever.flipresults"
 FB = "auction_forever.flipbudget"
 FS = "auction_forever.flipsupport"
+BL = "auction_forever.buylist"
 SR = "auction_forever.sellresults"
 CK = "auction_forever.checks"
 BT = "auction_forever.backtest"
@@ -105,6 +106,7 @@ BE = "auction_forever.broker_export"
 SC = "auction_forever.saleclock"
 GL = "auction_forever.goldledger"
 SY = "auction_forever.syncstate"
+LS = "auction_forever.listsync"
 AU = "auction_forever.addonupdate"
 SH2 = "auction_forever.synchealth"
 WM = "auction_forever.wonmails"
@@ -352,6 +354,11 @@ PARAMS: tuple[Param, ...] = (
           " up to this share of a day of sales (at least 1 unit), so one cheap bait unit"
           " does not look like a deal. 0 = the single lowest price.",
           ((K, "BAIT_SHARE", 1),)),
+    Param("scan_clock_tolerance", "classic", "Data age: clock tolerance", 0.25, "hours", 0, 2,
+          "The age of the data is the time of the auction scan the statistics used (Blizzard's"
+          " clock). A scan time up to this much after the run that read it is taken as this"
+          " PC's clock being behind and counts as the run's time; beyond it the age is unknown"
+          " (and the log says so).", ((BE, "CLOCK_TOLERANCE_H", 1),)),
     # -- calibration and own results ---------------------------------------------------
     Param("dp_scope", "timing", "Price / listing / wait plan for", 1, "int", 0, 2,
           "Quant review 9: plan the price, listing time and waiting together (dynamic"
@@ -587,10 +594,45 @@ PARAMS: tuple[Param, ...] = (
     Param("flip_unsold_value", "flip", "Unsold units are worth", 0.85, "pct", 0.1, 1.0,
           "In a bad case the units left are valued at this share of their liquidation"
           " value (24 h price for a few days of sales, then the floor; after the cut).", ((F, "UNSOLD_VALUE", 1),)),
-    Param("flip_auto_buy_list", "flip", "Send every clear flip to the Buy tab", True, "bool",
-          help="Besides the items you add yourself, the Buy tab of Price Broker Forever gets"
-               " every clear flip with its most to pay and how many.",
+    Param("flip_auto_buy_list", "flip", "Send clear flips to the Buy tab by themselves", False,
+          "bool",
+          help="LOCKED for now (report 45, product owner decision): no automatic flip is"
+               " sent, whatever this says, until the phase 2 protections are accepted and the"
+               " lock is lifted; the value is kept. What follows applies after that."
+               " Off by default since PR B1, also if it was on before (a one-time"
+               " notice said so). Your own buy list entries, the flips you add from Buy,"
+               " Flips and the crafting reagents are always sent. On: a flip the app finds"
+               " also goes to the Buy tab of Price Broker Forever by itself, but only when it"
+               " passes every guarantee at once: your own auction house, confidence A, recent"
+               " support of the resale price confirmed (the setting below must be on), market"
+               " data no older than \"Automatic flips: market data at most\", a known number"
+               " of units, within \"Automatic flips: budget\" (0 = none is sent), no entry of"
+               " yours for the same item (an automatic flip never widens a limit you set) and"
+               " not removed by you (until you add it again). Buy, Buy list, Prepared for"
+               " addon shows what goes and what is held back, with the reason. After a"
+               " change click Send to addon and type /reload in the game.",
           targets=((F, "AUTO_BUY_LIST", 1),)),
+    Param("flip_auto_budget", "flip", "Automatic flips: budget", 0, "money", 0, 1e12,
+          "Most gold the automatic flips on the buy list at one time may cost together (most"
+          " to pay x units): it caps what is on the list at once, it is not a daily limit."
+          " The flips with the highest expected profit go first. 0 = no automatic flip is"
+          " sent.",
+          ((BL, "AUTO_BUDGET", 1),)),
+    Param("flip_auto_max_age", "flip", "Automatic flips: market data at most", 6.0, "hours",
+          0.5, 48, "An automatic flip goes only when the auction scan its statistics run"
+          " read is at most this old (the same age Price Broker shows). Unknown age (data"
+          " computed before the app recorded it): not sent. Price Broker checks this age"
+          " again at Ask price and Confirm, so a flip loaded earlier is not bought once its"
+          " data are older.",
+          ((BL, "AUTO_MAX_AGE_H", 1),)),
+    Param("flip_exclude_days", "flip", "Removed from the buy list: keep its flip away for",
+          0, "days", 0, 365,
+          "Removing an entry of the buy list means you no longer want that trade: the"
+          " automatic flip of the same auction house + item + suffix is not sent again"
+          " until you add the item again yourself (0, the default), or for at most this"
+          " many days. A new statistics run does not end it. Crafting reagents are not"
+          " affected.",
+          ((BL, "EXCLUDE_DAYS", 1),)),
     Param("vendor_min_profit", "flip", "Vendor flips: minimum profit", 100, "money", 0, 1e9,
           "Buying below what a vendor pays: profit per unit needed.",
           ((F, "VENDOR_MIN_PROFIT", 1),)),
@@ -665,6 +707,13 @@ PARAMS: tuple[Param, ...] = (
     Param("flip_support_max_age", "flip", "Recent support: data out of date after", 6.0,
           "hours", 0.5, 168, "Newest scan older than this when the statistics are computed:"
           " data out of date.", ((FS, "MAX_AGE_H", 1),)),
+    Param("flip_target_max_age", "flip", "Original flip target: evidence valid for", 6.0,
+          "hours", 0.5, 168, "Price Broker's Flip price mode posts at the resale price a flip"
+          " was bought for (its original target) only while the recent support check above"
+          " says that price still sells and its newest scan is at most this old in the game."
+          " Otherwise, or with no check for the item, it suggests the current price and says"
+          " why; the Flip price button still lets you choose the original target yourself.",
+          ((FS, "TARGET_MAX_AGE_H", 1),)),
     Param("myflip_group_minutes", "flip", "My flips: one flip = purchases within (minutes)",
           60, "int", 0, 1440,
           "Purchases of the same item by the same character this close together are one"
@@ -864,6 +913,29 @@ PARAMS: tuple[Param, ...] = (
           " same database, one at a time. A write waits this long for the one going on;"
           " after that it fails and is tried again at the next run. Used by new"
           " connections (restart to apply everywhere).", ((W, "BUSY_SECONDS", 1),)),
+    Param("list_sync_delay_seconds", "work", "Send a changed list to the addon after"
+          " (seconds)", 2.0, "float", 0, 60, "After you change the sell queue, the buy list,"
+          " the craft list or a setting the addon gets (budget, your auction house, Settings),"
+          " the app waits this long, then writes Price Broker Forever's Data.lua once for all"
+          " the changes made meanwhile (a change still being saved is waited for). Type"
+          " /reload in the game to load it.", ((LS, "DELAY_SECONDS", 1),)),
+    Param("list_sync_retry_seconds", "work", "Try a failed send to the addon again after"
+          " (seconds)", 30.0, "float", 5, 3600, "When Data.lua could not be written (the"
+          " game holds the file, the database is busy, the statistics are being prepared),"
+          " the status bar says so and the app tries again this often until it is written.",
+          ((LS, "RETRY_SECONDS", 1),)),
+    Param("list_sync_stale_warn_after", "work", "Say a send to the addon was left out after"
+          " (times in a row)", 3, "int", 1, 100, "An export is left out when another one made"
+          " from newer data (the statistics, another copy of the app) was written meanwhile;"
+          " the app then checks whether your changes are in that file and sends them again if"
+          " not. Left out this many times in a row with your changes still missing, the status"
+          " bar says so and the app tries again only every \"Try a failed send to the addon"
+          " again after\" seconds.", ((LS, "STALE_WARN_AFTER", 1),)),
+    Param("list_sync_quit_wait_seconds", "work", "On Quit, wait for changes being saved up to"
+          " (seconds)", 10.0, "float", 0, 120, "Quitting while a change of yours waits for the"
+          " database (another task is writing) waits this long for it, then writes Data.lua"
+          " once more; what is still not saved or not sent is named and you choose whether to"
+          " quit.", ((LS, "QUIT_WAIT_SECONDS", 1),)),
     Param("log_seconds", "work", "Log line of a running task every (seconds)", 5, "int", 1,
           120, "While a long task runs, the Log page gets a line this often with what it is"
           " doing and for how long.", ((W, "LOG_SECONDS", 1),)),

@@ -834,8 +834,9 @@ def raw_auction(path: Path, auction_id: int) -> tuple[dict | None, str]:
     Slow for big houses (the whole file is read): call it off the UI thread.
     """
     if not path.exists():
-        return None, "the raw file of this scan is not on disk (deleted after the days set" \
-                     " in keep_snapshots_days, or saved by an older version)"
+        return None, "the raw file of this scan is not in the data folder (moved to the" \
+                     " archive after the days set in keep_snapshots_days: Maintenance >" \
+                     " Restore from archive puts it back; or deleted by an older version)"
     try:
         with gzip.open(path, "rt", encoding="utf-8") as fh:
             payload = json.load(fh)

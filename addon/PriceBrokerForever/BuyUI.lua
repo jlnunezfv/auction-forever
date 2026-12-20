@@ -213,6 +213,16 @@ function BuyUI.Decision(s, now)
     if s.state ~= "done" then
         return { verb = "SEARCHING", kind = "pending", why = "Searching the auction house", sub = "" }
     end
+    local locked = Buy.AutoLocked(e)
+    if locked then   -- report 45 §18
+        return { verb = "LOCKED", kind = "warning", why = locked,
+                 sub = "Your own entries and crafting materials are not affected." }
+    end
+    local tooOld = Buy.AutoExpired(e, now)
+    if tooOld then   -- review R-02
+        return { verb = "TOO OLD", kind = "warning", why = tooOld,
+                 sub = "Your own entries and crafting materials are not affected." }
+    end
     if e.units and Buy.Remaining(e) == 0 then
         return { verb = "DONE", kind = "ok", why = string.format("%d of %d bought for this entry", e.units, e.units),
                  sub = "If the app raises the units, it opens again." }
@@ -753,9 +763,11 @@ function BuyUI:Refresh()
     local d, s, p = self.d, Buy.current, Buy.pending
     d.budget:SetText(Buy.BudgetText(Buy.Budget(market)))
     local app = ns.Data:App()
-    local ageS = app and app.generatedAt and (now - app.generatedAt) or nil
-    d.age:SetText(ageS and ((ageS > 86400 and C("warning", "[!] app data ") or C("muted", "app data "))
-        .. ns.FormatAge(ageS) .. " old") or C("muted", "[?] no app data"))
+    local ageS, ageKind = ns.Data:MarketAge(market, now)   -- PR A0: this market's scan
+    d.age:SetText(not app and C("muted", "[?] no app data")
+        or ageKind == "unknown" and C("warning", "[?] app data age ?")
+        or ((ageS > 86400 and C("warning", "[!] app ") or C("muted", "app "))
+            .. ns.Data.AgeWords(ageS, ageKind, true)))
     local strip, kind
     if ns.TestUI and ns.TestUI.StripLine then
         strip, kind = ns.TestUI.StripLine()
@@ -963,7 +975,8 @@ function BuyUI:Refresh()
         local itemAuction = s.state == "done" and s.isCommodity == false and Buy.CheapestItemAuction(s) or nil
         local base = s.state == "done" and not p and not locked and
             ((s.isCommodity == true and #s.auctions > 0) or itemAuction ~= nil)
-        local problem = base and BuyUI.QtyProblem(s, d.qty:GetText()) or nil
+        -- report 45 §18 lock / review R-02 age first: the reason shown even with no quantity yet
+        local problem = Buy.AutoBlocked(s.entry, now) or (base and BuyUI.QtyProblem(s, d.qty:GetText())) or nil
         d.buy:SetEnabled(base and not problem)
         d.buy:SetText("Ask price")
         local show = { buy = true, hint = true }

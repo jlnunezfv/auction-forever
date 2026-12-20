@@ -40,6 +40,22 @@ Buy.INFLIGHT_WAIT = 60  -- seconds to wait for the game's answer before the outc
 Buy.COUNT_KEEP_DAYS = 30  -- unit counters of entries gone from the list are dropped after this
 Buy.QUOTE_MAX_AGE = 30  -- seconds a commodity quote may be confirmed after it arrived
 Buy.MAX_TRACE = 300     -- entries of the buy trace (PriceBrokerForeverDB.buyTrace)
+-- Review R-02: an automatic flip (source "flip") is bought only while the
+-- market data it was computed from are at most this old (hours): the app's
+-- AppData.autoFlip.maxAgeH (Settings, Flipping), 6 h when the file has none.
+-- This is the age of the economic evidence, not the 30 s of a game quote.
+Buy.AUTO_MAX_AGE_H = 6
+-- Report 45 §18 (product owner decision, 20-12): automatic flips (source
+-- "flip") are LOCKED until the phase 2 protections are accepted and the
+-- product owner lifts the lock. An automatic entry of an older Data.lua still
+-- loaded cannot be asked for or confirmed. A constant of the addon on
+-- purpose: no Data.lua, setting or slash command can lift it (lifting it is a
+-- code change). Your own entries and crafting materials are not affected, and
+-- an automatic entry is never turned into one of yours.
+Buy.AUTO_FLIPS_LOCKED = true
+Buy.LOCKED_TEXT = "Automatic flips are locked for now (the app no longer sends them):"
+    .. " this entry comes from an older Data.lua and is not bought. Add the item to your"
+    .. " buy list in the app if you want it, then /reload."
 
 -- The buy trace (2.4.1, Phase 0 PR 2): every step of a purchase and every
 -- refusal of a guard, in the order the game answered, so a manual test can be
@@ -200,9 +216,12 @@ function Buy.InfoBlocks(e, now)
     local app = ns.Data:App()
     local entry = ns.Data:Entry(e.itemID, e.suffix or "", e.market)
     local blocks = {}
-    local age = app and app.generatedAt and ns.FormatAge(now - app.generatedAt) or "?"
+    local age, kind = nil, "unknown"
+    if app then   -- PR A0: the age of the newest scan of this entry's market
+        age, kind = ns.Data:MarketAge(e.market, now)
+    end
     blocks[#blocks + 1] = { kind = "header", text = "What the app knows", icon = "market",
-                            right = ns.Data.MarketName(e.market) .. ", data " .. age .. " old" }
+                            right = ns.Data.MarketName(e.market) .. ", " .. ns.Data.AgeWords(age, kind, true) }
     local seen = entry and entry.minNow and entry.minNow > 0 and entry.minNow or nil
     local function m(v)
         return v and v > 0 and money(v) or "-"
@@ -509,6 +528,11 @@ function Buy:Start(quantity)
     if s.state ~= "done" then
         return false, "Still searching the auction house."
     end
+    local blocked, code = Buy.AutoBlocked(s.entry)
+    if blocked then
+        Buy.Trace("refused", { item = s.entry.itemID, why = code })
+        return false, blocked
+    end
     if s.isCommodity == false then
         local a = Buy.CheapestItemAuction(s)
         if not a then
@@ -544,17 +568,68 @@ function Buy:Start(quantity)
     return true, "Asking the game for the price..."
 end
 
+-- Review R-02: why an automatic flip may not be bought now (nil: it may, or it
+-- is not an automatic flip). The app checks the age of the market data at
+-- export; a Data.lua stays loaded until the next /reload, so the age is checked
+-- again here, at Ask price and at Confirm. Your own entries ("list") and the
+-- crafting materials ("craft") are not affected (they show the age only).
+-- Unknown age (an older app's file without scan times, or no scan time for
+-- the market) counts as too old.
+function Buy.AutoExpired(e, now)
+    if not (e and e.source == "flip") then
+        return nil
+    end
+    now = now or time()
+    local app = ns.Data:App()
+    local limitH = tonumber(app and type(app.autoFlip) == "table" and app.autoFlip.maxAgeH)
+        or Buy.AUTO_MAX_AGE_H
+    local age, kind = ns.Data:MarketAge(e.market, now)
+    if kind ~= "scan" or not age then
+        return string.format("Automatic flip: the age of its market data is unknown (limit %g h)."
+            .. " Not bought: update the app's data, then /reload.", limitH)
+    end
+    if age > limitH * 3600 then
+        return string.format("Automatic flip: its market data are older than the limit of %g h"
+            .. " (%s old). Not bought: update the app's data, then /reload.", limitH, ns.FormatAge(age))
+    end
+    return nil
+end
+
+-- Report 45 §18: why an automatic entry may not be bought while the lock is on.
+function Buy.AutoLocked(e)
+    if Buy.AUTO_FLIPS_LOCKED and e and e.source == "flip" then
+        return Buy.LOCKED_TEXT
+    end
+    return nil
+end
+
+-- Every refusal of an automatic flip, the lock first: (text, trace code) or nil.
+function Buy.AutoBlocked(e, now)
+    local locked = Buy.AutoLocked(e)
+    if locked then
+        return locked, "autoLocked"
+    end
+    local tooOld = Buy.AutoExpired(e, now)
+    if tooOld then
+        return tooOld, "autoAge"
+    end
+    return nil
+end
+
 -- Step 2: buy at the quoted price (only when it is within the limit).
 function Buy:Confirm()
     local p = self.pending
     if not (p and p.state == "quoted") then
         return false, "Click Ask price first."
     end
-    local why
+    local why, whyCode
     if p.unitPrice > p.entry.maxPrice or p.total > p.entry.maxPrice * p.quantity then
         why = "The price went over your limit."
     elseif p.kind ~= "item" and time() - (p.at or 0) > Buy.QUOTE_MAX_AGE then
         why = string.format("The price was asked more than %d s ago: click Ask price again.", Buy.QUOTE_MAX_AGE)
+    elseif Buy.AutoBlocked(p.entry) then
+        -- report 45 §18 lock first; review R-02: it may have aged since Ask price
+        why, whyCode = Buy.AutoBlocked(p.entry)
     else
         local remaining = Buy.Remaining(p.entry)
         if remaining and p.quantity > remaining then
@@ -562,7 +637,7 @@ function Buy:Confirm()
         end
     end
     if why then
-        Buy.Trace("refused", TraceOf(p, { why = why }))
+        Buy.Trace("refused", TraceOf(p, { why = whyCode or why }))
         Buy.lastMessage = why
         self:Cancel()
         return false, why

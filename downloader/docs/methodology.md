@@ -19,9 +19,59 @@ house with the most matching auctions is the scan's house; the house most of you
 10 matched in-game scans point to is **yours** (or the one chosen in
 Settings > Your auction houses). Then only your house is in your market (order book, prices,
 sales per hour, sell advice) and the other houses of the faction become the market
-**Other**. With "Keep only my house" on (Settings > Your auction houses), the other
-houses of the faction are no longer downloaded and what was stored of them is deleted at the
-next start of the app, after a checked backup. A faction with no in-game scan yet keeps all
+**Other**. With "Download only my house" on (Settings > Your auction houses), the other
+houses of the faction are no longer downloaded; what was stored of them is never deleted by
+this setting, by the start of the app or by the statistics (a wrong automatic detection can
+never delete history). Removing it from the active database is a separate manual action
+(Maintenance > Other auction houses of your faction), only for factions whose house is chosen
+by hand in Settings: it first shows the houses, rows per table, period, space, the backup folder
+and how to recover (the rows from that backup), and removes exactly those rows after one
+confirmation and a checked backup. The raw .json.gz downloads of those houses are always kept
+where they are (product owner decision of 20 Dec 2026: historical downloads are archived, never
+lost through a database cleanup). **Archive historical market data** (Maintenance) is the
+separate action that moves those raw downloads (the same houses: other houses of a faction whose
+house is chosen in Settings; optionally only files older than N days) to the archive folder
+(Settings > Archive folder, default archive/market-data in the data folder, another drive is
+fine). It shows the exact files, houses, period, size and free space first and asks once. Each
+file is copied under a temporary name, written to disk, checked by its sha256 against the
+original, renamed and recorded in manifest.jsonl (region, market, house, date, source, archive
+date, size, sha256, where to put it back) before the original is removed; on any error (full
+disk, rights, interruption) the original stays, and a re-run is safe. Nothing is ever
+overwritten (an identical file is recorded, not copied twice; a different file with the same
+name is kept beside it), the database is not changed and archived files are never deleted by
+the app; README.txt in the archive explains how to put files back (archive.restore checks the
+sha256 of every restored copy). **Archive raw downloads after** (Settings, keep_snapshots_days,
+default 3 days; product owner decision of 20 Dec 2026: archive instead of delete) moves the raw
+downloads of every house, your own market included, older than that many days (by UTC day
+folder; never today's folder, never a .tmp or .part file) to the same archive folder after each
+download, one file at a time with the same checked copy and manifest record (reason: retention);
+a day folder is removed only when it is left empty, never a folder with other files. It never
+changes the database: historical rows stay as they are when their raw files are archived. Each
+run moves at most 500 files or works about a minute, oldest first; the rest follows after the
+next downloads. A file that could not be moved is tried again at most once a day, so that it
+never holds the front of the queue; leftover .tmp/.part files older than two days in old day
+folders are only reported. Files put back by Restore from archive stay in the data folder for
+7 days before the automatic archiving may move them again (then as an identical file, not
+copied twice). 0 keeps every raw download in the data folder. Database management > Delete
+selected... first shows the real scope (downloads per region and market; raw files in the data
+folder, already archived, or missing; a download whose raw file is only an unfinished .tmp or a
+link, or whose archived copy is damaged, keeps its rows) and then, download by download,
+archives and checks its raw file (or checks its archived copy by sha256) BEFORE removing its
+rows from the database; a download whose raw file cannot be secured keeps its rows and its
+file, and an interrupted run is finished by running it again (files already archived are
+recognised by their manifest record; Maintenance offers it only while the archive is not in
+use, and a refused run keeps the list). Each deleted download is listed in
+deleted-downloads.jsonl in the data folder (download, raw file, sha256, how it was secured,
+when). Restoring from the archive puts back raw files only: it does not rebuild the database
+records removed by Delete selected... If the archive cannot take a file (invalid or unavailable
+archive folder: a missing drive, or a drive that held the manifest before and is not mounted,
+remembered by path and by the identity file .archive-id in archive-known.json, which only grows;
+if that list cannot be read, a folder without a manifest is refused; not enough free space, a failed copy or check, a permission error, the original changed during
+the copy, the archive in use by another run) the original stays in the data folder and
+Maintenance shows why: a raw download is never deleted instead. Only one run writes to the
+archive at a time (the download and the maintenance actions never run together, and every
+writer holds an operating-system lock on .archive.lock in the archive folder, released when its
+process ends). A faction with no in-game scan yet keeps all
 its houses together (they are needed to find yours). Thin houses
 borrow strength from their market with a shrinkage weight (12.1):
 
@@ -128,12 +178,32 @@ example Normal price first(OERealm, DBMarket), Minimum price OERegion.
 
 **Sell queue** (Price Broker Forever 2.0.0): the items you add with Add to sell queue
 (right-click a row in Today, My auctions or In your bags, the button on the item sheet, or
-Sell, Sell queue in the app, where you can also remove entries or clear it) reach the addon in order with the prices. The Price Broker tab lists the queue first (the
-rest of your bags folded under it), opens its first item and, after each Post, opens the next
-one by itself. An entry with a price posts at that price, otherwise at the price the addon
-suggests. An entry leaves the queue once Price Broker posted its units after it was added
-(all you held when no units were set); in the game it is marked done at the post, in the app
-at the next export after the addon's file is imported. With no queue the tab lists first the
+Sell, Sell queue in the app, where you can also remove entries or clear it after a confirmation
+that says how many go) reach the addon in order, without prices. The Price Broker tab lists the
+queue first (the rest of your bags folded under it), opens its first item and, after each Post,
+opens the next one by itself. Every entry posts at the price the addon decides live (report 45,
+PO decision 9): a price stored in the queue by an earlier version is kept in the app's database
+but not sent or used for now. Each entry belongs to the auction house of the row it was added
+from (the auction's own on My auctions, where the units are held on In your bags and Today, the
+sheet's on the item sheet), never to the auction house the window happens to show; when it is
+not known (units held in two auction houses, or no auction house saved) nothing is added and
+the app says why. The units are those of the row (the auction's units on My auctions, the units
+held on Today and In your bags; all you hold from the item sheet). The app sends each entry's
+units in full with the moment it was added or queued again, and the addon subtracts the units it
+posted since then, so a post is counted once. Rows of auctions you have listed (Repost lower,
+Priced low, "Let it expire, then repost") offer no Add to sell queue on a right-click: their
+auction is still up, so Today offers Open in My auctions instead. Adding an item already in the
+queue keeps the entry as it is (units, stored price, place and date) and says "already in the
+queue"; an entry already posted is queued again instead (at the end, with the new units, its
+posts counted from that moment). The Today button "Queue the Sell rows (live price)" takes only
+the Sell rows (items you hold): Buy, Alert, Repost lower, Priced low and "Let it expire, then
+repost" are left out (listed auctions are handled in Sell, My auctions), and a summary (new,
+queued again, kept, kept with other units or a stored price, left out) asks before anything
+changes. An entry leaves the queue once Price Broker posted its units in that auction house
+after it was added or queued again (all you held when no units were set: any post); in the game
+it is marked done at the post, in the app at the next export after the addon's file is imported.
+Any post of the item by Price Broker in that auction house counts, also one not made from the
+queue: the addon does not record which posts came from the queue. With no queue the tab lists first the
 five items of your bags with the most gold expected (price x units held, the ones the app
 says to wait for left out). The item shows one decision line (SELL or WAIT, the price, the
 chance to sell within the "Sell within" time and the gold after the 5 % cut, 15 % in the
@@ -310,13 +380,60 @@ table header's right-click menu or Settings > Window) also shows the analyst col
 return, bad case, exit, signal (z), fair value, half-life, stake, sales per hour and
 confidence. The numbers are the same in both views.
 
-Flips that pass every check go to the buy list of Price Broker Forever
-(on) and, after a download, to a Windows notice when they make at
-least 5g 00s 00c (on).
+Flips that pass every check show in Buy, Flips and, after a download, in a Windows
+notice when they make at least 5g 00s 00c (on).
 
-**Buying in the game** (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (flips,
-the items you add with Add to the buy list and craft reagents) reaches the addon with the
-price data after a download; type /reload in the game to load it. Choosing an item searches
+**Automatic flips are locked** (report 45 §18, product owner decision of 20 Dec
+2026). No automatic flip is sent to Price Broker Forever, whatever the settings below say,
+until the phase 2 protections (counters per intent, total spend, capital committed) are built,
+merged, checked and accepted and the product owner lifts the lock; merging them does not lift
+it. The lock is part of the code (autoflip_lock.py), not a setting: no setting, imported or
+old configuration, config.json edit, preset, background or headless run changes it. The
+settings are kept with their values and shown disabled with the reason. Prepared for addon lists
+the candidates as held back with the lock as reason. Data.lua carries autoFlip.locked, and
+Price Broker Forever has its own lock: an automatic entry of an older Data.lua still loaded
+cannot be asked for (Ask price) or confirmed; a Data.lua cannot lift it. Flips as an analysis
+page, your own buy list (also the flips you add yourself), crafting reagents, the budget picker
+and the watchlist are not affected. The rest of this section describes the rules that apply
+once the lock is lifted.
+
+**Buy list: automatic flips** (PR B1, Dec 2026). Sending flips to the buy list of
+Price Broker Forever by themselves is **off by default** (off), also
+for installations where it was on: the setting kept only values that differ from the default,
+so an earlier choice cannot be told apart, and the first start of this version turns it off
+once and says so. Why: those flips reached the game's Buy tab without showing in the app's
+buy list, for every auction house, every confidence and data of any age. Flips is where you
+accept a flip (Add to the buy list). What you add yourself and the crafting reagents are
+always sent and never blocked by a flip check. Turned on again, a flip is sent only when it
+passes every guarantee at once: your own auction house ("My auction house"), confidence A,
+clear (flip_ok), recent support of the resale price confirmed (below; with that check off no
+flip is sent), market data no older than 6 h (the auction scan the
+statistics run read, section 47, the same age Price Broker shows; unknown: not sent; Price
+Broker checks this age again when you click Ask price and Confirm, because a Data.lua stays
+loaded until the next /reload: an automatic flip whose data have since grown older, or whose
+age it cannot tell, is not bought, review R-02; your own entries and crafting reagents are not
+affected; this is the age of the evidence, not the 30 s a game quote may be confirmed), a known
+number of units, within
+0 (none) (most to pay x units of the automatic flips on the list at one time,
+highest expected profit first; it caps what is on the list at once, not a daily spend; 0 = none
+is sent), no entry of yours for the same auction house + item + suffix (an automatic flip never
+widens a limit you set: your entry is sent, the flip is not) and no exclusion. **Exclusion**:
+removing an entry of the buy list means you no longer want that trade, so the automatic flip
+of the same auction house + item + suffix (resale intent) is not sent again until you add
+the item again yourself (0 days; 0, the default, = it never ends by
+itself; above 0 it ends after that many days). A new statistics run does not end it: new numbers are not a decision of yours.
+Crafting reagents are a separate intent and never excluded. **Add anyway**: adding a flip
+that Flips marks Skip is a manual exception; the entry keeps the reason it was skipped in
+its note. **Prepared for addon** (Buy, Buy list) lists exactly what the next export writes
+to Data.lua, grouped as added by you, for crafting and automatic flips, and what is held back
+with the reason, with the time the app last wrote Data.lua (written is not loaded: the game
+reads it at the next /reload).
+
+**Buying in the game** (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (the
+items you add with Add to the buy list, craft reagents and, only when turned on, automatic
+flips) reaches the addon with the
+price data after a download and a moment after every change you make (section 48); type /reload
+in the game to load it. Choosing an item searches
 the auction house by item ID; when that finds nothing (gear with a random suffix such as
 "of the Bandit" has other item keys) the item is looked up by name and each variant listed
 is searched, keeping the listings whose name has the entry's suffix. Each step waits at most
@@ -338,7 +455,12 @@ which keeps only the last 500 purchases: an entry never gets its units back when
 purchases leave the log. A new counter starts from the purchases of the entry still in the
 log (what was bought with 2.4.0 or before; flips, which had no start time in 2.4.0, start at
 their oldest logged purchase); purchases that had already left the log cannot be found
-again. An entry added again (a new date) starts a new count. Units count when the purchase
+again. Adding an item that is already on your buy list ("Add to the buy list..." or the
+budget picker again, for instance with a new max price) changes that entry and keeps the date
+it was added, so the units already bought stay counted: 100 authorised and 60 bought leave 40
+after the change, and 100 bought leave 0. To start a new count, remove the entry first and add
+it again: an entry removed and added again (a new date) starts a new count (report 45
+D-resave, until the per-decision counter of phase 2). Units count when the purchase
 is sent and are given back only when the game says it failed. Only one purchase is open at a
 time, because the game's answers do not say which purchase they are about: its answer goes
 to it even if you choose another item, click Refresh or Cancel, or close the auction house
@@ -366,9 +488,44 @@ the ticked ones, the ones not listed, or all of them.
 **Selling a flip in the game** (Price Broker tab, Price Broker Forever 1.6.0 or newer): every buy
 list entry carries the resale price of its flip (Resell at: the price that sells the lot
 within 24 h with the target chance, step 3). The addon keeps it with each
-purchase made in Broker Buy, for 14 days, and offers it when you post the item: the Flip
-price button fills it in, and the price mode Flip uses it for every flip (other items get
-the Smart price). The Smart, App and Undercut prices stay available for the same item.
+purchase made in Broker Buy, for 14 days, and offers it when you post the item. That price
+is the flip's **original target**: a reference of the investment, not by itself the
+price to post at now (report 45, decision 12, Dec 2026). The app sends with every item the
+evidence of the recent support check above (its state, the resale price it checked and the
+newest scan it read; no statistics are made in the game). The price mode Flip uses the
+original target only when that check is "supported", at the target's price or above, and
+its newest scan is at most 6 h old:
+
+```
+Flip mode posts at the original target only if:  state = supported,  checked price >= target,  max age >= now - scan
+```
+
+Otherwise it suggests the current recommendation (the Smart price, with the floor, the
+Wait and the crafting cost as for any item) and the reason says that the original target
+was not used and why: **not selling recently** (the check found not enough volume or
+activity at that price) or **cannot be checked** (no check for the item, e.g. it is no
+longer a flip candidate, the check is off or the app is older; the app's data were out of
+date; or the evidence is older than the limit). The same applies to the resale price of
+the buy list. The Sell tab shows "Original target of the flip" (green only while it still
+sells) and My history lists it as a reference. The Flip price button still fills it in:
+your choice, recorded in the decision journal (section 28) as USER_FLIP_TARGET. The Smart,
+App and Undercut prices stay available for the same item. Limit: the check was made for the
+app's own lot of the flip; a lot of yours bigger than that is not checked again.
+
+**Checking live market** (review R-01, Dec 2026): when the original target is not used
+(not selling recently or cannot be checked), the price comes from the live auctions (the
+cheapest auction, the floor, Wait). Until the auction house search of the item answers, the
+app's price alone could be close to the target just set aside (Earthroot: target 146c, app
+price 145c, cheapest auction 50c, so Wait). So, in the Flip, Smart and Undercut price modes, for an
+item with an original target that is not supported, the Sell tab offers **no automatic
+price** while the search runs: it says "Checking live market...", the price box stays empty
+and Post cannot be clicked without a price. When the search answers, the definitive
+recommendation is shown. With no answer within 20 seconds it says that the live market could
+not be checked (click Refresh to ask again); a late answer is still used. A price you type,
+or the Flip price button, stays your choice and a late answer never overwrites it; the
+decision journal records the open check as SEARCH_INCOMPLETE with FLIP_TARGET_UNSUPPORTED.
+Items without an original target, a supported target, and the App mode (your explicit choice
+of the app's price without reading the auction house) are not affected.
 
 **Broker Buy budget** (Price Broker Forever 2.0.0): the gold typed in the budget picker
 (Buy, Flips) goes to the addon with the buy list. The Broker Buy header shows the budget left today
@@ -1956,7 +2113,11 @@ A decision is OVERRIDE when there was no recommended price, or you changed the p
 listing time, the units of a recommendation that had a quantity, or the pricing settings or
 mode changed in between. The chance shown is recorded only when the app estimated it for exactly
 that decision; units listed below and at the recommended price come only from the search already
-on screen. Anything unknown is left empty, never 0. Waiting, vendoring, disenchanting and doing
+on screen. For a flip (report 45, decision 12) the reasons tell the original target from the
+current exit price: FLIP_RESALE = the recommendation was the original target, checked as still
+selling; FLIP_TARGET_UNSUPPORTED = price mode Flip, but the original target was not supported
+or could not be checked, so the recommendation was the current price; USER_FLIP_TARGET = you
+posted at the original target with the Flip price button instead of the recommendation. Anything unknown is left empty, never 0. Waiting, vendoring, disenchanting and doing
 nothing are recorded from PR 8 on (section 31).
 
 **Execution evidence.** "Sent" means only that the post call returned without error: it is
@@ -2837,7 +2998,7 @@ problems (section 41); "no problem detected" is not completeness, and integrity 
 test acceptance
 6Receipt publishedappa Data.lua whose receipt listed the
 run's current revision (publication history). Data.lua is written after a download's
-statistics (or Send to addon), so imported evidence waits for the next price update
+statistics, after a change of your lists or settings (section 48) or with Send to addon, so imported evidence waits for the next price update
 7Receipt loaded by the gameapp, latethe game's own record of
 its next load names the data generation it loaded; the app sees it only after the next save
 and import
@@ -2864,9 +3025,12 @@ failed Data.lua write; read errors and failed imports (retried up to 3 times per
 conflicts and unreadable records; the game's evidence buffer at 75 %
 of its 2,000 records or more at a load; versions that do not match (the installed Price Broker,
 the version the newest evidence was written by, the formats each side reads); an incomplete
-newest Scanner scan; Decision Journal conflicts. The game warns when the app data it loaded is
-older than 24 h hours (sent in the sync field) and when the
-app has no prices for the character's market.
+newest Scanner scan; Decision Journal conflicts. The game warns when the prices it loaded are
+older than 24 h hours (sent in the sync field), measured by
+the market scan they were computed from (section 47; of unknown age: also a warning; a file of
+an app without scan times: when it was written, labelled so), and when the app has no prices
+for the character's market. The Test Center's "app data at most N h old" precondition uses the
+same age.
 
 **Build and the journal receipt (10G.4-B).** Each addon built by the project's workflow
 carries the short commit it was built from ("build abc1234"; a copy not built there says "dev").
@@ -3029,3 +3193,101 @@ mails still in the Scanner's saved files and in the copies it keeps (data/addon-
 
 Data & health > Sync & health counts them by link state and reason and lists the
 unlinked ones.
+
+## 47. How old the prices sent to Price Broker Forever are (report 45 F9, PR A0)
+
+A market's prices are as old as the newest **auction scan** they were computed from, not
+as the moment they were computed or the moment the price file was written. Five times are kept
+apart:
+
+- **Market scan** (marketSnapshotAt, per market): the newest scan of the market's
+realm houses that the statistics run read. The run writes it next to every figure it computes
+(item_kpis.snapshot_at); it is never looked up later among the scans of the database, so a
+scan downloaded after the run is not taken for the one the figures came from. The scan time
+is Blizzard's clock and the run's time this PC's: a scan time up to
+0.25 h after the run counts as the run's time (clock skew); beyond it the
+age is unknown and the log says so.
+
+- **Computed** (computedAt, and dataAt as before): when the run computed the
+market's statistics.
+
+- **Published** (publishedAt): when that run's statistics became available in the
+app (section 27).
+
+- **Written** (generatedAt): when Data.lua was written.
+
+- **Loaded**: when Price Broker Forever loaded the file (the game session's load; shown in
+/pbf and kept in the decision journal).
+
+So writing Data.lua again, computing the statistics again over the same scans, downloading
+a scan without computing it yet, or updating another market never makes a market's prices look
+younger. Price Broker Forever shows the age of the market scan in the top bar, the load line,
+/pbf, the Buy tab, Sync & health, the test preconditions and the diagnostics, and calls the
+prices stale after one day. The app's automatic flips (section on the buy list) use the same
+scan time.
+
+**Unknown.** When the app does not know the scan behind a market's figures (statistics
+computed before this version, or any figure of the market without it) it sends no scan time;
+Price Broker Forever then says the age is **unknown** ("[?]") and treats it as stale, never
+as fresh. The next statistics run records it. A price file written by an app before this
+version says nothing about scans: Price Broker Forever then shows, as before, when the file was
+written, labelled "exported ... ago".
+
+## 48. Your lists reach the addon: when Data.lua is written (report 45 C1)
+
+Price Broker Forever gets your **sell queue**, **buy list** (with its exclusions),
+**craft list** (with its buyers) and the prepared test session from Data.lua, together with
+the settings they are worked out with (the budget of the budget picker, your auction house and
+everything in Settings, such as the automatic buy list and the flip rules). Every change of any
+of them is written to Data.lua by itself: add, edit, remove, clear and the bulk buttons, and a
+saved Settings change, a new budget or another auction house. The app waits
+2 seconds after a change, then writes Data.lua once for all the
+changes made meanwhile. The Send buttons write the same file with the same function, budget
+included.
+
+**What the app says, and when.** Saved only once the database confirmed the change.
+When another task is writing (a download, the statistics, the addon import), the change
+waits to be saved: it is made in the background in the order you made your changes (a
+later remove never overtakes an earlier add, also while the earlier one is being written), and
+Data.lua is written after it. Sent only once Data.lua was replaced. The app never says the
+game loaded it: the game reads Data.lua only at login or /reload, so it says "type /reload".
+A change that could not be saved (the database stayed busy for five tries) is named in the
+status bar as not saved and not sent: make it again. When Data.lua cannot be written (the game
+holds the file, the statistics are being prepared, the database is busy), the status bar and
+Settings say "Saved in the app; NOT sent" with the reason, the previous file stays as it was, and
+the app tries again every 30 seconds until it is written.
+
+**An old export never replaces a newer one.** Three writers can write Data.lua: the window,
+the statistics run (a separate process, which keeps the settings it started with to the end) and a
+second copy of the app. Every export carries a stamp: the revision of the lists (raised by the
+database itself with every change, whoever makes it), the revision of the settings it was made
+with, and the revision of the statistics it reads (a count of their publications, raised each
+time new statistics are published: a counter, not the clock, so setting the computer's clock
+back never makes newer statistics look older). It reads its stamp first and then
+the data, in one read transaction. Right before the file is replaced it takes the write lock of
+the database (a lock between processes), compares its stamp with the one of the last Data.lua
+written (and its settings revision with the newest one saved) and, if any part is older, leaves
+the newer file in place and writes nothing; otherwise
+it replaces the file and records its stamp (and the next generation) in the same transaction.
+A process reads the settings revision before it loads its settings and keeps it with them
+(the window, a statistics run it starts, the console mode): a change saved meanwhile makes that
+process's exports count as older, never newer. An export whose settings revision is unknown
+counts as the oldest.
+So a statistics run that started before you changed a setting cannot overwrite the Data.lua
+written with the new setting; the window then writes the run's new statistics with the new
+settings itself. The stamp is also in Data.lua (exportRev).
+
+**When the window's export is left out.** It then checks whether the newer file already
+holds your changes: if so, the status bar says your lists are sent (with the time that file was
+written); if not, it sends again. Left out 3 times in a row with
+your changes still missing, the status bar says "NOT sent to the addon yet" and the app tries
+again every 30 seconds. Quit says "NOT sent" when its last export
+was left out and Data.lua still misses something.
+
+**Quitting.** Quit waits up to 10 seconds for changes
+still waiting to be saved and writes Data.lua once more if it misses anything; what is still not
+saved or not sent is named and you choose whether to quit. Changes saved but not sent are sent
+when the app starts again.
+
+Not covered yet (later work): whether the game has loaded a given Data.lua (it can only be
+seen after its next save and import), and the state of each entry in the game.

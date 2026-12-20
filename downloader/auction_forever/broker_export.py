@@ -22,6 +22,7 @@ statistics from item_kpis (Formulas & methodology (methodology.py)).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -33,7 +34,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import decisionjournal, luacheck, markets, selltiming, synchealth, testcenter
+from . import decisionjournal, listsync, luacheck, markets, selltiming, synchealth, testcenter
 from . import sellmodel as sm
 from .suffixes import BONUS_SUFFIXES
 
@@ -102,11 +103,19 @@ FIELDS = (
     # PR 4 (truthful display): what c2 / c8 / c24 are (model / market / market+own /
     # variant[+own][+default-timing], kpis.V2_TYPES rec_prob_src)
     ("cs", "rec_prob_src"),
+    # report 45 decision 12 (PR A2a): the evidence Price Broker checks a flip's
+    # original resale target against (flipsupport.py): the recent support state,
+    # the resale price it was checked at and the newest scan it read. Sent only
+    # with a state; kept last so items without a check carry none of them.
+    ("fs", "flip_support"),
+    ("fsR", "flip_resell"),
+    ("fsAt", "flip_support_at"),
 )
+FLIP_EVIDENCE = ("fs", "fsR", "fsAt")
 INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow", "l2", "l8", "l24",
               "at", "then", "unsold", "expired", "cancelled", "sold", "listed",
               "p25", "rec", "recL", "up", "mine", "res", "gpr", "gref", "gcap", "gvend",
-              "gde", "gst", "p75"}
+              "gde", "gst", "p75", "fsR", "fsAt"}
 OBJECTIVE_NAMES = {0: "chance", 1: "gold per hour", 2: "balanced"}
 JOURNAL = True        # T3: keep what the app told the addon, for the items you follow
 JOURNAL_DAYS = 90     # T3: days kept
@@ -123,6 +132,7 @@ class ExportResult:
     items: int
     generated_at: int
     constants: int = 0   # different values in Data.lua (the game refuses > 262,143)
+    stamp: listsync.Stamp | None = None   # what it was made from (report 45 C1)
 
     def text(self) -> str:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.generated_at))
@@ -251,68 +261,105 @@ def item_names(conn: sqlite3.Connection) -> dict[int, str]:
     return names
 
 
-def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
-    """The buy list: what you added (my_shopping), when the setting is on
-    every clear flip (flipping.py) of every market, and the auction house
-    reagents of the craft list (crafting.py, source "craft"; a craft entry
-    is added next to a list or flip entry of the same item)."""
-    from . import flipping
-    out: dict = {}
+def shopping(conn: sqlite3.Connection, region: str, preferred_home: str = "",
+             now: float | None = None) -> list[dict]:
+    """The buy list (buylist.plan): what you added (my_shopping, source
+    "list"), the auction house reagents of the craft list (crafting.py,
+    source "craft"; next to a list or flip entry of the same item) and, only
+    when Settings allow it, the automatic flips of your own auction house
+    that pass every guarantee (source "flip"; off by default, PR B1)."""
+    from . import buylist
+    return buylist.plan(conn, region, preferred_home, now)[0]
+
+
+# Settings (tuning.py, Market statistics): a scan time (Blizzard's clock) a
+# little after the run that read it (this PC's clock) is taken as clock skew.
+CLOCK_TOLERANCE_H = 0.25
+_skew_logged: set = set()
+
+
+def _scan_of(snapshot_at, computed_at) -> int | None:
+    """Report 45 F9 (PR A0): the newest auction scan the statistics run read for
+    a row (item_kpis.snapshot_at, written by that run). None = unknown: a row
+    computed before PR A0, or a value that cannot be the run's (after the run
+    computed it by more than CLOCK_TOLERANCE_H: the scan time is Blizzard's
+    clock, computed_at this PC's, so up to that much later is clock skew and
+    counts as computed_at). Never looked up among the scans of the database:
+    a scan downloaded later is not the one the figures were computed from."""
     try:
-        if flipping.AUTO_BUY_LIST:
-            for market, item, sfx, max_buy, units, resell in conn.execute(
-                    "SELECT scope, item_id, suffix, flip_max_buy, flip_units, flip_resell"
-                    " FROM item_kpis WHERE region = ? AND flip_ok = 1 AND flip_max_buy > 0",
-                    (region,)):
-                if markets.is_market(market):
-                    out[(market, item, sfx)] = {"market": market, "itemID": item,
-                                                "suffix": sfx, "maxPrice": int(max_buy),
-                                                "units": units, "resell": resell,
-                                                "source": "flip"}
-        for market, item, sfx, max_price, units, resell, added in conn.execute(
-                "SELECT market, item_id, suffix, max_price, units, resell, added_at"
-                " FROM my_shopping WHERE region = ?", (region,)):
-            out[(market, item, sfx)] = {"market": market, "itemID": item, "suffix": sfx,
-                                        "maxPrice": int(max_price), "units": units,
-                                        "resell": resell, "source": "list", "added": added}
-    except sqlite3.Error:
-        return []
-    names = item_names(conn)
-    try:
-        from . import crafting
-        for e in crafting.shopping_entries(conn, region)[0]:
-            out[(e["market"], e["itemID"], "craft")] = e
-    except sqlite3.Error as exc:
-        log.warning("The craft list could not be read: %s", exc)
-    rows = sorted(out.values(), key=lambda r: (r["market"], names.get(r["itemID"]) or ""))
-    for r in rows:
-        r["name"] = names.get(r["itemID"]) or r.get("name") or ""
-    return rows
+        at = int(snapshot_at or 0)
+    except (TypeError, ValueError):
+        return None
+    if at <= 0:
+        return None
+    if computed_at and at > int(computed_at):
+        late = at - int(computed_at)
+        if late <= float(CLOCK_TOLERANCE_H or 0) * 3600:
+            return int(computed_at)
+        if int(computed_at) not in _skew_logged:
+            _skew_logged.add(int(computed_at))
+            log.warning("Scan time %s is %.0f min after the statistics run (%s), beyond the"
+                        " clock tolerance: age of that market's data unknown. Is this PC's"
+                        " clock right?", at, late / 60, int(computed_at))
+        return None
+    return at
+
+
+_FS = [i for i, (short, _) in enumerate(FIELDS) if short in FLIP_EVIDENCE]
+
+
+def _flip_evidence(entry: list) -> None:
+    """The flip-target evidence goes as a whole or not at all: a state with the
+    price it was checked at and the time of its scan (decision 12). Without
+    them Price Broker says the original target "cannot be checked"."""
+    if any(entry[i] is None for i in _FS):
+        for i in _FS:
+            entry[i] = None
+
+
+def flip_target_settings() -> dict:
+    """Report 45 decision 12: how old the evidence may be in the game (hours)."""
+    from . import flipsupport
+    return {"maxAgeH": float(flipsupport.TARGET_MAX_AGE_H)}
+
+
+def auto_flip_settings() -> dict:
+    """Review R-02: the age limit of automatic flips (buylist.AUTO_MAX_AGE_H),
+    checked again by Price Broker at Ask price and at Confirm, so an automatic
+    flip cannot be bought after its market data grew older than the limit while
+    the Data.lua stayed loaded."""
+    from . import autoflip_lock, buylist
+    return {"maxAgeH": float(buylist.AUTO_MAX_AGE_H), "locked": bool(autoflip_lock.LOCKED)}
 
 
 def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
-            now: float | None = None, budget: int = 0) -> dict:
-    """Everything Data.lua holds, as a dict."""
+            now: float | None = None, budget: int = 0, prune: bool = True) -> dict:
+    """Everything Data.lua holds, as a dict. prune=False: the sell queue's
+    posted entries are left out without being deleted (export() prunes them
+    before its read transaction)."""
     now = int(now or time.time())   # one data generation (generatedAt, sync.gen)
     cols = ", ".join(c for _, c in FIELDS)
     by_market: dict[str, dict] = {}
     try:
-        cur = conn.execute(f"SELECT scope, item_id, suffix, computed_at, {cols} FROM item_kpis"
-                           " WHERE region = ?", (region,))
+        cur = conn.execute(f"SELECT scope, item_id, suffix, computed_at, snapshot_at, {cols}"
+                           " FROM item_kpis WHERE region = ?", (region,))
         rows = cur.fetchall()
     except sqlite3.Error as exc:
         raise ExportError(f"The selling statistics could not be read: {exc}") from exc
-    for scope, item_id, suffix, computed_at, *values in rows:
+    scans: dict[str, set] = {}
+    for scope, item_id, suffix, computed_at, snapshot_at, *values in rows:
         if not markets.is_market(scope):
             continue
         entry = [_value(short, v) for (short, _), v in zip(FIELDS, values)]
         if not any(entry[i] for i in range(5)):  # no price at all
             continue
+        _flip_evidence(entry)
         while entry and entry[-1] is None:      # the addon reads a missing value as nil
             entry.pop()
         m = by_market.setdefault(scope, {"name": markets.name(scope), "dataAt": 0,
                                          "items": {}, "variants": {}})
         m["dataAt"] = max(m["dataAt"], int(computed_at or 0))
+        scans.setdefault(scope, set()).add(_scan_of(snapshot_at, computed_at))
         if suffix:
             m["variants"].setdefault(int(item_id), {})[suffix] = entry
         else:
@@ -320,9 +367,16 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
     for scope, m in by_market.items():   # review P1-22: this market's own run
         m.update(_journal_part(lambda c, r, s=scope, at=m["dataAt"]:
                                decisionjournal.market_provenance(c, r, s, at), conn, region, {}))
+        # report 45 F9: the scan behind every exported value of the market,
+        # recorded by the run that computed them; unknown for any -> none sent
+        if None not in scans[scope]:
+            m["marketSnapshotAt"] = min(scans[scope])
     return {
         "formatVersion": FORMAT_VERSION,
         "generatedAt": int(now or time.time()),
+        # PR A0: this file states each market's scan time whenever it is known;
+        # a market without marketSnapshotAt then has an unknown age
+        "snapshotTimes": True,
         "region": region,
         "homeMarket": home_market(conn, region, preferred_home),
         "realms": realm_types(conn, region),
@@ -334,8 +388,10 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "objective": OBJECTIVE_NAMES.get(int(sm.OBJECTIVE), "chance"),
         "gear": gear_settings(),
         "wall": wall_settings(),
+        "flipTarget": flip_target_settings(),
+        "autoFlip": auto_flip_settings(),
         "markets": by_market,
-        "shopping": shopping(conn, region),
+        "shopping": shopping(conn, region, preferred_home, now),
         "craftVendor": craft_vendor(conn, region),
         "craftList": craft_list(conn, region),
         "ledger": ledger_settings(),
@@ -343,7 +399,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         # net, profit and expected gold the addon works out
         "cut": {"faction": float(sm.CUT_FACTION), "neutral": float(sm.CUT_NEUTRAL)},
         "craftFloor": craft_floor(conn, region, home_market(conn, region, preferred_home)),
-        "sellQueue": sell_queue(conn, region),
+        "sellQueue": sell_queue(conn, region, prune),
         # Broker Buy header: the budget of the budget picker (Buy, Flips)
         "budget": max(0, int(budget or 0)),
         # PR 6 (decision journal): the app writing this file (each market
@@ -397,18 +453,25 @@ def _journal_part(fn, conn, region, empty):
         return empty
 
 
-def sell_queue(conn: sqlite3.Connection, region: str) -> list[dict]:
-    """The sell queue (sellqueue.py), in order; posted entries are taken off first."""
+def sell_queue(conn: sqlite3.Connection, region: str, prune: bool = True) -> list[dict]:
+    """The sell queue (sellqueue.py), in order; posted entries are taken off
+    first (prune) and never sent."""
     from . import sellqueue
-    try:
-        sellqueue.prune_posted(conn, region)
-    except sqlite3.Error as exc:   # read-only or busy: send it as it is
-        log.warning("The sell queue could not be pruned: %s", exc)
+    if prune:
+        _prune_queue(conn, region)
     try:
         return sellqueue.export_entries(conn, region)
     except sqlite3.Error as exc:
         log.warning("The sell queue could not be read: %s", exc)
         return []
+
+
+def _prune_queue(conn: sqlite3.Connection, region: str) -> None:
+    from . import sellqueue
+    try:
+        sellqueue.prune_posted(conn, region)
+    except sqlite3.Error as exc:   # read-only or busy: the posted entries are left out
+        log.info("The sell queue could not be pruned: %s", exc)
 
 
 def craft_floor(conn: sqlite3.Connection, region: str, market: str) -> dict:
@@ -476,6 +539,10 @@ def to_lua(data: dict) -> str:
         "PriceBrokerForever_AppData = {",
         f"  formatVersion = {data['formatVersion']},",
         f"  generatedAt = {data['generatedAt']},",
+        # report 45 C1 (listsync.py): what this file was made from
+        *([f"  exportRev = {{ lists = {int(r['lists'])}, settings = {int(r['settings'])},"
+           f" stats = {int(r['stats'])} }},"] if (r := data.get("exportRev")) else []),
+        *(["  snapshotTimes = true,"] if data.get("snapshotTimes") else []),
         f"  region = {_lua_string(data['region'])},",
         f"  homeMarket = {_lua_string(data['homeMarket'])},",
         "  realms = {",
@@ -503,11 +570,20 @@ def to_lua(data: dict) -> str:
                  f" vendorAdvice = {'true' if g['vendorAdvice'] else 'false'},"
                  f" minMargin = {int(g['minMargin'])}, dump = {float(g['dump']):g},"
                  f" stepAfter = {int(g['stepAfter'])} }},")
+    ft = data.get("flipTarget")
+    if ft:
+        lines.append(f"  flipTarget = {{ maxAgeH = {float(ft['maxAgeH']):g} }},")
+    af = data.get("autoFlip")
+    if af:
+        lines.append(f"  autoFlip = {{ maxAgeH = {float(af['maxAgeH']):g},"
+                     + (" locked = true," if af.get("locked") else "") + " },")
     lines.append("  markets = {")
     for key in sorted(data["markets"], key=markets.order):
         m = data["markets"][key]
         lines.append(f"    [{_lua_string(key)}] = {{ name = {_lua_string(m['name'])},"
                      f" dataAt = {m['dataAt']},"
+                     + (f" marketSnapshotAt = {int(m['marketSnapshotAt'])},"
+                        if m.get("marketSnapshotAt") else "")
                      + "".join(f" {k} = {_lua_scalar(m[k])}," for k in MARKET_PROV if k in m)
                      + " items = {")
         for item_id, entry in sorted(m["items"].items()):
@@ -520,7 +596,10 @@ def to_lua(data: dict) -> str:
         lines.append("    } },")
     lines.append("  },")
     lines.append("  shopping = {")
+    from . import autoflip_lock
     for r in data.get("shopping", []):
+        if autoflip_lock.LOCKED and r.get("source") == "flip":
+            continue   # report 45 §18: never an automatic flip while locked (second guard)
         lines.append(
             f"    {{ market = {_lua_string(r['market'])}, itemID = {int(r['itemID'])},"
             f" suffix = {_lua_string(r.get('suffix') or '')},"
@@ -609,10 +688,24 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def write(folder: Path, data: dict) -> int:
+def _write_temp(path: Path, text: str) -> str:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return tmp
+
+
+def write(folder: Path, data: dict, guard=None) -> int:
     """Writes the .toc and Data.lua into `folder` (created if needed). Only
     these two files are written; nothing else in the folder is touched.
-    Returns the number of different values in Data.lua (luacheck)."""
+    Both are written aside first; guard() (listsync.commit_guard) is held
+    while they replace the old ones (Data.lua last), so the check that no
+    newer file was written and the replacement are one step between
+    processes. Returns the number of different values in Data.lua (luacheck)."""
     problem = check_folder(folder)
     if problem:
         raise ExportError(problem)
@@ -625,18 +718,47 @@ def write(folder: Path, data: dict) -> int:
         raise ExportError("The new prices were not written (the game could not load them),"
                           " so the game keeps the last good file: " + checked.problem)
     folder.mkdir(exist_ok=True)
-    _write_atomic(folder / "Data.lua", text)
-    _write_atomic(folder / f"{DATA_ADDON}.toc",
-                  toc_text(interface_of(folder.parent), data["generatedAt"]))
+    toc = folder / f"{DATA_ADDON}.toc"
+    temps = [_write_temp(folder / "Data.lua", text)]
+    try:
+        temps.append(_write_temp(toc, toc_text(interface_of(folder.parent),
+                                               data["generatedAt"])))
+        with (guard() if guard is not None else contextlib.nullcontext()):
+            os.replace(temps[1], toc)
+            os.replace(temps[0], folder / "Data.lua")
+    finally:
+        for tmp in temps:
+            Path(tmp).unlink(missing_ok=True)
     return checked.constants
 
 
 def export(conn: sqlite3.Connection, region: str, folder: Path | None,
-           preferred_home: str = "", now: float | None = None, budget: int = 0) -> ExportResult:
+           preferred_home: str = "", now: float | None = None, budget: int = 0,
+           settings_rev: int | None = None) -> ExportResult:
+    """Writes Data.lua: the one export function of the app (statistics job,
+    Send buttons, every change of a list or setting: listsync.py).
+
+    settings_rev: the revision of the settings this process works with (None:
+    the newest recorded). The stamp is read first, then the data, in one read
+    transaction; the file is replaced only if no Data.lua made from newer
+    inputs was written meanwhile (listsync.StaleExport otherwise: the newer
+    file is kept, nothing is recorded as failed)."""
     problem = check_folder(folder)
     if problem:
         raise ExportError(problem)
-    data = collect(conn, region, preferred_home, now, budget)
+    _prune_queue(conn, region)   # a write: before the read transaction
+    began = not conn.in_transaction
+    if began:
+        conn.execute("BEGIN")
+    try:
+        stamp = listsync.read_stamp(conn, settings_rev)
+        data = collect(conn, region, preferred_home, now, budget, prune=False)
+    finally:
+        if began and conn.in_transaction:
+            conn.commit()
+    if stamp is not None:
+        data["exportRev"] = {"lists": stamp.lists, "settings": stamp.settings,
+                             "stats": stamp.stats}
     if not data["markets"]:
         # Never replace good prices with an empty file.
         raise ExportError("There are no selling statistics yet (they are computed after a"
@@ -644,8 +766,11 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
                           " The prices are sent by themselves once they are ready; the"
                           " previous prices, if any, are kept.")
     try:
-        constants = write(folder, data)
-    except (ExportError, OSError) as exc:
+        constants = write(folder, data, lambda: listsync.commit_guard(conn, stamp))
+    except listsync.StaleExport as exc:
+        log.info("Price Broker Forever: Data.lua not replaced: %s", exc)
+        raise
+    except (ExportError, OSError, sqlite3.Error) as exc:
         synchealth.record_publication(conn, data, str(exc) or type(exc).__name__)
         raise
     synchealth.record_publication(conn, data)   # 10G.2-D: state 6 is observed here
@@ -658,7 +783,8 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
                 for m in data["markets"].values())
     log.info("Price Broker Forever: %d items in %d markets written to %s (%d of %d Lua values)",
              items, len(data["markets"]), folder, constants, luacheck.MAX_CONSTANTS)
-    return ExportResult(folder, len(data["markets"]), items, data["generatedAt"], constants)
+    return ExportResult(folder, len(data["markets"]), items, data["generatedAt"], constants,
+                        stamp)
 
 
 def journal(conn: sqlite3.Connection, region: str, now: float | None = None) -> int:
@@ -778,16 +904,23 @@ def status_text(info: dict) -> str:
 
 
 def export_after_download(conn: sqlite3.Connection, cfg, base: Path | None,
-                          data_dir: Path) -> ExportResult | None:
+                          data_dir: Path, settings_rev: int | None = None) -> ExportResult | None:
     """Called after the statistics of a download are computed. Never raises:
-    a problem is logged and remembered for the Settings page."""
+    a problem is logged and remembered for the Settings page. settings_rev:
+    the revision of the settings the run started with (a change made in the
+    window meanwhile makes this export older: it is left out, and the window
+    sends the new statistics with the new settings)."""
     if not getattr(cfg, "broker_enabled", True):
         return None
     folder = data_folder(cfg.broker_data_path, cfg.wow_addons_path)
     if folder is None:
         return None  # not set up: nothing to do, not an error
     try:
-        result = export(conn, cfg.region, folder, preferred_home(base), budget=flip_budget(base))
+        result = export(conn, cfg.region, folder, preferred_home(base), budget=flip_budget(base),
+                        settings_rev=settings_rev)
+    except listsync.StaleExport as exc:   # not a failure: a newer file is there
+        log.info("Price Broker Forever: %s", exc)
+        return None
     except (ExportError, OSError, sqlite3.Error) as exc:
         log.warning("Price Broker Forever: prices not written: %s", exc)
         save_status(data_dir, None, str(exc))

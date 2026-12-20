@@ -6,7 +6,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from .. import tuning
+from .. import autoflip_lock, tuning
 from .theme import colors
 from .widgets import MoneyEdit, label
 
@@ -75,6 +75,19 @@ def _get(p: tuning.Param, w: QWidget):
     return w.value()
 
 
+# Settings that autoflip_lock.LOCKED makes inert: shown disabled with the reason
+LOCKED_KEYS = ("flip_auto_buy_list", "flip_auto_budget", "flip_auto_max_age")
+
+# key -> (other key, text shown under it while the other bool setting is off)
+LIMITED_BY = {
+    "flip_auto_buy_list": (
+        "flip_support",
+        "\"Resale price must have sold recently\" is off, so recent support cannot be"
+        " checked: no flip is sent to the Buy tab by itself, even with this on (report 45,"
+        " decision 2). Turn that check on to use it."),
+}
+
+
 class AnalysisTab(QWidget):
     """Every parameter of one group of tuning.GROUPS, with its explanation, a
     dot on the values changed from the recommended one and a reset."""
@@ -87,6 +100,7 @@ class AnalysisTab(QWidget):
         self.editors: dict[str, QWidget] = {}
         self.dots: dict[str, QLabel] = {}
         self._rows: dict[str, int] = {}
+        self.notes: dict[str, QLabel] = {}
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         head = QHBoxLayout()
@@ -124,6 +138,21 @@ class AnalysisTab(QWidget):
             row.addStretch(1)
             lay.addLayout(row)
             lay.addWidget(label(p.help, muted=True, wrap=True))
+            if p.key in LOCKED_KEYS and autoflip_lock.LOCKED:
+                # report 45 §18: kept visible, disabled, with the reason; the value is kept
+                w.setEnabled(False)
+                locked = label(autoflip_lock.LOCKED_TEXT if p.key == LOCKED_KEYS[0] else
+                               "Locked with \"Send clear flips to the Buy tab by themselves\""
+                               " (see there); your value is kept.", wrap=True)
+                locked.setStyleSheet(f"color: {colors()['orange']};")
+                locked.setObjectName("autoflip_locked")
+                lay.addWidget(locked)
+            if p.key in LIMITED_BY and not (p.key in LOCKED_KEYS and autoflip_lock.LOCKED):
+                note = label(wrap=True)
+                note.setStyleSheet(f"color: {colors()['orange']};")
+                note.hide()
+                self.notes[p.key] = note
+                lay.addWidget(note)
             self._rows[p.key] = form.rowCount()
             form.addRow(p.label, cell)
             on_change(w, self._mark)
@@ -155,7 +184,18 @@ class AnalysisTab(QWidget):
         return [p.key for p in self.params
                 if changed_from_default(p, p.clean(_get(p, self.editors[p.key])))]
 
+    def _limits(self) -> None:
+        """A setting that another one of this tab turns into "nothing happens"
+        says so next to it (LIMITED_BY)."""
+        for key, note in self.notes.items():
+            other, off_text = LIMITED_BY[key]
+            w = self.editors.get(other)
+            off = w is not None and not _get(tuning.BY_KEY[other], w)
+            note.setText(off_text if off else "")
+            note.setVisible(off)
+
     def _mark(self) -> None:
+        self._limits()
         keys = set(self.changed_keys())
         for key, dot in self.dots.items():
             dot.setVisible(key in keys)

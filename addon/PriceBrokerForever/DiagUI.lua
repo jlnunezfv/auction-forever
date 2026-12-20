@@ -65,12 +65,16 @@ DiagUI.Register("appdata", function(now)
             what = app and "The app's price file is newer than this addon." or "No app prices: the data file is missing or could not be read.",
             why = "The Sell tab cannot suggest a price and Buy has no list. Nothing is posted or bought by itself.",
             action = { kind = "info", text = problem } }, now)
-    elseif app and now - (app.generatedAt or 0) > DiagUI.STALE_SECONDS then
-        out[#out + 1] = Issue({ id = "appdata.stale", severity = "warning", affects = { "trading" },
-            what = "The app's prices are " .. ns.FormatAge(now - (app.generatedAt or 0)) .. " old.",
-            why = "Markets move; prices this old may be far from today's auctions.",
-            action = { kind = "info", text = "Let the app download and export, then reload." },
-            at = app.generatedAt }, now)
+    elseif app then   -- PR A0: the age of the current market's newest scan
+        local age, kind, at = ns.Data:MarketAge(nil, now)
+        if ns.Data.AgeStale(age, DiagUI.STALE_SECONDS) then
+            out[#out + 1] = Issue({ id = "appdata.stale", severity = "warning", affects = { "trading" },
+                what = "The app's prices are " .. ns.Data.AgeWords(age, kind) .. ".",
+                why = kind == "unknown" and "The app did not say which auction scan they come from: they may be far from today's auctions."
+                    or "Markets move; prices this old may be far from today's auctions.",
+                action = { kind = "info", text = "Let the app download and export, then reload." },
+                at = at or app.generatedAt }, now)
+        end
     end
     return out
 end)
@@ -583,8 +587,13 @@ function DiagUI.Report(now)
     lines[#lines + 1] = "Auction Forever Scanner " .. tostring(ns.ScannerBuild and ns.ScannerBuild() or "not installed") .. "."
     lines[#lines + 1] = ns.Journal and ns.Journal.AckLoadText and ns.Journal.AckLoadText() or nil
     local app = ns.Data:App()
-    lines[#lines + 1] = app and string.format("App data: format %s, %s old.", tostring(app.formatVersion),
-        ns.FormatAge(now - (app.generatedAt or 0))) or "App data: missing or unreadable."
+    -- only the age and its kind: MarketAge also returns the time, which must
+    -- not reach AgeWords' third parameter (`short`)
+    local marketAge, ageKind = ns.Data:MarketAge(nil, now)
+    lines[#lines + 1] = app and string.format("App data: format %s, written %s ago; prices of %s %s.",
+        tostring(app.formatVersion), ns.FormatAge(now - (app.generatedAt or 0)),
+        ns.Data.MarketName((ns.Data:CurrentMarket())), ns.Data.AgeWords(marketAge, ageKind))
+        or "App data: missing or unreadable."
     local api = AuctionForeverScanner_API
     lines[#lines + 1] = "Scanner API: " .. (type(api) == "table" and tostring(api.apiVersion or "?") or "not loaded")
     local issues = DiagUI.Issues(now)

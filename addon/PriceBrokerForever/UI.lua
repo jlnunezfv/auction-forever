@@ -540,8 +540,9 @@ function UI:CreateSettingsBar(panel)
         smart = "Smart: the app's price, but undercut the cheapest other auction when it is cheaper.",
         app = "App: always the app's recommended price.",
         undercut = "Undercut: always undercut the cheapest other auction.",
-        flip = "Flip: the resale price the app calculated for the flip (items you bought from"
-            .. " the buy list). Items that are not a flip get the Smart price.",
+        flip = "Flip: the flip's original target (the resale price the app calculated when you"
+            .. " bought it from the buy list), only while the app's recent sales still support it."
+            .. " Otherwise, and for items that are not a flip, the Smart price.",
     }
     for _, b in ipairs(mode.buttons) do
         Tooltip(b, help[b.value])
@@ -607,16 +608,24 @@ UI.STALE_SECONDS = 86400
 
 -- The market and the age of the app's prices, for the top bar: a warning
 -- mark and words when they are missing or stale, never colour alone.
-function UI.DataAgeText(marketText, app, problem, now)
+-- PR A0 (report 45 F9): the age is that of the market's newest scan behind
+-- the prices (Data.MarketAgeOf), not when the file was written; `market`
+-- defaults to the current one.
+function UI.DataAgeText(marketText, app, problem, now, market)
     if problem then
         return marketText .. "  ·  " .. ns.Style.Wrap("error", "[X] No app prices") .. " (/pbf)"
     end
-    local age = (now or time()) - (app and app.generatedAt or 0)
-    if age > UI.STALE_SECONDS then
-        return marketText .. "  ·  " .. ns.Style.Wrap("warning", "[!] prices " .. ns.FormatAge(age) .. " old")
+    local age, kind = ns.Data.MarketAgeOf(app, market or (ns.Data:CurrentMarket()), now)
+    if kind == "unknown" then
+        return marketText .. "  ·  " .. ns.Style.Wrap("warning", "[?] prices of unknown age") .. " (/pbf)"
     end
-    return marketText .. "  ·  prices " .. ns.FormatAge(age) .. " old"
+    local words = "prices " .. ns.Data.AgeWords(age, kind)
+    if age > UI.STALE_SECONDS then
+        return marketText .. "  ·  " .. ns.Style.Wrap("warning", "[!] " .. words)
+    end
+    return marketText .. "  ·  " .. words
 end
+
 
 function UI:RefreshSettings()
     local c = self.controls
@@ -1294,6 +1303,7 @@ function UI:CreateTicket(panel)
     local money = MoneyInput(post, function()
         UI.priceEdited = true
         UI.priceSource = "your price"
+        UI.flipTargetChosen = nil
         UI:RefreshTotals()
     end)
     money:SetPoint("TOPLEFT", post, "TOPLEFT", 72, -52)
@@ -1311,18 +1321,25 @@ function UI:CreateTicket(panel)
     end)
     last:SetPoint("LEFT", suggested, "RIGHT", 2, 0)
     Tooltip(last, "The unit price you posted this item at last time.")
+    -- Report 45, decision 12: the flip's original target is a reference of the
+    -- investment; this button is the conscious manual use of it (recorded in
+    -- the journal as USER_FLIP_TARGET when it is not the recommendation).
     local flip = Button(post, "Flip price", 70, function()
         local item = UI.selected
-        local price, from = nil, nil
+        local price, from, check = nil, nil, nil
         if item then
-            price, from = ns.Data:FlipPrice(item.itemID, item.suffix)
+            price, from, check = ns.Data:FlipPrice(item.itemID, item.suffix)
         end
         if price then
-            UI:SetPrice(ns.RoundPrice(price), ns.Data.FLIP_REASON[from], true)
+            price = ns.RoundPrice(price)
+            UI:SetPrice(price, UI.FlipTargetSource(from, check), true)
+            UI.flipTargetChosen = price
         end
     end)
     flip:SetPoint("LEFT", last, "RIGHT", 2, 0)
-    Tooltip(flip, "The resale price the app calculated when you bought this item as a flip.")
+    Tooltip(flip, "The flip's original target: the resale price the app calculated when you bought"
+        .. " it. A reference of the investment, not a recommendation unless the app's recent sales"
+        .. " still support it. Using it is your choice (recorded in the decision journal).")
 
     -- Duration of this post: Auto (the Settings duration, the app's advice
     -- when it is Auto) or one of the game's three. Another item starts
@@ -1600,7 +1617,7 @@ end
 function UI:RefreshPostTone()
     local item = self.selected
     local tone = nil
-    if item then
+    if item and not self.liveCheck then
         local app = ns.Data:App()
         tone = UI.PostTone(item.entry, self.waitSuggested, app and app.timingHours, nil, UI.LiveAuctions(item))
     end
@@ -1610,7 +1627,8 @@ function UI:RefreshPostTone()
     local tips = {}
     -- Post needs a price: with none (a Wait suggestion leaves the price
     -- empty) the button says so instead of looking like a Post you cannot click.
-    local missing = item and UI.PostBlocker(self.d.money:Get(), tonumber(self.d.qty:GetText()) or 0, ns.ahOpen)
+    local missing = item and UI.PostBlocker(self.d.money:Get(), tonumber(self.d.qty:GetText()) or 0, ns.ahOpen,
+        self.liveCheck)
     if missing then
         b:SetText(missing.text)
         tips[#tips + 1] = missing.tip
@@ -1705,6 +1723,10 @@ function UI:RefreshDecision()
         self.d.decision:SetText("")
         return
     end
+    if self.liveCheck then
+        self.d.decision:SetText(UI.LIVE_CHECK_DECISION[self.liveCheck])
+        return
+    end
     local app = ns.Data:App()
     -- 10G.2-F1 (review P1-111): the box shows what the add-on recommends,
     -- with the Settings duration (Auto = the app's advice): the duration,
@@ -1724,8 +1746,11 @@ function UI:RefreshDecision()
 end
 
 -- Why Post cannot be clicked now ({ text, tip }), or nil when it can.
-function UI.PostBlocker(price, quantity, ahOpen)
-    if not price then
+function UI.PostBlocker(price, quantity, ahOpen, liveCheck)
+    if not price and liveCheck == "pending" then
+        return { text = "Checking...", tip = "Checking the live market: no automatic price until the"
+            .. " auctions are read. You can type a price to post anyway." }
+    elseif not price then
         return { text = "Type a price", tip = "No price yet: type a unit price (or click Last price)"
             .. " to post. A Wait suggestion leaves the price empty on purpose." }
     elseif quantity <= 0 then
@@ -1741,6 +1766,7 @@ end
 -- auction, Last price, Flip price) is named in the ticket instead, so the
 -- recommendation stays what the add-on recommends (10G.2-F1).
 function UI:SetPrice(copper, reason, byUser)
+    self.flipTargetChosen = nil
     self.d.money:Set(copper)
     if byUser then
         self.priceSource = reason
@@ -1792,23 +1818,34 @@ function UI.SuggestContext(item, quantity)
              market = market, cut = ns.Data.Cut(market) }
 end
 
-function UI:ApplySuggestion()
+-- keepPrice (review R-01): the live search answered while you had typed a
+-- price: show the definitive recommendation but leave your price as it is.
+function UI:ApplySuggestion(keepPrice)
     local item = self.selected
     if not item then
         return
     end
     local search = ns.Search.current
     local auctions = search and search.item and search.item.key == item.key and search.auctions or {}
-    local flip, flipFrom = ns.Data:FlipPrice(item.itemID, item.suffix)
+    local flip, flipFrom, flipCheck = ns.Data:FlipPrice(item.itemID, item.suffix)
     local craft = ns.CraftCost and ns.CraftCost.Floor(item.itemID, UI.DepositPerUnit(item)) or nil
     local price, reason, estimate = ns.Data.Suggest(item.entry, auctions, ns.settings, flip, flipFrom,
-        craft, nil, UI.SuggestContext(item, tonumber(self.d.qty:GetText())))
+        craft, nil, UI.SuggestContext(item, tonumber(self.d.qty:GetText())), flipCheck)
     if search and search.state ~= "done" and price then
         reason = reason .. " (still reading the auctions)"
     end
     local q = self.selectedQueue and self.selectedQueue.entry
     if q and q.price and q.price > 0 then
         price, reason = ns.RoundPrice(q.price), "the price you set in the app's sell queue"
+    end
+    -- review R-01: an original flip target that is not supported now needs the
+    -- live auctions; until they answer there is no automatic price at all
+    -- (not even an old sell queue price), only "Checking live market..."
+    local searchState = search and search.item and search.item.key == item.key and search.state or nil
+    self.liveCheck = ns.Data.LiveCheck(flip, flipCheck, ns.settings, searchState)
+    if self.liveCheck then
+        price, estimate = nil, nil
+        reason = ns.Data.LiveCheckReason(self.liveCheck, flip, flipCheck)
     end
     self.suggested = price
     self.waitSuggested = price == nil and type(reason) == "string" and reason:find("^Wait") ~= nil
@@ -1827,17 +1864,28 @@ function UI:ApplySuggestion()
             local left = q and ns.Queue.UnitsLeft(q)
             return left and left > 0 and math.min(left, item.count) or nil
         end)(),
-        stale = appData and time() - (appData.generatedAt or 0) > 86400 or nil }) or nil
+        stale = appData and ns.Data.AgeStale((ns.Data:MarketAge()), 86400) or nil }) or nil
     if ns.Journal then
         ns.Journal.Evaluated(item, price, nil, kind, self.journalRec)
     end
     self.waitEstimate = self.waitSuggested and estimate or nil
-    self:SetPrice(price, reason, false)
-    if not price then
-        self.d.reason:SetText("Why: " .. tostring(reason))
+    if keepPrice then
+        self.d.reason:SetText(price and ("Why: " .. reason .. ".") or ("Why: " .. tostring(reason)))
+        self:RefreshTotals()
+    else
+        self:SetPrice(price, reason, false)
+        if not price then
+            self.d.reason:SetText("Why: " .. tostring(reason))
+        end
     end
     self:RefreshPostTone()
 end
+
+-- The decision line while no automatic price is offered (review R-01).
+UI.LIVE_CHECK_DECISION = {
+    pending = "Checking live market...",
+    failed = "Live market not checked: no automatic price. Type a price to post anyway.",
+}
 
 -- The auction duration index this post uses: the one chosen in the post
 -- box (2.9.0), else the Settings one (Auto = the app's advice).
@@ -1902,7 +1950,10 @@ function UI.VsSuggestion(price, suggested, wait, source)
         return price and ("Your price: the recommendation is WAIT.") or "The recommendation is WAIT: no price."
     end
     if not suggested then
-        return price and "Your price: no suggestion to compare." or "No suggested price."
+        -- a price you chose with a button (e.g. Flip price) is named even
+        -- when there is no suggestion yet (review R-01: checking live market)
+        return price and ((source and ("From " .. source) or "Your price") .. ": no suggestion to compare.")
+            or "No suggested price."
     end
     if not price then
         return "Suggested " .. ns.MoneyString(suggested) .. "."
@@ -1933,6 +1984,9 @@ function UI.TicketNotes(ctx)
         Add("[X] " .. ctx.problem, "error")
     elseif ctx.age and ctx.age > UI.STALE_SECONDS then
         Add("[!] App prices " .. ns.FormatAge(ctx.age) .. " old: open the app and press Download API, then Import in-game.",
+            "warning")
+    elseif ctx.ageKnown == false then
+        Add("[?] The age of the app's prices is unknown: open the app and press Download API, then Import in-game.",
             "warning")
     end
     if ctx.price and e and e.max and e.max > 0 and ctx.price > e.max then
@@ -2023,11 +2077,11 @@ function UI:RefreshTotals()
     if self.durationOverride then
         settings = setmetatable({ duration = self.durationOverride }, { __index = ns.settings })
     end
-    local app = ns.Data:App()
+    local age, ageKind = ns.Data:MarketAge(market)   -- PR A0: the market's scan
     local notes, notesText = UI.TicketNotes({
         entry = item.entry, price = price, quantity = quantity, settings = settings,
         mine = UI.MineListed(item.entry, UI.LiveAuctions(item)), problem = ns.Data:Problem(),
-        age = app and app.generatedAt and time() - app.generatedAt or nil })
+        age = age, ageKnown = ageKind ~= "unknown" })
     d.notes:Render(notes)
     self.notesText = notesText
     d.postButton:SetEnabled(price ~= nil and quantity > 0 and ns.ahOpen)
@@ -2102,11 +2156,11 @@ function UI:RefreshDetail()
         self.qtyFor = item.key
     end
     d.lastButton:SetEnabled(ns.db.lastPrices[item.key] ~= nil)
-    local flipPrice, flipFrom = ns.Data:FlipPrice(item.itemID, item.suffix)
+    local flipPrice, flipFrom, flipCheck = ns.Data:FlipPrice(item.itemID, item.suffix)
     d.flipButton:SetEnabled(flipPrice ~= nil)
     if flipPrice then
-        d.owned:SetText(string.format("In your bags: %d   |cff40ff40Flip: resell at %s|r (%s)", item.count,
-            ns.MoneyString(flipPrice), flipFrom == "bought" and "bought in Broker Buy" or "on the buy list"))
+        d.owned:SetText(string.format("In your bags: %d   %s", item.count, UI.FlipTargetLine(flipPrice,
+            flipFrom, flipCheck)))
     end
     self:RefreshAuctions()
     if not self.priceEdited then
@@ -2132,7 +2186,26 @@ end
 
 -- My history: your auctions of the item, the last price you used and a
 -- flip's resale price, or a note that there is none yet.
-function UI.HistoryBlocks(history, last, flipPrice, flipFrom)
+-- The flip's original target in one line (decision 12): green only while
+-- the app's evidence says it still sells, else neutral with why it is not
+-- the recommendation now.
+function UI.FlipTargetLine(price, from, check)
+    local where = from == "bought" and "bought in Broker Buy" or "on the buy list"
+    if check and check.ok then
+        return string.format("|cff40ff40Original target of the flip: %s|r (%s; selling recently)",
+            ns.MoneyString(price), where)
+    end
+    return string.format("Original target of the flip: %s (%s; %s)", ns.MoneyString(price), where,
+        ns.Data.FlipCheckShort(check))
+end
+
+-- How the ticket names a price set with the "Flip price" button.
+function UI.FlipTargetSource(from, check)
+    return string.format("the original target of the flip (%s; %s)",
+        from == "bought" and "bought in Broker Buy" or "buy list", ns.Data.FlipCheckShort(check))
+end
+
+function UI.HistoryBlocks(history, last, flipPrice, flipFrom, flipCheck)
     local blocks = { { kind = "header", text = "Your history with this item", icon = "clock" } }
     for _, b in ipairs(history or {}) do
         blocks[#blocks + 1] = b
@@ -2142,8 +2215,11 @@ function UI.HistoryBlocks(history, last, flipPrice, flipFrom)
         rows[#rows + 1] = { label = "Last price you posted", value = ns.MoneyString(last.price) }
     end
     if flipPrice then
-        rows[#rows + 1] = { label = flipFrom == "bought" and "Flip resale (bought in Buy)" or "Flip resale (buy list)",
-                            value = ns.MoneyString(flipPrice), color = "purple" }
+        -- a reference of the investment (decision 12), with whether it still sells
+        rows[#rows + 1] = { label = flipFrom == "bought" and "Original flip target (bought in Buy)"
+                                or "Original flip target (buy list)",
+                            value = ns.MoneyString(flipPrice) .. " (" .. ns.Data.FlipCheckShort(flipCheck) .. ")",
+                            color = flipCheck and flipCheck.ok and "purple" or "gray" }
     end
     if #rows > 0 then
         blocks[#blocks + 1] = { kind = "grid", columns = 1, rows = rows }
@@ -2178,6 +2254,8 @@ function UI:RefreshAuctions()
         self.d.state:SetText(#s.auctions == 0 and "none on sale" or (n .. " on sale"))
     elseif s.state == "waiting" then
         self.d.state:SetText("waiting for the server...")
+    elseif s.state == "timeout" then
+        self.d.state:SetText("no answer: click Refresh")
     else
         self.d.state:SetText("searching...")
     end
@@ -2188,6 +2266,7 @@ function UI:SelectItem(item, queueRow)
     self.selected = item
     self.selectedQueue = item and queueRow or nil
     self.priceEdited = false
+    self.liveCheck = nil
     self.durationOverride = nil
     self.qtyFor = nil
     if item then
@@ -2335,7 +2414,7 @@ function UI:DoPost()
     self.advanced = false          -- only this post's AfterPost may set it (review B1)
     self:SetPostStatus("sending")
     local ok, message = ns.Post:Post(item, tonumber(self.d.qty:GetText()), self.d.money:Get(),
-        self:PostDurationIndex(item), self.suggested, self.journalRec)
+        self:PostDurationIndex(item), self.suggested, self.journalRec, self.flipTargetChosen)
     ns.Print(message)
     local w = self.postWatch
     if self.advanced then
@@ -2698,6 +2777,9 @@ ns.On("SEARCH_UPDATED", function()
         UI:RefreshAuctions()
         if not UI.priceEdited then
             UI:ApplySuggestion()
+        elseif UI.liveCheck then
+            -- review R-01: the definitive recommendation, your typed price kept
+            UI:ApplySuggestion(true)
         end
     end
 end)

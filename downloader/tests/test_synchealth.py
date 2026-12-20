@@ -248,7 +248,7 @@ def test_a_failed_write_is_recorded_and_the_error_raised(tmp_path, monkeypatch):
 
     def boom(*a, **kw):
         raise OSError("disk full")
-    monkeypatch.setattr(broker_export, "_write_atomic", boom)
+    monkeypatch.setattr(broker_export, "_write_temp", boom)
     try:
         _publish(db, tmp_path, NOW)
         raise AssertionError("no error")

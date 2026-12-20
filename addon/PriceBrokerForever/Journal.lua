@@ -200,19 +200,27 @@ Journal.EXEC_FIELDS = {
 }
 
 -- Closed list of reason codes (extended only by adding): 06 §5, plus
--- FLOOR_RAISE, FLIP_RESALE, APP_QUEUE_PRICE, NEVER_BELOW (PR 6) and
--- USER_DURATION, USER_QUANTITY, SETTINGS_CHANGED (review P1-20).
+-- FLOOR_RAISE, FLIP_RESALE, APP_QUEUE_PRICE, NEVER_BELOW (PR 6),
+-- USER_DURATION, USER_QUANTITY, SETTINGS_CHANGED (review P1-20) and
+-- FLIP_TARGET_UNSUPPORTED, USER_FLIP_TARGET (report 45, decision 12):
+-- FLIP_RESALE = the recommendation is the flip's original target, checked
+-- as still selling; FLIP_TARGET_UNSUPPORTED = flip mode, but the original
+-- target was not supported (or could not be checked), so the recommendation
+-- is the current exit price; USER_FLIP_TARGET = you posted at the original
+-- target with the "Flip price" button, against the recommendation.
 Journal.CODES = {
     "BASE_UNDERCUT", "APP_PRICE", "WALL", "WALL_CAPPED_P75", "FLOOR_WAIT", "RESERVE_WAIT",
     "CRAFT_FLOOR_WAIT", "CRAFT_FLOOR_RAISE", "GEAR_POST", "GEAR_VENDOR", "GEAR_DE", "GEAR_WAIT",
     "NO_DATA", "STALE_DATA", "SEARCH_INCOMPLETE", "USER_PRICE", "USER_MODE",
     "FLOOR_RAISE", "FLIP_RESALE", "APP_QUEUE_PRICE", "NEVER_BELOW",
     "USER_DURATION", "USER_QUANTITY", "SETTINGS_CHANGED",
+    "FLIP_TARGET_UNSUPPORTED", "USER_FLIP_TARGET",
 }
 
 -- Which code a reason of Data.Suggest (and of UI:ApplySuggestion) stands
 -- for: the reasons are fixed sentences, matched in this order.
 Journal.REASON_CODES = {
+    { "original target of the flip %(.-%) not used", "FLIP_TARGET_UNSUPPORTED" },
     { "^gear:", "GEAR_POST" },
     { "^Sell it to a vendor", "GEAR_VENDOR" },
     { "^Disenchant it", "GEAR_DE" },
@@ -229,11 +237,13 @@ Journal.REASON_CODES = {
     { "app recommended price", "APP_PRICE" },
     { "app price for", "APP_PRICE" },
     { "app median sale price", "APP_PRICE" },
-    { "resale", "FLIP_RESALE" },
-    { "flip", "FLIP_RESALE" },
+    { "flip resale price", "FLIP_RESALE" },
     { "sell queue", "APP_QUEUE_PRICE" },
     { "^No app price and no auctions", "NO_DATA" },
     { "still reading the auctions", "SEARCH_INCOMPLETE" },
+    -- review R-01: no automatic price until the live auctions answer
+    { "^Checking live market", "SEARCH_INCOMPLETE" },
+    { "^Could not check the live market", "SEARCH_INCOMPLETE" },
 }
 
 -- What a reason sentence stands for, as up to 3 codes (nil: none known).
@@ -1842,6 +1852,10 @@ function Journal.Capture(p, rec, now)
         local codes = {}
         if c.rp and c.ap ~= c.rp then
             codes[#codes + 1] = "USER_PRICE"
+        end
+        -- decision 12: the original flip target, chosen with "Flip price"
+        if p.flipTarget and c.ap == p.flipTarget and c.ap ~= c.rp then
+            codes[#codes + 1] = "USER_FLIP_TARGET"
         end
         if c.rd and c.ad ~= c.rd then
             codes[#codes + 1] = "USER_DURATION"

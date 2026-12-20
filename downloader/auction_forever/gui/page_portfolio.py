@@ -7,7 +7,8 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout,
                                QWidget)
 
-from .. import fmt
+from .. import buylist, fmt, markets
+from .core import saved_text
 from .page import Page
 from .theme import colors
 from .widgets import Card, Col, DataTable, MoneyEdit, card_row, label
@@ -27,11 +28,13 @@ class TradeDialog(QDialog):
     """Units and prices of a purchase, a paper trade or a buy list entry."""
 
     def __init__(self, parent, title: str, name: str, units: int = 1, price: int = 0,
-                 resell: int = 0, kind: str = "buy"):
+                 resell: int = 0, kind: str = "buy", warning: str = ""):
         super().__init__(parent)
         self.setWindowTitle(title)
         form = QFormLayout(self)
         form.addRow(label(f"<b>{name}</b>"))
+        if warning:
+            form.addRow(label(warning, wrap=True))
         self.units = QSpinBox(minimum=0 if kind == "shopping" else 1, maximum=1_000_000)
         self.units.setValue(max(units, 0 if kind == "shopping" else 1))
         if kind == "shopping":
@@ -48,12 +51,27 @@ class TradeDialog(QDialog):
                               " bought that many units at the resale price or more.",
                               muted=True, wrap=True))
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        if warning:
+            buttons.button(QDialogButtonBox.Ok).setText("Add anyway")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
 
     def values(self) -> tuple[int, int, int]:
         return self.units.value(), self.price.value(), self.resell.value()
+
+
+def skip_reason(row: dict) -> str:
+    """Why Flips marks this row Skip ("" for a recommended flip or a row that
+    is not a flip): adding it is a manual exception (report 45 decision 7)."""
+    if row.get("decision") != "Skip":
+        return ""
+    return str(row.get("flip_why") or "it fails a flip check (see Why not)")
+
+
+def exception_note(reason: str) -> str:
+    """The note kept with a manual exception (my_shopping.note)."""
+    return f"Manual exception (added anyway): {reason}"[:500] if reason else ""
 
 
 def trade(page: Page, row: dict, kind: str) -> bool:
@@ -66,14 +84,20 @@ def trade(page: Page, row: dict, kind: str) -> bool:
     units = int(row.get("flip_units") or row.get("vendor_units") or row.get("buy_units") or 1)
     price = int(row.get("flip_max_buy") or row.get("min_price_now") or row.get("buy") or 0)
     resell = int(row.get("flip_resell") or row.get("sell") or row.get("sell_price") or 0)
-    dialog = TradeDialog(page, titles[kind], row.get("name") or "", units, price, resell, kind)
+    skipped = skip_reason(row) if kind == "shopping" else ""
+    warning = (f"The app does not recommend this flip: {skipped}<br>Adding it is your own"
+               " decision (a manual exception): the reason is kept in the entry's note."
+               if skipped else "")
+    dialog = TradeDialog(page, titles[kind], row.get("name") or "", units, price, resell, kind,
+                         warning)
     if dialog.exec() != QDialog.Accepted:
         return False
     units, price, resell = dialog.values()
     region = page.data.region
     if kind == "shopping":
         shared.store.add_shopping(region, market, row["item_id"], row.get("suffix") or "",
-                                  price, units or None, resell or None)
+                                  price, units or None, resell or None,
+                                  note=exception_note(skipped))
     else:
         shared.store.add_buy(region, market, row["item_id"], row.get("suffix") or "", units,
                              price, paper=kind == "paper", target_price=resell or None)
@@ -129,7 +153,7 @@ class PortfolioPage(Page):
             Col("updated_at", "Seen", "time"),
         ], self.prefs, row_menu=lambda _r: [
             ("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
-                r["item_id"], r.get("suffix"))),
+                r["item_id"], r.get("suffix"), r.get("units"), market=r.get("sell_market"))),
             ("Sell (posting assistant)", lambda r: shared.open_item(
                 r["item_id"], r.get("suffix"), "assistant"))])
         self.days = DataTable("pf_days", [
@@ -166,10 +190,23 @@ class PortfolioPage(Page):
                 " download", 120),
             Col("listed_units", "Listed", "num", "Units listed at the last download"),
             Col("added_at", "Added", "time"),
+            Col("note", "Note", tip="Your note; a flip that Flips marked Skip and you added"
+                " anyway says so here, with the reason (a manual exception)", width=220),
         ], self.prefs, row_menu=lambda _r: [("Remove from the buy list",
                                              lambda r: self._remove_shopping(r))])
         self.shopping.set_style(self._shopping_style)
         self.shopping.model.checked_changed.connect(self._shopping_buttons)
+        # PR B1: exactly what the next export sends (buylist.prepared)
+        self.prepared = DataTable("pf_prepared", [
+            Col("group", "Group", tip="Added by you, For crafting, Flips (automatic), or Held"
+                " back (not sent) with the reason", width=150),
+            Col("name", "Item", width=210), Col("market", "Auction house"),
+            Col("maxPrice", "Most to pay", "money", width=120),
+            Col("units", "Units", "num"), Col("resell", "Resell at", "money", width=120),
+            Col("reason", "Why held back", width=420),
+        ], self.prefs)
+        self.prepared.set_empty("Nothing would be sent to the Buy tab of Price Broker Forever"
+                                " with the next export.")
         self.buys = DataTable("pf_buys", [
             Col("name", "Item", width=210), Col("bought_at", "When", "time"),
             Col("quantity", "Units", "num"), Col("unit_price", "Price", "money", width=115),
@@ -187,7 +224,8 @@ class PortfolioPage(Page):
                                 " choose Add to the buy list.")
         self.buys.set_empty("No purchase recorded. Buy in the Broker Buy tab of the game, or"
                             " record one here or from Buy, Flips.")
-        for table in (self.holdings, self.items, self.paper, self.shopping, self.buys):
+        for table in (self.holdings, self.items, self.paper, self.shopping, self.buys,
+                      self.prepared):
             table.activated.connect(lambda r: shared.open_item(r["item_id"], r.get("suffix")))
         shop = QWidget()
         lay = QVBoxLayout(shop)
@@ -222,6 +260,21 @@ class PortfolioPage(Page):
         bar.addWidget(self.shop_info)
         lay.addLayout(bar)
         lay.addWidget(self.shopping, 1)
+        sent = QWidget()
+        lay = QVBoxLayout(sent)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.addWidget(label("What the next export writes for the Buy tab of Price Broker"
+                            " Forever (Data.lua), exactly, and what is held back with the"
+                            " reason. The game gets it after the next export (Send to addon,"
+                            " or by itself after a download) and /reload.", muted=True,
+                            wrap=True))
+        self.prepared_info = label(muted=True, wrap=True)
+        lay.addWidget(self.prepared_info)
+        lay.addWidget(self.prepared, 1)
+        self.buy_tabs = QTabWidget()
+        self.buy_tabs.addTab(shop, "Your buy list")
+        self.buy_tabs.addTab(sent, "Prepared for addon")
+        shop = self.buy_tabs
         held = QWidget()
         lay = QVBoxLayout(held)
         lay.setContentsMargins(0, 6, 0, 0)
@@ -265,7 +318,8 @@ class PortfolioPage(Page):
     def _load(self, params):
         market, days, character = params
         return (self.data.portfolio(market, days, character), named(self.data.shopping()),
-                named(self.data.buys()), self.data.broker_status())
+                named(self.data.buys()), self.data.broker_status(),
+                self.data.prepared_for_addon(self.prefs["home_market"] or ""))
 
     def _character_chosen(self) -> None:
         self.prefs["bags_character"] = self.character.currentData() or ""
@@ -287,7 +341,7 @@ class PortfolioPage(Page):
         self.character.blockSignals(False)
 
     def _show(self, result) -> None:
-        pf, shopping, buys, broker = result
+        pf, shopping, buys, broker, prepared = result
         self._fill_characters(pf.characters)
         self.broker.setText(broker)
         s = pf.summary
@@ -320,10 +374,39 @@ class PortfolioPage(Page):
             r["for_sale_text"] = FOR_SALE_TEXT[r.get("for_sale") or "no"]
         self.shopping.set_rows(shopping)
         self._shopping_buttons()
+        self._show_prepared(prepared)
         self.buys.set_rows([b for b in buys if not b["paper"]])
         who = self.character.currentData()
         self.count.setText(f"{len(pf.holdings):,} items held" + (f" by {who}" if who else "")
                            + f"  ·  {len(shopping)} on the buy list")
+
+    def _show_prepared(self, prepared: dict) -> None:
+        """The Prepared for addon tab (buylist.prepared)."""
+        rows = []
+        titles = dict(buylist.GROUPS)
+        counts = []
+        for key, title in buylist.GROUPS:
+            group = prepared["groups"].get(key) or []
+            counts.append(f"{title}: {len(group)}")
+            for r in group:
+                rows.append({**r, "item_id": r["itemID"], "group": titles[key],
+                             "market": markets.name(r["market"]),
+                             "name": (f"{r.get('name') or 'Item ' + str(r['itemID'])}"
+                                      + (f" {r['suffix']}" if r.get("suffix") else "")),
+                             "reason": r.get("reason") or ""})
+        self.prepared.set_rows(rows)
+        auto = ("Automatic flips: locked (product owner decision, report 45): none is sent,"
+                " whatever the setting says; candidates are listed as held back"
+                if prepared.get("locked") else
+                "Automatic flips: on (only those that pass every guarantee)"
+                if prepared.get("auto") else
+                "Automatic flips: off (Settings, Flipping, \"Send clear flips to the Buy tab"
+                " by themselves\")")
+        at = prepared.get("last_written")
+        written = (f"Data.lua last written by the app: {fmt.time_text(at)} (written is not"
+                   " loaded: the game reads it at the next /reload)" if at else
+                   "The app has not recorded writing Data.lua yet.")
+        self.prepared_info.setText("  ·  ".join(counts) + "<br>" + auto + "<br>" + written)
 
     def _delete_buy(self, row) -> None:
         self.shared.store.remove_buy(row["id"])
@@ -363,30 +446,38 @@ class PortfolioPage(Page):
                                     QMessageBox.No) == QMessageBox.Yes
 
     def _remove_entries(self, rows: list[dict]) -> None:
-        for r in rows:
-            self.shared.store.remove_shopping(self.data.region, r["market"], r["item_id"],
-                                              r.get("suffix") or "")
+        with self.shared.sync.batch():   # one export for them all (report 45 C1)
+            for r in rows:
+                self.shared.store.remove_shopping(self.data.region, r["market"], r["item_id"],
+                                                  r.get("suffix") or "")
         if rows:
-            self.shop_info.setText(f"{len(rows)} removed from the buy list.")
+            from .. import buylist
+            self.shop_info.setText(f"{len(rows)} removed from the buy list."
+                                   f" {saved_text(self.shared.store)} "
+                                   + buylist.exclusion_note())
         self.refresh()
 
     def _remove_checked(self) -> None:
         self._remove_entries(self.shopping.checked())
 
     def _remove_unlisted(self) -> None:
+        from .. import buylist
         rows = [r for r in self.shopping.rows() if r.get("for_sale") == "no"]
         if rows and self._confirm(
                 "Remove not for sale",
                 f"Remove the {len(rows)} entries that were not listed in their auction house"
-                " at the last download?\n\nEntries listed above your limit are kept."):
+                " at the last download?\n\nEntries listed above your limit are kept.\n\n"
+                + buylist.exclusion_note()):
             self._remove_entries(rows)
 
     def _clear_shopping(self) -> None:
+        from .. import buylist
         rows = self.shopping.rows()
         if rows and self._confirm(
                 "Clear buy list",
-                f"Remove all {len(rows)} entries of the buy list?\n\nThe flips the app finds"
-                " by itself are not part of this list and stay in the game's Buy tab."):
+                f"Remove all {len(rows)} entries of the buy list?\n\n"
+                + buylist.exclusion_note()
+                + " Buy list, Prepared for addon shows what the next export sends."):
             self._remove_entries(rows)
 
     def _add_buy(self) -> None:
@@ -400,6 +491,8 @@ class PortfolioPage(Page):
 
     def main_table(self):
         current = self.tabs.currentWidget()
+        if current is self.buy_tabs:
+            return self.prepared if self.buy_tabs.currentIndex() == 1 else self.shopping
         if isinstance(current, DataTable):
             return current
         return self.holdings if self.holdings.parentWidget() is current else self.shopping

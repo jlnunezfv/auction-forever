@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCheckBox, QComboB
                                QLabel, QLayout, QLineEdit, QMessageBox, QPushButton, QScrollArea,
                                QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
-from .. import addon_install, broker_export, datamove, dbfiles, ingame, tuning
+from .. import addon_install, broker_export, datamove, dbfiles, ingame, listsync, tuning
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .settings_analysis import DOT, AnalysisTab, matches
@@ -142,7 +142,20 @@ class SettingsPage(Page):
         self.fields["parallel_downloads"] = QSpinBox(minimum=0, maximum=100)
         self.fields["parallel_downloads"].setSpecialValueText("all at once")
         self.fields["keep_snapshots_days"] = QSpinBox(maximum=3650, suffix=" days")
-        self.fields["keep_snapshots_days"].setSpecialValueText("keep all")
+        self.fields["keep_snapshots_days"].setSpecialValueText("never (keep in data folder)")
+        self.fields["keep_snapshots_days"].setToolTip(
+            "Raw downloads (.json.gz) of every auction house (yours included) older than this"
+            " many days are moved after each download to the Archive folder (Settings >"
+            " Files > Archive folder; empty = archive/market-data inside the data folder):"
+            " each file on its own is copied, checked (sha256) and recorded in manifest.jsonl"
+            " there before it leaves the data folder. Nothing is deleted: only day folders"
+            " left empty are removed, and the database (price history) is not changed. If"
+            " the archive cannot take a file (drive missing, no space, no permission) it stays"
+            " in the data folder and is tried again at most once a day (Maintenance shows the"
+            " last run). At most 500 files or about a minute per download, the rest after the"
+            " next ones. Maintenance > Restore from archive puts files back (they then stay 7"
+            " days); it does not rebuild deleted database records. 0 = never archive"
+            " automatically (keep them in the data folder).")
         self.fields["history_enabled"] = QCheckBox("Keep the price and sales history")
         self.fields["keep_auction_days"] = QSpinBox(maximum=3650, suffix=" days")
         self.fields["keep_auction_days"].setSpecialValueText("keep all")
@@ -164,7 +177,7 @@ class SettingsPage(Page):
             " average of its hours). The charts of older days show one point per day.")
         form.addRow("Download every", self.fields["interval_minutes"])
         form.addRow("Houses at the same time", self.fields["parallel_downloads"])
-        form.addRow("Delete raw downloads after", self.fields["keep_snapshots_days"])
+        form.addRow("Archive raw downloads after", self.fields["keep_snapshots_days"])
         form.addRow("", self.fields["history_enabled"])
         form.addRow("Delete single ended auctions after", self.fields["keep_auction_days"])
         form.addRow("Keep whole in-game scans for", self.fields["keep_ingame_days"])
@@ -214,6 +227,21 @@ class SettingsPage(Page):
         backup_row.addWidget(browse_backup)
         backup_row.addWidget(self.backup_button)
         form.addRow("Backup folder", backup_row)
+        self.fields["archive_dir"] = QLineEdit()
+        self.fields["archive_dir"].setPlaceholderText("empty = archive/market-data inside the"
+                                                      " data folder")
+        self.fields["archive_dir"].setToolTip(
+            "Where Maintenance > Archive historical market data moves the raw downloads of"
+            " the other auction houses, and where 'Archive raw downloads after' and Delete"
+            " selected... (Database management) move old or deleted raw downloads (with a"
+            " manifest and a README on how to put them back). Another drive is fine. The app"
+            " never deletes archived files.")
+        browse_archive = QPushButton("Browse...")
+        browse_archive.clicked.connect(self._browse_archive)
+        archive_row = QHBoxLayout()
+        archive_row.addWidget(self.fields["archive_dir"])
+        archive_row.addWidget(browse_archive)
+        form.addRow("Archive folder", archive_row)
         self.backup_status = label("", muted=True, wrap=True)
         form.addRow("", self.backup_status)
         export_button = QPushButton("Export settings...")
@@ -255,8 +283,8 @@ class SettingsPage(Page):
                           " as Other. Automatic = the house your in-game scans match.",
                           wrap=True))
         self.fields["only_my_house"] = QCheckBox(
-            "Keep only my house (the others are not downloaded; their stored data is deleted"
-            " at the next start, after a backup)")
+            "Download only my house (the others are no longer downloaded; their stored"
+            " history is kept: deleting it is a separate action in Maintenance)")
         form.addRow(self.fields["only_my_house"])
         self.home_houses: dict[str, QComboBox] = {}
         for faction in FACTIONS:
@@ -564,55 +592,88 @@ class SettingsPage(Page):
 
     def send_broker_prices(self, on_done=None) -> None:
         """Write the prices and the buy and craft lists for Price Broker Forever;
-        on_done(ok, text) when it ends (or cannot start)."""
-        tell = on_done or (lambda _ok, _text: None)
+        on_done(ok, text, kind) when it ends (or cannot start). The one export
+        of the window: the Send buttons and every change of a list or setting
+        (listsync.py) come here, always with the budget of the budget picker.
+        kind (listsync): written, stale (a newer Data.lua is there), stale_settings,
+        busy (try again later), setup (folder) or failed."""
+        tell = on_done or (lambda *_a: None)
+        job = self._export_job()
+        if isinstance(job, tuple):
+            tell(*job)
+            return
+        self.broker_status.setText("Writing the prices...")
+
+        def done(result):
+            self._show_broker()
+            ok, text, _kind = result
+            if not ok:
+                self.broker_status.setText("Not sent: " + text)
+            tell(*result)
+
+        def broke(message):
+            self.broker_status.setText(message)
+            tell(False, message, listsync.FAILED)
+
+        self.shared.run_task("Sending prices to Price Broker Forever", job, done, broke,
+                             text="writing the prices")
+
+    def export_now(self) -> tuple:
+        """send_broker_prices on this thread, for the last export before the
+        app quits: (ok, text, kind)."""
+        job = self._export_job()
+        if isinstance(job, tuple):
+            return job
+        result = job(None)
+        self._show_broker()
+        return result
+
+    def _export_job(self):
+        """work(report) -> (ok, text, kind) for the current settings, or
+        (False, problem, kind) when it cannot start."""
         folder = self._broker_folder()
         problem = broker_export.check_folder(folder)
         if problem:
             self.broker_status.setText(problem)
-            tell(False, problem)
-            return
+            return False, problem, listsync.SETUP
         if self.shared.busy("Preparing the database"):
-            tell(False, "the app is still preparing the database; the addon gets the data by"
-                        " itself when it finishes.")
             self.broker_status.setText(
                 "The app is still preparing the database (see the status bar): the selling"
                 " statistics are being computed. The prices are sent to the addon by"
                 " themselves when it finishes.")
-            return
+            return (False, "the app is still preparing the database; the addon gets the data by"
+                           " itself when it finishes.", listsync.BUSY)
         get = self.shared.actions.get("config")
         region = get().region if get else "eu"
         home = self.prefs["home_market"]
+        try:   # report 45 F3: every export of the window keeps the budget
+            budget = int(self.prefs["flip_budget"] or 0)
+        except (KeyError, TypeError, ValueError):
+            budget = 0
+        sync = getattr(self.shared, "sync", None)
+        # read here, on the window's thread, before the export reads anything
+        settings_rev = sync.settings_rev if sync is not None else None
         db_path = self.data.db_path
-        self.broker_status.setText("Writing the prices...")
 
         def work(_report):
             import sqlite3
             try:
                 conn = dbfiles.connect_ro(db_path, timeout=30)
                 try:
-                    result = broker_export.export(conn, region, folder, home)
+                    result = broker_export.export(conn, region, folder, home, budget=budget,
+                                                  settings_rev=settings_rev)
                 finally:
                     conn.close()
+            except listsync.StaleExport as exc:   # not a failure: a newer file is there
+                if exc.settings:
+                    return False, str(exc), listsync.STALE_SETTINGS
+                return False, str(exc), listsync.STALE
             except (broker_export.ExportError, OSError, sqlite3.Error) as exc:
                 broker_export.save_status(db_path.parent, None, str(exc))
-                return False, str(exc)
+                return False, str(exc), listsync.FAILED
             broker_export.save_status(db_path.parent, result)
-            return True, result.text()
-
-        def done(result):
-            self._show_broker()
-            ok, text = result
-            if not ok:
-                self.broker_status.setText("Not sent: " + text)
-            tell(ok, text)
-
-        def broke(message):
-            self.broker_status.setText(message)
-            tell(False, message)
-
-        self.shared.run_task("Sending prices to Price Broker Forever", work, done, broke,
-                             text="writing the prices")
+            return True, result.text(), listsync.WRITTEN
+        return work
 
     def check_broker(self) -> None:
         """Like the scanner's button: installed version, newest version, update?"""
@@ -914,6 +975,12 @@ class SettingsPage(Page):
         if path:
             self.fields["backup_dir"].setText(path)
 
+    def _browse_archive(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Archive folder",
+                                                self.fields["archive_dir"].text())
+        if path:
+            self.fields["archive_dir"].setText(path)
+
     def _export_settings(self) -> None:
         path, _f = QFileDialog.getSaveFileName(self, "Export settings",
                                                "auction-forever-settings.json",
@@ -973,6 +1040,7 @@ class SettingsPage(Page):
         f["keep_hourly_days"].setValue(int(cfg.keep_hourly_days))
         f["data_dir"].setText(cfg.data_dir)
         f["backup_dir"].setText(cfg.backup_dir)
+        f["archive_dir"].setText(cfg.archive_dir)
         self._show_backup()
         self._show_usage()
         f["addon_export_path"].setText(cfg.addon_export_path)
@@ -1037,8 +1105,11 @@ class SettingsPage(Page):
 
     def _home_market_picked(self, _index=None) -> None:
         market = self.home_market.currentData() or ""
+        changed = market != (self.prefs["home_market"] or "")
         self.prefs["home_market"] = market
         self.shared.set_context(market or self.data.home_market())
+        if changed and hasattr(self.shared, "settings_changed"):
+            self.shared.settings_changed()   # Data.lua's homeMarket (report 45 C1)
 
     def values(self, cfg):
         """A copy of cfg with the values of the form."""
@@ -1058,6 +1129,7 @@ class SettingsPage(Page):
             keep_hourly_days=f["keep_hourly_days"].value(),
             data_dir=cfg.data_dir,  # changed only by Move data...
             backup_dir=f["backup_dir"].text().strip(),
+            archive_dir=f["archive_dir"].text().strip(),
             addon_export_path=f["addon_export_path"].text().strip(),
             wow_addons_path=f["wow_addons_path"].text().strip(),
             wow_savedvariables_path=f["wow_savedvariables_path"].text().strip(),

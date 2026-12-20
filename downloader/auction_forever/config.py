@@ -76,16 +76,23 @@ class Config:
     home_houses: dict = field(
         default_factory=lambda: {"alliance": 0, "horde": 0, "neutral": 0}
     )
-    # Keep only your own auction house of each faction once it is known:
-    # the other houses of the faction are no longer downloaded and what was
-    # stored of them is deleted at the next start (backup first).
+    # Download only your own auction house of each faction once it is known:
+    # the other houses of the faction are no longer downloaded. Nothing stored
+    # is ever deleted because of this setting (UX-PO-05); deleting the other
+    # houses' history is a manual action in Maintenance, with a preview.
     only_my_house: bool = True
     # Where to save data. Relative paths are relative to the app folder.
     data_dir: str = "data"
     # Where the automatic database backups go (backup.py). Empty = <data>/backups.
     # Another drive is safer (and needed when the data drive is nearly full).
     backup_dir: str = ""
-    # Raw snapshots (.json.gz) older than this are deleted. 0 keeps everything.
+    # Where "Archive historical market data" (Maintenance, archive.py) moves the raw
+    # downloads of the other auction houses. Empty = <data>/archive/market-data.
+    # Another drive is fine; archived files are never deleted by the app.
+    archive_dir: str = ""
+    # Raw snapshots (.json.gz) older than this many days are moved to the archive
+    # folder (archive_dir, with a manifest; archive.archive_old_downloads), never
+    # deleted. 0 keeps everything in the data folder.
     keep_snapshots_days: int = 3
     # Price/sales history in data/history.db (SQLite).
     history_enabled: bool = True
@@ -181,12 +188,21 @@ HELP = {
                           ' 0 or "all" = all at once (each can use a few hundred MB of memory)',
     "rulesets": "Kinds of servers to download (true = download)",
     "factions": "Auction houses to download (true = download)",
-    "only_my_house": "Once your auction house of a faction is known, download and keep only it"
-                     " (the other houses of the faction are deleted at the next start, backup first)",
+    "only_my_house": "Once your auction house of a faction is known, download only it (the"
+                     " other houses of the faction are no longer downloaded; what is stored of"
+                     " them is kept: deleting it is a separate action in Maintenance)",
     "home_houses": "Your own auction house of each faction (house id); 0 = automatic, the one"
                    " your in-game scans match. The other houses of the faction are other servers",
     "data_dir": "Folder for the downloaded data; a relative path is inside the app folder",
-    "keep_snapshots_days": "Delete raw downloads (.json.gz) older than this many days; 0 = keep all",
+    "archive_dir": "Folder for the archive of historical market data (Maintenance > Archive"
+                   " historical market data); empty = archive/market-data inside the data folder",
+    "keep_snapshots_days": "Archive raw downloads after: raw downloads (.json.gz) of every"
+                           " auction house, yours included, older than this many days are"
+                           " moved one by one to the archive folder (archive_dir, checked copy"
+                           " recorded in its manifest.jsonl), never deleted; only day folders"
+                           " left empty are removed; the database is not changed; restored"
+                           " files stay 7 days; 0 = never archive automatically (keep them in"
+                           " the data folder)",
     "history_enabled": "Keep the price and sales history in data/history.db",
     "keep_auction_days": "Delete single ended auctions from the history after this many days"
                          " (price and sales summaries are kept); 0 = keep all",

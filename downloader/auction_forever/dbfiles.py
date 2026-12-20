@@ -68,7 +68,7 @@ ADDON_TABLES = (
     "ev_trace_collision", "ev_file_state", "test_result_hist", "tc_event", "tc_run",
     "tc_run_rev", "tc_def", "tc_conflict", "tc_rejected", "tc_file_state", "tc_plan",
     "tc_package", "tc_review", "tc_acceptance",
-    "sync_import_log", "sync_publish_log", "my_won_mails")
+    "sync_import_log", "sync_publish_log", "my_won_mails", "buy_exclusions", "list_sync")
 
 
 @dataclass(frozen=True)

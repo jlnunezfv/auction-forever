@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from .. import (addonjob, background, backup, compact, dbfiles, fmt, freshness,
-                homehouse, statsjob)
+                homehouse, listsync, statsjob)
 from .. import settings as settings_paths
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
@@ -59,7 +59,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     app.setWindowIcon(icon)
 
     state = {}
-    state["cfg"], state["problems"] = load_valid_config(cfg_file)
+    # report 45 C1: the settings revision is read before the settings and kept
+    # with them (listsync.load_settings)
+    state["cfg"], state["problems"], settings_rev = listsync.load_settings(
+        load_valid_config, cfg_file, lambda c: c.data_path(base) / "history.db")
     cfg = state["cfg"]
     # Three independent background jobs, each in its own process
     # (background.py): downloads, statistics, addon import.
@@ -87,7 +90,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     apply_theme(app, prefs["theme"])
 
     tray_ok = QSystemTrayIcon.isSystemTrayAvailable()
-    shared = Shared(db_path, prefs, region=cfg.region)
+    shared = Shared(db_path, prefs, region=cfg.region, settings_rev=settings_rev)
     logging.getLogger("auction_forever").addHandler(UiLogHandler(shared))  # the Log page
     shared.wowhead_seconds = cfg.wowhead_seconds
     window: MainWindow | None = None
@@ -123,6 +126,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         state["cfg"] = new_cfg
         state["problems"] = []
         tuning.apply(new_cfg.analysis)
+        # report 45 C1: Data.lua is written with these settings now; an export
+        # made with the ones before (a statistics run started earlier) never
+        # replaces it
+        shared.settings_changed()
         shared.set_log_seconds(background.LOG_SECONDS)
         scheduler.reload(make_downloader(new_cfg), new_cfg.interval_minutes)
         shared.wowhead_seconds = new_cfg.wowhead_seconds
@@ -143,6 +150,15 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         status("Settings reloaded.")
 
     def save_settings(new_cfg) -> str:
+        from .. import archive
+
+        # a new archive folder is checked (an old one is refused when archiving)
+        problem = new_cfg.archive_dir != state["cfg"].archive_dir and \
+            archive.archive_root_problem(
+                new_cfg.data_path(base),
+                archive.archive_folder(new_cfg.data_path(base), new_cfg.archive_dir, base))
+        if problem:
+            return "Archive folder: " + problem
         try:
             save_config(new_cfg, cfg_file)
         except OSError as exc:
@@ -187,15 +203,211 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                         lambda text: (status(text), shared.data_changed.emit()))
 
     def delete_downloads(scan_ids: list[int]):
-        status(f"Deleting {len(scan_ids):,} download(s)...")
+        """Database management > Delete selected... (PO review 20-12): a preview of the
+        real scope (raw files in the data folder, already archived, missing), two
+        confirmations, then download by download: its raw file archived and checked
+        BEFORE its rows are removed (scheduler.delete_downloads)."""
+        from .. import archive
+
+        title = "Delete downloads"
+        root = archive.archive_folder(data_dir, state["cfg"].archive_dir, base)
+
+        def find(report):
+            if not db_path.exists():
+                return None
+            report("checking the raw files of the selected downloads")
+            return scheduler.preview_delete_downloads(db_path, scan_ids, data_dir, root)
+
+        def ask(preview):
+            if preview is not None:
+                # downloads no longer in the database: an interrupted run had finished them
+                archive.forget_pending(data_dir, preview.not_found_ids)
+            if preview is None or preview.empty:
+                status(f"{title}: nothing to delete.")
+                QMessageBox.information(window, title, preview.text() if preview is not None
+                                        else "There is no database yet.")
+                return
+            if preview.problem:
+                status(f"{title}: refused, {preview.problem}")
+                QMessageBox.warning(window, title, preview.text())
+                return
+            if QMessageBox.warning(
+                    window, title, preview.text() + "\n\nDelete these downloads?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                status(f"{title}: cancelled, nothing deleted.")
+                return
+            if QMessageBox.warning(
+                    window, f"{title}: are you sure?",
+                    f"The prices of up to {len(preview.scans):,} download(s) are removed from"
+                    " the database for good (restoring their raw files later does not bring"
+                    " these records back).\n\nReally delete them?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                status(f"{title}: cancelled, nothing deleted.")
+                return
+
+            def work(report):
+                _n, result = scheduler.delete_downloads(db_path, preview.ids, data_dir, report,
+                                                        archive_root=root, preview=preview)
+                return result.text()
+
+            status(f"Deleting {len(preview.scans):,} download(s)...")
+            shared.run_task(f"Deleting {len(preview.scans):,} download(s)", work,
+                            lambda text: (status(text), shared.data_changed.emit()))
+
+        shared.run_task("Checking downloads to delete", find, ask,
+                        lambda message: status(f"{title}: {message}"))
+
+    def delete_other_houses():
+        """Manual deletion of the other houses of your factions (UX-PO-05): a
+        preview first, one confirmation, then exactly what the preview listed."""
+        cfg = state["cfg"]
+        title = "Remove other auction houses from the database"
+
+        def find(report):
+            if not db_path.exists():
+                return None
+            report("listing what would be deleted")
+            return homehouse.preview_other_houses(db_path, cfg.region, cfg.home_houses,
+                                                  backup_dir())
+
+        def ask(preview):
+            if preview is None or preview.empty:
+                text = preview.text() if preview is not None else "There is no database yet."
+                status(f"{title}: nothing to delete.")
+                QMessageBox.information(window, title, text)
+                return
+            # one confirmation (PO 20-12): the rows can be restored from the checked
+            # backup and the raw downloads are kept, so no typed confirmation here
+            if QMessageBox.warning(
+                    window, title, preview.text() + "\n\nRemove these rows from the database?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                status(f"{title}: cancelled, nothing deleted.")
+                return
+
+            def work(report):
+                with scheduler.locked(report):
+                    return homehouse.delete_other_houses(db_path, preview, cfg.home_houses,
+                                                         backup_dir(), confirmed=True,
+                                                         progress=report)
+
+            shared.run_task("Deleting other auction houses", work,
+                            lambda text: (status(text), shared.data_changed.emit()))
+
+        shared.run_task("Listing other auction houses", find, ask,
+                        lambda message: status(f"{title}: {message}"))
+
+    def archive_market_data(older_than_days: int = 0):
+        """Archive of the other houses' raw downloads (PO 20-12, action B): an exact
+        preview first, one confirmation, then copy + check + manifest before each
+        original is removed. The database is not touched."""
+        from .. import archive
+
+        cfg = state["cfg"]
+        title = "Archive historical market data"
+        root = archive.archive_folder(data_dir, cfg.archive_dir, base)
+
+        def find(report):
+            if not db_path.exists():
+                return None
+            report("listing the raw downloads to archive")
+            return archive.preview_archive(db_path, cfg.region, cfg.home_houses, root,
+                                           older_than_days)
+
+        def ask(preview):
+            if preview is None or preview.empty:
+                text = preview.text() if preview is not None else "There is no database yet."
+                status(f"{title}: nothing to archive.")
+                QMessageBox.information(window, title, text)
+                return
+            if preview.problem:
+                status(f"{title}: refused, {preview.problem}")
+                QMessageBox.warning(window, title, preview.text())
+                return
+            if not preview.enough_space:
+                status(f"{title}: not enough free space in {root}.")
+                QMessageBox.warning(window, title, preview.text())
+                return
+            if QMessageBox.question(
+                    window, title, preview.text() + "\n\nArchive these files?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                status(f"{title}: cancelled, nothing moved.")
+                return
+
+            def work(report):
+                with scheduler.locked(report):
+                    result = archive.archive_market_data(db_path, preview, cfg.home_houses,
+                                                         confirmed=True, progress=report)
+                return result.text(str(root))
+
+            shared.run_task("Archiving market data", work,
+                            lambda text: (status(text), shared.data_changed.emit()))
+
+        shared.run_task("Listing raw downloads to archive", find, ask,
+                        lambda message: status(f"{title}: {message}"))
+
+    def restore_archive(houses: str = "", from_date: str = "", to_date: str = ""):
+        """Copies archived raw downloads back (archive.restore): a preview first, one
+        confirmation, then exactly the previewed files, alone (scheduler.locked)."""
+        from .. import archive
+
+        cfg = state["cfg"]
+        title = "Restore from archive"
+        root = archive.archive_folder(data_dir, cfg.archive_dir, base)
+        flt, problem = archive.restore_filter(cfg.region, houses, from_date, to_date)
+        if problem:
+            QMessageBox.warning(window, title, problem)
+            return
+
+        def find(report):
+            return archive.preview_restore(root, data_dir, flt, report)
+
+        def ask(preview):
+            text = preview.text()
+            if preview.empty:
+                status(f"{title}: nothing to restore.")
+                QMessageBox.information(window, title, text)
+                return
+            if cfg.keep_snapshots_days > 0:
+                text += (f"\n\nNote: 'Archive raw downloads after' is {cfg.keep_snapshots_days}"
+                         f" day(s): restored files stay in the data folder for"
+                         f" {archive.RESTORED_GRACE_DAYS} days; after that, those older than"
+                         f" {cfg.keep_snapshots_days} day(s) go back to the archive after the"
+                         " next download. Set it to 0 (keep in the data folder) to keep them"
+                         " there.")
+            if QMessageBox.question(
+                    window, title, text + "\n\nCopy these files back?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                status(f"{title}: cancelled, nothing copied.")
+                return
+
+            def work(report):
+                with scheduler.locked(report):
+                    return archive.restore(root, data_dir, flt, report,
+                                           expected=preview.to_restore).text()
+
+            shared.run_task("Restoring from archive", work,
+                            lambda text: (status(text), shared.data_changed.emit()))
+
+        shared.run_task("Listing archived files", find, ask,
+                        lambda message: status(f"{title}: {message}"))
+
+    def verify_archive():
+        """Checks the archive against its manifest; reads only."""
+        from .. import archive
+
+        root = archive.archive_folder(data_dir, state["cfg"].archive_dir, base)
 
         def work(report):
-            scans, files = scheduler.delete_downloads(db_path, scan_ids, data_dir, report)
-            return (f"Deleted {scans:,} download(s)"
-                    + (f" and {files:,} raw file(s)." if files else "."))
+            with scheduler.locked(report):  # not while an archive run writes to it
+                return archive.verify(root, report)
 
-        shared.run_task(f"Deleting {len(scan_ids):,} download(s)", work,
-                        lambda text: (status(text), shared.data_changed.emit()))
+        def done(result):
+            status(result.text())
+            show = QMessageBox.information if result.clean else QMessageBox.warning
+            show(window, "Verify archive", f"{root}\n\n{result.text()}")
+
+        shared.run_task("Verifying the archive", work, done,
+                        lambda message: status(f"Verify archive: {message}"))
 
     def unify_database():
         status("Unify auction houses: checking the stored downloads (waits for a running"
@@ -258,8 +470,12 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             report(text, done, total)
 
     def stats_work(cancel):
+        # report 45 C1: the revision first, then the settings (a change saved in
+        # between makes the run's export older, never newer, than it is)
+        settings_rev = shared.sync.settings_rev
         return stats_job.run({"db_path": str(db_path), "cfg": state["cfg"],
-                              "base_dir": str(base)}, progress=stats_progress, cancel=cancel)
+                              "base_dir": str(base), "settings_rev": settings_rev},
+                             progress=stats_progress, cancel=cancel)
 
     def stats_done(result, error: str) -> None:
         report = stats_state["report"]
@@ -277,6 +493,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         status(result.text())
         if result.more_pending:
             runners["stats"].request()
+        # report 45 C1: its export may have been left out (settings changed
+        # meanwhile) or have failed: the window sends what Data.lua misses
+        shared.sync.check()
         shared.data_changed.emit()  # the new statistics are published: read them again
         notify_flips_and_alerts()
 
@@ -369,6 +588,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             broker_imported()
             shared.mark_dirty("crafting")
             shared.mark_dirty("shuffle")
+        shared.sync.check()   # the import changed a list (report 45 C1): send it
         if getattr(result, "note_line", ""):
             shared.add_log(f"{time.strftime('%H:%M:%S')}  {result.note_line}")
         if getattr(result, "tsm_line", ""):
@@ -513,6 +733,14 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         old = prefs["old_data_dir"]
         if not old or not Path(old).exists() or shared.busy("Deleting the old data"):
             return
+        from .. import archive
+
+        also_keep = [archive.archive_folder(data_dir, state["cfg"].archive_dir, base),
+                     backup_dir()]
+        problem = datamove.delete_problem(Path(old), data_dir, also_keep)
+        if problem:
+            QMessageBox.warning(window, "Delete old copy", problem)
+            return
         size = datamove.size_text(datamove.folder_usage(Path(old))["total"])
         for text in (f"Delete the old data folder\n{old}\n({size})?\n\nThe app uses"
                      f" {data_dir} now.",
@@ -528,7 +756,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             window.pages["settings"].refresh()
 
         shared.run_task("Deleting the old data", lambda report: datamove.delete_folder(
-            Path(old), data_dir, report), done)
+            Path(old), data_dir, report, also_keep=also_keep), done,
+            lambda message: QMessageBox.warning(window, "Delete old copy", message))
 
     def restart():
         from PySide6.QtCore import QProcess
@@ -549,6 +778,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             job.stop()
 
     def quit_app():
+        # report 45 C1: changes still being saved or not sent yet: flush or ask
+        if not shared.quit_check(window):
+            return
         stop_background()
         if shared.crawler is not None:
             shared.crawler.stop()
@@ -597,6 +829,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "delete_old_data": delete_old_data,
         "clear_db": clear_database,
         "delete_downloads": delete_downloads,
+        "delete_other_houses": delete_other_houses,
+        "archive_market_data": archive_market_data,
+        "restore_archive": restore_archive,
+        "verify_archive": verify_archive,
         "unify": unify_database,
         "theme": set_theme,
         "toggle_theme": toggle_theme,
@@ -702,24 +938,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 text = backup.split_database(db_path, backup_dir(), report)
                 log.info(text)
                 shared.post(lambda: status(text))
-            # Only your own auction house is kept (homehouse.py): the data of the
-            # other houses of your factions is deleted, after a checked backup.
-            if getattr(state["cfg"], "only_my_house", False):
-                try:
-                    text = homehouse.keep_only_yours(db_path, state["cfg"].region,
-                                                     state["cfg"].home_houses, backup_dir(),
-                                                     report)
-                except (sqlite3.Error, OSError) as exc:
-                    log.exception("Deleting the other auction houses failed")
-                    text = f"The other auction houses were not deleted ({exc})."
-                if text:
-                    log.info(text)
-                    shared.post(lambda t=text: status(t))
-                    if compact.vacuum_pending(db_path):
-                        text = compact.give_space_back(db_path, report)
-                        if text:
-                            log.info(text)
-                            shared.post(lambda t=text: status(t))
+            # "Download only my house" never deletes anything here (UX-PO-05): it only
+            # filters the downloads. Deleting the other houses is a manual action
+            # with a preview (Maintenance, homehouse.delete_other_houses).
             db = HistoryDB(db_path)
             try:
                 report("checking the stored totals")
@@ -736,6 +957,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     def backfilled(fixed) -> None:
         if fixed:
             shared.data_changed.emit()
+        shared.sync.check()   # changes saved before the last quit and not sent
         # Statistics left by a download that was stopped, or never computed.
         runners["stats"].request()
 
