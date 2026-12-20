@@ -19,9 +19,16 @@ house with the most matching auctions is the scan's house; the house most of you
 10 matched in-game scans point to is **yours** (or the one chosen in
 Settings > Your auction houses). Then only your house is in your market (order book, prices,
 sales per hour, sell advice) and the other houses of the faction become the market
-**Other**. With "Keep only my house" on (Settings > Your auction houses), the other
-houses of the faction are no longer downloaded and what was stored of them is deleted at the
-next start of the app, after a checked backup. A faction with no in-game scan yet keeps all
+**Other**. With "Download only my house" on (Settings > Your auction houses), the other
+houses of the faction are no longer downloaded; what was stored of them is never deleted by
+this setting, by the start of the app or by the statistics (a wrong automatic detection can
+never delete history). Removing it from the active database is a separate manual action
+(Maintenance > Other auction houses of your faction), only for factions whose house is chosen
+by hand in Settings: it first shows the houses, rows per table, period, space, the backup folder
+and how to recover (the rows from that backup), and removes exactly those rows after one
+confirmation and a checked backup. The raw .json.gz downloads of those houses are always kept
+where they are (product owner decision of 20 Dec 2026: historical downloads are archived, never
+lost through a database cleanup). A faction with no in-game scan yet keeps all
 its houses together (they are needed to find yours). Thin houses
 borrow strength from their market with a shrinkage weight (12.1):
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
+from dataclasses import dataclass, field
 
 from . import markets
 
@@ -178,14 +179,17 @@ def _needs_apply(conn, region: str, home: dict[str, int]) -> bool:
 
 
 # -- keeping only your house ---------------------------------------------------------
+# With "Download only my house" on, the other houses of a faction whose house is known are
+# not downloaded (is_skipped). Their stored data is NOT deleted (see below).
 # Tables that hold your own records (kept whatever their house) or the house list.
-KEEP_TABLES = ("houses", "addon_scans")
+KEEP_TABLES = ("houses", "addon_scans", "addon_sellers")   # in-game data: not rebuildable
 KEEP_PREFIXES = ("my_",)
 
 
 def is_skipped(house_id: int, faction: str | None, home: dict[str, int]) -> bool:
     """True for a house that is not yours while your house of its faction is
-    known (not downloaded when Settings keep only your house)."""
+    known (not downloaded when Settings keep only your house; never deleted
+    because of it)."""
     mine = home.get(faction or "neutral")
     return mine is not None and mine != house_id
 
@@ -250,65 +254,245 @@ def delete_houses(db, region: str, house_ids: list[int], progress=None) -> int:
     return deleted
 
 
-def _delete_files(data_dir, region: str, house_ids: list[int]) -> int:
-    """Raw downloads and statistics cache files of these houses."""
-    from pathlib import Path
-    data_dir = Path(data_dir)
-    removed = 0
-    patterns = [f"*_house_{h}.json.gz" for h in house_ids]
-    folder = data_dir / "snapshots" / region
-    if folder.is_dir():
-        for pattern in patterns:
-            for path in folder.rglob(pattern):
-                try:
-                    path.unlink()
-                    removed += 1
-                except OSError as exc:
-                    log.warning("Could not delete %s: %s", path, exc)
-    cache = data_dir / "work" / "house-cache"
-    for h in house_ids:
+# -- deleting the other houses: a manual action with a preview (UX-PO-05) -----------------
+# "Download only my house" (Settings) only filters the downloads. Nothing is ever deleted
+# automatically: not at the start of the app, not by the statistics, not because a house
+# was detected. Deleting what is stored of the other houses of a faction is a separate,
+# manual action (Maintenance > Other auction houses): preview_other_houses() lists exactly
+# what would go, delete_other_houses() deletes that and nothing else, only when it is
+# confirmed, only for the factions whose house is chosen by hand in Settings (an automatic
+# detection can be wrong, so it never decides a deletion) and only after a checked backup.
+
+# Sub-folder of the backup folder for the backup made before the deletion: the automatic
+# hourly backups rotate their own folder only, so they never push this copy out.
+DELETE_BACKUP_FOLDER = "before-deleting-other-houses"
+
+
+@dataclass
+class DeletionPreview:
+    """What deleting the other houses would delete (preview_other_houses)."""
+    region: str
+    home: dict[str, int]                       # faction -> your house (chosen in Settings)
+    automatic: dict[str, int]                  # faction -> detected house only: not deleted
+    house_ids: list[int]                       # the houses whose data would be deleted
+    rows: dict[str, int] = field(default_factory=dict)   # table -> rows
+    first_at: int | None = None                # oldest / newest download of those houses
+    last_at: int | None = None
+    raw_files: list[str] = field(default_factory=list)   # raw .json.gz downloads: KEPT
+    raw_bytes: int = 0
+    cache_files: list[str] = field(default_factory=list)  # statistics cache (rebuilt)
+    db_bytes: int | None = None                # space of the rows, when SQLite can tell
+    backup_folder: str = ""
+
+    @property
+    def total_rows(self) -> int:
+        return sum(self.rows.values())
+
+    @property
+    def empty(self) -> bool:
+        return not self.house_ids
+
+    def same_scope(self, other: DeletionPreview) -> bool:
+        """True when `other` would delete exactly what this preview listed."""
+        return (self.region, self.home, self.house_ids, self.rows, self.raw_files,
+                self.cache_files) == (other.region, other.home, other.house_ids, other.rows,
+                                      other.raw_files, other.cache_files)
+
+    def text(self) -> str:
+        """The preview shown before the confirmation."""
+        from datetime import datetime, timezone
+
+        def day(ts):
+            return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+        names = markets.FACTION_NAMES
+        lines = []
+        if self.automatic:
+            lines.append("Not included (house only detected automatically; choose it in"
+                         " Settings > Your auction houses to include it): " + ", ".join(
+                             f"{names[f]} {h}" for f, h in sorted(self.automatic.items())) + ".")
+        if self.empty:
+            lines.append("Nothing to delete: no other auction house of a faction whose house"
+                         " is chosen in Settings has stored data.")
+            return "\n".join(lines)
+        lines.append("Kept (your houses, chosen in Settings): " + ", ".join(
+            f"{names[f]} {h}" for f, h in sorted(self.home.items())) + ".")
+        lines.append(f"Region {self.region}. Affected auction houses (market Other): "
+                     + ", ".join(str(h) for h in self.house_ids) + ".")
+        lines.append("Also kept: your own records (my_* tables), the in-game scans (addon_scans and"
+                     " their auctions), the list"
+                     " of houses and every other house.")
+        period = (f"{day(self.first_at)} to {day(self.last_at)}" if self.first_at is not None
+                  else "no downloads (only derived rows)")
+        lines.append(f"Period: {period}.")
+        lines.append(f"Deleted from the database: {self.total_rows:,} rows: " + ", ".join(
+            f"{t} {n:,}" for t, n in sorted(self.rows.items()) if n) + ".")
+        lines.append(f"Raw downloads (.json.gz) of these houses: {len(self.raw_files):,} file(s),"
+                     f" {self.raw_bytes / 1e6:,.1f} MB: KEPT where they are (never deleted by"
+                     " this action; they stay available for back-tests and audits).")
+        lines.append(f"Statistics cache files deleted: {len(self.cache_files):,} (rebuilt when"
+                     " needed).")
+        space = (f"about {(self.db_bytes or 0) / 1e6:,.1f} MB in the database"
+                 if self.db_bytes is not None else "database space: not measurable here")
+        lines.append(f"Space freed: {space} (given back at the next start of the app).")
+        lines.append(f"Copy first: a checked backup of the databases (history, stats, addon)"
+                     f" in {self.backup_folder}. Nothing is deleted if it fails.")
+        lines.append("Recovery: the removed rows can be restored from that backup (the"
+                     " history, stats and addon databases together). These backups are never"
+                     " deleted by the app; remove old ones by hand when you no longer need"
+                     " them. The raw .json.gz files are not touched by this action.")
+        lines.append("Note: Settings > Files > \"Delete raw downloads after\" (keep_snapshots_days)"
+                     " still deletes every raw download older than that many days after each"
+                     " download, of every house; 0 keeps them all.")
+        return "\n".join(lines)
+
+
+# The backups made before removing other houses are never rotated away.
+NEVER_ROTATE = 10**6
+
+
+def chosen_home(conn, region: str, overrides: dict | None) -> dict[str, int]:
+    """faction -> the house chosen by hand in Settings (only valid houses of that
+    faction). The automatic detection is left out on purpose."""
+    houses = {int(h): f for h, f in conn.execute(
+        "SELECT house_id, faction FROM houses WHERE region = ?", (region,))}
+    out = {}
+    for faction, value in (overrides or {}).items():
         try:
-            (cache / f"{region}-{h}.pickle").unlink(missing_ok=True)
-        except OSError:
-            pass
-    return removed
+            house_id = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+        if house_id > 0 and houses.get(house_id) == faction:
+            out[faction] = house_id
+    return out
 
 
-def keep_only_yours(db_path, region: str, overrides: dict | None, backup_folder,
-                    progress=None) -> str:
-    """Startup step when Settings keep only your house: finds your houses,
-    makes a checked backup, then deletes what is stored of the other houses
-    of those factions. Returns what happened ("" = nothing to do)."""
+def _count(conn, region: str, house_ids: list[int]) -> tuple[dict[str, int], int | None]:
+    """Rows per table that delete_houses would delete, and their space when the
+    SQLite build has the dbstat table (None otherwise)."""
+    marks = ",".join("?" * len(house_ids))
+    args = (region, *house_ids)
+    rows: dict[str, int] = {}
+    space: int | None = 0
+    ids = f"SELECT id FROM snapshots WHERE region = ? AND house_id IN ({marks})"
+    where = {t: (f"main.{t}", f"snapshot_id IN ({ids})") for t in ("item_snapshots",
+                                                                   "variant_snapshots")}
+    for schema, table in _house_tables(conn):
+        where[table if schema == "main" else f"{schema}.{table}"] = (
+            f"{schema}.{table}", f"region = ? AND house_id IN ({marks})")
+    for name, (table, cond) in where.items():
+        n = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {cond}", args).fetchone()[0]
+        rows[name] = int(n)
+        if not n or space is None:
+            continue
+        schema, bare = table.split(".", 1)
+        try:
+            total = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            size = conn.execute(f"SELECT SUM(pgsize) FROM {schema}.dbstat WHERE name = ?",
+                                (bare,)).fetchone()[0]
+        except Exception:  # no dbstat in this SQLite build
+            space = None
+            continue
+        if total and size:
+            space += int(size * n / total)
+    return rows, space
+
+
+def preview_other_houses(db_path, region: str, overrides: dict | None,
+                         backup_folder) -> DeletionPreview:
+    """What delete_other_houses would delete: the stored data of the houses of a
+    faction that are not your house chosen in Settings. Reads only."""
+    from pathlib import Path
+
+    from .history import HistoryDB, raw_file
+
+    db_path = Path(db_path)
+    db = HistoryDB(db_path)
+    try:
+        conn = db.conn
+        home = chosen_home(conn, region, overrides)
+        automatic = {f: h for f, h in resolve(conn, region).items() if f not in home}
+        others = other_houses(conn, region, home)
+        preview = DeletionPreview(region, home, automatic, others,
+                                  backup_folder=str(Path(backup_folder) / DELETE_BACKUP_FOLDER))
+        if not others:
+            return preview
+        preview.rows, preview.db_bytes = _count(conn, region, others)
+        marks = ",".join("?" * len(others))
+        scans = conn.execute(f"SELECT house_id, taken_at FROM snapshots WHERE region = ?"
+                             f" AND house_id IN ({marks}) ORDER BY taken_at",
+                             (region, *others)).fetchall()
+    finally:
+        db.close()
+    if scans:
+        preview.first_at, preview.last_at = int(scans[0][1]), int(scans[-1][1])
+    data_dir = db_path.parent
+    files = set()
+    for house_id, taken_at in scans:
+        path = raw_file(data_dir, region, int(house_id), int(taken_at))
+        if path.is_file():
+            files.add(path)
+    folder = data_dir / "snapshots" / region
+    if folder.is_dir():  # also raw files whose download is no longer in the database
+        for h in others:
+            files.update(p for p in folder.rglob(f"*_house_{h}.json.gz") if p.is_file())
+    preview.raw_files = sorted(str(p) for p in files)
+    preview.raw_bytes = sum(Path(p).stat().st_size for p in preview.raw_files)
+    cache = data_dir / "work" / "house-cache"
+    preview.cache_files = sorted(str(cache / f"{region}-{h}.pickle") for h in others
+                                 if (cache / f"{region}-{h}.pickle").is_file())
+    return preview
+
+
+def delete_other_houses(db_path, preview: DeletionPreview, overrides: dict | None,
+                        backup_folder, confirmed: bool = False, progress=None) -> str:
+    """Deletes what `preview` listed, and only when `confirmed` is True and the
+    stored data still matches the preview (else nothing is deleted). A checked
+    backup is made first. Returns what happened. Run it alone (maintenance lock)."""
     from pathlib import Path
 
     from . import backup
     from .history import HistoryDB
 
     progress = progress or (lambda *_a: None)
+    if not confirmed:
+        return "Nothing was deleted: the deletion was not confirmed."
+    if preview.empty:
+        return "Nothing was deleted: the preview listed nothing to delete."
+    now = preview_other_houses(db_path, preview.region, overrides, backup_folder)
+    if not preview.same_scope(now):
+        return ("Nothing was deleted: the stored data or your houses changed since the"
+                " preview. Open the preview again.")
     db_path = Path(db_path)
-    db = HistoryDB(db_path)
-    try:
-        update(db, region, overrides)
-        home = stored_home(db.conn, region)
-        others = other_houses(db.conn, region, home)
-    finally:
-        db.close()
-    if not others:
-        return ""
-    names = ", ".join(str(h) for h in others)
+    folder = Path(preview.backup_folder)
+    names = ", ".join(str(h) for h in preview.house_ids)
     progress(f"backup before deleting the data of the other houses ({names})", None, None)
-    result = backup.make_backup(db_path, Path(backup_folder), progress, check=True)
-    if not result.path or result.check not in ("", "ok"):
+    # review P1-1: this folder is never rotated (each copy holds rows the next
+    # removal no longer has), and only a checked copy counts (review P2)
+    result = backup.make_backup(db_path, folder, progress, check=True, keep=NEVER_ROTATE)
+    if not result.path or result.check != "ok":
         why = result.skipped or f"the backup check found a problem ({result.check})"
-        return (f"The other auction houses ({names}) were not deleted: no good backup could be"
-                f" made ({why}). Tried again at the next start.")
+        return f"Nothing was deleted: no good backup could be made ({why})."
     db = HistoryDB(db_path)
     try:
-        rows = delete_houses(db, region, others, progress)
+        rows = delete_houses(db, preview.region, preview.house_ids, progress)
     finally:
         db.close()
-    files = _delete_files(db_path.parent, region, others)
-    yours = ", ".join(f"{markets.FACTION_NAMES[f]} {h}" for f, h in sorted(home.items()))
-    return (f"Only your auction house is kept ({yours}): {rows:,} rows and {files:,} raw"
-            f" download(s) of the other houses ({names}) deleted, backup first:"
-            f" {result.path}. They are no longer downloaded (Settings > Your auction houses).")
+    # The raw .json.gz downloads are kept (PO decision 20-12: archive, never lose
+    # them; a later version archives them with a manifest). Only the statistics
+    # cache, which is rebuilt from the database, is removed.
+    for path in preview.cache_files:
+        if path.endswith(".json.gz"):   # never, whatever the preview says
+            continue
+        try:
+            Path(path).unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            log.warning("Could not delete %s: %s", path, exc)
+    text = (f"Deleted {rows:,} database rows of the auction houses {names} (backup first:"
+            f" {result.path}). Their {len(preview.raw_files):,} raw download(s) (.json.gz) were"
+            " kept where they are. The database space is given back at the next start of the"
+            " app.")
+    log.info(text)
+    return text

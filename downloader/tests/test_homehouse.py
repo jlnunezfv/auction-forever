@@ -114,8 +114,28 @@ def test_statistics_apply_your_house(tmp_path):
     db.close()
 
 
-# -- keeping only your house ---------------------------------------------------------
-def test_other_houses_are_deleted_after_a_backup(tmp_path):
+# -- keeping only your house: never an automatic deletion (UX-PO-05) ----------------
+def _stored(tmp_path, db_path):
+    """Every row of every table and every raw file: to prove nothing was deleted."""
+    db = HistoryDB(db_path)
+    try:
+        rows = {}
+        for schema in [r[1] for r in db.conn.execute("PRAGMA database_list")]:
+            if schema == "temp":
+                continue
+            for (t,) in db.conn.execute(f"SELECT name FROM {schema}.sqlite_master"
+                                        " WHERE type = 'table'").fetchall():
+                if t.startswith("sqlite_") or t == "meta":
+                    continue
+                rows[f"{schema}.{t}"] = db.conn.execute(
+                    f"SELECT COUNT(*) FROM {schema}.{t}").fetchone()[0]
+    finally:
+        db.close()
+    files = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*.json.gz"))
+    return rows, files
+
+
+def _fixture(tmp_path):
     db_path = tmp_path / "history.db"
     db = _db(db_path)
     db.unify_factions()
@@ -127,38 +147,149 @@ def test_other_houses_are_deleted_after_a_backup(tmp_path):
     db.close()
     raw = tmp_path / "snapshots" / "eu" / "2026-12-04"
     raw.mkdir(parents=True)
-    for h in (113, 114):
-        (raw / f"0542_house_{h}.json.gz").write_bytes(b"x")
+    for h in (110, 113, 114, 120):
+        (raw / f"0542_house_{h}.json.gz").write_bytes(b"x" * 100)
+    cache = tmp_path / "work" / "house-cache"
+    cache.mkdir(parents=True)
+    (cache / "eu-113.pickle").write_bytes(b"c")
+    return db_path, raw
 
-    text = homehouse.keep_only_yours(db_path, "eu", None, tmp_path / "backups")
-    assert "113, 120" in text and "Horde 114" in text
-    assert list((tmp_path / "backups").glob("history-*.db"))  # backup first
-    assert not (raw / "0542_house_113.json.gz").exists()
-    assert (raw / "0542_house_114.json.gz").exists()
 
+def test_only_my_house_and_a_statistics_run_delete_nothing(tmp_path):
+    db_path, _raw = _fixture(tmp_path)
+    before = _stored(tmp_path, db_path)
+    # The statistics apply your house (detected from the in-game scan)...
+    result = statsjob.run(lambda *a, **k: None, lambda: False, str(db_path), _Cfg())
+    assert result.ran
     db = HistoryDB(db_path)
-    houses = {r[0] for r in db.conn.execute("SELECT DISTINCT house_id FROM snapshots")}
-    assert houses == {110, 114}
-    assert {r[0] for r in db.conn.execute("SELECT DISTINCT house_id FROM auctions")} == \
+    assert _types(db)[113] == "other" and homehouse.stored_home(db.conn, "eu") == {"horde": 114}
+    db.close()
+    rows, files = _stored(tmp_path, db_path)
+    # ...and delete nothing: every raw row and file is still there (computed tables may grow)
+    for table in ("snapshots", "auctions", "item_snapshots", "addon_sellers",
+                  "my_auction_results", "addon_scans"):
+        key = next(k for k in rows if k.endswith("." + table))
+        assert rows[key] == before[0][key], key
+    assert files == before[1]
+    assert (tmp_path / "work" / "house-cache" / "eu-113.pickle").exists()
+    # the automatic deletion at start-up is gone
+    assert not hasattr(homehouse, "keep_only_yours")
+
+
+def test_only_my_house_download_run_deletes_nothing(tmp_path):
+    from test_downloader import FakeClient
+
+    from auction_forever.config import Config
+    from auction_forever.downloader import Downloader
+
+    db = HistoryDB(tmp_path / "history.db")
+    db.record("eu", House(111, "Horde Auction House", "horde", 2), [_auction(5, 100)], T0)
+    db.set_meta(homehouse.home_key("eu"), '{"horde": 999}')
+    db.close()
+    before = _stored(tmp_path, tmp_path / "history.db")
+    cfg = Config(client_id="a", client_secret="b", data_dir=str(tmp_path), only_my_house=True)
+    d = Downloader(cfg, client=FakeClient())
+    try:
+        d.find_houses()
+    finally:
+        d.close()
+    assert _stored(tmp_path, tmp_path / "history.db") == before
+
+
+def test_a_wrong_detection_deletes_nothing(tmp_path):
+    db_path, _raw = _fixture(tmp_path)
+    db = HistoryDB(db_path)
+    # the newest in-game scans are matched with the wrong house (120)
+    for n in range(3):
+        _scan(db, f"w{n}-Horde", 120, 1000 + n)
+    assert homehouse.detect(db.conn, "eu") == {"horde": 120}
+    db.close()
+    before = _stored(tmp_path, db_path)
+    statsjob.run(lambda *a, **k: None, lambda: False, str(db_path), _Cfg())
+    after = _stored(tmp_path, db_path)
+    assert after[1] == before[1]
+    for key in ("main.snapshots", "main.auctions", "main.item_snapshots"):
+        assert after[0][key] == before[0][key]
+    # the manual action ignores a detected house: nothing to delete without a Settings choice
+    preview = homehouse.preview_other_houses(db_path, "eu", {"horde": 0}, tmp_path / "b")
+    assert preview.empty and preview.automatic == {"horde": 120}
+    assert "only detected automatically" in preview.text()
+    text = homehouse.delete_other_houses(db_path, preview, {"horde": 0}, tmp_path / "b",
+                                         confirmed=True)
+    assert text.startswith("Nothing was deleted")
+    assert _stored(tmp_path, db_path) == after
+    assert not (tmp_path / "b").exists()
+
+
+def test_manual_deletion_needs_confirmation_and_deletes_only_the_preview(tmp_path):
+    db_path, raw = _fixture(tmp_path)
+    choice = {"alliance": 0, "horde": 114, "neutral": 0}
+    preview = homehouse.preview_other_houses(db_path, "eu", choice, tmp_path / "backups")
+    assert preview.house_ids == [113, 120]
+    assert preview.home == {"horde": 114}
+    assert preview.rows["snapshots"] == 2 and preview.rows["auctions"] == 2
+    assert preview.rows["item_snapshots"] >= 2
+    assert "addon.addon_sellers" not in preview.rows   # in-game data is kept (review P2)
+    assert not any(k.endswith("my_auction_results") for k in preview.rows)
+    assert [p.rsplit("/", 1)[-1] for p in preview.raw_files] == \
+        ["0542_house_113.json.gz", "0542_house_120.json.gz"]
+    assert preview.raw_bytes == 200 and len(preview.cache_files) == 1
+    assert preview.first_at == preview.last_at == int(T0.timestamp())
+    text = preview.text()
+    for words in ("113, 120", "Horde 114", "Period: 2026-12-04", "snapshots 2",
+                  "2 file(s)", "KEPT where they are", "before-deleting-other-houses"):
+        assert words in text, words
+
+    before = _stored(tmp_path, db_path)
+    # not confirmed: nothing happens, not even a backup
+    assert homehouse.delete_other_houses(db_path, preview, choice, tmp_path / "backups") \
+        .startswith("Nothing was deleted")
+    assert _stored(tmp_path, db_path) == before
+    assert not (tmp_path / "backups").exists()
+
+    # the data changed since the preview: refused
+    (raw / "0600_house_113.json.gz").write_bytes(b"y")
+    assert "changed since the preview" in homehouse.delete_other_houses(
+        db_path, preview, choice, tmp_path / "backups", confirmed=True)
+    (raw / "0600_house_113.json.gz").unlink()
+    # another choice in Settings since the preview: refused
+    assert "changed since the preview" in homehouse.delete_other_houses(
+        db_path, preview, {"horde": 120}, tmp_path / "backups", confirmed=True)
+
+    text = homehouse.delete_other_houses(db_path, preview, choice, tmp_path / "backups",
+                                         confirmed=True)
+    assert f"Deleted {preview.total_rows:,} database rows" in text
+    assert "2 raw download(s) (.json.gz) were kept" in text
+    folder = tmp_path / "backups" / homehouse.DELETE_BACKUP_FOLDER
+    assert list(folder.glob("history-*.db"))  # backup first, in its own folder
+    rows, files = _stored(tmp_path, db_path)
+    for table, n in preview.rows.items():
+        key = table if "." in table else f"main.{table}"
+        assert rows[key] == before[0][key] - n, table
+    # PO decision 20-12: every raw download is kept, also those of the removed houses
+    assert sorted(f.rsplit("/", 1)[-1] for f in files) == \
+        ["0542_house_110.json.gz", "0542_house_113.json.gz", "0542_house_114.json.gz",
+         "0542_house_120.json.gz"]
+    assert (raw / "0542_house_113.json.gz").read_bytes() == b"x" * 100   # untouched
+    assert not (tmp_path / "work" / "house-cache" / "eu-113.pickle").exists()
+    db = HistoryDB(db_path)
+    assert {r[0] for r in db.conn.execute("SELECT DISTINCT house_id FROM snapshots")} == \
         {110, 114}
-    assert db.conn.execute("SELECT COUNT(*) FROM item_snapshots i JOIN snapshots s"
-                           " ON s.id = i.snapshot_id").fetchone()[0] == \
-        db.conn.execute("SELECT COUNT(*) FROM item_snapshots").fetchone()[0]
-    assert db.conn.execute("SELECT COUNT(*) FROM addon_sellers").fetchone()[0] == 0
-    # your own records stay, and so does the list of houses
     assert db.conn.execute("SELECT COUNT(*) FROM my_auction_results").fetchone()[0] == 1
     assert db.conn.execute("SELECT COUNT(*) FROM houses").fetchone()[0] == 4
-    assert db.get_meta("markets_changed") == "1"
+    assert db.conn.execute("SELECT COUNT(*) FROM addon_scans").fetchone()[0] == 1
     db.close()
-    # nothing left to delete: nothing done
-    assert homehouse.keep_only_yours(db_path, "eu", None, tmp_path / "backups") == ""
+    # nothing left: the next preview is empty
+    assert homehouse.preview_other_houses(db_path, "eu", choice, tmp_path / "backups").empty
 
 
-def test_no_in_game_scan_deletes_nothing(tmp_path):
-    db_path = tmp_path / "history.db"
-    _db(db_path).close()
-    assert homehouse.keep_only_yours(db_path, "eu", None, tmp_path / "backups") == ""
-    assert not (tmp_path / "backups").exists()
+def test_the_backup_does_not_hold_the_raw_downloads(tmp_path):
+    """Findings: the backup copies the databases only, never the .json.gz files."""
+    from auction_forever import backup
+    db_path, _raw = _fixture(tmp_path)
+    result = backup.make_backup(db_path, tmp_path / "bk", check=True)
+    assert result.path and result.check == "ok"
+    assert not list((tmp_path / "bk").rglob("*.json.gz"))
 
 
 def test_the_download_skips_the_other_houses_of_your_faction(tmp_path):
@@ -179,3 +310,41 @@ def test_the_download_skips_the_other_houses_of_your_faction(tmp_path):
             assert sorted(d.catalog) == [110, 111, 112]  # still listed, to notice changes
         finally:
             d.close()
+
+
+def test_only_the_manual_action_can_remove_other_houses():
+    """Review P2 (PR 156): the deletion at the start of the app must not come
+    back. delete_houses has exactly one caller, the confirmed manual action,
+    and no code removes a raw .json.gz of another house."""
+    import re
+    from pathlib import Path
+
+    root = Path(homehouse.__file__).resolve().parent
+    callers = [str(p.relative_to(root)) for p in root.rglob("*.py")
+               if re.search(r"\bdelete_houses\(", p.read_text(encoding="utf-8"))
+               and p.name != "homehouse.py"]
+    assert callers == []
+    src = Path(homehouse.__file__).read_text(encoding="utf-8")
+    assert src.count("delete_houses(") == 2   # its definition and the manual action
+    assert "keep_only_yours" not in src
+
+
+def test_the_backups_before_removal_are_never_rotated(tmp_path, monkeypatch):
+    """Review P1-1: each backup holds rows the next removal no longer has, so
+    the folder is never rotated; only a checked copy ("ok") counts."""
+    from auction_forever import backup
+    seen = {}
+
+    def fake(db_path, folder, progress=None, check=None, keep=None, **_kw):
+        seen["keep"], seen["check"] = keep, check
+        return backup.BackupResult(at=0, path="", skipped="test")
+    monkeypatch.setattr(backup, "make_backup", fake)
+    db_path, _raw = _fixture(tmp_path)
+    choice = {"horde": 114}
+    preview = homehouse.preview_other_houses(db_path, "eu", choice, tmp_path / "backups")
+    text = homehouse.delete_other_houses(db_path, preview, choice, tmp_path / "backups",
+                                         confirmed=True)
+    assert text.startswith("Nothing was deleted")
+    assert seen == {"keep": homehouse.NEVER_ROTATE, "check": True}
+    assert "never deleted by the app" in preview.text()
+    assert "keep_snapshots_days" in preview.text()
