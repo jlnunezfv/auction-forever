@@ -33,7 +33,8 @@ SKIP_TABLES = ("meta", "kpi_rollup_state", "auction_reopenings", "lifecycle_base
                "sync_import_log", "sync_publish_log",   # 10G.2-D: additive history
                "my_won_mails",   # 10G.4-B: purchase evidence, read by no statistic or export
                "buy_exclusions",  # report 45 B1: additive, empty in this story (no removal)
-               "list_sync")   # report 45 C1: revisions of the lists and of Data.lua written
+               "list_sync",   # report 45 C1: revisions of the lists and of Data.lua written
+               "auto_spend_state", "buy_audit")   # report 45 B2a: additive, empty here
 SKIP_COLUMNS = ("computed_at", "download_seconds", "changed_at", "started_at", "published_at",
                 "available_at")
 # item_kpis columns added after the golden commit (additive, report 44: the
@@ -48,7 +49,10 @@ A0_KPI_COLUMNS = ("snapshot_at",)
 LAST_ADDED: dict = {}   # their values in the last run(), per column
 # other columns added after the golden commit (additive, report 45 PR A1: when
 # a sell queue entry already posted was queued again), left out the same way
-ADDED_COLUMNS = {"my_sell_queue": ("armed_at",)}
+ADDED_COLUMNS = {"my_sell_queue": ("armed_at",),
+                 # report 45 B2a: purchase ids and buy intents (additive, NULL here)
+                 "my_buys": ("buy_uid", "intent_id", "auto", "sent_at"),
+                 "my_shopping": ("intent_id",)}
 
 
 def _auction(aid, item, qty, time_left, price, bonus=None, suffix=None):

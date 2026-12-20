@@ -177,15 +177,17 @@ def plan(conn: sqlite3.Connection, region: str, home: str = "",
     blocked: list[dict] = []
     try:
         mine = conn.execute(
-            "SELECT market, item_id, suffix, max_price, units, resell, added_at, note"
+            "SELECT market, item_id, suffix, max_price, units, resell, added_at, note, intent_id"
             " FROM my_shopping WHERE region = ?", (region,)).fetchall()
     except sqlite3.Error:
         return [], []
-    for market, item, sfx, max_price, units, resell, added, note in mine:
+    for market, item, sfx, max_price, units, resell, added, note, intent in mine:
         out[(market, item, sfx or "")] = {
             "market": market, "itemID": item, "suffix": sfx or "", "maxPrice": int(max_price),
             "units": units, "resell": resell, "source": "list", "added": added,
             "note": note or ""}
+        if intent:   # report 45 B2a (Q1): the intent the addon counts the units against
+            out[(market, item, sfx or "")]["intentId"] = intent
     excluded = exclusions(conn, region, now)
     if flipping.AUTO_BUY_LIST:
         budget = max(0, int(AUTO_BUDGET or 0))
@@ -260,7 +262,18 @@ def prepared(conn: sqlite3.Connection, region: str, home: str = "",
     return {"rows": rows, "groups": groups,
             "auto": autoflip_lock.allowed(flipping.AUTO_BUY_LIST),
             "auto_setting": bool(flipping.AUTO_BUY_LIST), "locked": autoflip_lock.LOCKED,
-            "last_written": last_written(conn)}
+            "last_written": last_written(conn), "spend": _spend_status(conn, region, now)}
+
+
+def _spend_status(conn, region, now) -> dict:
+    """Report 45 B2a: the automatic spending limit (autospend.py)."""
+    from . import autospend
+    try:
+        return autospend.status(conn, region, now)
+    except sqlite3.Error as exc:
+        from . import broker_export
+        broker_export.log.warning("Automatic spending not read: %s", exc)
+        return {}
 
 
 def last_written(conn: sqlite3.Connection) -> int | None:

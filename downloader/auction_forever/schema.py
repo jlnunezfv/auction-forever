@@ -1255,11 +1255,20 @@ CREATE TABLE IF NOT EXISTS my_buys (
     note        TEXT,
     closed_at   INTEGER,          -- paper trades: when the simulation ended
     paper_result INTEGER,         -- paper trades: simulated net copper
-    buy_for     TEXT              -- PR 5: the Broker Buy list section it was bought from:
+    buy_for     TEXT,             -- PR 5: the Broker Buy list section it was bought from:
                                   -- flip / craft / list; NULL = not known (older imports)
+    -- report 45 B2a (autospend.py): the purchase's id "<install>:<seq>" given by
+    -- Price Broker at Confirm (NULL before B2a; unique per region when set),
+    -- the buy intent it counted for, 1 = an automatic flip, the time of Confirm
+    buy_uid     TEXT,
+    intent_id   TEXT,
+    auto        INTEGER,
+    sent_at     INTEGER
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ix_my_buys_key
-    ON my_buys (region, character, bought_at, item_id, quantity, unit_price, source);
+-- Unique keys (autospend.ensure_schema, report 45 B2a): a purchase with an id
+-- by (region, buy_uid); one without (imported before B2a, typed by hand,
+-- paper) by (region, character, bought_at, item_id, quantity, unit_price,
+-- source): ix_my_buys_key until migration 35, ix_my_buys_key_noid after.
 
 -- Buy list sent to the Buy tab of Price Broker Forever: the most to pay per
 -- unit and how many to buy (added from Opportunities or by hand).
@@ -1273,8 +1282,29 @@ CREATE TABLE IF NOT EXISTS my_shopping (
     resell      INTEGER,              -- planned resale price per unit
     note        TEXT,
     added_at    INTEGER NOT NULL,
+    intent_id   TEXT,                 -- report 45 B2a: kept while edited, new when added
+                                      -- again; NULL = added before B2a (one intent per item)
     PRIMARY KEY (region, market, item_id, suffix)
 ) WITHOUT ROWID;
+
+-- Report 45 B2a (autospend.py): the state of the automatic spending limit
+-- (installation allowed, gold incident and its acknowledgement, conflicts)
+-- and the audit of every change of it (never deleted).
+CREATE TABLE IF NOT EXISTS auto_spend_state (
+    region  TEXT NOT NULL,
+    key     TEXT NOT NULL,
+    value   TEXT NOT NULL,
+    PRIMARY KEY (region, key)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS buy_audit (
+    id      INTEGER PRIMARY KEY,
+    region  TEXT NOT NULL,
+    at      INTEGER NOT NULL,
+    action  TEXT NOT NULL,
+    before  TEXT,
+    after   TEXT,
+    detail  TEXT
+);
 
 -- Buy list exclusions (buylist.py, report 45 decision 10): removing an entry of
 -- the buy list means "I no longer want this trade". The automatic flip of the

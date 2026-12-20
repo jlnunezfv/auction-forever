@@ -126,6 +126,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         state["cfg"] = new_cfg
         state["problems"] = []
         tuning.apply(new_cfg.analysis)
+        # report 45 B2a (Q7): a change of the automatic spending limit is audited
+        shared.store.note_auto_spend(new_cfg.region)
         # report 45 C1: Data.lua is written with these settings now; an export
         # made with the ones before (a statistics run started earlier) never
         # replaces it

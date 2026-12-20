@@ -34,7 +34,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import decisionjournal, listsync, luacheck, markets, selltiming, synchealth, testcenter
+from . import autospend, decisionjournal, listsync, luacheck, markets, selltiming, synchealth, testcenter
 from . import sellmodel as sm
 from .suffixes import BONUS_SUFFIXES
 
@@ -418,7 +418,20 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         # 10G.2-D (synchealth.py): what the game's Sync & health section shows;
         # it acknowledges nothing (only the receipt does)
         "sync": _test_part(lambda c: synchealth.for_game(c, now, region), conn),
+        # report 45 B2a (autospend.py): the automatic spending limit and the
+        # purchases this database holds (the addon drops only those rows)
+        "autoSpend": _spend_part(lambda c, r: autospend.for_game(c, r, now), conn, region),
+        "buyAck": _spend_part(autospend.ack_ranges, conn, region),
     }
+
+
+def _spend_part(fn, conn, region):
+    """Missing, the addon makes no automatic purchase and keeps its rows."""
+    try:
+        return fn(conn, region)
+    except sqlite3.Error as exc:
+        log.warning("Automatic spending data not sent to the addon: %s", exc)
+        return {}
 
 
 def _verdicts_part(conn, region: str, now) -> dict:
@@ -608,7 +621,8 @@ def to_lua(data: dict) -> str:
             f" source = {_lua_string(r.get('source') or 'list')}"
             + (f", since = {int(r['since'])}" if r.get("since") else "")
             + (f", chars = {_lua_list(r['chars'])}" if r.get("chars") else "")
-            + (f", added = {int(r['added'])}" if r.get("added") else "") + " },")
+            + (f", added = {int(r['added'])}" if r.get("added") else "")
+            + (f", intentId = {_lua_string(r['intentId'])}" if r.get("intentId") else "") + " },")
     lines.append("  },")
     lines.append("  craftVendor = {")
     for r in data.get("craftVendor", []):
@@ -659,6 +673,7 @@ def to_lua(data: dict) -> str:
     from . import verdicts as _verdicts
     lines.extend(_verdicts.verdicts_lua(data.get("verdicts") or {}))
     lines.extend(synchealth.sync_lua(data.get("sync") or {}))
+    lines.extend(autospend.to_lua(data.get("autoSpend") or {}, data.get("buyAck") or {}))
     ledger = data.get("ledger") or {}
     if ledger:
         lines.append("  ledger = { " + ", ".join(f"{k} = {int(v)}" for k, v in sorted(

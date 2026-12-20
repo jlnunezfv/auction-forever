@@ -399,6 +399,43 @@ its note. <b>Prepared for addon</b> (Buy, Buy list) lists exactly what the next 
 to Data.lua, grouped as added by you, for crafting and automatic flips, and what is held back
 with the reason, with the time the app last wrote Data.lua (written is not loaded: the game
 reads it at the next /reload).</p>
+<p><b>Buy intents and the automatic spending limit</b> (report 45 B2a, Dec 2026, the Price
+Broker Forever release after 2.13.0; automatic flips stay locked, so these rules decide
+nothing until the product owner lifts the lock). <b>Purchase ids</b>: every purchase gets an id (installation +
+number) when you click Confirm, before the game answers; the app stores each id once (a
+repeated or reordered import adds nothing; the same id with other content is a conflict, kept
+apart and never acknowledged) and tells the addon which ids it holds (buyAck): the addon drops
+a purchase row only after that. <b>Buy intents</b>: the units of an entry count per intent
+(auction house + item + suffix), not per start time. Editing an entry (price, units, note),
+exporting again, /reload, or an entry changing from automatic to yours keeps the intent and
+what it bought: 100 authorised and 60 bought leave 40, and 200 after an edit leave 140.
+Removing an entry and adding it again is a new intent (a new id). An automatic flip never
+widens an intent: neither yours (100 bought of 100 leave 0) nor its own first
+recommendation. An automatic intent ends 7 days after it was last seen in data at most
+24 h old (missing data, a failed export or no export never count as it leaving); one that
+bought in the last 30 days passes what it bought to the next one, so an expiry alone never
+authorises a full purchase again. <b>Spending limit</b>: automatic flips may spend at most
+{v("flip_auto_spend_cap")} in {v("flip_auto_spend_window")} (1 = the last 24 h, 7 = the last
+7 days, rolling) on the account and region: every character, auction house, session,
+installation and export counts, and nothing starts it again. Each purchase counts once (a
+union by id of the purchases the app holds and those the addon has not exported yet), the
+purchase waiting for the game's answer counts by its id and is left out once when deciding
+on itself (budget 20g, 10g spent, a 10g purchase: confirmed once, 0g left). What is left is
+never negative and never widened by a new export. Price Broker checks it at Ask price and
+again at Confirm. A shorter window set in the app frees nothing at once: the longer one
+applies until it has passed since the change; a game clock behind the newest purchase pauses
+automatic purchases. Your own entries and crafting reagents never use the limit. <b>One
+installation</b>: two installations see each other's purchases only after an import and an
+export, so together they could spend twice the limit; automatic purchases are made only on
+the installation chosen in Buy, Buy list, Prepared for addon (none by default), and automatic
+purchases from two installations in one window, or a conflict of ids, pause them. <b>Gold
+incident</b>: gold that left a character without a record at login (the game may have closed
+before saving a purchase; at least 1g and 2 % of the gold; a purchase still open explains its
+own total) pauses automatic purchases until the window has passed or you confirm in Prepared
+for addon that it was no automatic purchase; logging in again does not start it again.
+<b>Audit</b>: every change of the installation, the limit or the window and every confirmed
+incident is written to an audit log with the value before and after; a change that makes more
+buying possible asks for a confirmation that shows both. History is never deleted.</p>
 <p><b>Buying in the game</b> (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (the
 items you add with Add to the buy list, craft reagents and, only when turned on, automatic
 flips) reaches the addon with the
@@ -429,8 +466,8 @@ again. Adding an item that is already on your buy list ("Add to the buy list..."
 budget picker again, for instance with a new max price) changes that entry and keeps the date
 it was added, so the units already bought stay counted: 100 authorised and 60 bought leave 40
 after the change, and 100 bought leave 0. To start a new count, remove the entry first and add
-it again: an entry removed and added again (a new date) starts a new count (report 45
-D-resave, until the per-decision counter of phase 2). Units count when the purchase
+it again: an entry removed and added again starts a new count (report 45 D-resave; since
+B2a per buy intent, above). Units count when the purchase
 is sent and are given back only when the game says it failed. Only one purchase is open at a
 time, because the game's answers do not say which purchase they are about: its answer goes
 to it even if you choose another item, click Refresh or Cancel, or close the auction house

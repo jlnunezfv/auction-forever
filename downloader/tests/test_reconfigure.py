@@ -129,7 +129,9 @@ ADDED_KEYS = {"flip_support": True, "flip_support_hours": 0, "flip_support_share
               "scan_clock_tolerance": 0.25,
               # report 45, PR C1: when a changed list is sent to the addon
               "list_sync_delay_seconds": 2.0, "list_sync_retry_seconds": 30.0,
-              "list_sync_quit_wait_seconds": 10.0, "list_sync_stale_warn_after": 3}
+              "list_sync_quit_wait_seconds": 10.0, "list_sync_stale_warn_after": 3,
+              # report 45 B2a (Q4): the automatic spending limit, 0 = none, 24 h window
+              "flip_auto_spend_cap": 0, "flip_auto_spend_window": 1}
 # report 45, PR B1 (decision 2): defaults changed on purpose after the pinned digest,
 # pinned here by value; the digest is taken with the value it had
 CHANGED_KEYS = {"flip_auto_buy_list": (True, False)}   # key: (pinned, now)

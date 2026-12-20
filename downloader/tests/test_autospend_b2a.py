@@ -1,0 +1,359 @@
+"""Report 45 B2a (product owner decisions Q1-Q7 of 20-12-2026), app side:
+purchase ids, buy intents, the automatic spending limit sent to Price Broker
+Forever and the audit of its controls (autospend.py, migration 35).
+
+Automatic flips stay locked (autoflip_lock.py): these tests check what the
+app stores and sends, which decides nothing in the game while the lock is on.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from auction_forever import (autoflip_lock, autospend, broker_export as be, buylist, dbfiles,
+                             market as market_mod, migrations, ownresults, tuning)
+from auction_forever.history import HistoryDB
+from auction_forever.market import WatchlistStore
+
+REGION, HOME = "eu", "pve_horde"
+ITEM = 2589
+G = 10000
+H = 3600
+NOW = 1_767_225_600
+ADDON_TESTS = Path(__file__).resolve().parents[2] / "addon" / "tests"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    db = HistoryDB(tmp_path / "history.db")
+    folder = tmp_path / "_forever_" / "Interface" / "AddOns" / be.DATA_ADDON
+    folder.parent.mkdir(parents=True)
+    kpi = {"region": REGION, "scope": HOME, "item_id": ITEM, "suffix": "",
+           "computed_at": NOW - 7200, "window_hours": 168, "grade": "A", "price_24h_80": 50}
+    db.conn.execute(f"INSERT INTO item_kpis ({','.join(kpi)}) VALUES"
+                    f" ({','.join('?' * len(kpi))})", tuple(kpi.values()))
+    db.conn.commit()
+    clock = [NOW - 7200]
+    monkeypatch.setattr(market_mod.time, "time", lambda: clock[0])
+    monkeypatch.setattr(autospend, "CAP", 20 * G)
+    monkeypatch.setattr(autospend, "WINDOW_DAYS", 1)
+    yield db, folder, clock
+    db.close()
+
+
+def buy_row(uid=None, at=NOW - H, qty=10, unit=G, auto=True, item=ITEM, **extra):
+    row = {"at": at, "itemID": item, "quantity": qty, "unitPrice": unit, "source": "flip",
+           "market": HOME, "character": "Tester"}
+    if uid:
+        row.update({"id": uid, "resolvedAt": at + 5, "auto": auto, "total": qty * unit,
+                    "intentId": "auto:x"})
+        if not auto:
+            row["source"] = "list"
+    row.update(extra)
+    return row
+
+
+def import_buys(db, rows, **more):
+    ownresults.import_broker(db.conn, {"buyLog": rows, **more}, REGION, now=NOW)
+    db.conn.commit()
+
+
+def buys(db):
+    return db.conn.execute("SELECT buy_uid, bought_at, sent_at, auto, intent_id, quantity"
+                           " FROM my_buys ORDER BY bought_at, buy_uid").fetchall()
+
+
+def export(path, folder) -> str:
+    conn = dbfiles.connect_ro(path, timeout=30)
+    try:
+        be.export(conn, REGION, folder, HOME, now=NOW)
+    finally:
+        conn.close()
+    return (folder / "Data.lua").read_text()
+
+
+# -- migration 35 -----------------------------------------------------------------------
+def test_migration_35_adds_the_columns_and_changes_no_row(tmp_path):
+    path = tmp_path / "history.db"
+    db = HistoryDB(path)
+    import_buys(db, [buy_row()])                                  # a purchase of 2.13
+    WatchlistStore(path).add_shopping(REGION, HOME, ITEM, "", 40, 100, 80)
+    db.close()
+    conn = dbfiles.connect(path)
+    conn.execute("DROP INDEX addon.ix_my_buys_uid")
+    conn.execute("DROP INDEX addon.ix_my_buys_key_noid")
+    conn.execute("CREATE UNIQUE INDEX addon.ix_my_buys_key ON my_buys (region, character,"
+                 " bought_at, item_id, quantity, unit_price, source)")
+    for col in ("buy_uid", "intent_id", "auto", "sent_at"):
+        conn.execute(f"ALTER TABLE addon.my_buys DROP COLUMN {col}")
+    conn.execute("ALTER TABLE addon.my_shopping DROP COLUMN intent_id")
+    conn.execute("UPDATE meta SET value='34' WHERE key='schema_version'")
+    conn.commit()
+    conn.close()
+    assert migrations.apply(dbfiles.connect(path)) == [35]
+    db = HistoryDB(path)
+    assert migrations.version(db.conn) == migrations.latest() >= 35
+    assert buys(db) == [(None, NOW - H, None, None, None, 10)]
+    assert db.conn.execute("SELECT intent_id FROM my_shopping").fetchall() == [(None,)]
+    idx = db.conn.execute("SELECT sql FROM addon.sqlite_master WHERE name='ix_my_buys_uid'")
+    assert "buy_uid IS NOT NULL" in idx.fetchone()[0]
+    names = {r[0] for r in db.conn.execute("SELECT name FROM addon.sqlite_master"
+                                           " WHERE type='index' AND tbl_name='my_buys'")}
+    assert "ix_my_buys_key" not in names and "ix_my_buys_key_noid" in names
+    db.close()
+
+
+# -- buy intents (Q1) --------------------------------------------------------------------
+def intent_of(db):
+    return db.conn.execute("SELECT intent_id, added_at FROM my_shopping WHERE item_id=?",
+                           (ITEM,)).fetchone()
+
+
+def test_an_entry_keeps_its_intent_when_edited_and_gets_a_new_one_when_added_again(env):
+    db, folder, clock = env
+    store = WatchlistStore(db.path)
+    store.add_shopping(REGION, HOME, ITEM, "", 40, 100, 80)
+    first = intent_of(db)[0]
+    assert first and first.startswith("L")
+    clock[0] += H
+    store.add_shopping(REGION, HOME, ITEM, "", 45, 200, 80)       # edit price and units
+    assert intent_of(db)[0] == first
+    assert f'intentId = "{first}"' in export(db.path, folder)
+    store.remove_shopping(REGION, HOME, ITEM, "")
+    store.add_shopping(REGION, HOME, ITEM, "", 45, 200, 80)       # removed and added again
+    assert intent_of(db)[0] not in (None, first)
+
+
+def test_an_entry_of_before_b2a_gets_no_invented_intent(env):
+    db, folder, _clock = env
+    store = WatchlistStore(db.path)
+    store.add_shopping(REGION, HOME, ITEM, "", 40, 100, 80)
+    db.conn.execute("UPDATE my_shopping SET intent_id = NULL")
+    db.conn.commit()
+    store.add_shopping(REGION, HOME, ITEM, "", 45, 100, 80)       # an edit keeps NULL
+    assert intent_of(db)[0] is None
+    assert "intentId" not in export(db.path, folder)
+
+
+def test_the_buy_list_shows_what_was_bought_and_before(env):
+    db, _folder, clock = env
+    store = WatchlistStore(db.path)
+    clock[0] = NOW - 10 * H
+    store.add_shopping(REGION, HOME, ITEM, "", 40, 100, 80)
+    first = intent_of(db)[0]
+    import_buys(db, [buy_row("i:1", at=NOW - 9 * H, qty=60, auto=False, intentId=first)])
+    rows = _shopping_rows(db)
+    assert (rows[0]["bought"], rows[0]["bought_before"]) == (60, None)
+    store.remove_shopping(REGION, HOME, ITEM, "")
+    clock[0] = NOW - H
+    store.add_shopping(REGION, HOME, ITEM, "", 40, 100, 80)      # added again: a new intent
+    rows = _shopping_rows(db)
+    assert (rows[0]["bought"], rows[0]["bought_before"]) == (None, 60)
+
+
+def _shopping_rows(db):
+    return market_mod.MarketData(db.path, REGION).shopping()
+
+
+# -- purchases by id --------------------------------------------------------------------
+def test_each_purchase_is_stored_once_by_its_id(env):
+    db, _folder, _clock = env
+    a, b = buy_row("inst1:1", at=NOW - 2 * H), buy_row("inst1:2", at=NOW - H, qty=5)
+    import_buys(db, [a, b])
+    import_buys(db, [b, a, a])                                    # repeated, out of order
+    assert buys(db) == [("inst1:1", NOW - 2 * H + 5, NOW - 2 * H, 1, "auto:x", 10),
+                        ("inst1:2", NOW - H + 5, NOW - H, 1, "auto:x", 5)]
+    assert autospend.ack_ranges(db.conn, REGION) == {"inst1": "1-2"}
+    assert autospend.conflicts(db.conn, REGION) == []
+
+
+def test_the_same_id_with_other_content_is_a_conflict_and_pauses(env):
+    db, _folder, _clock = env
+    import_buys(db, [buy_row("inst1:1"), buy_row("inst1:2")])
+    import_buys(db, [buy_row("inst1:2", qty=7)])                  # a restored or foreign file
+    assert [r[0] for r in buys(db)] == ["inst1:1", "inst1:2"]     # the first content is kept
+    assert autospend.conflicts(db.conn, REGION) == ["inst1:2"]
+    assert autospend.ack_ranges(db.conn, REGION) == {"inst1": "1"}   # never acknowledged
+    assert "imported twice" in autospend.for_game(db.conn, REGION, NOW)["blocked"]
+    actions = [r["action"] for r in autospend.audit_rows(db.conn, REGION)]
+    assert actions == ["conflict"]
+
+
+def test_ack_ranges_per_installation():
+    from auction_forever import autospend as a
+    assert a.split_uid("ab12:57") == ("ab12", 57)
+    assert a.split_uid("legacy:1:2:3:4") is None and a.split_uid("x") is None
+
+
+def test_ranges_join_consecutive_ids(env):
+    db, _folder, _clock = env
+    import_buys(db, [buy_row(f"i:{n}", at=NOW - H + n) for n in (1, 2, 3, 5, 7, 8)])
+    assert autospend.ack_ranges(db.conn, REGION) == {"i": "1-3,5,7-8"}
+
+
+# -- the spending limit sent to the game (Q4) -------------------------------------------
+def test_automatic_purchases_of_the_longest_window_are_sent_each_once(env):
+    db, _folder, _clock = env
+    import_buys(db, [
+        buy_row("i:1", at=NOW - 2 * H),                            # automatic, today
+        buy_row("i:2", at=NOW - 3 * 24 * H, qty=3),                # automatic, 3 days ago
+        buy_row("i:3", at=NOW - 8 * 24 * H),                       # older than 7 days
+        buy_row("i:4", at=NOW - H, auto=False),                    # your own entry
+        buy_row(at=NOW - 30 * 60, qty=2),                          # 2.13 automatic, no id
+        buy_row(at=NOW - 20 * 60, qty=2, source="list"),           # 2.13, yours
+    ])
+    out = autospend.for_game(db.conn, REGION, NOW)
+    assert out["cap"] == 20 * G and out["windowH"] == 24 and out["install"] == ""
+    assert [(b["id"], b["total"]) for b in out["buys"]] == [
+        ("i:2", 3 * G), ("i:1", 10 * G),
+        (autospend.legacy_id(NOW - 30 * 60, ITEM, 2, G), 2 * G)]
+    assert autospend.spent(db.conn, REGION, NOW) == 12 * G        # the 24 h window
+
+
+def test_manual_and_crafting_purchases_never_use_the_limit(env):
+    db, _folder, _clock = env
+    import_buys(db, [buy_row("i:1", auto=False), buy_row("i:2", auto=False, source="craft")])
+    assert autospend.spent(db.conn, REGION, NOW) == 0
+
+
+def test_the_window_is_24_h_or_7_days(monkeypatch):
+    for days, h in ((1, 24), (2, 24), (3.9, 24), (4, 168), (7, 168), (None, 24)):
+        monkeypatch.setattr(autospend, "WINDOW_DAYS", days)
+        assert autospend.window_h() == h
+
+
+def test_two_installations_in_one_window_pause_automatic_purchases(env):
+    db, _folder, _clock = env
+    import_buys(db, [buy_row("a:1", at=NOW - 2 * H), buy_row("b:1", at=NOW - H)])
+    assert "2 installations" in autospend.for_game(db.conn, REGION, NOW)["blocked"]
+    # a day later only one is in the window
+    assert "blocked" not in autospend.for_game(db.conn, REGION, NOW + 23 * H)
+
+
+def test_the_limit_and_settings_defaults():
+    params = {p.key: p for p in tuning.PARAMS}
+    assert params["flip_auto_spend_cap"].default == 0
+    assert params["flip_auto_spend_window"].default == 1
+    assert autoflip_lock.LOCKED is True                           # still locked
+
+
+def test_data_lua_carries_the_limit_and_the_acks(env):
+    db, folder, _clock = env
+    import_buys(db, [buy_row("i:1", at=NOW - 2 * H)])
+    text = export(db.path, folder)
+    assert ('autoSpend = { cap = 200000, windowH = 24, install = "", buys = {'
+            ' { id = "i:1", at = %d, total = 100000 } } },' % (NOW - 2 * H)) in text
+    assert 'buyAck = { ["i"] = "1" },' in text
+
+
+# -- the controls and their audit (Q5, Q7) ----------------------------------------------
+def test_choosing_an_installation_needs_a_confirmation_and_is_audited(env):
+    db, _folder, _clock = env
+    with pytest.raises(autospend.NeedsConfirmation) as ask:
+        autospend.set_installation(db.conn, REGION, "inst1")
+    assert (ask.value.before, ask.value.after) == ("none", "inst1")
+    assert autospend.installation(db.conn, REGION) == ""
+    autospend.set_installation(db.conn, REGION, "inst1", confirmed=True, now=NOW)
+    assert autospend.installation(db.conn, REGION) == "inst1"
+    autospend.set_installation(db.conn, REGION, "", now=NOW + 1)  # none: no confirmation
+    assert autospend.installation(db.conn, REGION) == ""
+    rows = autospend.audit_rows(db.conn, REGION)
+    assert [(r["action"], r["before"], r["after"]) for r in rows] == [
+        ("install", "inst1", "none"), ("install", "none", "inst1")]
+
+
+def test_the_store_writes_the_installation_and_asks_for_an_export(env):
+    db, _folder, _clock = env
+    asked = []
+    store = WatchlistStore(db.path, on_lists_saved=lambda: asked.append(1))
+    with pytest.raises(autospend.NeedsConfirmation):
+        store.set_auto_install(REGION, "", "inst1")
+    assert store.set_auto_install(REGION, "", "inst1", confirmed=True)
+    assert asked == [1]
+    assert autospend.installation(db.conn, REGION) == "inst1"
+
+
+def test_a_gold_incident_is_imported_and_ends_only_when_confirmed(env):
+    db, folder, _clock = env
+    import_buys(db, [], autoIncident={"at": NOW - H, "char": "Alt", "amount": 10 * G})
+    inc = autospend.incident(db.conn, REGION)
+    assert inc == {"at": NOW - H, "amount": 10 * G, "char": "Alt", "acknowledged": False}
+    assert "without a record" in autospend.summary(db.conn, REGION, NOW)
+    with pytest.raises(autospend.NeedsConfirmation):
+        autospend.acknowledge_incident(db.conn, REGION)
+    autospend.acknowledge_incident(db.conn, REGION, confirmed=True, now=NOW)
+    db.conn.commit()
+    assert autospend.incident(db.conn, REGION)["acknowledged"]
+    assert f"incidentAck = {NOW - H}" in export(db.path, folder)
+    assert autospend.audit_rows(db.conn, REGION)[0]["action"] == "incident"
+
+
+def test_a_change_of_the_limit_is_audited_when_settings_are_saved(env, monkeypatch):
+    db, _folder, _clock = env
+    store = WatchlistStore(db.path)
+    assert store.note_auto_spend(REGION)
+    assert autospend.audit_rows(db.conn, REGION) == []            # the first value: no change
+    monkeypatch.setattr(autospend, "CAP", 50 * G)
+    store.note_auto_spend(REGION)
+    store.note_auto_spend(REGION)                                 # unchanged: nothing more
+    (row,) = autospend.audit_rows(db.conn, REGION)
+    assert (row["action"], row["before"], row["after"]) == ("limit", "200000|24", "500000|24")
+    assert autospend.needs_confirmation(20 * G, 50 * G, 1, 1)
+    assert not autospend.needs_confirmation(50 * G, 20 * G, 1, 7)
+
+
+def test_history_is_never_deleted():
+    src = (Path(autospend.__file__)).read_text()
+    assert "DELETE FROM buy_audit" not in src and "DELETE FROM my_buys" not in src
+
+
+def test_prepared_for_addon_shows_the_limit(env):
+    db, _folder, _clock = env
+    import_buys(db, [buy_row("i:1", at=NOW - H)])
+    spend = buylist.prepared(db.conn, REGION, HOME, NOW)["spend"]
+    assert "Automatic spending" in spend["summary"] and "of" in spend["summary"]
+    assert spend["installs"] == ["i"] and spend["install"] == ""
+
+
+# -- end to end: the app's Data.lua in the addon ------------------------------------------
+def _addon_session(data_lua: str):
+    pytest.importorskip("lupa")
+    sys.path.insert(0, str(ADDON_TESTS))
+    try:
+        import test_price_broker as tpb
+    finally:
+        sys.path.remove(str(ADDON_TESTS))
+
+    class Session(tpb.BrokerTestCase):
+        app_data = data_lua
+        lift_auto_flip_lock = False
+
+        def allow_auto_spend(self, cap=0, window_h=24):   # the app's limit, not the harness's
+            pass
+
+        def runTest(self):  # pragma: no cover - never run as a test
+            pass
+    s = Session()
+    s.setUp()
+    return s
+
+
+def test_the_addon_reads_the_apps_limit_and_counts_each_purchase_once(env):
+    db, folder, _clock = env
+    s = _addon_session(export(db.path, folder))
+    install = s.ns.Intent.Install()
+    autospend.set_installation(db.conn, REGION, install, confirmed=True)
+    import_buys(db, [buy_row(f"{install}:1", at=NOW - H)])        # 10g bought here
+    db.conn.commit()
+    s.app_data = export(db.path, folder)
+    s.setUp()
+    left, spent, cap = s.ns.Intent.AutoLeft()
+    assert (left, spent, cap) == (10 * G, 10 * G, 20 * G)
+    flip = s.lua.eval('{ source = "flip", market = "pve_horde", itemID = 2589, suffix = "" }')
+    assert s.ns.Intent.AutoSpendBlocked(flip, 10 * G) is None      # exactly what is left
+    why, code = s.ns.Intent.AutoSpendBlocked(flip, 10 * G + 1)
+    assert code == "autoSpend"
+    assert s.ns.Intent.IsAcked(f"{install}:1")

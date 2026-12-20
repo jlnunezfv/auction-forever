@@ -496,6 +496,17 @@ class LogTest(B2aCase):
         self.assertEqual(self.refused()[-1], "autoAckBack")
 
 
+class StatusTest(B2aCase):
+    def test_pbf_buy_shows_this_installation_and_the_limit(self):
+        self.bought(5)
+        self.lua.execute("Mock.printed = {}")
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("buy")')
+        printed = list(self.mock.printed.values())
+        line = [p for p in printed if "This installation" in p][0]
+        self.assertIn(self.install, line)
+        self.assertIn("M(50000) of M(200000) spent in the last 24 h, M(150000) left", line)
+
+
 class MigrationTest(B2aCase):
     def migrate(self, lua):
         db = self.db()

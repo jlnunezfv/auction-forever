@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-                               QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout,
+                               QInputDialog, QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout,
                                QWidget)
 
 from .. import buylist, fmt, markets
@@ -183,7 +183,14 @@ class PortfolioPage(Page):
                 34),
             Col("name", "Item", width=210), Col("market", "Auction house"),
             Col("max_price", "Most to pay", "money", width=120),
-            Col("units", "Units", "num"), Col("resell", "Resell at", "money", width=120),
+            Col("units", "Units", "num"),
+            Col("bought", "Bought", "num", "Units bought for this entry, as imported from the"
+                " game (an edit keeps them; removing the entry and adding it again starts a"
+                " new count)"),
+            Col("bought_before", "Bought before", "num", "Units of the same item bought in"
+                " the 30 days before this entry was added (an earlier entry or an automatic"
+                " flip)"),
+            Col("resell", "Resell at", "money", width=120),
             Col("for_sale_text", "For sale now", tip="At the last download: listed at or"
                 " under your limit, only dearer, or not listed at all", width=190),
             Col("min_price_now", "Lowest now", "money", "Lowest price listed at the last"
@@ -270,6 +277,27 @@ class PortfolioPage(Page):
                             wrap=True))
         self.prepared_info = label(muted=True, wrap=True)
         lay.addWidget(self.prepared_info)
+        # report 45 B2a (autospend.py): the automatic spending limit and its controls
+        self.spend_info = label(muted=True, wrap=True)
+        lay.addWidget(self.spend_info)
+        bar = QHBoxLayout()
+        self.spend_install = QPushButton("Installation for automatic purchases...")
+        self.spend_install.setToolTip(
+            "Automatic purchases are made only on the one installation chosen here: two"
+            " installations could not share the spending limit strictly. None = no automatic"
+            " purchase. Every change is written to the audit log.")
+        self.spend_install.clicked.connect(self._choose_install)
+        self.spend_incident = QPushButton("Gold checked: no automatic purchase lost...")
+        self.spend_incident.setToolTip(
+            "Gold left a character without a record (the game may have closed before saving a"
+            " purchase): automatic purchases are paused until the window has passed. Confirm"
+            " here once you checked that it was no automatic purchase.")
+        self.spend_incident.clicked.connect(self._ack_incident)
+        bar.addWidget(self.spend_install)
+        bar.addWidget(self.spend_incident)
+        bar.addStretch(1)
+        lay.addLayout(bar)
+        self._spend: dict = {}
         lay.addWidget(self.prepared, 1)
         self.buy_tabs = QTabWidget()
         self.buy_tabs.addTab(shop, "Your buy list")
@@ -407,6 +435,51 @@ class PortfolioPage(Page):
                    " loaded: the game reads it at the next /reload)" if at else
                    "The app has not recorded writing Data.lua yet.")
         self.prepared_info.setText("  ·  ".join(counts) + "<br>" + auto + "<br>" + written)
+        self._spend = prepared.get("spend") or {}
+        self.spend_info.setText(self._spend.get("summary") or "")
+        inc = self._spend.get("incident")
+        self.spend_incident.setEnabled(bool(inc and not inc.get("acknowledged")))
+
+    # -- automatic spending limit (report 45 B2a) -------------------------------
+    def _choose_install(self) -> None:
+        from .. import autospend
+        before = self._spend.get("install") or ""
+        none = "None (no automatic purchase)"
+        options = [none] + list(self._spend.get("installs") or [])
+        current = options.index(before) if before in options else 0
+        choice, ok = QInputDialog.getItem(
+            self, "Installation for automatic purchases",
+            "Automatic purchases are allowed only on this installation (its id is shown in the"
+            " game: /pbf buy).", options, current, False)
+        if not ok:
+            return
+        install = "" if choice == none else choice
+        try:
+            self.shared.store.set_auto_install(self.data.region, before, install)
+        except autospend.NeedsConfirmation as ask:
+            if not self._confirm("Allow automatic purchases",
+                                 f"Before: {ask.before}\nAfter: {ask.after}\n\nAutomatic"
+                                 " purchases will be possible on this installation, within the"
+                                 " spending limit (Settings, Flipping). Allow?"):
+                return
+            self.shared.store.set_auto_install(self.data.region, before, install, confirmed=True)
+        self.refresh()
+
+    def _ack_incident(self) -> None:
+        from .. import autospend
+        inc = self._spend.get("incident")
+        try:
+            self.shared.store.ack_auto_incident(self.data.region, inc)
+        except autospend.NeedsConfirmation as ask:
+            if not self._confirm(
+                    "Gold checked",
+                    f"{fmt.format_money(inc.get('amount'))} left {inc.get('char') or 'a character'}"
+                    f" without a record ({fmt.time_text(inc.get('at'))}).\n\nBefore: {ask.before}"
+                    f"\nAfter: {ask.after}\n\nConfirm only if you checked that this gold was"
+                    " no automatic purchase (mail, bank, a purchase you recorded)."):
+                return
+            self.shared.store.ack_auto_incident(self.data.region, inc, confirmed=True)
+        self.refresh()
 
     def _delete_buy(self, row) -> None:
         self.shared.store.remove_buy(row["id"])

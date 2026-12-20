@@ -489,6 +489,9 @@ SlashCmdList.PRICEBROKERFOREVER = function(text)
             ns.Print(o and string.format("Open purchase: %d x %s (%s). Check your bags and mail, then"
                 .. " /pbf buy bought or /pbf buy failed.", o.quantity or 0, o.name or "?", o.unknown or "waiting")
                 or "No purchase is waiting to be resolved.")
+            if ns.Intent then   -- report 45 B2a: the id the app's "Installation for automatic purchases" lists
+                ns.Print("This installation: " .. tostring(ns.Intent.Install()) .. ". " .. ns.Intent.StatusLine())
+            end
         else
             local _, message = ns.Buy.Resolve(outcome)
             ns.Print(message)

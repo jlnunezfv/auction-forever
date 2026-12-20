@@ -95,7 +95,7 @@ def test_migration_34_adds_the_triggers_and_changes_no_list(tmp_path):
     conn.execute("UPDATE meta SET value='33' WHERE key='schema_version'")
     conn.commit()
     conn.close()
-    assert migrations.apply(dbfiles.connect(path)) == [34]
+    assert migrations.apply(dbfiles.connect(path)) == [34, 35]
     db = HistoryDB(path)
     assert migrations.version(db.conn) == migrations.latest() >= 34
     assert [r[:3] for r in queue_rows(db.conn)] == [(HOME, 2449, 100)]

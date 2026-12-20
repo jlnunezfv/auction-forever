@@ -8,6 +8,7 @@ writes are the watchlist (WatchlistStore).
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -507,6 +508,19 @@ class MarketData(DashboardData):
         rows = self._query(
             "SELECT s.market, s.item_id, s.suffix, i.name AS name, w.name AS wowhead_name,"
             " s.max_price, s.units, s.resell, s.note, s.added_at,"
+            # report 45 B2a (Q1): units bought for this entry (its intent) as
+            # imported, and for the same item in the 30 days before it was added
+            # (shown when an entry is added again)
+            " (SELECT SUM(b.quantity) FROM my_buys b WHERE b.region = s.region"
+            "  AND b.market = s.market AND b.item_id = s.item_id AND b.suffix = s.suffix"
+            "  AND b.paper = 0 AND ((s.intent_id IS NOT NULL AND b.intent_id = s.intent_id)"
+            "  OR (s.intent_id IS NULL AND b.buy_for = 'list' AND b.bought_at >= s.added_at)))"
+            " AS bought,"
+            " (SELECT SUM(b.quantity) FROM my_buys b WHERE b.region = s.region"
+            "  AND b.market = s.market AND b.item_id = s.item_id AND b.suffix = s.suffix"
+            "  AND b.paper = 0 AND b.buy_for IN ('list', 'flip')"
+            "  AND b.bought_at < s.added_at AND b.bought_at >= s.added_at - 30 * 86400)"
+            " AS bought_before,"
             " k.min_price_now, k.listed_units FROM my_shopping s"
             " LEFT JOIN items i ON i.item_id = s.item_id"
             " LEFT JOIN item_kpis k ON k.region = s.region AND k.scope = s.market"
@@ -705,7 +719,7 @@ def today_start() -> int:
 # (the "Manual exception" note stays with the date it explains).
 UPSERT_SHOPPING_SQL = (
     "INSERT INTO my_shopping (region, market, item_id, suffix, max_price, units,"
-    " resell, note, added_at) VALUES (?,?,?,?,?,?,?,?,?)"
+    " resell, note, added_at, intent_id) VALUES (?,?,?,?,?,?,?,?,?,?)"
     " ON CONFLICT (region, market, item_id, suffix) DO UPDATE SET"
     " max_price = excluded.max_price, units = excluded.units,"
     " resell = excluded.resell,"
@@ -798,14 +812,16 @@ class WatchlistStore:
         against the entry's units from `added` (Buy.Since), so a new added_at
         would start the count again and authorise the units already bought a
         second time (report 45, finding D-resave). Only removing the entry and
-        adding it again starts a new count."""
-        from . import buylist
+        adding it again starts a new count: a new intent id (report 45 B2a,
+        decision Q1; the id is never changed by an edit)."""
+        from . import autospend, buylist
+        now = int(time.time())
         return self._list_write([
             (buylist.UNEXCLUDE_SQL, buylist.unexclude_args(region, market, item_id,
                                                            suffix or "")),
             (UPSERT_SHOPPING_SQL,
              (region, market, item_id, suffix or "", int(max_price), units, resell, note,
-              int(time.time())))], "an addition to the buy list")
+              now, autospend.new_intent_id(now)))], "an addition to the buy list")
 
     def remove_shopping(self, region: str, market: str, item_id: int, suffix: str = "") -> bool:
         """Take an entry off the buy list. It means "I no longer want this
@@ -817,6 +833,40 @@ class WatchlistStore:
             ("DELETE FROM my_shopping WHERE region = ? AND market = ? AND item_id = ?"
              " AND suffix = ?", (region, market, item_id, suffix or ""))],
             "a removal from the buy list")
+
+    # -- automatic spending limit (report 45 B2a, autospend.py) ---------------
+    def set_auto_install(self, region: str, before: str, install: str,
+                         confirmed: bool = False) -> bool:
+        """Raises autospend.NeedsConfirmation when choosing one unconfirmed."""
+        from . import autospend
+        statements = autospend.install_change(region, before, install, confirmed)
+        return bool(statements) and self._list_write(statements, "the installation for"
+                                                     " automatic purchases")
+
+    def note_auto_spend(self, region: str) -> bool:
+        """Q7: a change of the limit or window (Settings saved) goes to the audit
+        log. Busy: tried again at the next save or start."""
+        from . import autospend, background
+        try:
+            conn = dbfiles.connect(self.db_path, timeout=background.WINDOW_WRITE_SECONDS)
+        except sqlite3.Error:
+            return False
+        try:
+            with conn:
+                autospend.note_settings(conn, region)
+            return True
+        except sqlite3.Error as exc:
+            logging.getLogger(__name__).info("Automatic spending settings not audited now: %s",
+                                             exc)
+            return False
+        finally:
+            conn.close()
+
+    def ack_auto_incident(self, region: str, incident: dict | None,
+                          confirmed: bool = False) -> bool:
+        from . import autospend
+        statements = autospend.incident_ack_change(region, incident, confirmed)
+        return bool(statements) and self._list_write(statements, "a checked gold incident")
 
     # -- sell queue (sellqueue.py), sent to the sell tab of Price Broker Forever
     def add_to_sell_queue(self, region: str, market: str, item_id: int, suffix: str = "",

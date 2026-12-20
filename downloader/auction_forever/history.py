@@ -312,6 +312,9 @@ class HistoryDB:
         # report 45 C1: the revision of the lists sent to the addon (listsync.py)
         from . import listsync
         listsync.ensure_schema(self.conn)
+        # report 45 B2a: one row per purchase id (autospend.py)
+        from . import autospend
+        autospend.ensure_schema(self.conn)
         self.conn.commit()
 
     @property

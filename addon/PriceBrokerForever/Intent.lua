@@ -535,6 +535,20 @@ function Intent.AutoSpendBlocked(e, total, exclude, now)
     return nil
 end
 
+-- One line for /pbf buy: the automatic spending limit as this addon sees it.
+function Intent.StatusLine(now)
+    local cfg = Intent.SpendConfig()
+    if not cfg then
+        return "Automatic purchases: no spending limit in the app data (none is made)."
+    end
+    local left, spent, cap = Intent.AutoLeft(now)
+    local hours = Intent.WindowSeconds(now, cfg) / 3600
+    local why = Intent.AutoSpendBlocked({ source = "flip" }, nil, nil, now)
+    return string.format("Automatic flips: %s of %s spent in the last %s, %s left%s.", ns.MoneyString(spent),
+        ns.MoneyString(cap), hours >= 48 and (hours / 24 .. " days") or (hours .. " h"), ns.MoneyString(left),
+        why and (" (" .. why .. ")") or "")
+end
+
 -- At load: remember the highest acknowledgement seen (a later file that
 -- acknowledges fewer purchases is not trusted) and apply the window change.
 function Intent.Load(now)
