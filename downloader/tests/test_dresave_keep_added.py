@@ -15,6 +15,7 @@ app export (Data.lua) into the real addon Lua with the addon test harness.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -95,6 +96,30 @@ def test_editing_changes_only_the_edited_values_in_data_lua(env):
     assert before.replace("maxPrice = 40", "maxPrice = 45") == after
 
 
+def test_an_empty_note_keeps_the_note_of_the_entry(env):
+    db, _folder, clock = env
+    store = WatchlistStore(db.path)
+    store.add_shopping(REGION, HOME, ITEM, "", 40, 100, 80, note="Manual exception: B")
+    store.add_shopping(REGION, HOME, ITEM, "", 45, 100, 80)
+    assert entry_row(db.path)[3] == "Manual exception: B"
+
+
+def test_adding_again_after_buying_everything_leaves_nothing(env):
+    """Review P1-1: the app has no Edit action; adding the same item again is
+    the edit. After all 100 were bought, adding 100 again leaves 0 (remove the
+    entry first to start a new count)."""
+    db, folder, clock = env
+    store = WatchlistStore(db.path)
+    store.add_shopping(REGION, HOME, ITEM, "", 40, 100, 80)
+    s = _addon_session(export(db.path, folder))
+    _buy(s, 100, 37)
+    clock[0] = 1_767_225_600 + 600
+    store.add_shopping(REGION, HOME, ITEM, "", 40, 100, 80)
+    s.app_data = export(db.path, folder)
+    s.reload()
+    assert s.remaining(_entry(s)) == 0
+
+
 def test_removing_and_adding_again_starts_a_new_count(env):
     """Report 45 B2a Q1 (proposal): removing the entry ends the decision; adding
     it again is a new one, with a new added_at."""
@@ -117,7 +142,9 @@ def test_only_add_shopping_writes_the_buy_list():
     """Guard: no other INSERT OR REPLACE into my_shopping can bring the reset back."""
     root = Path(market_mod.__file__).resolve().parent
     offenders = [p.name for p in root.rglob("*.py")
-                 if "REPLACE INTO my_shopping" in p.read_text(encoding="utf-8")]
+                 if re.search(r"(REPLACE|INSERT)\s+(OR\s+\w+\s+)?INTO\s+my_shopping",
+                              p.read_text(encoding="utf-8"), re.I)
+                 and p.name != "market.py"]
     assert offenders == []
 
 

@@ -701,13 +701,15 @@ def today_start() -> int:
 
 # The buy list write of add_shopping: a new entry gets added_at = now; an edit
 # of an existing one keeps its added_at (report 45 D-resave, interim protection
-# before the per-intent counter of PR B2a).
+# before the per-intent counter of PR B2a) and its note when the new one is empty
+# (the "Manual exception" note stays with the date it explains).
 UPSERT_SHOPPING_SQL = (
     "INSERT INTO my_shopping (region, market, item_id, suffix, max_price, units,"
     " resell, note, added_at) VALUES (?,?,?,?,?,?,?,?,?)"
     " ON CONFLICT (region, market, item_id, suffix) DO UPDATE SET"
     " max_price = excluded.max_price, units = excluded.units,"
-    " resell = excluded.resell, note = excluded.note")
+    " resell = excluded.resell,"
+    " note = COALESCE(NULLIF(excluded.note, ''), my_shopping.note)")
 
 
 class WatchlistStore:
