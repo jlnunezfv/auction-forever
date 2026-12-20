@@ -143,6 +143,15 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         status("Settings reloaded.")
 
     def save_settings(new_cfg) -> str:
+        from .. import archive
+
+        # a new archive folder is checked (an old one is refused when archiving)
+        problem = new_cfg.archive_dir != state["cfg"].archive_dir and \
+            archive.archive_root_problem(
+                new_cfg.data_path(base),
+                archive.archive_folder(new_cfg.data_path(base), new_cfg.archive_dir, base))
+        if problem:
+            return "Archive folder: " + problem
         try:
             save_config(new_cfg, cfg_file)
         except OSError as exc:
@@ -244,7 +253,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
         cfg = state["cfg"]
         title = "Archive historical market data"
-        root = archive.archive_folder(data_dir, cfg.archive_dir)
+        root = archive.archive_folder(data_dir, cfg.archive_dir, base)
 
         def find(report):
             if not db_path.exists():
@@ -258,6 +267,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 text = preview.text() if preview is not None else "There is no database yet."
                 status(f"{title}: nothing to archive.")
                 QMessageBox.information(window, title, text)
+                return
+            if preview.problem:
+                status(f"{title}: refused, {preview.problem}")
+                QMessageBox.warning(window, title, preview.text())
                 return
             if not preview.enough_space:
                 status(f"{title}: not enough free space in {root}.")
@@ -280,6 +293,68 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
         shared.run_task("Listing raw downloads to archive", find, ask,
                         lambda message: status(f"{title}: {message}"))
+
+    def restore_archive(houses: str = "", from_date: str = "", to_date: str = ""):
+        """Copies archived raw downloads back (archive.restore): a preview first, one
+        confirmation, then exactly the previewed files, alone (scheduler.locked)."""
+        from .. import archive
+
+        cfg = state["cfg"]
+        title = "Restore from archive"
+        root = archive.archive_folder(data_dir, cfg.archive_dir, base)
+        flt, problem = archive.restore_filter(cfg.region, houses, from_date, to_date)
+        if problem:
+            QMessageBox.warning(window, title, problem)
+            return
+
+        def find(report):
+            return archive.preview_restore(root, data_dir, flt, report)
+
+        def ask(preview):
+            text = preview.text()
+            if preview.empty:
+                status(f"{title}: nothing to restore.")
+                QMessageBox.information(window, title, text)
+                return
+            if cfg.keep_snapshots_days > 0:
+                text += (f"\n\nNote: 'Delete raw downloads after' is {cfg.keep_snapshots_days}"
+                         " day(s): restored files older than that are deleted from the data"
+                         " folder again after the next download (the archive keeps them). Set"
+                         " it to keep all (0) first to keep them there.")
+            if QMessageBox.question(
+                    window, title, text + "\n\nCopy these files back?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                status(f"{title}: cancelled, nothing copied.")
+                return
+
+            def work(report):
+                with scheduler.locked(report):
+                    return archive.restore(root, data_dir, flt, report,
+                                           expected=preview.to_restore).text()
+
+            shared.run_task("Restoring from archive", work,
+                            lambda text: (status(text), shared.data_changed.emit()))
+
+        shared.run_task("Listing archived files", find, ask,
+                        lambda message: status(f"{title}: {message}"))
+
+    def verify_archive():
+        """Checks the archive against its manifest; reads only."""
+        from .. import archive
+
+        root = archive.archive_folder(data_dir, state["cfg"].archive_dir, base)
+
+        def work(report):
+            with scheduler.locked(report):  # not while an archive run writes to it
+                return archive.verify(root, report)
+
+        def done(result):
+            status(result.text())
+            show = QMessageBox.information if result.clean else QMessageBox.warning
+            show(window, "Verify archive", f"{root}\n\n{result.text()}")
+
+        shared.run_task("Verifying the archive", work, done,
+                        lambda message: status(f"Verify archive: {message}"))
 
     def unify_database():
         status("Unify auction houses: checking the stored downloads (waits for a running"
@@ -597,6 +672,14 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         old = prefs["old_data_dir"]
         if not old or not Path(old).exists() or shared.busy("Deleting the old data"):
             return
+        from .. import archive
+
+        also_keep = [archive.archive_folder(data_dir, state["cfg"].archive_dir, base),
+                     backup_dir()]
+        problem = datamove.delete_problem(Path(old), data_dir, also_keep)
+        if problem:
+            QMessageBox.warning(window, "Delete old copy", problem)
+            return
         size = datamove.size_text(datamove.folder_usage(Path(old))["total"])
         for text in (f"Delete the old data folder\n{old}\n({size})?\n\nThe app uses"
                      f" {data_dir} now.",
@@ -612,7 +695,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             window.pages["settings"].refresh()
 
         shared.run_task("Deleting the old data", lambda report: datamove.delete_folder(
-            Path(old), data_dir, report), done)
+            Path(old), data_dir, report, also_keep=also_keep), done,
+            lambda message: QMessageBox.warning(window, "Delete old copy", message))
 
     def restart():
         from PySide6.QtCore import QProcess
@@ -683,6 +767,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "delete_downloads": delete_downloads,
         "delete_other_houses": delete_other_houses,
         "archive_market_data": archive_market_data,
+        "restore_archive": restore_archive,
+        "verify_archive": verify_archive,
         "unify": unify_database,
         "theme": set_theme,
         "toggle_theme": toggle_theme,

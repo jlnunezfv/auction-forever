@@ -36,6 +36,13 @@ a permission error or a failed copy never loses it:
   7. append its record to manifest.jsonl (flush, fsync);
   8. only then delete the original (if it did not change meanwhile).
 
+The archive folder can never be the original itself: a root that is the data
+folder, contains it or lies inside it (other than under <data>/archive), or whose
+snapshots folder is a link/junction to the data folder's, is refused
+(archive_root_problem); linked day folders and files are never listed; and every
+candidate is compared with os.path.samefile before it counts as a duplicate and
+before the original is removed.
+
 A re-run after an interruption is safe: a leftover .part file is never counted
 (it is overwritten or removed), and a file already in the archive with the same
 sha256 is recognised by step 2 (its record is written if it was missing), after
@@ -50,6 +57,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -60,6 +68,7 @@ from . import homehouse, markets
 log = logging.getLogger(__name__)
 
 MANIFEST = "manifest.jsonl"
+MANIFEST_BACKUP = "manifest.jsonl.bak"
 README = "README.txt"
 MANIFEST_VERSION = 1
 # Free space left on the destination drive after archiving, whatever happens.
@@ -70,9 +79,80 @@ _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _NAME = re.compile(r"^(\d{2})(\d{2})_house_(\d+)\.json\.gz$")
 
 
-def archive_folder(data_dir: Path, configured: str = "") -> Path:
-    """The archive folder: the setting archive_dir, else <data>/archive/market-data."""
-    return Path(configured) if configured else Path(data_dir) / "archive" / "market-data"
+def archive_folder(data_dir: Path, configured: str = "", base: Path | None = None) -> Path:
+    """The archive folder: the setting archive_dir, else <data>/archive/market-data.
+
+    A relative archive_dir is resolved against the app folder `base`, like data_dir
+    (Config.data_path), never against the working directory of the process (which
+    on Windows can be C:\\Windows\\System32 or change between runs)."""
+    if not configured:
+        return Path(data_dir) / "archive" / "market-data"
+    path = Path(configured)
+    if not path.is_absolute():
+        from .config import app_dir
+
+        path = Path(base or app_dir()) / path
+    return path
+
+
+def _inside(a: Path, b: Path) -> bool:
+    """True when a is b or inside b (both already resolved)."""
+    try:
+        a.relative_to(b)
+        return True
+    except ValueError:
+        return False
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    """os.path.samefile, False when either is missing or unreadable. It sees through
+    symbolic links, Windows junctions, letter case and network paths to the same place."""
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return False
+
+
+def _is_link(path: Path) -> bool:
+    """A symbolic link or (Windows) a junction / other reparse point."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    return bool(getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def archive_root_problem(data_dir, root) -> str:
+    """Why `root` cannot be the archive folder of `data_dir` ("" when it can): it may
+    not be the data folder, contain it, or be inside it (other than under
+    <data>/archive), and its snapshots folder may not be the data folder's (a link
+    or junction). Otherwise an "archived" file could be the original itself."""
+    data_dir, root = Path(data_dir), Path(root)
+    try:
+        data_r, root_r = data_dir.resolve(), root.resolve()
+    except (OSError, RuntimeError) as exc:
+        return f"the archive folder {root} cannot be checked ({exc})."
+    if root_r == data_r or _same_file(root, data_dir):
+        return f"the archive folder {root} is the data folder itself; choose another folder."
+    if _inside(data_r, root_r):
+        return (f"the archive folder {root} contains the data folder {data_dir}; choose"
+                " another folder.")
+    if _inside(root_r, data_r) and not _inside(root_r, data_r / "archive"):
+        return (f"the archive folder {root} cannot be inside the data folder {data_dir}"
+                " (except under its archive folder); choose another folder.")
+    pairs = [(root / "snapshots", data_dir / "snapshots")]
+    try:
+        pairs += [(root / "snapshots" / d.name, d)
+                  for d in (data_dir / "snapshots").iterdir() if d.is_dir()]
+    except OSError:
+        pass
+    for a, b in pairs:
+        if _same_file(a, b):
+            return (f"{a} in the archive is the data folder's {b} (a link or junction);"
+                    " choose another folder.")
+    return ""
 
 
 def sha256_of(path: Path) -> str:
@@ -149,6 +229,7 @@ class ArchivePreview:
     files: list[RawFile] = field(default_factory=list)
     free: int = 0                        # free space at the destination
     needed: int = 0                      # space the archive needs there (with the reserve)
+    problem: str = ""                    # the archive folder cannot be used (archive_root_problem)
 
     @property
     def total_bytes(self) -> int:
@@ -199,6 +280,8 @@ class ArchivePreview:
                      + (f" (only files older than {self.older_than_days} day(s))"
                         if self.older_than_days else "") + ".")
         lines.append(f"Archive folder: {self.archive_root}.")
+        if self.problem:
+            lines.append(f"REFUSED, nothing would be moved: {self.problem}")
         lines.append(f"Free space there: {_mb(self.free)}; needed: {_mb(self.needed)}"
                      + ("." if self.enough_space else ": NOT ENOUGH, nothing would be moved."))
         lines.append("Each file is copied, its copy is checked (sha256) and recorded in"
@@ -261,12 +344,13 @@ def preview_archive(db_path, region: str, overrides: dict | None, archive_root,
     files = []
     if houses and folder.is_dir():
         for day_dir in sorted(folder.iterdir()):
-            if not day_dir.is_dir() or not _DAY.match(day_dir.name):
+            # a day folder that is a link or junction may point into the archive itself
+            if not _DAY.match(day_dir.name) or _is_link(day_dir) or not day_dir.is_dir():
                 continue
             for path in sorted(day_dir.iterdir()):
                 m = _NAME.match(path.name)
-                if not m or int(m.group(3)) not in houses or not path.is_file() \
-                        or path.is_symlink():
+                if not m or int(m.group(3)) not in houses or _is_link(path) \
+                        or not path.is_file():
                     continue
                 try:
                     when = datetime.strptime(f"{day_dir.name} {m.group(1)}{m.group(2)}",
@@ -281,6 +365,7 @@ def preview_archive(db_path, region: str, overrides: dict | None, archive_root,
                                      house_id, faction, market, natural, day_dir.name,
                                      f"{m.group(1)}:{m.group(2)}", path.stat().st_size))
     preview.files = files
+    preview.problem = archive_root_problem(data_dir, root)
     preview.free = free_bytes(root)
     if files:
         same_drive = _device(root) is not None and _device(root) == _device(data_dir)
@@ -292,29 +377,93 @@ def preview_archive(db_path, region: str, overrides: dict | None, archive_root,
 
 
 # -- the manifest --------------------------------------------------------------------------
-def read_manifest(root) -> list[dict]:
-    """Every record of manifest.jsonl (a damaged line, e.g. cut by a power cut, is skipped)."""
-    path = Path(root) / MANIFEST
+def _read_lines(path: Path) -> tuple[list[dict], int]:
+    """The records of one manifest file and how many lines of it are damaged."""
     out: list[dict] = []
+    damaged = 0
     if not path.is_file():
-        return out
-    with open(path, encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
+        return out, damaged
+    with open(path, "rb") as fh:
+        for raw in fh:
+            try:
+                line = raw.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                damaged += 1
+                continue
             if not line:
                 continue
             try:
                 record = json.loads(line)
             except ValueError:
-                log.warning("Damaged line in %s skipped", path)
+                damaged += 1
                 continue
             if isinstance(record, dict):
                 out.append(record)
-    return out
+            else:
+                damaged += 1
+    if damaged:
+        log.warning("%d damaged line(s) in %s skipped", damaged, path)
+    return out, damaged
+
+
+def _key(record: dict) -> tuple[str, str]:
+    return str(record.get("file", "")), str(record.get("sha256", ""))
+
+
+def read_manifest(root) -> list[dict]:
+    """Every record of manifest.jsonl (a damaged line, e.g. cut by a power cut, is
+    skipped), plus the records of its backup copy manifest.jsonl.bak that the
+    manifest lacks (a line damaged after the backup was made is recovered)."""
+    root = Path(root)
+    records, _damaged = _read_lines(root / MANIFEST)
+    seen = {_key(r) for r in records}
+    backup, _bad = _read_lines(root / MANIFEST_BACKUP)
+    for record in backup:
+        if _key(record) not in seen:
+            seen.add(_key(record))
+            records.append(record)
+    return records
+
+
+def backup_manifest(root) -> bool:
+    """Copies manifest.jsonl to manifest.jsonl.bak (through a temporary file, fsynced,
+    then an atomic replace). Never done when the manifest has damaged lines or
+    fewer records than the backup: the backup then keeps what it holds. True when
+    the backup was written."""
+    root = Path(root)
+    source = root / MANIFEST
+    if not source.is_file():
+        return False
+    records, damaged = _read_lines(source)
+    if damaged:
+        log.warning("manifest.jsonl has damaged lines: its backup copy is left as it was")
+        return False
+    old, _bad = _read_lines(root / MANIFEST_BACKUP)
+    if not {_key(r) for r in old} <= {_key(r) for r in records}:
+        log.warning("manifest.jsonl lacks records of its backup copy: the backup is kept")
+        return False
+    tmp = root / (MANIFEST_BACKUP + ".part")
+    try:
+        tmp.unlink(missing_ok=True)
+        with open(source, "rb") as src, open(tmp, "wb") as dst:
+            shutil.copyfileobj(src, dst, CHUNK)
+            dst.flush()
+            os.fsync(dst.fileno())
+        os.replace(tmp, root / MANIFEST_BACKUP)
+        _fsync_dir(root)
+    except OSError as exc:
+        log.warning("Could not copy the archive manifest to %s: %s", MANIFEST_BACKUP, exc)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+    return True
 
 
 def _append_manifest(root: Path, record: dict) -> None:
     path = root / MANIFEST
+    created = not path.exists()
     line = json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n"
     with open(path, "a", encoding="utf-8") as fh:
         # a previous run cut in the middle of a line: start on a new line
@@ -326,6 +475,8 @@ def _append_manifest(root: Path, record: dict) -> None:
         fh.write(line)
         fh.flush()
         os.fsync(fh.fileno())
+    if created:
+        _fsync_dir(root)   # the new manifest's directory entry survives a power cut
 
 
 README_TEXT = """Auction Forever: archive of historical market data
@@ -348,11 +499,16 @@ A name with a suffix ~<12 hex digits> is a second, different file that had the
 same name as one already archived (both are kept; restore_to says the original
 name).
 
+manifest.jsonl.bak
+      a copy of manifest.jsonl made after each run (records missing from a
+      damaged manifest are read from it).
+
 How to recover the files
 ------------------------
-Automatically: the function auction_forever.archive.restore(archive_root,
-data_dir, filter) copies the files back (it never overwrites a file and checks
-the sha256 of every copy).
+In the app: Maintenance > Restore from archive... (a preview, then one
+confirmation) copies the files back; it never overwrites a file and checks the
+sha256 of every copy. Maintenance > Verify archive checks every file against
+the manifest without changing anything.
 
 By hand: copy a file back to <data folder>/snapshots/<region>/<YYYY-MM-DD>/,
 keeping its name (without a ~suffix: use the name in restore_to of its manifest
@@ -379,7 +535,11 @@ def _write_readme(root: Path) -> None:
     except OSError:
         if not path.exists():
             os.rename(tmp, path)
-    tmp.unlink(missing_ok=True)
+    try:
+        tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
+    _fsync_dir(root)
 
 
 # -- archiving ------------------------------------------------------------------------------
@@ -435,6 +595,9 @@ def _copy_verified(source: Path, target: Path, sha: str) -> None:
     file, fsynced and checked by its sha256. On any error nothing is left at
     `target` and the exception goes up."""
     tmp = target.with_name(f".{target.name}.part")
+    # a leftover .part may be a hard link of an archived file: unlink it rather than
+    # truncate it through open(..., "wb")
+    tmp.unlink(missing_ok=True)
     try:
         with open(source, "rb") as src, open(tmp, "wb") as dst:
             while True:
@@ -458,7 +621,12 @@ def _copy_verified(source: Path, target: Path, sha: str) -> None:
             os.rename(tmp, target)
         _fsync_dir(target.parent)
     finally:
-        tmp.unlink(missing_ok=True)
+        # the copy is done and checked: a .part that cannot be removed (an antivirus
+        # holding it on Windows) must not turn it into "copy failed"
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("Could not remove the temporary file %s: %s", tmp, exc)
 
 
 def archive_file(item: RawFile, root: Path, known: dict[tuple[str, str], dict],
@@ -481,6 +649,11 @@ def archive_file(item: RawFile, root: Path, known: dict[tuple[str, str], dict],
         if not candidate.exists():
             target = candidate
             break
+        if _same_file(source, candidate):
+            # the archive is the data folder (or a link / junction to it): this
+            # "archived copy" is the original itself and must never be removed
+            return FileOutcome(item.path, "kept", message="the archive and the data folder"
+                               " are the same file; nothing moved")
         try:
             same = candidate.is_file() and sha256_of(candidate) == sha
         except OSError as exc:
@@ -517,6 +690,9 @@ def archive_file(item: RawFile, root: Path, known: dict[tuple[str, str], dict],
         if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
             return FileOutcome(item.path, "kept", rel, "the original changed while it was"
                                " copied; it was left in place")
+        if _same_file(source, target) or not target.is_file():
+            return FileOutcome(item.path, "kept", rel, "the archived copy is the original"
+                               " itself or is missing; it was left in place")
         source.unlink()
     except FileNotFoundError:
         pass
@@ -581,9 +757,9 @@ def archive_market_data(db_path, preview: ArchivePreview, overrides: dict | None
                           f" ({_mb(again.free)} free, {_mb(again.needed)} needed).")
         return result
     root = Path(preview.archive_root)
-    snapshots = (Path(preview.data_dir) / "snapshots").resolve()
-    if root.resolve() == snapshots or snapshots in root.resolve().parents:
-        result.refused = "the archive folder cannot be inside the raw downloads folder."
+    problem = archive_root_problem(preview.data_dir, root)
+    if problem:
+        result.refused = problem
         return result
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -608,12 +784,123 @@ def archive_market_data(db_path, preview: ArchivePreview, overrides: dict | None
         else:
             result.kept.append(outcome)
             log.warning("Not archived: %s: %s", item.path, outcome.message)
+    backup_manifest(root)
     progress("archive done", total, total)
     log.info(result.text(str(root)))
     return result
 
 
-# -- restoring ------------------------------------------------------------------------------
+# -- restoring and verifying --------------------------------------------------------------
+_ARCHIVED = re.compile(r"^(\d{2})(\d{2})_house_(\d+)(~[0-9a-f]{12}(?:-\d+)?)?\.json\.gz$")
+
+
+def _bad_record(record: dict) -> bool:
+    """A record whose paths could leave the archive or the data folder."""
+    rel_src, rel_dst, sha = record.get("file"), record.get("restore_to"), record.get("sha256")
+    if not isinstance(rel_src, str) or not isinstance(rel_dst, str) or not rel_src \
+            or not rel_dst or not sha:
+        return True
+    for rel in (rel_src, rel_dst):
+        path = Path(rel)
+        if path.is_absolute() or path.drive or ".." in path.parts \
+                or rel.startswith(("/", "\\")):
+            return True
+    return False
+
+
+def _archived_files(root: Path):
+    """Every .json.gz under <archive>/snapshots/<region>/<day>/ (no links followed)."""
+    folder = root / "snapshots"
+    if not folder.is_dir():
+        return
+    for region in sorted(folder.iterdir()):
+        if _is_link(region) or not region.is_dir():
+            continue
+        for day in sorted(region.iterdir()):
+            if not _DAY.match(day.name) or _is_link(day) or not day.is_dir():
+                continue
+            for path in sorted(day.iterdir()):
+                m = _ARCHIVED.match(path.name)
+                if m and not _is_link(path) and path.is_file():
+                    yield path, region.name, day.name, m
+
+
+def _unrecorded(root: Path, recorded: set[str]) -> list[dict]:
+    """Records deduced from the names of archived files that have no manifest record
+    (e.g. its line was damaged): region, day, time and house from the path."""
+    out = []
+    for path, region, day, m in _archived_files(root):
+        rel = path.relative_to(root).as_posix()
+        if rel in recorded:
+            continue
+        try:
+            sha, size = sha256_of(path), path.stat().st_size
+        except OSError:
+            continue
+        out.append({"file": rel, "sha256": sha, "bytes": size, "region": region,
+                    "house_id": int(m.group(3)), "date": day,
+                    "time": f"{m.group(1)}:{m.group(2)}",
+                    "restore_to": f"snapshots/{region}/{day}/{m.group(1)}{m.group(2)}"
+                                  f"_house_{m.group(3)}.json.gz",
+                    "unrecorded": True})
+    return out
+
+
+@dataclass
+class RestoreItem:
+    record: dict
+    source: str
+    target: str
+    state: str          # restore | present | conflict | damaged
+
+
+@dataclass
+class RestorePreview:
+    """What restore would do (preview_restore)."""
+    archive_root: str
+    data_dir: str
+    items: list[RestoreItem] = field(default_factory=list)
+
+    def of(self, state: str) -> list[RestoreItem]:
+        return [i for i in self.items if i.state == state]
+
+    @property
+    def to_restore(self) -> list[str]:
+        return [i.target for i in self.of("restore")]
+
+    @property
+    def empty(self) -> bool:
+        return not self.of("restore")
+
+    def text(self) -> str:
+        todo = self.of("restore")
+        lines = [f"Archive folder: {self.archive_root}."]
+        if not todo:
+            lines.append("Nothing to restore: no archived file matches, or every matching file"
+                         " is already in the data folder.")
+        else:
+            size = sum(int(i.record.get("bytes") or 0) for i in todo)
+            houses = sorted({int(i.record.get("house_id") or 0) for i in todo})
+            days = sorted(f"{i.record.get('date')} {i.record.get('time')}" for i in todo)
+            lines.append(f"Files to copy back to {self.data_dir}: {len(todo):,} ({_mb(size)}),"
+                         f" auction house(s) {', '.join(map(str, houses))}, from {days[0]} to"
+                         f" {days[-1]} UTC.")
+            unrecorded = sum(1 for i in todo if i.record.get("unrecorded"))
+            if unrecorded:
+                lines.append(f"{unrecorded:,} of them have no manifest record (read from their"
+                             " names).")
+        for state, label in (("present", "already in the data folder (skipped)"),
+                             ("conflict", "not restored: another file has that name (never"
+                                          " replaced)"),
+                             ("damaged", "missing or damaged in the archive (skipped)")):
+            if self.of(state):
+                lines.append(f"{len(self.of(state)):,} {label}.")
+        if todo:
+            lines.append("The archive keeps its files; every copy is checked (sha256) and"
+                         " nothing in the data folder is overwritten.")
+        return "\n".join(lines)
+
+
 @dataclass
 class RestoreResult:
     restored: list[str] = field(default_factory=list)      # data-folder paths written
@@ -621,8 +908,11 @@ class RestoreResult:
     conflicts: list[str] = field(default_factory=list)     # another file there: not replaced
     damaged: list[str] = field(default_factory=list)       # archive file missing or wrong sha
     failed: list[str] = field(default_factory=list)        # copy failed (disk full, rights...)
+    refused: str = ""
 
     def text(self) -> str:
+        if self.refused:
+            return f"Nothing was restored: {self.refused}"
         return (f"Restored {len(self.restored):,} file(s); {len(self.present):,} already in"
                 f" place; {len(self.conflicts):,} not restored because another file has that"
                 f" name (nothing replaced); {len(self.damaged):,} missing or damaged in the"
@@ -647,51 +937,196 @@ def _matches(record: dict, flt) -> bool:
     return True
 
 
-def restore(archive_root, data_dir, filter=None, progress: Callable | None = None) -> RestoreResult:
-    """Copies archived files back to <data_dir>/<restore_to> (the archive keeps
-    them). `filter`: None (everything), a function record -> bool, or a dict with
-    any of region, house_id, house_ids, from_date, to_date (YYYY-MM-DD). Never
-    overwrites a file; every copy is checked against the manifest's sha256."""
+def restore_filter(region: str, houses: str = "", from_date: str = "",
+                   to_date: str = "") -> tuple[dict, str]:
+    """The filter of Maintenance > Restore from archive from its fields: house ids
+    separated by commas or spaces (empty = all), dates YYYY-MM-DD (empty = open).
+    Returns (filter, problem); problem is "" when the fields are valid."""
+    flt: dict = {"region": region}
+    ids = [x for x in re.split(r"[\s,;]+", houses.strip()) if x]
+    if ids:
+        if not all(x.isdigit() for x in ids):
+            return flt, "auction houses must be numbers (e.g. 113, 120), or empty for all."
+        flt["house_ids"] = sorted({int(x) for x in ids})
+    for key, value in (("from_date", from_date.strip()), ("to_date", to_date.strip())):
+        if not value:
+            continue
+        try:
+            datetime.strptime(value, "%Y-%m-%d")
+        except ValueError:
+            return flt, f"{value!r} is not a date YYYY-MM-DD."
+        flt[key] = value
+    if flt.get("from_date", "") > flt.get("to_date", "9999"):
+        return flt, "the first date is after the last one."
+    return flt, ""
+
+
+def preview_restore(archive_root, data_dir, filter=None,
+                    progress: Callable | None = None) -> RestorePreview:
+    """What restore(archive_root, data_dir, filter) would copy back. Reads only.
+    The manifest's records (and those of its backup copy), plus the archived files
+    that have no record (deduced from their names)."""
     progress = progress or (lambda *_a: None)
-    root, data_dir = Path(archive_root), Path(data_dir)
-    result = RestoreResult()
-    seen = set()
-    records = [r for r in read_manifest(root) if _matches(r, filter)]
-    for n, record in enumerate(records):
-        key = (record.get("file"), record.get("sha256"))
+    root, data = Path(archive_root), Path(data_dir)
+    preview = RestorePreview(str(root), str(data))
+    records = read_manifest(root)
+    recorded = {str(r.get("file")) for r in records}
+    records += _unrecorded(root, recorded)
+    seen: set[tuple[str, str]] = set()
+    todo = [r for r in records if _matches(r, filter)]
+    targets: set[str] = set()
+    for n, record in enumerate(todo):
+        key = _key(record)
         if key in seen:
             continue
         seen.add(key)
-        progress(f"restoring {record.get('restore_to')}", n, len(records))
-        rel_src, rel_dst, sha = record.get("file"), record.get("restore_to"), record.get("sha256")
-        if not rel_src or not rel_dst or not sha or Path(rel_dst).is_absolute() \
-                or ".." in Path(rel_dst).parts or ".." in Path(rel_src).parts:
-            result.damaged.append(str(rel_src))
+        progress(f"checking {record.get('file')}", n, len(todo))
+        if _bad_record(record):
+            preview.items.append(RestoreItem(record, str(record.get("file")), "", "damaged"))
             continue
-        source, target = root / rel_src, data_dir / rel_dst
-        if target.exists():
+        source, target = root / record["file"], data / record["restore_to"]
+        sha = record["sha256"]
+        if str(target) in targets or target.exists():
             try:
                 same = sha256_of(target) == sha
             except OSError:
                 same = False
-            (result.present if same else result.conflicts).append(str(target))
+            preview.items.append(RestoreItem(record, str(source), str(target),
+                                             "present" if same else "conflict"))
             continue
         try:
-            if sha256_of(source) != sha:
-                result.damaged.append(str(source))
-                continue
+            good = sha256_of(source) == sha
         except OSError:
-            result.damaged.append(str(source))
+            good = False
+        if not good:
+            preview.items.append(RestoreItem(record, str(source), str(target), "damaged"))
             continue
+        targets.add(str(target))
+        preview.items.append(RestoreItem(record, str(source), str(target), "restore"))
+    return preview
+
+
+def restore(archive_root, data_dir, filter=None, progress: Callable | None = None,
+            expected: list[str] | None = None) -> RestoreResult:
+    """Copies archived files back to <data_dir>/<restore_to> (the archive keeps
+    them). `filter`: None (everything), a function record -> bool, or a dict with
+    any of region, house_id, house_ids, from_date, to_date (YYYY-MM-DD). Never
+    overwrites a file; every copy is checked against the manifest's sha256.
+    `expected` (RestorePreview.to_restore): refuse when the files to restore are
+    no longer exactly those of the preview."""
+    progress = progress or (lambda *_a: None)
+    result = RestoreResult()
+    plan = preview_restore(archive_root, data_dir, filter)
+    if expected is not None and plan.to_restore != list(expected):
+        result.refused = "the archive or the data folder changed since the preview. Open the" \
+                         " preview again."
+        return result
+    result.present = [i.target for i in plan.of("present")]
+    result.conflicts = [i.target for i in plan.of("conflict")]
+    result.damaged = [i.source for i in plan.of("damaged")]
+    todo = plan.of("restore")
+    for n, item in enumerate(todo):
+        progress(f"restoring {item.record.get('restore_to')}", n, len(todo))
+        source, target = Path(item.source), Path(item.target)
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            _copy_verified(source, target, sha)
+            _copy_verified(source, target, item.record["sha256"])
         except FileExistsError:
             result.conflicts.append(str(target))
             continue
         except OSError as exc:
-            log.warning("Could not restore %s: %s", source, exc)
-            result.failed.append(str(source))
+            if "does not match" in str(exc):
+                result.damaged.append(str(source))
+            else:
+                log.warning("Could not restore %s: %s", source, exc)
+                result.failed.append(str(source))
             continue
         result.restored.append(str(target))
+    progress("restore done", len(todo), len(todo))
+    return result
+
+
+@dataclass
+class VerifyResult:
+    """verify(): the archive checked against its manifest. Nothing is changed."""
+    records: int = 0
+    ok: int = 0
+    missing: list[str] = field(default_factory=list)       # record without its file
+    mismatched: list[str] = field(default_factory=list)    # file whose sha256 differs
+    invalid: list[str] = field(default_factory=list)       # record with unusable paths
+    unrecorded: list[str] = field(default_factory=list)    # file without a record
+    damaged_lines: int = 0                                 # in manifest.jsonl
+    from_backup: int = 0                                   # records read only from the .bak
+    leftovers: list[str] = field(default_factory=list)     # .part files of an interrupted run
+
+    @property
+    def clean(self) -> bool:
+        return not (self.missing or self.mismatched or self.invalid or self.unrecorded
+                    or self.damaged_lines or self.from_backup)
+
+    def text(self) -> str:
+        parts = [f"Archive checked: {self.ok:,} of {self.records:,} recorded file(s) present"
+                 " with the right content (sha256)."]
+        for items, label in ((self.missing, "recorded but missing"),
+                             (self.mismatched, "with a different content than recorded"
+                                               " (damaged)"),
+                             (self.invalid, "with an unusable manifest record"),
+                             (self.unrecorded, "in the archive without a manifest record"
+                                               " (Restore still finds them by name)")):
+            if items:
+                parts.append(f"{len(items):,} file(s) {label}: "
+                             + ", ".join(Path(x).name for x in items[:5])
+                             + (" ..." if len(items) > 5 else "") + ".")
+        if self.damaged_lines:
+            parts.append(f"manifest.jsonl has {self.damaged_lines:,} damaged line(s)"
+                         + (f"; {self.from_backup:,} record(s) were recovered from"
+                            f" {MANIFEST_BACKUP}." if self.from_backup else "."))
+        elif self.from_backup:
+            parts.append(f"{self.from_backup:,} record(s) are only in {MANIFEST_BACKUP}.")
+        if self.leftovers:
+            parts.append(f"{len(self.leftovers):,} temporary .part file(s) of an interrupted"
+                         " run (harmless).")
+        parts.append("Nothing was changed." if not self.clean else
+                     "Everything is in order. Nothing was changed.")
+        return " ".join(parts)
+
+
+def verify(archive_root, progress: Callable | None = None) -> VerifyResult:
+    """Checks every archived file against the manifest (sha256), and every file of
+    the archive for a record. Reads only."""
+    progress = progress or (lambda *_a: None)
+    root = Path(archive_root)
+    result = VerifyResult()
+    main, result.damaged_lines = _read_lines(root / MANIFEST)
+    records = read_manifest(root)
+    result.from_backup = len(records) - len({_key(r) for r in main})
+    seen: set[tuple[str, str]] = set()
+    recorded: set[str] = set()
+    for n, record in enumerate(records):
+        key = _key(record)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.records += 1
+        progress(f"checking {record.get('file')}", n, len(records))
+        if _bad_record(record):
+            result.invalid.append(str(record.get("file")))
+            continue
+        recorded.add(record["file"])
+        path = root / record["file"]
+        try:
+            if _is_link(path) or not path.is_file():
+                result.missing.append(str(path))
+            elif sha256_of(path) != record["sha256"]:
+                result.mismatched.append(str(path))
+            else:
+                result.ok += 1
+        except OSError:
+            result.missing.append(str(path))
+    for path, _region, _day, _m in _archived_files(root):
+        if path.relative_to(root).as_posix() not in recorded:
+            result.unrecorded.append(str(path))
+    if (root / "snapshots").is_dir():
+        result.leftovers = [str(p) for p in (root / "snapshots").rglob(".*.part")]
+    progress("check done", len(records), len(records))
     return result

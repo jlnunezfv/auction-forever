@@ -371,3 +371,232 @@ def test_cutoff_stays_the_one_of_the_preview(tmp_path):
         timespec="seconds")
     result = archive.archive_market_data(db_path, later, CHOICE, confirmed=True)
     assert result.archived == 2
+
+
+# -- review of 20-12 (P0-1, P1-4, P1-5, P2) ---------------------------------------------------
+def _left(raw):
+    return sorted(p.name for p in raw.iterdir())
+
+
+ALL = ["0542_house_110.json.gz", "0542_house_113.json.gz", "0542_house_114.json.gz",
+       "0542_house_120.json.gz"]
+
+
+def test_archive_folder_equal_to_the_data_folder_loses_nothing(tmp_path):
+    """The reviewer's probe: archive folder = data folder. Before the fix the
+    originals were taken for 'duplicates' of themselves and removed."""
+    db_path, raw, _root = _setup(tmp_path)
+    content = {p.name: p.read_bytes() for p in raw.iterdir()}
+    preview = _preview(db_path, tmp_path)
+    assert "data folder itself" in preview.problem and "REFUSED" in preview.text()
+    result = archive.archive_market_data(db_path, preview, CHOICE, confirmed=True)
+    assert "data folder itself" in result.refused and result.archived == result.duplicates == 0
+    assert _left(raw) == ALL
+    # the per-file defence alone (without the folder check) keeps them too
+    for item in preview.files:
+        outcome = archive.archive_file(item, tmp_path, {})
+        assert outcome.status == "kept" and "same file" in outcome.message
+    assert {p.name: p.read_bytes() for p in raw.iterdir()} == content
+    assert not (tmp_path / "manifest.jsonl").exists()
+
+
+def test_archive_snapshots_linked_to_the_data_snapshots_loses_nothing(tmp_path):
+    """The reviewer's second probe: <archive>/snapshots is a link (Windows: junction)
+    to <data>/snapshots."""
+    db_path, raw, _root = _setup(tmp_path)
+    root = tmp_path.parent / (tmp_path.name + "-archive")
+    root.mkdir()
+    (root / "snapshots").symlink_to(tmp_path / "snapshots", target_is_directory=True)
+    preview = _preview(db_path, root)
+    assert "link or junction" in preview.problem
+    result = archive.archive_market_data(db_path, preview, CHOICE, confirmed=True)
+    assert result.refused and _left(raw) == ALL
+    for item in preview.files:
+        assert archive.archive_file(item, root, {}).status == "kept"
+    assert _left(raw) == ALL
+    # the region folder linked instead of snapshots
+    (root / "snapshots").unlink()
+    (root / "snapshots").mkdir()
+    (root / "snapshots" / "eu").symlink_to(tmp_path / "snapshots" / "eu",
+                                           target_is_directory=True)
+    assert "link or junction" in _preview(db_path, root).problem
+    for item in preview.files:
+        assert archive.archive_file(item, root, {}).status == "kept"
+    assert _left(raw) == ALL
+
+
+def test_archive_root_must_be_outside_the_data_folder_or_under_its_archive(tmp_path):
+    data = tmp_path / "data"
+    (data / "snapshots").mkdir(parents=True)
+    problem = archive.archive_root_problem
+    assert "contains the data folder" in problem(data, tmp_path)
+    assert "cannot be inside" in problem(data, data / "other")
+    assert "cannot be inside" in problem(data, data / "snapshots" / "x")
+    assert problem(data, data / "archive" / "market-data") == ""
+    assert problem(data, data / "archive") == ""
+    assert problem(data, tmp_path / "elsewhere") == ""
+    link = tmp_path / "link"
+    link.symlink_to(data, target_is_directory=True)
+    assert "data folder itself" in problem(data, link)
+
+
+def test_a_linked_day_folder_or_file_is_not_listed(tmp_path):
+    db_path, raw, root = _setup(tmp_path)
+    outside = tmp_path / "outside" / "2026-12-05"
+    outside.mkdir(parents=True)
+    (outside / "0542_house_113.json.gz").write_bytes(b"elsewhere")
+    (raw.parent / "2026-12-05").symlink_to(outside, target_is_directory=True)
+    (raw / "0600_house_120.json.gz").symlink_to(outside / "0542_house_113.json.gz")
+    names = [f.rel for f in _preview(db_path, root).files]
+    assert names == ["snapshots/eu/2026-12-04/0542_house_113.json.gz",
+                     "snapshots/eu/2026-12-04/0542_house_120.json.gz"]
+
+
+def test_a_hard_link_of_the_original_in_the_archive_is_not_a_copy(tmp_path):
+    db_path, raw, root = _setup(tmp_path)
+    preview = _preview(db_path, root)
+    item = preview.files[0]
+    target = root / item.rel
+    target.parent.mkdir(parents=True)
+    import os
+    os.link(item.path, target)
+    outcome = archive.archive_file(item, root, {})
+    assert outcome.status == "kept" and (raw / "0542_house_113.json.gz").exists()
+
+
+def test_relative_archive_folder_is_resolved_against_the_app_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    base = tmp_path / "app"
+    got = archive.archive_folder(tmp_path / "data", "my-archive", base)
+    assert got == base / "my-archive" and got.is_absolute()
+    from auction_forever import config
+    monkeypatch.setattr(config, "app_dir", lambda: tmp_path / "exe")
+    assert archive.archive_folder(tmp_path / "data", "a") == tmp_path / "exe" / "a"
+    assert archive.archive_folder(tmp_path / "data", str(tmp_path / "abs"), base) \
+        == tmp_path / "abs"
+
+
+def test_a_part_file_that_cannot_be_removed_does_not_fail_a_checked_copy(tmp_path, monkeypatch):
+    db_path, raw, root = _setup(tmp_path)
+    real = archive.Path.unlink
+
+    def locked(self, *a, **k):
+        if self.name.endswith(".part") and self.exists():
+            raise PermissionError("held by an antivirus")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(archive.Path, "unlink", locked)
+    _p, result = _run(db_path, root)
+    assert (result.archived, result.kept) == (2, [])
+    assert _left(raw) == ["0542_house_110.json.gz", "0542_house_114.json.gz"]
+    monkeypatch.undo()
+    leftovers = list(root.rglob("*.part"))
+    assert leftovers and archive.verify(root).leftovers
+    # a copy over a leftover .part that is a hard link of an archived file unlinks it
+    # first: the archived file is never truncated
+    day = root / "snapshots" / "eu" / "2026-12-04"
+    kept = day / "0542_house_113.json.gz"
+    for part in leftovers:
+        part.unlink()
+    import os
+    os.link(kept, day / ".new.json.gz.part")
+    archive._copy_verified(raw / "0542_house_110.json.gz", day / "new.json.gz",
+                           archive.sha256_of(raw / "0542_house_110.json.gz"))
+    assert (day / "new.json.gz").read_bytes() == (raw / "0542_house_110.json.gz").read_bytes()
+    (day / "new.json.gz").unlink()
+    assert archive.verify(root).ok == 2
+
+
+def test_the_manifest_directory_is_fsynced_when_it_is_created(tmp_path, monkeypatch):
+    db_path, _raw, root = _setup(tmp_path)
+    synced = []
+    real = archive._fsync_dir
+    monkeypatch.setattr(archive, "_fsync_dir", lambda f: (synced.append(archive.Path(f)),
+                                                         real(f)))
+    _run(db_path, root)
+    assert synced.count(root) >= 2   # README, the new manifest (and its backup copy)
+
+
+def test_manifest_backup_recovers_a_damaged_line(tmp_path):
+    db_path, raw, root = _setup(tmp_path)
+    _run(db_path, root)
+    assert (root / "manifest.jsonl.bak").read_bytes() == (root / "manifest.jsonl").read_bytes()
+    lines = (root / "manifest.jsonl").read_text().splitlines()
+    (root / "manifest.jsonl").write_text(lines[0][:20] + "\n" + lines[1] + "\n")
+    assert sorted(r["house_id"] for r in archive.read_manifest(root)) == [113, 120]
+    check = archive.verify(root)
+    assert (check.damaged_lines, check.from_backup, check.ok) == (1, 1, 2)
+    assert not check.clean and "recovered" in check.text()
+    # a damaged manifest never replaces its good backup
+    assert not archive.backup_manifest(root)
+    assert len((root / "manifest.jsonl.bak").read_text().splitlines()) == 2
+    result = archive.restore(root, tmp_path)
+    assert len(result.restored) == 2 and _left(raw) == ALL
+
+
+def test_verify_reports_missing_damaged_and_unrecorded_files(tmp_path):
+    db_path, _raw, root = _setup(tmp_path)
+    _run(db_path, root)
+    day = root / "snapshots" / "eu" / "2026-12-04"
+    clean = archive.verify(root)
+    assert clean.clean and (clean.records, clean.ok) == (2, 2) and "in order" in clean.text()
+    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    (day / "0542_house_113.json.gz").write_bytes(b"rotten")
+    (day / "0542_house_120.json.gz").unlink()
+    (day / "0700_house_200.json.gz").write_bytes(b"lost record")
+    check = archive.verify(root)
+    assert check.mismatched == [str(day / "0542_house_113.json.gz")]
+    assert check.missing == [str(day / "0542_house_120.json.gz")]
+    assert check.unrecorded == [str(day / "0700_house_200.json.gz")]
+    assert "damaged" in check.text() and "Nothing was changed" in check.text()
+    # read only: the manifest and its backup are as they were
+    for p in (root / "manifest.jsonl", root / "manifest.jsonl.bak"):
+        assert p.read_bytes() == before[p]
+
+
+def test_restore_finds_archived_files_without_a_record(tmp_path):
+    db_path, raw, root = _setup(tmp_path)
+    content = (raw / "0542_house_113.json.gz").read_bytes()
+    _run(db_path, root)
+    (root / "manifest.jsonl").unlink()
+    (root / "manifest.jsonl.bak").unlink()
+    preview = archive.preview_restore(root, tmp_path, {"region": "eu", "house_ids": [113]})
+    assert preview.to_restore == [str(raw / "0542_house_113.json.gz")]
+    assert "no manifest record" in preview.text()
+    result = archive.restore(root, tmp_path, {"region": "eu", "house_ids": [113]},
+                             expected=preview.to_restore)
+    assert result.restored == preview.to_restore
+    assert (raw / "0542_house_113.json.gz").read_bytes() == content
+
+
+def test_restore_refuses_a_changed_scope_and_absolute_paths(tmp_path):
+    db_path, raw, root = _setup(tmp_path)
+    _run(db_path, root)
+    preview = archive.preview_restore(root, tmp_path)
+    assert len(preview.to_restore) == 2 and "Files to copy back" in preview.text()
+    (raw / "0542_house_113.json.gz").write_bytes(b"put back by hand")
+    result = archive.restore(root, tmp_path, expected=preview.to_restore)
+    assert "changed since the preview" in result.text()
+    assert not (raw / "0542_house_120.json.gz").exists()
+    # a manifest record with an absolute 'file' never reads outside the archive
+    secret = tmp_path / "secret.json.gz"
+    secret.write_bytes(b"s")
+    other = tmp_path / "arch2"
+    other.mkdir()
+    (other / "manifest.jsonl").write_text(json.dumps(
+        {"file": str(secret), "restore_to": "snapshots/eu/2026-12-04/x.json.gz",
+         "sha256": _sha(b"s")}) + "\n")
+    bad = archive.restore(other, tmp_path)
+    assert bad.damaged and not bad.restored
+    assert not (raw / "x.json.gz").exists()
+    assert archive.verify(other).invalid == [str(secret)]
+
+
+def test_restore_filter_from_the_maintenance_fields():
+    flt, problem = archive.restore_filter("eu", " 113, 120 ", "2026-12-01", "")
+    assert problem == "" and flt == {"region": "eu", "house_ids": [113, 120],
+                                     "from_date": "2026-12-01"}
+    assert archive.restore_filter("eu")[0] == {"region": "eu"}
+    assert "numbers" in archive.restore_filter("eu", "abc")[1]
+    assert "not a date" in archive.restore_filter("eu", "", "1/2/2026")[1]
+    assert "after" in archive.restore_filter("eu", "", "2026-12-05", "2026-12-01")[1]

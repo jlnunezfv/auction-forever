@@ -121,6 +121,27 @@ class ToolsPage(Page):
             archive, self.archive_days))
         self.archive_button = archive
 
+        restore = QPushButton("Restore from archive...")
+        self.restore_houses = QLineEdit(placeholderText="houses, e.g. 113, 120 (empty = all)")
+        self.restore_from = QLineEdit(placeholderText="from YYYY-MM-DD")
+        self.restore_to = QLineEdit(placeholderText="to YYYY-MM-DD")
+        restore.clicked.connect(lambda: shared.action(
+            "restore_archive", self.restore_houses.text(), self.restore_from.text(),
+            self.restore_to.text()))
+        verify = QPushButton("Verify archive")
+        verify.clicked.connect(lambda: shared.action("verify_archive"))
+        layout.addWidget(_group(
+            "Restore or verify the archive",
+            "Restore copies archived raw downloads of your region back to the data folder"
+            " (optionally only some auction houses or dates). Shows first what would be"
+            " copied and asks to confirm; the archive keeps its files, every copy is checked"
+            " (sha256) and nothing in the data folder is replaced. Archived files without a"
+            " manifest record are found by their names. Verify checks every archived file"
+            " against manifest.jsonl (missing, damaged or unrecorded files, damaged manifest"
+            " lines) and changes nothing.",
+            restore, self.restore_houses, self.restore_from, self.restore_to, verify))
+        self.restore_button = restore
+
         clear = QPushButton("Clear database...", objectName="Danger")
         clear.clicked.connect(self._confirm_clear)
         layout.addWidget(_group(
@@ -334,8 +355,9 @@ class ToolsPage(Page):
         self.dl_delete.setText("Please wait..." if busy else "Delete selected...")
         if self.clear_button is not None:
             self.clear_button.setEnabled(not busy)
-        if getattr(self, "archive_button", None) is not None:
-            self.archive_button.setEnabled(not busy)
+        for name in ("archive_button", "restore_button"):
+            if getattr(self, name, None) is not None:
+                getattr(self, name).setEnabled(not busy)
 
     def _confirm_delete_downloads(self) -> None:
         picked = self.selected_downloads()
