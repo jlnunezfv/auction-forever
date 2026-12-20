@@ -28,7 +28,19 @@ by hand in Settings: it first shows the houses, rows per table, period, space, t
 and how to recover (the rows from that backup), and removes exactly those rows after one
 confirmation and a checked backup. The raw .json.gz downloads of those houses are always kept
 where they are (product owner decision of 20 Dec 2026: historical downloads are archived, never
-lost through a database cleanup). A faction with no in-game scan yet keeps all
+lost through a database cleanup). **Archive historical market data** (Maintenance) is the
+separate action that moves those raw downloads (the same houses: other houses of a faction whose
+house is chosen in Settings; optionally only files older than N days) to the archive folder
+(Settings > Archive folder, default archive/market-data in the data folder, another drive is
+fine). It shows the exact files, houses, period, size and free space first and asks once. Each
+file is copied under a temporary name, written to disk, checked by its sha256 against the
+original, renamed and recorded in manifest.jsonl (region, market, house, date, source, archive
+date, size, sha256, where to put it back) before the original is removed; on any error (full
+disk, rights, interruption) the original stays, and a re-run is safe. Nothing is ever
+overwritten (an identical file is recorded, not copied twice; a different file with the same
+name is kept beside it), the database is not changed and archived files are never deleted by
+the app; README.txt in the archive explains how to put files back (archive.restore checks the
+sha256 of every restored copy). A faction with no in-game scan yet keeps all
 its houses together (they are needed to find yours). Thin houses
 borrow strength from their market with a shrinkage weight (12.1):
 

@@ -214,6 +214,19 @@ class SettingsPage(Page):
         backup_row.addWidget(browse_backup)
         backup_row.addWidget(self.backup_button)
         form.addRow("Backup folder", backup_row)
+        self.fields["archive_dir"] = QLineEdit()
+        self.fields["archive_dir"].setPlaceholderText("empty = archive/market-data inside the"
+                                                      " data folder")
+        self.fields["archive_dir"].setToolTip(
+            "Where Maintenance > Archive historical market data moves the raw downloads of"
+            " the other auction houses (with a manifest and a README on how to put them"
+            " back). Another drive is fine. The app never deletes archived files.")
+        browse_archive = QPushButton("Browse...")
+        browse_archive.clicked.connect(self._browse_archive)
+        archive_row = QHBoxLayout()
+        archive_row.addWidget(self.fields["archive_dir"])
+        archive_row.addWidget(browse_archive)
+        form.addRow("Archive folder", archive_row)
         self.backup_status = label("", muted=True, wrap=True)
         form.addRow("", self.backup_status)
         export_button = QPushButton("Export settings...")
@@ -914,6 +927,12 @@ class SettingsPage(Page):
         if path:
             self.fields["backup_dir"].setText(path)
 
+    def _browse_archive(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Archive folder",
+                                                self.fields["archive_dir"].text())
+        if path:
+            self.fields["archive_dir"].setText(path)
+
     def _export_settings(self) -> None:
         path, _f = QFileDialog.getSaveFileName(self, "Export settings",
                                                "auction-forever-settings.json",
@@ -973,6 +992,7 @@ class SettingsPage(Page):
         f["keep_hourly_days"].setValue(int(cfg.keep_hourly_days))
         f["data_dir"].setText(cfg.data_dir)
         f["backup_dir"].setText(cfg.backup_dir)
+        f["archive_dir"].setText(cfg.archive_dir)
         self._show_backup()
         self._show_usage()
         f["addon_export_path"].setText(cfg.addon_export_path)
@@ -1058,6 +1078,7 @@ class SettingsPage(Page):
             keep_hourly_days=f["keep_hourly_days"].value(),
             data_dir=cfg.data_dir,  # changed only by Move data...
             backup_dir=f["backup_dir"].text().strip(),
+            archive_dir=f["archive_dir"].text().strip(),
             addon_export_path=f["addon_export_path"].text().strip(),
             wow_addons_path=f["wow_addons_path"].text().strip(),
             wow_savedvariables_path=f["wow_savedvariables_path"].text().strip(),

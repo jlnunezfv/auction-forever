@@ -101,6 +101,26 @@ class ToolsPage(Page):
             " by themselves.",
             others))
 
+        archive = QPushButton("Archive historical market data...")
+        self.archive_days = QSpinBox(minimum=0, maximum=3650, value=0, suffix=" days",
+                                     prefix="older than ")
+        self.archive_days.setSpecialValueText("all dates")
+        self.archive_days.setToolTip("Only the raw downloads older than this (0 = all dates)")
+        archive.clicked.connect(
+            lambda: shared.action("archive_market_data", self.archive_days.value()))
+        layout.addWidget(_group(
+            "Archive historical market data",
+            "Moves the raw downloads (.json.gz) of the auction houses of a faction that are"
+            " not yours (same houses as above: only factions whose house is chosen in"
+            " Settings) to the archive folder (Settings > Archive folder), optionally only"
+            " the older ones. Shows first exactly what would move (files, houses, period,"
+            " size, free space there) and asks to confirm. Each file is copied, checked"
+            " (sha256) and recorded in manifest.jsonl before its original is removed; nothing"
+            " is overwritten and nothing is deleted for good (README.txt in the archive says"
+            " how to put files back). The database is not changed.",
+            archive, self.archive_days))
+        self.archive_button = archive
+
         clear = QPushButton("Clear database...", objectName="Danger")
         clear.clicked.connect(self._confirm_clear)
         layout.addWidget(_group(
@@ -174,8 +194,9 @@ class ToolsPage(Page):
         Col("download_seconds", "Took", "dur", "How long downloading the house took"),
         Col("size_db", "Size in database", "mb",
             "Estimated space of its price rows in history.db"),
-        Col("size_raw", "Raw file", "mb", "Size of its raw .json.gz file (empty when the file"
-            " was already deleted, see 'Keep raw downloads' in Settings)"),
+        Col("size_raw", "Raw file", "mb", "Size of its raw .json.gz file in the data folder"
+            " (empty when the file was archived, see Archive historical market data, or"
+            " deleted, see 'Delete raw downloads after' in Settings)"),
         Col("size", "Total size", "mb"),
     ]
 
@@ -302,7 +323,7 @@ class ToolsPage(Page):
         self._show_busy()
 
     def _database_busy(self) -> bool:
-        return any(t.title.startswith(("Deleting", "Clearing", "Unify"))
+        return any(t.title.startswith(("Deleting", "Clearing", "Unify", "Archiving"))
                    for t in self.shared.tasks.values())
 
     def _show_busy(self) -> None:
@@ -313,6 +334,8 @@ class ToolsPage(Page):
         self.dl_delete.setText("Please wait..." if busy else "Delete selected...")
         if self.clear_button is not None:
             self.clear_button.setEnabled(not busy)
+        if getattr(self, "archive_button", None) is not None:
+            self.archive_button.setEnabled(not busy)
 
     def _confirm_delete_downloads(self) -> None:
         picked = self.selected_downloads()

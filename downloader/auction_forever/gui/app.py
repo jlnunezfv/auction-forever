@@ -236,6 +236,51 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         shared.run_task("Listing other auction houses", find, ask,
                         lambda message: status(f"{title}: {message}"))
 
+    def archive_market_data(older_than_days: int = 0):
+        """Archive of the other houses' raw downloads (PO 20-12, action B): an exact
+        preview first, one confirmation, then copy + check + manifest before each
+        original is removed. The database is not touched."""
+        from .. import archive
+
+        cfg = state["cfg"]
+        title = "Archive historical market data"
+        root = archive.archive_folder(data_dir, cfg.archive_dir)
+
+        def find(report):
+            if not db_path.exists():
+                return None
+            report("listing the raw downloads to archive")
+            return archive.preview_archive(db_path, cfg.region, cfg.home_houses, root,
+                                           older_than_days)
+
+        def ask(preview):
+            if preview is None or preview.empty:
+                text = preview.text() if preview is not None else "There is no database yet."
+                status(f"{title}: nothing to archive.")
+                QMessageBox.information(window, title, text)
+                return
+            if not preview.enough_space:
+                status(f"{title}: not enough free space in {root}.")
+                QMessageBox.warning(window, title, preview.text())
+                return
+            if QMessageBox.question(
+                    window, title, preview.text() + "\n\nArchive these files?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                status(f"{title}: cancelled, nothing moved.")
+                return
+
+            def work(report):
+                with scheduler.locked(report):
+                    result = archive.archive_market_data(db_path, preview, cfg.home_houses,
+                                                         confirmed=True, progress=report)
+                return result.text(str(root))
+
+            shared.run_task("Archiving market data", work,
+                            lambda text: (status(text), shared.data_changed.emit()))
+
+        shared.run_task("Listing raw downloads to archive", find, ask,
+                        lambda message: status(f"{title}: {message}"))
+
     def unify_database():
         status("Unify auction houses: checking the stored downloads (waits for a running"
                " download to finish)...")
@@ -637,6 +682,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "clear_db": clear_database,
         "delete_downloads": delete_downloads,
         "delete_other_houses": delete_other_houses,
+        "archive_market_data": archive_market_data,
         "unify": unify_database,
         "theme": set_theme,
         "toggle_theme": toggle_theme,
