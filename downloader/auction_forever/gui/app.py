@@ -199,7 +199,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
     def delete_other_houses():
         """Manual deletion of the other houses of your factions (UX-PO-05): a
-        preview first, two confirmations, then exactly what the preview listed."""
+        preview first, one confirmation, then exactly what the preview listed."""
         cfg = state["cfg"]
         title = "Remove other auction houses from the database"
 

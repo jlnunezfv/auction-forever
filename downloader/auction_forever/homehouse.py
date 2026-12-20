@@ -182,7 +182,7 @@ def _needs_apply(conn, region: str, home: dict[str, int]) -> bool:
 # With "Download only my house" on, the other houses of a faction whose house is known are
 # not downloaded (is_skipped). Their stored data is NOT deleted (see below).
 # Tables that hold your own records (kept whatever their house) or the house list.
-KEEP_TABLES = ("houses", "addon_scans")
+KEEP_TABLES = ("houses", "addon_scans", "addon_sellers")   # in-game data: not rebuildable
 KEEP_PREFIXES = ("my_",)
 
 
@@ -337,16 +337,18 @@ class DeletionPreview:
         lines.append(f"Space freed: {space} (given back at the next start of the app).")
         lines.append(f"Copy first: a checked backup of the databases (history, stats, addon)"
                      f" in {self.backup_folder}. Nothing is deleted if it fails.")
-        lines.append("Recovery: the deleted rows can be restored from that backup (the last"
-                     f" {_keep()} such backups are kept there; the hourly automatic backups do"
-                     " not rotate it). The raw .json.gz files are not touched, so nothing"
-                     " of them needs recovering.")
+        lines.append("Recovery: the removed rows can be restored from that backup (the"
+                     " history, stats and addon databases together). These backups are never"
+                     " deleted by the app; remove old ones by hand when you no longer need"
+                     " them. The raw .json.gz files are not touched by this action.")
+        lines.append("Note: Settings > Files > \"Delete raw downloads after\" (keep_snapshots_days)"
+                     " still deletes every raw download older than that many days after each"
+                     " download, of every house; 0 keeps them all.")
         return "\n".join(lines)
 
 
-def _keep() -> int:
-    from .backup import BACKUP_KEEP
-    return BACKUP_KEEP
+# The backups made before removing other houses are never rotated away.
+NEVER_ROTATE = 10**6
 
 
 def chosen_home(conn, region: str, overrides: dict | None) -> dict[str, int]:
@@ -465,8 +467,10 @@ def delete_other_houses(db_path, preview: DeletionPreview, overrides: dict | Non
     folder = Path(preview.backup_folder)
     names = ", ".join(str(h) for h in preview.house_ids)
     progress(f"backup before deleting the data of the other houses ({names})", None, None)
-    result = backup.make_backup(db_path, folder, progress, check=True)
-    if not result.path or result.check not in ("", "ok"):
+    # review P1-1: this folder is never rotated (each copy holds rows the next
+    # removal no longer has), and only a checked copy counts (review P2)
+    result = backup.make_backup(db_path, folder, progress, check=True, keep=NEVER_ROTATE)
+    if not result.path or result.check != "ok":
         why = result.skipped or f"the backup check found a problem ({result.check})"
         return f"Nothing was deleted: no good backup could be made ({why})."
     db = HistoryDB(db_path)
