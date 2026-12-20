@@ -578,8 +578,8 @@ function Buy.AutoExpired(e, now)
             .. " Not bought: update the app's data, then /reload.", limitH)
     end
     if age > limitH * 3600 then
-        return string.format("Automatic flip: its market data are %s old (limit %g h). Not bought:"
-            .. " update the app's data, then /reload.", ns.FormatAge(age), limitH)
+        return string.format("Automatic flip: its market data are older than the limit of %g h"
+            .. " (%s old). Not bought: update the app's data, then /reload.", limitH, ns.FormatAge(age))
     end
     return nil
 end
@@ -590,13 +590,14 @@ function Buy:Confirm()
     if not (p and p.state == "quoted") then
         return false, "Click Ask price first."
     end
-    local why
+    local why, whyCode
     if p.unitPrice > p.entry.maxPrice or p.total > p.entry.maxPrice * p.quantity then
         why = "The price went over your limit."
     elseif p.kind ~= "item" and time() - (p.at or 0) > Buy.QUOTE_MAX_AGE then
         why = string.format("The price was asked more than %d s ago: click Ask price again.", Buy.QUOTE_MAX_AGE)
     elseif Buy.AutoExpired(p.entry) then
         why = Buy.AutoExpired(p.entry)   -- review R-02: it may have aged since Ask price
+        whyCode = "autoAge"
     else
         local remaining = Buy.Remaining(p.entry)
         if remaining and p.quantity > remaining then
@@ -604,7 +605,7 @@ function Buy:Confirm()
         end
     end
     if why then
-        Buy.Trace("refused", TraceOf(p, { why = why }))
+        Buy.Trace("refused", TraceOf(p, { why = whyCode or why }))
         Buy.lastMessage = why
         self:Cancel()
         return false, why

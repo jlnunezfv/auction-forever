@@ -65,8 +65,7 @@ class AskPriceTest(AutoFlipAgeCase):
         self.later(2 * H)
         ok, msg = self.buy.Start(self.buy, "10")
         self.assertFalse(ok)
-        self.assertIn("Automatic flip: its market data are", msg)
-        self.assertIn("(limit 6 h)", msg)
+        self.assertIn("Automatic flip: its market data are older than the limit of 6 h", msg)
         self.assertEqual(self.steps(), [])                 # nothing asked of the game
         self.ui.Refresh(self.ui)
         self.assertFalse(self.ui.d.buy.enabled)            # Ask price dimmed, with the reason
@@ -93,8 +92,11 @@ class ConfirmTest(AutoFlipAgeCase):
         self.later(2)
         ok, msg = self.buy.Confirm(self.buy)
         self.assertFalse(ok)
-        self.assertIn("(limit 6 h)", msg)
+        self.assertIn("older than the limit of 6 h", msg)
         self.assertNotIn("30 s", msg)
+        trace = self.lua.globals().PriceBrokerForeverDB.buyTrace
+        refused = [trace[i].why for i in range(1, len(trace) + 1) if trace[i].ev == "refused"]
+        self.assertEqual(refused[-1], "autoAge")
         self.assertNotIn("confirm", self.steps())
         self.assertIsNone(self.buy.inflight)
 
@@ -138,7 +140,7 @@ class ScopeTest(AutoFlipAgeCase):
         self.lua.execute("PriceBrokerForever_AppData.autoFlip = { maxAgeH = 2 }")
         self.scan_age(3 * H)
         e = self.select(2589, "flip")
-        self.assertIn("(limit 2 h)", self.buy.AutoExpired(e))
+        self.assertIn("limit of 2 h", self.buy.AutoExpired(e))
         self.scan_age(1 * H)
         self.assertIsNone(self.buy.AutoExpired(e))
 
