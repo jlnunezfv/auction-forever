@@ -369,9 +369,10 @@ function ns.LoadParts()
     if ns.Data:Problem() then
         parts[#parts + 1] = "|cffff6060no app prices|r"
     else
-        local age = time() - (app.generatedAt or 0)
-        local text = "prices " .. ns.FormatAge(age) .. " old (" .. ns.Data.MarketName((ns.Data:CurrentMarket())) .. ")"
-        parts[#parts + 1] = age > 86400 and ("|cffff8040" .. text .. "|r") or text
+        -- PR A0: the age of the current market's newest scan behind its prices
+        local age, kind = ns.Data:MarketAge()
+        local text = "prices " .. ns.Data.AgeWords(age, kind) .. " (" .. ns.Data.MarketName((ns.Data:CurrentMarket())) .. ")"
+        parts[#parts + 1] = ns.Data.AgeStale(age, 86400) and ("|cffff8040" .. text .. "|r") or text
         if ns.Queue then
             local n = #ns.Queue.AppEntries()
             parts[#parts + 1] = n > 0 and string.format("sell queue %d item%s", n, n == 1 and "" or "s")

@@ -290,6 +290,21 @@ def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
     return rows
 
 
+def _scan_of(snapshot_at, computed_at) -> int | None:
+    """Report 45 F9 (PR A0): the newest auction scan the statistics run read for
+    a row (item_kpis.snapshot_at, written by that run). None = unknown: a row
+    computed before PR A0, or a value that cannot be the run's (after the run
+    computed it). Never looked up among the scans of the database: a scan
+    downloaded later is not the one the figures were computed from."""
+    try:
+        at = int(snapshot_at or 0)
+    except (TypeError, ValueError):
+        return None
+    if at <= 0 or (computed_at and at > int(computed_at)):
+        return None
+    return at
+
+
 def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
             now: float | None = None, budget: int = 0) -> dict:
     """Everything Data.lua holds, as a dict."""
@@ -297,12 +312,13 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
     cols = ", ".join(c for _, c in FIELDS)
     by_market: dict[str, dict] = {}
     try:
-        cur = conn.execute(f"SELECT scope, item_id, suffix, computed_at, {cols} FROM item_kpis"
-                           " WHERE region = ?", (region,))
+        cur = conn.execute(f"SELECT scope, item_id, suffix, computed_at, snapshot_at, {cols}"
+                           " FROM item_kpis WHERE region = ?", (region,))
         rows = cur.fetchall()
     except sqlite3.Error as exc:
         raise ExportError(f"The selling statistics could not be read: {exc}") from exc
-    for scope, item_id, suffix, computed_at, *values in rows:
+    scans: dict[str, set] = {}
+    for scope, item_id, suffix, computed_at, snapshot_at, *values in rows:
         if not markets.is_market(scope):
             continue
         entry = [_value(short, v) for (short, _), v in zip(FIELDS, values)]
@@ -313,6 +329,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         m = by_market.setdefault(scope, {"name": markets.name(scope), "dataAt": 0,
                                          "items": {}, "variants": {}})
         m["dataAt"] = max(m["dataAt"], int(computed_at or 0))
+        scans.setdefault(scope, set()).add(_scan_of(snapshot_at, computed_at))
         if suffix:
             m["variants"].setdefault(int(item_id), {})[suffix] = entry
         else:
@@ -320,9 +337,16 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
     for scope, m in by_market.items():   # review P1-22: this market's own run
         m.update(_journal_part(lambda c, r, s=scope, at=m["dataAt"]:
                                decisionjournal.market_provenance(c, r, s, at), conn, region, {}))
+        # report 45 F9: the scan behind every exported value of the market,
+        # recorded by the run that computed them; unknown for any -> none sent
+        if None not in scans[scope]:
+            m["marketSnapshotAt"] = min(scans[scope])
     return {
         "formatVersion": FORMAT_VERSION,
         "generatedAt": int(now or time.time()),
+        # PR A0: this file states each market's scan time whenever it is known;
+        # a market without marketSnapshotAt then has an unknown age
+        "snapshotTimes": True,
         "region": region,
         "homeMarket": home_market(conn, region, preferred_home),
         "realms": realm_types(conn, region),
@@ -476,6 +500,7 @@ def to_lua(data: dict) -> str:
         "PriceBrokerForever_AppData = {",
         f"  formatVersion = {data['formatVersion']},",
         f"  generatedAt = {data['generatedAt']},",
+        *(["  snapshotTimes = true,"] if data.get("snapshotTimes") else []),
         f"  region = {_lua_string(data['region'])},",
         f"  homeMarket = {_lua_string(data['homeMarket'])},",
         "  realms = {",
@@ -508,6 +533,8 @@ def to_lua(data: dict) -> str:
         m = data["markets"][key]
         lines.append(f"    [{_lua_string(key)}] = {{ name = {_lua_string(m['name'])},"
                      f" dataAt = {m['dataAt']},"
+                     + (f" marketSnapshotAt = {int(m['marketSnapshotAt'])},"
+                        if m.get("marketSnapshotAt") else "")
                      + "".join(f" {k} = {_lua_scalar(m[k])}," for k in MARKET_PROV if k in m)
                      + " items = {")
         for item_id, entry in sorted(m["items"].items()):

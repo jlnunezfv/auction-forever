@@ -3029,3 +3029,37 @@ mails still in the Scanner's saved files and in the copies it keeps (data/addon-
 
 Data & health > Sync & health counts them by link state and reason and lists the
 unlinked ones.
+
+## 47. How old the prices sent to Price Broker Forever are (report 45 F9, PR A0)
+
+A market's prices are as old as the newest **auction scan** they were computed from, not
+as the moment they were computed or the moment the price file was written. Five times are kept
+apart:
+
+- **Market scan** (marketSnapshotAt, per market): the newest scan of the market's
+realm houses that the statistics run read. The run writes it next to every figure it computes
+(item_kpis.snapshot_at); it is never looked up later among the scans of the database, so a
+scan downloaded after the run is not taken for the one the figures came from.
+
+- **Computed** (computedAt, and dataAt as before): when the run computed the
+market's statistics.
+
+- **Published** (publishedAt): when that run's statistics became available in the
+app (section 27).
+
+- **Written** (generatedAt): when Data.lua was written.
+
+- **Loaded**: when Price Broker Forever loaded the file (the game session's load; shown in
+/pbf and kept in the decision journal).
+
+So writing Data.lua again, computing the statistics again over the same scans, downloading
+a scan without computing it yet, or updating another market never makes a market's prices look
+younger. Price Broker Forever shows the age of the market scan in the top bar, the load line,
+/pbf, the Buy tab and the diagnostics, and calls the prices stale after one day.
+
+**Unknown.** When the app does not know the scan behind a market's figures (statistics
+computed before this version, or any figure of the market without it) it sends no scan time;
+Price Broker Forever then says the age is **unknown** ("[?]") and treats it as stale, never
+as fresh. The next statistics run records it. A price file written by an app before this
+version says nothing about scans: Price Broker Forever then shows, as before, when the file was
+written, labelled "exported ... ago".

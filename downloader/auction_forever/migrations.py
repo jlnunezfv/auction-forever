@@ -492,6 +492,27 @@ def _v31(conn: sqlite3.Connection) -> None:
     conn.execute("SELECT COUNT(*) FROM my_won_mails").fetchone()
 
 
+@step(32, "remember which auction scan the statistics of each market were computed from")
+def _v32(conn: sqlite3.Connection) -> None:
+    """Report 45 F9 (PR A0): additive only. item_kpis (stats.db) gains the
+    nullable column snapshot_at, the newest scan the statistics run read for
+    the market. Rows computed before stay NULL (unknown): their scan is not
+    guessed from the database (a later scan would make old figures look
+    fresh); the next statistics run fills it. No row is changed or deleted
+    (row count checked)."""
+    from .dbfiles import schema_of
+
+    have = _columns(conn, "item_kpis")
+    if not have or "snapshot_at" in have:
+        return
+    before = conn.execute("SELECT COUNT(*) FROM item_kpis").fetchone()[0]
+    conn.execute(f"ALTER TABLE {schema_of(conn, 'item_kpis')}.item_kpis"
+                 " ADD COLUMN snapshot_at INTEGER")
+    after = conn.execute("SELECT COUNT(*) FROM item_kpis").fetchone()[0]
+    if after != before:
+        raise RuntimeError(f"item_kpis has {after} rows, not {before}: nothing changed")
+
+
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
                "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
                "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",

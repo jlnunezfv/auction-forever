@@ -607,16 +607,24 @@ UI.STALE_SECONDS = 86400
 
 -- The market and the age of the app's prices, for the top bar: a warning
 -- mark and words when they are missing or stale, never colour alone.
-function UI.DataAgeText(marketText, app, problem, now)
+-- PR A0 (report 45 F9): the age is that of the market's newest scan behind
+-- the prices (Data.MarketAgeOf), not when the file was written; `market`
+-- defaults to the current one.
+function UI.DataAgeText(marketText, app, problem, now, market)
     if problem then
         return marketText .. "  ·  " .. ns.Style.Wrap("error", "[X] No app prices") .. " (/pbf)"
     end
-    local age = (now or time()) - (app and app.generatedAt or 0)
-    if age > UI.STALE_SECONDS then
-        return marketText .. "  ·  " .. ns.Style.Wrap("warning", "[!] prices " .. ns.FormatAge(age) .. " old")
+    local age, kind = ns.Data.MarketAgeOf(app, market or (ns.Data:CurrentMarket()), now)
+    if kind == "unknown" then
+        return marketText .. "  ·  " .. ns.Style.Wrap("warning", "[?] prices of unknown age") .. " (/pbf)"
     end
-    return marketText .. "  ·  prices " .. ns.FormatAge(age) .. " old"
+    local words = "prices " .. ns.Data.AgeWords(age, kind)
+    if age > UI.STALE_SECONDS then
+        return marketText .. "  ·  " .. ns.Style.Wrap("warning", "[!] " .. words)
+    end
+    return marketText .. "  ·  " .. words
 end
+
 
 function UI:RefreshSettings()
     local c = self.controls
@@ -1827,7 +1835,7 @@ function UI:ApplySuggestion()
             local left = q and ns.Queue.UnitsLeft(q)
             return left and left > 0 and math.min(left, item.count) or nil
         end)(),
-        stale = appData and time() - (appData.generatedAt or 0) > 86400 or nil }) or nil
+        stale = appData and ns.Data.AgeStale((ns.Data:MarketAge()), 86400) or nil }) or nil
     if ns.Journal then
         ns.Journal.Evaluated(item, price, nil, kind, self.journalRec)
     end
@@ -1934,6 +1942,9 @@ function UI.TicketNotes(ctx)
     elseif ctx.age and ctx.age > UI.STALE_SECONDS then
         Add("[!] App prices " .. ns.FormatAge(ctx.age) .. " old: open the app and press Download API, then Import in-game.",
             "warning")
+    elseif ctx.ageKnown == false then
+        Add("[?] The age of the app's prices is unknown: open the app and press Download API, then Import in-game.",
+            "warning")
     end
     if ctx.price and e and e.max and e.max > 0 and ctx.price > e.max then
         Add("[!] Above the app's maximum " .. ns.MoneyString(e.max) .. " (it rarely sells above).", "warning")
@@ -2023,11 +2034,11 @@ function UI:RefreshTotals()
     if self.durationOverride then
         settings = setmetatable({ duration = self.durationOverride }, { __index = ns.settings })
     end
-    local app = ns.Data:App()
+    local age, ageKind = ns.Data:MarketAge(market)   -- PR A0: the market's scan
     local notes, notesText = UI.TicketNotes({
         entry = item.entry, price = price, quantity = quantity, settings = settings,
         mine = UI.MineListed(item.entry, UI.LiveAuctions(item)), problem = ns.Data:Problem(),
-        age = app and app.generatedAt and time() - app.generatedAt or nil })
+        age = age, ageKnown = ageKind ~= "unknown" })
     d.notes:Render(notes)
     self.notesText = notesText
     d.postButton:SetEnabled(price ~= nil and quantity > 0 and ns.ahOpen)

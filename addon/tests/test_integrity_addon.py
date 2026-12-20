@@ -28,6 +28,7 @@ Matrix (test id -> finding -> fixing PR):
                      prices                                          A0
   E0:F9-other        another market's update makes this market fresh A0
   E0:F9-unknown      unknown provenance is shown as fresh            A0
+                     (the four F9 tests: fixed by PR A0, now guards)
   E0:F10-mode        flip price mode posts at an unvalidated resale
                      target                                          A2a (decision 12)
   E0:F10-button      the Flip price button is not named as the
@@ -222,26 +223,22 @@ class DataAgeTest(tpb.BrokerTestCase):
                              generated="Mock.now - 3 * 86400")
         self.assertIn("[!]", text)
 
-    @e0("E0:F9-reexport fixed by PR A0")
     def test_F9_reexport_of_old_data_is_stale(self):
         text = self.age_text("{ pve_horde = { dataAt = Mock.now - 3 * 86400,"
                              " marketSnapshotAt = Mock.now - 3 * 86400 } }")
         self.assertIn("[!]", text)
 
-    @e0("E0:F9-recompute fixed by PR A0")
     def test_F9_recompute_over_old_scans_is_stale(self):
         text = self.age_text("{ pve_horde = { dataAt = Mock.now - 120,"
                              " marketSnapshotAt = Mock.now - 3 * 86400 } }")
         self.assertIn("[!]", text)
 
-    @e0("E0:F9-other fixed by PR A0")
     def test_F9_another_market_update_does_not_freshen_this_one(self):
         text = self.age_text("{ pve_horde = { dataAt = Mock.now - 3 * 86400,"
                              " marketSnapshotAt = Mock.now - 3 * 86400 },"
                              " pvp_horde = { dataAt = Mock.now - 120, marketSnapshotAt = Mock.now - 600 } }")
         self.assertIn("[!]", text)
 
-    @e0("E0:F9-unknown fixed by PR A0")
     def test_F9_unknown_provenance_is_not_fresh(self):
         """No scan time and no dataAt: the age is unknown, never 'fresh'."""
         text = self.age_text("{ pve_horde = { dataAt = 0 } }")

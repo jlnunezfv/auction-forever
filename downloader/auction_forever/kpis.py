@@ -142,6 +142,10 @@ KPI_COLUMNS = (
     # supporting
     "ended_auctions", "auctions_with_sale", "sold_units", "expired_units", "cancelled_units",
     "str_low", "str_high", "listed_units", "normal_min_price", "curve_max", "queue_max",
+    # report 45 F9 (PR A0): the newest auction scan this run read for the market
+    # (Market.t_end of its houses), written by the run itself; never a scan of
+    # the database taken later. NULL = unknown (rows of a run before PR A0).
+    "snapshot_at",
 ) + V2_COLUMNS
 
 # Exported to the addon, with their short Lua names (11.4).
@@ -985,8 +989,12 @@ def _finals_like(market: Market, finals: dict, normal: dict) -> dict:
     return out
 
 
-def _rows(region: str, scope: str, finals: dict) -> list[tuple]:
-    return [(region, scope, item_id, suffix, *map(k.get, KPI_COLUMNS))
+def _rows(region: str, scope: str, finals: dict, snapshot_at: int | None = None) -> list[tuple]:
+    """item_kpis rows of a market. `snapshot_at`: the newest scan the run read
+    for it (report 45 F9), the same for every row of the market."""
+    at = int(snapshot_at) if snapshot_at else None
+    return [(region, scope, item_id, suffix,
+             *(at if c == "snapshot_at" else k.get(c) for c in KPI_COLUMNS))
             for (item_id, suffix), k in finals.items()]
 
 
@@ -1298,8 +1306,8 @@ def compute_kpis(conn: sqlite3.Connection, region: str | None = None,
                                note=lambda text, name=name: tick(f"{name}: {text}",
                                                                  advance=False), now=now)
             tick()
-            rows += _rows(reg, market_key, market_k)
-        rows += _rows(reg, "all", region_k)
+            rows += _rows(reg, market_key, market_k, pool.t_end)
+        rows += _rows(reg, "all", region_k, region_market.t_end)
         results[reg] = rows
     marks = ",".join("?" * (4 + len(KPI_COLUMNS)))
     written = 0
